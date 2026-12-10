@@ -124,10 +124,13 @@ Boundary validation restricts both fields to ASCII `[A-Za-z0-9._+-]`, maps
 omitted values to `"unknown"`, and replaces invalid values with `"invalid"`
 before they reach logs. The home keeps both values with the session and logs
 them on connect and on refused or failed panel file, upload, discard, folder
-list, and repository clone requests. Panel file fetch and preview refusals also
-record `path_scope` (`"working_folder"` or `"home_wide"`) and never record
-private file paths. Both fields are self-declared and for diagnosis only: they
-never affect access control, capability negotiation, or protocol branching.
+list, and repository clone requests. Panel file fetch and preview refusals also record `path_scope`
+(`"working_folder"` for `PanelFilePreview` or `"home_wide"` for
+`PanelFileRequest`) and never record private file paths. Both request paths
+allow the same roots through `resolve_panel_file_location`; `path_scope` tells
+which request the client sent. Both `Hello` fields are self-declared and for
+diagnosis only: they never affect access control, capability negotiation, or
+protocol branching.
 
 An authenticated away device can also revoke its own pairing with
 `DeviceSelfRevoke` (field `70`) when `Welcome.capabilities` includes
@@ -283,7 +286,7 @@ setting comes in a later change. Until then, `SYNC-55` has the status
 
 An away device and a home can declare `panel-file-transfer-v1` in protocol version 2. An upload uses field 43 with the same chunk layout as a download. The home replies on field 44. A successful final reply contains the path. A preview uses field 45 and receives the existing download chunks on field 41. Fields 40 to 42 keep their existing meaning.
 
-The home reads `sync.allow_panel_file_fetch` at startup. It checks the setting and the local panel for every upload chunk and preview request. The publisher accepts at most 16 unfinished uploads and 64 MiB of declared upload data. An upload is a temporary file (`SYNC-99`). The home keeps it in a private folder of the panel below `horizon/panel-files` in the cache folder of the home user, not in the temporary folder, because that folder can have a quota and is empty after a restart. The home generates the file names. When an upload arrives, the home removes the uploads of that panel that are older than 7 days. A panel folder holds at most 2 GiB and 1024 entries; the home refuses a file that does not fit and deletes no newer file for it. A panel that is absent from the catalog for 10 minutes loses its uploads and its folder. The folder `~/.horizon-panel-files` of earlier versions gets no new file, and its uploads leave it after 7 days. A preview uses the panel's working folder or its own private upload folder. See [the transfer checks](../testing/procedures/sync-panel-file-fetch.md).
+The home reads `sync.allow_panel_file_fetch` at startup. It checks the setting and the local panel for every upload chunk and preview request. The publisher accepts at most 16 unfinished uploads and 64 MiB of declared upload data. An upload is a temporary file (`SYNC-99`). The home keeps it in a private folder of the panel below `horizon/panel-files` in the cache folder of the home user, not in the temporary folder, because that folder can have a quota and is empty after a restart. The home generates the file names. When an upload arrives, the home removes the uploads of that panel that are older than 7 days. A panel folder holds at most 2 GiB and 1024 entries; the home refuses a file that does not fit and deletes no newer file for it. A panel that is absent from the catalog for 10 minutes loses its uploads and its folder. The folder `~/.horizon-panel-files` of earlier versions gets no new file, and its uploads leave it after 7 days. A preview uses the same root check as a panel file fetch (`resolve_panel_file_location`): it serves a supported file named in the panel output that resolves (after symbolic links) to the panel's working folder, its own private upload folder, the home folder minus the refuse list, or the user temporary folder, with relative paths resolved against the panel's working folder only and `..` refused. See [the transfer checks](../testing/procedures/sync-panel-file-fetch.md).
 
 To keep uploads fast on loopback and higher-latency links (`SYNC-102`), each hub connection loop uses `mio::Poll` with a per-session `mio::Waker` so queued frames send immediately instead of waiting for the 15 ms socket read timeout. In addition, peers that declare `panel-file-upload-window-v1` alongside `panel-file-transfer-v1` allow up to `8` upload chunks (`2 MiB`) in flight in strict ascending sequence order over existing fields `43` and `44`. The hub enforces the `8`-chunk window and sequence order, keeps `1`-in-flight stop-and-wait for devices without `panel-file-upload-window-v1`, and paces `1`-in-flight (buffering at most `7` chunks in RAM) when forwarding to an older home node without `panel-file-upload-window-v1`.
 

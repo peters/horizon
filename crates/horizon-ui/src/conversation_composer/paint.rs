@@ -514,6 +514,7 @@ fn paint_file_tile_label(painter: &egui::Painter, rect: Rect, name: &str) {
 /// Inputs for painting the bottom control row.
 pub(super) struct ActionRowProps<'a> {
     pub(super) agent_state: AgentState,
+    pub(super) has_draft: bool,
     pub(super) can_submit: bool,
     pub(super) enabled: bool,
     pub(super) slash_enabled: bool,
@@ -527,6 +528,8 @@ pub(super) struct ActionRowProps<'a> {
 pub(super) struct ActionRowResult {
     pub(super) attach_clicked: bool,
     pub(super) send_clicked: bool,
+    pub(super) stop_clicked: bool,
+    pub(super) stop_pressed: bool,
     pub(super) model_clicked: bool,
     pub(super) stop_visible: bool,
     pub(super) primary_button_rect: Option<Rect>,
@@ -544,6 +547,8 @@ pub(super) fn show_action_row(
     let row_width = ui.available_width();
     let mut attach_clicked = false;
     let mut send_clicked = false;
+    let mut stop_clicked = false;
+    let mut stop_pressed = false;
     let mut model_clicked = false;
     let mut stop_visible = false;
     let mut primary_button_rect = None;
@@ -599,13 +604,21 @@ pub(super) fn show_action_row(
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if props.agent_state == AgentState::Working {
                 stop_visible = true;
-                let (clicked, rect) = paint_stop_button(ui, props.enabled);
+                if props.has_draft {
+                    let (clicked, _) = paint_send_button(ui, props.enabled, props.can_submit, true);
+                    if clicked {
+                        send_clicked = true;
+                    }
+                }
+                let (clicked, pressed, rect) = paint_stop_button(ui, props.enabled);
                 primary_button_rect = Some(rect);
+                stop_pressed = pressed;
                 if clicked {
+                    stop_clicked = true;
                     actions.push(ComposerAction::Interrupt);
                 }
             } else {
-                let (clicked, rect) = paint_send_button(ui, props.enabled, props.can_submit);
+                let (clicked, rect) = paint_send_button(ui, props.enabled, props.can_submit, false);
                 primary_button_rect = Some(rect);
                 if clicked {
                     send_clicked = true;
@@ -616,6 +629,8 @@ pub(super) fn show_action_row(
     ActionRowResult {
         attach_clicked,
         send_clicked,
+        stop_clicked,
+        stop_pressed,
         model_clicked,
         stop_visible,
         primary_button_rect,
@@ -707,7 +722,7 @@ fn paint_model_chip(ui: &mut Ui, label: &str, clickable: bool, enabled: bool) ->
     (clicked, rect)
 }
 
-fn paint_send_button(ui: &mut Ui, enabled: bool, can_submit: bool) -> (bool, Rect) {
+fn paint_send_button(ui: &mut Ui, enabled: bool, can_submit: bool, agent_working: bool) -> (bool, Rect) {
     let active = enabled && can_submit;
     let sense = if active { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(SEND_WIDTH, CTRL_SIZE), sense);
@@ -737,37 +752,55 @@ fn paint_send_button(ui: &mut Ui, enabled: bool, can_submit: bool) -> (bool, Rec
         "Send"
     } else if !enabled {
         "This agent ended"
+    } else if agent_working {
+        "Agent is working; press Stop or wait to send"
     } else {
         "Type a message or attach a file to send"
+    };
+    let response = if active {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
     };
     response.on_hover_text(tooltip);
     (clicked, rect)
 }
 
-fn paint_stop_button(ui: &mut Ui, enabled: bool) -> (bool, Rect) {
+fn paint_stop_button(ui: &mut Ui, enabled: bool) -> (bool, bool, Rect) {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(SEND_WIDTH, CTRL_SIZE), sense);
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        let fill = if enabled && response.hovered() {
-            theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.08)
+        if enabled {
+            let fill = if response.hovered() {
+                theme::blend(theme::PALETTE_RED(), theme::FG(), 0.12)
+            } else {
+                theme::PALETTE_RED()
+            };
+            painter.rect_filled(rect, CornerRadius::same(SEND_RADIUS), fill);
+            let square = Rect::from_center_size(rect.center(), vec2(9.0, 9.0));
+            painter.rect_filled(square, CornerRadius::same(2), theme::BG());
         } else {
-            theme::PANEL_BG_ALT()
-        };
-        painter.rect(
-            rect,
-            CornerRadius::same(SEND_RADIUS),
-            fill,
-            Stroke::new(1.0, theme::BORDER_STRONG()),
-            StrokeKind::Inside,
-        );
-        let icon_color = if enabled { theme::FG() } else { theme::FG_DIM() };
-        let square = Rect::from_center_size(rect.center(), vec2(9.0, 9.0));
-        painter.rect_filled(square, CornerRadius::same(2), icon_color);
+            painter.rect(
+                rect,
+                CornerRadius::same(SEND_RADIUS),
+                theme::PANEL_BG_ALT(),
+                Stroke::new(1.0, theme::BORDER_SUBTLE()),
+                StrokeKind::Inside,
+            );
+            let square = Rect::from_center_size(rect.center(), vec2(9.0, 9.0));
+            painter.rect_filled(square, CornerRadius::same(2), theme::FG_DIM());
+        }
     }
     let clicked = enabled && response.clicked();
-    response.on_hover_text("Stop");
-    (clicked, rect)
+    let pressed = enabled && (response.is_pointer_button_down_on() || clicked);
+    let response = if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    };
+    response.on_hover_text("Stop (Esc)");
+    (clicked, pressed, rect)
 }
 
 fn paint_plus_icon(painter: &egui::Painter, center: Pos2, half: f32, color: Color32) {

@@ -10,17 +10,19 @@ use alacritty_terminal::term::TermMode;
 use egui::{Color32, ColorImage, Context};
 use horizon_conversation::{
     AgentInputField, AssetRef, ComposerAction, ComposerAttachment, ComposerError, ComposerLimits, DocumentLimits,
-    ForwardedKey, ImageAttachmentData, SUPPORTED_IMAGE_EXTENSIONS,
+    ImageAttachmentData, SUPPORTED_IMAGE_EXTENSIONS,
 };
 use horizon_core::browser::file_chooser::{DirectoryEntry, DirectoryListing, FilePickerState, read_directory};
 use horizon_core::{
-    ComposerWriteOutcome, PanelAgentState, PanelId, PanelView, STOP_CLEAR_OBSERVE_STEP, StepAdvanceOutcome,
-    StopPromptRecovery, StopRecoveryStep, active_permission, derive_agent_state, plan_composer_action_with_context,
-    strip_bracketed_paste, user_home_dir,
+    ComposerWriteOutcome, InterruptDecision, InterruptPath, OutgoingPanelAction, PanelAgentState, PanelId, PanelView,
+    STOP_CLEAR_OBSERVE_STEP, STOP_POST_COOLDOWN, StepAdvanceOutcome, StopPromptRecovery, StopRecoveryStep,
+    active_permission, active_status_text, classify_interrupt_like_action, derive_agent_state_with_status,
+    plan_composer_action_with_context, strip_bracketed_paste, user_home_dir,
 };
 
 use crate::conversation_composer::{ComposerWidgetState, DroppedFileOffer};
 use crate::dir_picker::{PickerEmptyState, PickerModalAction, PickerModalConfig, PickerModalState};
+use crate::terminal_widget::stop_guard_now;
 use crate::theme;
 
 use super::HorizonApp;
@@ -257,7 +259,7 @@ impl HorizonApp {
         if actions.is_empty() {
             return;
         }
-        let now = Instant::now();
+        let now = stop_guard_now(ctx);
         for action in actions {
             match action {
                 ComposerAction::RemoveAttachment { index } => {
@@ -333,12 +335,18 @@ impl HorizonApp {
             clearing_stopped,
         ) {
             ComposerWriteOutcome::Write(plan) => {
+                let interrupt_path = classify_interrupt_like_action(OutgoingPanelAction::Composer {
+                    action,
+                    effective_state: agent_state,
+                });
                 let is_interrupt = matches!(action, ComposerAction::Interrupt)
-                    || (agent_state == PanelAgentState::Working
-                        && matches!(
-                            action,
-                            ComposerAction::ForwardKey(ForwardedKey::Esc | ForwardedKey::CtrlC)
-                        ));
+                    || interrupt_path == Some(InterruptPath::ComposerWhileWorking);
+                if let Some(path) = interrupt_path
+                    && self.apply_stop_guard(ctx, panel_id, path, current_doc.as_deref(), now)
+                        == InterruptDecision::Swallow
+                {
+                    return;
+                }
                 if let Some(panel) = self.board.panel_mut(panel_id) {
                     if let ComposerAction::Submit { attachments, .. } = action {
                         for asset in attachments {
@@ -376,20 +384,52 @@ impl HorizonApp {
                 ctx.request_repaint();
             }
             ComposerWriteOutcome::Refused(err) => {
-                if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
-                    if let Some(draft) = submitted_draft {
-                        composer.restore_draft_if_empty(draft);
-                    } else if let ComposerAction::Submit { text, .. } = action
-                        && composer.draft.is_empty()
-                        && !text.is_empty()
-                    {
-                        let _ = composer.draft.set_text(text.clone());
-                    }
-                    composer.set_submit_error(err.to_string());
-                }
+                self.handle_refused_composer_action(panel_id, action, submitted_draft, &err);
             }
             ComposerWriteOutcome::NoWrite => {}
         }
+    }
+
+    fn handle_refused_composer_action(
+        &mut self,
+        panel_id: PanelId,
+        action: &ComposerAction,
+        submitted_draft: Option<horizon_conversation::ComposerDraft>,
+        err: &ComposerError,
+    ) {
+        if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+            if let Some(draft) = submitted_draft {
+                composer.restore_draft_if_empty(draft);
+            } else if let ComposerAction::Submit { text, .. } = action
+                && composer.draft.is_empty()
+                && !text.is_empty()
+            {
+                let _ = composer.draft.set_text(text.clone());
+            }
+            composer.set_submit_error(err.to_string());
+        }
+    }
+
+    /// Decide one interrupt-like composer key with the panel's Stop guard.
+    /// A missing panel swallows the key.
+    fn apply_stop_guard(
+        &mut self,
+        ctx: &Context,
+        panel_id: PanelId,
+        path: InterruptPath,
+        current_doc: Option<&horizon_conversation::ConversationDocument>,
+        now: Instant,
+    ) -> InterruptDecision {
+        let Some(panel) = self.board.panel_mut(panel_id) else {
+            return InterruptDecision::Swallow;
+        };
+        let decision = panel
+            .stop_guard_mut()
+            .apply_interrupt(path, active_status_text(current_doc), now);
+        if decision == InterruptDecision::WriteAsStop {
+            ctx.request_repaint_after(STOP_POST_COOLDOWN);
+        }
+        decision
     }
 
     fn handle_composer_attach_action(&mut self, ctx: &Context, panel_id: PanelId, data: ImageAttachmentData) {
@@ -436,10 +476,17 @@ impl HorizonApp {
                 || panel.conversation().is_alternate_screen(),
                 |t| t.mode().contains(TermMode::ALT_SCREEN),
             );
-            Some(derive_agent_state(
+            let raw_state = derive_agent_state_with_status(
                 current_doc.as_deref(),
                 process_alive,
                 alternate_screen,
+                panel.agent_status(),
+            );
+            Some(panel.stop_guard().effective_agent_state(
+                raw_state,
+                panel.agent_status(),
+                active_status_text(current_doc.as_deref()),
+                now,
             ))
         });
         for (panel_id, outcome) in outcomes {
@@ -493,12 +540,14 @@ impl HorizonApp {
                     restored_draft,
                     clear_bytes,
                 } => {
-                    self.panel_render_caches
+                    let composer = self
+                        .panel_render_caches
                         .conversation_composers
                         .entry(panel_id)
-                        .or_default()
-                        .recover_stopped_prompt(restored_text, restored_draft);
+                        .or_default();
+                    composer.recover_stopped_prompt(restored_text, restored_draft);
                     if let Some(panel) = self.board.panel_mut(panel_id) {
+                        panel.stop_guard_mut().note_prompt_restored(stop_guard_now(ctx));
                         panel.write_input(&clear_bytes);
                     }
                     ctx.request_repaint();

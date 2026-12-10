@@ -101,11 +101,12 @@ hub refuse all disallowed requests.
 
 ### 5.6 PFILE-06 Panel upload and preview
 
-1. Run `cargo test -p horizon-core --test sync_panel_file sync_transfer_uploads_in_order_and_previews_only_panel_files`.
-2. Run `cargo test -p horizon-core sync_scope_rejects_a_sibling_upload_and_relative_parent`.
-3. Check that the home returns an empty path before the last chunk and the correct file after it. Check the file and folder permissions. A device with View & approve gets a refusal. A disabled home returns Disabled.
-4. Check that the working-folder file and the uploaded file open. A file outside the working folder and the private upload of another panel must give a refusal.
-5. Check that the saved path is below `horizon/panel-files` in the cache folder of the test home user, and that the test home folder has no `.horizon-panel-files` folder.
+1. Run `cargo nextest run -p horizon-core --test sync_panel_file sync_transfer_uploads_in_order_and_previews_only_panel_files`.
+2. Run `cargo nextest run -p horizon-core --lib sync_scope_rejects_a_sibling_upload_and_relative_parent`.
+3. Run `cargo nextest run -p horizon-core --lib sync_preview_serves_sibling_worktree_and_temp_files_for_working_folder_panel sync_preview_and_fetch_share_root_matrix`.
+4. Check that the home returns an empty path before the last chunk and the correct file after it. Check the file and folder permissions. A device with **View & approve** gets a refusal. A disabled home returns `Disabled`.
+5. Check that the working-folder file, a sibling file below the home folder, a file in the user temporary folder, and the uploaded file open. A file outside the allowed roots, a path on the refuse list, a path with `..`, an escaping symbolic link, and the private upload of another panel must give a uniform refusal.
+6. Check that the saved path is below `horizon/panel-files` in the cache folder of the test home user, and that the test home folder has no `.horizon-panel-files` folder.
 
 ### 5.7 PFILE-07 Upload folder and refuse list
 
@@ -145,12 +146,12 @@ Enable `sync.allow_panel_file_fetch` in the home settings and restart the test h
 
 ### 5.10 `PFILE-10`: Handshake client metadata and refusal diagnostics
 
-1. Run the protocol validation, hub decision-invariance, and refusal logging tests:
+1. Run the protocol validation, hub decision-invariance, and refusal log tests:
 
    ```bash
    cargo nextest run -p horizon-sync-protocol -- client_info
    cargo nextest run -p horizon-hub --test client_software_hello
-   cargo nextest run -p horizon-core --lib client_info
+   cargo nextest run -p horizon-core --lib client_info sync_refusal_logs_distinguish_preview_and_fetch_path_scope_and_client_metadata
    ```
 
    Result: All tests pass. `Hello.client_software` (field `9`, max `32` bytes) and
@@ -162,17 +163,21 @@ Enable `sync.allow_panel_file_fetch` in the home settings and restart the test h
    detached `HEAD`, or a packed-refs branch, accepts only short hex in
    `HORIZON_BUILD_COMMIT`, and reports `<version>` only without `.git` or `git`.
    Sessions that differ only in these fields receive identical access and
-   capability decisions.
+   capability decisions. Panel file refusal logs record `path_scope="working_folder"`
+   for `PanelFilePreview` and `path_scope="home_wide"` for `PanelFileRequest`,
+   with `client_software` and `client_version` and no file path.
 
 2. Start a test home with `horizon home run` and connect an away client. Send a
    panel file preview request that the home refuses (for example, a path outside
-   the panel working folder). Read the home log output.
+   the allowed roots or on the refuse list). Read the home log output.
 
    Result: The connect log line and the refusal log line include
    `client_software` and `client_version` (`"unknown"` for an older client that
    omits them). The panel file refusal log line includes `path_scope="working_folder"`
-   (or `"home_wide"` for a fetch) and `reason`, and does not contain the
-   requested file path.
+   for `PanelFilePreview` (or `path_scope="home_wide"` for `PanelFileRequest`)
+   and `reason`, and does not contain the requested file path. Both request paths
+   allow the same roots through `resolve_panel_file_location`; `path_scope` tells
+   which request the client sent.
 
 ## 6. Pass criteria
 

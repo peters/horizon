@@ -417,65 +417,64 @@ fn transfer_client(hub: &horizon_hub::HubHandle, url: &str, id: &str, role: Devi
 
 #[test]
 fn sync_transfer_uploads_in_order_and_previews_only_panel_files() {
-    use horizon_sync_protocol::{PanelFileChunk, PanelFileOutcome, PanelFileRequest};
+    use horizon_sync_protocol::PanelFileOutcome;
     use std::os::unix::fs::PermissionsExt as _;
 
-    let tmp = TempDir::new().expect("fixture");
-    let home = tmp.path().canonicalize().expect("home");
-    let cwd = home.join("project");
-    fs::create_dir(&cwd).expect("project");
+    let fixture_dir = TempDir::new().expect("fixture");
+    let root = fixture_dir.path().canonicalize().expect("root");
+    let home = root.join("home");
+    let scratch_dir = root.join("tmp");
+    let outside_dir = root.join("outside");
+    let cwd = home.join("github/tide-pool");
+    let sibling_dir = home.join("github/tide-pool-wt/briefs/s");
+    let ssh_dir = home.join(".ssh");
+    for dir in [&home, &scratch_dir, &outside_dir, &cwd, &sibling_dir, &ssh_dir] {
+        fs::create_dir_all(dir).expect("create dir");
+    }
     let project_file = cwd.join("result.pdf");
-    let outside = home.join("other.pdf");
+    let sibling_file = sibling_dir.join("1.pdf");
+    let temp_file = scratch_dir.join("capture.pdf");
+    let refused_file = ssh_dir.join("key.pdf");
+    let outside = outside_dir.join("other.pdf");
     let bytes = b"%PDF-1.7\nexample";
-    fs::write(&project_file, bytes).expect("write");
-    fs::write(&outside, bytes).expect("write");
-    let term = terminal_with_lines(vec![project_file.display().to_string(), outside.display().to_string()]);
+    for file in [&project_file, &sibling_file, &temp_file, &refused_file, &outside] {
+        fs::write(file, bytes).expect("write");
+    }
+    let term = terminal_with_lines(vec![
+        project_file.display().to_string(),
+        sibling_file.display().to_string(),
+        temp_file.display().to_string(),
+        refused_file.display().to_string(),
+        outside.display().to_string(),
+    ]);
     let address = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0));
-    let mut cfg = HubConfig::new(address, home.join("hub.sqlite"));
+    let mut cfg = HubConfig::new(address, root.join("hub.sqlite"));
     cfg.panel_file_max_requests_per_window = 32;
     let hub = start_hub(&cfg).expect("hub");
     let url = format!("ws://{}/sync", hub.local_addr());
     let node_key = issue_tok(&hub, "dev-home", "Home", DeviceRole::Full, "node-home");
     let mut full = transfer_client(&hub, &url, "dev-full", DeviceRole::Full);
-    let publisher = start_home_pub(&url, &node_key, home.clone(), home.clone(), &term);
+    let publisher = start_home_pub(&url, &node_key, home, scratch_dir, &term);
     let mut view = transfer_client(&hub, &url, "dev-view", DeviceRole::ViewAndApprove);
-    let send = |socket: &mut TransferSocket, id, seq, data: &[u8], last| {
-        let upload = PanelFileChunk {
-            node_id: "node-home".into(),
-            panel_id: "panel-1".into(),
-            request_id: id,
-            seq,
-            data: data.into(),
-            total_size: bytes.len() as u64,
-            last,
-            media_type: "application/pdf".into(),
-            outcome: PanelFileOutcome::Ok as i32,
-            detail: String::new(),
-        };
-        let EnvelopePayload::PanelFileUploadReply(reply) = exchange(socket, EnvelopePayload::PanelFileUpload(upload))
-        else {
-            panic!("upload reply")
-        };
-        assert_eq!((reply.request_id, reply.seq), (id, seq));
-        reply
-    };
     assert_eq!(
-        send(&mut full, 1, 0, bytes, true).outcome,
+        send_upload_chunk(&mut full, 1, 0, bytes, bytes.len() as u64, true).outcome,
         PanelFileOutcome::Disabled as i32
     );
     publisher.set_allow_panel_file_fetch(true);
     assert_eq!(
-        send(&mut view, 2, 0, bytes, true).outcome,
+        send_upload_chunk(&mut view, 2, 0, bytes, bytes.len() as u64, true).outcome,
         PanelFileOutcome::Refused as i32
     );
     assert_eq!(
-        send(&mut full, 3, 0, b"invalid", false).outcome,
+        send_upload_chunk(&mut full, 3, 0, b"invalid", bytes.len() as u64, false).outcome,
         PanelFileOutcome::Refused as i32
     );
-    let ack = send(&mut full, 4, 0, &bytes[..8], false);
-    assert_eq!(ack.outcome, PanelFileOutcome::Ok as i32);
-    assert_eq!(ack.saved_path, "");
-    let reply = send(&mut full, 4, 1, &bytes[8..], true);
+    let ack = send_upload_chunk(&mut full, 4, 0, &bytes[..8], bytes.len() as u64, false);
+    assert_eq!(
+        (ack.outcome, ack.saved_path.as_str()),
+        (PanelFileOutcome::Ok as i32, "")
+    );
+    let reply = send_upload_chunk(&mut full, 4, 1, &bytes[8..], bytes.len() as u64, true);
     assert_eq!(reply.outcome, PanelFileOutcome::Ok as i32);
     let saved = std::path::Path::new(&reply.saved_path);
     assert_eq!(fs::read(saved).expect("saved"), bytes);
@@ -490,28 +489,80 @@ fn sync_transfer_uploads_in_order_and_previews_only_panel_files() {
     );
     let updated = terminal_with_lines(vec![
         project_file.display().to_string(),
+        sibling_file.display().to_string(),
+        temp_file.display().to_string(),
+        refused_file.display().to_string(),
         outside.display().to_string(),
         reply.saved_path.clone(),
     ]);
     set_file_catalog(&publisher, cwd, &updated);
-    let preview = |socket: &mut TransferSocket, path: &std::path::Path| {
+    assert_preview_outcomes(
+        &mut full,
+        &[saved, &project_file, &sibling_file, &temp_file],
+        &[&outside, &refused_file],
+        bytes,
+    );
+}
+
+fn send_upload_chunk(
+    socket: &mut TransferSocket,
+    id: u64,
+    seq: u32,
+    data: &[u8],
+    total_size: u64,
+    last: bool,
+) -> horizon_sync_protocol::PanelFileUploadReply {
+    use horizon_sync_protocol::{PanelFileChunk, PanelFileOutcome};
+
+    let upload = PanelFileChunk {
+        node_id: "node-home".into(),
+        panel_id: "panel-1".into(),
+        request_id: id,
+        seq,
+        data: data.into(),
+        total_size,
+        last,
+        media_type: "application/pdf".into(),
+        outcome: PanelFileOutcome::Ok as i32,
+        detail: String::new(),
+    };
+    let EnvelopePayload::PanelFileUploadReply(reply) = exchange(socket, EnvelopePayload::PanelFileUpload(upload))
+    else {
+        panic!("upload reply")
+    };
+    assert_eq!((reply.request_id, reply.seq), (id, seq));
+    reply
+}
+
+fn assert_preview_outcomes(
+    socket: &mut TransferSocket,
+    allowed: &[&std::path::Path],
+    blocked: &[&std::path::Path],
+    expected_bytes: &[u8],
+) {
+    use horizon_sync_protocol::{PanelFileOutcome, PanelFileRequest};
+
+    let preview = |sock: &mut TransferSocket, path: &std::path::Path| {
         let request = PanelFileRequest {
             node_id: "node-home".into(),
             panel_id: "panel-1".into(),
             request_id: 5,
             path: path.display().to_string(),
         };
-        let EnvelopePayload::PanelFileChunk(chunk) = exchange(socket, EnvelopePayload::PanelFilePreview(request))
-        else {
+        let EnvelopePayload::PanelFileChunk(chunk) = exchange(sock, EnvelopePayload::PanelFilePreview(request)) else {
             panic!("preview")
         };
         chunk
     };
-    assert_eq!(preview(&mut full, saved).data, bytes);
-    assert_eq!(preview(&mut full, &project_file).data, bytes);
-    let denied = preview(&mut full, &outside);
-    assert_eq!(denied.outcome, PanelFileOutcome::Refused as i32);
-    assert_eq!(denied.data.as_slice(), b"");
+    for path in allowed {
+        assert_eq!(preview(socket, path).data, expected_bytes, "{}", path.display());
+    }
+    for path in blocked {
+        let denied = preview(socket, path);
+        assert_eq!(denied.outcome, PanelFileOutcome::Refused as i32, "{}", path.display());
+        assert_eq!(denied.data.as_slice(), b"");
+        assert_eq!(denied.detail, "");
+    }
 }
 
 #[test]

@@ -72,10 +72,11 @@ pub use board::{
     WorkspaceTidyGeometry, WorkspaceTidyPlacement, plan_workspace_tidy_row,
 };
 pub use config::{
-    AppearanceConfig, AppearanceTheme, BrowserHostConfig, Config, FeaturesConfig, MAX_SAVED_HOMES, OverlaysConfig,
-    PresetConfig, RemoteHostsConfig, SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION,
-    SavedHome, SecretsConfig, ShortcutsConfig, SyncConfig, SyncMode, SyncRole, TerminalConfig, WindowConfig,
-    WorkspaceConfig, browser_host, browser_mcp_args, configure_browser_host, normalize_home_ws_url,
+    AppearanceConfig, AppearanceTheme, BrowserHostConfig, Config, ConversationPtyWidthMode, FeaturesConfig,
+    MAX_SAVED_HOMES, OverlaysConfig, PresetConfig, RemoteHostsConfig, SYNC_PROMPT_LABEL_INPUT,
+    SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION, SavedHome, SecretsConfig, ShortcutsConfig, SyncConfig,
+    SyncMode, SyncRole, TerminalConfig, WindowConfig, WorkspaceConfig, browser_host, browser_mcp_args,
+    configure_browser_host, normalize_home_ws_url,
 };
 pub use device::{
     DeviceEventWaker, DeviceFrame, DeviceFrameReader, DeviceFrameSlot, DeviceInput, DeviceInputCommand,
@@ -98,17 +99,19 @@ pub use panel::conversation::{
     CheckedWriteSequence, CheckedWriteStep, ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite,
     ComposerVisibleMessages, ComposerWriteOutcome, ConversationFallback, ConversationScrollTracker, ConversationSource,
     ConversationWorker, DelayedTerminalWrites, DelayedWriteDecision, DueDelayedWrite, ExpectedPanelStates,
-    GridSnapshot, MAX_CLEAR_PRESSES_PER_ROUND, MAX_CLEAR_ROUNDS, PanelAgentState, RemoteTerminalInputKind, RepaintHook,
-    STOP_CLEAR_BYTE, STOP_CLEAR_OBSERVE_STEP, STOP_RESTORE_OBSERVE_WINDOW, StepAdvanceOutcome, StopPromptRecovery,
-    StopRecoveryStep, active_permission, active_question, agent_kind_for_panel, check_input_field_for_composer_send,
-    clear_bytes_for_lines, clear_presses_for_lines, conversation_lock_row_budget, derive_agent_state,
-    extract_grid_snapshot, extract_grid_snapshot_from_term, extract_terminal_lines, field_text_is_sent_prefix,
-    field_text_matches_sent, interrupt_bytes_for_agent, plan_composer_action, plan_composer_action_with_context,
-    plan_composer_action_with_prompt, plan_composer_key_rule, plan_composer_messages, plan_forwarded_key,
-    plan_panel_submit, plan_panel_submit_with_input_field, plan_permission_option_bytes, plan_question_option_bytes,
-    plan_question_skip_bytes, plan_question_submit_bytes, plan_question_tab_switch_bytes, strip_bracketed_paste,
-    validate_delayed_submit_write, validate_remote_raw_bytes, validate_remote_raw_bytes_with_input_field,
-    validate_step,
+    GridSnapshot, InterruptDecision, InterruptPath, MAX_CLEAR_PRESSES_PER_ROUND, MAX_CLEAR_ROUNDS, OutgoingPanelAction,
+    PanelAgentState, RemoteTerminalInputKind, RepaintHook, STOP_CLEAR_BYTE, STOP_CLEAR_OBSERVE_STEP,
+    STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, STOP_RESTORE_OBSERVE_WINDOW, StepAdvanceOutcome, StopGuard,
+    StopPromptRecovery, StopRecoveryStep, active_permission, active_question, active_status_text, agent_kind_for_panel,
+    check_input_field_for_composer_send, classify_interrupt_like_action, clear_bytes_for_lines,
+    clear_presses_for_lines, conversation_lock_row_budget, decide_interrupt, derive_agent_state,
+    derive_agent_state_with_status, extract_grid_snapshot, extract_grid_snapshot_from_term, extract_terminal_lines,
+    field_text_is_sent_prefix, field_text_matches_sent, interrupt_bytes_for_agent, is_interrupt_like_terminal_bytes,
+    plan_composer_action, plan_composer_action_with_context, plan_composer_action_with_prompt, plan_composer_key_rule,
+    plan_composer_messages, plan_forwarded_key, plan_panel_submit, plan_panel_submit_with_input_field,
+    plan_permission_option_bytes, plan_question_option_bytes, plan_question_skip_bytes, plan_question_submit_bytes,
+    plan_question_tab_switch_bytes, strip_bracketed_paste, validate_delayed_submit_write, validate_remote_raw_bytes,
+    validate_remote_raw_bytes_with_input_field, validate_step,
 };
 pub use panel::{
     CloudWait, DEFAULT_PANEL_SIZE, NAMED_SECRETS_LATE_LINE, PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId,
@@ -146,8 +149,9 @@ pub use session_store::{
 pub use shortcuts::{AppShortcuts, ShortcutBinding, ShortcutKey, ShortcutModifiers};
 pub use ssh::{DiscoveredSshHost, SshConnection, SshConnectionStatus, discover_ssh_hosts};
 pub use terminal::{
-    ClipboardTarget, ClipboardWrite, OutputWake, SyncInputObserver, SyncTerminalHandle, Terminal, TerminalSpawnOptions,
-    Wake, open_url,
+    CONVERSATION_MIN_PTY_COLS, CONVERSATION_MIN_PTY_ROWS, ClipboardTarget, ClipboardWrite, OutputWake, PtySizePolicy,
+    SyncInputObserver, SyncTerminalHandle, Terminal, TerminalGridSize, TerminalSpawnOptions, Wake, open_url,
+    resolve_pty_grid_size,
 };
 pub use transcript::PanelTranscript;
 pub use util::truncate_chars;

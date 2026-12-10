@@ -204,7 +204,7 @@ Applies to: Claude Code, Codex.
    keys in one burst, then start a second turn and click **Stop** once.
 
    Result: Only one interrupt reaches the agent, the Rewind menu does not open
-   and the next episode's **Stop** works normally.
+   and **Stop** in the second turn sends one interrupt.
 
 8. Repeat early Stop on a 3-line prompt with quotes, backslashes, `/leading` on
    line 2 and non-ASCII text, and on a 220-character prompt at 120 and 62

@@ -1,0 +1,296 @@
+//! Tests for the Stop control while working: visible with or without a draft,
+//! Escape interrupts without losing a draft, exact interrupt bytes per agent
+//! kind, and panel working-status fallback.
+
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+use horizon_conversation::{AgentKind, AgentState, ComposerAction, ConversationDocument};
+use horizon_core::{
+    AgentStatus, ComposerWriteOutcome, InterruptDecision, InterruptPath, PanelAgentState, StopGuard,
+    derive_agent_state_with_status, plan_composer_action,
+};
+
+use super::super::{ComposerProps, ComposerWidgetState};
+use super::{key_event, key_release, run_frame};
+
+fn click_at(pos: Pos2) -> RawInput {
+    RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(720.0, 420.0))),
+        events: vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+        ..RawInput::default()
+    }
+}
+
+#[test]
+fn stop_button_is_visible_and_clickable_while_working_with_empty_or_draft_composer() {
+    for draft_text in ["", "first line\nsecond line\nthird line"] {
+        let ctx = egui::Context::default();
+        let mut state = ComposerWidgetState::new();
+        if !draft_text.is_empty() {
+            state.draft.set_text(draft_text).expect("valid draft");
+        }
+        let mut props = ComposerProps::new("stop_working");
+        props.agent_kind = Some(AgentKind::Claude);
+        props.agent_state = AgentState::Working;
+
+        let first = run_frame(&ctx, RawInput::default(), &mut state, &props);
+        assert!(
+            first.stop_button_visible,
+            "Stop button must be visible while working (draft={draft_text:?})"
+        );
+        let stop_rect = first.primary_button_rect.expect("stop button rect");
+
+        let clicked = run_frame(&ctx, click_at(stop_rect.center()), &mut state, &props);
+        assert_eq!(clicked.actions, vec![ComposerAction::Interrupt]);
+        assert_eq!(state.draft.text, draft_text, "clicking Stop must preserve draft text");
+    }
+}
+
+#[test]
+fn escape_interrupts_while_working_even_when_composer_holds_draft() {
+    for draft_text in ["", "keep this draft while stopping"] {
+        let ctx = egui::Context::default();
+        let mut state = ComposerWidgetState::new();
+        if !draft_text.is_empty() {
+            state.draft.set_text(draft_text).expect("valid draft");
+        }
+        let mut props = ComposerProps::new("esc_working");
+        props.agent_kind = Some(AgentKind::Codex);
+        props.agent_state = AgentState::Working;
+
+        let warm = RawInput {
+            focused: true,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(720.0, 420.0))),
+            ..RawInput::default()
+        };
+        let _ = run_frame(&ctx, warm.clone(), &mut state, &props);
+        let _ = run_frame(&ctx, warm, &mut state, &props);
+        let input = RawInput {
+            focused: true,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(720.0, 420.0))),
+            events: vec![
+                key_event(Key::Escape, Modifiers::NONE),
+                key_release(Key::Escape, Modifiers::NONE),
+            ],
+            ..RawInput::default()
+        };
+        let out = run_frame(&ctx, input, &mut state, &props);
+        assert_eq!(
+            out.actions,
+            vec![ComposerAction::Interrupt],
+            "Esc must emit Interrupt while working (draft={draft_text:?})"
+        );
+        assert_eq!(state.draft.text, draft_text, "Esc while working must keep draft intact");
+    }
+}
+
+#[test]
+fn interrupt_sends_exact_bytes_per_agent_kind() {
+    let cases = [
+        (AgentKind::Claude, b"\x1b".as_slice()),
+        (AgentKind::Codex, b"\x1b".as_slice()),
+        (AgentKind::OpenCode, b"\x1b".as_slice()),
+        (AgentKind::Agy, b"\x1b".as_slice()),
+        (AgentKind::KiloCode, b"\x1b".as_slice()),
+        (AgentKind::Pi, b"\x1b".as_slice()),
+        (AgentKind::Grok, b"\x03".as_slice()),
+    ];
+    for (kind, expected) in cases {
+        let outcome = plan_composer_action(&ComposerAction::Interrupt, kind, PanelAgentState::Working, true);
+        match outcome {
+            ComposerWriteOutcome::Write(plan) => {
+                assert_eq!(plan.initial.as_slice(), expected, "wrong stop bytes for {kind:?}");
+                assert!(plan.follow_up.is_none());
+            }
+            other => panic!("expected Write for {kind:?}, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn derive_agent_state_with_status_upgrades_idle_doc_when_panel_is_working() {
+    let doc = ConversationDocument {
+        revision: 1,
+        blocks: Vec::new(),
+        status: None,
+        permission_prompt: None,
+        has_conversation_form: true,
+        agent_sent_files: Vec::new(),
+    };
+    assert_eq!(
+        derive_agent_state_with_status(Some(&doc), true, false, AgentStatus::Working),
+        PanelAgentState::Working
+    );
+    assert_eq!(
+        derive_agent_state_with_status(Some(&doc), true, false, AgentStatus::Idle),
+        PanelAgentState::WaitingForInput
+    );
+    assert_eq!(
+        derive_agent_state_with_status(Some(&doc), false, false, AgentStatus::Working),
+        PanelAgentState::Exited
+    );
+}
+
+#[test]
+fn post_stop_cooldown_paints_send_disabled_blocks_click_and_gates_enter_only_on_restore() {
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let _ = state.draft.set_text("restored prompt");
+
+    // 1. Inside cooldown without prompt restore: Send click is blocked (painted disabled),
+    //    while Enter still submits normally.
+    let mut props = ComposerProps::new("stop_cooldown");
+    props.agent_state = AgentState::Idle;
+    props.send_click_blocked = true;
+    props.enter_submit_blocked = false;
+    let initial = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    let send_rect = initial.primary_button_rect.expect("send button rect");
+    let clicked = run_frame(&ctx, click_at(send_rect.center()), &mut state, &props);
+    assert!(
+        clicked.actions.is_empty(),
+        "Send click must be blocked during post-Stop cooldown, got {:?}",
+        clicked.actions
+    );
+    assert_eq!(state.draft.text, "restored prompt");
+
+    // Enter is unaffected when text was not restored by Stop in the cooldown window.
+    state.request_focus();
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    let enter_input = RawInput {
+        events: vec![
+            key_event(Key::Enter, Modifiers::NONE),
+            key_release(Key::Enter, Modifiers::NONE),
+        ],
+        ..RawInput::default()
+    };
+    let enter_out = run_frame(&ctx, enter_input, &mut state, &props);
+    assert!(
+        matches!(enter_out.actions.as_slice(), [ComposerAction::Submit { text, .. }] if text == "restored prompt"),
+        "Enter must submit when prompt was not restored by Stop, got {:?}",
+        enter_out.actions
+    );
+
+    // 2. Inside cooldown WITH prompt restored by Stop: both Send click AND Enter are blocked.
+    let _ = state.draft.set_text("restored prompt");
+    props.enter_submit_blocked = true;
+    state.request_focus();
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    let enter_blocked_input = RawInput {
+        events: vec![
+            key_event(Key::Enter, Modifiers::NONE),
+            key_release(Key::Enter, Modifiers::NONE),
+        ],
+        ..RawInput::default()
+    };
+    let enter_blocked = run_frame(&ctx, enter_blocked_input, &mut state, &props);
+    assert!(
+        enter_blocked.actions.is_empty(),
+        "Enter must be blocked while restored prompt is in post-Stop cooldown, got {:?}",
+        enter_blocked.actions
+    );
+    assert_eq!(state.draft.text, "restored prompt");
+
+    // 3. Any text edit by the person sets `user_edited_text`, which lifts the
+    //    Send and Enter blocks of the per-panel StopGuard at once.
+    let mut guard = StopGuard::new();
+    let t0 = std::time::Instant::now();
+    assert_eq!(
+        guard.apply_interrupt(InterruptPath::ComposerWhileWorking, Some("Working…"), t0),
+        InterruptDecision::WriteAsStop
+    );
+    guard.note_prompt_restored(t0 + std::time::Duration::from_millis(136));
+    assert!(guard.is_send_button_disabled(t0 + std::time::Duration::from_millis(200)));
+    assert!(guard.is_enter_submit_blocked(t0 + std::time::Duration::from_millis(200)));
+
+    let edit_input = RawInput {
+        events: vec![Event::Text("!".to_owned())],
+        ..RawInput::default()
+    };
+    let edit_out = run_frame(&ctx, edit_input, &mut state, &props);
+    assert!(
+        edit_out.user_edited_text,
+        "typing in the composer must report user_edited_text"
+    );
+    guard.note_user_text_edit();
+    assert!(!guard.is_send_button_disabled(t0 + std::time::Duration::from_millis(200)));
+    assert!(!guard.is_enter_submit_blocked(t0 + std::time::Duration::from_millis(200)));
+    assert_eq!(
+        guard.decide_interrupt(
+            InterruptPath::ComposerWhileIdle,
+            t0 + std::time::Duration::from_millis(200)
+        ),
+        InterruptDecision::Swallow,
+        "a text edit must not end the Stop window for interrupt-like keys"
+    );
+}
+
+#[test]
+fn clicking_stop_preserves_composer_focus_when_focused_and_does_not_steal_when_unfocused() {
+    // 1. Focused composer stays focused across Stop pointer press and release.
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let mut props = ComposerProps::new("stop_focus_keep");
+    props.agent_kind = Some(AgentKind::Claude);
+    props.agent_state = AgentState::Working;
+
+    let first = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    assert!(first.has_focus, "composer must hold focus before Stop click");
+    let stop_pos = first.primary_button_rect.expect("stop button rect").center();
+
+    let press_input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(720.0, 420.0))),
+        events: vec![
+            Event::PointerMoved(stop_pos),
+            Event::PointerButton {
+                pos: stop_pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+        ..RawInput::default()
+    };
+    let pressed = run_frame(&ctx, press_input, &mut state, &props);
+    assert!(pressed.has_focus, "composer must keep focus on Stop pointer press");
+
+    let release_input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(720.0, 420.0))),
+        events: vec![
+            Event::PointerMoved(stop_pos),
+            Event::PointerButton {
+                pos: stop_pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+        ..RawInput::default()
+    };
+    let released = run_frame(&ctx, release_input, &mut state, &props);
+    assert_eq!(released.actions, vec![ComposerAction::Interrupt]);
+    assert!(released.has_focus, "composer must keep focus on Stop pointer release");
+
+    // 2. Unfocused composer stays unfocused when Stop is clicked.
+    state.release_focus(&ctx);
+    let unfocused = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    assert!(!unfocused.has_focus, "composer must start unfocused");
+    let clicked = run_frame(&ctx, click_at(stop_pos), &mut state, &props);
+    assert_eq!(clicked.actions, vec![ComposerAction::Interrupt]);
+    assert!(
+        !clicked.has_focus,
+        "clicking Stop when composer was unfocused must not steal focus"
+    );
+}

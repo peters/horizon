@@ -9,7 +9,7 @@ use super::panel_file_refuse::refused_below_home;
 use super::panel_file_worker::{PendingPanelFileOpens, ReadyPanelFileOpen};
 use super::panel_upload::{
     PanelUploads, UploadKeeper, UploadLimits, UploadRoots, UploadScope, node_folder, open_directory, panel_folder,
-    preview_location, upload_root,
+    upload_root,
 };
 use crate::terminal::{SyncTerminalHandle, SyncWakeFn};
 use horizon_sync_protocol::{
@@ -82,7 +82,6 @@ impl PanelFilePolicy {
     }
 }
 
-/// Open, validated file handle streaming chunks on demand for one active transfer.
 /// Sanitized self-declared client metadata carried for diagnostic logs only.
 ///
 /// Never takes part in path validation, root selection, or refusal decisions.
@@ -107,10 +106,14 @@ impl PanelFileClientMeta {
     }
 }
 
+/// Diagnostic label for which request path the client sent: `PanelFilePreview` (`cwd = Some`,
+/// `"working_folder"`) or `PanelFileRequest` (`cwd = None`, `"home_wide"`). Both paths share
+/// `resolve_panel_file_location`.
 pub(super) const fn path_scope_label(scoped: bool) -> &'static str {
     if scoped { "working_folder" } else { "home_wide" }
 }
 
+/// Open, validated file handle streaming chunks on demand for one active transfer.
 pub(crate) struct OpenPanelFile {
     file: File,
     node_id: String,
@@ -343,26 +346,37 @@ impl PanelFileNodeService {
         panel_has_path: bool,
         cwd: Option<&Path>,
     ) -> PanelFileChunk {
+        self.request_with_client(req, allow_enabled, panel_has_path, cwd, &PanelFileClientMeta::unknown())
+    }
+
+    #[cfg(test)]
+    pub(super) fn request_with_client(
+        &mut self,
+        req: &PanelFileRequest,
+        allow_enabled: bool,
+        panel_has_path: bool,
+        cwd: Option<&Path>,
+        client: &PanelFileClientMeta,
+    ) -> PanelFileChunk {
         let scoped = cwd.is_some();
-        let client = PanelFileClientMeta::unknown();
         self.sweep_expired(Instant::now());
         if !allow_enabled {
-            return log_and_disabled(req, scoped, &client);
+            return log_and_disabled(req, scoped, client);
         }
         if self.active.len() >= MAX_NODE_ACTIVE_FILE_TRANSFERS {
-            return log_and_refuse(req, scoped, &client, "too_many_transfers");
+            return log_and_refuse(req, scoped, client, "too_many_transfers");
         }
         if self.active.contains_key(&req.request_id) {
-            return log_and_refuse(req, scoped, &client, "duplicate_request_id");
+            return log_and_refuse(req, scoped, client, "duplicate_request_id");
         }
-        match open_validated_panel_file(&self.policy, req, panel_has_path, cwd, &client) {
+        match open_validated_panel_file(&self.policy, req, panel_has_path, cwd, client) {
             Ok((first_chunk, maybe_open)) => {
                 if let Some(open) = maybe_open {
                     self.active.insert(req.request_id, open);
                 }
                 first_chunk
             }
-            Err(reason) => log_and_refuse(req, scoped, &client, reason),
+            Err(reason) => log_and_refuse(req, scoped, client, reason),
         }
     }
 
@@ -395,24 +409,8 @@ pub(super) fn open_validated_panel_file(
         return Err("invalid_path");
     }
     let uploads = UploadRoots::new(policy.upload_dir.as_deref(), policy.home_dir.as_deref());
-    let (root_dir, rel_path) = if let Some(cwd) = cwd {
-        preview_location(
-            policy.home_dir.as_deref(),
-            &uploads,
-            cwd,
-            &req.node_id,
-            &req.panel_id,
-            Path::new(&req.path),
-        )?
-    } else {
-        let expanded = expand_request_path(&req.path, policy.home_dir.as_deref())?;
-        let canon = std::fs::canonicalize(expanded).map_err(|_| "canonicalize_failed")?;
-        match uploads.scope(&canon, &req.node_id, &req.panel_id) {
-            UploadScope::Own(root, rel) => (root, rel),
-            UploadScope::Other => return Err("private_upload_folder"),
-            UploadScope::Outside => classify_allowed_root(&canon, policy)?,
-        }
-    };
+    let (root_dir, rel_path) =
+        resolve_panel_file_location(policy, &uploads, cwd, &req.node_id, &req.panel_id, &req.path)?;
     let pre_meta = std::fs::symlink_metadata(root_dir.join(&rel_path)).map_err(|_| "stat_failed")?;
     if !pre_meta.file_type().is_file() {
         return Err("not_regular_file");
@@ -475,29 +473,47 @@ pub(super) fn open_validated_panel_file(
     Ok((first_chunk, remainder))
 }
 
-fn expand_request_path(raw: &str, home_dir: Option<&Path>) -> Result<PathBuf, &'static str> {
-    if let Some(rest) = raw.strip_prefix("~/") {
-        let home = home_dir.ok_or("no_home_dir")?;
+/// Resolve and classify a panel file path against the allowed roots for both
+/// `PanelFileRequest` (`cwd = None`) and `PanelFilePreview` (`cwd = Some(working_dir)`).
+///
+/// The private upload tree stays outside the working-folder and home-folder grants,
+/// including when panels share a folder.
+pub(super) fn resolve_panel_file_location(
+    policy: &PanelFilePolicy,
+    uploads: &UploadRoots,
+    cwd: Option<&Path>,
+    node_id: &str,
+    panel_id: &str,
+    raw_path: &str,
+) -> Result<(PathBuf, PathBuf), &'static str> {
+    let requested = Path::new(raw_path);
+    if requested.components().any(|c| c == Component::ParentDir) {
+        return Err("invalid_path");
+    }
+    let candidate = if raw_path == "~" {
+        return Err("invalid_path");
+    } else if let Some(rest) = raw_path.strip_prefix("~/") {
+        let home = policy.home_dir.as_deref().ok_or("no_home_dir")?;
         if rest.is_empty() {
             return Err("invalid_path");
         }
-        return Ok(home.join(rest));
-    }
-    let path = Path::new(raw);
-    if !path.is_absolute() {
+        home.join(rest)
+    } else if requested.is_absolute() {
+        requested.to_path_buf()
+    } else if let Some(cwd) = cwd {
+        let canon_cwd = std::fs::canonicalize(cwd).map_err(|_| "no_working_folder")?;
+        canon_cwd.join(requested)
+    } else {
         return Err("relative_path");
-    }
-    Ok(path.to_path_buf())
-}
+    };
 
-fn classify_allowed_root(canon: &Path, policy: &PanelFilePolicy) -> Result<(PathBuf, PathBuf), &'static str> {
-    if let Some(temp_dir) = &policy.temp_dir
-        && let Ok(canon_temp) = std::fs::canonicalize(temp_dir)
-        && let Ok(rel) = canon.strip_prefix(&canon_temp)
-        && has_normal_components(rel)
-    {
-        return Ok((canon_temp, rel.to_path_buf()));
+    let canon = std::fs::canonicalize(&candidate).map_err(|_| "canonicalize_failed")?;
+    match uploads.scope(&canon, node_id, panel_id) {
+        UploadScope::Own(root, rel) => return Ok((root, rel)),
+        UploadScope::Other => return Err("private_upload_folder"),
+        UploadScope::Outside => {}
     }
+
     if let Some(home_dir) = &policy.home_dir
         && let Ok(canon_home) = std::fs::canonicalize(home_dir)
         && let Ok(rel) = canon.strip_prefix(&canon_home)
@@ -508,6 +524,23 @@ fn classify_allowed_root(canon: &Path, policy: &PanelFilePolicy) -> Result<(Path
         }
         return Ok((canon_home, rel.to_path_buf()));
     }
+
+    if let Some(cwd) = cwd
+        && let Ok(canon_cwd) = std::fs::canonicalize(cwd)
+        && let Ok(rel) = canon.strip_prefix(&canon_cwd)
+        && has_normal_components(rel)
+    {
+        return Ok((canon_cwd, rel.to_path_buf()));
+    }
+
+    if let Some(temp_dir) = &policy.temp_dir
+        && let Ok(canon_temp) = std::fs::canonicalize(temp_dir)
+        && let Ok(rel) = canon.strip_prefix(&canon_temp)
+        && has_normal_components(rel)
+    {
+        return Ok((canon_temp, rel.to_path_buf()));
+    }
+
     Err("outside_allowed_roots")
 }
 
@@ -1047,5 +1080,422 @@ mod tests {
         Config::save(&cfg_path, &cfg).expect("save");
         let loaded = Config::load(Some(&cfg_path)).expect("load");
         assert!(loaded.sync.allow_panel_file_fetch);
+    }
+
+    #[test]
+    fn sync_preview_serves_sibling_worktree_and_temp_files_for_working_folder_panel() {
+        let (_base, home, temp, _outside) = setup_roots();
+        let cwd = home.join("github/tide-pool");
+        let sibling = home.join("github/tide-pool-wt/briefs/s/1.png");
+        let temp_file = temp.join("agent-capture.png");
+        fs::create_dir_all(&cwd).expect("cwd");
+        fs::create_dir_all(sibling.parent().expect("sibling dir")).expect("sibling dir");
+        fs::write(&sibling, PNG_BYTES).expect("write sibling");
+        fs::write(&temp_file, PNG_BYTES).expect("write temp");
+
+        let policy = PanelFilePolicy::new(Some(home), Some(temp));
+        let client = PanelFileClientMeta::unknown();
+        let sibling_abs = sibling.to_string_lossy().into_owned();
+        let temp_abs = temp_file.to_string_lossy().into_owned();
+        let tilde_sibling = "~/github/tide-pool-wt/briefs/s/1.png".to_owned();
+
+        for path in [&sibling_abs, &tilde_sibling, &temp_abs] {
+            for request_cwd in [Some(cwd.as_path()), None] {
+                let (chunk, remainder) =
+                    open_validated_panel_file(&policy, &mk_req(1, path), true, request_cwd, &client).expect("allowed");
+                assert!(remainder.is_none());
+                assert_eq!(chunk.outcome, PanelFileOutcome::Ok as i32, "path={path}");
+                assert_eq!(chunk.data, PNG_BYTES, "path={path}");
+            }
+        }
+    }
+
+    struct RootMatrixFixture {
+        _base: TempDir,
+        home: PathBuf,
+        cwd: PathBuf,
+        external_cwd: PathBuf,
+        policy: PanelFilePolicy,
+        working_file: PathBuf,
+        sibling_file: PathBuf,
+        temp_file: PathBuf,
+        ssh_file: PathBuf,
+        horizon_file: PathBuf,
+        outside_file: PathBuf,
+        external_cwd_file: PathBuf,
+        own_upload: PathBuf,
+        other_upload: PathBuf,
+        link_working: PathBuf,
+        link_sibling: PathBuf,
+        link_temp: PathBuf,
+        link_own_upload: PathBuf,
+        link_outside: PathBuf,
+        link_ssh: PathBuf,
+        link_horizon: PathBuf,
+        link_other_upload: PathBuf,
+    }
+
+    impl RootMatrixFixture {
+        fn new() -> Self {
+            let (base, home, temp, outside) = setup_roots();
+            let home = fs::canonicalize(&home).expect("canon home");
+            let temp = fs::canonicalize(&temp).expect("canon temp");
+            let outside = fs::canonicalize(&outside).expect("canon outside");
+            let cwd = home.join("github/tide-pool");
+            let external_cwd = base.path().canonicalize().expect("base").join("external-work");
+            fs::create_dir_all(&cwd).expect("cwd");
+            fs::create_dir_all(&external_cwd).expect("external_cwd");
+
+            let write_png = |path: PathBuf| {
+                fs::create_dir_all(path.parent().expect("parent")).expect("parent");
+                fs::write(&path, PNG_BYTES).expect("write png");
+                path
+            };
+            let working_file = write_png(cwd.join("shot.png"));
+            let sibling_file = write_png(home.join("github/tide-pool-wt/briefs/s/1.png"));
+            let temp_file = write_png(temp.join("agent-capture.png"));
+            let ssh_file = write_png(home.join(".ssh/key.png"));
+            let horizon_file = write_png(home.join(".horizon/shot.png"));
+            let outside_file = write_png(outside.join("secret.png"));
+            let external_cwd_file = write_png(external_cwd.join("board.png"));
+
+            let uploads_root = upload_root(&home, None);
+            let node_dir = uploads_root.join(node_folder("home-1").expect("node"));
+            let upload_name = format!("{}.png", uuid::Uuid::new_v4());
+            let own_upload = write_png(
+                node_dir
+                    .join(panel_folder("home-1", "panel-1").expect("own"))
+                    .join(&upload_name),
+            );
+            let other_upload = write_png(
+                node_dir
+                    .join(panel_folder("home-1", "panel-2").expect("other"))
+                    .join(&upload_name),
+            );
+
+            let mk_link = |name: &str, target: &Path| {
+                let link = cwd.join(name);
+                symlink(target, &link).expect("symlink");
+                link
+            };
+            let link_working = mk_link("link-working.png", &working_file);
+            let link_sibling = mk_link("link-sibling.png", &sibling_file);
+            let link_temp = mk_link("link-temp.png", &temp_file);
+            let link_own_upload = mk_link("link-own-upload.png", &own_upload);
+            let link_outside = mk_link("link-outside.png", &outside_file);
+            let link_ssh = mk_link("link-ssh.png", &ssh_file);
+            let link_horizon = mk_link("link-horizon.png", &horizon_file);
+            let link_other_upload = mk_link("link-other-upload.png", &other_upload);
+
+            let policy = PanelFilePolicy::new(Some(home.clone()), Some(temp));
+            Self {
+                _base: base,
+                home,
+                cwd,
+                external_cwd,
+                policy,
+                working_file,
+                sibling_file,
+                temp_file,
+                ssh_file,
+                horizon_file,
+                outside_file,
+                external_cwd_file,
+                own_upload,
+                other_upload,
+                link_working,
+                link_sibling,
+                link_temp,
+                link_own_upload,
+                link_outside,
+                link_ssh,
+                link_horizon,
+                link_other_upload,
+            }
+        }
+
+        fn tilde(&self, path: &Path) -> String {
+            format!("~/{}", path.strip_prefix(&self.home).expect("in home").display())
+        }
+
+        fn shared_cases(&self) -> Vec<(&'static str, String, Result<(), &'static str>)> {
+            let abs = |p: &Path| p.to_string_lossy().into_owned();
+            vec![
+                ("abs working", abs(&self.working_file), Ok(())),
+                ("abs sibling", abs(&self.sibling_file), Ok(())),
+                ("abs temp", abs(&self.temp_file), Ok(())),
+                ("abs .ssh", abs(&self.ssh_file), Err("keys")),
+                ("abs .horizon", abs(&self.horizon_file), Err("horizon_state")),
+                ("abs own upload", abs(&self.own_upload), Ok(())),
+                (
+                    "abs other upload",
+                    abs(&self.other_upload),
+                    Err("private_upload_folder"),
+                ),
+                ("abs outside", abs(&self.outside_file), Err("outside_allowed_roots")),
+                ("tilde working", self.tilde(&self.working_file), Ok(())),
+                ("tilde sibling", self.tilde(&self.sibling_file), Ok(())),
+                ("tilde .ssh", "~/.ssh/key.png".into(), Err("keys")),
+                ("tilde .horizon", "~/.horizon/shot.png".into(), Err("horizon_state")),
+                ("tilde own upload", self.tilde(&self.own_upload), Ok(())),
+                (
+                    "tilde other upload",
+                    self.tilde(&self.other_upload),
+                    Err("private_upload_folder"),
+                ),
+                (
+                    "abs dotdot",
+                    format!("{}/../tide-pool-wt/briefs/s/1.png", self.cwd.display()),
+                    Err("invalid_path"),
+                ),
+                (
+                    "tilde dotdot",
+                    "~/github/tide-pool/../tide-pool-wt/briefs/s/1.png".into(),
+                    Err("invalid_path"),
+                ),
+                (
+                    "rel dotdot",
+                    "../tide-pool-wt/briefs/s/1.png".into(),
+                    Err("invalid_path"),
+                ),
+                ("link inside -> working", abs(&self.link_working), Ok(())),
+                ("link inside -> sibling", abs(&self.link_sibling), Ok(())),
+                ("link inside -> temp", abs(&self.link_temp), Ok(())),
+                ("link inside -> own upload", abs(&self.link_own_upload), Ok(())),
+                ("tilde link -> sibling", self.tilde(&self.link_sibling), Ok(())),
+                (
+                    "link escape -> outside",
+                    abs(&self.link_outside),
+                    Err("outside_allowed_roots"),
+                ),
+                ("link escape -> .ssh", abs(&self.link_ssh), Err("keys")),
+                ("link escape -> .horizon", abs(&self.link_horizon), Err("horizon_state")),
+                (
+                    "link escape -> other upload",
+                    abs(&self.link_other_upload),
+                    Err("private_upload_folder"),
+                ),
+                (
+                    "tilde link -> outside",
+                    self.tilde(&self.link_outside),
+                    Err("outside_allowed_roots"),
+                ),
+            ]
+        }
+    }
+
+    #[test]
+    fn sync_preview_and_fetch_share_root_matrix() {
+        let fx = RootMatrixFixture::new();
+        let mut svc = PanelFileNodeService::new(fx.policy.clone());
+        let expected_wire_refusal = uniform_refusal("home-1", "panel-1", 1);
+        let client = PanelFileClientMeta::unknown();
+        let desktop_client = PanelFileClientMeta {
+            software: "horizon-desktop".into(),
+            version: "0.2.7+a1b2c3d".into(),
+        };
+
+        for (label, path, expected) in fx.shared_cases() {
+            let req = mk_req(1, &path);
+            let with_cwd =
+                open_validated_panel_file(&fx.policy, &req, true, Some(&fx.cwd), &client).map(|(c, _)| c.data);
+            let without_cwd = open_validated_panel_file(&fx.policy, &req, true, None, &client).map(|(c, _)| c.data);
+            assert_eq!(with_cwd, without_cwd, "cwd Some/None diverged for {label} ({path})");
+            assert_eq!(
+                open_validated_panel_file(&fx.policy, &req, true, Some(&fx.cwd), &desktop_client).map(|(c, _)| c.data),
+                with_cwd,
+                "client metadata altered preview outcome for {label} ({path})"
+            );
+            assert_eq!(
+                open_validated_panel_file(&fx.policy, &req, true, None, &desktop_client).map(|(c, _)| c.data),
+                without_cwd,
+                "client metadata altered fetch outcome for {label} ({path})"
+            );
+            match expected {
+                Ok(()) => assert_eq!(with_cwd.as_deref(), Ok(PNG_BYTES), "expected Ok for {label}"),
+                Err(reason) => {
+                    assert_eq!(with_cwd, Err(reason), "expected reason {reason} for {label}");
+                    assert_eq!(svc.request(&req, true, true, Some(&fx.cwd)), expected_wire_refusal);
+                    assert_eq!(svc.request(&req, true, true, None), expected_wire_refusal);
+                }
+            }
+        }
+
+        let relative_cases: [(&str, &str, Result<(), &str>); 9] = [
+            ("rel working", "shot.png", Ok(())),
+            ("rel link -> working", "link-working.png", Ok(())),
+            ("rel link -> sibling", "link-sibling.png", Ok(())),
+            ("rel link -> temp", "link-temp.png", Ok(())),
+            ("rel link -> own upload", "link-own-upload.png", Ok(())),
+            ("rel link -> outside", "link-outside.png", Err("outside_allowed_roots")),
+            ("rel link -> .ssh", "link-ssh.png", Err("keys")),
+            ("rel link -> .horizon", "link-horizon.png", Err("horizon_state")),
+            (
+                "rel link -> other upload",
+                "link-other-upload.png",
+                Err("private_upload_folder"),
+            ),
+        ];
+        for (label, path, expected_with_cwd) in relative_cases {
+            let req = mk_req(1, path);
+            let with_cwd =
+                open_validated_panel_file(&fx.policy, &req, true, Some(&fx.cwd), &client).map(|(c, _)| c.data);
+            let without_cwd = open_validated_panel_file(&fx.policy, &req, true, None, &client).map(|(c, _)| c.data);
+            assert_eq!(
+                without_cwd,
+                Err("relative_path"),
+                "cwd=None must refuse relative {label}"
+            );
+            match expected_with_cwd {
+                Ok(()) => assert_eq!(with_cwd.as_deref(), Ok(PNG_BYTES), "expected Ok for {label}"),
+                Err(reason) => {
+                    assert_eq!(with_cwd, Err(reason), "expected reason {reason} for {label}");
+                    assert_eq!(svc.request(&req, true, true, Some(&fx.cwd)), expected_wire_refusal);
+                }
+            }
+        }
+
+        let ext_abs_req = mk_req(1, fx.external_cwd_file.to_string_lossy());
+        assert_eq!(
+            open_validated_panel_file(&fx.policy, &ext_abs_req, true, Some(&fx.external_cwd), &client)
+                .map(|(c, _)| c.data),
+            Ok(PNG_BYTES.to_vec())
+        );
+        assert_eq!(
+            open_validated_panel_file(&fx.policy, &ext_abs_req, true, None, &client).map(|(c, _)| c.data),
+            Err("outside_allowed_roots")
+        );
+        let ext_rel_req = mk_req(1, "board.png");
+        assert_eq!(
+            open_validated_panel_file(&fx.policy, &ext_rel_req, true, Some(&fx.external_cwd), &client)
+                .map(|(c, _)| c.data),
+            Ok(PNG_BYTES.to_vec())
+        );
+        assert_eq!(
+            open_validated_panel_file(&fx.policy, &ext_rel_req, true, None, &client).map(|(c, _)| c.data),
+            Err("relative_path")
+        );
+    }
+
+    fn capture_tracing_events(f: impl FnOnce()) -> Vec<std::collections::BTreeMap<String, String>> {
+        use std::collections::BTreeMap;
+        use std::sync::{Arc, Mutex};
+        use tracing::field::{Field, Visit};
+        use tracing::span::{Attributes, Id, Record};
+        use tracing::{Event, Metadata, Subscriber};
+
+        struct Recorder(BTreeMap<String, String>);
+        impl Visit for Recorder {
+            fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+                self.0.insert(field.name().to_string(), format!("{value:?}"));
+            }
+            fn record_str(&mut self, field: &Field, value: &str) {
+                self.0.insert(field.name().to_string(), value.to_string());
+            }
+        }
+
+        struct Capture(Arc<Mutex<Vec<BTreeMap<String, String>>>>);
+        impl Subscriber for Capture {
+            fn enabled(&self, _: &Metadata<'_>) -> bool {
+                true
+            }
+            fn new_span(&self, _: &Attributes<'_>) -> Id {
+                Id::from_u64(1)
+            }
+            fn record(&self, _: &Id, _: &Record<'_>) {}
+            fn record_follows_from(&self, _: &Id, _: &Id) {}
+            fn event(&self, event: &Event<'_>) {
+                let mut rec = Recorder(BTreeMap::new());
+                event.record(&mut rec);
+                self.0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(rec.0);
+            }
+            fn enter(&self, _: &Id) {}
+            fn exit(&self, _: &Id) {}
+        }
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        tracing::subscriber::with_default(Capture(Arc::clone(&events)), f);
+        let guard = events.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.clone()
+    }
+
+    #[test]
+    fn sync_refusal_logs_distinguish_preview_and_fetch_path_scope_and_client_metadata() {
+        let (_base, home, temp, outside) = setup_roots();
+        let cwd = home.join("project");
+        fs::create_dir_all(&cwd).expect("cwd");
+        let outside_file = outside.join("private-secret.png");
+        fs::write(&outside_file, PNG_BYTES).expect("outside");
+        let multi = home.join("multi.png");
+        let mut big = PNG_BYTES.to_vec();
+        big.resize(MAX_PANEL_FILE_CHUNK_BYTES + 128, b'X');
+        fs::write(&multi, &big).expect("multi");
+
+        let policy = PanelFilePolicy::new(Some(home), Some(temp));
+        let mut svc = PanelFileNodeService::new(policy.clone());
+        let desktop = PanelFileClientMeta {
+            software: "horizon-desktop".into(),
+            version: "0.2.7+a1b2c3d".into(),
+        };
+        let unknown = PanelFileClientMeta::unknown();
+        let refused_req = mk_req(10, outside_file.to_string_lossy());
+
+        let recorded = capture_tracing_events(|| {
+            let preview = svc.request_with_client(&refused_req, true, true, Some(&cwd), &desktop);
+            assert_eq!(preview.outcome, PanelFileOutcome::Refused as i32);
+            let fetch = svc.request_with_client(&refused_req, true, true, None, &unknown);
+            assert_eq!(fetch.outcome, PanelFileOutcome::Refused as i32);
+        });
+
+        assert_eq!(recorded.len(), 2);
+        assert_eq!(
+            recorded[0].get("path_scope").map(String::as_str),
+            Some("working_folder")
+        );
+        assert_eq!(
+            recorded[0].get("client_software").map(String::as_str),
+            Some("horizon-desktop")
+        );
+        assert_eq!(
+            recorded[0].get("client_version").map(String::as_str),
+            Some("0.2.7+a1b2c3d")
+        );
+        assert_eq!(
+            recorded[0].get("reason").map(String::as_str),
+            Some("outside_allowed_roots")
+        );
+        assert_eq!(recorded[1].get("path_scope").map(String::as_str), Some("home_wide"));
+        assert_eq!(
+            recorded[1].get("client_software").map(String::as_str),
+            Some(CLIENT_INFO_UNKNOWN)
+        );
+        assert_eq!(
+            recorded[1].get("client_version").map(String::as_str),
+            Some(CLIENT_INFO_UNKNOWN)
+        );
+        assert_eq!(
+            recorded[1].get("reason").map(String::as_str),
+            Some("outside_allowed_roots")
+        );
+        for ev in &recorded {
+            for val in ev.values() {
+                assert!(!val.contains("private-secret.png"), "file path leaked: {val}");
+            }
+        }
+
+        let multi_req = mk_req(11, multi.to_string_lossy());
+        let (_, preview_open) =
+            open_validated_panel_file(&policy, &multi_req, true, Some(&cwd), &desktop).expect("preview open");
+        let preview_open = preview_open.expect("multi-chunk preview");
+        assert_eq!(path_scope_label(preview_open.scoped), "working_folder");
+        assert_eq!(preview_open.client, desktop);
+
+        let (_, fetch_open) = open_validated_panel_file(&policy, &multi_req, true, None, &desktop).expect("fetch open");
+        let fetch_open = fetch_open.expect("multi-chunk fetch");
+        assert_eq!(path_scope_label(fetch_open.scoped), "home_wide");
+        assert_eq!(fetch_open.client, desktop);
     }
 }
