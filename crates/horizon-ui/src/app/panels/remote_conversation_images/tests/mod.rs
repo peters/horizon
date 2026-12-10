@@ -131,7 +131,7 @@ fn send_test_png(tx: &Sender<ConversationPictureDelivery>, req_id: u64, corr_id:
 
 #[test]
 fn away_remote_image_backend_decodes_cancels_and_respects_size_rule() {
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = crate::conversation_view::metrics_for_test(1.0, ResolvedTheme::Dark);
     let (box_h, fitted) = metrics.embed_image_box_size(2_000, 1_000, 720.0);
     assert!((fitted.x - 720.0).abs() < 0.01);
     assert!((fitted.y - 360.0).abs() < 0.01);
@@ -279,7 +279,7 @@ fn stamped_transient_failure_keeps_placeholder_retries_on_reconnect_and_invalida
     );
 
     let ctx = egui::Context::default();
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = crate::conversation_view::metrics_for_test(1.0, ResolvedTheme::Dark);
     let run_frame = |cache: &mut ConversationImageCache, emb: &Embed, rev: u64| {
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             cache.begin_frame(ui.ctx());

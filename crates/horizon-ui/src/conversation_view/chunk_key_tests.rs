@@ -202,7 +202,7 @@ fn streaming_ordered_list_with_chunked_paragraph_9_to_10_rewraps_without_overflo
     let _ = run_frame(&ctx, size, &mut view, &doc10, options);
     let col_w_10 = view.last_layout().column_rect.map_or(col_w, |rect| rect.width());
     let mut marker_col_10 = 0.0_f32;
-    let metrics = super::style::ConversationMetrics::for_zoom(options.zoom, crate::theme::current_theme());
+    let metrics = super::style::ConversationMetrics::for_view(size.x, options.zoom, crate::theme::current_theme());
     let _ = probe_ctx
         .run_ui(egui::RawInput::default(), |ui| {
             marker_col_10 = super::blocks::ordered_marker_col_width(ui, 1, 10, col_w_10, &metrics);
