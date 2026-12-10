@@ -4,6 +4,7 @@ use horizon_core::{Attention, PanelKind, SshConnectionStatus, agent_definition};
 use crate::theme;
 
 mod badges;
+mod context;
 pub(super) mod details;
 pub(super) mod head;
 pub(super) mod mirror;
@@ -12,6 +13,7 @@ mod titlebar;
 pub(super) mod tool;
 pub(super) mod view_toggle;
 
+pub(super) use context::{ContextChip, ContextReadout, context_readouts, unix_now_ms};
 pub(super) use details::{
     COPIED_FEEDBACK_SECS, DetailsCollectInput, collect_panel_details, paint_details_drawer, prepare_details_drawer,
     show_details_tool,
@@ -41,6 +43,8 @@ pub(super) use view_toggle::{ViewToggleGalleyCache, ViewToggleRects, layout_view
 
 use super::util::short_session_id;
 use badges::{HISTORY_FONT_SIZE, format_history_text};
+use context::CONTEXT_FONT_SIZE;
+use head::SESSION_ID_GAP;
 use status::ssh_status_label;
 
 #[derive(Clone, Copy)]
@@ -60,6 +64,8 @@ pub(super) struct PanelChrome<'a> {
     /// Current agent session id; when `Some` a plain monospace short id is
     /// painted after the title.
     pub session_id: Option<&'a str>,
+    /// Context readout of an agent panel; painted after the session id when both fit.
+    pub context: Option<ContextChip<'a>>,
     /// Right edge of the row-2 view tabs (or `0.0` when there is no row 2).
     pub row2_tabs_right: f32,
     /// Mirrored panel head items (`None` for local panels).
@@ -180,7 +186,19 @@ pub(super) fn paint_panel_chrome(
             .ceil()
     });
 
-    let layout = HeadLayout::compute(
+    let context_width = chrome.context.map(|chip| {
+        painter
+            .layout_no_wrap(
+                chip.text.to_owned(),
+                FontId::monospace(CONTEXT_FONT_SIZE),
+                theme::FG_DIM(),
+            )
+            .size()
+            .x
+            .ceil()
+    });
+
+    let (layout, context_fits) = layout_with_context(
         chrome.head,
         HeadLayoutInput {
             has_workspace_accent: chrome.workspace_accent.is_some(),
@@ -193,7 +211,13 @@ pub(super) fn paint_panel_chrome(
             mirror: chrome.mirror,
             static_widths,
         },
+        context_width,
     );
+    let context = chrome
+        .context
+        .zip(session_id_width)
+        .filter(|_| context_fits)
+        .map(|(chip, id_width)| (chip, id_width + SESSION_ID_GAP));
 
     // 1. Body fill (flat PANEL_BG, radius 10).
     painter.rect_filled(
@@ -225,9 +249,31 @@ pub(super) fn paint_panel_chrome(
     }
 
     // 5. Row-1 contents (accent dot, title, session id, status, tools, close).
-    titlebar::paint_titlebar_contents(ui, &painter, chrome, &layout, history_text.as_deref(), accent);
+    titlebar::paint_titlebar_contents(ui, &painter, chrome, &layout, history_text.as_deref(), context, accent);
 
     layout
+}
+
+/// Lays out the head with the context readout after the session id. When the two do not fit together, the
+/// session id stays alone, as in a panel without a readout. Returns the layout and whether the readout fits.
+fn layout_with_context(head: PanelHead, input: HeadLayoutInput, context_width: Option<f32>) -> (HeadLayout, bool) {
+    if let Some(both) = input
+        .session_id_width
+        .zip(context_width)
+        .map(|(id, context)| id + SESSION_ID_GAP + context)
+    {
+        let layout = HeadLayout::compute(
+            head,
+            HeadLayoutInput {
+                session_id_width: Some(both),
+                ..input
+            },
+        );
+        if layout.session_id_fits {
+            return (layout, true);
+        }
+    }
+    (HeadLayout::compute(head, input), false)
 }
 
 #[cfg(test)]
@@ -237,6 +283,48 @@ mod tests {
 
     use super::titlebar::panel_title_color;
     use super::{PANEL_CORNER_RADIUS, head_corner_radius, panel_border_stroke, panel_chrome_accent};
+
+    #[test]
+    fn context_readout_follows_the_session_id_and_yields_to_it_in_a_narrow_head() {
+        use egui::{Pos2, Rect, Vec2};
+        use horizon_core::Attention;
+
+        use super::{HeadLayoutInput, PanelHead, SESSION_ID_GAP, StaticLabelWidths, layout_with_context};
+
+        let layout_for = |width: f32, context_width: Option<f32>| {
+            let panel = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(width, 400.0));
+            layout_with_context(
+                PanelHead::for_rect(panel, true),
+                HeadLayoutInput {
+                    has_workspace_accent: true,
+                    attention: Attention::Done,
+                    ssh_label_width: None,
+                    session_id_width: Some(54.0),
+                    history_width: Some(50.0),
+                    show_cast: cfg!(target_os = "linux"),
+                    row2_tabs_right: 0.0,
+                    mirror: None,
+                    static_widths: StaticLabelWidths::approx_default(),
+                },
+                context_width,
+            )
+        };
+
+        let (plain, plain_fits) = layout_for(600.0, None);
+        assert!(plain.session_id_fits && !plain_fits);
+        let (wide, wide_fits) = layout_for(600.0, Some(60.0));
+        assert!(wide.session_id_fits && wide_fits);
+        assert!((plain.title_max_right - wide.title_max_right - (SESSION_ID_GAP + 60.0)).abs() <= f32::EPSILON);
+
+        // Too narrow for both: the head is the same as without a readout.
+        let narrow_width = (150_u16..600)
+            .map(f32::from)
+            .find(|width| layout_for(*width, None).0.session_id_fits)
+            .expect("a width where the session id fits");
+        let (narrow, narrow_fits) = layout_for(narrow_width, Some(60.0));
+        assert!(narrow.session_id_fits && !narrow_fits);
+        assert!((narrow.title_max_right - layout_for(narrow_width, None).0.title_max_right).abs() <= f32::EPSILON);
+    }
 
     #[test]
     fn focused_panel_border_is_stronger_than_unfocused() {
@@ -310,6 +398,7 @@ mod tests {
                                 ssh_status: Some(ssh_status),
                                 ssh_status_attempt,
                                 session_id: None,
+                                context: None,
                                 row2_tabs_right: 0.0,
                                 mirror: None,
                             };

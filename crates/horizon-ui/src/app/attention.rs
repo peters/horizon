@@ -26,6 +26,7 @@ use crate::theme;
 
 use self::worker::AttentionWorker;
 use super::HorizonApp;
+use super::panel_chrome::{ContextReadout, context_readouts};
 
 /// How often the work ledgers of the agent panels are read at most.
 pub(super) const INTERVAL: Duration = Duration::from_millis(500);
@@ -62,6 +63,7 @@ pub(in crate::app) struct AttentionState {
     watched_panels: Vec<WatchedAgentPanel>,
     git_targets: Vec<WatchedPanelGitTarget>,
     git_facts: HashMap<String, PanelGitFacts>,
+    context_readouts: HashMap<String, ContextReadout>,
     briefs: HashMap<String, AgentBrief>,
     prompt_details: HashMap<String, PromptDetail>,
     pending_restarts: HashSet<PanelId>,
@@ -98,6 +100,7 @@ impl AttentionState {
         self.watched_panels.clear();
         self.git_targets.clear();
         self.git_facts.clear();
+        self.context_readouts.clear();
         self.briefs.clear();
         self.prompt_details.clear();
         self.pending_restarts.clear();
@@ -185,6 +188,11 @@ impl AttentionState {
     /// Cached worker-resolved Git branch and pull request for `panel`.
     pub(in crate::app) fn git_facts(&self, panel: &str) -> Option<&PanelGitFacts> {
         self.git_facts.get(panel)
+    }
+
+    /// The context readout of `panel`, when its transcript gives the context of its last request.
+    pub(in crate::app) fn context_readout(&self, panel: &str) -> Option<&ContextReadout> {
+        self.context_readouts.get(panel)
     }
 
     /// Cached worker-resolved in-memory agent brief for `panel`.
@@ -409,6 +417,7 @@ impl HorizonApp {
                 || !self.attention.prompt_details.is_empty())
         {
             self.attention.git_facts.clear();
+            self.attention.context_readouts.clear();
             self.attention.briefs.clear();
             self.attention.prompt_details.clear();
             cleared = true;
@@ -482,6 +491,7 @@ impl HorizonApp {
             }
             let facts_changed = self.attention.git_facts != git_facts;
             if facts_changed {
+                self.attention.context_readouts = context_readouts(&git_facts);
                 self.attention.git_facts = git_facts;
             }
             let briefs_changed = self.attention.briefs != briefs;

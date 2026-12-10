@@ -268,7 +268,11 @@ impl SessionFactsCache {
                 .map_or_else(RawSessionGitFacts::default, |r| r.ledger.git_facts());
             let scanned = self.resolve_session_facts(user_home, target.kind, sid, owned_record.as_ref());
             let facts = resolve_panel_git_facts(folder_branch.as_deref(), &ledger_facts, &scanned.facts);
-            if facts.branch.is_some() || facts.pull_request.is_some() || facts.model_in_use.is_some() {
+            if facts.branch.is_some()
+                || facts.pull_request.is_some()
+                || facts.model_in_use.is_some()
+                || facts.context_use.is_some()
+            {
                 git_facts.insert(target.local_id.clone(), facts);
             }
             if !scanned.brief.is_empty() {
@@ -316,6 +320,9 @@ impl SessionFactsCache {
             }
             if scanned.facts.model_in_use.is_none() {
                 scanned.facts.model_in_use = from_store.facts.model_in_use;
+            }
+            if scanned.facts.context_use.is_none() {
+                scanned.facts.context_use = from_store.facts.context_use;
             }
             if scanned.brief.is_empty() {
                 scanned.brief = from_store.brief;
@@ -1175,6 +1182,7 @@ mod tests {
             branch: Some(branch.into()),
             pull_request: pr.map(str::to_owned),
             model_in_use: None,
+            context_use: None,
         };
         let targets = vec![
             mk_target("p-claude", PanelKind::Claude, Some(repo_dir.clone()), claude_sid),
