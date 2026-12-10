@@ -3,17 +3,20 @@
 //! An uploaded file is a temporary file. The home deletes only files with the names that it writes itself, through
 //! an open handle of the folder. It never follows a link and never deletes a folder that it did not empty.
 
-use std::collections::{HashMap, HashSet};
-use std::ffi::CStr;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::{CStr, OsStr, OsString};
 use std::fmt::Write as _;
 use std::fs::File;
 use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::MetadataExt as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use horizon_sync_protocol::{PanelFileDiscardOutcome, PanelFileOutcome, validate_sync_id};
-use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, fstat, fstatvfs, mkdirat, openat, statat, unlinkat};
+use rustix::fs::{
+    AtFlags, CWD, Dir, FileType, Mode, OFlags, fstat, fstatvfs, mkdirat, openat, readlinkat, statat, unlinkat,
+};
 use rustix::io::Errno;
 use rustix::process::getuid;
 use sha2::{Digest as _, Sha256};
@@ -161,32 +164,187 @@ fn child(parent: &OwnedFd, name: &str, private: bool) -> Result<OwnedFd, Errno> 
     Ok(dir)
 }
 
+/// Opened handle of one panel's verified private upload folder together with its
+/// canonical path and the `(dev, ino)` identities of every opened directory along the chain.
+pub(crate) struct OpenedPanelFolder {
+    pub(crate) dir: File,
+    pub(crate) canonical_path: PathBuf,
+    pub(crate) ancestor_ids: Vec<(u64, u64)>,
+}
+
 /// The cache folder of the user that holds `root`.
 fn cache_dir_of(root: &Path) -> Option<&Path> {
     root.parent().and_then(Path::parent).filter(|p| p.is_absolute())
 }
 
+fn open_step_dir(parent: &File, name: &OsStr, allow_search_only: bool) -> Result<File, Errno> {
+    match openat(parent, name, DIRECTORY, Mode::empty()) {
+        Ok(fd) => Ok(File::from(fd)),
+        #[cfg(target_os = "linux")]
+        Err(Errno::ACCESS) if allow_search_only => {
+            openat(parent, name, DIRECTORY | OFlags::PATH, Mode::empty()).map(File::from)
+        }
+        Err(err) => {
+            let _ = allow_search_only;
+            Err(err)
+        }
+    }
+}
+
+fn open_directory_chain(path: &Path) -> Result<(File, Vec<(u64, u64)>), Errno> {
+    if !path.is_absolute() {
+        return Err(Errno::INVAL);
+    }
+    let mut dir = File::from(openat(CWD, "/", DIRECTORY, Mode::empty())?);
+    let meta = dir.metadata().map_err(|_| Errno::IO)?;
+    let mut ids = vec![(meta.dev(), meta.ino())];
+    let parts: Vec<&OsStr> = path
+        .components()
+        .filter_map(|part| match part {
+            Component::RootDir => None,
+            Component::Normal(name) => Some(Ok(name)),
+            _ => Some(Err(Errno::INVAL)),
+        })
+        .collect::<Result<_, _>>()?;
+    for (idx, part) in parts.iter().enumerate() {
+        let is_last = idx + 1 == parts.len();
+        dir = open_step_dir(&dir, part, !is_last)?;
+        let meta = dir.metadata().map_err(|_| Errno::IO)?;
+        ids.push((meta.dev(), meta.ino()));
+    }
+    Ok((dir, ids))
+}
+
+enum PrefixPart {
+    ParentDir,
+    Normal(OsString),
+}
+
+fn push_prefix_parts(pending: &mut VecDeque<PrefixPart>, path: &Path) -> bool {
+    const MAX_PREFIX_COMPONENTS: usize = 256;
+    let mut added = Vec::new();
+    for part in path.components() {
+        match part {
+            Component::RootDir | Component::CurDir => {}
+            Component::ParentDir => added.push(PrefixPart::ParentDir),
+            Component::Normal(name) => added.push(PrefixPart::Normal(name.to_os_string())),
+            Component::Prefix(_) => return false,
+        }
+    }
+    if pending.len().saturating_add(added.len()) > MAX_PREFIX_COMPONENTS {
+        return false;
+    }
+    for part in added.into_iter().rev() {
+        pending.push_front(part);
+    }
+    true
+}
+
+fn collect_prefix_dir_identities(path: &Path, ids: &mut Vec<(u64, u64)>) {
+    const MAX_PREFIX_SYMLINK_HOPS: usize = 16;
+    if !path.is_absolute() {
+        return;
+    }
+    let Ok(slash) = openat(CWD, "/", DIRECTORY, Mode::empty()).map(File::from) else {
+        return;
+    };
+    let mut stack = vec![slash];
+    let mut pending = VecDeque::new();
+    if !push_prefix_parts(&mut pending, path) {
+        return;
+    }
+    let mut hops: usize = 0;
+
+    while let Some(part) = pending.pop_front() {
+        match part {
+            PrefixPart::ParentDir => {
+                if stack.len() > 1 {
+                    stack.pop();
+                }
+            }
+            PrefixPart::Normal(name) => {
+                let Some(cur) = stack.last() else {
+                    break;
+                };
+                let Ok(st) = statat(cur, name.as_os_str(), AtFlags::SYMLINK_NOFOLLOW) else {
+                    break;
+                };
+                match FileType::from_raw_mode(st.st_mode) {
+                    FileType::Symlink => {
+                        if hops >= MAX_PREFIX_SYMLINK_HOPS {
+                            break;
+                        }
+                        hops += 1;
+                        let Ok(target) = readlinkat(cur, name.as_os_str(), Vec::new()) else {
+                            break;
+                        };
+                        let target_path = Path::new(OsStr::from_bytes(target.as_bytes()));
+                        if target_path.is_absolute() {
+                            stack.truncate(1);
+                        }
+                        if !push_prefix_parts(&mut pending, target_path) {
+                            break;
+                        }
+                    }
+                    FileType::Directory => {
+                        let allow_search_only = !pending.is_empty();
+                        let Ok(next) = open_step_dir(cur, name.as_os_str(), allow_search_only) else {
+                            break;
+                        };
+                        if let Ok(meta) = next.metadata() {
+                            let id = (meta.dev(), meta.ino());
+                            if !ids.contains(&id) {
+                                ids.push(id);
+                            }
+                        }
+                        stack.push(next);
+                    }
+                    _ => break,
+                }
+            }
+        }
+    }
+}
+
 /// Open the folder `root` when it exists. The path to the cache folder of the user can go through a link, for
 /// example a home folder or a cache folder on a different disk. The two folders of Horizon below it cannot.
 fn open_existing_root(root: &Path) -> Option<OwnedFd> {
+    open_existing_upload_root(root).map(OwnedFd::from)
+}
+
+/// Open the current cache upload root (`<canon_cache>/horizon/panel-files`) when it exists,
+/// without following links below the user cache folder.
+pub(crate) fn open_existing_upload_root(root: &Path) -> Option<File> {
     let cache = cache_dir_of(root)?.canonicalize().ok()?;
-    let mut dir = open_directory(&cache).ok()?;
+    let (mut dir, _) = open_directory_chain(&cache).ok()?;
     for name in CACHE_FOLDERS {
-        dir = openat(&dir, name, DIRECTORY, Mode::empty()).ok()?;
+        dir = File::from(openat(&dir, name, DIRECTORY, Mode::empty()).ok()?);
     }
     Some(dir)
 }
 
+/// Open the legacy upload root (`<canon_home>/.horizon-panel-files`) when it exists,
+/// without following links below the user home folder.
+pub(crate) fn open_existing_old_upload_root(home: &Path) -> Option<File> {
+    let canon_home = home.canonicalize().ok()?;
+    let (home_dir, _) = open_directory_chain(&canon_home).ok()?;
+    openat(&home_dir, OLD_UPLOADS, DIRECTORY, Mode::empty())
+        .ok()
+        .map(File::from)
+}
+
 /// Open an existing panel folder below `root` without following any link below the user cache folder,
-/// checking ownership against `expected_uid`. Returns the folder handle and its real path.
+/// checking ownership against `expected_uid`. Returns the folder handle, its real path, and the
+/// `(dev, ino)` identities of every opened directory along the chain.
 pub(crate) fn open_existing_panel_folder_for_uid(
     root: &Path,
     folders: [&str; 2],
     expected_uid: u32,
-) -> Result<(OwnedFd, PathBuf), Errno> {
+) -> Result<OpenedPanelFolder, Errno> {
     let cache = cache_dir_of(root).ok_or(Errno::INVAL)?;
     let mut path = cache.canonicalize().map_err(|_| Errno::NOENT)?;
-    let mut dir = open_directory(&path)?;
+    let (mut dir, mut ancestor_ids) = open_directory_chain(&path)?;
+    collect_prefix_dir_identities(cache, &mut ancestor_ids);
     let [node, panel] = folders;
     for (name, private) in [
         (CACHE_FOLDERS[0], false),
@@ -194,51 +352,73 @@ pub(crate) fn open_existing_panel_folder_for_uid(
         (node, true),
         (panel, true),
     ] {
-        dir = openat(&dir, name, DIRECTORY, Mode::empty())?;
-        owned_directory_for_uid(&dir, private, expected_uid)?;
+        let fd = openat(&dir, name, DIRECTORY, Mode::empty())?;
+        owned_directory_for_uid(&fd, private, expected_uid)?;
+        dir = File::from(fd);
+        let meta = dir.metadata().map_err(|_| Errno::IO)?;
+        let id = (meta.dev(), meta.ino());
+        if !ancestor_ids.contains(&id) {
+            ancestor_ids.push(id);
+        }
         path.push(name);
     }
-    Ok((dir, path))
+    Ok(OpenedPanelFolder {
+        dir,
+        canonical_path: path,
+        ancestor_ids,
+    })
 }
 
 /// Open an existing panel folder below `root` without following any link below the user cache folder.
 pub(super) fn open_existing_panel_folder(root: &Path, folders: [&str; 2]) -> Result<OwnedFd, Errno> {
-    open_existing_panel_folder_for_uid(root, folders, getuid().as_raw()).map(|(dir, _)| dir)
+    open_existing_panel_folder_for_uid(root, folders, getuid().as_raw()).map(|opened| OwnedFd::from(opened.dir))
 }
 
 /// The expected real path of `root` (`<canon_cache>/horizon/panel-files`), even before `root` exists.
-pub(crate) fn expected_upload_root(root: &Path) -> Option<PathBuf> {
+fn expected_upload_root(root: &Path) -> Option<PathBuf> {
     let cache = cache_dir_of(root)?;
     let base = cache.canonicalize().unwrap_or_else(|_| cache.to_path_buf());
     Some(base.join(CACHE_FOLDERS[0]).join(CACHE_FOLDERS[1]))
 }
 
 /// The expected path of a panel folder below `root` when `root` has not been created yet.
-pub(crate) fn expected_panel_folder(root: &Path, folders: [&str; 2]) -> Option<PathBuf> {
+pub(super) fn expected_panel_folder(root: &Path, folders: [&str; 2]) -> Option<PathBuf> {
     let [node, panel] = folders;
     Some(expected_upload_root(root)?.join(node).join(panel))
 }
 
 /// Open an existing panel folder of earlier versions below `home` without following links inside `home`,
-/// checking ownership against `expected_uid`. Returns the folder handle and its real path.
+/// checking ownership against `expected_uid`. Returns the folder handle, its real path, and the
+/// `(dev, ino)` identities of every opened directory along the chain.
 pub(crate) fn open_existing_old_panel_folder_for_uid(
     home: &Path,
     panel: &str,
     expected_uid: u32,
-) -> Result<(OwnedFd, PathBuf), Errno> {
+) -> Result<OpenedPanelFolder, Errno> {
     let mut path = home.canonicalize().map_err(|_| Errno::NOENT)?;
-    let mut dir = open_directory(&path)?;
+    let (mut dir, mut ancestor_ids) = open_directory_chain(&path)?;
+    collect_prefix_dir_identities(home, &mut ancestor_ids);
     for name in [OLD_UPLOADS, panel] {
-        dir = openat(&dir, name, DIRECTORY, Mode::empty())?;
-        owned_directory_for_uid(&dir, true, expected_uid)?;
+        let fd = openat(&dir, name, DIRECTORY, Mode::empty())?;
+        owned_directory_for_uid(&fd, true, expected_uid)?;
+        dir = File::from(fd);
+        let meta = dir.metadata().map_err(|_| Errno::IO)?;
+        let id = (meta.dev(), meta.ino());
+        if !ancestor_ids.contains(&id) {
+            ancestor_ids.push(id);
+        }
         path.push(name);
     }
-    Ok((dir, path))
+    Ok(OpenedPanelFolder {
+        dir,
+        canonical_path: path,
+        ancestor_ids,
+    })
 }
 
 /// Open an existing panel folder of earlier versions below `home` without following links inside `home`.
 pub(super) fn open_existing_old_panel_folder(home: &Path, panel: &str) -> Result<OwnedFd, Errno> {
-    open_existing_old_panel_folder_for_uid(home, panel, getuid().as_raw()).map(|(dir, _)| dir)
+    open_existing_old_panel_folder_for_uid(home, panel, getuid().as_raw()).map(|opened| OwnedFd::from(opened.dir))
 }
 
 /// Remove one regular upload file of the home user inside an open panel folder handle.

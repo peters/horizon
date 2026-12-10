@@ -417,11 +417,14 @@ mod tests {
         own_scope: PanelUploadScope,
         wrong_uid_scope: PanelUploadScope,
         own_dir: PathBuf,
+        other_dir: PathBuf,
+        node_dir: String,
         own_panel_dir: String,
         other_panel_dir: String,
         own_png: PathBuf,
         own_old_png: PathBuf,
         other_png: PathBuf,
+        other_old_png: PathBuf,
         own_non_image: PathBuf,
         own_huge: PathBuf,
         own_part: PathBuf,
@@ -460,7 +463,9 @@ mod tests {
         let old_root = home_dir.join(OLD_UPLOADS);
         create_private_dir(&old_root);
         let own_old_dir = old_root.join(&own_panel_dir);
+        let other_old_dir = old_root.join(&other_panel_dir);
         create_private_dir(&own_old_dir);
+        create_private_dir(&other_old_dir);
 
         let own_png = own_dir.join("11111111-1111-4111-8111-111111111111.png");
         fs::write(&own_png, make_png(32, 24)).expect("write own upload");
@@ -468,6 +473,13 @@ mod tests {
         fs::write(&own_old_png, make_png(24, 20)).expect("write legacy own upload");
         let other_png = other_dir.join("33333333-3333-4333-8333-333333333333.png");
         fs::write(&other_png, make_png(24, 24)).expect("write other panel upload");
+        let other_old_png = other_old_dir.join("34343434-3434-4343-8343-343434343434.png");
+        fs::write(&other_old_png, make_png(24, 24)).expect("write legacy other panel upload");
+
+        let rel_upload_root = root.strip_prefix(&home_dir).expect("upload root under home");
+        std::os::unix::fs::symlink(rel_upload_root, home_dir.join("rel-upload-alias")).expect("rel upload alias");
+        std::os::unix::fs::symlink(OLD_UPLOADS, home_dir.join("rel-old-upload-alias")).expect("rel old alias");
+        std::os::unix::fs::symlink(&other_dir, home_dir.join("sent-other-upload-alias")).expect("sent other alias");
         let own_non_image = own_dir.join("44444444-4444-4444-8444-444444444444.png");
         fs::write(&own_non_image, b"plain text inside upload folder").expect("write non-image upload");
         let own_huge = own_dir.join("55555555-5555-4555-8555-555555555555.png");
@@ -496,11 +508,14 @@ mod tests {
             own_scope,
             wrong_uid_scope,
             own_dir,
+            other_dir,
+            node_dir,
             own_panel_dir,
             other_panel_dir,
             own_png,
             own_old_png,
             other_png,
+            other_old_png,
             own_non_image,
             own_huge,
             own_part,
@@ -592,6 +607,12 @@ mod tests {
                 fixture.other_png.display().to_string(),
                 PictureVerdict::NotAllowed,
             ),
+            (
+                "another_panels_legacy_upload_refused_when_launch_cwd_is_home",
+                Some(fixture.home_dir.clone()),
+                fixture.other_old_png.display().to_string(),
+                PictureVerdict::NotAllowed,
+            ),
         ] {
             cases.push(make_upload_parity_case(
                 name,
@@ -602,7 +623,221 @@ mod tests {
                 expected,
             ));
         }
+
         cases.extend([other_via_sent, transient_upload]);
+        append_upload_alias_isolation_cases(cases, work_dir, fixture);
+        #[cfg(target_os = "macos")]
+        {
+            append_macos_case_parity_cases(cases, work_dir, fixture);
+            append_macos_nfd_parity_cases(cases, work_dir, fixture);
+        }
+    }
+
+    #[cfg(unix)]
+    fn append_upload_alias_isolation_cases(
+        cases: &mut Vec<ParityCase>,
+        work_dir: &std::path::Path,
+        fixture: &UploadParityFixture,
+    ) {
+        let cwd = Some(work_dir.to_path_buf());
+        for (name, launch_cwd, asset) in [
+            (
+                "another_panels_upload_via_relative_symlink_in_home_refused",
+                Some(fixture.home_dir.clone()),
+                format!(
+                    "rel-upload-alias/{}/{}/33333333-3333-4333-8333-333333333333.png",
+                    fixture.node_dir, fixture.other_panel_dir
+                ),
+            ),
+            (
+                "another_panels_legacy_upload_via_relative_symlink_in_home_refused",
+                Some(fixture.home_dir.clone()),
+                format!(
+                    "rel-old-upload-alias/{}/34343434-3434-4343-8343-343434343434.png",
+                    fixture.other_panel_dir
+                ),
+            ),
+            (
+                "another_panels_upload_refused_when_launch_cwd_is_other_panel_dir",
+                Some(fixture.other_dir.clone()),
+                "33333333-3333-4333-8333-333333333333.png".to_owned(),
+            ),
+        ] {
+            cases.push(make_upload_parity_case(
+                name,
+                launch_cwd,
+                cwd.clone(),
+                &fixture.own_scope,
+                asset,
+                PictureVerdict::NotAllowed,
+            ));
+        }
+
+        let sent_symlink_other = fixture
+            .home_dir
+            .join("sent-other-upload-alias/33333333-3333-4333-8333-333333333333.png");
+        let mut other_via_sent_symlink = make_upload_parity_case(
+            "another_panels_upload_via_symlink_ancestor_in_agent_sent_refused",
+            cwd.clone(),
+            cwd,
+            &fixture.own_scope,
+            sent_symlink_other.display().to_string(),
+            PictureVerdict::NotAllowed,
+        );
+        other_via_sent_symlink
+            .agent_sent_files
+            .push(AssetRef::new(sent_symlink_other.display().to_string()));
+        cases.push(other_via_sent_symlink);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn append_macos_case_parity_cases(
+        cases: &mut Vec<ParityCase>,
+        work_dir: &std::path::Path,
+        fixture: &UploadParityFixture,
+    ) {
+        let cwd = Some(work_dir.to_path_buf());
+        let home_cwd = Some(fixture.home_dir.clone());
+        let cur_changed_rel = format!(
+            "library/caches/Horizon/panel-files/{}/{}/33333333-3333-4333-8333-333333333333.png",
+            fixture.node_dir, fixture.other_panel_dir
+        );
+        let cur_changed_abs = format!("{}/{cur_changed_rel}", fixture.home_dir.display());
+        let old_changed_rel = format!(
+            ".HORIZON-panel-files/{}/34343434-3434-4343-8343-343434343434.png",
+            fixture.other_panel_dir
+        );
+        let old_changed_abs = format!("{}/{old_changed_rel}", fixture.home_dir.display());
+        let own_cur_changed_abs = format!(
+            "{}/library/caches/Horizon/panel-files/{}/{}/11111111-1111-4111-8111-111111111111.png",
+            fixture.home_dir.display(),
+            fixture.node_dir,
+            fixture.own_panel_dir
+        );
+        let own_old_changed_abs = format!(
+            "{}/.HORIZON-panel-files/{}/22222222-2222-4222-8222-222222222222.png",
+            fixture.home_dir.display(),
+            fixture.own_panel_dir
+        );
+
+        for (name, asset, expected) in [
+            (
+                "macos_own_upload_changed_case_abs_served",
+                own_cur_changed_abs,
+                PictureVerdict::Allow,
+            ),
+            (
+                "macos_own_legacy_upload_changed_case_abs_served",
+                own_old_changed_abs,
+                PictureVerdict::Allow,
+            ),
+            (
+                "macos_other_upload_changed_case_abs_when_cwd_is_home",
+                cur_changed_abs.clone(),
+                PictureVerdict::NotAllowed,
+            ),
+            (
+                "macos_other_upload_changed_case_rel_when_cwd_is_home",
+                cur_changed_rel,
+                PictureVerdict::NotAllowed,
+            ),
+            (
+                "macos_other_legacy_upload_changed_case_abs_when_cwd_is_home",
+                old_changed_abs,
+                PictureVerdict::NotAllowed,
+            ),
+            (
+                "macos_other_legacy_upload_changed_case_rel_when_cwd_is_home",
+                old_changed_rel,
+                PictureVerdict::NotAllowed,
+            ),
+        ] {
+            cases.push(make_upload_parity_case(
+                name,
+                home_cwd.clone(),
+                cwd.clone(),
+                &fixture.own_scope,
+                asset,
+                expected,
+            ));
+        }
+
+        let mut changed_case_sent = make_upload_parity_case(
+            "macos_other_upload_changed_case_refused_even_if_agent_sent",
+            cwd.clone(),
+            cwd,
+            &fixture.own_scope,
+            cur_changed_abs.clone(),
+            PictureVerdict::NotAllowed,
+        );
+        changed_case_sent.agent_sent_files.push(AssetRef::new(cur_changed_abs));
+        cases.push(changed_case_sent);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn append_macos_nfd_parity_cases(
+        cases: &mut Vec<ParityCase>,
+        work_dir: &std::path::Path,
+        fixture: &UploadParityFixture,
+    ) {
+        let cwd = Some(work_dir.to_path_buf());
+        let nfc_parent = fixture.home_dir.parent().expect("fixture base");
+        let composed_home = nfc_parent.join("caf\u{00e9}");
+        let decomposed_home = nfc_parent.join("cafe\u{0301}");
+        fs::create_dir_all(&composed_home).expect("mkdir nfc home");
+        let nfc_root = upload_root(&composed_home, None);
+        let nfc_other_dir = nfc_root.join(&fixture.node_dir).join(&fixture.other_panel_dir);
+        fs::create_dir_all(nfc_root.parent().expect("nfc horizon")).expect("mkdir nfc horizon");
+        for private_dir in [&nfc_root, &nfc_root.join(&fixture.node_dir), &nfc_other_dir] {
+            create_private_dir(private_dir);
+        }
+        let nfc_old_root = composed_home.join(OLD_UPLOADS);
+        let nfc_old_other = nfc_old_root.join(&fixture.other_panel_dir);
+        for private_dir in [&nfc_old_root, &nfc_old_other] {
+            create_private_dir(private_dir);
+        }
+        fs::write(
+            nfc_other_dir.join("35353535-3535-4535-8535-353535353535.png"),
+            make_png(20, 20),
+        )
+        .expect("write nfc cur upload");
+        fs::write(
+            nfc_old_other.join("36363636-3636-4636-8636-363636363636.png"),
+            make_png(20, 20),
+        )
+        .expect("write nfc old upload");
+        let nfc_own_scope =
+            PanelUploadScope::new(Some(nfc_root), Some(composed_home), "node-1", "p1").expect("nfc own scope");
+        let nfd_cur_abs = format!(
+            "{}/Library/Caches/horizon/panel-files/{}/{}/35353535-3535-4535-8535-353535353535.png",
+            decomposed_home.display(),
+            fixture.node_dir,
+            fixture.other_panel_dir
+        );
+        let nfd_old_abs = format!(
+            "{}/.horizon-panel-files/{}/36363636-3636-4636-8636-363636363636.png",
+            decomposed_home.display(),
+            fixture.other_panel_dir
+        );
+        for (name, asset) in [
+            (
+                "macos_other_upload_nfd_ancestor_refused_when_cwd_is_parent",
+                nfd_cur_abs,
+            ),
+            (
+                "macos_other_legacy_upload_nfd_ancestor_refused_when_cwd_is_parent",
+                nfd_old_abs,
+            ),
+        ] {
+            cases.push(make_upload_parity_case(
+                name,
+                Some(nfc_parent.to_path_buf()),
+                cwd.clone(),
+                &nfc_own_scope,
+                asset,
+                PictureVerdict::NotAllowed,
+            ));
+        }
     }
 
     #[cfg(unix)]

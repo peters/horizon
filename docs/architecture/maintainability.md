@@ -669,8 +669,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   image embeds, compact failure states, unknown-kind chips, and the
   budget-bounded, fixed-point GPU texture cache (`ConversationImageCache`) via
   `EmbedPainter`.
-  `horizon-core::conversation_assets` (`conversation_assets/mod.rs`, `resolve.rs`,
-  `upload.rs`, `worker.rs`, and `tests/`) and `horizon-core::picture` own component-by-component
+  `horizon-core::conversation_assets` (`conversation_assets/mod.rs`, `dir_identity.rs`,
+  `resolve.rs`, `upload.rs`, `worker.rs`, and `tests/`) and `horizon-core::picture` own component-by-component
   root-confined asset resolution, header-only dimension probing, bounded decoding,
   and the off-UI-thread `ConversationImageWorker`. `examples/conversation_gallery.rs`
   provides a standalone gallery (including `--images-demo` and `--zoom`),

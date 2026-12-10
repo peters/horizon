@@ -16,6 +16,7 @@
 //! - Enforces a file byte-size cap before reading and image dimension/pixel caps
 //!   during header probe and decode.
 
+mod dir_identity;
 mod resolve;
 mod upload;
 mod worker;

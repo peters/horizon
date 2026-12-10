@@ -314,18 +314,31 @@ untrusted input.
      within the canonical directory root or, for an attached file, its canonical
      parent directory).
   2. `panel_upload` (`PanelUploadScope`, in
-     `crates/horizon-core/src/conversation_assets/upload.rs`): complete Device
-     Sync uploads (`is_upload_name`) directly inside this panel's own private
-     upload folder below `horizon/panel-files/node-<digest>/panel-<digest>/` in
-     the user cache folder or legacy `.horizon-panel-files/panel-<digest>/`.
-     The path must be absolute or start with `~/`, must contain no `..`
-     component, must open through `O_DIRECTORY | O_NOFOLLOW` private directories
-     owned by the process user, and must open as a user-owned regular file with
-     `O_NOFOLLOW | O_NONBLOCK` and `fstat` device, inode, owner, and size
-     checks. Every other path inside either private upload tree (another panel's
-     upload folder, unfinished `.part` files, non-upload names, subdirectories,
-     and symlinks) is refused even when `panel_cwd` or `agent_sent_files` would
-     otherwise cover it.
+     `crates/horizon-core/src/conversation_assets/upload.rs` and
+     `dir_identity.rs`): complete Device Sync uploads (`is_upload_name`)
+     directly inside this panel's own private upload folder below
+     `horizon/panel-files/node-<digest>/panel-<digest>/` in the user cache
+     folder or legacy `.horizon-panel-files/panel-<digest>/`. Both private
+     upload tree isolation and own-panel ownership are decided by the identity
+     of opened directories (`(st_dev, st_ino)` from opened handles via
+     `MetadataExt`), never by path spelling, `Path::starts_with`, string
+     comparison, `canonicalize` of a request path, or case folding. Before the
+     walk, the resolver opens the current and legacy upload roots (when they
+     exist) without following symlinks below the cache or home folder and
+     records their `(st_dev, st_ino)` identities. Every directory handle opened
+     during `walk_confined_in_dir` (including root ancestors and `agent_sent_files`
+     parent walks) is compared against those identities. To qualify as own
+     upload, the asset path must be absolute or start with `~/`, must contain
+     no `..` component, must open a parent directory handle with the same
+     `(st_dev, st_ino)` as this panel's own opened private upload folder
+     (checked for owner UID, `0700` mode, and `O_NOFOLLOW`), and must open as a
+     user-owned regular file with `O_NOFOLLOW | O_NONBLOCK` and `fstat` device,
+     inode, owner, and size checks. Every other path that enters either private
+     upload tree (another panel's upload folder, changed letter case on
+     case-insensitive APFS, NFC/NFD folder normalization variants, symlinked
+     ancestors, bind mounts or firmlinks, unfinished `.part` files, non-upload
+     names, subdirectories, and symlinks) is refused even when `panel_cwd` is
+     `$HOME` or `agent_sent_files` names the path.
   3. `agent_sent_files` (files the agent sent in this conversation): a path is
      allowed only when it appeared in an explicit sent-file marker in a
      non-code, non-quote AGENT block of this panel's own conversation (never
@@ -407,6 +420,12 @@ untrusted input.
   upload displays the decoded pixels inside the embed frame.
 - They do not prevent an agent from writing valid image files inside its own
   working directory.
+- Because private upload tree isolation is decided by the identity of opened
+  directories (`(st_dev, st_ino)`), it does not block a hard link to an
+  uploaded file placed inside another allowed root (the hard link shares the
+  file inode in a different directory outside the upload trees). A local
+  process running as the home user already has full read and write access to
+  every upload folder and can copy, hard-link, modify, or replace files anyway.
 - Because `agent_sent_files` trusts explicit sent-file markers printed in an
   AGENT block of that panel, terminal output in an AGENT block can name any
   readable picture file of the user that runs the panel, and that panel then

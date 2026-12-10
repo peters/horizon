@@ -17,13 +17,14 @@ use rustix::io::Errno;
 use uuid::Uuid;
 
 pub(crate) use self::store::{
-    OLD_UPLOADS, expected_panel_folder, expected_upload_root, is_upload_name, node_folder,
-    open_existing_old_panel_folder_for_uid, open_existing_panel_folder_for_uid, panel_folder, upload_root,
+    OLD_UPLOADS, OpenedPanelFolder, is_upload_name, node_folder, open_existing_old_panel_folder_for_uid,
+    open_existing_old_upload_root, open_existing_panel_folder_for_uid, open_existing_upload_root, panel_folder,
+    upload_root,
 };
 pub(super) use self::store::{UploadKeeper, UploadLimits};
 use self::store::{
-    make_room, open_existing_old_panel_folder, open_existing_panel_folder, open_panel_folder, part_name,
-    remove_upload_file,
+    expected_panel_folder, make_room, open_existing_old_panel_folder, open_existing_panel_folder, open_panel_folder,
+    part_name, remove_upload_file,
 };
 
 const DIRECTORY: OFlags = OFlags::RDONLY
