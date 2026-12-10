@@ -8,7 +8,7 @@ use crate::error::{Error, Result};
 use crate::panel::{PanelKind, PanelResume};
 use crate::shortcuts::ShortcutBinding;
 
-pub const CURRENT_CONFIG_VERSION: u32 = 17;
+pub const CURRENT_CONFIG_VERSION: u32 = 18;
 
 /// Run any pending migrations on `config` and write back to disk.
 ///
@@ -50,6 +50,7 @@ pub fn migrate_in_memory(config: &mut Config) -> Result<bool> {
             14 => migrate_v14_to_v15(config),
             15 => migrate_v15_to_v16(config),
             16 => migrate_v16_to_v17(config),
+            17 => migrate_v17_to_v18(config),
             _ => {
                 return Err(Error::Config(format!(
                     "unknown config version {version}, expected 1..={CURRENT_CONFIG_VERSION}"
@@ -243,6 +244,17 @@ fn migrate_v16_to_v17(config: &mut Config) {
     config.features.conversation_view = true;
 }
 
+/// v17 -> v18: enable fixed minimum PTY width once for stores below v18.
+///
+/// Earlier builds wrote the old default `conversation_pty_width: follow_panel`
+/// whenever the store was saved, so a stored `follow_panel` below v18 cannot
+/// be told apart from the old default. After this one-time migration, an
+/// explicit `follow_panel` saved at v18 or above stays `follow_panel` across
+/// reloads and restarts.
+fn migrate_v17_to_v18(config: &mut Config) {
+    config.features.conversation_pty_width = crate::config::ConversationPtyWidthMode::Fixed;
+}
+
 /// Remove every preset matching `should_remove`, then insert `replacement()`
 /// at the slot of the first removed preset (unless a preset named
 /// `replacement_name` already exists).
@@ -375,6 +387,7 @@ fn bindings_match(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     mod agent_auto_mode;
+    mod conversation_pty_width;
     mod conversation_view;
     mod remote_development;
 

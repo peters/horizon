@@ -664,10 +664,10 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   resizing per preset rules, and accepts a `MovePanel` size from an away device
   after `clamp_coords` (finite, at most `1e6`) and `clamp_panel_size` (a minimum
   size only). A headless home fits the terminal grid to that size. With
-  `features.conversation_pty_width` set to `fixed` and
+  `features.conversation_pty_width` set to `fixed` (default) and
   `features.conversation_view` on, an agent panel that entered Conversation view
-  keeps at least 120 columns by 30 rows. With the default `follow_panel`,
-  nothing changes. In all modes, `bounded_terminal_grid` caps the grid at 500
+  keeps at least 120 columns by 30 rows. With `follow_panel`,
+  the terminal follows the panel size. In all modes, `bounded_terminal_grid` caps the grid at 500
   rows and 1000 columns, so a large size cannot make a large PTY (`SYNC-75`); an away device sends a mirror panel's size or position only on
   pointer release and holds its local layout against board summaries for at
   most 3 seconds after the release (`SYNC-74`); home-side
@@ -729,9 +729,9 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
 - **The home sets the initial size of a new terminal.**
   `CreatePanel` uses the panel rectangle after the home applies its workspace
   layout. The home calculates the columns and rows before it starts the PTY.
-  With `features.conversation_pty_width` set to `fixed` and
+  With `features.conversation_pty_width` set to `fixed` (default) and
   `features.conversation_view` on, an agent panel that opens in Conversation view
-  starts at 120x30 or larger. With the default `follow_panel`, nothing changes.
+  starts at 120x30 or larger. With `follow_panel`, the terminal follows the panel size.
   The Sync screen limits (`bounded_terminal_grid`) bound that allocation. A fit
   lease starts only with **Fit to this device**.
 

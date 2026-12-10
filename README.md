@@ -424,6 +424,8 @@ features:
 
 `features.conversation_view` defaults to `true`. Agent panels open in Conversation view with **Terminal** one click away in the title bar, while shell, SSH, and command panels stay as terminals. Switching an agent panel between **Conversation** and **Terminal** remembers that choice for its agent kind in `features.conversation_views` so new panels of that kind open in your preferred view without changing existing panels. Turn it off in **Settings > Agents** or set `features.conversation_view: false` to keep all agent panels in Terminal view. Details are in [Conversation view of an agent panel](docs/architecture/conversation-view.md).
 
+`features.conversation_pty_width` defaults to `fixed` (config version 18). An agent panel that enters Conversation view keeps a terminal of at least 120 columns and 30 rows so narrow drags and view switches do not cause redraws or duplicate history. In Terminal view, a narrow panel scales the wide terminal down to `6.5 pt` and adds a horizontal scrollbar below that width, and a short panel scrolls rows through one combined vertical scrollbar. Turn **Keep a wide terminal in agent panels** off in **Settings > Agents** (or set `features.conversation_pty_width: follow_panel`) to resize the terminal with the panel again. Details are in [Fixed PTY width for Conversation view](docs/architecture/conversation-pty-width.md).
+
 Use key names like `Plus`, `Minus`, `Comma`, `Escape`, and `F11` in YAML instead of punctuation-only shortcut components such as `Ctrl++`.
 
 Fresh configs already ship the shell, agent, and browser presets above. Existing configs gain missing defaults through migration (Grok, Pi, Browser, and the others) without overwriting presets you renamed.

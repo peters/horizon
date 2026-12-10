@@ -154,11 +154,11 @@ mod tests {
         let agent_id = app.board.create_panel(PanelOptions::default(), ws).expect("agent");
         app.board.panel_mut(agent_id).expect("agent").kind = PanelKind::Claude;
 
-        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(2000.0, 1200.0));
+        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(3000.0, 1200.0));
         for (id, expect_row2) in [(shell_id, false), (agent_id, true)] {
-            let _ = app.board.resize_panel(id, [840.0, 520.0]);
+            let _ = app.board.resize_panel(id, [1040.0, 700.0]);
             let panel = app.board.panel(id).expect("panel");
-            assert_eq!(panel.layout.size, [840.0, 520.0]);
+            assert_eq!(panel.layout.size, [1040.0, 700.0]);
             assert_eq!(app.panel_has_row2(panel), expect_row2);
             let window_body = app
                 .panel_screen_geometry(panel, canvas)
@@ -210,12 +210,15 @@ mod tests {
     }
 
     #[test]
-    fn sync_headless_fit_keeps_conversation_floor_in_fixed_mode_and_follows_panel_by_default() {
+    fn sync_headless_fit_keeps_conversation_floor_by_default_and_follows_panel_when_opted_out() {
         use horizon_core::{ConversationPtyWidthMode, PanelKind, PanelView};
 
         let (_temp, mut app) = test_app();
-        app.template_config.features.conversation_view = true;
-        app.template_config.features.conversation_pty_width = ConversationPtyWidthMode::Fixed;
+        assert!(app.template_config.features.conversation_view);
+        assert_eq!(
+            app.template_config.features.conversation_pty_width,
+            ConversationPtyWidthMode::Fixed
+        );
         let ws = app.board.create_workspace("Work");
         let id = app.board.create_panel(PanelOptions::default(), ws).expect("panel");
         {
