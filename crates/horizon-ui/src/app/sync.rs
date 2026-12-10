@@ -31,6 +31,7 @@ use zeroize::Zeroizing;
 
 pub(crate) use self::away_ctrl::AWAY_SUBSCRIBER_TIMING;
 use self::away_ctrl::{AwayPairRequest, AwayUiController};
+pub(in crate::app) use self::board_mode::BoardViewMode;
 use self::board_mode::{BoardModeState, PendingRemoteWorkspaceSelect};
 pub(super) use self::file_upload::{OriginalPastedPath, paint_drop_hint};
 use self::home_ctrl::{HomeUiState, HomeWorkerEvent, HomeWorkerOp, execute_home_worker_op, stop_home_arc};
@@ -125,6 +126,7 @@ pub(super) struct SyncController {
     geometry_holds: geometry_hold::GeometryHolds,
     remote_tidy: Option<actions::RemoteTidy>,
     pending_remote_workspace_select: Option<PendingRemoteWorkspaceSelect>,
+    pub(in crate::app) pending_home_start: super::welcome::PendingHomeStartQueue,
 }
 
 impl SyncController {
@@ -159,6 +161,14 @@ impl SyncController {
         self.ws_map
             .iter()
             .find_map(|(key, &id)| (id == ws_id).then(|| key.clone()))
+    }
+
+    pub(in crate::app) fn mirror_workspace_id(&self, node_id: &str, remote_ws_id: &str) -> Option<WorkspaceId> {
+        self.ws_map.get(&(node_id.to_owned(), remote_ws_id.to_owned())).copied()
+    }
+
+    pub(in crate::app) fn set_notice(&mut self, message: String, now: Instant) {
+        self.notice = Some((message, now + NOTICE_TTL));
     }
 
     pub(in crate::app) fn remote_panel_key(&self, panel_id: PanelId) -> Option<PanelKey> {
@@ -239,20 +249,42 @@ impl SyncController {
             .collect()
     }
 
-    pub(in crate::app) fn remote_node_display_name(&self, node_id: &str) -> String {
+    /// Panel kinds of the agents that the home `node_id` reports as installed (it reads a model catalog only from an
+    /// agent that it can run).
+    pub(in crate::app) fn home_agent_kinds(&self, node_id: &str) -> Vec<i32> {
+        self.cached_summary.as_ref().map_or_else(Vec::new, |summary| {
+            summary
+                .agent_models
+                .iter()
+                .filter(|catalog| catalog.node_id == node_id)
+                .map(|catalog| catalog.kind)
+                .collect()
+        })
+    }
+
+    pub(in crate::app) fn remote_node_display_name_str<'a>(&'a self, node_id: &'a str) -> &'a str {
         self.cached_summary
             .as_ref()
             .and_then(|sum| sum.nodes.iter().find(|n| n.node_id == node_id))
             .map(|n| n.display_name.trim())
             .filter(|s| !s.is_empty())
             .unwrap_or(node_id)
-            .to_string()
+    }
+
+    pub(in crate::app) fn remote_node_display_name(&self, node_id: &str) -> String {
+        self.remote_node_display_name_str(node_id).to_string()
     }
 
     #[cfg(test)]
     pub(in crate::app) fn set_cached_summary_for_test(&mut self, summary: SyncBoardSummary) {
         self.cached_summary = Some(summary);
     }
+
+    #[cfg(test)]
+    pub(in crate::app) fn set_awaiting_home_for_test(&mut self, home_id: &str) {
+        self.board_mode.awaiting_home = Some(home_id.to_owned());
+    }
+
     fn is_online(&self) -> bool {
         if let Some(home) = &self.home_service {
             return home
@@ -855,12 +887,17 @@ impl HorizonApp {
             }
         }
         changed |= self.poll_sync_sub(&cfg, ctx);
+        self.advance_pending_home_start(ctx, Instant::now(), None);
         self.advance_mirror_file_uploads(ctx);
         self.advance_mirror_file_opens(ctx);
         if self.sync.notice.as_ref().is_some_and(|(_, u)| Instant::now() >= *u) {
             self.sync.notice = None;
         }
-        if self.sync.flags[0] || self.sync.pub_sub.0.is_some() || self.sync.pub_sub.1.is_some() {
+        if self.sync.flags[0]
+            || self.sync.pub_sub.0.is_some()
+            || self.sync.pub_sub.1.is_some()
+            || self.sync.pending_home_start.is_pending()
+        {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
         changed
@@ -886,6 +923,7 @@ impl HorizonApp {
             self.attention.bump_version();
         }
         self.sync.board_mode.reset_to_local();
+        self.sync.pending_home_start.clear();
         self.sync.had_live_remote_session = false;
         self.sync.dismissed = self
             .sync

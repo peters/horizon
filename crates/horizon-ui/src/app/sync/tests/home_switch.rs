@@ -183,7 +183,10 @@ fn switching_to_zero_workspace_home_still_enters_remote_board_mode() {
     assert!(app.sync.board_mode.awaiting_home.is_none());
     assert!(!app.sync.is_local_board_mode());
     assert!(!app.is_workspace_visible_in_board_mode(local_ws));
-    assert!(!app.welcome_page_visible());
+    assert!(matches!(
+        app.welcome_target(),
+        Some(crate::app::welcome::WelcomeTarget::Home { node_id: "node-b", .. })
+    ));
     assert!(app.awaiting_home_canvas_status().is_none());
 
     app.shutdown_sync_for_test();

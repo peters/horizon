@@ -190,6 +190,11 @@ impl HorizonApp {
         &self.sync.board_mode.mode
     }
 
+    /// Whether a switch to a saved home waits for that home's first summary.
+    pub(in crate::app) fn is_awaiting_home(&self) -> bool {
+        self.sync.board_mode.awaiting_home.is_some()
+    }
+
     pub(in crate::app) fn is_workspace_visible_in_board_mode(&self, workspace_id: WorkspaceId) -> bool {
         if self.sync.board_mode.awaiting_home.is_some() {
             return false;
@@ -585,6 +590,9 @@ impl HorizonApp {
     }
 
     pub(super) fn sync_board_mode_after_reconcile(&mut self, ctx: &Context, local_nid: &str, sum: &SyncBoardSummary) {
+        // Before the early returns: a home start must find its workspace also
+        // when the user left the home board while it waited.
+        self.advance_pending_home_start(ctx, std::time::Instant::now(), Some(sum));
         if let Some(awaiting_id) = self.sync.board_mode.awaiting_home.clone() {
             if let Some(target_node) = self.resolve_awaiting_home_node(local_nid, sum, &awaiting_id) {
                 self.switch_board_view_mode(ctx, BoardViewMode::RemoteNode(target_node));
@@ -716,5 +724,23 @@ impl HorizonApp {
         let _ = self.sync.reconcile(&cfg, &sum, &mut self.board, &self.output_wake);
         let (local_nid, _, _) = cfg.sync.effective_identity();
         self.sync_board_mode_after_reconcile(ctx, &local_nid, &sum);
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn sync_notice_text_for_test(&self) -> Option<&str> {
+        self.sync.notice.as_ref().map(|(text, _)| text.as_str())
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn reconcile_summary_for_test(
+        &mut self,
+        ctx: &Context,
+        local_nid: &str,
+        sum: &SyncBoardSummary,
+    ) {
+        let cfg = self.template_config.clone();
+        let _ = self.sync.reconcile(&cfg, sum, &mut self.board, &self.output_wake);
+        self.sync.cached_summary = Some(sum.clone());
+        self.sync_board_mode_after_reconcile(ctx, local_nid, sum);
     }
 }

@@ -16,13 +16,42 @@ mod art;
 mod cache;
 mod frame;
 mod home_card;
+mod home_start;
 mod layout;
 mod page;
 mod pickup;
 mod tiles;
 
 pub(in crate::app) use self::cache::WelcomeCache;
+pub(in crate::app) use self::home_start::PendingHomeStartQueue;
 pub(in crate::app) use self::tiles::WelcomeTile;
+
+/// Which board the first start page is rendered for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum WelcomeTarget<'a> {
+    /// The local board of this computer.
+    Local,
+    /// A live synced home board with no workspaces or panels.
+    Home {
+        node_id: &'a str,
+        name: &'a str,
+        full_access: bool,
+    },
+}
+
+impl WelcomeTarget<'_> {
+    pub(super) fn tiles(self) -> &'static [WelcomeTile] {
+        match self {
+            Self::Local => &WelcomeTile::ALL,
+            Self::Home { full_access: true, .. } => &WelcomeTile::HOME,
+            Self::Home { full_access: false, .. } => &[],
+        }
+    }
+
+    pub(super) const fn is_local(self) -> bool {
+        matches!(self, Self::Local)
+    }
+}
 
 use egui::{
     Color32, Context, CornerRadius, CursorIcon, FontId, Id, Order, Painter, Pos2, Rect, Role, Sense, Shape, Stroke,
@@ -103,8 +132,14 @@ pub(in crate::app) const SHORTCUTS_LEAD: &str = "You know Horizon already?";
 
 impl HorizonApp {
     /// The keys of this computer, as the row under the tiles says them.
-    fn shortcut_lines(&self) -> Vec<(String, String)> {
+    fn shortcut_lines(&self, is_local: bool) -> Vec<(String, String)> {
         let primary = super::util::primary_shortcut_label();
+        if !is_local {
+            return vec![(
+                "Quick Nav".to_owned(),
+                self.shortcuts.command_palette.display_label(primary),
+            )];
+        }
         vec![
             (
                 "New terminal".to_owned(),
@@ -345,16 +380,36 @@ impl HorizonApp {
     pub(in crate::app) fn welcome_block_heights_for_test(&mut self, ctx: &Context) -> (f32, f32) {
         let canvas = self.canvas_rect(ctx);
         let width = layout::page_width(canvas.width());
-        let pickup = self.session_pickup.first_page();
+        let is_local = self.welcome_target().is_none_or(WelcomeTarget::is_local);
+        let pickup = if is_local {
+            self.session_pickup.first_page()
+        } else {
+            Vec::new()
+        };
         let measure = ctx.layer_painter(egui::LayerId::new(
             Order::Background,
             Id::unique("welcome_page_measure_test"),
         ));
-        let foot_rows = page::shortcut_rows(&measure, width, &self.shortcut_lines());
-        let home_active = self.is_local_home_active();
-        let metrics = self
-            .welcome
-            .metrics(&measure, width, pickup.len(), foot_rows, canvas.height(), home_active);
+        let foot_rows = page::shortcut_rows(&measure, width, &self.shortcut_lines(is_local));
+        let home_active = is_local && self.is_local_home_active();
+        let target = match self.sync.shown_home_board() {
+            None => WelcomeTarget::Local,
+            Some(node_id) => WelcomeTarget::Home {
+                node_id,
+                name: self.sync.remote_node_display_name_str(node_id),
+                full_access: self.template_config.sync.effective_device_role()
+                    == horizon_core::sync::SyncDeviceRole::Full,
+            },
+        };
+        let (_, _, metrics) = self.welcome.metrics(
+            &measure,
+            width,
+            pickup.len(),
+            foot_rows,
+            canvas.height(),
+            home_active,
+            target,
+        );
         (metrics.block_height, metrics.pickup_height)
     }
 }
