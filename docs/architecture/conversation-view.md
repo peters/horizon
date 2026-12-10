@@ -246,8 +246,8 @@ absolute line number of the terminal log where the block starts.
 The `horizon-conversation` crate adds a pure paged layer in
 `crates/horizon-conversation/src/document/paged.rs` with leaf modules
 (`page.rs`, `window.rs`, `stability.rs`, and `join.rs`). This layer does no
-I/O, starts no threads, and has no caller in `horizon-core` or `horizon-ui`
-yet.
+I/O and starts no threads. `horizon-core` wires it through `ConversationSource`
+paging below; `horizon-ui` has no caller yet.
 
 - **Invariant.** For each page size (`>= 1`) and each history within
   `ReaderLimits::MAX_PARSED_LINES`, the joined paged document equals a one-shot
@@ -281,6 +281,48 @@ yet.
 - **Stated limits.** A turn or a cross-edge reparse longer than
   `MAX_HISTORY_PAGE_LINES` stops at that line bound, splits at a line edge, and
   sets `HistoryPage::truncated_turn`.
+
+#### ConversationSource paging (`horizon-core`)
+
+`crates/horizon-core/src/panel/conversation/paging.rs` and
+`crates/horizon-core/src/panel/conversation/paging/` connect the pure
+`PagedDocument` layer to `ConversationSource` and `ConversationWorker` without
+calling it from `horizon-ui` yet (no visible desktop change):
+
+- **Bounded lock reads and worker-only composition (I2).**
+  `ConversationSource::request_older_page` and `request_page_containing` copy
+  raw scrollback rows under the terminal lock through one `GridRowReader`
+  bounded by `conversation_lock_row_budget(cols)`. Unpacking, parsing,
+  `check_page_join`, sliding-tail bridging, scrollback-cap eviction, window
+  release, and `to_document` composition run only on the `horizon-conversation`
+  worker thread in a per-panel page queue beside the tail queue. The calling
+  thread only swaps in a finished `Arc<ConversationDocument>`.
+  `ConversationWorker::wait_until_idle` stays not idle while any page job or
+  its trailing repaint hook is queued or running.
+- **One-shot parity and composite key (I1, I3).** For every contiguous loaded
+  span within `ReaderLimits::MAX_PARSED_LINES`, `ConversationSource::history_view()`
+  matches one-shot `document::build` across live streaming tail slides, cap
+  eviction, `/clear` boundaries, and page release and reload. The view key is
+  `HistoryViewKey { tail_revision, history_generation }` so `history_view()`
+  never invents a synthetic `ConversationDocument::revision`.
+- **Tail isolation for sync and cards (I4).** `ConversationSource::current()`
+  stays the live tail document only. Composer cards, working state, find, and
+  `ConversationPublisher` stay unchanged, and away devices receive identical
+  wire bytes whether or not older pages are loaded locally.
+- **Bounded memory and top reachability (I5).** `release_outside(keep_range)`
+  and `enforce_history_window(keep_range, max_older_pages)` release far older
+  pages through `PagedDocument::enforce_window`. The live tail is never
+  released, and the top of a 24,000-line history stays reachable page by page.
+- **PTY resize and restart rules (U8).** Row-only resizes (`cols == prev_cols`)
+  and scrollback eviction at the cap keep surviving older pages and preserve
+  `BlockId`s. A PTY column width change (`cols != prev_cols`) or monotonic
+  restart bumps `history_generation`, cancels in-flight page jobs, drops loaded
+  older pages so `history_view()` returns to the post-resize tail, and records
+  `coordinates_preserved` in `last_history_generation_change()`.
+- **Stated limit.** When the terminal width changes while older history is
+  loaded, the view returns to the newest messages; restoring scroll position
+  across a width change belongs to the later UI layer through bounded
+  `request_page_containing` calls when `coordinates_preserved` is true.
 
 ### 4. The desktop draws blocks with its own egui renderer
 

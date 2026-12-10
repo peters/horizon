@@ -8,6 +8,8 @@ mod find;
 mod find_worker;
 mod model_picker;
 mod model_picker_unicode;
+mod paging;
+mod paging_model;
 mod stop_recovery;
 mod transitions;
 mod worker;
