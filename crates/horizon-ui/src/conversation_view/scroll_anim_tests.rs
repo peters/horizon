@@ -18,7 +18,6 @@ use crate::theme::ResolvedTheme;
 
 use super::nav_keys::PageScrollDirection;
 use super::scroll_anim::{SCROLL_ANIM_DURATION_SECS, SCROLL_ANIM_MAX_TRAVEL_VIEWPORTS};
-use super::style::ConversationMetrics;
 use super::tests::{plain, test_ctx};
 use super::{BlockAlign, ConversationView, ConversationViewOptions, ConversationViewOutput, ScrollToBlock};
 
