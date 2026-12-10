@@ -733,3 +733,112 @@ fn predictive_echo_paints_underlined_after_confirm_and_clears_on_echo() {
     let shapes_confirmed = run_frame(Vec::new(), t0 + Duration::from_millis(300));
     assert_eq!(count_accent_underlines(&shapes_confirmed), 0);
 }
+
+#[test]
+fn scaled_mirror_selection_maps_through_grid_viewport() {
+    use crate::clipboard_image::ClipboardImages;
+    use horizon_core::sync::{SyncPanelMirrorState, SyncScreenSnapshot};
+    use horizon_core::{PanelContent, PanelId, PanelKind, Terminal, WorkspaceId};
+
+    let (term, handle) = Terminal::spawn_synced_mirror(60, 200, 100);
+    let mut state = SyncPanelMirrorState::new("home", "mirror-scale");
+    let mut snap = SyncScreenSnapshot::default();
+    (snap.node_id, snap.panel_id, snap.epoch, snap.screen_rev) = ("home".into(), "mirror-scale".into(), 1, 1);
+    let mut line = ".".repeat(100);
+    line.push_str("SCALED_TARGET");
+    line.push_str(&".".repeat(87));
+    (snap.rows, snap.cols, snap.lines) = (60, 200, vec![line]);
+    let _ = state.apply_screen_snapshot(&snap);
+    assert!(handle.apply_mirror_state(&state));
+
+    let mut panel = Panel::from_content(
+        PanelId(88),
+        WorkspaceId(1),
+        PanelKind::Shell,
+        PanelContent::Terminal(term),
+    );
+    let ctx = egui::Context::default();
+    let primary_selection = PrimarySelection::default();
+    let clipboard_images = ClipboardImages::new();
+    let mut selection_drag = TerminalSelectionDragState::default();
+    let mut cache = TerminalGridCache::default();
+    let panel_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 260.0));
+
+    let mut run_frame = |events: Vec<Event>| {
+        let input = RawInput {
+            screen_rect: Some(panel_rect),
+            events,
+            ..RawInput::default()
+        };
+        let _ = ctx
+            .run_ui(input, |ui| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                    TerminalView::new(&mut panel, Some(&mut cache), 0.0).show(
+                        ui,
+                        true,
+                        true,
+                        &mut selection_drag,
+                        TerminalKeyboardContext {
+                            keyboard_events: &[],
+                            primary_selection: &primary_selection,
+                            clipboard_images: &clipboard_images,
+                            local_ssh_reconnect_enabled: false,
+                            reconnect_requested: &mut false,
+                            input_blocked: false,
+                            input_blocked_triggered: &mut false,
+                            predictive_echo_now: None,
+                            pasted_path_out: None,
+                        },
+                    );
+                });
+            })
+            .discard_textures();
+    };
+
+    run_frame(Vec::new());
+    // Compute the exact scaled cell centers via grid_viewport and prove the
+    // live TerminalView pointer drag selects the exact 13-character target.
+    let base = super::grid_metrics(&ctx);
+    let vp = super::grid_viewport::grid_viewport(
+        &super::grid_viewport::GridViewportInput {
+            body: super::layout::mirror_body_size(panel_rect.size()),
+            base,
+            grid: horizon_core::TerminalGridSize::new(60, 200),
+            fit: super::grid_viewport::GridFit::FitBoth,
+            offsets: super::grid_viewport::GridOffsets::default(),
+        },
+        |size| super::measure_cell(&ctx, size),
+    );
+    assert!(vp.scale < 0.5, "mirror must scale down in a 500x260 panel");
+    let body = super::layout::terminal_layout(panel_rect.size(), vp.cell, 0.0).body;
+    let first = vp.cell_rect(body, 0, 100).expect("first target cell");
+    let last = vp.cell_rect(body, 0, 112).expect("last target cell");
+    let start = Pos2::new(first.min.x + vp.cell.x * 0.25, first.center().y);
+    let end = Pos2::new(last.min.x + vp.cell.x * 0.75, last.center().y);
+    run_frame(vec![
+        Event::PointerMoved(start),
+        Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Event::PointerMoved(end),
+        Event::PointerButton {
+            pos: end,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+
+    let selected = panel
+        .terminal()
+        .expect("terminal")
+        .selection_to_string()
+        .expect("scaled selection text");
+    assert_eq!(
+        selected, "SCALED_TARGET",
+        "scaled mirror drag must select exact target columns 100..=112"
+    );
+}
