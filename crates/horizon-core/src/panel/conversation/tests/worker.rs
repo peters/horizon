@@ -525,3 +525,64 @@ fn worker_incremental_and_full_outputs_match_every_revision() {
         "full worker must invoke repaint hook for every changed revision"
     );
 }
+
+#[test]
+fn wait_until_idle_waits_for_trailing_repaint_hook_after_reply_delivery() {
+    use super::super::extract::extract_grid_snapshot;
+    use super::super::scroll_tracker::ConversationScrollTracker;
+    use super::super::worker::BuildRequest;
+
+    let worker = ConversationWorker::new();
+    let terminal = make_mirror_terminal(24, 100, 256);
+    feed_lines(
+        &terminal,
+        &["\u{276f} Check harbour status.", "\u{23fa} All clear.", "\u{276f} "],
+    );
+    let mut tracker = ConversationScrollTracker::default();
+    let snapshot = extract_grid_snapshot(&terminal, &mut tracker);
+
+    let (entered_tx, entered_rx) = mpsc::channel::<()>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let hook_done = Arc::new(AtomicBool::new(false));
+    let hook_done_worker = Arc::clone(&hook_done);
+    let release_rx = std::sync::Mutex::new(release_rx);
+
+    let (reply_tx, reply_rx) = mpsc::channel();
+    assert!(worker.submit(BuildRequest {
+        panel_id: PanelId(42),
+        request_seq: 1,
+        agent_kind: AgentKind::Claude,
+        snapshot,
+        reply_tx,
+        repaint: Some(Arc::new(move || {
+            let _ = entered_tx.send(());
+            let _ = release_rx
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .recv_timeout(Duration::from_secs(5));
+            hook_done_worker.store(true, Ordering::Release);
+        })),
+    }));
+
+    // The build outcome is delivered before the trailing repaint hook finishes.
+    let outcome = reply_rx.recv_timeout(Duration::from_secs(5)).expect("build outcome");
+    assert!(outcome.changed);
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("repaint hook entered");
+    assert!(
+        !worker.wait_until_idle(Duration::from_millis(20)),
+        "worker must not report idle while trailing repaint hook is still running"
+    );
+
+    release_tx.send(()).expect("release repaint hook");
+    assert!(
+        worker.wait_until_idle(Duration::from_secs(5)),
+        "worker must report idle once trailing repaint hook returns"
+    );
+    assert!(
+        hook_done.load(Ordering::Acquire),
+        "trailing repaint hook must have completed before wait_until_idle returned"
+    );
+    assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
+}
