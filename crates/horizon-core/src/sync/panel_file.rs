@@ -170,6 +170,7 @@ impl OpenPanelFile {
             media_type: self.media_type.to_string(),
             outcome: PanelFileOutcome::Ok as i32,
             detail: String::new(),
+            file_name: String::new(),
         })
     }
 }
@@ -455,6 +456,7 @@ pub(super) fn open_validated_panel_file(
         media_type: media_type.to_string(),
         outcome: PanelFileOutcome::Ok as i32,
         detail: String::new(),
+        file_name: String::new(),
     };
     let remainder = (!last).then(|| OpenPanelFile {
         file,

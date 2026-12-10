@@ -2,14 +2,18 @@ mod discard;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::Ordering;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
-    DeviceRole, EnvelopePayload, MAX_PANEL_FILE_BYTES, PANEL_FILE_UPLOAD_WINDOW, PanelFileChunk, PanelFileChunkAck,
-    PanelFileDiscardOutcome, PanelFileOutcome, PanelFileRequest, PanelFileUploadReply, PanelUploadProgress,
-    detect_allowed_panel_file_media_type, is_allowed_panel_file_media_type, panel_file_terminal_chunk, upload_reply,
+    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1,
+    CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, DeviceRole, EnvelopePayload, MAX_PANEL_FILE_BYTES,
+    PANEL_FILE_UPLOAD_WINDOW, PanelFileChunk, PanelFileChunkAck, PanelFileDiscardOutcome, PanelFileOutcome,
+    PanelFileRequest, PanelFileUploadReply, PanelUploadProgress, detect_allowed_panel_file_media_type,
+    is_allowed_panel_file_media_type, panel_file_terminal_chunk, upload_reply,
 };
+
+/// Minimum total transfer lifetime allowed for an active panel file upload (2 hours).
+const MIN_UPLOAD_TOTAL_LIMIT: Duration = Duration::from_hours(2);
 
 use self::discard::{
     abandon_relay_on_client_gone, notify_node_upload_abandoned, resolve_pending_upload_cancel,
@@ -199,6 +203,8 @@ fn begin_transfer(
     };
     let client_has_window =
         operation == FileOperation::Upload && peer.capabilities.contains(CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1);
+    let client_has_any =
+        operation == FileOperation::Upload && peer.capabilities.contains(CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1);
     let client_info = peer.client.clone();
     let dev_id = peer.device_id.as_str();
     if st.panel_files.by_device.contains_key(dev_id)
@@ -225,10 +231,12 @@ fn begin_transfer(
         && owner_session
             .capabilities
             .contains(CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1);
+    let node_has_any =
+        operation == FileOperation::Upload && owner_session.capabilities.contains(CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1);
     let relay_id = st.panel_files.alloc_relay_id();
     let relay = ActivePanelFileRelay {
         operation,
-        upload: PanelUploadProgress::default(),
+        upload: PanelUploadProgress::new(client_has_any && node_has_any),
         relay_request_id: relay_id,
         client_conn_id: cid,
         client_device_id: dev_id.to_string(),
@@ -584,12 +592,18 @@ pub(crate) fn handle_panel_file_chunk_ack(
 
 pub(crate) fn sweep_expired_panel_files(st: &mut HubState, now: Instant) {
     let idle_limit = st.config.panel_file_timeout;
-    let total_limit = idle_limit.saturating_mul(4).max(idle_limit);
+    let base_total_limit = idle_limit.saturating_mul(4).max(idle_limit);
+    let upload_total_limit = base_total_limit.max(MIN_UPLOAD_TOTAL_LIMIT);
     let expired: Vec<u64> = st
         .panel_files
         .by_relay_id
         .iter()
         .filter(|(_, relay)| {
+            let total_limit = if relay.operation == FileOperation::Upload {
+                upload_total_limit
+            } else {
+                base_total_limit
+            };
             now.saturating_duration_since(relay.last_activity) >= idle_limit
                 || now.saturating_duration_since(relay.started_at) >= total_limit
                 || relay

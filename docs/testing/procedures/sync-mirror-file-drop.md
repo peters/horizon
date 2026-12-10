@@ -63,11 +63,16 @@ or a rented Linux machine with Xvfb. Use synthetic files only.
    printf '\211PNG\r\n\032\nsynthetic image two' > "$T/files/second shot.png"
    printf '%%PDF-1.7\nsynthetic document' > "$T/files/report.pdf"
    printf 'plain text' > "$T/files/notes.txt"
-   { printf '\211PNG\r\n\032\n'; head -c 21000000 /dev/zero; } > "$T/files/large.png"
+   : > "$T/files/empty.txt"
+   ffmpeg -y -f lavfi -i testsrc=duration=2:size=320x240 -pix_fmt yuv420p "$T/files/clip.mp4"
+   printf 'PK\003\004synthetic zip payload' > "$T/files/report.ZIP"
+   printf 'binary data without extension' > "$T/files/noext"
+   fallocate -l 1536M "$T/files/big.bin"
+   truncate -s 2147483649 "$T/files/over2g.bin"
    { printf '\211PNG\r\n\032\n'; head -c 3000000 /dev/urandom; } > "$T/files/photo.png"
    ```
 
-   Result: The folder `$T/files` holds six files.
+   Result: The folder `$T/files` holds the synthetic test files.
 
 2. Start a headless home one time, so that it makes its settings store.
    Stop it and turn on panel files in the store:
@@ -136,7 +141,9 @@ or a rented Linux machine with Xvfb. Use synthetic files only.
 
    Result: The body of the panel shows a dashed frame with the text
    `Drop to send to the home` and
-   `Images and PDF, up to 8 files, 20 MB each`.
+   `Any file, up to 8 files, 2 GB each` (or
+   `Images and PDF, up to 8 files, 20 MB each` on an older home without
+   `panel-file-upload-any-v1`).
 
 2. Release the file.
 
@@ -186,29 +193,53 @@ or a rented Linux machine with Xvfb. Use synthetic files only.
 
    Result: The card closes.
 
-### 6.3 FDROP-03 — Files that cannot go to the home
+### 6.3 FDROP-03 - Any regular file, large files, and files that cannot go to the home
 
-1. Drop `notes.txt` and `shot.png` together.
+1. Drop `clip.mp4`, `report.ZIP`, and `noext` together on a home with
+   `panel-file-upload-any-v1`.
+
+   Result: The card shows rows with tags `MP4`, `ZIP`, and `FILE`. All three
+   files upload and the panel receives three generated paths under the panel
+   upload folder: one ends with `.mp4`, one ends with `.zip`, and one has no
+   extension. Each saved file has mode `-rw-------` and matches the source
+   bytes.
+
+2. Drop `big.bin` (1.5 GiB).
+
+   Result: The card and panel title bar show streaming progress while chunks
+   transfer without holding the whole file in memory. When complete, the saved
+   file exists in the panel folder with mode `-rw-------` and size 1536 MiB,
+   and the panel receives its path.
+
+3. Drop `empty.txt` and `shot.png` together.
 
    Result: The card moves from side to side one time. It shows
    `Nothing was sent` and says that one file cannot be sent. The row of
-   `notes.txt` is red and shows `Only images and PDF`. The row of `shot.png`
+   `empty.txt` is red and shows `Empty file`. The row of `shot.png`
    shows `Not sent`. The panel shows no new text, and the panel folder on the
    home holds no new file.
 
-2. Drop `large.png`.
+4. Drop `over2g.bin` (2 GiB + 1 byte).
 
-   Result: The card says that `large.png` is larger than 20 MiB, and its row
-   shows `Larger than 20 MB`. The panel shows no new text.
+   Result: The card shows `over2g.bin is larger than 2 GB.`, and its row
+   shows `Larger than 2 GB`. The panel shows no new text.
 
-3. Stop the home, set `allow_panel_file_fetch` to `false` with the command
+5. Pair the away desktop with an older home that does not declare
+   `panel-file-upload-any-v1`, and drop `clip.mp4`.
+
+   Result: The drop hint shows `Images and PDF, up to 8 files, 20 MB each`.
+   The card shows `The home runs an older Horizon that accepts only images and
+   PDF files of up to 20 MB. Update Horizon on the home.` The panel shows no
+   new text.
+
+6. Stop the home, set `allow_panel_file_fetch` to `false` with the command
    of Section 5 and `json('false')`, and start the home again. When the away
    window shows the home panel again, drop `shot.png`.
 
    Result: The card says that panel files are off on the home and gives
    the name `sync.allow_panel_file_fetch`. The panel shows no new text.
 
-4. Stop the home and drop `shot.png` while the away window shows the
+7. Stop the home and drop `shot.png` while the away window shows the
    offline home.
 
    Result: The card says that the home is offline. The panel shows no new

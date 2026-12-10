@@ -153,6 +153,7 @@ fn relay_two_chunk_png(ws_node: &mut ClientWs, ws_full: &mut ClientWs, relayed_r
             media_type: PANEL_FILE_MEDIA_PNG.into(),
             outcome: PanelFileOutcome::Ok as i32,
             detail: String::new(),
+            file_name: String::new(),
         }),
     );
     let got0 = recv_chunk(ws_full, Duration::from_secs(2));
@@ -188,6 +189,7 @@ fn relay_two_chunk_png(ws_node: &mut ClientWs, ws_full: &mut ClientWs, relayed_r
             media_type: PANEL_FILE_MEDIA_PNG.into(),
             outcome: PanelFileOutcome::Ok as i32,
             detail: String::new(),
+            file_name: String::new(),
         }),
     );
     let got1 = recv_chunk(ws_full, Duration::from_secs(2));
@@ -398,6 +400,7 @@ fn png_chunk(relayed_req_id: u64, seq: u32, data: Vec<u8>, last: bool, total_siz
         media_type: PANEL_FILE_MEDIA_PNG.into(),
         outcome: PanelFileOutcome::Ok as i32,
         detail: String::new(),
+        file_name: String::new(),
     }
 }
 
@@ -498,4 +501,115 @@ fn hub_ends_relay_on_wrong_content_and_cancels_relays_of_a_revoked_node_at_once(
         (9, PanelFileOutcome::Unavailable as i32, true)
     );
     assert!(revoked_at.elapsed() < Duration::from_secs(2));
+}
+
+fn connect_upload_any_peer(hub: &horizon_hub::HubHandle, dev_id: &str, node_id: &str, name: &str) -> ClientWs {
+    use horizon_sync_protocol::{CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1};
+
+    let tok = issue_tok(hub, dev_id, name, DeviceRole::Full, node_id);
+    let mut hello = mk_hello(dev_id, node_id, DeviceRole::Full, true);
+    hello.capabilities.push(CAPABILITY_PANEL_FILE_TRANSFER_V1.into());
+    hello.capabilities.push(CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1.into());
+    let (ws, caps) = connect_client(hub.local_addr(), &tok, hello);
+    assert!(caps.iter().any(|c| c == CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1));
+    ws
+}
+
+#[test]
+fn hub_allows_long_active_upload_past_old_total_timeout_and_times_out_idle_upload() {
+    use horizon_sync_protocol::{PANEL_FILE_MEDIA_OCTET_STREAM, PanelFileUploadReply};
+
+    let tmp = TempDir::new().expect("tmp");
+    let mut cfg = HubConfig::new(
+        SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0)),
+        tmp.path().join("hub.sqlite"),
+    );
+    cfg.panel_file_timeout = Duration::from_millis(120);
+    let hub = start_hub(&cfg).expect("hub");
+    let mut ws_node = connect_upload_any_peer(&hub, "dev-home", "home-a", "Home");
+    let mut ws_away = connect_upload_any_peer(&hub, "dev-away", "", "Away");
+
+    // 14 chunks spaced 50ms apart (~700ms total > old 4 * 120ms = 480ms total limit) stay open.
+    let chunks: u32 = 14;
+    let total_size = u64::from(chunks) * 16;
+    let started = Instant::now();
+    for seq in 0..chunks {
+        let last = seq + 1 == chunks;
+        send_payload(
+            &mut ws_away,
+            EnvelopePayload::PanelFileUpload(PanelFileChunk {
+                node_id: "home-a".into(),
+                panel_id: "p-1".into(),
+                request_id: 1,
+                seq,
+                data: vec![0xAB; 16],
+                last,
+                total_size,
+                media_type: PANEL_FILE_MEDIA_OCTET_STREAM.into(),
+                outcome: PanelFileOutcome::Ok as i32,
+                detail: String::new(),
+                file_name: if seq == 0 { "clip.mp4".into() } else { String::new() },
+            }),
+        );
+        let Some(EnvelopePayload::PanelFileUpload(relayed)) = recv_until(&mut ws_node, Duration::from_secs(2), |p| {
+            matches!(p, EnvelopePayload::PanelFileUpload(_))
+        }) else {
+            panic!("expected relayed upload chunk {seq}");
+        };
+        assert_eq!(relayed.seq, seq);
+        std::thread::sleep(Duration::from_millis(50));
+        send_payload(
+            &mut ws_node,
+            EnvelopePayload::PanelFileUploadReply(PanelFileUploadReply {
+                node_id: "home-a".into(),
+                panel_id: "p-1".into(),
+                request_id: relayed.request_id,
+                seq,
+                outcome: PanelFileOutcome::Ok as i32,
+                saved_path: if last { "/tmp/saved.mp4".into() } else { String::new() },
+            }),
+        );
+        let Some(EnvelopePayload::PanelFileUploadReply(reply)) =
+            recv_until(&mut ws_away, Duration::from_secs(2), |p| {
+                matches!(p, EnvelopePayload::PanelFileUploadReply(_))
+            })
+        else {
+            panic!("expected upload reply {seq}");
+        };
+        assert_eq!(reply.outcome, PanelFileOutcome::Ok as i32);
+        if last {
+            assert_eq!(reply.saved_path, "/tmp/saved.mp4");
+        }
+    }
+    assert!(
+        started.elapsed() > cfg.panel_file_timeout * 4,
+        "upload must have outlived the old 4x total timeout"
+    );
+
+    // An idle upload still times out after panel_file_timeout.
+    send_payload(
+        &mut ws_away,
+        EnvelopePayload::PanelFileUpload(PanelFileChunk {
+            node_id: "home-a".into(),
+            panel_id: "p-1".into(),
+            request_id: 2,
+            seq: 0,
+            data: vec![0xCD; 16],
+            last: false,
+            total_size: 32,
+            media_type: PANEL_FILE_MEDIA_OCTET_STREAM.into(),
+            outcome: PanelFileOutcome::Ok as i32,
+            detail: String::new(),
+            file_name: "idle.zip".into(),
+        }),
+    );
+    let Some(EnvelopePayload::PanelFileUploadReply(timeout_reply)) =
+        recv_until(&mut ws_away, Duration::from_secs(2), |p| {
+            matches!(p, EnvelopePayload::PanelFileUploadReply(_))
+        })
+    else {
+        panic!("expected TimedOut reply for idle upload");
+    };
+    assert_eq!(timeout_reply.request_id, 2);
+    assert_eq!(timeout_reply.outcome, PanelFileOutcome::TimedOut as i32);
 }

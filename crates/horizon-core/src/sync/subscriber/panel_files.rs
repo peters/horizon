@@ -4,8 +4,9 @@
 use std::time::Instant;
 
 use horizon_sync_protocol::{
-    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
-    DeviceRole, EnvelopePayload, PANEL_FILE_UPLOAD_WINDOW, PanelFileChunk, PanelFileUploadReply,
+    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1,
+    CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, DeviceRole, EnvelopePayload, MAX_PANEL_FILE_BYTES,
+    PANEL_FILE_UPLOAD_WINDOW, PanelFileChunk, PanelFileUploadReply, is_allowed_panel_file_media_type,
     validate_panel_file_path, validate_sync_id,
 };
 
@@ -22,6 +23,7 @@ pub(super) struct PanelFileTransfers {
     fetch_capable: bool,
     upload_capable: bool,
     upload_window_capable: bool,
+    upload_any_capable: bool,
     fetch: SubscriberFileFetchState,
     upload: SubscriberFileUploadState,
 }
@@ -34,10 +36,17 @@ impl PanelFileTransfers {
         self.upload_capable = capabilities.iter().any(|c| c == CAPABILITY_PANEL_FILE_TRANSFER_V1);
         self.upload_window_capable =
             self.upload_capable && capabilities.iter().any(|c| c == CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1);
+        self.upload_any_capable =
+            self.upload_capable && capabilities.iter().any(|c| c == CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1);
     }
 
     pub(super) fn disconnected(&mut self) {
-        (self.fetch_capable, self.upload_capable, self.upload_window_capable) = (false, false, false);
+        (
+            self.fetch_capable,
+            self.upload_capable,
+            self.upload_window_capable,
+            self.upload_any_capable,
+        ) = (false, false, false, false);
         self.fetch.fail_all(PanelFileFetchError::Disconnected);
         self.upload.fail_all(PanelFileUploadError::Disconnected);
     }
@@ -76,6 +85,13 @@ impl SyncSubscriber {
     pub fn supports_panel_file_upload(&self) -> bool {
         let st = self.0.lock();
         st.core.0 && st.panel_files.upload_capable
+    }
+
+    /// Whether the connected home accepts any regular file of up to 2 GiB on panel file upload.
+    #[must_use]
+    pub fn supports_panel_file_upload_any(&self) -> bool {
+        let st = self.0.lock();
+        st.core.0 && st.panel_files.upload_any_capable
     }
 
     /// Request an allowed image or PDF file named in a home panel's output.
@@ -138,6 +154,11 @@ impl SyncSubscriber {
         }
         if !st.panel_files.upload_capable {
             return Err(PanelFileUploadError::Unsupported);
+        }
+        if !st.panel_files.upload_any_capable
+            && (file.len() > MAX_PANEL_FILE_BYTES || !is_allowed_panel_file_media_type(file.media_type()))
+        {
+            return Err(PanelFileUploadError::HomeTooOld);
         }
         let eff_role = st.granted_role.unwrap_or(self.0.0.1);
         if eff_role != DeviceRole::Full {

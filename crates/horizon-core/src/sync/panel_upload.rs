@@ -9,7 +9,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use horizon_sync_protocol::{
     PanelFileChunk, PanelFileDiscard, PanelFileDiscardOutcome, PanelFileDiscardReply, PanelFileOutcome,
-    PanelFileUploadReply, PanelUploadProgress, discard_reply, upload_reply, validate_panel_file_path,
+    PanelFileUploadReply, PanelUploadProgress, discard_reply, is_allowed_panel_file_media_type, upload_reply,
+    validate_panel_file_path,
 };
 use rustix::fs::{AtFlags, CWD, Mode, OFlags, linkat, openat, unlinkat};
 use rustix::io::Errno;
@@ -26,14 +27,51 @@ const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 const MAX_PENDING: usize = 16;
-const MAX_PENDING_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_PENDING_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_EXTENSION_LEN: usize = 10;
 
 struct Pending {
     node: String,
     panel: String,
     progress: PanelUploadProgress,
-    bytes: Vec<u8>,
+    dir: OwnedFd,
+    tmp_name: String,
+    final_name: String,
+    returned_path: String,
+    file: File,
+    committed: bool,
     updated: Instant,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = unlinkat(&self.dir, self.tmp_name.as_str(), AtFlags::empty());
+        }
+    }
+}
+
+/// Build the generated file name for a saved upload.
+///
+/// Uses the lowercased extension of the original file name when it is 1 to 10 ASCII letters or digits,
+/// else no extension. When an older away client omits `file_name`, falls back to the image/PDF media type.
+pub(super) fn saved_file_name(id: Uuid, file_name: &str, media_type: &str) -> String {
+    let ext = if !file_name.is_empty() {
+        let base = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
+        Path::new(base)
+            .extension()
+            .and_then(|e| e.to_str())
+            .filter(|e| (1..=MAX_EXTENSION_LEN).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_alphanumeric()))
+            .map(str::to_ascii_lowercase)
+    } else if is_allowed_panel_file_media_type(media_type) {
+        media_type.split_once('/').map(|(_, e)| e.to_ascii_lowercase())
+    } else {
+        None
+    };
+    match ext {
+        Some(ext) => format!("{id}.{ext}"),
+        None => id.to_string(),
+    }
 }
 
 #[derive(Default)]
@@ -58,12 +96,24 @@ impl PanelUploads {
         local_panel: bool,
         chunk: &PanelFileChunk,
     ) -> PanelFileUploadReply {
+        self.handle_with_limits(root, allowed, local_panel, chunk, &UploadLimits::default(), None)
+    }
+
+    pub(super) fn handle_with_limits(
+        &mut self,
+        root: Option<&Path>,
+        allowed: bool,
+        local_panel: bool,
+        chunk: &PanelFileChunk,
+        limits: &UploadLimits,
+        available_free_override: Option<u64>,
+    ) -> PanelFileUploadReply {
         let result = if !allowed {
             Err(PanelFileOutcome::Disabled)
         } else if !local_panel {
             Err(PanelFileOutcome::Refused)
         } else {
-            self.append(root, chunk)
+            self.append(root, chunk, limits, available_free_override)
         };
         match result {
             Ok(path) => upload_reply(chunk, PanelFileOutcome::Ok, path),
@@ -74,7 +124,13 @@ impl PanelUploads {
         }
     }
 
-    fn append(&mut self, root: Option<&Path>, chunk: &PanelFileChunk) -> Result<String, PanelFileOutcome> {
+    fn append(
+        &mut self,
+        root: Option<&Path>,
+        chunk: &PanelFileChunk,
+        limits: &UploadLimits,
+        available_free_override: Option<u64>,
+    ) -> Result<String, PanelFileOutcome> {
         if chunk.seq == 0 {
             if self.pending.contains_key(&chunk.request_id) {
                 return Err(PanelFileOutcome::Refused);
@@ -83,16 +139,18 @@ impl PanelUploads {
             if self.pending.len() >= MAX_PENDING || used.saturating_add(chunk.total_size) > MAX_PENDING_BYTES {
                 return Err(PanelFileOutcome::RateLimited);
             }
-            self.pending.insert(
-                chunk.request_id,
-                Pending {
-                    node: chunk.node_id.clone(),
-                    panel: chunk.panel_id.clone(),
-                    progress: PanelUploadProgress::default(),
-                    bytes: Vec::new(),
-                    updated: Instant::now(),
-                },
-            );
+            let mut progress = PanelUploadProgress::new(true);
+            progress.accept(chunk)?;
+            let mut pending = open_pending(root, chunk, progress, limits, available_free_override)?;
+            pending
+                .file
+                .write_all(&chunk.data)
+                .map_err(|_| PanelFileOutcome::Unavailable)?;
+            if chunk.last {
+                return commit_pending(&mut pending);
+            }
+            self.pending.insert(chunk.request_id, pending);
+            return Ok(String::new());
         }
         let pending = self
             .pending
@@ -102,22 +160,19 @@ impl PanelUploads {
             return Err(PanelFileOutcome::Refused);
         }
         pending.progress.accept(chunk)?;
-        if chunk.seq == 0 {
-            pending
-                .bytes
-                .try_reserve_exact(usize::try_from(chunk.total_size).map_err(|_| PanelFileOutcome::Refused)?)
-                .map_err(|_| PanelFileOutcome::Unavailable)?;
-        }
-        pending.bytes.extend_from_slice(&chunk.data);
+        pending
+            .file
+            .write_all(&chunk.data)
+            .map_err(|_| PanelFileOutcome::Unavailable)?;
         pending.updated = Instant::now();
         if !chunk.last {
             return Ok(String::new());
         }
-        let ready = self
+        let mut ready = self
             .pending
             .remove(&chunk.request_id)
             .ok_or(PanelFileOutcome::Unavailable)?;
-        save(root, chunk, &ready.bytes, &UploadLimits::default())
+        commit_pending(&mut ready)
     }
 
     pub(super) fn discard(
@@ -229,51 +284,97 @@ pub(super) fn open_directory(path: &Path) -> Result<OwnedFd, Errno> {
     Ok(dir)
 }
 
-/// Save one complete upload in the folder of its panel below `root`, and return the path for the panel.
+/// Open the temporary `.part` file for one upload in the folder of its panel below `root` after checking
+/// folder quota and free filesystem space.
 ///
 /// The age pass and the write run one after the other on the publisher thread, so the pass never meets a file
 /// that a save still writes.
+fn open_pending(
+    root: Option<&Path>,
+    chunk: &PanelFileChunk,
+    progress: PanelUploadProgress,
+    limits: &UploadLimits,
+    available_free_override: Option<u64>,
+) -> Result<Pending, PanelFileOutcome> {
+    let fail = |_| PanelFileOutcome::Unavailable;
+    let root = root.ok_or(PanelFileOutcome::Unavailable)?;
+    let node = node_folder(&chunk.node_id)?;
+    let folder = panel_folder(&chunk.node_id, &chunk.panel_id)?;
+    let (dir, path) = open_panel_folder(root, [&node, &folder]).map_err(fail)?;
+    make_room(
+        &dir,
+        chunk.total_size,
+        SystemTime::now(),
+        limits,
+        available_free_override,
+    )?;
+    let id = Uuid::new_v4();
+    let tmp_name = part_name(id);
+    let final_name = saved_file_name(id, progress.file_name(), &chunk.media_type);
+    let returned_path = path
+        .join(&final_name)
+        .into_os_string()
+        .into_string()
+        .map_err(|_| PanelFileOutcome::Unavailable)?;
+    validate_panel_file_path(&returned_path).map_err(|_| PanelFileOutcome::Unavailable)?;
+    let fd = openat(
+        &dir,
+        tmp_name.as_str(),
+        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .map_err(fail)?;
+    Ok(Pending {
+        node: chunk.node_id.clone(),
+        panel: chunk.panel_id.clone(),
+        progress,
+        dir,
+        tmp_name,
+        final_name,
+        returned_path,
+        file: File::from(fd),
+        committed: false,
+        updated: Instant::now(),
+    })
+}
+
+fn commit_pending(pending: &mut Pending) -> Result<String, PanelFileOutcome> {
+    pending.file.sync_all().map_err(|_| PanelFileOutcome::Unavailable)?;
+    linkat(
+        &pending.dir,
+        pending.tmp_name.as_str(),
+        &pending.dir,
+        pending.final_name.as_str(),
+        AtFlags::empty(),
+    )
+    .map_err(|_| PanelFileOutcome::Unavailable)?;
+    let _ = unlinkat(&pending.dir, pending.tmp_name.as_str(), AtFlags::empty());
+    pending.committed = true;
+    Ok(pending.returned_path.clone())
+}
+
+#[cfg(test)]
 fn save(
     root: Option<&Path>,
     chunk: &PanelFileChunk,
     data: &[u8],
     limits: &UploadLimits,
 ) -> Result<String, PanelFileOutcome> {
-    let fail = |_| PanelFileOutcome::Unavailable;
-    let root = root.ok_or(PanelFileOutcome::Unavailable)?;
-    let node = node_folder(&chunk.node_id)?;
-    let folder = panel_folder(&chunk.node_id, &chunk.panel_id)?;
-    let (dir, path) = open_panel_folder(root, [&node, &folder]).map_err(fail)?;
-    make_room(&dir, data.len() as u64, SystemTime::now(), limits)?;
-    let ext = chunk
-        .media_type
-        .split_once('/')
-        .map(|(_, ext)| ext)
-        .ok_or(PanelFileOutcome::Refused)?;
-    let id = Uuid::new_v4();
-    let tmp = part_name(id);
-    let name = format!("{id}.{ext}");
-    let returned = path
-        .join(&name)
-        .into_os_string()
-        .into_string()
-        .map_err(|_| PanelFileOutcome::Unavailable)?;
-    validate_panel_file_path(&returned).map_err(|_| PanelFileOutcome::Unavailable)?;
-    let fd = openat(
-        &dir,
-        tmp.as_str(),
-        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::RUSR | Mode::WUSR,
-    )
-    .map_err(fail)?;
-    let mut file = File::from(fd);
-    let result = file
+    let mut progress = PanelUploadProgress::new(true);
+    let mut first = chunk.clone();
+    first.data = data.to_vec();
+    first.total_size = data.len() as u64;
+    first.last = true;
+    if first.media_type == "image/png" && horizon_sync_protocol::detect_allowed_panel_file_media_type(data).is_none() {
+        first.media_type = horizon_sync_protocol::PANEL_FILE_MEDIA_OCTET_STREAM.into();
+    }
+    progress.accept(&first)?;
+    let mut pending = open_pending(root, &first, progress, limits, None)?;
+    pending
+        .file
         .write_all(data)
-        .and_then(|()| file.sync_all())
-        .map_err(|_| PanelFileOutcome::Unavailable)
-        .and_then(|()| linkat(&dir, tmp.as_str(), &dir, name.as_str(), AtFlags::empty()).map_err(fail));
-    let _ = unlinkat(&dir, tmp.as_str(), AtFlags::empty());
-    result.map(|()| returned)
+        .map_err(|_| PanelFileOutcome::Unavailable)?;
+    commit_pending(&mut pending)
 }
 
 /// The folders that hold uploads: the cache folder of this version and the folder of earlier versions.
@@ -340,6 +441,7 @@ mod tests {
             media_type: "image/png".into(),
             outcome: PanelFileOutcome::Ok as i32,
             detail: String::new(),
+            file_name: String::new(),
         }
     }
 
@@ -572,5 +674,132 @@ mod tests {
             uploads.handle(Some(&cache), true, true, &second).outcome,
             PanelFileOutcome::Refused as i32
         );
+    }
+
+    #[test]
+    fn sync_upload_saves_any_type_with_extension_rule_mode_0600_and_streaming_part_cleanup() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let tmp = tempfile::tempdir().expect("root");
+        let home = tmp.path().canonicalize().expect("home");
+        let cache = upload_root(&home, None);
+        let mut uploads = PanelUploads::default();
+
+        assert_eq!(MAX_PENDING_BYTES, 4 * 1024 * 1024 * 1024);
+        assert_eq!(UploadLimits::default().max_bytes, 4 * 1024 * 1024 * 1024);
+        assert_eq!(UploadLimits::default().min_free_bytes, 1024 * 1024 * 1024);
+
+        let cases: [(&str, Option<&str>); 5] = [
+            ("report.ZIP", Some("zip")),
+            ("a.tar.gz", Some("gz")),
+            ("noext", None),
+            ("x.abcdefghijklmnopqrst", None),
+            ("clip.mp4", Some("mp4")),
+        ];
+        for (idx, (orig_name, expected_ext)) in cases.iter().enumerate() {
+            let payload = b"PK\x03\x04synthetic-bytes";
+            let c = PanelFileChunk {
+                node_id: "n".into(),
+                panel_id: "panel-1".into(),
+                request_id: (idx + 10) as u64,
+                seq: 0,
+                data: payload.to_vec(),
+                last: true,
+                total_size: payload.len() as u64,
+                media_type: horizon_sync_protocol::PANEL_FILE_MEDIA_OCTET_STREAM.into(),
+                outcome: PanelFileOutcome::Ok as i32,
+                detail: String::new(),
+                file_name: (*orig_name).into(),
+            };
+            let reply = uploads.handle(Some(&cache), true, true, &c);
+            assert_eq!(reply.outcome, PanelFileOutcome::Ok as i32, "case {orig_name}");
+            let saved = PathBuf::from(&reply.saved_path);
+            assert_eq!(fs::read(&saved).expect("read"), payload);
+            assert_eq!(
+                fs::metadata(&saved).expect("stat").permissions().mode() & 0o777,
+                0o600,
+                "saved file must be 0600"
+            );
+            let fname = saved.file_name().expect("fname").to_str().expect("utf8");
+            assert!(is_upload_name(fname), "must be recognized as upload name: {fname}");
+            assert_eq!(
+                saved.extension().and_then(|e| e.to_str()),
+                *expected_ext,
+                "case {orig_name}"
+            );
+            assert!(!fname.contains("report"), "original stem must not appear in path");
+        }
+
+        // Streaming multi-chunk upload writes directly to .part and deletes .part on cancel.
+        let c0 = PanelFileChunk {
+            node_id: "n".into(),
+            panel_id: "panel-stream".into(),
+            request_id: 99,
+            seq: 0,
+            data: b"part0-bytes".to_vec(),
+            last: false,
+            total_size: 22,
+            media_type: horizon_sync_protocol::PANEL_FILE_MEDIA_OCTET_STREAM.into(),
+            outcome: PanelFileOutcome::Ok as i32,
+            detail: String::new(),
+            file_name: "movie.mp4".into(),
+        };
+        let r0 = uploads.handle(Some(&cache), true, true, &c0);
+        assert_eq!(r0.outcome, PanelFileOutcome::Ok as i32);
+        let stream_dir = cache
+            .join(node_folder("n").expect("node"))
+            .join(panel_folder("n", "panel-stream").expect("panel"));
+        let part_entries: Vec<_> = fs::read_dir(&stream_dir).expect("dir").filter_map(Result::ok).collect();
+        assert_eq!(part_entries.len(), 1, "chunk 0 must be written to a .part file on disk");
+        assert_eq!(fs::read(part_entries[0].path()).expect("part"), b"part0-bytes");
+
+        let cancel = PanelFileDiscard {
+            node_id: "n".into(),
+            panel_id: "panel-stream".into(),
+            request_id: 100,
+            saved_path: String::new(),
+            upload_request_id: 99,
+        };
+        assert_eq!(
+            uploads.discard(Some(&cache), Some(&home), true, true, &cancel).outcome,
+            PanelFileDiscardOutcome::Deleted as i32
+        );
+        assert_eq!(
+            fs::read_dir(&stream_dir).expect("dir").count(),
+            0,
+            "cancelling an in-progress upload must remove its .part file"
+        );
+    }
+
+    #[test]
+    fn sync_upload_refuses_when_free_space_after_file_is_below_1gib() {
+        let tmp = tempfile::tempdir().expect("root");
+        let home = tmp.path().canonicalize().expect("home");
+        let cache = upload_root(&home, None);
+        let mut uploads = PanelUploads::default();
+        let limits = UploadLimits::default();
+        let one_gib = limits.min_free_bytes;
+
+        let c = PanelFileChunk {
+            node_id: "n".into(),
+            panel_id: "panel-space".into(),
+            request_id: 1,
+            seq: 0,
+            data: b"hello-space".to_vec(),
+            last: true,
+            total_size: 11,
+            media_type: horizon_sync_protocol::PANEL_FILE_MEDIA_OCTET_STREAM.into(),
+            outcome: PanelFileOutcome::Ok as i32,
+            detail: String::new(),
+            file_name: "a.bin".into(),
+        };
+
+        // Free space after saving would be 1 GiB - 1 byte -> refused with RateLimited.
+        let low = uploads.handle_with_limits(Some(&cache), true, true, &c, &limits, Some(one_gib + 10));
+        assert_eq!(low.outcome, PanelFileOutcome::RateLimited as i32);
+
+        // Free space after saving is exactly 1 GiB -> accepted.
+        let ok = uploads.handle_with_limits(Some(&cache), true, true, &c, &limits, Some(one_gib + 11));
+        assert_eq!(ok.outcome, PanelFileOutcome::Ok as i32);
     }
 }

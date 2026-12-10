@@ -14,6 +14,7 @@ pub const PANEL_FILE_MEDIA_JPEG: &str = "image/jpeg";
 pub const PANEL_FILE_MEDIA_GIF: &str = "image/gif";
 pub const PANEL_FILE_MEDIA_WEBP: &str = "image/webp";
 pub const PANEL_FILE_MEDIA_PDF: &str = "application/pdf";
+pub const PANEL_FILE_MEDIA_OCTET_STREAM: &str = "application/octet-stream";
 
 type VResult<T = ()> = Result<T, ProtocolValidationError>;
 use ProtocolValidationError as VErr;
@@ -88,6 +89,7 @@ pub fn panel_file_terminal_chunk(
         media_type: String::new(),
         outcome: outcome as i32,
         detail: sanitize_label(&raw_detail, MAX_LABEL_CHARS),
+        file_name: String::new(),
     }
 }
 
@@ -269,6 +271,7 @@ mod tests {
             media_type: PANEL_FILE_MEDIA_PNG.into(),
             outcome: PanelFileOutcome::Ok as i32,
             detail: String::new(),
+            file_name: String::new(),
         };
         assert_eq!(
             roundtrip(EnvelopePayload::PanelFileChunk(chunk0.clone())).expect("chunk0"),
@@ -286,6 +289,7 @@ mod tests {
             media_type: PANEL_FILE_MEDIA_PNG.into(),
             outcome: PanelFileOutcome::Ok as i32,
             detail: String::new(),
+            file_name: String::new(),
         };
         assert_eq!(
             roundtrip(EnvelopePayload::PanelFileChunk(chunk1.clone())).expect("chunk1"),
@@ -353,6 +357,7 @@ mod tests {
             media_type: PANEL_FILE_MEDIA_PNG.into(),
             outcome: PanelFileOutcome::Ok as i32,
             detail: String::new(),
+            file_name: String::new(),
         };
         assert!(roundtrip(EnvelopePayload::PanelFileChunk(wrong_magic)).is_err());
 
@@ -367,6 +372,7 @@ mod tests {
             media_type: PANEL_FILE_MEDIA_PNG.into(),
             outcome: PanelFileOutcome::Ok as i32,
             detail: String::new(),
+            file_name: String::new(),
         };
         assert!(roundtrip(EnvelopePayload::PanelFileChunk(oversized_chunk)).is_err());
 
@@ -381,6 +387,7 @@ mod tests {
             media_type: PANEL_FILE_MEDIA_PDF.into(),
             outcome: PanelFileOutcome::Ok as i32,
             detail: String::new(),
+            file_name: String::new(),
         };
         assert!(roundtrip(EnvelopePayload::PanelFileChunk(oversized_total)).is_err());
 
@@ -395,6 +402,7 @@ mod tests {
             media_type: String::new(),
             outcome: PanelFileOutcome::Refused as i32,
             detail: String::new(),
+            file_name: String::new(),
         };
         assert!(roundtrip(EnvelopePayload::PanelFileChunk(non_terminal_refusal)).is_err());
 
@@ -410,6 +418,7 @@ mod tests {
             media_type: String::new(),
             outcome: 99,
             detail: String::new(),
+            file_name: String::new(),
         };
         let decoded = roundtrip(EnvelopePayload::PanelFileChunk(future_outcome)).expect("future outcome");
         let EnvelopePayload::PanelFileChunk(c) = decoded else {

@@ -1,10 +1,11 @@
-//! Away-side client of a panel file upload: it sends one local image or PDF to a home panel in chunks, one chunk for
-//! each reply, and gives back the path that the home saved. The read of the local file blocks, so it runs on a worker
-//! thread; the other calls only take the subscriber lock.
+//! Away-side client of a panel file upload: it streams one local regular file to a home panel in chunks, keeping the
+//! file open and reading one chunk at a time, and gives back the path that the home saved. The probe and open of the
+//! local file block, so they run on a worker thread; the subscriber thread reads and sends chunks; the other calls
+//! only take the subscriber lock.
 
 use std::collections::VecDeque;
 use std::fs::File;
-use std::io::Read as _;
+use std::io::{Cursor, ErrorKind, Read, Seek as _, SeekFrom};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -12,8 +13,9 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, PanelFileChunk, PanelFileOutcome, PanelFileUploadReply,
-    detect_allowed_panel_file_media_type,
+    MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, MAX_PANEL_UPLOAD_BYTES, MAX_PANEL_UPLOAD_FILE_NAME_BYTES,
+    PanelFileChunk, PanelFileOutcome, PanelFileUploadReply, detect_allowed_panel_file_media_type,
+    detect_panel_upload_media_type,
 };
 use thiserror::Error;
 
@@ -25,6 +27,8 @@ const PROBE_BYTES: u64 = 64;
 pub enum PanelFileUploadError {
     #[error("home does not support panel file upload")]
     Unsupported,
+    #[error("the home runs an older Horizon that accepts only images and PDF files of up to 20 MB")]
+    HomeTooOld,
     #[error("device role does not allow panel file upload")]
     RoleDenied,
     #[error("sync subscriber is offline")]
@@ -39,8 +43,8 @@ pub enum PanelFileUploadError {
     Empty,
     #[error("the local file is larger than the panel file limit")]
     TooLarge,
-    #[error("the local file is not an image or a PDF")]
-    UnsupportedType,
+    #[error("the local file changed while it was being sent")]
+    FileChanged,
     #[error("panel file upload was refused")]
     Refused,
     #[error("panel files are disabled on home")]
@@ -55,76 +59,186 @@ pub enum PanelFileUploadError {
     Disconnected,
 }
 
-/// One local file that passed the size and type checks of a panel upload.
-#[derive(Clone, Debug, PartialEq, Eq)]
+enum UploadSource {
+    File(File),
+    Bytes(Cursor<Vec<u8>>),
+    #[cfg(test)]
+    Reader(Box<dyn Read + Send>),
+}
+
+impl std::fmt::Debug for UploadSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::File(_) => f.write_str("UploadSource::File(..)"),
+            Self::Bytes(c) => write!(f, "UploadSource::Bytes({} bytes)", c.get_ref().len()),
+            #[cfg(test)]
+            Self::Reader(_) => f.write_str("UploadSource::Reader(..)"),
+        }
+    }
+}
+
+impl UploadSource {
+    fn read_chunk(&mut self, expected_total: u64, offset: u64, want: usize) -> Result<Vec<u8>, PanelFileUploadError> {
+        if let Self::File(file) = self {
+            let meta = file.metadata().map_err(|_| PanelFileUploadError::Unreadable)?;
+            if meta.len() != expected_total {
+                return Err(PanelFileUploadError::FileChanged);
+            }
+        }
+        let reader: &mut dyn Read = match self {
+            Self::File(file) => file,
+            Self::Bytes(cursor) => cursor,
+            #[cfg(test)]
+            Self::Reader(reader) => reader.as_mut(),
+        };
+        let mut buf = vec![0u8; want];
+        let mut filled = 0;
+        while filled < want {
+            match reader.read(&mut buf[filled..]) {
+                Ok(0) => return Err(PanelFileUploadError::FileChanged),
+                Ok(n) => filled += n,
+                Err(err) if err.kind() == ErrorKind::Interrupted => {}
+                Err(_) => return Err(PanelFileUploadError::Unreadable),
+            }
+        }
+        if offset.saturating_add(want as u64) == expected_total {
+            let mut extra = [0u8; 1];
+            loop {
+                match reader.read(&mut extra) {
+                    Ok(0) => break,
+                    Ok(_) => return Err(PanelFileUploadError::FileChanged),
+                    Err(err) if err.kind() == ErrorKind::Interrupted => {}
+                    Err(_) => return Err(PanelFileUploadError::Unreadable),
+                }
+            }
+        }
+        Ok(buf)
+    }
+}
+
+/// One local file that passed the size and type checks of a panel upload, backed by an open handle or byte buffer.
+#[derive(Debug)]
 pub struct PanelUploadFile {
-    bytes: Vec<u8>,
+    source: UploadSource,
+    len: u64,
     media_type: &'static str,
+    file_name: String,
 }
 
 impl PanelUploadFile {
-    /// Check the size and the type of a local file without the read of its full content, so that a drop of some
+    /// Check the size and the type of a local file without reading its full content, so that a drop of some
     /// files can stop before it sends the first one. This call blocks on file I/O: use a worker thread.
     ///
     /// # Errors
-    /// Returns the same [`PanelFileUploadError`] that [`Self::read`] returns for this file.
-    pub fn probe(path: &Path) -> Result<(), PanelFileUploadError> {
+    /// Returns the same [`PanelFileUploadError`] that [`Self::open`] returns for this file.
+    pub fn probe(path: &Path, allow_any: bool) -> Result<(), PanelFileUploadError> {
+        let (file, len) = open_regular(path, allow_any)?;
         let mut header = Vec::new();
-        open_regular(path)?
-            .take(PROBE_BYTES)
+        file.take(PROBE_BYTES)
             .read_to_end(&mut header)
             .map_err(|_| PanelFileUploadError::Unreadable)?;
-        Self::from_bytes(header).map(drop)
+        classify_header(&header, len, allow_any).map(drop)
     }
 
-    /// Read and check a local file. This call blocks on file I/O: use a worker thread.
+    /// Open and check a local file for streaming chunk-by-chunk upload without loading it into memory.
+    /// This call blocks on file I/O: use a worker thread.
     ///
     /// # Errors
     /// Returns [`PanelFileUploadError`] when the path is not a readable regular file, or the content is empty, too
-    /// large or not an allowed type.
-    pub fn read(path: &Path) -> Result<Self, PanelFileUploadError> {
-        let mut bytes = Vec::new();
-        // The file can grow after the length check, so the read stops one byte after the limit.
-        open_regular(path)?
-            .take(MAX_PANEL_FILE_BYTES + 1)
-            .read_to_end(&mut bytes)
+    /// large, or requires a newer home.
+    pub fn open(path: &Path, allow_any: bool) -> Result<Self, PanelFileUploadError> {
+        let (mut file, len) = open_regular(path, allow_any)?;
+        let mut header = Vec::new();
+        (&mut file)
+            .take(PROBE_BYTES)
+            .read_to_end(&mut header)
             .map_err(|_| PanelFileUploadError::Unreadable)?;
-        Self::from_bytes(bytes)
+        file.seek(SeekFrom::Start(0))
+            .map_err(|_| PanelFileUploadError::Unreadable)?;
+        let media_type = classify_header(&header, len, allow_any)?;
+        let file_name = path
+            .file_name()
+            .map(|n| sanitize_upload_file_name(&n.to_string_lossy()))
+            .unwrap_or_default();
+        Ok(Self {
+            source: UploadSource::File(file),
+            len,
+            media_type,
+            file_name,
+        })
     }
 
     /// Check file content that is already in memory.
     ///
     /// # Errors
-    /// Returns [`PanelFileUploadError`] when the content is empty, too large or not an allowed type.
-    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, PanelFileUploadError> {
-        if bytes.is_empty() {
-            return Err(PanelFileUploadError::Empty);
-        }
-        if bytes.len() as u64 > MAX_PANEL_FILE_BYTES {
-            return Err(PanelFileUploadError::TooLarge);
-        }
-        let media_type = detect_allowed_panel_file_media_type(&bytes).ok_or(PanelFileUploadError::UnsupportedType)?;
-        Ok(Self { bytes, media_type })
+    /// Returns [`PanelFileUploadError`] when the content is empty, too large, or requires a newer home.
+    pub fn from_bytes(bytes: Vec<u8>, allow_any: bool) -> Result<Self, PanelFileUploadError> {
+        let len = bytes.len() as u64;
+        let media_type = classify_header(&bytes, len, allow_any)?;
+        Ok(Self {
+            source: UploadSource::Bytes(Cursor::new(bytes)),
+            len,
+            media_type,
+            file_name: String::new(),
+        })
     }
 
     #[must_use]
-    pub fn len(&self) -> u64 {
-        self.bytes.len() as u64
+    pub fn with_file_name(mut self, name: &str) -> Self {
+        self.file_name = sanitize_upload_file_name(name);
+        self
     }
 
     #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.bytes.is_empty()
+    pub const fn len(&self) -> u64 {
+        self.len
+    }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
     }
 
     #[must_use]
     pub const fn media_type(&self) -> &'static str {
         self.media_type
     }
+
+    #[must_use]
+    pub fn file_name(&self) -> &str {
+        &self.file_name
+    }
 }
 
-/// Open a regular file of at most [`MAX_PANEL_FILE_BYTES`].
-fn open_regular(path: &Path) -> Result<File, PanelFileUploadError> {
+fn sanitize_upload_file_name(raw: &str) -> String {
+    let mut out = String::new();
+    for ch in raw.chars().filter(|ch| !ch.is_control()) {
+        if out.len() + ch.len_utf8() > MAX_PANEL_UPLOAD_FILE_NAME_BYTES {
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn classify_header(header: &[u8], len: u64, allow_any: bool) -> Result<&'static str, PanelFileUploadError> {
+    if len == 0 || header.is_empty() {
+        return Err(PanelFileUploadError::Empty);
+    }
+    if len > MAX_PANEL_UPLOAD_BYTES {
+        return Err(PanelFileUploadError::TooLarge);
+    }
+    if allow_any {
+        return Ok(detect_panel_upload_media_type(header));
+    }
+    if len > MAX_PANEL_FILE_BYTES {
+        return Err(PanelFileUploadError::HomeTooOld);
+    }
+    detect_allowed_panel_file_media_type(header).ok_or(PanelFileUploadError::HomeTooOld)
+}
+
+/// Open a regular file of at most the active panel upload limit.
+fn open_regular(path: &Path, allow_any: bool) -> Result<(File, u64), PanelFileUploadError> {
     let unreadable = |_| PanelFileUploadError::Unreadable;
     // Examine the path before the open: the open of a FIFO would wait for a writer.
     if !std::fs::metadata(path).map_err(unreadable)?.is_file() {
@@ -135,10 +249,17 @@ fn open_regular(path: &Path) -> Result<File, PanelFileUploadError> {
     if !meta.is_file() {
         return Err(PanelFileUploadError::Unreadable);
     }
-    if meta.len() > MAX_PANEL_FILE_BYTES {
+    let len = meta.len();
+    if len == 0 {
+        return Err(PanelFileUploadError::Empty);
+    }
+    if len > MAX_PANEL_UPLOAD_BYTES {
         return Err(PanelFileUploadError::TooLarge);
     }
-    Ok(file)
+    if !allow_any && len > MAX_PANEL_FILE_BYTES {
+        return Err(PanelFileUploadError::HomeTooOld);
+    }
+    Ok((file, len))
 }
 
 /// Handle to one upload. When it drops, the subscriber sends no more chunks of this upload.
@@ -192,10 +313,10 @@ struct ActiveUpload {
     file: PanelUploadFile,
     window: usize,
     /// The bytes already sent to the hub.
-    send_offset: usize,
+    send_offset: u64,
     next_send_seq: u32,
     /// The bytes that the home acknowledged.
-    acked_offset: usize,
+    acked_offset: u64,
     next_ack_seq: u32,
     /// Lengths of chunks currently in flight awaiting replies, in send order.
     in_flight: VecDeque<usize>,
@@ -207,24 +328,32 @@ struct ActiveUpload {
 }
 
 impl ActiveUpload {
-    fn drain_window(&mut self, now: Instant) -> Vec<PanelFileChunk> {
-        let total = self.file.bytes.len();
+    fn drain_window(&mut self, now: Instant) -> Result<Vec<PanelFileChunk>, PanelFileUploadError> {
+        let total = self.file.len();
         let mut out = Vec::new();
         while self.in_flight.len() < self.window && self.send_offset < total {
-            let end = self.send_offset.saturating_add(MAX_PANEL_FILE_CHUNK_BYTES).min(total);
-            let len = end - self.send_offset;
+            let remaining = total.saturating_sub(self.send_offset);
+            let len = usize::try_from(remaining.min(MAX_PANEL_FILE_CHUNK_BYTES as u64))
+                .map_err(|_| PanelFileUploadError::Unreadable)?;
+            let data = self.file.source.read_chunk(total, self.send_offset, len)?;
+            let end = self.send_offset.saturating_add(len as u64);
             let seq = self.next_send_seq;
             let chunk = PanelFileChunk {
                 node_id: self.node_id.clone(),
                 panel_id: self.panel_id.clone(),
                 request_id: self.request_id,
                 seq,
-                data: self.file.bytes[self.send_offset..end].to_vec(),
+                data,
                 last: end == total,
-                total_size: total as u64,
+                total_size: total,
                 media_type: self.file.media_type.to_string(),
                 outcome: PanelFileOutcome::Ok as i32,
-                ..Default::default()
+                detail: String::new(),
+                file_name: if seq == 0 {
+                    self.file.file_name.clone()
+                } else {
+                    String::new()
+                },
             };
             self.send_offset = end;
             self.next_send_seq = self.next_send_seq.saturating_add(1);
@@ -232,7 +361,7 @@ impl ActiveUpload {
             self.last_activity = now;
             out.push(chunk);
         }
-        out
+        Ok(out)
     }
 
     fn finish(self, result: Result<String, PanelFileUploadError>) {
@@ -305,7 +434,15 @@ impl SubscriberFileUploadState {
         let Some(active) = self.active.as_mut() else {
             return Vec::new();
         };
-        active.drain_window(now)
+        match active.drain_window(now) {
+            Ok(chunks) => chunks,
+            Err(err) => {
+                if let Some(done) = self.active.take() {
+                    done.finish(Err(err));
+                }
+                Vec::new()
+            }
+        }
     }
 
     /// Apply the reply to the oldest chunk in flight. Returns any newly eligible chunks in the window.
@@ -334,11 +471,11 @@ impl SubscriberFileUploadState {
             active.finish(Err(PanelFileUploadError::Unavailable));
             return Vec::new();
         };
-        active.acked_offset += sent;
+        active.acked_offset = active.acked_offset.saturating_add(sent as u64);
         active.next_ack_seq = active.next_ack_seq.saturating_add(1);
-        active.acknowledged.store(active.acked_offset as u64, Ordering::Release);
+        active.acknowledged.store(active.acked_offset, Ordering::Release);
         active.last_activity = now;
-        let complete = active.acked_offset == active.file.bytes.len();
+        let complete = active.acked_offset == active.file.len();
         // The home gives the path with the last reply only: a path at another time is a protocol error.
         if complete == reply.saved_path.is_empty() {
             active.finish(Err(PanelFileUploadError::Unavailable));
@@ -348,9 +485,16 @@ impl SubscriberFileUploadState {
             active.finish(Ok(reply.saved_path.clone()));
             return Vec::new();
         }
-        let chunks = active.drain_window(now);
-        self.active = Some(active);
-        chunks
+        match active.drain_window(now) {
+            Ok(chunks) => {
+                self.active = Some(active);
+                chunks
+            }
+            Err(err) => {
+                active.finish(Err(err));
+                Vec::new()
+            }
+        }
     }
 
     pub(crate) fn sweep_timeout(&mut self, now: Instant) {
@@ -392,7 +536,7 @@ mod tests {
     fn png(len: usize) -> PanelUploadFile {
         let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
         bytes.resize(len, 0x5A);
-        PanelUploadFile::from_bytes(bytes).expect("png")
+        PanelUploadFile::from_bytes(bytes, true).expect("png")
     }
 
     fn reply(chunk: &PanelFileChunk, outcome: PanelFileOutcome, saved_path: &str) -> PanelFileUploadReply {
@@ -409,33 +553,102 @@ mod tests {
         let image = tmp.path().join("shot.png");
         std::fs::write(&image, b"\x89PNG\r\n\x1a\nbody").expect("image");
 
-        assert_eq!(PanelUploadFile::read(&text), Err(PanelFileUploadError::UnsupportedType));
-        assert_eq!(PanelUploadFile::read(&empty), Err(PanelFileUploadError::Empty));
-        assert_eq!(PanelUploadFile::read(tmp.path()), Err(PanelFileUploadError::Unreadable));
+        let mp4 = tmp.path().join("clip.mp4");
+        std::fs::write(&mp4, b"\x00\x00\x00\x18ftypmp42data").expect("mp4");
+        let zip = tmp.path().join("archive.ZIP");
+        std::fs::write(&zip, b"PK\x03\x04zipbody").expect("zip");
+
+        // Older home (allow_any = false): rejects non-image/PDF and >20 MiB with HomeTooOld.
         assert_eq!(
-            PanelUploadFile::read(&tmp.path().join("absent.png")),
+            PanelUploadFile::open(&text, false).err(),
+            Some(PanelFileUploadError::HomeTooOld)
+        );
+        assert_eq!(
+            PanelUploadFile::open(&mp4, false).err(),
+            Some(PanelFileUploadError::HomeTooOld)
+        );
+        assert_eq!(
+            PanelUploadFile::probe(&text, false),
+            Err(PanelFileUploadError::HomeTooOld)
+        );
+        assert_eq!(
+            PanelUploadFile::probe(&mp4, false),
+            Err(PanelFileUploadError::HomeTooOld)
+        );
+
+        // Capable home (allow_any = true): accepts MP4, ZIP, text, and images.
+        assert_eq!(PanelUploadFile::probe(&mp4, true), Ok(()));
+        assert_eq!(PanelUploadFile::probe(&zip, true), Ok(()));
+        assert_eq!(PanelUploadFile::probe(&text, true), Ok(()));
+        let opened_mp4 = PanelUploadFile::open(&mp4, true).expect("mp4");
+        assert_eq!(opened_mp4.media_type(), "application/octet-stream");
+        assert_eq!(opened_mp4.file_name(), "clip.mp4");
+        let opened_zip = PanelUploadFile::open(&zip, true).expect("zip");
+        assert_eq!(opened_zip.media_type(), "application/octet-stream");
+        assert_eq!(opened_zip.file_name(), "archive.ZIP");
+
+        assert_eq!(
+            PanelUploadFile::open(&empty, true).err(),
+            Some(PanelFileUploadError::Empty)
+        );
+        assert_eq!(
+            PanelUploadFile::open(tmp.path(), true).err(),
+            Some(PanelFileUploadError::Unreadable)
+        );
+        assert_eq!(
+            PanelUploadFile::open(&tmp.path().join("absent.png"), true).err(),
+            Some(PanelFileUploadError::Unreadable)
+        );
+        assert_eq!(PanelUploadFile::probe(&empty, true), Err(PanelFileUploadError::Empty));
+        assert_eq!(
+            PanelUploadFile::probe(tmp.path(), true),
             Err(PanelFileUploadError::Unreadable)
         );
+        assert_eq!(PanelUploadFile::probe(&image, true), Ok(()));
+        assert_eq!(PanelUploadFile::probe(&image, false), Ok(()));
+
+        // 20 MiB + 1 sparse file: HomeTooOld on older home, allowed on capable home.
+        let over_legacy = tmp.path().join("over20.png");
+        let f = File::create(&over_legacy).expect("over20");
+        f.set_len(MAX_PANEL_FILE_BYTES + 1).expect("length");
         assert_eq!(
-            PanelUploadFile::probe(&text),
-            Err(PanelFileUploadError::UnsupportedType)
+            PanelUploadFile::probe(&over_legacy, false),
+            Err(PanelFileUploadError::HomeTooOld)
         );
-        assert_eq!(PanelUploadFile::probe(&empty), Err(PanelFileUploadError::Empty));
         assert_eq!(
-            PanelUploadFile::probe(tmp.path()),
-            Err(PanelFileUploadError::Unreadable)
+            PanelUploadFile::open(&over_legacy, false).err(),
+            Some(PanelFileUploadError::HomeTooOld)
         );
-        assert_eq!(PanelUploadFile::probe(&image), Ok(()));
-        let sparse = tmp.path().join("large.png");
-        let file = File::create(&sparse).expect("large");
-        file.set_len(MAX_PANEL_FILE_BYTES + 1).expect("length");
-        assert_eq!(PanelUploadFile::probe(&sparse), Err(PanelFileUploadError::TooLarge));
-        assert_eq!(PanelUploadFile::read(&sparse), Err(PanelFileUploadError::TooLarge));
-        let read = PanelUploadFile::read(&image).expect("image");
-        assert_eq!((read.len(), read.media_type()), (12, "image/png"));
+        assert_eq!(PanelUploadFile::probe(&over_legacy, true), Ok(()));
+
+        // 2 GiB + 1 sparse file: TooLarge on both homes.
+        let over_limit = tmp.path().join("over2g.bin");
+        let f = File::create(&over_limit).expect("over2g");
+        f.set_len(MAX_PANEL_UPLOAD_BYTES + 1).expect("length");
+        assert_eq!(
+            PanelUploadFile::probe(&over_limit, true),
+            Err(PanelFileUploadError::TooLarge)
+        );
+        assert_eq!(
+            PanelUploadFile::open(&over_limit, true).err(),
+            Some(PanelFileUploadError::TooLarge)
+        );
+        assert_eq!(
+            PanelUploadFile::probe(&over_limit, false),
+            Err(PanelFileUploadError::TooLarge)
+        );
+
+        let read = PanelUploadFile::open(&image, true).expect("image");
+        assert_eq!(
+            (read.len(), read.media_type(), read.file_name()),
+            (12, "image/png", "shot.png")
+        );
         let mut large = b"%PDF-".to_vec();
         large.resize(usize::try_from(MAX_PANEL_FILE_BYTES).expect("limit") + 1, 0);
-        assert_eq!(PanelUploadFile::from_bytes(large), Err(PanelFileUploadError::TooLarge));
+        assert_eq!(
+            PanelUploadFile::from_bytes(large, false).err(),
+            Some(PanelFileUploadError::HomeTooOld)
+        );
     }
 
     #[test]
@@ -575,5 +788,97 @@ mod tests {
         );
         assert_eq!(handle.try_recv(), Some(Ok("/home/u/saved.png".to_string())));
         assert!(!state.has_in_flight());
+    }
+
+    #[test]
+    fn sync_upload_client_stops_when_file_grows_or_shrinks_during_send() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let now = Instant::now();
+
+        // File grows after chunk 0 is sent.
+        let growing = tmp.path().join("grow.bin");
+        std::fs::write(&growing, vec![0x41; MAX_PANEL_FILE_CHUNK_BYTES + 64]).expect("write");
+        let opened = PanelUploadFile::open(&growing, true).expect("open");
+        let mut state = SubscriberFileUploadState::default();
+        let handle = state.start("home", "panel", opened, TIMEOUT, 1).expect("start");
+        let chunk0 = state.take_outbound_chunks(now).remove(0);
+        assert_eq!(chunk0.seq, 0);
+        assert_eq!(chunk0.file_name, "grow.bin");
+        let mut f = File::options().append(true).open(&growing).expect("append");
+        std::io::Write::write_all(&mut f, b"extra").expect("grow");
+        let next = state.on_reply(&reply(&chunk0, PanelFileOutcome::Ok, ""), now);
+        assert!(next.is_empty());
+        assert_eq!(handle.try_recv(), Some(Err(PanelFileUploadError::FileChanged)));
+        assert!(!state.has_in_flight());
+
+        // File shrinks after chunk 0 is sent.
+        let shrinking = tmp.path().join("shrink.bin");
+        std::fs::write(&shrinking, vec![0x42; MAX_PANEL_FILE_CHUNK_BYTES + 64]).expect("write");
+        let opened = PanelUploadFile::open(&shrinking, true).expect("open");
+        let mut state = SubscriberFileUploadState::default();
+        let handle = state.start("home", "panel", opened, TIMEOUT, 1).expect("start");
+        let chunk0 = state.take_outbound_chunks(now).remove(0);
+        File::options()
+            .write(true)
+            .open(&shrinking)
+            .expect("open")
+            .set_len(MAX_PANEL_FILE_CHUNK_BYTES as u64)
+            .expect("truncate");
+        let next = state.on_reply(&reply(&chunk0, PanelFileOutcome::Ok, ""), now);
+        assert!(next.is_empty());
+        assert_eq!(handle.try_recv(), Some(Err(PanelFileUploadError::FileChanged)));
+        assert!(!state.has_in_flight());
+    }
+
+    #[test]
+    fn sync_upload_client_reads_chunk_by_chunk_without_buffering_whole_file() {
+        struct CountingReader {
+            remaining: usize,
+            bytes_read: Arc<AtomicU64>,
+        }
+        impl Read for CountingReader {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let n = buf.len().min(self.remaining);
+                buf[..n].fill(0x33);
+                self.remaining -= n;
+                self.bytes_read.fetch_add(n as u64, Ordering::AcqRel);
+                Ok(n)
+            }
+        }
+
+        let total = 6 * MAX_PANEL_FILE_CHUNK_BYTES + 17;
+        let bytes_read = Arc::new(AtomicU64::new(0));
+        let file = PanelUploadFile {
+            source: UploadSource::Reader(Box::new(CountingReader {
+                remaining: total,
+                bytes_read: Arc::clone(&bytes_read),
+            })),
+            len: total as u64,
+            media_type: "application/octet-stream",
+            file_name: "stream.mp4".into(),
+        };
+        let mut state = SubscriberFileUploadState::default();
+        let now = Instant::now();
+        let handle = state.start("home", "panel", file, TIMEOUT, 2).expect("start");
+        assert_eq!(bytes_read.load(Ordering::Acquire), 0, "no bytes read before send");
+
+        let burst = state.take_outbound_chunks(now);
+        assert_eq!(burst.len(), 2);
+        assert_eq!(burst[0].file_name, "stream.mp4");
+        assert!(burst[1].file_name.is_empty());
+        assert_eq!(
+            bytes_read.load(Ordering::Acquire),
+            (2 * MAX_PANEL_FILE_CHUNK_BYTES) as u64,
+            "only the active window must be read, never the full file"
+        );
+
+        let mut in_flight: VecDeque<PanelFileChunk> = burst.into();
+        while let Some(chunk) = in_flight.pop_front() {
+            let saved = if chunk.last { "/home/u/stream.mp4" } else { "" };
+            let more = state.on_reply(&reply(&chunk, PanelFileOutcome::Ok, saved), now);
+            in_flight.extend(more);
+        }
+        assert_eq!(bytes_read.load(Ordering::Acquire), total as u64);
+        assert_eq!(handle.try_recv(), Some(Ok("/home/u/stream.mp4".to_string())));
     }
 }
