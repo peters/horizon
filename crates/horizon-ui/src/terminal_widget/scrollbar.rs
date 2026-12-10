@@ -14,6 +14,10 @@ pub(super) fn render_scrollbar(
     scrollback_limit: usize,
     highlighted: bool,
 ) {
+    if rect.height() < SCROLLBAR_MIN_TRACK_HEIGHT {
+        return;
+    }
+
     let painter = ui.painter_at(rect.expand2(Vec2::new(2.0, 0.0)));
     let track_fill = if highlighted {
         theme::alpha(theme::PANEL_BG_ALT(), 220)
@@ -159,7 +163,7 @@ pub(super) fn horizontal_scrollbar_pointer_to_col0(
 mod tests {
     use super::{
         horizontal_scrollbar_pointer_to_col0, horizontal_scrollbar_thumb_width, scrollbar_pointer_to_scrollback,
-        scrollbar_thumb_height,
+        scrollbar_thumb_height, scrollbar_thumb_rect, usize_to_f32,
     };
     use egui::{Pos2, Rect, Vec2};
 
@@ -206,5 +210,49 @@ mod tests {
             horizontal_scrollbar_pointer_to_col0(Pos2::new(track_rect.center().x, 205.0), track_rect, thumb_width, 46),
             23
         );
+    }
+
+    #[test]
+    fn vertical_scrollbar_thumb_size_and_position_over_combined_range() {
+        let track_rect = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(12.0, 200.0));
+        for history in [0_usize, 15, 10_000] {
+            for visible_rows in [1_u16, 12, 29, 30, 31] {
+                let grid_rows = visible_rows.max(30);
+                let max_row0 = grid_rows - visible_rows;
+                let limit = history + usize::from(max_row0);
+                let thumb_h = scrollbar_thumb_height(track_rect.height(), visible_rows, limit);
+                assert!(
+                    thumb_h >= 18.0 && thumb_h <= track_rect.height(),
+                    "thumb height out of bounds for history={history} vis={visible_rows}"
+                );
+                if limit > 0 {
+                    let expected = (track_rect.height()
+                        * (f32::from(visible_rows) / (f32::from(visible_rows) + usize_to_f32(limit))))
+                    .clamp(18.0, track_rect.height());
+                    assert!(
+                        (thumb_h - expected).abs() <= 0.1,
+                        "thumb height mismatch for history={history} vis={visible_rows}: got {thumb_h} expected {expected}"
+                    );
+                }
+
+                let bottom = scrollbar_thumb_rect(track_rect, thumb_h, 0, limit);
+                let top = scrollbar_thumb_rect(track_rect, thumb_h, limit, limit);
+                assert!((bottom.max.y - track_rect.max.y).abs() <= 1e-3);
+                if limit > 0 {
+                    assert!((top.min.y - track_rect.min.y).abs() <= 1e-3);
+                    let boundary = scrollbar_thumb_rect(track_rect, thumb_h, usize::from(max_row0), limit);
+                    assert!(boundary.min.y >= top.min.y - 1e-3 && boundary.max.y <= bottom.max.y + 1e-3);
+                    // Pointer extremes map to 0 (bottom) and limit (top).
+                    assert_eq!(
+                        scrollbar_pointer_to_scrollback(Pos2::new(16.0, track_rect.max.y), track_rect, thumb_h, limit),
+                        0
+                    );
+                    assert_eq!(
+                        scrollbar_pointer_to_scrollback(Pos2::new(16.0, track_rect.min.y), track_rect, thumb_h, limit),
+                        limit
+                    );
+                }
+            }
+        }
     }
 }

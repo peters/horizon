@@ -440,3 +440,139 @@ fn horizontal_overflow_exhaustion_tracks_col0_limits_and_shift_wheel() {
     assert!(app.panel_scroll_exhausted(panel_id, step(-1.0, 0.0, Modifiers::NONE), base_cell, &mut pending_far));
     end_board_programs(&mut app);
 }
+
+fn spawn_short_idle_board() -> (tempfile::TempDir, egui::Context, HorizonApp, PanelId, PanelId) {
+    use horizon_core::{ConversationPtyWidthMode, PanelView};
+
+    use super::super::test_support::run_app_frame;
+
+    let (temp, ctx, mut app) = test_app_with_startup(StartupDecision::Ephemeral {
+        runtime_state: Box::new(RuntimeState::default()),
+    });
+    isolate_startup_background_workers(&mut app);
+    app.minimap_visible = false;
+    app.template_config.features.conversation_view = true;
+    app.template_config.features.conversation_pty_width = ConversationPtyWidthMode::Fixed;
+    let ws = app.board.create_workspace("tide-pool");
+
+    let sleep_cmd = write_unix_script(temp.path(), "short-idle.sh", "#!/bin/sh\nexec sleep 60\n");
+    let specs: [([f32; 2], [f32; 2]); 3] = [
+        ([20.0, 20.0], [980.0, 300.0]),   // wide + short (Case E: ~12 visible rows, max_col0 == 0)
+        ([20.0, 340.0], [360.0, 220.0]),  // narrow + short (Case D + vertical overflow)
+        ([420.0, 340.0], [680.0, 260.0]), // mid-scaled + short (Case C + vertical overflow)
+    ];
+    let mut ids = Vec::new();
+    for (pos, size) in specs {
+        let id = app
+            .create_panel_with_options(
+                PanelOptions {
+                    kind: PanelKind::Claude,
+                    command: Some(sleep_cmd.clone()),
+                    position: Some(pos),
+                    size: Some(size),
+                    ..PanelOptions::default()
+                },
+                ws,
+            )
+            .expect("create short panel");
+        ids.push(id);
+    }
+    app.settle_panel_starts();
+    for &id in &ids {
+        app.set_panel_conversation_view(&ctx, id, PanelView::Terminal);
+    }
+    for _ in 0..4 {
+        run_app_frame(&ctx, &mut app);
+    }
+    (temp, ctx, app, ids[0], ids[1])
+}
+
+#[test]
+fn vertical_overflow_exhaustion_and_sixty_idle_frames_with_short_panels() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use egui::{Modifiers, MouseWheelUnit, Vec2};
+
+    use super::super::canvas_scroll::WheelStep;
+    use super::super::test_support::{end_board_programs, run_app_frame_with_input};
+
+    let (_temp, ctx, mut app, wide_short, narrow_short) = spawn_short_idle_board();
+
+    let wide_max_row0 = app
+        .panel_render_caches
+        .terminal_scroll_state
+        .get(&wide_short)
+        .expect("wide short scroll")
+        .last_max_row0();
+    assert!(wide_max_row0 > 0, "wide short panel must have vertical overflow");
+    let narrow_state = app
+        .panel_render_caches
+        .terminal_scroll_state
+        .get(&narrow_short)
+        .expect("narrow short scroll");
+    assert!(
+        narrow_state.last_max_col0() > 0 && narrow_state.last_max_row0() > 0,
+        "narrow short panel must have both horizontal and vertical overflow"
+    );
+
+    // Exhaustion check over combined vertical range (history == 0, range == max_row0).
+    let base_cell = crate::terminal_widget::wheel_cell_size(&ctx);
+    let step = |dx: f32, dy: f32| WheelStep {
+        delta: Vec2::new(dx, dy),
+        unit: MouseWheelUnit::Line,
+        modifiers: Modifiers::NONE,
+    };
+    let _ = app
+        .panel_render_caches
+        .terminal_scroll_state
+        .get_mut(&wide_short)
+        .expect("scroll")
+        .set_manual_row0_for_test(wide_max_row0, wide_max_row0);
+    // At row0 == max_row0 (v == 0): wheel down is exhausted, wheel up is absorbed across max_row0.
+    assert!(app.panel_scroll_exhausted(wide_short, step(0.0, -1.0), base_cell, &mut None));
+    let mut pending = None;
+    assert!(!app.panel_scroll_exhausted(wide_short, step(0.0, f32::from(wide_max_row0)), base_cell, &mut pending));
+    assert_eq!(pending.expect("pending v").scrollback, usize::from(wide_max_row0));
+    assert!(app.panel_scroll_exhausted(wide_short, step(0.0, 1.0), base_cell, &mut pending));
+
+    // Settle background probes, then assert 0 sub-second repaints over 60 idle frames.
+    let mut t = ctx.input(|input| input.time) + 1.0;
+    let step_frame = |ctx: &egui::Context, app: &mut HorizonApp, t: &mut f64| -> egui::FullOutput {
+        let mut input = super::super::test_support::raw_input([1280.0, 800.0], None);
+        input.time = Some(*t);
+        input.focused = true;
+        *t += 0.05;
+        run_app_frame_with_input(ctx, app, input)
+    };
+    settle_startup_background_work(&mut app, &[], |app| {
+        let _ = step_frame(&ctx, app, &mut t);
+    });
+    for _ in 0..8 {
+        let _ = step_frame(&ctx, &mut app, &mut t);
+    }
+    settle_startup_background_work(&mut app, &[], |app| {
+        let _ = step_frame(&ctx, app, &mut t);
+    });
+
+    let sub_second_repaints = Arc::new(AtomicUsize::new(0));
+    let cb = Arc::clone(&sub_second_repaints);
+    ctx.set_request_repaint_callback(move |info| {
+        if info.delay < Duration::from_secs(1) {
+            cb.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    for frame_idx in 0..60 {
+        let output = step_frame(&ctx, &mut app, &mut t);
+        let delay = output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map_or(Duration::MAX, |vp| vp.repaint_delay);
+        assert!(
+            delay >= Duration::from_secs(1),
+            "idle short panel frame {frame_idx} requested sub-second repaint: {delay:?}"
+        );
+    }
+    assert_eq!(sub_second_repaints.load(Ordering::Relaxed), 0);
+    end_board_programs(&mut app);
+}

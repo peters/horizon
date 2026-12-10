@@ -7,10 +7,15 @@ use horizon_core::{
     ShortcutModifiers, SshConnectionStatus, classify_interrupt_like_action,
 };
 
+use super::super::grid_viewport::GridViewport;
 use super::super::ime::{prepare_terminal_keyboard_events, store_terminal_ime_enabled, terminal_ime_enabled};
+use super::super::scroll_state::{
+    TerminalScrollState, VerticalReattach, scroll_rows_optional_viewport, set_rows_optional_viewport,
+};
 use super::super::{PendingTerminalPathPaste, TerminalKeyboardContext};
 use crate::app::shortcuts::shortcut_event_matches;
 use crate::input::{self, TerminalInputEvent};
+#[cfg(test)]
 use crate::primary_selection::PrimarySelection;
 
 #[cfg(test)]
@@ -55,6 +60,8 @@ pub(crate) fn handle_terminal_keyboard_input(
     terminal_id: egui::Id,
     panel: &mut Panel,
     keyboard: &mut TerminalKeyboardContext<'_>,
+    viewport: Option<&mut GridViewport>,
+    scroll_state: Option<&mut TerminalScrollState>,
 ) -> KeyboardInputOutcome {
     if keyboard.local_ssh_reconnect_enabled
         && disconnected_ssh_reconnect_requested(panel.kind, panel.ssh_status(), keyboard.keyboard_events)
@@ -89,6 +96,8 @@ pub(crate) fn handle_terminal_keyboard_input(
         terminal_interrupt_allowed,
         wrote_pty_input: false,
         keyboard,
+        viewport,
+        scroll_state,
     };
 
     for (idx, event) in events.iter().enumerate() {
@@ -135,6 +144,8 @@ struct KeyboardDispatch<'a, 'b> {
     terminal_interrupt_allowed: bool,
     wrote_pty_input: bool,
     keyboard: &'a mut TerminalKeyboardContext<'b>,
+    viewport: Option<&'a mut GridViewport>,
+    scroll_state: Option<&'a mut TerminalScrollState>,
 }
 
 impl KeyboardDispatch<'_, '_> {
@@ -207,14 +218,7 @@ impl KeyboardDispatch<'_, '_> {
             } => {
                 if let Some(command) = input::terminal_local_command(*key, *physical_key, *modifiers) {
                     if *pressed && !*repeat {
-                        run_terminal_local_command(
-                            self.ui,
-                            self.terminal,
-                            self.keyboard.primary_selection,
-                            command,
-                            self.keyboard.input_blocked,
-                            self.keyboard.input_blocked_triggered,
-                        );
+                        self.run_terminal_local_command(command);
                     }
                 } else {
                     let emission = self.forwarder.on_key(event, self.mode);
@@ -322,6 +326,74 @@ impl KeyboardDispatch<'_, '_> {
             self.keyboard.input_blocked_triggered,
         );
     }
+
+    /// Run a chord that the terminal window owns. Nothing here reaches the PTY.
+    fn run_terminal_local_command(&mut self, command: input::TerminalLocalCommand) {
+        match command {
+            input::TerminalLocalCommand::Copy => {
+                if let Some(text) = take_selection_for_copy(self.terminal) {
+                    self.keyboard.primary_selection.copy(&text);
+                    self.ui.ctx().copy_text(text);
+                }
+            }
+            // The toolkit reads the desktop clipboard for this viewport, so the text
+            // and the image arrive on the same events as the toolkit's own paste
+            // chord. Applied clipboard images reach the terminal as a file path.
+            input::TerminalLocalCommand::Paste => {
+                if self.keyboard.input_blocked {
+                    *self.keyboard.input_blocked_triggered = true;
+                } else {
+                    super::super::clipboard_paste::request(self.ui.ctx());
+                }
+            }
+            input::TerminalLocalCommand::ScrollLines(lines) => {
+                let _ = scroll_rows_optional_viewport(
+                    self.terminal,
+                    self.scroll_state.as_deref_mut(),
+                    self.viewport.as_deref_mut(),
+                    lines,
+                );
+            }
+            input::TerminalLocalCommand::ScrollPage(pages) => {
+                // The last line of the old page stays visible as the first line of
+                // the new one, as it does in GNOME Terminal.
+                let visible_rows = self
+                    .viewport
+                    .as_deref()
+                    .map_or_else(|| self.terminal.rows(), |vp| vp.visible.rows);
+                let lines_per_page = i32::from(visible_rows.saturating_sub(1)).max(1);
+                let _ = scroll_rows_optional_viewport(
+                    self.terminal,
+                    self.scroll_state.as_deref_mut(),
+                    self.viewport.as_deref_mut(),
+                    lines_per_page.saturating_mul(pages),
+                );
+            }
+            input::TerminalLocalCommand::ScrollToTop => {
+                let history = self.terminal.history_size();
+                let limit = self
+                    .viewport
+                    .as_deref()
+                    .map_or(history, |vp| vp.vertical_scroll_limit(history));
+                let _ = set_rows_optional_viewport(
+                    self.terminal,
+                    self.scroll_state.as_deref_mut(),
+                    self.viewport.as_deref_mut(),
+                    limit,
+                    VerticalReattach::Never,
+                );
+            }
+            input::TerminalLocalCommand::ScrollToBottom => {
+                let _ = set_rows_optional_viewport(
+                    self.terminal,
+                    self.scroll_state.as_deref_mut(),
+                    self.viewport.as_deref_mut(),
+                    0,
+                    VerticalReattach::OnBottomCommand,
+                );
+            }
+        }
+    }
 }
 
 fn record_predicted_bytes(terminal: &horizon_core::Terminal, bytes: &[u8], now: std::time::Instant) {
@@ -350,44 +422,6 @@ fn write_or_block(
     } else {
         terminal.write_input(bytes);
         true
-    }
-}
-
-/// Run a chord that the terminal window owns. Nothing here reaches the PTY.
-fn run_terminal_local_command(
-    ui: &egui::Ui,
-    terminal: &mut horizon_core::Terminal,
-    primary_selection: &PrimarySelection,
-    command: input::TerminalLocalCommand,
-    input_blocked: bool,
-    input_blocked_triggered: &mut bool,
-) {
-    match command {
-        input::TerminalLocalCommand::Copy => {
-            if let Some(text) = take_selection_for_copy(terminal) {
-                primary_selection.copy(&text);
-                ui.ctx().copy_text(text);
-            }
-        }
-        // The toolkit reads the desktop clipboard for this viewport, so the text
-        // and the image arrive on the same events as the toolkit's own paste
-        // chord. Applied clipboard images reach the terminal as a file path.
-        input::TerminalLocalCommand::Paste => {
-            if input_blocked {
-                *input_blocked_triggered = true;
-            } else {
-                super::super::clipboard_paste::request(ui.ctx());
-            }
-        }
-        input::TerminalLocalCommand::ScrollLines(lines) => terminal.scroll_scrollback_by(lines),
-        input::TerminalLocalCommand::ScrollPage(pages) => {
-            // The last line of the old page stays visible as the first line of
-            // the new one, as it does in GNOME Terminal.
-            let lines_per_page = i32::from(terminal.rows().saturating_sub(1)).max(1);
-            terminal.scroll_scrollback_by(lines_per_page.saturating_mul(pages));
-        }
-        input::TerminalLocalCommand::ScrollToTop => terminal.set_scrollback(terminal.history_size()),
-        input::TerminalLocalCommand::ScrollToBottom => terminal.set_scrollback(0),
     }
 }
 
@@ -1215,7 +1249,14 @@ mod tests {
                     predictive_echo_now: None,
                     pasted_path_out: None,
                 };
-                handle_terminal_keyboard_input(ui, egui::Id::unique("blocked-mirror"), &mut panel, &mut keyboard);
+                handle_terminal_keyboard_input(
+                    ui,
+                    egui::Id::unique("blocked-mirror"),
+                    &mut panel,
+                    &mut keyboard,
+                    None,
+                    None,
+                );
             })
             .discard_textures();
 
@@ -1284,7 +1325,14 @@ mod tests {
                     predictive_echo_now: None,
                     pasted_path_out: Some(&mut out),
                 };
-                handle_terminal_keyboard_input(ui, egui::Id::unique("remote-paste"), &mut panel, &mut keyboard);
+                handle_terminal_keyboard_input(
+                    ui,
+                    egui::Id::unique("remote-paste"),
+                    &mut panel,
+                    &mut keyboard,
+                    None,
+                    None,
+                );
             })
             .discard_textures();
 

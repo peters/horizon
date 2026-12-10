@@ -7,11 +7,12 @@
   `crates/horizon-core/src/panel/`, `crates/horizon-ui/src/terminal_widget/`,
   `crates/horizon-ui/src/input/mouse.rs`,
   `crates/horizon-ui/src/app/actions/interaction.rs`,
+  `crates/horizon-ui/src/app/actions/search.rs`,
   `crates/horizon-ui/src/app/panels/`, `crates/horizon-ui/src/app/panel_starts.rs`,
   and `crates/horizon-ui/src/app/headless/grid_fit.rs`.
 - **Related:** [Conversation view of an agent panel](conversation-view.md),
   [Conversation contract](conversation-contract.md) (`CONV-45` to `CONV-47`,
-  `CONV-53` to `CONV-57`),
+  `CONV-53` to `CONV-57`, `CONV-60`),
   [Fixed PTY width test procedure](../testing/procedures/conversation-pty-width.md).
 
 ## Problem
@@ -111,7 +112,43 @@ with `GridFit::FitWidthThenScroll { floor: 0.50 }`:
   `PanelRenderCaches::terminal_scroll_state` as a sibling of
   `terminal_grid_cache`, removed only on panel close, start, or restart.
   Terminal output removes `terminal_grid_cache` without resetting manual
-  horizontal scroll offsets.
+  horizontal or vertical scroll offsets.
+
+### Short-panel vertical viewport scroll and cursor follow
+
+When a fixed-width panel is shorter than its scaled grid height (`visible.rows
+< grid.rows`, `max_row0 = grid.rows - visible.rows > 0`), Horizon scrolls rows
+through one combined vertical position `v` in `0..=history + max_row0`:
+
+- **Single combined coordinate:** `v = 0` sits at the bottom of the live screen
+  (`display_offset = 0`, `row0 = max_row0`). Positions `0..=max_row0` move
+  `row0` across the live screen (`display_offset = 0`, `row0 = max_row0 - v`).
+  Positions above `max_row0` hold `row0 = 0` and scroll into scrollback
+  (`display_offset = v - max_row0`).
+- **One vertical writer:** `crates/horizon-ui/src/terminal_widget/scroll_state.rs`
+  owns every production scrollback and `row0` write (`scroll_rows`, `set_rows`,
+  `reset_scrollback_for_input`, and `scroll_terminal_to_search_match`). A
+  source guard forbids direct `set_scrollback` or `scroll_scrollback_by` calls
+  in production UI files outside `scroll_state.rs`.
+- **Vertical scrollbar and navigation:** the vertical scrollbar shows a thumb
+  for `visible.rows` out of `history + grid.rows` over `0..=history + max_row0`.
+  Wheel deltas, scrollbar drags, vertical selection autoscroll, keyboard scroll
+  commands (with page size `visible.rows - 1`), and `panel_scroll_exhausted`
+  all use the combined range. A search jump sets `v` to center the target row
+  inside `visible.rows` and sets `v_follow = false`.
+- **Vertical cursor follow:** `vertical_follow_step` reads `cursor.point.row`
+  regardless of cursor visibility (`CursorShape::Hidden` included) on input and
+  when `Terminal::content_generation()` changes. While `v_follow` is `true` and
+  `display_offset == 0`, it moves `row0` by the smallest band move with margin
+  `M = min(4, (visible.rows - 1) / 2)`. Manual vertical scroll sets `v_follow =
+  false` while `v > max_row0` or while scrolled away from the band, so streamed
+  output never pulls the view away. A key or paste returns to the live screen
+  and restores `v_follow = true`; a manual scroll back to `v <= max_row0`
+  also reattaches follow when the cursor sits inside the visible window.
+- **Horizontal bar interplay:** when a panel is both narrower and shorter than
+  its grid, `visible.rows` uses the body height left above the 14-point
+  horizontal bar reserve while PTY size stays on base cell metrics with zero
+  `SIGWINCH`.
 
 ### Input-armed horizontal cursor follow
 
@@ -192,17 +229,18 @@ The work lands in serial pull requests:
 3. **Scaled Terminal view part A (`grid_viewport`, done):** routes every
    Terminal view cell-to-pixel and pixel-to-cell map through `grid_viewport`
    with `Exact` and `FitBoth` modes and a source guard (`CONV-55`).
-4. **Scaled Terminal view part B (this pull request):** adds
+4. **Scaled Terminal view part B (done):** adds
    `GridFit::FitWidthThenScroll { floor: 0.50 }`, width-only quantized scaling,
    whole-cell horizontal scroll, the horizontal scrollbar, input-armed
    horizontal follow, the horizontal wheel table, and horizontal selection
    autoscroll (`CONV-56`, `CONV-57`). Default stays `follow_panel`.
-5. **Scaled Terminal view part C (next):** adds short-panel vertical viewport
-   scroll, combined scrollback plus `row0` navigation, and vertical cursor
-   follow (`CONV-58`).
+5. **Scaled Terminal view part C (this pull request):** adds short-panel
+   vertical viewport scroll, combined scrollback plus `row0` navigation,
+   vertical cursor follow, and search row jumps (`CONV-60`; `CONV-47` moves to
+   `Pass`). Default stays `follow_panel`.
 6. **Settings control and default flip (last):** adds the **Settings > Agents**
    control (hidden when `features.conversation_view` is off), changes the
-   default to `fixed`, and adds the `v17 -> v18` store migration (`CONV-59`).
+   default to `fixed`, and adds the `v17 -> v18` store migration.
 
 ### What stays off until the final pull request
 
@@ -212,10 +250,6 @@ behavior change unless they write `fixed` into `settings.sqlite` by hand.
 
 ## Stated limits
 
-- **Short panels before part C:** if a person enables `fixed` by hand before
-  part C merges, width scaling and horizontal scroll work in Terminal view,
-  while a panel shorter than 30 scaled rows still clips rows at the bottom until
-  part C adds vertical viewport scroll.
 - **Tall narrow panel:** a tall, narrow panel shows the scaled grid at the top
   and empty space below it, because PTY rows follow the base cell so width drags
   never send `SIGWINCH`.

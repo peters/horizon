@@ -1,6 +1,9 @@
+use std::collections::HashMap;
+
 use crate::app::HorizonApp;
 use crate::search_overlay::SearchAction;
 use crate::search_overlay::SearchOverlay;
+use crate::terminal_widget::{TerminalScrollState, scroll_terminal_to_search_match};
 
 impl HorizonApp {
     /// Render the inline search input in the toolbar. When active, a
@@ -22,16 +25,24 @@ impl HorizonApp {
                     overlay.clear();
                 }
                 self.board.focus(panel_id);
-                scroll_to_search_match(&mut self.board, panel_id, line_index, total_lines);
+                scroll_to_search_match(
+                    &mut self.board,
+                    &mut self.panel_render_caches.terminal_scroll_state,
+                    panel_id,
+                    line_index,
+                    total_lines,
+                );
                 self.reveal_selected_panel(ui.ctx(), panel_id);
             }
         }
     }
 }
 
-/// Scroll a panel's terminal so the matched line is visible, roughly centered.
-fn scroll_to_search_match(
+/// Scroll a panel's terminal so the matched line is visible, roughly centered
+/// inside the visible rows through the combined vertical position.
+pub(in crate::app) fn scroll_to_search_match(
     board: &mut horizon_core::Board,
+    scroll_states: &mut HashMap<horizon_core::PanelId, TerminalScrollState>,
     panel_id: horizon_core::PanelId,
     line_index: usize,
     snapshot_total: usize,
@@ -39,15 +50,8 @@ fn scroll_to_search_match(
     let Some(panel) = board.panel_mut(panel_id) else {
         return;
     };
-    let Some(terminal) = panel.terminal() else {
+    let Some(terminal) = panel.terminal_mut() else {
         return;
     };
-    let rows = usize::from(terminal.rows());
-    let lines_from_bottom = snapshot_total.saturating_sub(1).saturating_sub(line_index);
-    if lines_from_bottom < rows {
-        panel.set_scrollback(0);
-        return;
-    }
-    let scrollback = lines_from_bottom.saturating_sub(rows / 2);
-    panel.set_scrollback(scrollback);
+    scroll_terminal_to_search_match(terminal, scroll_states.get_mut(&panel_id), line_index, snapshot_total);
 }

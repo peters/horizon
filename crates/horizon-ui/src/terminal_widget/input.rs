@@ -31,7 +31,7 @@ use self::viewport_scroll::{
 use super::grid_viewport::GridViewport;
 use super::layout::{SCROLLBAR_HIT_PADDING, TerminalInteraction};
 use super::open_target::open_terminal_target;
-use super::scroll_state::TerminalScrollState;
+use super::scroll_state::{TerminalScrollState, VerticalReattach, scroll_rows, set_rows};
 use super::scrollbar::{
     horizontal_scrollbar_pointer_to_col0, horizontal_scrollbar_thumb_width, scrollbar_pointer_to_scrollback,
     scrollbar_thumb_height,
@@ -157,7 +157,13 @@ pub(super) fn handle_terminal_pointer_input(
         selection_outcome.copy_completed_selection,
     );
 
-    handle_scrollbar_drag(ui, panel, interaction, &pointer_context.viewport);
+    handle_scrollbar_drag(
+        ui,
+        panel,
+        interaction,
+        &mut pointer_context.viewport,
+        scroll_state.as_deref_mut(),
+    );
     handle_horizontal_scrollbar_drag(ui, interaction, &mut pointer_context.viewport, scroll_state);
     update_hyperlink_hover_cursor(ui, panel, &pointer_context);
     *viewport = pointer_context.viewport;
@@ -354,7 +360,7 @@ fn apply_wheel_action(
     action: input::WheelAction,
     input_blocked: bool,
     viewport: &mut GridViewport,
-    scroll_state: Option<&mut TerminalScrollState>,
+    mut scroll_state: Option<&mut TerminalScrollState>,
 ) -> bool {
     let apply_columns = |columns: i32, viewport: &mut GridViewport, state: Option<&mut TerminalScrollState>| -> bool {
         let Some(state) = state else {
@@ -364,11 +370,13 @@ fn apply_wheel_action(
         *viewport = viewport.with_col0(state.col0());
         moved
     };
-    let apply_scrollback = |panel: &mut Panel, lines: i32| -> bool {
-        let before = panel.terminal().map_or(0, horizon_core::Terminal::scrollback);
-        panel.scroll_scrollback_by(lines);
-        panel.terminal().map_or(0, horizon_core::Terminal::scrollback) != before
-    };
+    let apply_rows =
+        |panel: &mut Panel, lines: i32, viewport: &mut GridViewport, state: Option<&mut TerminalScrollState>| -> bool {
+            let Some(terminal) = panel.terminal_mut() else {
+                return false;
+            };
+            scroll_rows(terminal, state, viewport, lines)
+        };
 
     match action {
         input::WheelAction::Pty(bytes) => {
@@ -377,7 +385,7 @@ fn apply_wheel_action(
             }
             false
         }
-        input::WheelAction::Scrollback(lines) => apply_scrollback(panel, lines),
+        input::WheelAction::Scrollback(lines) => apply_rows(panel, lines, viewport, scroll_state),
         input::WheelAction::HorizontalColumns(columns) => apply_columns(columns, viewport, scroll_state),
         input::WheelAction::PtyAndHorizontal { pty, columns } => {
             if !input_blocked && !pty.is_empty() {
@@ -386,7 +394,7 @@ fn apply_wheel_action(
             apply_columns(columns, viewport, scroll_state)
         }
         input::WheelAction::ScrollBoth { lines, columns } => {
-            let v_moved = apply_scrollback(panel, lines);
+            let v_moved = apply_rows(panel, lines, viewport, scroll_state.as_deref_mut());
             let h_moved = apply_columns(columns, viewport, scroll_state);
             v_moved || h_moved
         }
@@ -755,17 +763,19 @@ fn handle_scrollbar_drag(
     ui: &mut egui::Ui,
     panel: &mut Panel,
     interaction: &TerminalInteraction,
-    viewport: &GridViewport,
+    viewport: &mut GridViewport,
+    scroll_state: Option<&mut TerminalScrollState>,
 ) {
     let from_global = ui.ctx().layer_transform_from_global(ui.layer_id());
     if (interaction.scrollbar.dragged() || interaction.scrollbar.clicked())
         && let Some(pointer_position) = ui
             .input(|input| input.pointer.interact_pos())
             .map(|position| transform_pos(from_global, position))
+        && let Some(terminal) = panel.terminal_mut()
     {
-        let history_size = panel.terminal().map_or(0, horizon_core::Terminal::history_size);
+        let history_size = terminal.history_size();
         let scroll_limit = viewport.vertical_scroll_limit(history_size);
-        let target_scrollback = scrollbar_pointer_to_scrollback(
+        let target_v = scrollbar_pointer_to_scrollback(
             pointer_position,
             interaction.scrollbar.rect.shrink2(Vec2::new(2.0, 2.0)),
             scrollbar_thumb_height(
@@ -775,7 +785,13 @@ fn handle_scrollbar_drag(
             ),
             scroll_limit,
         );
-        panel.set_scrollback(target_scrollback);
+        let _ = set_rows(
+            terminal,
+            scroll_state,
+            viewport,
+            target_v,
+            VerticalReattach::IfLandedOnTarget,
+        );
     }
 }
 
