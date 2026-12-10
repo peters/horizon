@@ -787,6 +787,22 @@ fn moved_settings_in_workspaces_agents_and_general_write_config_fields() {
     let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
     assert_eq!(app.template_config.features.keep_agents_through_restart, !initial_keep);
 
+    let initial_why = app.template_config.features.conversation_why_strip;
+    assert!(initial_why, "conversation_why_strip must default to true");
+    let output = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let why_sw = find_switch_near_label(&output, "Show why strip");
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(why_sw));
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    assert_eq!(app.template_config.features.conversation_why_strip, !initial_why);
+    app.save_settings();
+    app.wait_for_settings_io();
+    let reloaded_why =
+        Config::load(Some(&app.config_path)).expect("reload store after turning off conversation_why_strip");
+    assert!(
+        !reloaded_why.features.conversation_why_strip,
+        "turning off Show why strip in Settings must persist explicit false across reloads"
+    );
+
     let initial_conv = app.template_config.features.conversation_view;
     assert!(initial_conv, "conversation_view must default to true");
     let output = window_frame(&ctx, &mut app, viewport, Vec::new());
@@ -801,6 +817,11 @@ fn moved_settings_in_workspaces_agents_and_general_write_config_fields() {
     assert!(
         !reloaded.features.conversation_view,
         "turning off conversation_view in Settings must persist explicit false across reloads"
+    );
+    let output_conv_off = window_frame(&ctx, &mut app, viewport, Vec::new());
+    assert!(
+        find_text(&output_conv_off, "Show why strip").is_none(),
+        "Show why strip must hide when conversation_view is off"
     );
 }
 

@@ -251,85 +251,7 @@ pub(super) fn render_agents(ui: &mut Ui, config: &mut Config) -> bool {
     let mut changed = false;
 
     widgets::cards_grid(ui, 2, |ui, index| match index {
-        0 => {
-            widgets::card(ui, "LOCAL AGENTS", None, |ui, scope| {
-                scope.setting_row(
-                    ui,
-                    "Keep agent programs running when Horizon restarts",
-                    "The program of an agent panel runs in a small holder process of Horizon. Close the panel to end \
-                     the program.",
-                    None,
-                    40.0,
-                    |ui| {
-                        changed |= widgets::toggle_switch(
-                            ui,
-                            &mut config.features.keep_agents_through_restart,
-                            "Keep agent programs running when Horizon restarts",
-                        )
-                        .changed();
-                    },
-                );
-
-                scope.setting_row(
-                    ui,
-                    "Restart agent panels after an agent update",
-                    "When the program of an agent was updated, Horizon restarts its panel after two idle minutes. \
-                     The panel continues the same conversation. Linux only.",
-                    None,
-                    40.0,
-                    |ui| {
-                        changed |= widgets::toggle_switch(
-                            ui,
-                            &mut config.features.restart_updated_agents,
-                            "Restart agent panels after an agent update",
-                        )
-                        .changed();
-                    },
-                );
-
-                scope.setting_row(
-                    ui,
-                    "Conversation view for agent panels",
-                    "Show agent panels as a conversation by default, with a switch to the terminal in the title bar.",
-                    None,
-                    40.0,
-                    |ui| {
-                        changed |= widgets::toggle_switch(
-                            ui,
-                            &mut config.features.conversation_view,
-                            "Conversation view for agent panels",
-                        )
-                        .changed();
-                    },
-                );
-
-                if config.features.conversation_view {
-                    scope.setting_row(
-                        ui,
-                        "Keep a wide terminal in agent panels",
-                        "An agent panel keeps a terminal of at least 120 columns and 30 rows. A narrow panel shows \
-                         the terminal smaller and scrolls sideways when the text would get too small. Turn this off \
-                         to resize the terminal with the panel.",
-                        None,
-                        40.0,
-                        |ui| {
-                            let mut keep_wide =
-                                config.features.conversation_pty_width == ConversationPtyWidthMode::Fixed;
-                            if widgets::toggle_switch(ui, &mut keep_wide, "Keep a wide terminal in agent panels")
-                                .changed()
-                            {
-                                config.features.conversation_pty_width = if keep_wide {
-                                    ConversationPtyWidthMode::Fixed
-                                } else {
-                                    ConversationPtyWidthMode::FollowPanel
-                                };
-                                changed = true;
-                            }
-                        },
-                    );
-                }
-            });
-        }
+        0 => changed |= render_local_agents_card(ui, config),
         _ => {
             widgets::card(ui, "REMOTE MACHINES", None, |ui, scope| {
                 scope.setting_row(
@@ -352,6 +274,98 @@ pub(super) fn render_agents(ui: &mut Ui, config: &mut Config) -> bool {
         }
     });
 
+    changed
+}
+
+fn render_local_agents_card(ui: &mut Ui, config: &mut Config) -> bool {
+    let mut changed = false;
+    widgets::card(ui, "LOCAL AGENTS", None, |ui, scope| {
+        scope.setting_row(
+            ui,
+            "Keep agent programs running when Horizon restarts",
+            "The program of an agent panel runs in a small holder process of Horizon. Close the panel to end \
+             the program.",
+            None,
+            40.0,
+            |ui| {
+                changed |= widgets::toggle_switch(
+                    ui,
+                    &mut config.features.keep_agents_through_restart,
+                    "Keep agent programs running when Horizon restarts",
+                )
+                .changed();
+            },
+        );
+
+        scope.setting_row(
+            ui,
+            "Restart agent panels after an agent update",
+            "When the program of an agent was updated, Horizon restarts its panel after two idle minutes. \
+             The panel continues the same conversation. Linux only.",
+            None,
+            40.0,
+            |ui| {
+                changed |= widgets::toggle_switch(
+                    ui,
+                    &mut config.features.restart_updated_agents,
+                    "Restart agent panels after an agent update",
+                )
+                .changed();
+            },
+        );
+
+        scope.setting_row(
+            ui,
+            "Conversation view for agent panels",
+            "Show agent panels as a conversation by default, with a switch to the terminal in the title bar.",
+            None,
+            40.0,
+            |ui| {
+                changed |= widgets::toggle_switch(
+                    ui,
+                    &mut config.features.conversation_view,
+                    "Conversation view for agent panels",
+                )
+                .changed();
+            },
+        );
+
+        if config.features.conversation_view {
+            scope.setting_row(
+                ui,
+                "Keep a wide terminal in agent panels",
+                "An agent panel keeps a terminal of at least 120 columns and 30 rows. A narrow panel shows \
+                 the terminal smaller and scrolls sideways when the text would get too small. Turn this off \
+                 to resize the terminal with the panel.",
+                None,
+                40.0,
+                |ui| {
+                    let mut keep_wide = config.features.conversation_pty_width == ConversationPtyWidthMode::Fixed;
+                    if widgets::toggle_switch(ui, &mut keep_wide, "Keep a wide terminal in agent panels").changed() {
+                        config.features.conversation_pty_width = if keep_wide {
+                            ConversationPtyWidthMode::Fixed
+                        } else {
+                            ConversationPtyWidthMode::FollowPanel
+                        };
+                        changed = true;
+                    }
+                },
+            );
+
+            scope.setting_row(
+                ui,
+                "Show why strip",
+                "Show the session why strip above the conversation in agent panels.",
+                None,
+                40.0,
+                |ui| {
+                    changed |=
+                        widgets::toggle_switch(ui, &mut config.features.conversation_why_strip, "Show why strip")
+                            .changed();
+                },
+            );
+        }
+    });
     changed
 }
 

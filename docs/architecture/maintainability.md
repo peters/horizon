@@ -674,7 +674,12 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   tables, person bubbles, lists, quotes, tool runs, question cards, decoded
   image embeds, compact failure states, unknown-kind chips, and the
   budget-bounded, fixed-point GPU texture cache (`ConversationImageCache`) via
-  `EmbedPainter`.
+  `EmbedPainter`. `why_strip/` (`mod.rs`, `layout.rs`, `paint.rs`, and
+  `why_strip_tests.rs`) renders the cached 34-point session why strip and
+  overlay sheet above the list through `app/panels/conversation_why.rs`
+  (tested in `conversation_why_tests.rs` and called from
+  `conversation_body.rs`), using the summary produced by
+  `horizon_conversation::why`.
   `horizon-core::conversation_assets` (`conversation_assets/mod.rs`, `dir_identity.rs`,
   `resolve.rs`, `upload.rs`, `worker.rs`, and `tests/`) and `horizon-core::picture` own component-by-component
   root-confined asset resolution, header-only dimension probing, bounded decoding,
