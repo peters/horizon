@@ -6,15 +6,17 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use egui::{Event, Pos2, Rect};
-use horizon_core::{PanelId, PanelKind, PanelView, RunningPrograms};
+use horizon_core::{PanelId, PanelKind, PanelView, PickupList, RunningPrograms};
 
 use super::{
     HorizonApp, IDLE_CLAUDE_TRANSCRIPT, QUESTION_SINGLE_FIXTURE, VIEWPORT, WORKING_CLAUDE_TRANSCRIPT,
     add_capturing_panel, app_with_flag, find_text_rect, frame, raw_input, run_app_frame_with_input, take_writes,
     wait_for_doc,
 };
+use crate::app::attention::AttentionState;
 use crate::app::frame_stats::FrameStats;
 use crate::app::keep_running::CloseAsk;
+use crate::app::session_pickup::SessionPickup;
 use crate::conversation_composer::{ComposerWidgetState, composer_field_layout};
 
 pub(super) const REST_HEIGHT: f32 = 21.0;
@@ -71,6 +73,21 @@ const fn is_casting_poll_source(_loc: &str) -> bool {
     false
 }
 
+/// Build a conversation-view `HorizonApp` isolated from unrelated host
+/// background discovery threads (`remote_hosts` SSH/Tailscale discovery,
+/// `session_pickup` store scan, and `attention` ledger polling) whose detached
+/// post-send `ctx.request_repaint()` calls otherwise race against tight
+/// headless idle-repaint loops under CPU load.
+pub(super) fn quiet_conversation_app() -> (tempfile::TempDir, egui::Context, HorizonApp) {
+    let (temp, ctx, mut app) = app_with_flag(true);
+    app.root_viewport_stabilizer = None;
+    app.minimap_visible = false;
+    app.remote_hosts_last_refresh = Some(Instant::now());
+    app.session_pickup = SessionPickup::with_list(PickupList::default());
+    app.attention = AttentionState::default();
+    (temp, ctx, app)
+}
+
 pub(super) fn wait_for_panels_settled(ctx: &egui::Context, app: &mut HorizonApp, panel_ids: &[PanelId]) {
     for &id in panel_ids {
         let _ = wait_for_doc(ctx, app, id);
@@ -88,8 +105,23 @@ pub(super) fn wait_for_panels_settled(ctx: &egui::Context, app: &mut HorizonApp,
             && !app.browser_create_host.io.busy()
             && !app.session_pickup.is_pending()
             && !app.remote_hosts_refresh_in_flight
+            && !app.attention.reads()
             && casting_settled(app);
         if conv_settled && bg_settled {
+            // Wait until the conversation worker has also finished any trailing
+            // repaint hook after delivering its last BuildOutcome.
+            assert!(
+                app.conversation_worker.wait_until_idle(Duration::from_secs(5)),
+                "timed out waiting for conversation worker to finish repaint hooks"
+            );
+            let drained_late_build = panel_ids.iter().any(|&id| {
+                app.board
+                    .panel_mut(id)
+                    .is_some_and(|panel| panel.conversation_mut().poll())
+            });
+            if drained_late_build {
+                continue;
+            }
             app.settle_browser_host_io();
             app.last_panel_output_at = None;
             app.frame_stats = FrameStats::default();
@@ -221,8 +253,7 @@ fn assert_short_working_panel_clamp_and_stop_stability(ctx: &egui::Context, app:
 #[test]
 fn horizon_app_focus_height_short_panel_and_press_release_stability() {
     let transcript = long_claude_transcript();
-    let (_temp, ctx, mut app) = app_with_flag(true);
-    app.minimap_visible = false;
+    let (_temp, ctx, mut app) = quiet_conversation_app();
     let (panel_id, writes) = add_capturing_panel(
         &mut app,
         PanelKind::Claude,
@@ -293,9 +324,7 @@ fn horizon_app_focus_height_short_panel_and_press_release_stability() {
 
 #[test]
 fn unfocused_panel_with_pending_focus_request_has_stable_split_and_zero_idle_repaints() {
-    let (_temp, ctx, mut app) = app_with_flag(true);
-    app.root_viewport_stabilizer = None;
-    app.minimap_visible = false;
+    let (_temp, ctx, mut app) = quiet_conversation_app();
 
     // Create the Conversation panel first, then focus a separate Shell panel so the Conversation
     // panel starts unfocused while keeping its default `wants_initial_focus == true` (no `release_focus`).
@@ -349,7 +378,11 @@ fn unfocused_panel_with_pending_focus_request_has_stable_split_and_zero_idle_rep
         assert!(rect_eq(comp_rect, comp_before), "frame {idx}: composer rect drifted");
         assert!(rect_eq(list_rect, list_before), "frame {idx}: split rect drifted");
         assert_list_flush_above_composer(&app, conv_id, "unfocused pending focus");
-        assert!(!delay.is_zero(), "frame {idx}: immediate repaint while idle");
+        assert!(
+            !delay.is_zero(),
+            "frame {idx}: immediate repaint while idle (prev_causes={:?})",
+            ctx.repaint_causes()
+        );
         if delay < Duration::from_millis(900) {
             pending_short = Some((idx, delay));
         }
@@ -479,7 +512,7 @@ pub(super) fn assert_idle_steps_quiet(
         }
         assert!(
             !delay.is_zero(),
-            "{label}: immediate repaint on idle step {step} (causes={:?})",
+            "{label}: immediate repaint on idle step {step} (prev_causes={:?})",
             ctx.repaint_causes()
         );
         if delay < min_delay {
@@ -528,6 +561,10 @@ fn assert_matrix_cell_idle(
             std::thread::sleep(Duration::from_millis(2));
         }
     }
+    assert!(
+        app.conversation_worker.wait_until_idle(Duration::from_secs(5)),
+        "{ctx_label}: conversation worker did not finish repaint hooks"
+    );
     for _ in 0..3 {
         let _ = run_idle_step(ctx, app, clock, idle_vp_focused);
     }
@@ -553,9 +590,7 @@ fn assert_matrix_cell_idle(
 
 #[test]
 fn focus_height_matrix_predicted_equals_rendered_same_frame_and_zero_idle_repaints() {
-    let (_temp, ctx, mut app) = app_with_flag(true);
-    app.root_viewport_stabilizer = None;
-    app.minimap_visible = false;
+    let (_temp, ctx, mut app) = quiet_conversation_app();
 
     let (shell_id, _) = add_capturing_panel(&mut app, PanelKind::Shell, b"$ ", [40.0, 620.0], [320.0, 220.0]);
     let (plain_id, _) = add_capturing_panel(
@@ -632,9 +667,7 @@ fn focus_height_matrix_predicted_equals_rendered_same_frame_and_zero_idle_repain
 
 #[test]
 fn multiple_conversation_panels_with_one_focused_produce_zero_idle_repaints() {
-    let (_temp, ctx, mut app) = app_with_flag(true);
-    app.root_viewport_stabilizer = None;
-    app.minimap_visible = false;
+    let (_temp, ctx, mut app) = quiet_conversation_app();
 
     // Three fresh Conversation panels on the canvas; none have `release_focus` called.
     // On startup, `focus_workspace` focuses the last panel (`p3`), leaving `p1` and `p2`

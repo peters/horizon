@@ -51,6 +51,7 @@ struct WorkerState {
     order: VecDeque<PanelId>,
     clear_cache: HashSet<PanelId>,
     running: bool,
+    busy: bool,
     shutdown: bool,
 }
 
@@ -193,6 +194,26 @@ impl ConversationWorker {
         true
     }
 
+    /// Wait up to `timeout` until every queued build has finished, including
+    /// its trailing repaint hook. Returns `true` when the worker is idle.
+    #[must_use]
+    pub fn wait_until_idle(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut state = self.shared.lock();
+        while state.running && (!state.queued.is_empty() || state.busy) {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                return false;
+            };
+            let (next, _) = self
+                .shared
+                .changed
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner);
+            state = next;
+        }
+        true
+    }
+
     /// Whether the background worker thread is currently running.
     #[must_use]
     pub fn is_running(&self) -> bool {
@@ -229,6 +250,7 @@ impl Drop for RunningGuard<'_> {
     fn drop(&mut self) {
         let mut state = self.shared.lock();
         state.running = false;
+        state.busy = false;
         drop(state);
         self.shared.changed.notify_all();
     }
@@ -245,6 +267,10 @@ fn worker_loop(shared: &WorkerShared) {
     loop {
         let req = {
             let mut state = shared.lock();
+            if state.busy {
+                state.busy = false;
+                shared.changed.notify_all();
+            }
             loop {
                 if !state.clear_cache.is_empty() {
                     for panel_id in state.clear_cache.drain() {
@@ -259,6 +285,7 @@ fn worker_loop(shared: &WorkerShared) {
                     return;
                 }
                 if let Some(req) = pop_next_request(&mut state) {
+                    state.busy = true;
                     break req;
                 }
                 state = shared.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
