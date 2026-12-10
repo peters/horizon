@@ -7,7 +7,8 @@ use horizon_core::{
 
 use super::super::panel_chrome::segment_tooltip;
 use super::super::test_support::{
-    fixture_config, raw_input, run_app_frame_with_input, test_app_with_config_and_startup,
+    fixture_config, isolate_startup_background_workers, raw_input, run_app_frame_with_input,
+    settle_startup_background_work, test_app_with_config_and_startup,
 };
 use crate::app::HorizonApp;
 
@@ -460,14 +461,16 @@ fn idle_conversation_panel_does_not_continuously_repaint() {
             runtime_state: Box::new(RuntimeState::default()),
         },
     );
+    isolate_startup_background_workers(&mut app);
     let panel_id = add_static_panel(&mut app, PanelKind::Claude, SYNTHETIC_CLAUDE_TRANSCRIPT);
     let _ = wait_for_conversation_doc(&ctx, &mut app, panel_id);
+    settle_startup_background_work(&mut app, &[panel_id], |app| drop(frame(&ctx, app, Vec::new())));
 
-    // Settle any one-shot focus-lock / startup repaints.
+    let base_time = ctx.input(|input| input.time) + 1.0;
     let mut last_delay = Duration::ZERO;
     for step in 1..=8 {
         let mut input = raw_input(VIEWPORT, None);
-        input.time = Some(f64::from(step) * 0.5);
+        input.time = Some(base_time + f64::from(step) * 0.5);
         let output = run_app_frame_with_input(&ctx, &mut app, input);
         last_delay = output
             .viewport_output

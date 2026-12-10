@@ -12,7 +12,10 @@ use horizon_core::{Panel, PanelId, PanelKind, PanelOptions, RuntimeState, Startu
 
 use crate::app::HorizonApp;
 use crate::app::notify::Notifications;
-use crate::app::test_support::{run_app_frame, test_app_with_startup};
+use crate::app::test_support::{
+    isolate_startup_background_workers_keeping_attention, run_app_frame, settle_startup_background_work,
+    test_app_with_startup,
+};
 use crate::test_egui::DiscardTextures;
 
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -65,7 +68,7 @@ fn window() -> (tempfile::TempDir, Context, HorizonApp) {
     let (temp, ctx, mut app) = test_app_with_startup(StartupDecision::Ephemeral {
         runtime_state: Box::new(RuntimeState::default()),
     });
-    app.root_viewport_stabilizer = None;
+    isolate_startup_background_workers_keeping_attention(&mut app);
     let workspace = app.board.create_workspace("Work");
     app.board.focus_workspace(workspace);
     (temp, ctx, app)
@@ -109,7 +112,7 @@ fn frames_until(ctx: &Context, app: &mut HorizonApp, what: &str, done: impl Fn(&
         std::thread::sleep(Duration::from_millis(5));
     }
     std::thread::sleep(Duration::from_millis(100));
-    run_app_frame(ctx, app);
+    settle_startup_background_work(app, &[], |app| run_app_frame(ctx, app));
 }
 
 fn waits(done: impl Fn() -> bool) -> bool {
@@ -213,6 +216,9 @@ fn the_pass_does_its_work_only_in_place_of_a_frame() {
     let frame = run_shown_frame(&ctx, &mut app, true);
     assert_eq!(frame, (2, false), "the second pass of one frame is not undrawn");
 
+    settle_startup_background_work(&mut app, &[], |app| {
+        let _ = run_shown_frame(&ctx, app, false);
+    });
     let asked = repaint_requests(&ctx);
     let count = || asked.load(Ordering::Relaxed);
     let wake = Arc::clone(&app.output_wake);
@@ -290,7 +296,7 @@ fn a_copy_that_a_program_asks_for_reaches_no_clipboard_in_the_pass() {
 #[test]
 fn a_pass_that_took_output_and_asked_for_a_read_asks_for_the_two_passes_after_it() {
     let (_temp, ctx, mut app) = window();
-    run_app_frame(&ctx, &mut app);
+    settle_startup_background_work(&mut app, &[], |app| run_app_frame(&ctx, app));
     run_logic_pass(&ctx, &mut app);
 
     // Create the agent panel while the window is already undrawn so the next
@@ -322,6 +328,10 @@ fn a_pass_that_took_output_and_asked_for_a_read_asks_for_the_two_passes_after_it
     assert!(!app.attention.reads(), "the pass took the ledger read");
 
     // Once quiet and drained, later undrawn passes schedule no passive repaint loop.
+    assert!(
+        app.attention.wait_until_idle(Duration::from_secs(5)),
+        "attention worker did not finish trailing repaint hook"
+    );
     delays.lock().unwrap_or_else(PoisonError::into_inner).clear();
     run_logic_pass(&ctx, &mut app);
     assert!(
@@ -677,6 +687,10 @@ fn undrawn_logic_pass_notifies_codex_title_transitions_and_settles_with_no_repai
     assert!(passes_until(&ctx, &mut app, |app| {
         !unread(app, codex) && !app.attention.reads()
     }));
+    assert!(
+        app.attention.wait_until_idle(Duration::from_secs(5)),
+        "attention worker did not finish trailing repaint hook"
+    );
     let delays = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&delays);
     ctx.set_repaint_observer(move |info| seen.lock().unwrap_or_else(PoisonError::into_inner).push(info.delay));

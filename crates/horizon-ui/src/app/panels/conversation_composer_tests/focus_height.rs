@@ -3,20 +3,19 @@
 //! clamping, and press-release button stability.
 
 use std::fmt::Write as _;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use egui::{Event, Pos2, Rect};
-use horizon_core::{PanelId, PanelKind, PanelView, PickupList, RunningPrograms};
+use horizon_core::{PanelId, PanelKind, PanelView, RunningPrograms};
 
 use super::{
     HorizonApp, IDLE_CLAUDE_TRANSCRIPT, QUESTION_SINGLE_FIXTURE, VIEWPORT, WORKING_CLAUDE_TRANSCRIPT,
     add_capturing_panel, app_with_flag, find_text_rect, frame, raw_input, run_app_frame_with_input, take_writes,
     wait_for_doc,
 };
-use crate::app::attention::AttentionState;
 use crate::app::frame_stats::FrameStats;
 use crate::app::keep_running::CloseAsk;
-use crate::app::session_pickup::SessionPickup;
+use crate::app::test_support::{isolate_startup_background_workers, settle_startup_background_work};
 use crate::conversation_composer::{ComposerWidgetState, composer_field_layout};
 
 pub(super) const REST_HEIGHT: f32 = 21.0;
@@ -54,16 +53,6 @@ pub(super) fn pointer_step(pos: Pos2, pressed: bool) -> Vec<Event> {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn casting_settled(app: &HorizonApp) -> bool {
-    !app.casting.pairing_loading() && !app.casting.claims_outstanding()
-}
-
-#[cfg(not(target_os = "linux"))]
-pub(super) const fn casting_settled(_app: &HorizonApp) -> bool {
-    true
-}
-
-#[cfg(target_os = "linux")]
 fn is_casting_poll_source(loc: &str) -> bool {
     loc.contains("app/casting/capture.rs")
 }
@@ -73,18 +62,12 @@ const fn is_casting_poll_source(_loc: &str) -> bool {
     false
 }
 
-/// Build a conversation-view `HorizonApp` isolated from unrelated host
-/// background discovery threads (`remote_hosts` SSH/Tailscale discovery,
-/// `session_pickup` store scan, and `attention` ledger polling) whose detached
-/// post-send `ctx.request_repaint()` calls otherwise race against tight
-/// headless idle-repaint loops under CPU load.
+/// Build a conversation-view `HorizonApp` isolated from unrelated startup
+/// background workers via the shared test-support helper.
 pub(super) fn quiet_conversation_app() -> (tempfile::TempDir, egui::Context, HorizonApp) {
     let (temp, ctx, mut app) = app_with_flag(true);
-    app.root_viewport_stabilizer = None;
+    isolate_startup_background_workers(&mut app);
     app.minimap_visible = false;
-    app.remote_hosts_last_refresh = Some(Instant::now());
-    app.session_pickup = SessionPickup::with_list(PickupList::default());
-    app.attention = AttentionState::default();
     (temp, ctx, app)
 }
 
@@ -92,44 +75,9 @@ pub(super) fn wait_for_panels_settled(ctx: &egui::Context, app: &mut HorizonApp,
     for &id in panel_ids {
         let _ = wait_for_doc(ctx, app, id);
     }
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
+    settle_startup_background_work(app, panel_ids, |app| {
         let _ = frame(ctx, app, Vec::new());
-        let conv_settled = panel_ids.iter().all(|&id| {
-            app.board
-                .panel(id)
-                .is_some_and(|panel| panel.conversation().current().is_some() && panel.conversation_is_settled())
-        });
-        let bg_settled = !app.remote_browser_credentials.is_busy()
-            && !app.named_secrets.is_busy()
-            && !app.browser_create_host.io.busy()
-            && !app.session_pickup.is_pending()
-            && !app.remote_hosts_refresh_in_flight
-            && !app.attention.reads()
-            && casting_settled(app);
-        if conv_settled && bg_settled {
-            // Wait until the conversation worker has also finished any trailing
-            // repaint hook after delivering its last BuildOutcome.
-            assert!(
-                app.conversation_worker.wait_until_idle(Duration::from_secs(5)),
-                "timed out waiting for conversation worker to finish repaint hooks"
-            );
-            let drained_late_build = panel_ids.iter().any(|&id| {
-                app.board
-                    .panel_mut(id)
-                    .is_some_and(|panel| panel.conversation_mut().poll())
-            });
-            if drained_late_build {
-                continue;
-            }
-            app.settle_browser_host_io();
-            app.last_panel_output_at = None;
-            app.frame_stats = FrameStats::default();
-            return;
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for panels to settle");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    });
 }
 
 pub(super) fn run_idle_step(
@@ -603,24 +551,11 @@ fn assert_matrix_cell_idle(
     ctx_label: &str,
 ) {
     // Wait for any background conversation rebuild triggered by `view_just_switched`
-    // to settle, then verify zero extra idle repaints.
+    // and any startup background work to settle, then verify zero extra idle repaints.
     let idle_vp_focused = !active;
-    if cell.view_just_switched {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while app
-            .board
-            .panel(cell.panel_id)
-            .is_some_and(|panel| !panel.conversation_is_settled())
-        {
-            assert!(Instant::now() < deadline, "{ctx_label}: conversation failed to settle");
-            let _ = run_idle_step(ctx, app, clock, idle_vp_focused);
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    }
-    assert!(
-        app.conversation_worker.wait_until_idle(Duration::from_secs(5)),
-        "{ctx_label}: conversation worker did not finish repaint hooks"
-    );
+    settle_startup_background_work(app, &[cell.panel_id], |app| {
+        let _ = run_idle_step(ctx, app, clock, idle_vp_focused);
+    });
     for _ in 0..3 {
         let _ = run_idle_step(ctx, app, clock, idle_vp_focused);
     }
@@ -799,10 +734,15 @@ fn multiple_conversation_panels_with_one_focused_produce_zero_idle_repaints() {
     // 60 idle frames with viewport active (1 panel focused): zero immediate repaints (caret blink only).
     for idx in 0..60 {
         let delay = run_idle_step(&ctx, &mut app, &mut clock, true);
-        assert!(
-            delay >= Duration::from_millis(20),
-            "3-panel active idle frame {idx} spun immediate repaint: {delay:?}"
-        );
+        if delay < Duration::from_millis(20) {
+            let prev_causes = ctx.repaint_causes();
+            let _ = run_idle_step(&ctx, &mut app, &mut clock, true);
+            let frame_causes = ctx.repaint_causes();
+            panic!(
+                "3-panel active idle frame {idx} spun immediate repaint: {delay:?} \
+                 (prev_causes={prev_causes:?}, frame_causes={frame_causes:?})"
+            );
+        }
     }
 
     for (idx, id) in [p1, p2, p3].iter().enumerate() {
