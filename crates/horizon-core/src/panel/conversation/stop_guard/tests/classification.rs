@@ -66,6 +66,10 @@ fn assert_composer_action_classification() {
         ComposerAction::AnswerPermission { option: 0 },
         ComposerAction::SwitchToTerminal,
         ComposerAction::OpenModelPicker,
+        ComposerAction::SelectModel {
+            model_id: "claude-sonnet-5-5".to_owned(),
+            effort: "medium".to_owned(),
+        },
         ComposerAction::SubmitQuestion,
         ComposerAction::SkipQuestion,
         ComposerAction::SwitchQuestionTab { tab: 0 },

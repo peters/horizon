@@ -734,6 +734,7 @@ pub fn plan_composer_action_with_context(
             | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
         },
         ComposerAction::OpenModelPicker => plan_model_picker_write(kind, state, bracketed_paste_enabled),
+        ComposerAction::SelectModel { .. } => plan_select_model_outcome(state),
         ComposerAction::SwitchToTerminal
         | ComposerAction::InsertNewline
         | ComposerAction::AttachImage(_)
@@ -741,6 +742,12 @@ pub fn plan_composer_action_with_context(
         | ComposerAction::HistoryPrev
         | ComposerAction::HistoryNext => ComposerWriteOutcome::NoWrite,
     }
+}
+
+fn plan_select_model_outcome(state: PanelAgentState) -> ComposerWriteOutcome {
+    super::model_picker::model_switch_state_refusal(state, false)
+        .and_then(super::model_picker::ModelSwitchRefusal::to_composer_error)
+        .map_or(ComposerWriteOutcome::NoWrite, ComposerWriteOutcome::Refused)
 }
 
 /// Classification of an inbound away-device terminal input for home-side

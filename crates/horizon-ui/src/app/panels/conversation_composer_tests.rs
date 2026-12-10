@@ -12,6 +12,8 @@ use super::super::test_support::{
 
 mod focus_height;
 mod idle_and_layout;
+mod model_picker;
+mod model_picker_focus;
 mod permission_card;
 mod stop_guard_matrix;
 mod stop_recovery;

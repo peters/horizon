@@ -8,8 +8,9 @@ use egui::{
     vec2,
 };
 use horizon_conversation::{AgentState, ComposerAction, ComposerAttachment, Question};
-use horizon_core::CardNoticeTone;
+use horizon_core::{CardNoticeTone, ModelChipState};
 
+use super::model_picker::{ModelChipPaintOptions, paint_model_chip, parse_fallback_chip};
 use crate::theme;
 use crate::typeface::{Weight, format as typeface_format};
 
@@ -527,8 +528,10 @@ pub(super) struct ActionRowProps<'a> {
     pub(super) enabled: bool,
     pub(super) slash_enabled: bool,
     pub(super) model_label: Option<&'a str>,
+    pub(super) model_chip: Option<&'a ModelChipState>,
     pub(super) model_supported: bool,
     pub(super) model_enabled: bool,
+    pub(super) model_muted: bool,
     pub(super) hint: Option<&'a str>,
 }
 
@@ -594,25 +597,14 @@ pub(super) fn show_action_row(
             *insert_slash = true;
         }
 
-        let chip_label = match props.model_label.filter(|label| !label.is_empty()) {
-            Some(label) => Some(label),
-            None if props.model_supported => Some("Model"),
-            None => None,
-        };
-        if let Some(model) = chip_label {
-            let (clicked, rect) = paint_model_chip(ui, model, props.model_supported, props.model_enabled);
+        if let Some((clicked, rect)) = show_action_row_model_chip(ui, props) {
             model_chip_rect = Some(rect);
             if clicked {
                 model_clicked = true;
             }
         }
 
-        if row_width >= HINT_MIN_WIDTH
-            && let Some(hint) = props.hint
-        {
-            ui.add_space(4.0);
-            ui.label(RichText::new(hint).size(11.5).color(theme::FG_DIM()));
-        }
+        paint_action_row_hint(ui, row_width, props);
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if props.agent_state == AgentState::Working {
@@ -659,6 +651,56 @@ pub(super) fn show_action_row(
     }
 }
 
+fn paint_action_row_hint(ui: &mut Ui, row_width: f32, props: &ActionRowProps<'_>) {
+    if row_width < HINT_MIN_WIDTH {
+        return;
+    }
+    let Some(hint) = props.hint else {
+        return;
+    };
+    let reserved_right = if props.agent_state == AgentState::Working && props.has_draft {
+        SEND_WIDTH * 2.0 + 18.0
+    } else {
+        SEND_WIDTH + 12.0
+    };
+    let hint_galley = ui
+        .painter()
+        .layout_no_wrap(hint.to_owned(), FontId::proportional(11.5), theme::FG_DIM());
+    if ui.available_width() - reserved_right < hint_galley.size().x + 8.0 {
+        return;
+    }
+    ui.add_space(4.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(hint_galley.size().x, CTRL_SIZE), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        ui.painter().galley(
+            pos2(rect.left(), rect.center().y - hint_galley.size().y * 0.5),
+            hint_galley,
+            theme::FG_DIM(),
+        );
+    }
+}
+
+fn show_action_row_model_chip(ui: &mut Ui, props: &ActionRowProps<'_>) -> Option<(bool, Rect)> {
+    let fallback_chip = props
+        .model_label
+        .filter(|label| !label.is_empty())
+        .map(parse_fallback_chip);
+    let chip_display = props.model_chip.or(fallback_chip.as_ref());
+    if chip_display.is_none() && !props.model_supported {
+        return None;
+    }
+    Some(paint_model_chip(
+        ui,
+        &ModelChipPaintOptions {
+            chip: chip_display,
+            clickable: props.model_supported,
+            enabled: props.model_enabled,
+            muted: props.model_muted,
+            reserve_two_right_buttons: props.agent_state == AgentState::Working && props.has_draft,
+        },
+    ))
+}
+
 fn paint_icon_square_button(
     ui: &mut Ui,
     tooltip: &str,
@@ -685,59 +727,6 @@ fn paint_icon_square_button(
         draw_icon(painter, rect, color);
     }
     let clicked = enabled && response.clicked();
-    response.on_hover_text(tooltip);
-    (clicked, rect)
-}
-
-fn paint_model_chip(ui: &mut Ui, label: &str, clickable: bool, enabled: bool) -> (bool, Rect) {
-    let interactive = clickable && enabled;
-    let color = if enabled { theme::FG_SOFT() } else { theme::FG_DIM() };
-    let extra_w = if clickable { 30.0 } else { 18.0 };
-    let max_chip_w = (ui.available_width() - SEND_WIDTH - 12.0).max(48.0);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), FontId::proportional(12.0), color);
-    let width = (galley.size().x + extra_w).min(max_chip_w);
-    let sense = if interactive { Sense::click() } else { Sense::hover() };
-    let (rect, response) = ui.allocate_exact_size(vec2(width, CTRL_SIZE), sense);
-    if ui.is_rect_visible(rect) {
-        let fill = if interactive && response.hovered() {
-            theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.06)
-        } else {
-            theme::PANEL_BG_ALT()
-        };
-        let painter = ui.painter();
-        painter.rect(
-            rect,
-            CornerRadius::same(CTRL_RADIUS),
-            fill,
-            Stroke::new(1.0, theme::BORDER_SUBTLE()),
-            StrokeKind::Inside,
-        );
-        let text_right = if clickable {
-            rect.right() - 20.0
-        } else {
-            rect.right() - 8.0
-        };
-        let text_clip = Rect::from_min_max(
-            pos2(rect.left() + 8.0, rect.top()),
-            pos2(text_right.max(rect.left() + 8.0), rect.bottom()),
-        );
-        painter.with_clip_rect(ui.clip_rect().intersect(text_clip)).galley(
-            pos2(rect.left() + 9.0, rect.center().y - galley.size().y * 0.5),
-            galley,
-            color,
-        );
-        if clickable {
-            paint_down_chevron(painter, pos2(rect.right() - 12.0, rect.center().y), color);
-        }
-    }
-    let clicked = interactive && response.clicked();
-    let tooltip = if clickable {
-        "Change model (/model)"
-    } else {
-        "Current model (use Terminal view to change)"
-    };
     response.on_hover_text(tooltip);
     (clicked, rect)
 }
@@ -850,18 +839,6 @@ fn paint_cross_icon(painter: &egui::Painter, center: Pos2, half: f32, color: Col
             pos2(center.x + half, center.y - half),
             pos2(center.x - half, center.y + half),
         ],
-        stroke,
-    );
-}
-
-fn paint_down_chevron(painter: &egui::Painter, center: Pos2, color: Color32) {
-    let stroke = Stroke::new(1.4, color);
-    painter.line_segment(
-        [pos2(center.x - 3.2, center.y - 1.5), pos2(center.x, center.y + 1.8)],
-        stroke,
-    );
-    painter.line_segment(
-        [pos2(center.x, center.y + 1.8), pos2(center.x + 3.2, center.y - 1.5)],
         stroke,
     );
 }

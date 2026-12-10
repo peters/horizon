@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use egui::Context;
 use horizon_core::sync::{
-    HomeTailnetDiscovery, SyncDeviceRole, SyncHomeService, SyncInputOutcome, TailscaleRecoveryAction,
+    AgentModelReader, HomeTailnetDiscovery, SyncDeviceRole, SyncHomeService, SyncInputOutcome, TailscaleRecoveryAction,
     TailscaleRecoveryOutcome,
 };
 use horizon_core::{Config, SyncConfig, SyncMode};
@@ -36,9 +36,38 @@ const POPOVER_TAILSCALE_PROBE_INTERVAL: Duration = Duration::from_millis(2_500);
 const BACKGROUND_TAILSCALE_PROBE_INTERVAL: Duration = Duration::from_secs(6);
 
 impl SyncController {
+    pub(in crate::app::sync) fn install_home_service(
+        &mut self,
+        service: Arc<Mutex<SyncHomeService>>,
+        model_reader: Option<AgentModelReader>,
+    ) {
+        if model_reader.is_some() {
+            self.local_agent_models = None;
+        }
+        self.home_agent_models = model_reader;
+        self.home_service = Some(service);
+    }
+
+    pub(in crate::app::sync) fn take_home_service(&mut self) -> Option<Arc<Mutex<SyncHomeService>>> {
+        self.home_agent_models = None;
+        self.home_service.take()
+    }
+
     #[must_use]
     pub(in crate::app::sync) fn is_home_mode_active(&self, cfg: &Config) -> bool {
         cfg.sync.mode == SyncMode::Home || self.home_service.is_some() || self.home.is_starting()
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(in crate::app) const fn has_home_snapshot(&self) -> bool {
+        self.home.snapshot.is_some()
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn disable_home_tailscale_probe_for_test(&mut self) {
+        self.home.start_overrides.port = 0;
+        self.home.start_overrides.tailnet_ips = Some(Vec::new());
     }
 
     pub(super) fn handle_home_event(&mut self, event: HomeWorkerEvent) {
@@ -92,8 +121,12 @@ impl SyncController {
         }
         if generation != self.cfg_gen.2 {
             if let Ok(payload) = result {
-                let (svc, _, _) = *payload;
-                let _ = self.send_op(None, CtrlOp::Home(HomeWorkerOp::Stop { service: svc }));
+                let _ = self.send_op(
+                    None,
+                    CtrlOp::Home(HomeWorkerOp::Stop {
+                        service: payload.service,
+                    }),
+                );
             }
             return;
         }
@@ -101,7 +134,12 @@ impl SyncController {
         self.home.set(FLAG_CREATING_CODE, false);
         match result {
             Ok(payload) => {
-                let (service, status, code) = *payload;
+                let HomeStartedPayload {
+                    service,
+                    model_reader,
+                    status,
+                    initial_code: code,
+                } = *payload;
                 self.status_error = None;
                 self.home.set(FLAG_SERVICE_ONLINE, true);
                 self.home.last_service_error = None;
@@ -121,7 +159,7 @@ impl SyncController {
                 self.home.last_refresh = Some(now);
                 self.home.tailscale_last_probe = Some(now);
                 self.cursors.1 = None;
-                self.home_service = Some(service);
+                self.install_home_service(service, model_reader);
             }
             Err(err) => {
                 self.home.set(FLAG_SERVICE_ONLINE, false);
@@ -208,7 +246,7 @@ impl SyncController {
             self.home.set(FLAG_SHOW_ADD, true);
         }
         let old_pair = (self.pub_sub.0.take(), self.pub_sub.1.take());
-        let old_home = self.home_service.take();
+        let old_home = self.take_home_service();
         let op = HomeWorkerOp::Start {
             generation: self.cfg_gen.2,
             old_pair,
@@ -321,7 +359,8 @@ impl HorizonApp {
         self.sync.cursors.1 = None;
         self.sync.home.set(FLAG_SERVICE_ONLINE, true);
         self.sync.home.set(FLAG_AUTO_STARTED, true);
-        self.sync.home_service = Some(service);
+        let model_reader = service.try_lock().ok().and_then(|svc| svc.agent_model_reader());
+        self.sync.install_home_service(service, model_reader);
     }
 
     pub(crate) fn request_local_home_from_welcome(&mut self, ctx: &Context) {
@@ -407,7 +446,7 @@ impl HorizonApp {
         self.sync.draft = SyncDraft::from_config(&next);
         self.sync.draft.popover_view = SyncPopoverView::Auto;
         self.sync.home.reset_after_stop();
-        if let Some(service) = self.sync.home_service.take() {
+        if let Some(service) = self.sync.take_home_service() {
             let _ = self
                 .sync
                 .send_op(Some(ctx), CtrlOp::Home(HomeWorkerOp::Stop { service }));
@@ -443,7 +482,7 @@ impl HorizonApp {
         self.sync.status_error = None;
         self.sync.home.reset_after_stop();
         self.settings_io.save_config(self.config_path.clone(), next);
-        if let Some(service) = self.sync.home_service.take() {
+        if let Some(service) = self.sync.take_home_service() {
             let _ = self
                 .sync
                 .send_op(Some(ctx), CtrlOp::Home(HomeWorkerOp::Stop { service }));
@@ -539,6 +578,12 @@ impl HorizonApp {
             return;
         };
         if let Ok(svc) = home.try_lock() {
+            if self.sync.home_agent_models.is_none()
+                && let Some(reader) = svc.agent_model_reader()
+            {
+                self.sync.home_agent_models = Some(reader);
+                self.sync.local_agent_models = None;
+            }
             self.sync.home.set(FLAG_SERVICE_ONLINE, svc.is_online());
             self.sync.home.last_service_error = svc.last_error();
             if let Some(cat) = self.sync.home.pending_catalog.take() {
@@ -590,5 +635,47 @@ impl HorizonApp {
         if due {
             self.sync.dispatch_probe_tailscale(ctx);
         }
+    }
+}
+
+impl SyncController {
+    /// Whether a model switch job is currently active for `panel_id`.
+    pub(in crate::app) fn has_active_model_switch(&self, panel_id: horizon_core::PanelId) -> bool {
+        self.model_switches.iter().any(|job| job.panel_id() == panel_id)
+    }
+
+    /// Start the background local agent model catalog reader when Device Sync
+    /// home mode is not active.
+    pub(in crate::app) fn ensure_local_agent_models(&mut self) {
+        #[cfg(not(test))]
+        if self.home_service.is_none() && !self.home.is_starting() && self.local_agent_models.is_none() {
+            self.local_agent_models = Some(horizon_core::sync::AgentModelCache::start());
+        }
+        #[cfg(test)]
+        let _ = self;
+    }
+
+    /// The model catalog of one agent kind that this home publishes.
+    ///
+    /// In Device Sync home mode, reads directly from the home publisher's
+    /// lock-isolated [`horizon_core::sync::AgentModelReader`] outside
+    /// `Mutex<SyncHomeService>`, so a contended home-service lock is never
+    /// misread as an absent catalog.
+    pub(in crate::app) fn agent_model_catalog(
+        &self,
+        kind: horizon_core::sync::SyncPanelKind,
+    ) -> Option<horizon_core::sync::SyncAgentModelCatalog> {
+        #[cfg(test)]
+        if let Some(catalog) = self.test_agent_catalogs.iter().find(|c| c.kind == kind as i32) {
+            return Some(catalog.clone());
+        }
+        if self.home_service.is_some() {
+            return self.home_agent_models.as_ref().and_then(|reader| reader.catalog(kind));
+        }
+        self.pub_sub
+            .0
+            .as_ref()
+            .and_then(|publisher| publisher.agent_model_catalog(kind))
+            .or_else(|| self.local_agent_models.as_ref()?.catalog(kind))
     }
 }

@@ -49,8 +49,7 @@ pub use self::agent_model_switch::{
     AgentQuestion, AgentSettingsFile, Confirmation, ModelSwitchPlan, Rejection, SavedSettings, ScreenTally,
     SwitchRefusal, SwitchStep, plan_claude_effort_switch, plan_model_switch,
 };
-pub use self::agent_models::AgentModelCache;
-pub use self::agent_models::MODEL_SWITCH_KINDS;
+pub use self::agent_models::{AgentModelCache, AgentModelReader, MODEL_SWITCH_KINDS};
 pub use self::away_pair::{
     AwayPairEndpoint, AwayPairError, AwayPairProgress, AwayPairRequest, AwayPairTarget, AwaySubscriberTiming,
     apply_away_pair, away_pair_progress, away_subscriber_config, friendly_away_error, host_display_label,
@@ -318,6 +317,8 @@ pub struct SyncPublisherConfig {
     pub repo_clone_node: Option<RepoCloneNodeConfig>,
     /// Read the model catalogs of the local coding agents and publish them (a home sets this).
     pub read_agent_models: bool,
+    /// Optional pre-populated agent model catalogs used instead of spawning a discovery thread (for deterministic tests).
+    pub static_agent_models: Option<Vec<SyncAgentModelCatalog>>,
     /// Home-side VNC device mirroring codec, FPS, height, and CPU budget settings.
     pub device_mirror: DeviceMirrorConfig,
     /// Optional Horizon home root where verified runtime codec libraries are stored.
@@ -361,6 +362,7 @@ impl SyncPublisherConfig {
             folder_list_home_dir: None,
             repo_clone_node: None,
             read_agent_models: false,
+            static_agent_models: None,
             device_mirror: DeviceMirrorConfig::default(),
             horizon_root: None,
             enable_conversation_sync: false,
@@ -690,7 +692,10 @@ impl SyncPublisher {
     pub fn start(config: SyncPublisherConfig) -> PubResult<Self> {
         config.validate()?;
         let slot = Arc::new(PublisherSlot {
-            agent_models: config.read_agent_models.then(agent_models::AgentModelCache::start),
+            agent_models: agent_models::AgentModelCache::from_publisher_config(
+                config.read_agent_models,
+                config.static_agent_models.as_deref(),
+            ),
             device_video_library: Arc::new(device_video::DeviceVideoLibraryManager::new(
                 config.horizon_root.clone(),
                 config.device_mirror.video_codec.allows_h264(),
@@ -733,13 +738,6 @@ impl SyncPublisher {
     #[must_use]
     pub fn is_finished(&self) -> bool {
         self.1.as_ref().is_none_or(JoinHandle::is_finished)
-    }
-
-    /// The newest model catalog of one agent kind on this home, if the home reads catalogs and has one.
-    #[must_use]
-    pub fn agent_model_catalog(&self, kind: SyncPanelKind) -> Option<SyncAgentModelCatalog> {
-        let snapshot = self.0.agent_models.as_ref()?.snapshot();
-        snapshot.catalogs.iter().find(|c| c.kind == kind as i32).cloned()
     }
 
     pub fn set_catalog(&self, catalog: SyncNodeCatalog) {
@@ -799,6 +797,7 @@ impl SyncPublisher {
     #[must_use]
     pub fn shutdown(&mut self, timeout: Duration) -> bool {
         self.0.stop.store(true, Ordering::Release);
+        self.stop_agent_models();
         self.0.wake();
         let Some(handle) = self.1.take() else { return true };
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
@@ -810,6 +809,7 @@ impl SyncPublisher {
 impl Drop for SyncPublisher {
     fn drop(&mut self) {
         self.0.stop.store(true, Ordering::Release);
+        self.stop_agent_models();
         self.0.wake();
     }
 }
@@ -1006,7 +1006,10 @@ mod tests {
         ) -> PubResult<Self> {
             config.validate()?;
             let slot = Arc::new(PublisherSlot {
-                agent_models: config.read_agent_models.then(agent_models::AgentModelCache::start),
+                agent_models: agent_models::AgentModelCache::from_publisher_config(
+                    config.read_agent_models,
+                    config.static_agent_models.as_deref(),
+                ),
                 device_video_library: library,
                 browser_video_test_override: Some(factory),
                 ..PublisherSlot::default()

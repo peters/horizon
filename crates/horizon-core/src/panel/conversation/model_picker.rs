@@ -121,13 +121,13 @@ impl ModelSwitchRefusal {
             Self::PermissionOpen => "Respond to the permission prompt before changing the model.",
             Self::UnknownPromptOpen => "Unrecognized prompt; switch to Terminal view to respond.",
             Self::OverlayOpen => "Close the agent menu before changing the model.",
-            Self::QuestionOpen => "Answer the question card before changing the model.",
-            Self::CardOpen => "Finish the open card before changing the model.",
+            Self::QuestionOpen => "Answer the open question before changing the model.",
+            Self::CardOpen => "Finish the open prompt before changing the model.",
             Self::AgentExited => "This agent ended.",
             Self::AlternateScreenActive => "A full-screen program is active; switch to Terminal view to interact.",
             Self::StopClearInProgress => "Clearing the stopped prompt from the terminal; try again in a moment.",
             Self::TerminalInputNotEmpty => {
-                "The terminal input field is not empty; clear it in Terminal view before changing the model."
+                "The agent's terminal input has unsent text; switch to Terminal view to clear it."
             }
             Self::SwitchInFlight => "A model change for this agent is already running.",
             Self::UnsupportedAgent => "Model switching is not supported for this agent.",

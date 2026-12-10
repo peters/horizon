@@ -321,18 +321,48 @@ The conversation view has a text field below the conversation.
   `Codex`; `Model set to` for `Agy`). Effort follows the same rule separately
   from the model. Any unconfirmed `/model`, `/effort` (effort only), `/resume`,
   mid-session `/clear` without a redrawn banner, restart, or scrollback eviction
-  out of `ReaderLimits::MAX_PARSED_LINES` drops the stale value to neutral
-  (`Model` for kinds with a model command; hidden for read-only kinds). When
-  Claude Code redraws its startup banner immediately before `❯ /clear` (after
-  `/clear` or `--resume`, with any proved or bounded generic start-screen
-  notices between the banner and `❯ /clear`), that banner is current evidence
-  for the new session. `OpenCode`, `KiloCode`, `Pi`, and `Grok` have no
-  recorded confirmation lines in the repository, so after a model command with
-  no newer live footer below it the chip stays neutral. Clicking the chip sends
-  `/model` through the same total write rule and checked multi-step write;
-  because no real recording of an interactive `/model` menu exists yet,
-  selection stays in the agent's own UI. Kinds without a recorded model command
-  show a read-only label when a model name is visible.
+  out of `ReaderLimits::MAX_PARSED_LINES` drops the stale screen value to
+  neutral. When the screen has no model (or matches the same catalog model
+  without an effort level), the desktop composer uses the transcript-backed
+  `AgentModelInUse` value (`horizon_core::agent_work`) as a fallback; a proved
+  screen value always takes precedence over an older transcript entry.
+  `OpenCode`, `KiloCode`, `Pi`, and `Grok` have no recorded confirmation lines
+  in the repository, so after a model command with no newer live footer below it
+  the chip stays neutral. When a local panel has a home-driven model catalog
+  (`AgentModelCache` in `horizon-core::sync::agent_models`: Claude Code's
+  `cache/model-catalog/*-cc.json` with a CLI-version fallback, `codex debug
+  models`, or `agy models`; read in Device Sync home mode through the home
+  publisher's lock-isolated `AgentModelReader` outside `Mutex<SyncHomeService>`
+  so home-service lock contention never looks like an absent catalog), clicking
+  the chip opens an anchored model picker
+  popup in `Order::Tooltip` above the focused panel, aligned to the chip,
+  clearing the composer field and caret line when there is room above, and
+  clamped inside the enclosing panel or viewport bounds, with main models, an
+  **Effort** sub-page, a **More models** sub-page, keyboard navigation (`Up`,
+  `Down`, `Enter`, `Right`, `Left`/`Backspace`, `Esc`), and a session-only
+  note. Opening or navigating the picker keeps the composer field's focus-height
+  state steady without jumping and schedules zero idle repaints while open;
+  pressing `Esc` or clicking outside closes the popup, returns keyboard focus to
+  the composer, keeps the draft, and writes zero PTY bytes. One pure total
+  function in
+  `horizon-core` (`decide_model_switch`) validates every choice over
+  `(AgentKind, PanelAgentState, card_open, draft_present, requested model and
+  effort)`: only an idle panel (`WaitingForInput`) with no open card, no active
+  switch, no Stop-restore clear, and no foreign terminal text produces a switch
+  plan; an already-active model and effort return `Unchanged` (zero bytes); any
+  blocked state returns `Refuse` with a visible reason (zero bytes) and keeps
+  the draft. Every PTY byte written by the model picker passes through the
+  single guarded composer write path (`HorizonApp::write_composer_pty_bytes`)
+  and `classify_interrupt_like_action`, checks live panel state before each
+  delayed step (`model_switch_step_state_allowed`), cancels on Stop, and
+  restores Claude Code (`settings.json` keys `model`, `modelSettings`,
+  `effortLevel`) and Agy defaults off the UI thread so switches apply to that
+  session only. Remote `SetAgentModel` actions from an away device use the same
+  `decide_model_switch`, `model_switch_step_state_allowed`, and
+  `HorizonApp::write_composer_pty_bytes` path (`SYNC-70`). When no catalog is
+  loaded (or on a remote mirror panel), clicking the chip falls back to
+  `/model` through the same total write rule. Kinds without a recorded model
+  command show a read-only label when a model name is visible.
 - An agent is in the working state from three sources: a position-verified live
   status row directly above the input box, a live `esc to interrupt` footer
   below the input box with no spinner row (in Claude Code or Codex when no
@@ -407,6 +437,11 @@ after a paste, `DelayedTerminalWrites::advance_due` checks the live terminal
 state again and drops the `\r` with an inline reason (restoring the draft) if
 the state changed (a question card or permission prompt opened, the card form
 changed, the agent started working or exited, or an alternate screen started).
+The **Model control** column below mirrors `plan_composer_action_with_prompt`
+(`OpenModelPicker` fallback when no catalog is loaded); catalog-backed choices
+from the anchored model picker and remote `SetAgentModel` actions route through
+`decide_model_switch`, `model_switch_step_state_allowed`, and
+`HorizonApp::write_composer_pty_bytes`.
 
 #### Stop restored-prompt recovery and non-empty input-field guard
 
@@ -439,9 +474,10 @@ by the reader's live `AgentInputField` observation
 - If the field holds foreign text (text that does not match what the composer
   last sent, such as text typed in Terminal view), Horizon never clears it.
   Desktop composer submits are refused with
-  `ComposerError::TerminalInputNotEmpty` until the field is empty. Direct
-  terminal input passes unchanged so the person can edit or clear the field in
-  Terminal view.
+  `ComposerError::TerminalInputNotEmpty`, and local or remote model switches
+  are refused with `ModelSwitchRefusal::TerminalInputNotEmpty` and zero bytes,
+  until the field is empty. Direct terminal input passes unchanged so the
+  person can edit or clear the field in Terminal view.
 - In Codex, a top-level `■ ` interrupt notice outside a tinted person band
   (such as `■ Conversation interrupted - use /feedback if something went wrong`)
   flushes the person bubble and renders as an agent notice line.
@@ -487,7 +523,10 @@ each `(PanelAgentState, ComposerKeyClass)` cell as `write / consume / draft`
 (`W` = write PTY bytes, `R` = refuse with inline reason, `-` = no write;
 `C` = consume event before text field, `P` = pass to text field;
 `D` = may change draft, `N` = draft unchanged). Both `plan_forwarded_key` and
-the composer widget derive their behavior from this table.
+the composer widget derive their behavior from this table. While the slash
+popup or anchored model picker popup is open, popup keys (`Up`, `Down`,
+`Enter`, `Right`, `Left`/`Backspace`, `Esc`) are consumed by the popup and
+write zero PTY bytes, including `Esc` while `Working`.
 
 | Panel state / card form | `SubmitText` | `ShiftEnterEmpty` | `OptionKey` | `Esc` / `CtrlC` | `ShiftTab` | `Tab` / `Left` / `Right` | `EnterEmpty` | `SpaceEmpty` | `ArrowUpDown` | `WhitespaceOnlyInput` | `DraftEdit` |
 |---|---|---|---|---|---|---|---|---|---|---|---|

@@ -19,8 +19,8 @@ use crate::app::keep_running::CloseAsk;
 use crate::app::session_pickup::SessionPickup;
 use crate::conversation_composer::{ComposerWidgetState, composer_field_layout};
 
-const REST_HEIGHT: f32 = 21.0;
-const FOCUSED_MIN_HEIGHT: f32 = 63.0;
+pub(super) const REST_HEIGHT: f32 = 21.0;
+pub(super) const FOCUSED_MIN_HEIGHT: f32 = 63.0;
 const COMPOSER_TOP_GAP: f32 = 4.0;
 const COMPOSER_BOTTOM_MARGIN: f32 = 12.0;
 
@@ -41,7 +41,7 @@ fn long_claude_transcript() -> String {
     out
 }
 
-fn pointer_step(pos: Pos2, pressed: bool) -> Vec<Event> {
+pub(super) fn pointer_step(pos: Pos2, pressed: bool) -> Vec<Event> {
     vec![
         Event::PointerMoved(pos),
         Event::PointerButton {
@@ -54,12 +54,12 @@ fn pointer_step(pos: Pos2, pressed: bool) -> Vec<Event> {
 }
 
 #[cfg(target_os = "linux")]
-fn casting_settled(app: &HorizonApp) -> bool {
+pub(super) fn casting_settled(app: &HorizonApp) -> bool {
     !app.casting.pairing_loading() && !app.casting.claims_outstanding()
 }
 
 #[cfg(not(target_os = "linux"))]
-const fn casting_settled(_app: &HorizonApp) -> bool {
+pub(super) const fn casting_settled(_app: &HorizonApp) -> bool {
     true
 }
 
@@ -78,7 +78,7 @@ const fn is_casting_poll_source(_loc: &str) -> bool {
 /// `session_pickup` store scan, and `attention` ledger polling) whose detached
 /// post-send `ctx.request_repaint()` calls otherwise race against tight
 /// headless idle-repaint loops under CPU load.
-fn quiet_conversation_app() -> (tempfile::TempDir, egui::Context, HorizonApp) {
+pub(super) fn quiet_conversation_app() -> (tempfile::TempDir, egui::Context, HorizonApp) {
     let (temp, ctx, mut app) = app_with_flag(true);
     app.root_viewport_stabilizer = None;
     app.minimap_visible = false;
@@ -88,7 +88,7 @@ fn quiet_conversation_app() -> (tempfile::TempDir, egui::Context, HorizonApp) {
     (temp, ctx, app)
 }
 
-fn wait_for_panels_settled(ctx: &egui::Context, app: &mut HorizonApp, panel_ids: &[PanelId]) {
+pub(super) fn wait_for_panels_settled(ctx: &egui::Context, app: &mut HorizonApp, panel_ids: &[PanelId]) {
     for &id in panel_ids {
         let _ = wait_for_doc(ctx, app, id);
     }
@@ -132,7 +132,12 @@ fn wait_for_panels_settled(ctx: &egui::Context, app: &mut HorizonApp, panel_ids:
     }
 }
 
-fn run_idle_step(ctx: &egui::Context, app: &mut HorizonApp, clock: &mut f64, viewport_focused: bool) -> Duration {
+pub(super) fn run_idle_step(
+    ctx: &egui::Context,
+    app: &mut HorizonApp,
+    clock: &mut f64,
+    viewport_focused: bool,
+) -> Duration {
     *clock += 0.25;
     let mut input = raw_input(VIEWPORT, None);
     input.time = Some(*clock);
@@ -144,7 +149,7 @@ fn run_idle_step(ctx: &egui::Context, app: &mut HorizonApp, clock: &mut f64, vie
         .map_or(Duration::MAX, |vp| vp.repaint_delay)
 }
 
-fn assert_list_above_composer(app: &HorizonApp, panel_id: PanelId, context: &str) {
+pub(super) fn assert_list_above_composer(app: &HorizonApp, panel_id: PanelId, context: &str) {
     let conv = &app.panel_render_caches.conversation_views[&panel_id];
     let composer = &app.panel_render_caches.conversation_composers[&panel_id];
     let list_rect = conv.last_scroll_rect();
@@ -155,7 +160,7 @@ fn assert_list_above_composer(app: &HorizonApp, panel_id: PanelId, context: &str
     );
 }
 
-fn assert_list_flush_above_composer(app: &HorizonApp, panel_id: PanelId, context: &str) {
+pub(super) fn assert_list_flush_above_composer(app: &HorizonApp, panel_id: PanelId, context: &str) {
     assert_list_above_composer(app, panel_id, context);
     let conv = &app.panel_render_caches.conversation_views[&panel_id];
     let composer = &app.panel_render_caches.conversation_composers[&panel_id];
@@ -490,7 +495,7 @@ fn assert_matrix_cell(ctx: &egui::Context, app: &mut HorizonApp, clock: &mut f64
     assert_matrix_cell_idle(ctx, app, clock, cell, active, &ctx_label);
 }
 
-fn assert_idle_steps_quiet(
+pub(super) fn assert_idle_steps_quiet(
     ctx: &egui::Context,
     app: &mut HorizonApp,
     clock: &mut f64,
@@ -531,6 +536,62 @@ fn assert_only_background_host_poll(ctx: &egui::Context, step: usize, delay: Dur
         only_host_poll,
         "{label}: unexpected idle repaint on step {step} (delay={delay:?}, causes={causes:?})"
     );
+}
+
+pub(super) fn assert_home_repaint_causes_quiet(
+    causes: &[egui::RepaintCause],
+    step: usize,
+    delay: Duration,
+    label: &str,
+) {
+    let only_bg = causes.iter().all(|cause| {
+        let loc = format!("{cause:?}").replace('\\', "/");
+        loc.contains("app/lifecycle.rs")
+            || loc.contains("app/sync/home_ctrl.rs")
+            || loc.contains("app/mod.rs")
+            || is_casting_poll_source(&loc)
+    });
+    assert!(
+        only_bg,
+        "{label}: unexpected repaint cause on step {step} (delay={delay:?}, causes={causes:?})"
+    );
+    if delay < Duration::from_millis(200) {
+        let has_casting_poll = causes.iter().any(|cause| {
+            let loc = format!("{cause:?}").replace('\\', "/");
+            is_casting_poll_source(&loc)
+        });
+        assert!(
+            has_casting_poll,
+            "{label}: short repaint on step {step} without casting poll (delay={delay:?}, causes={causes:?})"
+        );
+    }
+}
+
+pub(super) fn assert_home_mode_idle_steps_quiet(
+    ctx: &egui::Context,
+    app: &mut HorizonApp,
+    clock: &mut f64,
+    viewport_focused: bool,
+    steps: usize,
+    label: &str,
+) {
+    let mut prev: Option<(usize, Duration)> = None;
+    for step in 0..steps {
+        let delay = run_idle_step(ctx, app, clock, viewport_focused);
+        if let Some((prev_step, prev_delay)) = prev.take() {
+            assert_home_repaint_causes_quiet(&ctx.repaint_causes(), prev_step, prev_delay, label);
+        }
+        assert!(
+            !delay.is_zero(),
+            "{label}: immediate repaint on idle step {step} (prev_causes={:?})",
+            ctx.repaint_causes()
+        );
+        prev = Some((step, delay));
+    }
+    if let Some((prev_step, prev_delay)) = prev {
+        let _ = run_idle_step(ctx, app, clock, viewport_focused);
+        assert_home_repaint_causes_quiet(&ctx.repaint_causes(), prev_step, prev_delay, label);
+    }
 }
 
 fn assert_matrix_cell_idle(

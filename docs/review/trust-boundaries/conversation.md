@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-ui/src/terminal_widget/input/keyboard.rs,crates/horizon-core/src/sync/conversation/**"
+applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-core/src/sync/agent_model_switch.rs,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/sync/actions/model_switch.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-ui/src/terminal_widget/input/keyboard.rs,crates/horizon-core/src/sync/conversation/**"
 ---
 
 # Trust boundary of the conversation reader and renderer
@@ -625,12 +625,41 @@ until validated.
   `horizon_conversation::composer::commands` with no filesystem or network I/O.
   `PanelAgentState::allows_slash_popup` blocks the popup while the agent is
   working, showing a question or permission prompt, on the alternate screen, or
-  exited. Model and effort labels are parsed from terminal lines on the
+  exited. Model and effort labels come primarily from terminal lines on the
   conversation worker thread (`horizon_conversation::reader::model_info`),
-  bounded in length, and sanitized before display. Clicking the model chip for
-  an agent with a recorded model command sends only that static command through
-  `plan_composer_action_with_prompt` and the checked delayed-write state
-  machine.
+  bounded in length and sanitized before display, with transcript-based
+  `AgentModelInUse` (`horizon_core::agent_work`) used only as a fallback when
+  the screen has no model or lacks an effort level for the same catalog model.
+  The anchored model picker popup reads only the home-driven
+  `AgentModelCache` (`crates/horizon-core/src/sync/agent_models.rs`, read in
+  Device Sync home mode through its lock-isolated `AgentModelReader` outside
+  `Mutex<SyncHomeService>` so a busy home lock never reads as absent data and
+  stopping the home clears the reader; the cache validates model and effort
+  identifiers with `is_valid_agent_model_id` and `is_valid_agent_effort`,
+  sanitizes and bounds labels on UTF-8 character boundaries, and bounds entry
+  counts). Every model or effort selection for
+  both the local picker and remote `SetAgentModel` actions
+  (`crates/horizon-ui/src/app/sync/actions/model_switch.rs`, see
+  `docs/review/trust-boundaries/sync-subscriber.md`) passes through the pure
+  total function `decide_model_switch` in
+  `crates/horizon-core/src/panel/conversation/model_picker.rs`, which refuses
+  any non-idle state, open card, in-flight switch, active Stop-restore clear,
+  or foreign terminal input text with zero PTY bytes. Every byte emitted by a
+  switch plan (`plan_model_switch` or `plan_claude_effort_switch` in
+  `crates/horizon-core/src/sync/agent_model_switch.rs`) flows through the
+  single guarded composer write path (`HorizonApp::write_composer_pty_bytes`)
+  and `classify_interrupt_like_action`, checks live panel state before every
+  step (`model_switch_step_state_allowed`), cancels on Stop, keeps any composer
+  draft, and restores Claude Code (`settings.json` keys `model`,
+  `modelSettings`, `effortLevel`) and Agy defaults off the UI thread so
+  switches stay session-only. Pressing `Esc` or clicking outside closes the
+  popup without writing to the PTY or interrupting a working turn. When no
+  catalog is loaded, clicking the chip sends only the static `/model` command
+  through `plan_composer_action_with_prompt` and the checked delayed-write
+  state machine. Stated limit: a catalog entry whose identifier passes syntax
+  validation can still be rejected at runtime by the agent program; Horizon
+  surfaces the refusal when confirmation does not arrive, restores saved
+  defaults, and leaves the session usable.
 - **Device Sync safety while a permission prompt is open.** Carrying
   `permission_prompt` on `conversation-v1` is a later change. Wire encoding
   refuses documents with an active `permission_prompt`, `ConversationPublisher`
@@ -655,7 +684,9 @@ until validated.
   and only in bounded screen-confirmed rounds (at most `MAX_CLEAR_ROUNDS = 8`
   rounds of at most `MAX_CLEAR_PRESSES_PER_ROUND = 16` presses). Foreign text
   typed in Terminal view is never cleared and causes desktop composer submits
-  to be refused with `ComposerError::TerminalInputNotEmpty`.
+  to be refused with `ComposerError::TerminalInputNotEmpty` and local or remote
+  model switches to be refused with `ModelSwitchRefusal::TerminalInputNotEmpty`
+  and zero PTY bytes.
 
 ## What the composer integration does not guarantee
 
@@ -669,3 +700,37 @@ until validated.
 - It does not clear an agent's terminal input field if the reader cannot locate
   a recognized input box (`AgentInputField::Unavailable`), or if the text in
   the field does not match what the composer last sent.
+
+## Untrusted: document text for conversation find
+
+The find engine in `crates/horizon-core/src/panel/conversation/find.rs` and its
+background worker in `crates/horizon-core/src/panel/conversation/find_worker.rs`
+read a `ConversationDocument` to count literal matches and return byte ranges.
+The document text is untrusted input because an agent or a tool can print any
+text. The query that the person types is trusted input after `FindQuery::new`
+checks it.
+
+## What the conversation find engine guarantees
+
+- **Checked query.** `FindQuery::new` accepts only a non-empty string with at
+  most `FIND_QUERY_MAX_CHARS` (256) characters and no line break (`\n` or `\r`).
+- **Literal match only.** `count_matches` and `text_matches` call
+  `horizon_terminal::search_lines` with `regex: false`. Special
+  characters in the query stay literal characters.
+- **Bounded work.** Each call to `search_lines` returns at most `MAX_MATCHES`
+  (200) matches for one block. `block_lines` stops nested node traversal above
+  `DocumentLimits::MAX_NESTING_DEPTH`. `ConversationFindWorker` runs one pass at
+  a time on the `conversation-find` thread with a bounded per-panel queue
+  (`CONVERSATION_WORKER_QUEUE_LIMIT`). A newer request for a panel replaces an
+  older pending request for that panel.
+- **No terminal write and no side effects.** The find engine and its worker
+  write nothing to a terminal and send nothing to an agent. They do no file or
+  network I/O. They do not log, save or sync the query or the document text.
+
+## What the conversation find engine does not guarantee
+
+- It does not count more than 200 matches in one block.
+- It does not find a match across a line break.
+- It does not search tool calls (`BlockBody::ToolRun`), questions
+  (`BlockBody::Question`), dividers (`BlockBody::Divider`), embeds
+  (`Node::Embed`) or the status line.

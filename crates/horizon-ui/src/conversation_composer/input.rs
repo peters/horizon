@@ -4,14 +4,16 @@ use std::any::TypeId;
 use std::ops::Range;
 
 use egui::{
-    Color32, ColorImage, Event, EventFilter, Id, Key, Modifiers, TextBuffer, TextEdit,
+    Color32, ColorImage, Event, EventFilter, Id, ImeEvent, Key, Modifiers, TextBuffer, TextEdit, Ui,
     text::{CCursor, CCursorRange, CharIndex},
 };
 use horizon_conversation::{
-    ComposerError, ComposerKey, ComposerLimits, ImageAttachmentData, truncate_str_to_byte_limit,
+    AgentState, ComposerError, ComposerKey, ComposerLimits, ImageAttachmentData, PermissionPromptForm,
+    PermissionPromptKind, QuestionCardForm, truncate_str_to_byte_limit,
 };
+use horizon_core::PanelAgentState;
 
-use super::ComposerWidgetState;
+use super::{ComposerProps, ComposerWidgetState};
 
 /// Focus-lock filter used by both the composer wrapper and the inner `TextEdit`
 /// so `Tab`/`Shift+Tab`, `Escape`, and arrow keys never trigger egui focus
@@ -360,7 +362,45 @@ fn char_to_byte_index(text: &str, char_idx: usize) -> usize {
         .map_or(text.len(), |(byte_idx, _)| byte_idx)
 }
 
-pub(super) fn pointer_in_rect(ui: &egui::Ui, rect: Option<egui::Rect>) -> bool {
+pub(super) fn collect_clipboard_image_pastes(
+    ui: &Ui,
+    state: &mut ComposerWidgetState,
+    props: &super::ComposerProps<'_>,
+    actions: &mut Vec<horizon_conversation::ComposerAction>,
+) {
+    let mut remaining_slots = ComposerLimits::MAX_ATTACHMENTS.saturating_sub(state.draft.attachments.len());
+
+    for image in take_pasted_images(ui.ctx()) {
+        if remaining_slots > 0 {
+            remaining_slots -= 1;
+            actions.push(horizon_conversation::ComposerAction::AttachImage(image));
+        } else {
+            state.submit_error = Some(
+                ComposerError::TooManyAttachments {
+                    count: state.draft.attachments.len() + 1,
+                    max: ComposerLimits::MAX_ATTACHMENTS,
+                }
+                .to_string(),
+            );
+            break;
+        }
+    }
+    if let Some(pasted) = &props.pasted_image {
+        if remaining_slots > 0 {
+            actions.push(horizon_conversation::ComposerAction::AttachImage(pasted.clone()));
+        } else {
+            state.submit_error = Some(
+                ComposerError::TooManyAttachments {
+                    count: state.draft.attachments.len() + 1,
+                    max: ComposerLimits::MAX_ATTACHMENTS,
+                }
+                .to_string(),
+            );
+        }
+    }
+}
+
+pub(super) fn pointer_in_rect(ui: &Ui, rect: Option<egui::Rect>) -> bool {
     let Some(rect) = rect else {
         return false;
     };
@@ -377,4 +417,62 @@ pub(super) fn pointer_in_rect(ui: &egui::Ui, rect: Option<egui::Rect>) -> bool {
             )
         })
     })
+}
+
+pub(super) fn lock_composer_focus(ui: &Ui, text_edit_id: Id) {
+    ui.memory_mut(|mem| {
+        mem.set_focus_lock_filter(text_edit_id, COMPOSER_EVENT_FILTER);
+    });
+}
+
+pub(super) fn return_focus_to_composer(ctx: &egui::Context, state: &mut ComposerWidgetState, text_edit_id: Id) {
+    state.request_focus();
+    ctx.memory_mut(|mem| {
+        mem.request_focus(text_edit_id);
+        mem.set_focus_lock_filter(text_edit_id, COMPOSER_EVENT_FILTER);
+    });
+    ctx.request_repaint();
+}
+
+pub(super) fn panel_agent_state(props: &ComposerProps<'_>) -> PanelAgentState {
+    if !props.live_agent {
+        return PanelAgentState::Exited;
+    }
+    if props.alternate_screen {
+        return PanelAgentState::AlternateScreen;
+    }
+    if let Some(prompt) = props.permission_prompt {
+        if prompt.kind == PermissionPromptKind::AgentOverlay {
+            return PanelAgentState::OverlayOpen;
+        }
+        return PanelAgentState::PermissionOpen(PermissionPromptForm::from_prompt(prompt));
+    }
+    match props.agent_state {
+        AgentState::Working => PanelAgentState::Working,
+        AgentState::Asking => match props.question {
+            Some(question) => PanelAgentState::QuestionOpen(QuestionCardForm::from_question(question)),
+            None => PanelAgentState::QuestionOpen(QuestionCardForm::Fallback),
+        },
+        AgentState::Idle => PanelAgentState::WaitingForInput,
+    }
+}
+
+pub(super) fn resolve_placeholder<'a>(props: &'a ComposerProps<'a>, default_placeholder: &'a str) -> &'a str {
+    if !props.live_agent {
+        return default_placeholder;
+    }
+    props.placeholder.unwrap_or(default_placeholder)
+}
+
+pub(super) fn update_ime_state(ctx: &egui::Context, ime_composing: &mut bool) {
+    ctx.input(|input| {
+        for event in &input.events {
+            if let Event::Ime(ime) = event {
+                match ime {
+                    ImeEvent::Preedit { text, .. } => *ime_composing = !text.is_empty(),
+                    _ => *ime_composing = false,
+                }
+            }
+        }
+    });
 }
