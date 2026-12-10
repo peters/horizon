@@ -91,13 +91,13 @@ pub use nav_keys::{
     PageScrollDirection, classify_nav_key, dispatch_conversation_nav_actions, jump_to_history_top, page_scroll_step,
     resolve_nav_key_owner, take_conversation_nav_actions,
 };
-#[cfg(test)]
-pub(crate) use tests::metrics_for_test;
 #[allow(unused_imports)]
 pub use scroll_anim::{
     SCROLL_ANIM_DURATION_SECS, SCROLL_ANIM_MAX_TRAVEL_VIEWPORTS, ScrollAnimStep, ScrollAnimTarget, ScrollAnimation,
     ease_out_cubic,
 };
+#[cfg(test)]
+pub(crate) use tests::metrics_for_test;
 #[allow(unused_imports)]
 pub use virtual_list::{BlockAlign, ScrollToBlock};
 

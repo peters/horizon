@@ -227,7 +227,7 @@ fn jump_to_live_caps_long_travel_animates_within_220ms_and_idles() {
     );
     assert_eq!(f0.repaint_delay, Duration::ZERO, "active animation must repaint");
 
-    let metrics = ConversationMetrics::for_zoom(options.zoom, ResolvedTheme::Dark);
+    let metrics = crate::conversation_view::metrics_for_test(options.zoom, ResolvedTheme::Dark);
     let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
     let start_y = view.scroll_offset_y();
     let max_travel = viewport_h * SCROLL_ANIM_MAX_TRAVEL_VIEWPORTS;
