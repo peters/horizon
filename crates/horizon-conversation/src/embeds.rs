@@ -406,8 +406,9 @@ pub enum SentFileSegment<'a> {
 ///
 /// Recognizes markers only in the exact structure:
 /// `(chevron '›' + space | line start) + '[' letters ']' + space + path + space + '(' size ')'`
-/// where `size` is a number (with optional decimal part) followed by a unit
-/// (`B`, `KB`, `MB`, or `GB`). Bare paths in prose are never matched.
+/// where `size` is either a number (with optional decimal part) followed by an
+/// optional space and `B`, `KB`, `MB`, or `GB`, or an integer followed by a
+/// space and `byte` or `bytes`. Bare paths in prose are never matched.
 ///
 /// The embed kind always comes from [`embed_kind_for_path`] (the bracketed word is
 /// only a structural marker). Emits at most `max_embeds.min(DocumentLimits::MAX_EMBEDS_PER_BLOCK)`
@@ -627,16 +628,22 @@ fn is_valid_sent_file_size(raw: &str) -> bool {
     if int_len == 0 || int_len > 12 {
         return false;
     }
-    let rest = if let Some(after_dot) = after_int.strip_prefix('.') {
+    let (has_frac, rest) = if let Some(after_dot) = after_int.strip_prefix('.') {
         let after_frac = after_dot.trim_start_matches(|ch: char| ch.is_ascii_digit());
         let frac_len = after_dot.len() - after_frac.len();
         if frac_len == 0 || frac_len > 6 {
             return false;
         }
-        after_frac
+        (true, after_frac)
     } else {
-        after_int
+        (false, after_int)
     };
+    if !has_frac
+        && let Some(word) = rest.strip_prefix(' ')
+        && (word.eq_ignore_ascii_case("byte") || word.eq_ignore_ascii_case("bytes"))
+    {
+        return true;
+    }
     let unit = rest.strip_prefix(' ').unwrap_or(rest);
     unit.eq_ignore_ascii_case("B")
         || unit.eq_ignore_ascii_case("KB")

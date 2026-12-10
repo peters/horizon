@@ -383,3 +383,125 @@ proptest! {
         prop_assert!(sent.len() <= DocumentLimits::MAX_EMBEDS_PER_DOCUMENT);
     }
 }
+
+#[test]
+fn sent_file_markers_accept_byte_and_bytes_and_all_observed_size_forms() {
+    use horizon_conversation::{AssetRef, EmbedKind};
+
+    let two_markers =
+        "› [image] ~/work/out/horizon-testbilde.png (328.8KB) › [file] ~/work/out/horizon-testfil.pdf (887 bytes)";
+    let segs = split_sent_file_markers_in_line(two_markers, DocumentLimits::MAX_EMBEDS_PER_BLOCK);
+    assert_eq!(
+        segs,
+        vec![
+            SentFileSegment::Embed(Embed {
+                kind: EmbedKind::Image,
+                asset: AssetRef::new("~/work/out/horizon-testbilde.png"),
+                width: 0,
+                height: 0,
+                fallback: "328.8KB".to_owned(),
+            }),
+            SentFileSegment::Embed(Embed {
+                kind: EmbedKind::Other("pdf".to_owned()),
+                asset: AssetRef::new("~/work/out/horizon-testfil.pdf"),
+                width: 0,
+                height: 0,
+                fallback: "887 bytes".to_owned(),
+            }),
+        ]
+    );
+
+    let cases = [
+        (
+            "› [file] ~/work/out/empty.txt (0 bytes)",
+            "~/work/out/empty.txt",
+            "0 bytes",
+            EmbedKind::Other("txt".to_owned()),
+        ),
+        (
+            "› [file] ~/work/out/one.txt (1 byte)",
+            "~/work/out/one.txt",
+            "1 byte",
+            EmbedKind::Other("txt".to_owned()),
+        ),
+        (
+            "› [file] ~/work/out/small.pdf (887 bytes)",
+            "~/work/out/small.pdf",
+            "887 bytes",
+            EmbedKind::Other("pdf".to_owned()),
+        ),
+        (
+            "› [file] ~/work/out/almost-k.bin (1023 bytes)",
+            "~/work/out/almost-k.bin",
+            "1023 bytes",
+            EmbedKind::Other("bin".to_owned()),
+        ),
+        (
+            "› [file] ~/work/out/exact-k.bin (1024 bytes)",
+            "~/work/out/exact-k.bin",
+            "1024 bytes",
+            EmbedKind::Other("bin".to_owned()),
+        ),
+        (
+            "› [file] ~/work/out/half-k.bin (1.5 KB)",
+            "~/work/out/half-k.bin",
+            "1.5 KB",
+            EmbedKind::Other("bin".to_owned()),
+        ),
+        (
+            "› [file] ~/work/out/one-meg.bin (1 MB)",
+            "~/work/out/one-meg.bin",
+            "1 MB",
+            EmbedKind::Other("bin".to_owned()),
+        ),
+        (
+            "› [image] ~/work/out/my shot (1) øå.png (887 bytes)",
+            "~/work/out/my shot (1) øå.png",
+            "887 bytes",
+            EmbedKind::Image,
+        ),
+        (
+            "› [file] ~/work/out/very/deeply/nested/directory/structure/for/wrapping/report-øå (2).pdf (1 byte)",
+            "~/work/out/very/deeply/nested/directory/structure/for/wrapping/report-øå (2).pdf",
+            "1 byte",
+            EmbedKind::Other("pdf".to_owned()),
+        ),
+    ];
+
+    for (line, expected_path, expected_size, expected_kind) in cases {
+        let segs = split_sent_file_markers_in_line(line, DocumentLimits::MAX_EMBEDS_PER_BLOCK);
+        assert_eq!(
+            segs,
+            vec![SentFileSegment::Embed(Embed {
+                kind: expected_kind,
+                asset: AssetRef::new(expected_path),
+                width: 0,
+                height: 0,
+                fallback: expected_size.to_owned(),
+            })],
+            "failed on line: {line}"
+        );
+    }
+}
+
+#[test]
+fn sent_file_markers_reject_invalid_byte_and_bytes_size_forms() {
+    for non_marker in [
+        "› [file] ~/work/out/horizon-testfil.pdf (887 bytes of text)",
+        "› [file] ~/work/out/horizon-testfil.pdf (about 3 KB)",
+        "› [file] ~/work/out/horizon-testfil.pdf (1.5 bytes)",
+        "› [file] ~/work/out/horizon-testfil.pdf (1.5 byte)",
+        "› [file] ~/work/out/horizon-testfil.pdf (887bytes)",
+        "› [file] ~/work/out/horizon-testfil.pdf (887  bytes)",
+        "› [file] ~/work/out/horizon-testfil.pdf (bytes)",
+        "Saved ~/work/out/horizon-testfil.pdf (887 bytes) to disk.",
+        "~/work/out/horizon-testfil.pdf",
+    ] {
+        let segs = split_sent_file_markers_in_line(non_marker, DocumentLimits::MAX_EMBEDS_PER_BLOCK);
+        assert_eq!(
+            segs,
+            vec![SentFileSegment::Prose(non_marker)],
+            "negative case must stay prose: {non_marker}"
+        );
+    }
+}

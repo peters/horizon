@@ -59,7 +59,9 @@ workstation. The receiver examines the block again.
   for the panel file path. It is never a URL. Embed discovery in
   `horizon_conversation::embeds` runs only on structured sources (attached file
   markers, explicit sent-file markers of the exact form `(chevron '›' or line
-  start) [letters] <path> (<size>)` in non-code, non-quote agent or person
+  start) [letters] <path> (<size>)` (where `<size>` is a number with optional
+  decimal part plus optional space and `B`, `KB`, `MB`, or `GB`, or an integer
+  plus space and `byte` or `bytes`) in non-code, non-quote agent or person
   prose, tool call arguments and preview lines naming image files, and Markdown
   images with `asset:` or valid local file paths) and never scans bare paths in
   free prose. One shared extension table (`SUPPORTED_IMAGE_EXTENSIONS`: `png`,

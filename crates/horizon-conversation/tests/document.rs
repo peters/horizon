@@ -1824,3 +1824,228 @@ fn real_codex_colored_osc8_links_stay_prose_and_exclude_brackets() {
     assert_eq!(code_run.link, None);
     assert_eq!(code_run.style, InlineStyle::CODE);
 }
+
+#[test]
+fn document_build_parses_two_markers_with_bytes_unit_and_leaves_no_marker_prose() {
+    use horizon_conversation::{AssetRef, EmbedKind};
+
+    let lines = [
+        "❯ Deliver both test files",
+        "● › [image] ~/work/out/horizon-testbilde.png (328.8KB) › [file] ~/work/out/horizon-testfil.pdf (887 bytes)",
+        "  Both files are ready.",
+    ];
+    let doc = build(AgentKind::Claude, &TerminalLines::from_raw_lines(0, lines), None);
+    assert_eq!(doc.validate(), Ok(()));
+
+    assert_eq!(
+        doc.agent_sent_files,
+        vec![
+            AssetRef::new("~/work/out/horizon-testbilde.png"),
+            AssetRef::new("~/work/out/horizon-testfil.pdf"),
+        ]
+    );
+
+    let agent_nodes = doc
+        .blocks
+        .iter()
+        .find_map(|b| match &b.body {
+            BlockBody::Agent(nodes) => Some(nodes),
+            _ => None,
+        })
+        .expect("agent block");
+    let embeds: Vec<_> = agent_nodes
+        .iter()
+        .filter_map(|n| match n {
+            Node::Embed(e) => Some((e.asset.as_str(), e.kind.clone(), e.fallback.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        embeds,
+        vec![
+            ("~/work/out/horizon-testbilde.png", EmbedKind::Image, "328.8KB"),
+            (
+                "~/work/out/horizon-testfil.pdf",
+                EmbedKind::Other("pdf".to_owned()),
+                "887 bytes",
+            ),
+        ]
+    );
+
+    let prose: String = agent_nodes
+        .iter()
+        .filter_map(|n| match n {
+            Node::Paragraph(inlines) => Some(inlines.iter().map(|i| i.text.as_str()).collect::<String>()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !prose.contains("[image]"),
+        "marker text must not stay in prose: {prose:?}"
+    );
+    assert!(
+        !prose.contains("[file]"),
+        "marker text must not stay in prose: {prose:?}"
+    );
+    assert!(prose.contains("Both files are ready."));
+}
+
+#[test]
+fn document_build_handles_bytes_size_variants_wrapped_long_path_and_negative_contexts() {
+    use horizon_conversation::{AssetRef, EmbedKind};
+
+    let lines = [
+        "❯ Deliver all size variants",
+        "● › [file] ~/work/out/empty.txt (0 bytes)",
+        "  › [file] ~/work/out/one.txt (1 byte)",
+        "  › [file] ~/work/out/almost-k.bin (1023 bytes) › [file] ~/work/out/exact-k.bin (1024 bytes)",
+        "  › [file] ~/work/out/half-k.bin (1.5 KB) › [file] ~/work/out/one-meg.bin (1 MB)",
+        "  › [image] ~/work/out/my shot (1) øå.png (887 bytes)",
+        "  › [file] ~/work/out/very/deeply/nested/directory/structure/for/testing/terminal/line/wrapping/long-report.pdf",
+        "  (887 bytes)",
+        "",
+        "  These must stay prose: › [file] ~/work/out/not-a-marker.pdf (887 bytes of text) and › [file] ~/work/out/approx.pdf (about 3 KB) and ~/work/out/bare.pdf",
+        "",
+        "  > › [file] ~/work/out/in-quote.pdf (887 bytes)",
+    ];
+    let doc = build(AgentKind::Claude, &TerminalLines::from_raw_lines(0, lines), None);
+    assert_eq!(doc.validate(), Ok(()));
+
+    let expected_sent = vec![
+        AssetRef::new("~/work/out/empty.txt"),
+        AssetRef::new("~/work/out/one.txt"),
+        AssetRef::new("~/work/out/almost-k.bin"),
+        AssetRef::new("~/work/out/exact-k.bin"),
+        AssetRef::new("~/work/out/half-k.bin"),
+        AssetRef::new("~/work/out/one-meg.bin"),
+        AssetRef::new("~/work/out/my shot (1) øå.png"),
+        AssetRef::new(
+            "~/work/out/very/deeply/nested/directory/structure/for/testing/terminal/line/wrapping/long-report.pdf",
+        ),
+    ];
+    assert_eq!(doc.agent_sent_files, expected_sent);
+
+    let agent_nodes = doc
+        .blocks
+        .iter()
+        .find_map(|b| match &b.body {
+            BlockBody::Agent(nodes) => Some(nodes),
+            _ => None,
+        })
+        .expect("agent block");
+    let embeds: Vec<_> = agent_nodes
+        .iter()
+        .filter_map(|n| match n {
+            Node::Embed(e) => Some((e.asset.as_str(), e.kind.clone(), e.fallback.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(embeds.len(), expected_sent.len());
+    assert_eq!(
+        embeds[0],
+        ("~/work/out/empty.txt", EmbedKind::Other("txt".to_owned()), "0 bytes")
+    );
+    assert_eq!(
+        embeds[1],
+        ("~/work/out/one.txt", EmbedKind::Other("txt".to_owned()), "1 byte")
+    );
+    assert_eq!(
+        embeds[6],
+        ("~/work/out/my shot (1) øå.png", EmbedKind::Image, "887 bytes")
+    );
+    assert_eq!(
+        embeds[7],
+        (
+            "~/work/out/very/deeply/nested/directory/structure/for/testing/terminal/line/wrapping/long-report.pdf",
+            EmbedKind::Other("pdf".to_owned()),
+            "887 bytes",
+        )
+    );
+
+    // Negative cases must never become embeds or agent_sent_files.
+    for forbidden in [
+        "~/work/out/not-a-marker.pdf",
+        "~/work/out/approx.pdf",
+        "~/work/out/bare.pdf",
+        "~/work/out/in-quote.pdf",
+    ] {
+        assert!(
+            !doc.agent_sent_files.iter().any(|a| a.as_str() == forbidden),
+            "negative case entered agent_sent_files: {forbidden}"
+        );
+    }
+
+    // Markers inside code blocks (`CODE_MARK`) and quote blocks (`QUOTE_BAR`) stay non-embeds.
+    let code_and_quote_raw = RawDocument {
+        has_conversation_form: true,
+        blocks: vec![RawBlock {
+            id: 1,
+            content: RawBlockContent::Agent {
+                paragraphs: vec![
+                    RawParagraph::plain(format!("{CODE_MARK}› [file] ~/work/out/in-code.pdf (887 bytes)")),
+                    RawParagraph::plain(format!("{QUOTE_BAR} › [file] ~/work/out/in-quote-bar.pdf (1 byte)")),
+                ],
+                is_monospace: false,
+            },
+        }],
+        status: None,
+        permission_prompt: None,
+    };
+    let code_and_quote_doc = build_from_raw(&code_and_quote_raw, None);
+    assert_eq!(code_and_quote_doc.validate(), Ok(()));
+    assert!(code_and_quote_doc.agent_sent_files.is_empty());
+    assert!(!code_and_quote_doc.has_embeds());
+}
+
+#[test]
+fn styled_sent_file_markers_keep_prose_while_populating_agent_sent_files() {
+    use horizon_conversation::AssetRef;
+
+    // Demonstrates the separate prose.rs `range_is_plain_prose` behavior:
+    // when a sent-file marker line carries an OSC 8 file:// link or non-base SGR color,
+    // `collect_agent_sent_files` extracts both files into `doc.agent_sent_files`,
+    // while `prose.rs` leaves the raw marker line in `Node::Paragraph` with zero `Node::Embed`s.
+    let osc8_line = concat!(
+        "● \x1b]8;;file:///home/demo/horizon-testbilde.png\x07",
+        "› [image] ~/work/out/horizon-testbilde.png (328.8KB)\x1b]8;;\x07 ",
+        "\x1b]8;;file:///home/demo/horizon-testfil.pdf\x07",
+        "› [file] ~/work/out/horizon-testfil.pdf (887 bytes)\x1b]8;;\x07",
+    );
+    let doc = build(
+        AgentKind::Claude,
+        &TerminalLines::from_raw_lines(0, ["❯ Deliver both", osc8_line, "  Done."]),
+        None,
+    );
+    assert_eq!(doc.validate(), Ok(()));
+    assert_eq!(
+        doc.agent_sent_files,
+        vec![
+            AssetRef::new("~/work/out/horizon-testbilde.png"),
+            AssetRef::new("~/work/out/horizon-testfil.pdf"),
+        ]
+    );
+    let agent_nodes = doc
+        .blocks
+        .iter()
+        .find_map(|b| match &b.body {
+            BlockBody::Agent(nodes) => Some(nodes),
+            _ => None,
+        })
+        .expect("agent block");
+    let embed_count = agent_nodes.iter().filter(|n| matches!(n, Node::Embed(_))).count();
+    assert_eq!(
+        embed_count, 0,
+        "OSC 8 styled marker line is skipped by range_is_plain_prose"
+    );
+    let prose: String = agent_nodes
+        .iter()
+        .filter_map(|n| match n {
+            Node::Paragraph(inlines) => Some(inlines.iter().map(|i| i.text.as_str()).collect::<String>()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(prose.contains("horizon-testbilde.png (328.8KB)"));
+    assert!(prose.contains("horizon-testfil.pdf (887 bytes)"));
+}

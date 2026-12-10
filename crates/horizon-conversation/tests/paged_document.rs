@@ -1475,6 +1475,29 @@ fn recorded_sessions_under_tests_fixtures_match_one_shot_across_page_sizes() {
     assert!(checked >= 150, "expected full manifest sweep, checked {checked}");
 }
 
+#[test]
+fn sent_file_size_unit_fixtures_match_one_shot_across_page_sizes() {
+    let lines = [
+        "❯ Deliver two files",
+        "● › [image] ~/work/out/horizon-testbilde.png (328.8KB) › [file] ~/work/out/horizon-testfil.pdf (887 bytes)",
+        "  Both files are ready.",
+        "",
+        "❯ Deliver edge size units",
+        "● › [file] ~/work/out/empty.txt (0 bytes)",
+        "  › [file] ~/work/out/one.txt (1 byte)",
+        "  › [file] ~/work/out/almost-k.bin (1023 bytes) › [file] ~/work/out/exact-k.bin (1024 bytes)",
+        "  › [file] ~/work/out/half-k.bin (1.5 KB) › [file] ~/work/out/one-meg.bin (1 MB)",
+        "  › [image] ~/work/out/my shot (1) øå.png (887 bytes)",
+        "  › [file] ~/work/out/very/deeply/nested/directory/structure/for/testing/terminal/line/wrapping/long-report.pdf",
+        "  (887 bytes)",
+        "  Done.",
+    ];
+    let input = TerminalLines::from_raw_lines(0, lines);
+    for &ps in &[1, 2, 7, 64, 512] {
+        assert_matches_one_shot("sent_file_size_units", AgentKind::Claude, &input, ps);
+    }
+}
+
 fn assert_split_reparse_reason(kind: AgentKind, lines: &[TerminalLine], tail_start: usize, expected: ReparseReason) {
     let tail_page = parse_tail_history_page(
         kind,
