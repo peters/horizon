@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use horizon_sync_protocol::{
-    AgentEffortOption, AgentModelOption, MAX_AGENT_MODEL_EFFORTS, MAX_AGENT_MODELS, is_valid_agent_effort,
-    is_valid_agent_model_id,
+    AgentEffortOption, AgentModelOption, MAX_AGENT_BADGE_CHARS, MAX_AGENT_MODEL_EFFORTS, MAX_AGENT_MODELS,
+    MAX_AGENT_NOTICE_CHARS, MAX_LABEL_CHARS, is_valid_agent_effort, is_valid_agent_model_id, sanitize_label,
 };
 use serde::Deserialize;
 
@@ -40,6 +40,9 @@ pub(super) fn read() -> Option<Vec<AgentModelOption>> {
         .take(MAX_CATALOG_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
         .ok()?;
+    if !u64::try_from(bytes.len()).is_ok_and(|n| n <= MAX_CATALOG_FILE_BYTES) {
+        return None;
+    }
     let models = parse(&bytes);
     (!models.is_empty()).then_some(models)
 }
@@ -151,7 +154,10 @@ pub(super) fn parse(bytes: &[u8]) -> Vec<AgentModelOption> {
 fn to_option(model: Model) -> AgentModelOption {
     let (badge, badge_warning) = badge_parts(model.badge);
     let thinking = model.thinking.filter(|t| t.kind == EFFORT_THINKING);
-    let effort_description = thinking.as_ref().map(|t| t.description.clone()).unwrap_or_default();
+    let effort_description = thinking
+        .as_ref()
+        .map(|t| sanitize_label(&t.description, MAX_AGENT_NOTICE_CHARS))
+        .unwrap_or_default();
     let mut levels = HashSet::new();
     let effort_options: Vec<AgentEffortOption> = thinking
         .map(|t| t.effort_options)
@@ -161,8 +167,9 @@ fn to_option(model: Model) -> AgentModelOption {
         .take(MAX_AGENT_MODEL_EFFORTS)
         .map(|o| {
             let (badge, badge_warning) = badge_parts(o.badge);
+            let label = sanitize_label(&o.name, MAX_LABEL_CHARS);
             AgentEffortOption {
-                label: if o.name.trim().is_empty() { o.id.clone() } else { o.name },
+                label: if label.is_empty() { o.id.clone() } else { label },
                 id: o.id,
                 badge,
                 badge_warning,
@@ -175,20 +182,20 @@ fn to_option(model: Model) -> AgentModelOption {
         .map(|r| r.default_effort)
         .filter(|level| efforts.contains(level))
         .unwrap_or_default();
+    let label = sanitize_label(&model.name, MAX_LABEL_CHARS);
     AgentModelOption {
-        label: if model.name.trim().is_empty() {
-            model.id.clone()
-        } else {
-            model.name
-        },
+        label: if label.is_empty() { model.id.clone() } else { label },
         id: model.id,
-        description: model.description,
+        description: sanitize_label(&model.description, MAX_LABEL_CHARS),
         efforts,
         default_effort,
         more: model.section != MAIN_SECTION,
         badge,
         badge_warning,
-        notice: model.tooltip.map(|t| t.content).unwrap_or_default(),
+        notice: model
+            .tooltip
+            .map(|t| sanitize_label(&t.content, MAX_AGENT_NOTICE_CHARS))
+            .unwrap_or_default(),
         effort_options,
         effort_description,
     }
@@ -196,8 +203,9 @@ fn to_option(model: Model) -> AgentModelOption {
 
 fn badge_parts(badge: Option<Badge>) -> (String, bool) {
     badge.map_or_else(Default::default, |b| {
-        let warning = b.variant == WARNING_VARIANT;
-        (b.message, warning)
+        let message = sanitize_label(&b.message, MAX_AGENT_BADGE_CHARS);
+        let warning = !message.is_empty() && b.variant == WARNING_VARIANT;
+        (message, warning)
     })
 }
 
@@ -287,5 +295,47 @@ mod tests {
             .expect("set time");
         assert_eq!(newest_catalog_file(dir.path()).map(|s| s.0), Some(new));
         assert_eq!(newest_catalog_file(&dir.path().join("missing")), None);
+    }
+
+    #[test]
+    fn claude_cache_catalog_sanitizes_and_bounds_untrusted_unicode_labels() {
+        let long_name = format!("⚡\u{fe0f}İ\x07\n{}", "é".repeat(MAX_LABEL_CHARS + 50));
+        let long_badge = format!("\x1b[31m{}", "🔥".repeat(MAX_AGENT_BADGE_CHARS + 20));
+        let long_notice = format!("مرحبا\u{0000}{}", "あ".repeat(MAX_AGENT_NOTICE_CHARS + 40));
+        let raw = serde_json::json!({
+            "catalog": {
+                "config": {
+                    "models": [{
+                        "id": "claude-opus-9-1",
+                        "name": long_name,
+                        "description": long_name,
+                        "section": "main",
+                        "badge": {"message": long_badge, "variant": "warning"},
+                        "tooltip": {"content": long_notice},
+                        "thinking": {
+                            "type": "effort",
+                            "description": long_notice,
+                            "effort_options": [
+                                {"id": "fast", "name": long_name, "badge": {"message": "\x07", "variant": "warning"}},
+                                {"id": "low", "name": "\x07\x1b", "badge": {"message": "ok", "variant": "neutral"}}
+                            ]
+                        }
+                    }]
+                }
+            }
+        });
+        let models = parse(raw.to_string().as_bytes());
+        assert_eq!(models.len(), 1);
+        let model = &models[0];
+        assert!(model.label.chars().count() <= MAX_LABEL_CHARS);
+        assert!(!model.label.chars().any(char::is_control));
+        assert!(model.description.chars().count() <= MAX_LABEL_CHARS);
+        assert!(model.badge.chars().count() <= MAX_AGENT_BADGE_CHARS);
+        assert!(model.notice.chars().count() <= MAX_AGENT_NOTICE_CHARS);
+        assert!(model.effort_description.chars().count() <= MAX_AGENT_NOTICE_CHARS);
+        assert!(model.effort_options[0].label.chars().count() <= MAX_LABEL_CHARS);
+        assert!(model.effort_options[0].badge.is_empty());
+        assert!(!model.effort_options[0].badge_warning);
+        assert_eq!(model.effort_options[1].label, "low");
     }
 }

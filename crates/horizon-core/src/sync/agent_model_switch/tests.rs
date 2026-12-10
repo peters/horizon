@@ -310,3 +310,22 @@ fn an_unreadable_settings_file_refuses_the_capture_and_a_missing_one_is_removed_
     saved.restore().expect("restore");
     assert!(!path.exists());
 }
+
+#[test]
+fn confirmation_handles_non_ascii_case_folding_and_bounds_absurd_lines() {
+    let unicode = Confirmation {
+        question: Some(CLAUDE_SWITCH_QUESTION),
+        rejection: Some(CLAUDE_KEPT_MODEL),
+        ..confirmation("Set model to", "İstambul ⚡\u{fe0f} Café")
+    };
+    let screen = "  Switch model?\n  ❯ 1. Yes, switch to i\u{0307}stambul ⚡\u{fe0f} café\n  ⎿  Set model to İstambul ⚡\u{fe0f} Café and saved\n";
+    assert_eq!(unicode.count(screen), 1);
+    assert_eq!(unicode.question_keys(screen), Some(&b"\r"[..]));
+    assert_eq!(unicode.count("  ⎿  Set model to İstambul ⚡\u{fe0f} Café.5"), 0);
+
+    let huge_line = format!("  ⎿  Set model to {} İstambul ⚡\u{fe0f} Café", "é".repeat(10_000));
+    assert_eq!(unicode.count(&huge_line), 0);
+    let huge_value = confirmation("Set model to", &"İ⚡".repeat(5_000));
+    assert_eq!(huge_value.value.chars().count(), MAX_CONFIRMATION_VALUE_CHARS);
+    assert_eq!(huge_value.count("  ⎿  Set model to other"), 0);
+}
