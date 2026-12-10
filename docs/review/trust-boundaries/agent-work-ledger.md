@@ -58,12 +58,33 @@ untrusted input.
   (`valid_observed_session_id`), and stored JSON records at `MAX_RECORD_BYTES`
   (`262_144` bytes). Paths in hook inputs must be absolute.
 - **Session, prompt, generation, and clock checks prevent replay.** `TurnLedger`
-  refuses another `session_id` unless the launch starts a new session (`clear`,
-  `compact`, `resume`, after `SessionEnd`, or after `deliberate_exit`). A
-  session change increments `generation`, resets the ledger, and drops any prior
-  `handoff` (`crates/horizon-core/src/agent_work/ledger.rs`). `TurnLedger` also
-  ignores unrelated `prompt_id` values and resets to `TurnState::Unknown` if time
-  moves backward.
+  refuses another `session_id` unless the launch starts a new session
+  (`crates/horizon-core/src/agent_work/ledger.rs`). It accepts `SessionStart`
+  with `source` in `clear`, `compact`, or `resume`, `SessionStart` after
+  `SessionEnd`, and `UserPromptSubmit` or `SessionEnd` after `deliberate_exit`.
+  When no turn is open, it also accepts `SessionStart` or `UserPromptSubmit`
+  only if `HookEvent::from_interactive_session` is `true`. Serde never reads
+  `from_interactive_session` from untrusted hook input. Only
+  `HookContext::read_and_apply` (`crates/horizon-ui/src/agent_work_hook.rs`)
+  sets it for `SessionStart` and `UserPromptSubmit`: `true` for `Claude` and
+  `Pi` (launch-scoped hooks), and `codex_session_is_interactive` for `Codex`.
+  `codex_session_is_interactive`
+  (`crates/horizon-core/src/agent_work/transcript.rs`) checks an absolute
+  regular file of the same user (`symlink_metadata`, `O_NOFOLLOW | O_NONBLOCK`,
+  and `fstat`). It reads at most `MAX_CODEX_SESSION_META_BYTES` (`1` MiB) from
+  the start and checks the first complete `session_meta` JSONL record. It
+  returns `true` only when `payload.id` equals `session_id` and
+  `payload.source` equals `"cli"`. Every missing, unreadable, non-regular,
+  symlinked, wrong-owner, oversized, truncated, malformed, or `"exec"` rollout
+  file returns `false` and triggers a quiet `ForeignSession` refusal. While a
+  turn is open (`Working` or `Blocked`, and not `turn_closed`), `TurnLedger`
+  still refuses `SessionStart` with `startup`, `UserPromptSubmit` without
+  `deliberate_exit`, and other-session events, even with
+  `from_interactive_session`. A session change increments `generation`, resets
+  the ledger, and drops any previous `handoff`
+  (`crates/horizon-core/src/agent_work/store.rs`). `TurnLedger` also ignores
+  unrelated `prompt_id` values and resets to `TurnState::Unknown` if time moves
+  backward.
 - **A permission request without a tool ID follows the announced tool call.**
   Claude Code and Codex send `PermissionRequest` without `tool_use_id`, directly
   after the `PreToolUse` event of the same tool. `TurnLedger` keeps the ID and
@@ -301,7 +322,13 @@ untrusted input.
   `.pending.` marker. An invalidated marker or an uncompleted hook vetoes
   `WorkStore::read`, while `WorkStore::read_report` still serves sidebar state.
   `WorkStore::reconcile_live_session` updates a drifted ledger and does not
-  restore an invalidated health marker.
+  restore an invalidated health marker. When `WorkStore::apply_hook` refuses a
+  foreign `session_id` (`ForeignSession`), `HookContext::process` still vetoes
+  continuation and removes its `.pending.` marker, and the hook process exits
+  `0` with no output on stdout or stderr (Agy still writes `{}`) so the agent
+  program does not print hook failures. Malformed or oversized input, I/O
+  errors, and wrong owner or panel kind still exit `1`, and a failed health
+  invalidation still exits `3`. The hook process never exits `2`.
 - **Session binding follows the live process or launch token, with one panel per
   session.** `poll_watched_agent_panels`
   (`crates/horizon-core/src/agent_work/lifecycle.rs`),
@@ -464,6 +491,19 @@ untrusted input.
 - **Manual shells do not register hooks.** When a user starts an agent binary
   inside a `Shell` panel, Horizon uses neither `WorkLaunch` nor
   `title_reports_state`.
+- **Nested Codex processes and rollout-file limits.** Every child process of an
+  agent panel inherits `HORIZON_WORK_*`, and Codex user hooks run for every
+  Codex process of the same user. A nested `codex exec` on an idle panel is
+  refused quietly because its rollout `session_meta` has `source` `"exec"`, so
+  the ledger, saved binding, `PanelResume::Session`, and `handoff` stay on the
+  panel session. Three limits remain: (1) a nested program that starts an
+  interactive Codex session (`source` `"cli"`) on an idle panel, or that sends
+  `SessionStart` with `source` `resume`, `clear`, or `compact`, moves the
+  ledger, the saved binding, and the restart session of the panel, and drops
+  the `handoff`; (2) the rollout file is agent-written and untrusted, so this
+  check stops a confused program, not a hostile process of the same OS user;
+  (3) a refused nested event still truncates the launch health marker to `0`
+  bytes and vetoes automatic continuation.
 - **No secret redaction in agent briefs or prompt details.** Transcript text is
   untrusted agent output and user prompts that can hold secrets the person
   typed. Horizon bounds and sanitizes brief fields and prompt detail fields for

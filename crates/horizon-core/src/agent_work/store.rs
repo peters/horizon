@@ -1,3 +1,4 @@
+use std::fmt;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -38,6 +39,20 @@ pub struct StoredWork {
     pub handoff: Option<SuspendRecord>,
     pub consumed: bool,
 }
+
+/// Error payload wrapped in an [`io::Error`] (`InvalidData`) when a hook event
+/// matches the panel launch owner and kind, but names a session that the
+/// ledger refuses to follow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ForeignSession;
+
+impl fmt::Display for ForeignSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("lifecycle event belongs to another session")
+    }
+}
+
+impl std::error::Error for ForeignSession {}
 
 #[derive(Clone, Debug)]
 pub struct WorkStore {
@@ -269,8 +284,11 @@ impl WorkStore {
         let mut record = self
             .read_raw(panel)?
             .ok_or_else(|| invalid("unregistered panel launch"))?;
-        if record.owner_token != owner || record.kind != kind || !record.ledger.accepts_session(&input.event) {
+        if record.owner_token != owner || record.kind != kind {
             return Err(invalid("lifecycle event belongs to a different panel process"));
+        }
+        if !record.ledger.accepts_session(&input.event) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, ForeignSession));
         }
         let before_ledger = record.ledger.clone();
         let mut metadata_changed = record.cwd != input.cwd || record.transcript_path != input.transcript_path;

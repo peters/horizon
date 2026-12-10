@@ -3,11 +3,18 @@ use serde_json::{Value, json};
 
 use super::{BlockedCause, BlockedKind, HookEvent, StopReview, TurnLedger, TurnState};
 
+mod new_session;
+
 fn apply_recorded(ledger: &mut TurnLedger, events: &[(i64, Value)]) {
     for (at, payload) in events {
         let event: HookEvent = serde_json::from_value(payload.clone()).expect("recorded hook event");
         ledger.apply(&event, *at);
     }
+}
+
+fn apply_ev(ledger: &mut TurnLedger, at: i64, payload: Value) {
+    let event: HookEvent = serde_json::from_value(payload).expect("recorded hook event");
+    ledger.apply(&event, at);
 }
 
 #[test]
@@ -342,13 +349,24 @@ const fn s1(state: TurnState, prompt_id: Option<&'static str>, turn_closed: bool
     }
 }
 
+const fn s2(state: TurnState, prompt_id: Option<&'static str>, turn_closed: bool) -> Expected {
+    Expected {
+        state,
+        session_id: "s2",
+        prompt_id,
+        turn_closed,
+    }
+}
+
 type TableRow = (TurnState, TableEvent, SessRel, [Expected; 3]);
 
 const P1: Option<&str> = Some("p1");
 const P2: Option<&str> = Some("p2");
 const PN: Option<&str> = None;
 
-// Total transition table: 6 states x 12 events x 2 sessions x 3 id relations = 432 cells.
+// Total transition table: 6 states x 12 events x 2 sessions x 2 interactive flags x 3 id relations = 864 cells.
+// Base rows below give `from_interactive_session = false`; `INTERACTIVE_FOREIGN_IDLE_ROWS` gives the
+// 8 rows that differ when `from_interactive_session = true`.
 // Array order per row is [IdRel::Same, IdRel::Other, IdRel::Missing].
 #[rustfmt::skip]
 const TRANSITION_TABLE: &[TableRow] = {
@@ -513,6 +531,23 @@ const TRANSITION_TABLE: &[TableRow] = {
     ]
 };
 
+#[rustfmt::skip]
+const INTERACTIVE_FOREIGN_IDLE_ROWS: &[TableRow] = {
+    use SessRel::Other as Foreign;
+    use TableEvent::{SessionStart as Start, UserPromptSubmit as Ups};
+    use TurnState::{Failed as X, Finished as F, Interrupted as I, Unknown as U, Working as W};
+    &[
+        (U, Start, Foreign, [s2(U, PN, false), s2(U, PN, false), s2(U, PN, false)]),
+        (U, Ups,   Foreign, [s2(W, P1, false), s2(W, P2, false), s2(U, PN, false)]),
+        (F, Start, Foreign, [s2(U, PN, false), s2(U, PN, false), s2(U, PN, false)]),
+        (F, Ups,   Foreign, [s2(W, P1, false), s2(W, P2, false), s2(U, PN, false)]),
+        (I, Start, Foreign, [s2(U, PN, false), s2(U, PN, false), s2(U, PN, false)]),
+        (I, Ups,   Foreign, [s2(W, P1, false), s2(W, P2, false), s2(U, PN, false)]),
+        (X, Start, Foreign, [s2(U, PN, false), s2(U, PN, false), s2(U, PN, false)]),
+        (X, Ups,   Foreign, [s2(W, P1, false), s2(W, P2, false), s2(U, PN, false)]),
+    ]
+};
+
 fn ledger_in_state(state: TurnState) -> TurnLedger {
     let mut ledger = TurnLedger::default();
     ledger.apply(&table_event(TableEvent::SessionStart, IdRel::Missing, SessRel::Same), 1);
@@ -581,37 +616,54 @@ fn transition_table_is_total() {
     let expected_rows = 6 * TableEvent::ALL.len() * 2;
     assert_eq!(TRANSITION_TABLE.len(), expected_rows, "every row must be listed");
     let mut seen = Vec::with_capacity(expected_rows);
-    for &(state, event, sess_rel, outcomes) in TRANSITION_TABLE {
+    for &(state, event, sess_rel, base_outcomes) in TRANSITION_TABLE {
         assert!(
             !seen.contains(&(state, event, sess_rel)),
             "duplicate ({state:?}, {event:?}, {sess_rel:?})"
         );
         seen.push((state, event, sess_rel));
-        for (id_rel, expected) in [
-            (IdRel::Same, outcomes[0]),
-            (IdRel::Other, outcomes[1]),
-            (IdRel::Missing, outcomes[2]),
-        ] {
-            let mut ledger = ledger_in_state(state);
-            ledger.apply(&table_event(event, id_rel, sess_rel), 100);
-            assert_eq!(
-                (
-                    ledger.state,
-                    ledger.session_id.as_str(),
-                    ledger.prompt_id.as_deref(),
-                    ledger.turn_closed
-                ),
-                (
-                    expected.state,
-                    expected.session_id,
-                    expected.prompt_id,
-                    expected.turn_closed
-                ),
-                "mismatch for ({state:?}, {event:?}, {id_rel:?}, {sess_rel:?})"
-            );
+        let interactive_outcomes = INTERACTIVE_FOREIGN_IDLE_ROWS
+            .iter()
+            .find(|&&(s, e, r, _)| s == state && e == event && r == sess_rel)
+            .map_or(base_outcomes, |&(_, _, _, outcomes)| outcomes);
+        for (interactive, outcomes) in [(false, base_outcomes), (true, interactive_outcomes)] {
+            for (id_rel, expected) in [
+                (IdRel::Same, outcomes[0]),
+                (IdRel::Other, outcomes[1]),
+                (IdRel::Missing, outcomes[2]),
+            ] {
+                let mut ledger = ledger_in_state(state);
+                let mut ev = table_event(event, id_rel, sess_rel);
+                ev.from_interactive_session = interactive;
+                let expected_accepted = sess_rel == SessRel::Same || expected.session_id == "s2";
+                assert_eq!(
+                    ledger.accepts_session(&ev),
+                    expected_accepted,
+                    "accepts_session mismatch for ({state:?}, {event:?}, {id_rel:?}, {sess_rel:?}, interactive={interactive})"
+                );
+                ledger.apply(&ev, 100);
+                assert_eq!(
+                    (
+                        ledger.state,
+                        ledger.session_id.as_str(),
+                        ledger.prompt_id.as_deref(),
+                        ledger.turn_closed
+                    ),
+                    (
+                        expected.state,
+                        expected.session_id,
+                        expected.prompt_id,
+                        expected.turn_closed
+                    ),
+                    "mismatch for ({state:?}, {event:?}, {id_rel:?}, {sess_rel:?}, interactive={interactive})"
+                );
+            }
         }
     }
     assert_eq!(seen.len(), expected_rows);
+    for &(state, event, sess_rel, _) in INTERACTIVE_FOREIGN_IDLE_ROWS {
+        assert!(seen.contains(&(state, event, sess_rel)));
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -634,12 +686,21 @@ enum TurnEnd {
     Interrupt,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Rollover {
+    None,
+    Clear,
+    CodexNew,
+    PromptOnly,
+}
+
 #[derive(Clone, Debug)]
 struct ModeledTurn {
     steps: Vec<TurnStep>,
     end: TurnEnd,
     post_stop_subagent_events: Vec<u8>,
-    rollover_after: bool,
+    idle_nested_events: Vec<HookEvent>,
+    rollover_after: Rollover,
 }
 
 fn turn_step_strategy() -> impl Strategy<Value = TurnStep> {
@@ -662,18 +723,28 @@ fn modeled_turn_strategy() -> impl Strategy<Value = ModeledTurn> {
         Just(TurnEnd::StopFailure),
         Just(TurnEnd::Interrupt)
     ];
+    let rollover = prop_oneof![
+        Just(Rollover::None),
+        Just(Rollover::Clear),
+        Just(Rollover::CodexNew),
+        Just(Rollover::PromptOnly),
+    ];
     (
         prop::collection::vec(turn_step_strategy(), 0..=10),
         end,
         prop::collection::vec(0u8..6, 0..=4),
-        any::<bool>(),
+        prop::collection::vec(foreign_event_strategy(false), 0..=4),
+        rollover,
     )
-        .prop_map(|(steps, end, post_stop_subagent_events, rollover_after)| ModeledTurn {
-            steps,
-            end,
-            post_stop_subagent_events,
-            rollover_after,
-        })
+        .prop_map(
+            |(steps, end, post_stop_subagent_events, idle_nested_events, rollover_after)| ModeledTurn {
+                steps,
+                end,
+                post_stop_subagent_events,
+                idle_nested_events,
+                rollover_after,
+            },
+        )
 }
 
 fn apply_turn_step(ledger: &mut TurnLedger, sid: &str, pid: &str, step: &TurnStep, now: i64) {
@@ -719,13 +790,12 @@ fn check_modeled_turn(
 ) -> Result<(), TestCaseError> {
     let pid = format!("prompt-{turn_idx}");
     *clock += 10;
-    apply_recorded(
-        ledger,
-        &[(
-            *clock,
-            json!({"session_id": sid.as_str(), "prompt_id": pid, "hook_event_name": "UserPromptSubmit"}),
-        )],
-    );
+    let mut prompt: HookEvent = serde_json::from_value(
+        json!({"session_id": sid.as_str(), "prompt_id": pid, "hook_event_name": "UserPromptSubmit"}),
+    )
+    .expect("prompt");
+    prompt.from_interactive_session = true;
+    ledger.apply(&prompt, *clock);
     for step in &turn.steps {
         *clock += 10;
         apply_turn_step(ledger, sid, &pid, step, *clock);
@@ -737,12 +807,10 @@ fn check_modeled_turn(
         TurnEnd::Interrupt => "Interrupt",
     };
     *clock += 10;
-    apply_recorded(
+    apply_ev(
         ledger,
-        &[(
-            *clock,
-            json!({"session_id": sid.as_str(), "prompt_id": pid, "hook_event_name": end_name}),
-        )],
+        *clock,
+        json!({"session_id": sid.as_str(), "prompt_id": pid, "hook_event_name": end_name}),
     );
 
     prop_assert!(!matches!(ledger.state, TurnState::Working | TurnState::Blocked));
@@ -769,46 +837,72 @@ fn check_modeled_turn(
     ];
     for &idx in &turn.post_stop_subagent_events {
         *clock += 10;
-        apply_recorded(
+        let sub_name = sub_names[usize::from(idx)];
+        apply_ev(
             ledger,
-            &[(
-                *clock,
-                json!({"session_id": sid.as_str(), "prompt_id": pid, "agent_id": "sub-bg", "hook_event_name": sub_names[usize::from(idx)], "tool_name": "Bash", "tool_use_id": "sub-call"}),
-            )],
+            *clock,
+            json!({"session_id": sid.as_str(), "prompt_id": pid, "agent_id": "sub-bg", "hook_event_name": sub_name, "tool_name": "Bash", "tool_use_id": "sub-call"}),
         );
         prop_assert_eq!(&*ledger, &post_end);
         prop_assert!(!ledger.needs_stop_review());
     }
-    if turn.rollover_after {
-        *session_idx += 1;
-        *sid = format!("session-{session_idx}");
+    for nested in &turn.idle_nested_events {
+        let mut foreign = nested.clone();
+        foreign.session_id = format!("nested-{turn_idx}");
+        foreign.from_interactive_session = false;
+        prop_assert!(!ledger.accepts_session(&foreign));
         *clock += 10;
-        apply_recorded(
-            ledger,
-            &[(
-                *clock,
-                json!({"session_id": sid.as_str(), "hook_event_name": "SessionStart", "source": "clear"}),
-            )],
-        );
+        ledger.apply(&foreign, *clock);
+        prop_assert_eq!(&*ledger, &post_end);
+    }
+    match turn.rollover_after {
+        Rollover::None => {}
+        Rollover::Clear | Rollover::CodexNew => {
+            *session_idx += 1;
+            *sid = format!("session-{session_idx}");
+            *clock += 10;
+            let source = if matches!(turn.rollover_after, Rollover::Clear) {
+                "clear"
+            } else {
+                "startup"
+            };
+            let mut start: HookEvent = serde_json::from_value(
+                json!({"session_id": sid.as_str(), "hook_event_name": "SessionStart", "source": source}),
+            )
+            .expect("rollover start");
+            start.from_interactive_session = matches!(turn.rollover_after, Rollover::CodexNew);
+            ledger.apply(&start, *clock);
+            prop_assert_eq!(ledger.session_id.as_str(), sid.as_str());
+        }
+        Rollover::PromptOnly => {
+            *session_idx += 1;
+            *sid = format!("session-{session_idx}");
+        }
     }
     Ok(())
 }
 
-fn foreign_event_strategy() -> impl Strategy<Value = HookEvent> {
+fn foreign_event_strategy(allow_interactive: bool) -> impl Strategy<Value = HookEvent> {
     let id_rel = prop_oneof![Just(IdRel::Same), Just(IdRel::Other), Just(IdRel::Missing)];
     let source = prop_oneof![
         Just(None),
         Just(Some("startup".to_owned())),
         Just(Some("other".to_owned()))
     ];
+    let interactive = if allow_interactive {
+        any::<bool>().boxed()
+    } else {
+        Just(false).boxed()
+    };
     (
         0usize..TableEvent::ALL.len(),
         id_rel,
         source,
         any::<bool>(),
         any::<bool>(),
+        interactive,
     )
-        .prop_map(|(idx, id_rel, source, from_subagent, is_interrupt)| {
+        .prop_map(|(idx, id_rel, source, from_subagent, is_interrupt, from_interactive)| {
             let kind = TableEvent::ALL[idx];
             let mut ev = table_event(kind, id_rel, SessRel::Other);
             if kind == TableEvent::SessionStart {
@@ -818,6 +912,7 @@ fn foreign_event_strategy() -> impl Strategy<Value = HookEvent> {
                 ev.is_interrupt = Some(is_interrupt);
             }
             ev.from_subagent = from_subagent;
+            ev.from_interactive_session = from_interactive;
             ev
         })
 }
@@ -828,6 +923,7 @@ fn assert_foreign_preserves_open_turn(
     clock: &mut i64,
 ) -> Result<(), TestCaseError> {
     prop_assert!(matches!(ledger.state, TurnState::Working | TurnState::Blocked) && !ledger.turn_closed);
+    prop_assert!(!ledger.accepts_session(foreign));
     let before = (ledger.session_id.clone(), ledger.prompt_id.clone(), ledger.state);
     *clock += 10;
     ledger.apply(foreign, *clock);
@@ -858,17 +954,12 @@ proptest! {
     #[test]
     fn events_of_another_session_never_move_an_open_turn(
         own_steps in prop::collection::vec(turn_step_strategy(), 0..=8),
-        foreign_events in prop::collection::vec(foreign_event_strategy(), 1..=12),
+        foreign_events in prop::collection::vec(foreign_event_strategy(true), 1..=12),
     ) {
         let mut ledger = TurnLedger::default();
         let mut clock = 10i64;
-        apply_recorded(
-            &mut ledger,
-            &[
-                (clock, json!({"session_id": "s1", "hook_event_name": "SessionStart", "source": "startup"})),
-                (clock + 10, json!({"session_id": "s1", "prompt_id": "p1", "hook_event_name": "UserPromptSubmit"})),
-            ],
-        );
+        apply_ev(&mut ledger, clock, json!({"session_id": "s1", "hook_event_name": "SessionStart", "source": "startup"}));
+        apply_ev(&mut ledger, clock + 10, json!({"session_id": "s1", "prompt_id": "p1", "hook_event_name": "UserPromptSubmit"}));
         clock += 20;
         let mut foreign_iter = foreign_events.iter();
         for step in &own_steps {
