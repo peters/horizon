@@ -220,8 +220,8 @@ fn choosing_a_zoom_abandons_the_previous_gesture_state() {
         content: egui::vec2(4.0, 2.0),
     });
     click_label(&ctx, &mut state, &device, "200%");
-    click_label(&ctx, &mut state, &device, "300%");
-    assert_eq!(state.controls.zoom, Some(PanelZoom::new(3.0)));
+    click_label(&ctx, &mut state, &device, "100%");
+    assert_eq!(state.controls.zoom, Some(PanelZoom::ONE));
     assert!(state.pending_scroll.is_none());
     assert!(state.zoom_anchor.is_none());
     let selected = painted_image_rect(&render(&mut state)).expect("selected image").min;
@@ -229,7 +229,7 @@ fn choosing_a_zoom_abandons_the_previous_gesture_state() {
         (selected - origin).length() < 1.0,
         "persisted scroll survived selection: {origin:?} -> {selected:?}"
     );
-    click_label(&ctx, &mut state, &device, "300%");
+    click_label(&ctx, &mut state, &device, "100%");
     click_label(&ctx, &mut state, &device, "Fit");
     assert_eq!(state.controls.zoom, None);
     assert!(state.pending_scroll.is_none(), "a stale offset survived the selection");

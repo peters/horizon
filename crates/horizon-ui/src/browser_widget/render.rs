@@ -213,7 +213,10 @@ pub fn show_body(
     if state.seq != data.seq {
         let image = egui::epaint::ColorImage::from_rgb([width, height], &data.rgb);
         let options = egui::TextureOptions::LINEAR;
-        let resize_needed = state.texture.as_ref().is_some_and(|t| t.size() != [width, height]);
+        let resize_needed = state
+            .texture
+            .as_ref()
+            .is_some_and(|t| t.resolution() != [width, height]);
         if state.texture.is_none() || resize_needed {
             let name = format!("browser-{}-{}", browser.panel_local_id, panel_id.0);
             state.texture = Some(ui.ctx().load_texture(name, image, options));
