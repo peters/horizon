@@ -24,7 +24,7 @@ pub struct HistoryPage {
     pub(crate) role: PageRole,
     pub(crate) truncated_turn: bool,
     pub(crate) embed_count: usize,
-    pub(crate) parsed_clear_divider: bool,
+    pub(crate) clear_divider_line: Option<u64>,
     pub(crate) stability: ReaderStability,
 }
 
@@ -51,18 +51,23 @@ impl HistoryPage {
     /// Whether this page contains a proved `Conversation cleared` divider.
     #[must_use]
     pub const fn has_clear_divider(&self) -> bool {
-        self.parsed_clear_divider
+        self.clear_divider_line.is_some()
+    }
+
+    pub(crate) const fn clear_divider_line(&self) -> Option<u64> {
+        self.clear_divider_line
     }
 
     /// Whether an older page's trailing boundary sentinel parsed cleanly as a
-    /// `BlockBody::Person` block at `range().end_line`.
+    /// `BlockBody::Person` block at `range().end_line` (`false` when no
+    /// trailing sentinel was supplied or on a tail page).
     #[must_use]
     pub const fn sentinel_matched_person(&self) -> bool {
         match self.role {
             PageRole::Older {
                 sentinel_matched_person,
             } => sentinel_matched_person,
-            PageRole::Tail => true,
+            PageRole::Tail => false,
         }
     }
 
@@ -103,7 +108,7 @@ impl HistoryPage {
     pub(crate) fn mark_as_older(&mut self) {
         if matches!(self.role, PageRole::Tail) {
             self.role = PageRole::Older {
-                sentinel_matched_person: true,
+                sentinel_matched_person: false,
             };
         }
     }
@@ -140,10 +145,13 @@ impl HistoryPage {
             prune_sent_files_to_blocks(&mut self.doc.agent_sent_files, &self.doc.blocks);
         }
         self.embed_count = count_doc_embeds(&self.doc);
-        if !self.is_tail() {
+        if self.is_tail() {
+            self.doc.has_conversation_form = self.doc.has_conversation_form
+                && (!self.doc.blocks.is_empty() || self.doc.status.is_some() || self.doc.permission_prompt.is_some());
+        } else {
             self.doc.has_conversation_form = !self.doc.blocks.is_empty();
         }
-        self.parsed_clear_divider = has_clear_divider(&self.doc.blocks);
+        self.clear_divider_line = find_clear_divider_line(&self.doc.blocks);
         self.stability.turn_keys.retain(|key| key.start_line >= min_line);
         true
     }
@@ -166,10 +174,13 @@ impl HistoryPage {
             prune_sent_files_to_blocks(&mut self.doc.agent_sent_files, &self.doc.blocks);
         }
         self.embed_count = count_doc_embeds(&self.doc);
-        if !self.is_tail() {
+        if self.is_tail() {
+            self.doc.has_conversation_form = self.doc.has_conversation_form
+                && (!self.doc.blocks.is_empty() || self.doc.status.is_some() || self.doc.permission_prompt.is_some());
+        } else {
             self.doc.has_conversation_form = !self.doc.blocks.is_empty();
         }
-        self.parsed_clear_divider = has_clear_divider(&self.doc.blocks);
+        self.clear_divider_line = find_clear_divider_line(&self.doc.blocks);
         self.stability.turn_keys.retain(|key| key.start_line < max_line_excl);
         true
     }
@@ -193,7 +204,7 @@ pub fn parse_tail_history_page(kind: AgentKind, tail_lines: &TerminalLines) -> H
     let window_base = tail_lines.base_line.saturating_add(slice_start as u64);
     let window_end = tail_lines.base_line.saturating_add(tail_lines.lines.len() as u64);
     let (doc, stability) = build_with_stability(kind, tail_lines, None);
-    let parsed_clear_divider = has_clear_divider(&doc.blocks);
+    let clear_divider_line = find_clear_divider_line(&doc.blocks);
     let embed_count = count_doc_embeds(&doc);
     HistoryPage {
         range: LineRange::new(window_base, window_end),
@@ -201,7 +212,7 @@ pub fn parse_tail_history_page(kind: AgentKind, tail_lines: &TerminalLines) -> H
         role: PageRole::Tail,
         truncated_turn: false,
         embed_count,
-        parsed_clear_divider,
+        clear_divider_line,
         stability,
     }
 }
@@ -238,13 +249,11 @@ pub fn parse_older_history_page(
     };
     let (mut doc, stability) = build_with_stability(kind, &input, None);
 
-    let sentinel_matched_person = if trailing_sentinel.is_some() {
-        doc.blocks
+    let sentinel_matched_person = trailing_sentinel.is_some()
+        && doc
+            .blocks
             .last()
-            .is_some_and(|block| block.id.line() == join_before_line && matches!(block.body, BlockBody::Person(_)))
-    } else {
-        true
-    };
+            .is_some_and(|block| block.id.line() == join_before_line && matches!(block.body, BlockBody::Person(_)));
 
     let end_line = page_base
         .saturating_add(clamped_len as u64)
@@ -263,7 +272,7 @@ pub fn parse_older_history_page(
     doc.permission_prompt = None;
     doc.has_conversation_form = !doc.blocks.is_empty();
 
-    let parsed_clear_divider = has_clear_divider(&doc.blocks);
+    let clear_divider_line = find_clear_divider_line(&doc.blocks);
     let embed_count = count_doc_embeds(&doc);
 
     HistoryPage {
@@ -274,7 +283,7 @@ pub fn parse_older_history_page(
         },
         truncated_turn: false,
         embed_count,
-        parsed_clear_divider,
+        clear_divider_line,
         stability,
     }
 }
@@ -299,7 +308,8 @@ pub fn evict_blocks_before(doc: &ConversationDocument, min_surviving_line: u64) 
         prune_sent_files_to_blocks(&mut agent_sent_files, &blocks);
     }
     Some(ConversationDocument {
-        has_conversation_form: doc.has_conversation_form && !blocks.is_empty(),
+        has_conversation_form: doc.has_conversation_form
+            && (!blocks.is_empty() || doc.status.is_some() || doc.permission_prompt.is_some()),
         blocks,
         status: doc.status.clone(),
         revision: doc.revision.saturating_add(1),
@@ -308,10 +318,12 @@ pub fn evict_blocks_before(doc: &ConversationDocument, min_surviving_line: u64) 
     })
 }
 
-fn has_clear_divider(blocks: &[Block]) -> bool {
+fn find_clear_divider_line(blocks: &[Block]) -> Option<u64> {
     blocks
         .iter()
-        .any(|block| matches!(&block.body, BlockBody::Divider(label) if label == CONVERSATION_CLEARED_LABEL))
+        .rev()
+        .find(|block| matches!(&block.body, BlockBody::Divider(label) if label == CONVERSATION_CLEARED_LABEL))
+        .map(|block| block.id.line())
 }
 
 fn prune_sent_files_to_blocks(sent_files: &mut Vec<AssetRef>, blocks: &[Block]) {

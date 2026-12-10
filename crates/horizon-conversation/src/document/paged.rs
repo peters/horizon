@@ -94,6 +94,7 @@ const CONVERSATION_CLEARED_LABEL: &str = "Conversation cleared";
 pub struct PagedDocument {
     older_pages: VecDeque<HistoryPage>,
     tail: Option<HistoryPage>,
+    clear_floor_line: Option<u64>,
     revision: u64,
     total_blocks: usize,
     cross_edge_reparses: usize,
@@ -106,6 +107,7 @@ impl PagedDocument {
         Self {
             older_pages: VecDeque::new(),
             tail: None,
+            clear_floor_line: None,
             revision: 0,
             total_blocks: 0,
             cross_edge_reparses: 0,
@@ -117,25 +119,32 @@ impl PagedDocument {
     pub fn from_tail(tail: HistoryPage) -> Self {
         let total_blocks = tail.blocks().len();
         let revision = tail.doc.revision.max(1);
+        let clear_floor_line = tail.clear_divider_line();
         Self {
             older_pages: VecDeque::new(),
             tail: Some(tail),
+            clear_floor_line,
             revision,
             total_blocks,
             cross_edge_reparses: 0,
         }
     }
 
-    pub(crate) const fn from_assembled(
+    pub(crate) fn from_assembled(
         older_pages: VecDeque<HistoryPage>,
         tail: Option<HistoryPage>,
         revision: u64,
         total_blocks: usize,
         cross_edge_reparses: usize,
     ) -> Self {
+        let clear_floor_line = tail
+            .as_ref()
+            .and_then(HistoryPage::clear_divider_line)
+            .or_else(|| older_pages.iter().rev().find_map(HistoryPage::clear_divider_line));
         Self {
             older_pages,
             tail,
+            clear_floor_line,
             revision,
             total_blocks,
             cross_edge_reparses,
@@ -215,59 +224,108 @@ impl PagedDocument {
     /// Insert one older [`HistoryPage`] at its sorted line position without
     /// cloning any existing loaded pages.
     ///
+    /// Refuses insertion when any loaded page at or after the insert position
+    /// (older page or live tail) holds a `Conversation cleared` divider, or
+    /// when a previously observed clear divider at or after `page.range.start_line`
+    /// blocks pre-clear lines (for example after `enforce_window` released the
+    /// divider page or `evict_before_line` crossed it).
+    ///
     /// Guarantees disjoint ascending ranges and unique ascending [`BlockId`]s
     /// by trimming only overlapping edges on the inserted page or its immediate
     /// neighbor. Never drains the oldest blocks above a block cap.
     pub fn insert_older_page(&mut self, mut page: HistoryPage) -> bool {
         page.mark_as_older();
-        if let Some(tail) = &mut self.tail {
-            if tail.parsed_clear_divider {
-                return false;
-            }
-            if page.range.end_line > tail.range.start_line {
-                let tail_before = tail.blocks().len();
-                if tail.has_person_at(page.range.end_line) {
-                    tail.trim_blocks_before(page.range.end_line);
-                    self.total_blocks = self.total_blocks.saturating_sub(tail_before - tail.blocks().len());
-                } else {
-                    page.trim_blocks_at_or_after(tail.range.start_line);
-                }
-            }
+        if self.tail.as_ref().is_some_and(HistoryPage::has_clear_divider) {
+            return false;
         }
 
         let mut insert_idx = self
             .older_pages
             .partition_point(|existing| existing.range.start_line < page.range.start_line);
 
-        if page.parsed_clear_divider && insert_idx > 0 {
-            for dropped in self.older_pages.drain(..insert_idx) {
-                self.total_blocks = self.total_blocks.saturating_sub(dropped.blocks().len());
+        if self.clear_floor_line.is_some()
+            && self
+                .older_pages
+                .iter()
+                .skip(insert_idx)
+                .any(HistoryPage::has_clear_divider)
+        {
+            return false;
+        }
+        if self.page_blocked_by_clear_floor(&page) {
+            return false;
+        }
+
+        let trim_right_at = {
+            let right_neighbor = if insert_idx < self.older_pages.len() {
+                Some(&self.older_pages[insert_idx])
+            } else {
+                self.tail.as_ref()
+            };
+            if let Some(right) = right_neighbor
+                && page.range.end_line > right.range.start_line
+            {
+                if page.range.start_line <= right.range.start_line && right.has_person_at(page.range.end_line) {
+                    Some(page.range.end_line)
+                } else {
+                    page.trim_blocks_at_or_after(right.range.start_line);
+                    if self.page_blocked_by_clear_floor(&page) {
+                        return false;
+                    }
+                    None
+                }
+            } else {
+                None
             }
-            insert_idx = 0;
-        } else if insert_idx > 0 {
+        };
+
+        let max_left_clear = if self.clear_floor_line.is_some() {
+            self.older_pages
+                .iter()
+                .take(insert_idx)
+                .filter_map(HistoryPage::clear_divider_line)
+                .max()
+        } else {
+            None
+        };
+        let clears_older = insert_idx > 0
+            && page
+                .clear_divider_line()
+                .is_some_and(|line| max_left_clear.is_none_or(|left_line| line > left_line));
+
+        if !clears_older && insert_idx > 0 {
             let left_end = self.older_pages[insert_idx - 1].range.end_line;
             if page.range.start_line < left_end {
                 page.trim_blocks_before(left_end);
             }
         }
 
-        if insert_idx < self.older_pages.len() {
-            let right_has_boundary = self.older_pages[insert_idx].has_person_at(page.range.end_line);
-            let right_start = self.older_pages[insert_idx].range.start_line;
-            if page.range.end_line > right_start {
-                if right_has_boundary {
-                    let right = &mut self.older_pages[insert_idx];
-                    let before = right.blocks().len();
-                    right.trim_blocks_before(page.range.end_line);
-                    self.total_blocks = self.total_blocks.saturating_sub(before - right.blocks().len());
-                } else {
-                    page.trim_blocks_at_or_after(right_start);
-                }
+        if page.range.is_empty() && page.blocks().is_empty() {
+            return false;
+        }
+
+        if let Some(cut_line) = trim_right_at {
+            if insert_idx < self.older_pages.len() {
+                let right = &mut self.older_pages[insert_idx];
+                let before = right.blocks().len();
+                right.trim_blocks_before(cut_line);
+                self.total_blocks = self.total_blocks.saturating_sub(before - right.blocks().len());
+            } else if let Some(tail) = self.tail.as_mut() {
+                let before = tail.blocks().len();
+                tail.trim_blocks_before(cut_line);
+                self.total_blocks = self.total_blocks.saturating_sub(before - tail.blocks().len());
             }
         }
 
-        if page.range.is_empty() && page.blocks().is_empty() {
-            return false;
+        if clears_older {
+            for dropped in self.older_pages.drain(..insert_idx) {
+                self.total_blocks = self.total_blocks.saturating_sub(dropped.blocks().len());
+            }
+            insert_idx = 0;
+        }
+
+        if let Some(clear_line) = page.clear_divider_line() {
+            self.clear_floor_line = Some(self.clear_floor_line.map_or(clear_line, |cur| cur.max(clear_line)));
         }
 
         self.total_blocks = self.total_blocks.saturating_add(page.blocks().len());
@@ -280,6 +338,13 @@ impl PagedDocument {
         }
         self.revision = self.revision.saturating_add(1);
         true
+    }
+
+    fn page_blocked_by_clear_floor(&self, page: &HistoryPage) -> bool {
+        let Some(floor) = self.clear_floor_line else {
+            return false;
+        };
+        page.range.start_line <= floor && page.clear_divider_line() < Some(floor)
     }
 
     /// Replace the live tail page.
@@ -297,7 +362,13 @@ impl PagedDocument {
             .older_pages
             .back()
             .is_some_and(|last_older| tail.range.end_line < last_older.range.end_line);
-        if tail.parsed_clear_divider || tail_shrank || older_past_tail {
+        if tail.has_clear_divider() || tail_shrank || older_past_tail {
+            if self.older_pages.is_empty()
+                && self.tail.as_ref() == Some(&tail)
+                && self.clear_floor_line == tail.clear_divider_line()
+            {
+                return false;
+            }
             self.reset_for_history_shrink(tail);
             return true;
         }
@@ -306,13 +377,23 @@ impl PagedDocument {
         {
             tail.trim_blocks_before(last_older.range.end_line);
         }
-        if self.tail.as_ref() == Some(&tail) {
+        let next_clear_floor = if self.older_pages.is_empty()
+            && self
+                .clear_floor_line
+                .is_some_and(|floor| tail.range.start_line <= floor && tail.range.end_line > floor)
+        {
+            None
+        } else {
+            self.clear_floor_line
+        };
+        if self.tail.as_ref() == Some(&tail) && self.clear_floor_line == next_clear_floor {
             return false;
         }
         if let Some(prev) = self.tail.take() {
             self.total_blocks = self.total_blocks.saturating_sub(prev.blocks().len());
         }
         self.total_blocks = self.total_blocks.saturating_add(tail.blocks().len());
+        self.clear_floor_line = next_clear_floor;
         self.tail = Some(tail);
         self.revision = self.revision.saturating_add(1);
         true
@@ -324,7 +405,9 @@ impl PagedDocument {
         new_tail.mark_as_tail();
         self.older_pages.clear();
         self.total_blocks = new_tail.blocks().len();
+        self.clear_floor_line = new_tail.clear_divider_line();
         self.tail = Some(new_tail);
+        self.cross_edge_reparses = 0;
         self.revision = self.revision.saturating_add(1);
     }
 

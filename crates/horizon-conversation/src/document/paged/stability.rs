@@ -48,7 +48,7 @@ pub fn check_page_join(older: &HistoryPage, newer: &HistoryPage, join_before_lin
         older,
         &newer.stability,
         newer.is_tail(),
-        newer.parsed_clear_divider,
+        newer.has_clear_divider(),
         newer.embed_count,
         newer.has_person_at(join_before_line),
         join_before_line,
@@ -86,7 +86,7 @@ pub(super) fn check_page_join_with_stability(
 
     if older.stability.invalidates_prefix
         || newer_stability.invalidates_prefix
-        || older.parsed_clear_divider
+        || older.has_clear_divider()
         || newer_has_clear
         || newer_stability
             .turn_keys

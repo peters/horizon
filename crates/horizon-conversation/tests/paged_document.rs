@@ -467,6 +467,867 @@ fn history_shrink_and_clear_boundary_reset_stale_pages_and_match_one_shot() {
     );
 }
 
+fn push_claude_turn(raw: &mut Vec<String>, label: &str, idx: usize) {
+    raw.push(format!("❯ {label} prompt {idx:03}"));
+    raw.push(String::new());
+    raw.push(format!("● {label} answer {idx:03} verified."));
+    raw.push(String::new());
+}
+
+fn push_claude_clear(raw: &mut Vec<String>) -> usize {
+    raw.push(" \x1b[38;5;209m▐▛███▛█\x1b[0m   Claude Code v2.1.99".to_owned());
+    raw.push(" \x1b[38;5;209m▝▜█████▛\x1b[0m  Opus 5.5 · Claude Max".to_owned());
+    raw.push(String::new());
+    let clear_idx = raw.len();
+    raw.push("\x1b[38;5;250m❯ /clear\x1b[0m".to_owned());
+    raw.push(String::new());
+    clear_idx
+}
+
+fn slice_terminal_lines(full: &TerminalLines, start_rel: usize, end_rel: usize) -> TerminalLines {
+    TerminalLines {
+        base_line: full.base_line.saturating_add(start_rel as u64),
+        lines: full.lines[start_rel..end_rel].to_vec(),
+    }
+}
+
+fn assert_doc_equals_one_shot_slice(
+    label: &str,
+    actual: &horizon_conversation::ConversationDocument,
+    full: &TerminalLines,
+    loaded_start_rel: usize,
+) {
+    let slice = slice_terminal_lines(full, loaded_start_rel, full.lines.len());
+    let expected = build(AgentKind::Claude, &slice, None);
+    assert_strictly_ascending_unique_ids(&actual.blocks, label);
+    assert_eq!(actual.blocks, expected.blocks, "{label}: blocks diverged from one-shot");
+    assert_eq!(
+        actual.has_conversation_form, expected.has_conversation_form,
+        "{label}: has_conversation_form diverged"
+    );
+    assert_eq!(actual.status, expected.status, "{label}: status diverged");
+    assert_eq!(
+        actual.permission_prompt, expected.permission_prompt,
+        "{label}: permission_prompt diverged"
+    );
+    assert_eq!(
+        actual.agent_sent_files, expected.agent_sent_files,
+        "{label}: agent_sent_files diverged"
+    );
+    assert_eq!(actual.validate(), Ok(()), "{label}: document failed validate");
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ClearPlacement {
+    InsideTail,
+    AtPageEdge { banner_offset: usize },
+    OnePageBack,
+    SeveralPagesBack { pages_back: usize },
+    TwoClears { second_pages_back: usize },
+}
+
+fn build_claude_history_with_clear(
+    placement: ClearPlacement,
+    pre_turns: usize,
+    page_size: usize,
+    base_line: u64,
+) -> (TerminalLines, usize) {
+    let turns_per_page = (page_size / 4).max(2);
+    let mut raw = Vec::new();
+    for i in 0..pre_turns.max(2) {
+        push_claude_turn(&mut raw, "pre", i);
+    }
+
+    let latest_clear_rel = match placement {
+        ClearPlacement::InsideTail => {
+            let clear_rel = push_claude_clear(&mut raw);
+            let post_turns = (turns_per_page / 2).max(1);
+            for i in 0..post_turns {
+                push_claude_turn(&mut raw, "tail-post", i);
+            }
+            clear_rel
+        }
+        ClearPlacement::AtPageEdge { banner_offset } => {
+            let clear_rel = push_claude_clear(&mut raw);
+            // Set tail length so `total - page_size` lands at `clear_rel - 3 + banner_offset`.
+            let desired_tail_start = clear_rel.saturating_sub(3) + (banner_offset % 4);
+            let desired_total = desired_tail_start + page_size;
+            let mut extra = 0usize;
+            while raw.len() + 4 <= desired_total {
+                push_claude_turn(&mut raw, "edge-post", extra);
+                extra += 1;
+            }
+            while raw.len() < desired_total {
+                raw.push(String::new());
+            }
+            clear_rel
+        }
+        ClearPlacement::OnePageBack => {
+            let clear_rel = push_claude_clear(&mut raw);
+            let post_turns = turns_per_page + (turns_per_page / 2).max(2);
+            for i in 0..post_turns {
+                push_claude_turn(&mut raw, "one-back", i);
+            }
+            clear_rel
+        }
+        ClearPlacement::SeveralPagesBack { pages_back } => {
+            let clear_rel = push_claude_clear(&mut raw);
+            let post_turns = turns_per_page * pages_back.clamp(2, 5) + 2;
+            for i in 0..post_turns {
+                push_claude_turn(&mut raw, "several-back", i);
+            }
+            clear_rel
+        }
+        ClearPlacement::TwoClears { second_pages_back } => {
+            let _first_clear = push_claude_clear(&mut raw);
+            for i in 0..(turns_per_page + 2) {
+                push_claude_turn(&mut raw, "mid", i);
+            }
+            let second_clear = push_claude_clear(&mut raw);
+            let post_turns = if second_pages_back == 0 {
+                (turns_per_page / 2).max(1)
+            } else {
+                turns_per_page * second_pages_back.min(3) + 2
+            };
+            for i in 0..post_turns {
+                push_claude_turn(&mut raw, "final", i);
+            }
+            second_clear
+        }
+    };
+
+    (TerminalLines::from_raw_lines(base_line, &raw), latest_clear_rel)
+}
+
+fn assert_built_clear_refusal(label: &str, full: &TerminalLines, page_size: usize) {
+    let base_line = full.base_line;
+    let mut built = build_paged_document(AgentKind::Claude, full, page_size);
+    assert_doc_equals_one_shot_slice(&format!("{label}/build_paged"), &built.to_document(), full, 0);
+    let built_start_abs = built
+        .older_pages()
+        .front()
+        .or_else(|| built.tail())
+        .expect("built page")
+        .range()
+        .start_line;
+    if built_start_abs > base_line {
+        let built_start_rel = usize::try_from(built_start_abs - base_line).expect("built_start_rel");
+        let prev_start = built_start_rel.saturating_sub(page_size);
+        let pre = parse_older_history_page(
+            AgentKind::Claude,
+            &slice_terminal_lines(full, prev_start, built_start_rel),
+            full.lines.get(built_start_rel),
+            built_start_abs,
+        );
+        assert!(
+            !built.insert_older_page(pre),
+            "{label}: insert_older_page before built cleared page must be refused"
+        );
+        assert_doc_equals_one_shot_slice(&format!("{label}/build_after_refuse"), &built.to_document(), full, 0);
+    }
+}
+
+fn exercise_midway_window_release_and_reload(label: &str, step: usize, doc: &mut PagedDocument, full: &TerminalLines) {
+    let base_line = full.base_line;
+    let tail_range = doc.tail().expect("tail").range();
+    let mid_released = doc.enforce_window(tail_range, 1);
+    assert!(
+        !mid_released.is_empty(),
+        "{label}/step{step}: expected midway window release to drop at least one older page"
+    );
+    let rem_start_abs = doc
+        .older_pages()
+        .front()
+        .or_else(|| doc.tail())
+        .expect("remaining")
+        .range()
+        .start_line;
+    let rem_start_rel = usize::try_from(rem_start_abs - base_line).expect("rem_start_rel");
+    assert_doc_equals_one_shot_slice(
+        &format!("{label}/step{step}/mid_release"),
+        &doc.to_document(),
+        full,
+        rem_start_rel,
+    );
+    for &range in mid_released.iter().rev() {
+        let s = usize::try_from(range.start_line - base_line).expect("mid reload start");
+        let e = usize::try_from(range.end_line - base_line).expect("mid reload end");
+        let reloaded = parse_older_history_page(
+            AgentKind::Claude,
+            &slice_terminal_lines(full, s, e),
+            full.lines.get(e),
+            range.end_line,
+        );
+        assert!(doc.insert_older_page(reloaded));
+        assert_doc_equals_one_shot_slice(
+            &format!("{label}/step{step}/mid_reload_{s}_{e}"),
+            &doc.to_document(),
+            full,
+            s,
+        );
+    }
+}
+
+fn assert_pre_clear_refused_at_front(
+    label: &str,
+    step: usize,
+    doc: &mut PagedDocument,
+    full: &TerminalLines,
+    page_size: usize,
+    front_start_abs: u64,
+    front_first_person: Option<u64>,
+) {
+    let base_line = full.base_line;
+    let front_start_rel = usize::try_from(front_start_abs - base_line).expect("front_start_rel");
+    if front_start_rel > 0 {
+        let prev_start = front_start_rel.saturating_sub(page_size);
+        let pre_clear = parse_older_history_page(
+            AgentKind::Claude,
+            &slice_terminal_lines(full, prev_start, front_start_rel),
+            full.lines.get(front_start_rel),
+            front_start_abs,
+        );
+        assert!(
+            !doc.insert_older_page(pre_clear),
+            "{label}/step{step}: insert_older_page must refuse pre-clear page before cleared older/tail page"
+        );
+        assert_doc_equals_one_shot_slice(&format!("{label}/step{step}/after_refuse"), &doc.to_document(), full, 0);
+    }
+    if let Some(person_abs) = front_first_person
+        && person_abs > front_start_abs
+    {
+        let person_rel = usize::try_from(person_abs - base_line).expect("person_rel");
+        let prev_start = front_start_rel.saturating_sub(page_size);
+        let pre_to_person = parse_older_history_page(
+            AgentKind::Claude,
+            &slice_terminal_lines(full, prev_start, person_rel),
+            full.lines.get(person_rel),
+            person_abs,
+        );
+        assert!(
+            !doc.insert_older_page(pre_to_person),
+            "{label}/step{step}: insert_older_page ending at post-clear Person must be refused"
+        );
+        assert_doc_equals_one_shot_slice(
+            &format!("{label}/step{step}/after_person_refuse"),
+            &doc.to_document(),
+            full,
+            0,
+        );
+    }
+}
+
+fn exercise_post_clear_window_release_and_reload(
+    label: &str,
+    doc: &mut PagedDocument,
+    full: &TerminalLines,
+    latest_clear_rel: usize,
+) {
+    if doc.older_page_count() == 0 {
+        return;
+    }
+    let base_line = full.base_line;
+    let tail_range = doc.tail().expect("tail").range();
+    let keep_older = doc.older_page_count() / 2;
+    let released = doc.enforce_window(tail_range, keep_older);
+    assert!(
+        !released.is_empty(),
+        "{label}: expected window release to drop divider page"
+    );
+
+    let remaining_start_abs = doc
+        .older_pages()
+        .front()
+        .or_else(|| doc.tail())
+        .expect("remaining")
+        .range()
+        .start_line;
+    let remaining_start_rel = usize::try_from(remaining_start_abs - base_line).expect("remaining_start_rel");
+    assert_doc_equals_one_shot_slice(
+        &format!("{label}/after_window_release"),
+        &doc.to_document(),
+        full,
+        remaining_start_rel,
+    );
+
+    let pre_clear_end_rel = latest_clear_rel.saturating_sub(3);
+    if pre_clear_end_rel > 0 {
+        let pre_clear_abs = base_line.saturating_add(pre_clear_end_rel as u64);
+        let pre_clear = parse_older_history_page(
+            AgentKind::Claude,
+            &slice_terminal_lines(full, 0, pre_clear_end_rel),
+            full.lines.get(pre_clear_end_rel),
+            pre_clear_abs,
+        );
+        assert!(
+            !doc.insert_older_page(pre_clear),
+            "{label}: insert_older_page must refuse pre-clear page even after enforce_window released the divider page"
+        );
+        let banner_cut_end_rel = usize::try_from(released[0].end_line - base_line).expect("banner_cut_end_rel");
+        if latest_clear_rel < banner_cut_end_rel {
+            let banner_cut = parse_older_history_page(
+                AgentKind::Claude,
+                &slice_terminal_lines(full, latest_clear_rel, banner_cut_end_rel),
+                full.lines.get(banner_cut_end_rel),
+                released[0].end_line,
+            );
+            assert!(!banner_cut.has_clear_divider());
+            assert!(
+                !doc.insert_older_page(banner_cut),
+                "{label}: insert_older_page must refuse banner-split slice starting at clear line while divider page is released"
+            );
+        }
+        assert_doc_equals_one_shot_slice(
+            &format!("{label}/after_released_refuse"),
+            &doc.to_document(),
+            full,
+            remaining_start_rel,
+        );
+    }
+
+    for &range in released.iter().rev() {
+        let s = usize::try_from(range.start_line - base_line).expect("reload start");
+        let e = usize::try_from(range.end_line - base_line).expect("reload end");
+        let reloaded = parse_older_history_page(
+            AgentKind::Claude,
+            &slice_terminal_lines(full, s, e),
+            full.lines.get(e),
+            range.end_line,
+        );
+        assert!(
+            doc.insert_older_page(reloaded),
+            "{label}: reloading released page {range:?} must succeed"
+        );
+        assert_doc_equals_one_shot_slice(&format!("{label}/reload_{s}_{e}"), &doc.to_document(), full, s);
+    }
+
+    assert_doc_equals_one_shot_slice(&format!("{label}/after_full_reload"), &doc.to_document(), full, 0);
+
+    if pre_clear_end_rel > 0 {
+        let pre_clear_abs = base_line.saturating_add(pre_clear_end_rel as u64);
+        let pre_clear = parse_older_history_page(
+            AgentKind::Claude,
+            &slice_terminal_lines(full, 0, pre_clear_end_rel),
+            full.lines.get(pre_clear_end_rel),
+            pre_clear_abs,
+        );
+        assert!(
+            !doc.insert_older_page(pre_clear),
+            "{label}: insert_older_page must refuse pre-clear page after reloading divider page"
+        );
+        assert_doc_equals_one_shot_slice(&format!("{label}/after_reload_refuse"), &doc.to_document(), full, 0);
+    }
+}
+
+fn exercise_caller_paged_clear_sequence(label: &str, full: &TerminalLines, page_size: usize, latest_clear_rel: usize) {
+    let total = full.lines.len();
+    let base_line = full.base_line;
+
+    assert_built_clear_refusal(label, full, page_size);
+
+    let tail_start_rel = total.saturating_sub(page_size.min(total));
+    let mut doc = PagedDocument::parse_tail(AgentKind::Claude, &slice_terminal_lines(full, tail_start_rel, total));
+    assert_doc_equals_one_shot_slice(&format!("{label}/tail"), &doc.to_document(), full, tail_start_rel);
+
+    let mut step = 0usize;
+    let mut did_midway_release = false;
+    loop {
+        step += 1;
+        assert!(step <= total + 4, "{label}: backward paging did not terminate");
+        let front = doc.older_pages().front().or_else(|| doc.tail()).expect("front page");
+        let front_start_abs = front.range().start_line;
+        let front_end_abs = front.range().end_line;
+        let front_start_rel = usize::try_from(front_start_abs - base_line).expect("front_start_rel");
+        let front_end_rel = usize::try_from(front_end_abs - base_line).expect("front_end_rel");
+        let front_has_clear = front.has_clear_divider();
+        let front_first_person = front.first_turn_boundary_line();
+
+        if !did_midway_release && !front_has_clear && doc.older_page_count() >= 2 {
+            did_midway_release = true;
+            exercise_midway_window_release_and_reload(label, step, &mut doc, full);
+        }
+
+        if front_has_clear {
+            assert_pre_clear_refused_at_front(
+                label,
+                step,
+                &mut doc,
+                full,
+                page_size,
+                front_start_abs,
+                front_first_person,
+            );
+            break;
+        }
+        if front_start_rel == 0 {
+            break;
+        }
+
+        let join_rel = front_first_person
+            .and_then(|line| usize::try_from(line - base_line).ok())
+            .filter(|&rel| rel >= front_start_rel && rel < total)
+            .unwrap_or(front_start_rel);
+        let prev_start = front_start_rel.saturating_sub(page_size);
+        let join_abs = base_line.saturating_add(join_rel as u64);
+        let older = parse_older_history_page(
+            AgentKind::Claude,
+            &slice_terminal_lines(full, prev_start, join_rel),
+            full.lines.get(join_rel),
+            join_abs,
+        );
+
+        if older.sentinel_matched_person() {
+            assert!(
+                doc.insert_older_page(older),
+                "{label}/step{step}: expected post-clear older page [{prev_start}..{join_rel}) to insert"
+            );
+        } else if doc.older_page_count() == 0 {
+            let merged_tail =
+                parse_tail_history_page(AgentKind::Claude, &slice_terminal_lines(full, prev_start, total));
+            assert!(doc.replace_tail(merged_tail));
+        } else {
+            let tail_end = doc.tail().expect("tail").range().end_line;
+            let keep_newer = LineRange::new(front_end_abs, tail_end);
+            let dropped = doc.enforce_window(keep_newer, doc.older_page_count().saturating_sub(1));
+            assert_eq!(dropped, vec![LineRange::new(front_start_abs, front_end_abs)]);
+            let merged = parse_older_history_page(
+                AgentKind::Claude,
+                &slice_terminal_lines(full, prev_start, front_end_rel),
+                full.lines.get(front_end_rel),
+                front_end_abs,
+            );
+            assert!(doc.insert_older_page(merged));
+        }
+
+        let loaded_start_abs = doc
+            .older_pages()
+            .front()
+            .or_else(|| doc.tail())
+            .expect("loaded")
+            .range()
+            .start_line;
+        let loaded_start_rel = usize::try_from(loaded_start_abs - base_line).expect("loaded_start_rel");
+        assert_doc_equals_one_shot_slice(
+            &format!("{label}/step{step}/loaded"),
+            &doc.to_document(),
+            full,
+            loaded_start_rel,
+        );
+    }
+
+    assert_doc_equals_one_shot_slice(&format!("{label}/after_paging"), &doc.to_document(), full, 0);
+    exercise_post_clear_window_release_and_reload(label, &mut doc, full, latest_clear_rel);
+}
+
+fn check_replace_tail_clear_mirror_cases() {
+    let (two_clear_full, second_clear_rel) =
+        build_claude_history_with_clear(ClearPlacement::TwoClears { second_pages_back: 2 }, 4, 24, 50);
+    let first_clear_end = second_clear_rel.saturating_sub(3);
+    let first_clear_tail_start = first_clear_end.saturating_sub(16);
+    let mut doc = PagedDocument::parse_tail(
+        AgentKind::Claude,
+        &slice_terminal_lines(&two_clear_full, first_clear_tail_start, first_clear_end),
+    );
+    let first_older = parse_older_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&two_clear_full, 0, first_clear_tail_start),
+        two_clear_full.lines.get(first_clear_tail_start),
+        50 + first_clear_tail_start as u64,
+    );
+    assert!(first_older.has_clear_divider());
+    assert!(doc.insert_older_page(first_older));
+    assert_eq!(doc.older_page_count(), 1);
+    assert!(doc.older_pages()[0].has_clear_divider());
+
+    let mid_tail = parse_tail_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&two_clear_full, first_clear_tail_start, first_clear_end),
+    );
+    assert!(!doc.replace_tail(mid_tail));
+    assert_eq!(doc.older_page_count(), 1);
+
+    let second_tail = parse_tail_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&two_clear_full, first_clear_tail_start, two_clear_full.lines.len()),
+    );
+    assert!(second_tail.has_clear_divider());
+    assert!(doc.replace_tail(second_tail));
+    assert_eq!(doc.older_page_count(), 0);
+    assert_doc_equals_one_shot_slice("replace_tail_second_clear", &doc.to_document(), &two_clear_full, 0);
+
+    let stale_older = parse_older_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&two_clear_full, 0, first_clear_tail_start),
+        two_clear_full.lines.get(first_clear_tail_start),
+        50 + first_clear_tail_start as u64,
+    );
+    assert!(!doc.insert_older_page(stale_older));
+
+    // Tail slides forward past its own clear divider without a new clear.
+    let (slide_full, slide_clear_rel) =
+        build_claude_history_with_clear(ClearPlacement::SeveralPagesBack { pages_back: 2 }, 4, 24, 0);
+    let mut slide_doc = PagedDocument::parse_tail(
+        AgentKind::Claude,
+        &slice_terminal_lines(&slide_full, 0, slide_clear_rel + 12),
+    );
+    assert!(slide_doc.tail().expect("tail").has_clear_divider());
+    let slid_tail_start = slide_clear_rel + 10;
+    let slid_tail = parse_tail_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&slide_full, slid_tail_start, slide_full.lines.len()),
+    );
+    assert!(!slid_tail.has_clear_divider());
+    assert!(slide_doc.replace_tail(slid_tail));
+    let slide_pre = parse_older_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&slide_full, 0, slide_clear_rel - 3),
+        slide_full.lines.get(slide_clear_rel - 3),
+        (slide_clear_rel - 3) as u64,
+    );
+    assert!(!slide_doc.insert_older_page(slide_pre));
+    let slide_divider_page = parse_older_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&slide_full, slide_clear_rel - 3, slid_tail_start),
+        slide_full.lines.get(slid_tail_start),
+        slid_tail_start as u64,
+    );
+    assert!(slide_divider_page.has_clear_divider());
+    assert!(slide_doc.insert_older_page(slide_divider_page));
+    assert_doc_equals_one_shot_slice("slide_tail_reloaded_divider", &slide_doc.to_document(), &slide_full, 0);
+}
+
+fn check_disproved_quoted_clear_mirror_case() {
+    // Closing code fence proves the 3-row banner + `/clear` were quoted inside code, lifting the clear floor.
+    let mut quoted_clear_raw = vec![
+        "❯ Pre turn".to_owned(),
+        String::new(),
+        "● Pre answer.".to_owned(),
+        String::new(),
+        "❯ Show clear example".to_owned(),
+        String::new(),
+        "● Example:".to_owned(),
+        "  ```text".to_owned(),
+        " \x1b[38;5;209m▐▛███▛█\x1b[0m   Claude Code v2.1.99".to_owned(),
+        "\x1b[38;5;209m▝▜█████▛\x1b[0m  Opus 5.5 · Claude Max".to_owned(),
+        " \x1b[38;5;209m▝▝   ▝▝\x1b[0m   ~/tide-pool".to_owned(),
+        String::new(),
+        "\x1b[38;5;250m❯ /clear\x1b[0m".to_owned(),
+        String::new(),
+        "  after".to_owned(),
+    ];
+    let fence_start_rel = 4usize;
+    let before_close = TerminalLines::from_raw_lines(0, &quoted_clear_raw);
+    let mut fenced_doc = PagedDocument::parse_tail(
+        AgentKind::Claude,
+        &slice_terminal_lines(&before_close, fence_start_rel, before_close.lines.len()),
+    );
+    assert!(fenced_doc.tail().expect("tail").has_clear_divider());
+    quoted_clear_raw.push("  ```".to_owned());
+    quoted_clear_raw.push(String::new());
+    let after_close = TerminalLines::from_raw_lines(0, &quoted_clear_raw);
+    let disproved_tail = parse_tail_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&after_close, fence_start_rel, after_close.lines.len()),
+    );
+    assert!(!disproved_tail.has_clear_divider());
+    assert!(fenced_doc.replace_tail(disproved_tail));
+    let pre_fence_page = parse_older_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&after_close, 0, fence_start_rel),
+        after_close.lines.get(fence_start_rel),
+        fence_start_rel as u64,
+    );
+    assert!(fenced_doc.insert_older_page(pre_fence_page));
+    assert_doc_equals_one_shot_slice("disproved_quoted_clear", &fenced_doc.to_document(), &after_close, 0);
+}
+
+fn check_evict_and_reset_clear_mirror_cases() {
+    let (evict_full, clear_rel) =
+        build_claude_history_with_clear(ClearPlacement::SeveralPagesBack { pages_back: 3 }, 4, 24, 200);
+    let clear_abs = 200 + clear_rel as u64;
+    let total = evict_full.lines.len();
+    let tail_start = total - 24;
+    let mut evict_doc =
+        PagedDocument::parse_tail(AgentKind::Claude, &slice_terminal_lines(&evict_full, tail_start, total));
+    let mid_start = tail_start - 24;
+    let mid_page = parse_older_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&evict_full, mid_start, tail_start),
+        evict_full.lines.get(tail_start),
+        200 + tail_start as u64,
+    );
+    assert!(evict_doc.insert_older_page(mid_page));
+    let clear_page_start = clear_rel - 3;
+    let clear_page = parse_older_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&evict_full, clear_page_start, mid_start),
+        evict_full.lines.get(mid_start),
+        200 + mid_start as u64,
+    );
+    assert!(clear_page.has_clear_divider());
+    assert!(evict_doc.insert_older_page(clear_page));
+    let one_shot_evict = build(AgentKind::Claude, &evict_full, None);
+
+    assert!(!evict_doc.evict_before_line(clear_abs));
+    assert!(evict_doc.older_pages()[0].has_clear_divider());
+
+    let past_divider = clear_abs + 2;
+    assert!(evict_doc.evict_before_line(past_divider));
+    assert!(!evict_doc.older_pages()[0].has_clear_divider());
+    let expected_evicted = evict_blocks_before(&one_shot_evict, past_divider).expect("evicted");
+    assert_eq!(evict_doc.to_document().blocks, expected_evicted.blocks);
+
+    let pre_evict = parse_older_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&evict_full, 0, clear_page_start),
+        evict_full.lines.get(clear_page_start),
+        200 + clear_page_start as u64,
+    );
+    assert!(
+        !evict_doc.insert_older_page(pre_evict),
+        "pre-clear page must remain refused after evict_before_line crosses the divider"
+    );
+
+    let mut tail_only = PagedDocument::parse_tail(AgentKind::Claude, &evict_full);
+    assert!(tail_only.tail().expect("tail").has_clear_divider());
+    assert!(tail_only.evict_before_line(past_divider));
+    assert!(!tail_only.tail().expect("tail").has_clear_divider());
+    assert_eq!(tail_only.to_document().blocks, expected_evicted.blocks);
+    let pre_tail_evict = parse_older_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&evict_full, 0, clear_page_start),
+        evict_full.lines.get(clear_page_start),
+        200 + clear_page_start as u64,
+    );
+    assert!(
+        !tail_only.insert_older_page(pre_tail_evict),
+        "pre-clear page must remain refused after evict_before_line crosses tail divider"
+    );
+    assert!(tail_only.evict_before_line(200 + total as u64 + 10));
+    assert_eq!(tail_only.to_document().blocks, Vec::new());
+    assert!(!tail_only.to_document().has_conversation_form);
+
+    let fresh_history = synthetic_claude_history(12, 0);
+    let fresh_tail_start = fresh_history.lines.len() - 24;
+    let fresh_tail = parse_tail_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&fresh_history, fresh_tail_start, fresh_history.lines.len()),
+    );
+    evict_doc.reset_for_history_shrink(fresh_tail);
+    assert_eq!(evict_doc.older_page_count(), 0);
+    let fresh_join = first_turn_boundary_line(evict_doc.tail().expect("fresh tail").document()).expect("fresh person");
+    let fresh_join_rel = usize::try_from(fresh_join).expect("fresh_join_rel");
+    let fresh_older = parse_older_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&fresh_history, 0, fresh_join_rel),
+        fresh_history.lines.get(fresh_join_rel),
+        fresh_join,
+    );
+    assert!(
+        evict_doc.insert_older_page(fresh_older),
+        "fresh non-cleared session after reset_for_history_shrink must accept older pages"
+    );
+    assert_doc_equals_one_shot_slice(
+        "after_reset_for_history_shrink",
+        &evict_doc.to_document(),
+        &fresh_history,
+        0,
+    );
+}
+
+#[test]
+fn clear_divider_in_older_page_and_mirror_cases_preserve_one_shot_invariant() {
+    for (name, placement) in [
+        ("inside_tail", ClearPlacement::InsideTail),
+        ("at_edge_banner0", ClearPlacement::AtPageEdge { banner_offset: 0 }),
+        ("at_edge_banner1", ClearPlacement::AtPageEdge { banner_offset: 1 }),
+        ("at_edge_blank", ClearPlacement::AtPageEdge { banner_offset: 2 }),
+        ("at_edge_clear_line", ClearPlacement::AtPageEdge { banner_offset: 3 }),
+        ("one_page_back", ClearPlacement::OnePageBack),
+        ("several_pages_back", ClearPlacement::SeveralPagesBack { pages_back: 3 }),
+        ("two_clears_back", ClearPlacement::TwoClears { second_pages_back: 2 }),
+        ("two_clears_tail", ClearPlacement::TwoClears { second_pages_back: 0 }),
+    ] {
+        let (full, latest_clear_rel) = build_claude_history_with_clear(placement, 5, 24, 100);
+        exercise_caller_paged_clear_sequence(name, &full, 24, latest_clear_rel);
+    }
+
+    check_replace_tail_clear_mirror_cases();
+    check_disproved_quoted_clear_mirror_case();
+    check_evict_and_reset_clear_mirror_cases();
+}
+
+#[test]
+fn build_paged_document_with_clear_beyond_max_parsed_lines_keeps_divider_and_stops() {
+    // History > ReaderLimits::MAX_PARSED_LINES with `/clear` more than 2,000 lines from the tail.
+    let mut raw = Vec::new();
+    for i in 0..150 {
+        push_claude_turn(&mut raw, "ancient", i);
+    }
+    let clear_rel = push_claude_clear(&mut raw);
+    for i in 0..620 {
+        push_claude_turn(&mut raw, "post-long", i);
+    }
+    let full = TerminalLines::from_raw_lines(0, &raw);
+    assert!(
+        full.lines.len().saturating_sub(clear_rel) > ReaderLimits::MAX_PARSED_LINES,
+        "post-clear tail must exceed ReaderLimits::MAX_PARSED_LINES"
+    );
+
+    let mut paged = build_paged_document(AgentKind::Claude, &full, CONVERSATION_HISTORY_PAGE_LINES);
+    let doc = paged.to_document();
+    assert_strictly_ascending_unique_ids(&doc.blocks, "clear_beyond_max_parsed");
+    assert_eq!(
+        doc.blocks.first().map(|b| b.id.line()),
+        Some(clear_rel as u64),
+        "joined document must start at the Conversation cleared divider and contain zero pre-clear blocks"
+    );
+    assert!(
+        paged
+            .older_pages()
+            .front()
+            .is_some_and(horizon_conversation::HistoryPage::has_clear_divider),
+        "oldest loaded page must hold the clear divider"
+    );
+    assert!(
+        !paged.tail().expect("tail").has_clear_divider(),
+        "tail must not hold the clear divider when clear is >2000 lines back"
+    );
+
+    // Trying to insert a pre-clear page before older_pages[0] must be refused!
+    let front_start = usize::try_from(paged.older_pages()[0].range().start_line).expect("front_start");
+    assert!(front_start > 0);
+    let pre = parse_older_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&full, front_start.saturating_sub(256), front_start),
+        full.lines.get(front_start),
+        front_start as u64,
+    );
+    assert!(!paged.insert_older_page(pre));
+    assert_eq!(
+        paged.to_document().blocks.first().map(|b| b.id.line()),
+        Some(clear_rel as u64)
+    );
+
+    // History > ReaderLimits::MAX_PARSED_LINES ending right after `/clear` (no post-clear Person):
+    // must stop cleanly at the clear divider without falsely setting truncated_turn.
+    let mut clear_at_end = Vec::new();
+    for i in 0..600 {
+        push_claude_turn(&mut clear_at_end, "old-end", i);
+    }
+    let end_clear_rel = push_claude_clear(&mut clear_at_end);
+    let clear_end_full = TerminalLines::from_raw_lines(0, &clear_at_end);
+    assert!(clear_end_full.lines.len() > ReaderLimits::MAX_PARSED_LINES);
+    let paged_end_clear = build_paged_document(AgentKind::Claude, &clear_end_full, CONVERSATION_HISTORY_PAGE_LINES);
+    assert_eq!(paged_end_clear.older_page_count(), 0);
+    assert!(!paged_end_clear.tail().expect("tail").truncated_turn());
+    assert_eq!(
+        paged_end_clear.to_document().blocks.first().map(|b| b.id.line()),
+        Some(end_clear_rel as u64)
+    );
+    assert_eq!(
+        paged_end_clear.to_document().blocks,
+        build(AgentKind::Claude, &clear_end_full, None).blocks
+    );
+}
+
+#[test]
+fn sentinel_none_and_tail_page_do_not_pass_check_page_join_and_insert_does_not_mutate_non_neighbor_tail() {
+    let full = synthetic_claude_history(20, 0);
+    let total = full.lines.len();
+    let tail_start = total - 24;
+    let tail = parse_tail_history_page(AgentKind::Claude, &slice_terminal_lines(&full, tail_start, total));
+    let join_line = first_turn_boundary_line(tail.document()).expect("tail person");
+    let join_rel = usize::try_from(join_line).expect("join_rel");
+
+    // Older page parsed without trailing sentinel must report sentinel_matched_person == false.
+    let unsentinelized = parse_older_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&full, 0, join_rel),
+        None,
+        join_line,
+    );
+    assert!(!unsentinelized.sentinel_matched_person());
+    assert_eq!(
+        check_page_join(&unsentinelized, &tail, join_line),
+        Err(ReparseReason::OpenFenceOrSentinelMismatch)
+    );
+    assert!(!tail.sentinel_matched_person());
+
+    // Inserting an older page at insert_idx < older_pages.len() that overlaps past older_pages[0]
+    // into tail must not trim tail when older_pages[0] is the immediate right neighbor.
+    let mut doc = PagedDocument::from_tail(tail.clone());
+    let mid_start = join_rel - 24;
+    let mid_page = parse_older_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&full, mid_start, join_rel),
+        full.lines.get(join_rel),
+        join_line,
+    );
+    assert!(doc.insert_older_page(mid_page));
+    let tail_blocks_before = doc.tail().expect("tail").blocks().to_vec();
+    let spanning = parse_older_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&full, 0, total - 4),
+        full.lines.get(total - 4),
+        (total - 4) as u64,
+    );
+    assert!(doc.insert_older_page(spanning));
+    assert_eq!(
+        doc.tail().expect("tail").blocks(),
+        tail_blocks_before.as_slice(),
+        "tail must not be trimmed when insert_idx < older_pages.len()"
+    );
+
+    // Inserting a slice that starts strictly inside tail must not carve a hole out of tail.
+    let mut hole_doc = PagedDocument::from_tail(tail.clone());
+    let tail_before_hole = hole_doc.tail().expect("tail").blocks().to_vec();
+    let inside_start = tail_start + 4;
+    let inside_end = first_turn_boundary_line(&build(
+        AgentKind::Claude,
+        &slice_terminal_lines(&full, inside_start + 2, total),
+        None,
+    ))
+    .expect("person inside tail");
+    let inside_end_rel = usize::try_from(inside_end).expect("inside_end_rel");
+    let inside_page = parse_older_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&full, inside_start, inside_end_rel),
+        full.lines.get(inside_end_rel),
+        inside_end,
+    );
+    assert!(!hole_doc.insert_older_page(inside_page));
+    assert_eq!(hole_doc.tail().expect("tail").blocks(), tail_before_hole.as_slice());
+
+    // Re-inserting an overlapping slice holding the SAME clear divider must not clobber the
+    // already-loaded wider divider page.
+    let (same_clear_full, same_clear_rel) = build_claude_history_with_clear(ClearPlacement::OnePageBack, 4, 24, 0);
+    let same_total = same_clear_full.lines.len();
+    let same_tail_start = same_total - 20;
+    let mut same_doc = PagedDocument::parse_tail(
+        AgentKind::Claude,
+        &slice_terminal_lines(&same_clear_full, same_tail_start, same_total),
+    );
+    let wide_clear = parse_older_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&same_clear_full, same_clear_rel - 3, same_tail_start),
+        same_clear_full.lines.get(same_tail_start),
+        same_tail_start as u64,
+    );
+    assert!(wide_clear.has_clear_divider());
+    let wide_blocks = wide_clear.blocks().to_vec();
+    assert!(same_doc.insert_older_page(wide_clear));
+    let narrow_same_clear = parse_older_history_page(
+        AgentKind::Claude,
+        &slice_terminal_lines(&same_clear_full, same_clear_rel - 2, same_clear_rel + 6),
+        same_clear_full.lines.get(same_clear_rel + 6),
+        (same_clear_rel + 6) as u64,
+    );
+    assert!(!same_doc.insert_older_page(narrow_same_clear));
+    assert_eq!(same_doc.older_pages().len(), 1);
+    assert_eq!(same_doc.older_pages()[0].blocks(), wide_blocks.as_slice());
+}
+
 #[test]
 fn window_rule_never_drops_keep_range_or_tail_and_reloading_gives_same_blocks() {
     // Build a 24-page synthetic Claude history (well above MAX_LOADED_HISTORY_PAGES = 16).
@@ -1088,5 +1949,33 @@ proptest! {
             prop_assert!(pair[0].id < pair[1].id);
         }
         prop_assert!(paged.validate().is_ok());
+    }
+
+    #[test]
+    fn prop_claude_clear_at_every_distance_matches_one_shot_through_caller_sequence(
+        placement_idx in 0usize..10,
+        pre_turns in 2usize..12,
+        pages_back in 2usize..6,
+        second_pages_back in 0usize..3,
+        page_size in 12usize..64,
+        base_line in 0u64..5_000u64,
+    ) {
+        let placement = match placement_idx {
+            0 => ClearPlacement::InsideTail,
+            1 => ClearPlacement::AtPageEdge { banner_offset: 0 },
+            2 => ClearPlacement::AtPageEdge { banner_offset: 1 },
+            3 => ClearPlacement::AtPageEdge { banner_offset: 2 },
+            4 => ClearPlacement::AtPageEdge { banner_offset: 3 },
+            5 => ClearPlacement::OnePageBack,
+            6 | 7 => ClearPlacement::SeveralPagesBack { pages_back },
+            _ => ClearPlacement::TwoClears { second_pages_back },
+        };
+        let (full, latest_clear_rel) = build_claude_history_with_clear(placement, pre_turns, page_size, base_line);
+        exercise_caller_paged_clear_sequence(
+            &format!("prop_clear_{placement_idx}_ps{page_size}"),
+            &full,
+            page_size,
+            latest_clear_rel,
+        );
     }
 }

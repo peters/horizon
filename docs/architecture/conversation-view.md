@@ -268,6 +268,12 @@ yet.
   window rule can release far pages on each side of the keep-range. It never
   releases a page that overlaps the keep-range, and it never releases the live
   tail page.
+- **`/clear` session boundary.** `insert_older_page` refuses any page before a
+  `Conversation cleared` divider on the live tail or on any older page at or
+  after the insert index. `PagedDocument` keeps that clear floor across
+  `enforce_window` release, `evict_before_line`, and tail slides until
+  `reset_for_history_shrink` resets the session or a live tail covers the line
+  without a divider.
 - **Constants in one place.** `CONVERSATION_HISTORY_PAGE_LINES` (`512`) and
   `MAX_LOADED_HISTORY_PAGES` (`16`) are provisional defaults; the owner did not
   set final values yet. `MAX_HISTORY_PAGE_LINES` (`1,999`, equal to

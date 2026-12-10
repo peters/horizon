@@ -764,6 +764,13 @@ page slice is untrusted input from an agent terminal or from tool output.
   is not safe, `build_paged_document` reparses across the seam within
   `ReaderLimits::MAX_PARSED_LINES` so the joined document equals a one-shot
   `document::build` of the same lines.
+- **`/clear` boundary across loaded and released pages.** `insert_older_page`
+  refuses a page before any `Conversation cleared` divider on the live tail or
+  at or after the insert index. `PagedDocument` keeps the latest
+  `Conversation cleared` line after `enforce_window` releases the divider page,
+  `evict_before_line` crosses it, or `replace_tail` slides past it. Pre-clear
+  pages stay refused until `reset_for_history_shrink` starts a new session or a
+  live tail covers that line without a divider.
 - **Pure computation only.** The module does no file or network I/O, starts no
   thread, writes nothing to a terminal, and has no caller in `horizon-core` or
   `horizon-ui` yet.

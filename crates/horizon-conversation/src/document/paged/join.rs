@@ -140,7 +140,7 @@ fn push_tail_working_page(
 ) {
     let stability = tail_page.stability.clone();
     let embeds = tail_page.embed_count;
-    let clear = tail_page.parsed_clear_divider;
+    let clear = tail_page.has_clear_divider();
     stack.push_front(WorkingPage {
         page: tail_page,
         slice_start_rel,
@@ -188,6 +188,9 @@ fn expand_tail_from(
         }
         let cur_span = total.saturating_sub(tail_start);
         if cur_span >= ReaderLimits::MAX_PARSED_LINES {
+            if tail_page.has_clear_divider() {
+                return (tail_page, tail_start, 0);
+            }
             let fallback_rel = first_turn_boundary_line(&tail_page.doc)
                 .and_then(|line| line.checked_sub(full_history.base_line))
                 .and_then(|rel| usize::try_from(rel).ok())
@@ -207,7 +210,7 @@ fn expand_tail_from(
 }
 
 fn find_safe_tail_join_rel(tail_page: &HistoryPage, base_line: u64, tail_start: usize, total: usize) -> Option<usize> {
-    if tail_page.parsed_clear_divider
+    if tail_page.has_clear_divider()
         || tail_page.stability.invalidates_prefix
         || tail_page.stability.sidebar_col.is_some()
         || tail_page.stability.layout.has_table_at_start
@@ -257,8 +260,9 @@ fn parse_older_span_with_expansion(
         let slice = slice_terminal_lines(full_history, start_rel, end_rel);
         let parsed = parse_older_history_page(kind, &slice, sentinel, join_line);
         let has_person = parsed.first_turn_boundary_line().is_some();
-        if start_rel == 0 || has_person || span >= cap {
-            let hit_bound = start_rel > 0 && !has_person && span >= MAX_HISTORY_PAGE_LINES;
+        let has_clear = parsed.has_clear_divider();
+        if start_rel == 0 || has_person || has_clear || span >= cap {
+            let hit_bound = start_rel > 0 && !has_person && !has_clear && span >= MAX_HISTORY_PAGE_LINES;
             return (parsed, start_rel, hit_bound);
         }
         span = next_expanded_span(span, page_step, cap);
@@ -274,7 +278,7 @@ fn commit_older_page(
     hit_turn_bound: bool,
 ) -> usize {
     let join_line = base_line.saturating_add(end_rel as u64);
-    let next_end_rel = if start_rel == 0 {
+    let next_end_rel = if start_rel == 0 || older.has_clear_divider() {
         0
     } else if let Some(person_line) = older.first_turn_boundary_line()
         && let Some(p_rel) = person_line.checked_sub(base_line).and_then(|d| usize::try_from(d).ok())
@@ -300,9 +304,9 @@ fn commit_older_page(
         Some(front) => (
             merge_stability_prepend(&older.stability, join_line, &front.cumulative_stability),
             older.embed_count.saturating_add(front.cumulative_embeds),
-            older.parsed_clear_divider || front.has_clear_divider,
+            older.has_clear_divider() || front.has_clear_divider,
         ),
-        None => (older.stability.clone(), older.embed_count, older.parsed_clear_divider),
+        None => (older.stability.clone(), older.embed_count, older.has_clear_divider()),
     };
 
     stack.push_front(WorkingPage {
@@ -358,6 +362,7 @@ fn merge_across_unsafe_seam(
 
     if can_attach {
         let hit_bound = start_rel > 0
+            && !combined.has_clear_divider()
             && combined.first_turn_boundary_line().is_none()
             && combined_end_rel.saturating_sub(start_rel) >= MAX_HISTORY_PAGE_LINES;
         return commit_older_page(
