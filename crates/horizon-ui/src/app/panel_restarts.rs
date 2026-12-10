@@ -115,6 +115,7 @@ impl HorizonApp {
                 request.keep_agents_through_restart = self.template_config.features.keep_agents_through_restart;
                 let (generation, cancel) = self.panel_restarts.begin(panel_id);
                 self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
+                self.panel_render_caches.terminal_scroll_state.remove(&panel_id);
                 self.panel_render_caches.conversation_views.remove(&panel_id);
                 self.panel_render_caches.conversation_image_caches.remove(&panel_id);
                 self.delayed_composer_writes.cancel_panel(panel_id);
@@ -132,6 +133,7 @@ impl HorizonApp {
             }
             Ok(None) => {
                 self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
+                self.panel_render_caches.terminal_scroll_state.remove(&panel_id);
                 self.panel_render_caches.conversation_views.remove(&panel_id);
                 self.panel_render_caches.conversation_image_caches.remove(&panel_id);
                 self.delayed_composer_writes.cancel_panel(panel_id);
@@ -174,6 +176,7 @@ impl HorizonApp {
             }
             if self.board.apply_panel_restart(id, restart) {
                 self.panel_render_caches.terminal_grid_cache.remove(&id);
+                self.panel_render_caches.terminal_scroll_state.remove(&id);
                 self.panel_render_caches.browser_ui_state.remove(&id);
                 self.panel_render_caches.device_ui_state.remove(&id);
                 self.sync.invalidate_catalog();
@@ -185,6 +188,7 @@ impl HorizonApp {
             );
             if self.board.fail_panel_start(id, "Panel restart worker panicked") {
                 self.panel_render_caches.terminal_grid_cache.remove(&id);
+                self.panel_render_caches.terminal_scroll_state.remove(&id);
                 self.sync.invalidate_catalog();
             }
         }

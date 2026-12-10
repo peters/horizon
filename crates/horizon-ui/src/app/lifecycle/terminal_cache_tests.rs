@@ -192,3 +192,268 @@ fn offscreen_terminal_query_requests_a_fast_repaint() {
         "an answered terminal query must request a fast repaint"
     );
 }
+
+fn write_unix_script(dir: &std::path::Path, name: &str, body: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = dir.join(name);
+    std::fs::write(&path, body).expect("write script");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod script");
+    path.display().to_string()
+}
+
+fn drain_until_text_within(app: &mut HorizonApp, panel_id: PanelId, marker: &str, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let _ = app.drain_panel_output();
+        if panel_text(app, panel_id).contains(marker) {
+            let _ = app.drain_panel_output();
+            return;
+        }
+        assert!(Instant::now() < deadline, "terminal must print {marker}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn spawn_scaled_idle_board() -> (tempfile::TempDir, egui::Context, HorizonApp, PanelId) {
+    use horizon_core::{ConversationPtyWidthMode, PanelView, PickupList};
+
+    use super::super::attention::AttentionState;
+    use super::super::session_pickup::SessionPickup;
+    use super::super::test_support::{run_app_frame, test_app};
+
+    let (temp, mut app) = test_app();
+    let ctx = egui::Context::default();
+    app.root_viewport_stabilizer = None;
+    app.minimap_visible = false;
+    app.remote_hosts_last_refresh = Some(Instant::now());
+    app.session_pickup = SessionPickup::with_list(PickupList::default());
+    app.attention = AttentionState::default();
+    app.template_config.features.conversation_view = true;
+    app.template_config.features.conversation_pty_width = ConversationPtyWidthMode::Fixed;
+    let ws = app.board.create_workspace("tide-pool");
+
+    let ready_cmd = write_unix_script(
+        temp.path(),
+        "scaled-ready.sh",
+        "#!/bin/sh\nstty -echo\nprintf 'READY\\r\\n'\nread -r _\nprintf 'STREAMING-LINE\\r\\n'\nexec sleep 60\n",
+    );
+    let sleep_cmd = write_unix_script(temp.path(), "scaled-sleep.sh", "#!/bin/sh\nexec sleep 60\n");
+
+    let mut panel_ids = Vec::new();
+    for (idx, width_px) in [(0_u16, 360.0_f32), (1, 360.0), (2, 680.0), (3, 680.0)] {
+        let cmd = if idx == 0 { ready_cmd.clone() } else { sleep_cmd.clone() };
+        let id = app
+            .create_panel_with_options(
+                PanelOptions {
+                    kind: PanelKind::Claude,
+                    command: Some(cmd),
+                    position: Some([40.0 + f32::from(idx) * 20.0, 40.0]),
+                    size: Some([width_px, 340.0]),
+                    ..PanelOptions::default()
+                },
+                ws,
+            )
+            .expect("create panel");
+        panel_ids.push(id);
+    }
+    app.settle_panel_starts();
+    let first_narrow = panel_ids[0];
+    drain_until_text_within(&mut app, first_narrow, "READY", Duration::from_secs(15));
+    for &id in &panel_ids {
+        app.set_panel_conversation_view(&ctx, id, PanelView::Terminal);
+    }
+    for _ in 0..4 {
+        run_app_frame(&ctx, &mut app);
+    }
+    (temp, ctx, app, first_narrow)
+}
+
+#[test]
+fn idle_scaled_panels_request_zero_repaints_over_sixty_frames_and_keep_scroll_across_output() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use horizon_core::Panel;
+
+    use super::super::test_support::{end_board_programs, run_app_frame};
+
+    let (_temp, ctx, mut app, first_narrow) = spawn_scaled_idle_board();
+    let max_col0 = app
+        .panel_render_caches
+        .terminal_scroll_state
+        .get(&first_narrow)
+        .expect("narrow scroll state")
+        .last_max_col0();
+    assert!(max_col0 > 0);
+
+    // Manually scroll the first narrow panel; real PTY output invalidates
+    // terminal_grid_cache WITHOUT resetting terminal_scroll_state.
+    assert!(
+        app.panel_render_caches
+            .terminal_scroll_state
+            .get_mut(&first_narrow)
+            .expect("scroll")
+            .set_manual_col0_for_test(18, max_col0)
+    );
+    run_app_frame(&ctx, &mut app);
+    assert!(app.panel_render_caches.terminal_grid_cache.contains_key(&first_narrow));
+    app.board
+        .panel(first_narrow)
+        .and_then(Panel::terminal)
+        .expect("term")
+        .write_input(b"go\n");
+    drain_until_text_within(&mut app, first_narrow, "STREAMING-LINE", Duration::from_secs(15));
+    assert!(
+        !app.panel_render_caches.terminal_grid_cache.contains_key(&first_narrow),
+        "real terminal output must invalidate terminal_grid_cache"
+    );
+    run_app_frame(&ctx, &mut app);
+    assert_eq!(
+        app.panel_render_caches
+            .terminal_scroll_state
+            .get(&first_narrow)
+            .expect("scroll")
+            .col0(),
+        18,
+        "terminal output must never clear manual horizontal scroll offset"
+    );
+
+    // Wait for background startup probes to finish and clear the live-panel
+    // output backoff timer so steady-state idle frames only emit finalize_frame's
+    // 1 s live-panel poll, never an immediate or sub-second repaint.
+    let mut t = ctx.input(|input| input.time) + 1.0;
+    let step_frame = |ctx: &egui::Context, app: &mut HorizonApp, t: &mut f64| -> egui::FullOutput {
+        let mut input = super::super::test_support::raw_input([1280.0, 800.0], None);
+        input.time = Some(*t);
+        input.focused = true;
+        *t += 0.05;
+        super::super::test_support::run_app_frame_with_input(ctx, app, input)
+    };
+    let settle_deadline = Instant::now() + Duration::from_secs(15);
+    while app.remote_browser_credentials.is_busy()
+        || app.named_secrets.is_busy()
+        || app.browser_create_host.io.busy()
+        || app.session_pickup.is_pending()
+        || app.remote_hosts_refresh_in_flight
+        || app.attention.reads()
+    {
+        let _ = step_frame(&ctx, &mut app, &mut t);
+        assert!(
+            Instant::now() < settle_deadline,
+            "background startup probes did not settle"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        app.conversation_worker.wait_until_idle(Duration::from_secs(5)),
+        "conversation worker did not finish trailing repaint hooks"
+    );
+    for _ in 0..8 {
+        let _ = step_frame(&ctx, &mut app, &mut t);
+    }
+    app.settle_browser_host_io();
+    app.last_panel_output_at = None;
+    app.frame_stats = super::super::frame_stats::FrameStats::default();
+
+    // Count non-steady-state repaint requests (< 1 s delay) over 60 completely
+    // idle frames across all 4 scaled panels.
+    let sub_second_repaints = Arc::new(AtomicUsize::new(0));
+    let cb_repaints = Arc::clone(&sub_second_repaints);
+    ctx.set_request_repaint_callback(move |info| {
+        if info.delay < Duration::from_secs(1) {
+            cb_repaints.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    for frame_idx in 0..60 {
+        let output = step_frame(&ctx, &mut app, &mut t);
+        let delay = output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map_or(Duration::MAX, |vp| vp.repaint_delay);
+        assert!(
+            delay >= Duration::from_secs(1),
+            "idle frame {frame_idx} with 4 scaled panels must not request sub-second repaint (got {delay:?}, causes={:?})",
+            ctx.repaint_causes()
+        );
+    }
+    assert_eq!(
+        sub_second_repaints.load(Ordering::Relaxed),
+        0,
+        "60 idle frames with 4 scaled panels must request 0 immediate/sub-second repaints"
+    );
+    end_board_programs(&mut app);
+}
+
+#[test]
+fn horizontal_overflow_exhaustion_tracks_col0_limits_and_shift_wheel() {
+    use egui::{Modifiers, MouseWheelUnit, Vec2};
+    use horizon_core::{ConversationPtyWidthMode, PanelView};
+
+    use super::super::canvas_scroll::WheelStep;
+    use super::super::test_support::{end_board_programs, run_app_frame, test_app};
+
+    let (_temp, mut app) = test_app();
+    let ctx = egui::Context::default();
+    app.root_viewport_stabilizer = None;
+    app.template_config.features.conversation_view = true;
+    app.template_config.features.conversation_pty_width = ConversationPtyWidthMode::Fixed;
+    let ws = app.board.create_workspace("tide-pool");
+    let panel_id = app
+        .create_panel_with_options(
+            PanelOptions {
+                kind: PanelKind::Claude,
+                command: Some("/bin/sh".into()),
+                args: vec!["-c".into(), "exec sleep 60".into()],
+                size: Some([360.0, 320.0]),
+                ..PanelOptions::default()
+            },
+            ws,
+        )
+        .expect("create claude panel");
+    app.settle_panel_starts();
+    app.set_panel_conversation_view(&ctx, panel_id, PanelView::Terminal);
+    run_app_frame(&ctx, &mut app);
+
+    let max_col0 = app
+        .panel_render_caches
+        .terminal_scroll_state
+        .get(&panel_id)
+        .expect("scroll state")
+        .last_max_col0();
+    assert!(max_col0 > 0, "40-col fixed agent panel must have horizontal overflow");
+
+    let base_cell = crate::terminal_widget::wheel_cell_size(&ctx);
+    let step = |dx: f32, dy: f32, modifiers: Modifiers| WheelStep {
+        delta: Vec2::new(dx, dy),
+        unit: MouseWheelUnit::Line,
+        modifiers,
+    };
+
+    // At col0 == 0: scrolling left (dx > 0) is exhausted; scrolling right (dx < 0) is absorbed.
+    assert!(app.panel_scroll_exhausted(panel_id, step(1.0, 0.0, Modifiers::NONE), base_cell, &mut None));
+    assert!(!app.panel_scroll_exhausted(panel_id, step(-1.0, 0.0, Modifiers::NONE), base_cell, &mut None));
+    // Linux Shift+vertical wheel behaves identically to horizontal wheel when H > 0.
+    assert!(app.panel_scroll_exhausted(panel_id, step(0.0, 1.0, Modifiers::SHIFT), base_cell, &mut None));
+    assert!(!app.panel_scroll_exhausted(panel_id, step(0.0, -1.0, Modifiers::SHIFT), base_cell, &mut None));
+
+    // Coalesced right-then-left pair advances pending col0 so the second event stays absorbed.
+    let mut pending = None;
+    assert!(!app.panel_scroll_exhausted(panel_id, step(-2.0, 0.0, Modifiers::NONE), base_cell, &mut pending));
+    assert_eq!(pending.expect("pending scroll").col0, 2);
+    assert!(!app.panel_scroll_exhausted(panel_id, step(2.0, 0.0, Modifiers::NONE), base_cell, &mut pending));
+    assert_eq!(pending.expect("pending scroll").col0, 0);
+    assert!(app.panel_scroll_exhausted(panel_id, step(1.0, 0.0, Modifiers::NONE), base_cell, &mut pending));
+
+    // Scrolling right past max_col0 exhausts at the right edge.
+    let mut pending_far = None;
+    assert!(!app.panel_scroll_exhausted(
+        panel_id,
+        step(-f32::from(max_col0), 0.0, Modifiers::NONE),
+        base_cell,
+        &mut pending_far
+    ));
+    assert_eq!(pending_far.expect("pending far").col0, max_col0);
+    assert!(app.panel_scroll_exhausted(panel_id, step(-1.0, 0.0, Modifiers::NONE), base_cell, &mut pending_far));
+    end_board_programs(&mut app);
+}

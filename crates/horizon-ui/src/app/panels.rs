@@ -572,6 +572,7 @@ impl HorizonApp {
                         let mut pending_composer_actions = None;
                         let board = &mut self.board;
                         let terminal_grid_cache = &mut self.panel_render_caches.terminal_grid_cache;
+                        let terminal_scroll_state = &mut self.panel_render_caches.terminal_scroll_state;
                         let conversation_views = &mut self.panel_render_caches.conversation_views;
                         let conversation_composers = &mut self.panel_render_caches.conversation_composers;
                         let conversation_image_caches = &mut self.panel_render_caches.conversation_image_caches;
@@ -587,6 +588,11 @@ impl HorizonApp {
                         if let Some(panel) = board.panel_mut(panel_id) {
                             let grid_cache = if panel.terminal().is_some() {
                                 Some(terminal_grid_cache.entry(panel_id).or_default())
+                            } else {
+                                None
+                            };
+                            let scroll_state = if panel.terminal().is_some() {
+                                Some(terminal_scroll_state.entry(panel_id).or_default())
                             } else {
                                 None
                             };
@@ -639,6 +645,7 @@ impl HorizonApp {
                                     reconnect_requested: &mut reconnect_requested,
                                     terminal_selection_drag,
                                     terminal_grid_cache: grid_cache,
+                                    terminal_scroll_state: scroll_state,
                                     browser_ui_state: browser_state,
                                     device_ui_state: device_state,
                                     browser_shortcuts: browser_shortcuts.as_ref(),

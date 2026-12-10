@@ -15,7 +15,7 @@ use crate::input::TerminalInputEvent;
 use crate::primary_selection::PrimarySelection;
 use crate::terminal_widget::{
     ConversationPtyPolicy, PastedPathOut, PredictiveEchoFrame, TerminalGridCache, TerminalKeyboardContext,
-    TerminalSelectionDragState, TerminalView,
+    TerminalScrollState, TerminalSelectionDragState, TerminalView,
 };
 use crate::theme;
 
@@ -39,6 +39,7 @@ pub(super) struct PanelBodyContext<'a> {
     pub(super) reconnect_requested: &'a mut bool,
     pub(super) terminal_selection_drag: &'a mut TerminalSelectionDragState,
     pub(super) terminal_grid_cache: Option<&'a mut TerminalGridCache>,
+    pub(super) terminal_scroll_state: Option<&'a mut TerminalScrollState>,
     pub(super) browser_ui_state: Option<&'a mut crate::browser_widget::BrowserUiState>,
     pub(super) device_ui_state: Option<&'a mut crate::device_widget::DeviceUiState>,
     pub(super) browser_shortcuts: Option<&'a AppShortcuts>,
@@ -166,6 +167,9 @@ pub(super) fn show_panel_body_contents(
                     terminal_keyboard_context(&mut body_context),
                 )
             {
+                if let Some(scroll_state) = body_context.terminal_scroll_state {
+                    scroll_state.note_non_terminal_view();
+                }
                 if !composer_actions.is_empty() {
                     *conv.pending_actions = Some(PendingComposerFrameActions {
                         actions: composer_actions,
@@ -191,6 +195,7 @@ fn show_terminal_body(
         body_context.terminal_grid_cache,
         body_context.terminal_scrollbar_bottom_clearance,
     )
+    .with_scroll_state(body_context.terminal_scroll_state)
     .with_resize_locked(body_context.terminal_resize_locked)
     .with_conversation_pty_policy(body_context.conversation_pty_policy)
     .with_predictive_echo(body_context.predictive_echo)
@@ -360,6 +365,16 @@ impl HorizonApp {
                                     state.set_home_mirror_picture(self.device_mirror_status.for_panel(&panel.local_id));
                                     state
                                 });
+                            let terminal_scroll_state = if panel.terminal().is_some() {
+                                Some(
+                                    self.panel_render_caches
+                                        .terminal_scroll_state
+                                        .entry(panel_id)
+                                        .or_default(),
+                                )
+                            } else {
+                                None
+                            };
                             let conversation_frame_index = self.panel_render_caches.conversation_frame_index;
                             let conversation_image_caches = &mut self.panel_render_caches.conversation_image_caches;
                             let conversation_image_worker = &self.conversation_image_worker;
@@ -410,6 +425,7 @@ impl HorizonApp {
                                     reconnect_requested: &mut reconnect_requested,
                                     terminal_selection_drag: &mut self.terminal_selection_drag,
                                     terminal_grid_cache: None,
+                                    terminal_scroll_state,
                                     browser_ui_state: browser_state,
                                     device_ui_state: device_state,
                                     browser_shortcuts: browser_shortcuts.as_ref(),

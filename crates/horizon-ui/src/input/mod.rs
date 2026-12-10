@@ -138,13 +138,11 @@ mod tests {
             Modifiers::NONE,
             TermMode::MOUSE_REPORT_CLICK,
             GridPoint { line: 1, column: 1 },
+            false,
         )
         .expect("wheel action");
 
-        match action {
-            WheelAction::Pty(bytes) => assert_eq!(bytes, b"\x1b[M`\"\""),
-            WheelAction::Scrollback(_) => panic!("expected PTY wheel reporting"),
-        }
+        assert_eq!(action, WheelAction::Pty(b"\x1b[M`\"\"".to_vec()));
     }
 
     #[test]
@@ -156,13 +154,167 @@ mod tests {
             Modifiers::NONE,
             TermMode::NONE,
             GridPoint { line: 0, column: 0 },
+            false,
         )
         .expect("scrollback");
 
-        match action {
-            WheelAction::Scrollback(lines) => assert_eq!(lines, 2),
-            WheelAction::Pty(_) => panic!("expected scrollback"),
+        assert_eq!(action, WheelAction::Scrollback(2));
+    }
+
+    #[test]
+    fn wheel_table_covers_mouse_and_alt_scroll_horizontal_overflow() {
+        let cell = Vec2::new(4.0, 8.0);
+        let point = GridPoint { line: 3, column: 45 };
+        let mouse_sgr = TermMode::MOUSE_REPORT_CLICK | TermMode::SGR_MOUSE;
+        let alt_scroll = TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL;
+        let run = |dx: f32, dy: f32, modifiers: Modifiers, mode: TermMode, has_h: bool| {
+            wheel_action(
+                Vec2::new(dx, dy),
+                MouseWheelUnit::Line,
+                cell,
+                modifiers,
+                mode,
+                point,
+                has_h,
+            )
+        };
+
+        // Mouse reporting (no Shift): program gets both axes even when H is true, with scrolled point.
+        assert_eq!(
+            run(-1.0, 1.0, Modifiers::NONE, mouse_sgr, true),
+            Some(WheelAction::Pty(b"\x1b[<64;46;4M\x1b[<67;46;4M".to_vec())),
+        );
+
+        // Alternate screen + alternate scroll (no Shift): vertical -> arrows; horizontal -> columns when H, arrows when !H.
+        assert_eq!(
+            run(0.0, 1.0, Modifiers::NONE, alt_scroll, true),
+            Some(WheelAction::Pty(b"\x1bOA".to_vec())),
+        );
+        assert_eq!(
+            run(-2.0, 0.0, Modifiers::NONE, alt_scroll, true),
+            Some(WheelAction::HorizontalColumns(2)),
+        );
+        assert_eq!(
+            run(-2.0, 0.0, Modifiers::NONE, alt_scroll, false),
+            Some(WheelAction::Pty(b"\x1bOC\x1bOC".to_vec())),
+        );
+        assert_eq!(
+            run(-1.0, 1.0, Modifiers::NONE, alt_scroll, true),
+            Some(WheelAction::PtyAndHorizontal {
+                pty: b"\x1bOA".to_vec(),
+                columns: 1,
+            }),
+        );
+
+        // Shift + wheel under mouse reporting or alternate scroll: vertical -> local scrollback bypass;
+        // native horizontal -> view columns when H, None when !H.
+        for mode in [mouse_sgr, alt_scroll] {
+            assert_eq!(
+                run(0.0, 2.0, Modifiers::SHIFT, mode, true),
+                Some(WheelAction::Scrollback(2)),
+            );
+            assert_eq!(
+                run(-3.0, 0.0, Modifiers::SHIFT, mode, true),
+                Some(WheelAction::HorizontalColumns(3)),
+            );
+            assert_eq!(run(-3.0, 0.0, Modifiers::SHIFT, mode, false), None);
         }
+    }
+
+    #[test]
+    fn wheel_table_covers_plain_and_shift_horizontal_overflow() {
+        let cell = Vec2::new(4.0, 8.0);
+        let point = GridPoint { line: 3, column: 45 };
+
+        // Shift + vertical-only outside mouse/alt-scroll: columns when H, scrollback when !H.
+        assert_eq!(
+            wheel_action(
+                Vec2::new(0.0, -3.0),
+                MouseWheelUnit::Line,
+                cell,
+                Modifiers::SHIFT,
+                TermMode::NONE,
+                point,
+                true
+            ),
+            Some(WheelAction::HorizontalColumns(3)),
+        );
+        assert_eq!(
+            wheel_action(
+                Vec2::new(0.0, 2.0),
+                MouseWheelUnit::Line,
+                cell,
+                Modifiers::SHIFT,
+                TermMode::NONE,
+                point,
+                true
+            ),
+            Some(WheelAction::HorizontalColumns(-2)),
+        );
+        assert_eq!(
+            wheel_action(
+                Vec2::new(0.0, 2.0),
+                MouseWheelUnit::Line,
+                cell,
+                Modifiers::SHIFT,
+                TermMode::NONE,
+                point,
+                false
+            ),
+            Some(WheelAction::Scrollback(2)),
+        );
+
+        // Native horizontal delta (macOS Shift+wheel or trackpad swipe): columns when H, None when !H.
+        assert_eq!(
+            wheel_action(
+                Vec2::new(-12.0, 0.0),
+                MouseWheelUnit::Point,
+                cell,
+                Modifiers::NONE,
+                TermMode::NONE,
+                point,
+                true
+            ),
+            Some(WheelAction::HorizontalColumns(3)),
+        );
+        assert_eq!(
+            wheel_action(
+                Vec2::new(8.0, 0.0),
+                MouseWheelUnit::Point,
+                cell,
+                Modifiers::SHIFT,
+                TermMode::NONE,
+                point,
+                true
+            ),
+            Some(WheelAction::HorizontalColumns(-2)),
+        );
+        assert_eq!(
+            wheel_action(
+                Vec2::new(-12.0, 0.0),
+                MouseWheelUnit::Point,
+                cell,
+                Modifiers::NONE,
+                TermMode::NONE,
+                point,
+                false
+            ),
+            None,
+        );
+
+        // Diagonal trackpad swipe when H moves both axes.
+        assert_eq!(
+            wheel_action(
+                Vec2::new(-8.0, 16.0),
+                MouseWheelUnit::Point,
+                cell,
+                Modifiers::NONE,
+                TermMode::NONE,
+                point,
+                true
+            ),
+            Some(WheelAction::ScrollBoth { lines: 2, columns: 2 }),
+        );
     }
 
     #[test]
