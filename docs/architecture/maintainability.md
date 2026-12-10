@@ -623,11 +623,16 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   translation, layout, rendering, and behavior helpers into dedicated modules
   instead of extending a single file. `terminal_widget/grid_viewport.rs` owns
   the single pure cell-to-pixel and pixel-to-cell mapping (`grid_viewport`,
-  `GridViewport`, `GridFit::{Exact, FitBoth}`) shared by rendering, pointer
-  hit-testing, selection, IME cursor placement, and scrollbar layout; the
-  source guard in `app/panels/conversation_pty_width_tests.rs` prevents other
-  production modules under `terminal_widget/` or `app/` from performing
-  direct cell-to-pixel arithmetic. Browser-widget input keeps frame-level
+  `GridViewport`, `GridFit::{Exact, FitBoth, FitWidthThenScroll}`) shared by
+  rendering, pointer hit-testing, selection, IME cursor placement, and
+  scrollbar layout; `terminal_widget/scroll_state.rs` owns per-panel horizontal
+  scroll offsets, pure input-armed follow transitions (`follow_step`,
+  `band_move`), and the two-slot measured cell cache stored in
+  `PanelRenderCaches::terminal_scroll_state` as a sibling of
+  `terminal_grid_cache`; the source guard in
+  `app/panels/conversation_pty_width_tests.rs` prevents other production
+  modules under `terminal_widget/` or `app/` from performing direct
+  cell-to-pixel arithmetic. Browser-widget input keeps frame-level
   coordination in `browser_widget/input.rs`, with independent keyboard/IME and
   pointer-capture state machines in `browser_widget/input/keyboard.rs` and
   `browser_widget/input/pointer.rs`.

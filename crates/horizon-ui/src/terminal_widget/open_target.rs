@@ -13,6 +13,10 @@ const FILE_SCHEME: &str = "file:";
 struct HomeFileClick(PanelId, String, ViewportId);
 
 pub(crate) fn open_terminal_target(ctx: &Context, panel: &Panel, target: &str) {
+    #[cfg(test)]
+    if record_open_target_for_test(target) {
+        return;
+    }
     if panel.terminal().is_some_and(Terminal::is_synced_mirror) && names_file(target) {
         let click = HomeFileClick(panel.id, target.to_owned(), ctx.viewport_id());
         ctx.data_mut(|data| data.insert_temp(click_id(), Some(click)));
@@ -21,6 +25,49 @@ pub(crate) fn open_terminal_target(ctx: &Context, panel: &Panel, target: &str) {
     }
     if let Err(error) = horizon_core::open_url(target) {
         tracing::warn!(%error, %target, "failed to open terminal target");
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_OPENED_TARGETS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn record_open_target_for_test(target: &str) -> bool {
+    TEST_OPENED_TARGETS.with(|slot| {
+        if let Some(list) = slot.borrow_mut().as_mut() {
+            list.push(target.to_owned());
+            true
+        } else {
+            false
+        }
+    })
+}
+
+#[cfg(test)]
+pub(super) struct OpenTargetCaptureGuard;
+
+#[cfg(test)]
+impl OpenTargetCaptureGuard {
+    pub(super) fn start() -> Self {
+        TEST_OPENED_TARGETS.with(|slot| {
+            *slot.borrow_mut() = Some(Vec::new());
+        });
+        Self
+    }
+
+    pub(super) fn take() -> Vec<String> {
+        TEST_OPENED_TARGETS.with(|slot| slot.borrow_mut().as_mut().map(std::mem::take).unwrap_or_default())
+    }
+}
+
+#[cfg(test)]
+impl Drop for OpenTargetCaptureGuard {
+    fn drop(&mut self) {
+        TEST_OPENED_TARGETS.with(|slot| {
+            *slot.borrow_mut() = None;
+        });
     }
 }
 

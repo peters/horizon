@@ -4,9 +4,24 @@ use egui::{Modifiers, MouseWheelUnit, PointerButton, Vec2};
 use super::keyboard::control_modifier;
 use super::{GridPoint, PointerButtons};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WheelAction {
     Pty(Vec<u8>),
     Scrollback(i32),
+    /// Horizontal viewport scroll in whole columns: positive moves right
+    /// (increases `col0`), negative moves left (decreases `col0`).
+    HorizontalColumns(i32),
+    /// Vertical alternate-scroll arrows to the PTY combined with horizontal
+    /// viewport scroll when horizontal overflow is active.
+    PtyAndHorizontal {
+        pty: Vec<u8>,
+        columns: i32,
+    },
+    /// Simultaneous vertical scrollback and horizontal column scroll.
+    ScrollBoth {
+        lines: i32,
+        columns: i32,
+    },
 }
 
 pub fn mouse_button_report(
@@ -62,6 +77,7 @@ pub fn wheel_action(
     modifiers: Modifiers,
     mode: TermMode,
     point: GridPoint,
+    has_horizontal_overflow: bool,
 ) -> Option<WheelAction> {
     let vertical = discrete_scroll_steps(delta.y, unit, cell_size.y);
     let horizontal = discrete_scroll_steps(delta.x, unit, cell_size.x);
@@ -70,23 +86,70 @@ pub fn wheel_action(
         return None;
     }
 
-    if !modifiers.shift && mode.intersects(TermMode::MOUSE_MODE) {
+    let mouse_mode = mode.intersects(TermMode::MOUSE_MODE);
+    let alt_scroll = mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL);
+
+    // 1. Mouse reporting on (no Shift): program gets both axes.
+    if !modifiers.shift && mouse_mode {
         let mut bytes = Vec::new();
         append_wheel_reports(&mut bytes, vertical, horizontal, modifiers, mode, point);
         return Some(WheelAction::Pty(bytes));
     }
 
-    if !modifiers.shift && mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
-        let mut bytes = Vec::new();
-        append_alternate_scroll(&mut bytes, vertical, horizontal);
-        return Some(WheelAction::Pty(bytes));
+    // 2. Alternate screen + alternate scroll (no Shift): vertical sends up/down
+    // arrows; horizontal scrolls view columns when overflow exists, or sends
+    // left/right arrows otherwise.
+    if !modifiers.shift && alt_scroll {
+        if !has_horizontal_overflow {
+            let mut bytes = Vec::new();
+            append_alternate_scroll(&mut bytes, vertical, horizontal);
+            return Some(WheelAction::Pty(bytes));
+        }
+        let columns = horizontal.saturating_neg();
+        if vertical != 0 {
+            let mut bytes = Vec::new();
+            append_alternate_scroll(&mut bytes, vertical, 0);
+            return if columns != 0 {
+                Some(WheelAction::PtyAndHorizontal { pty: bytes, columns })
+            } else {
+                Some(WheelAction::Pty(bytes))
+            };
+        }
+        return Some(WheelAction::HorizontalColumns(columns));
     }
 
-    if vertical != 0 {
-        return Some(WheelAction::Scrollback(vertical));
+    // 3. Shift + wheel under mouse reporting or alternate scroll: vertical is
+    // local scrollback bypass; a native horizontal delta moves columns when H.
+    if modifiers.shift && (mouse_mode || alt_scroll) {
+        let columns = if has_horizontal_overflow {
+            horizontal.saturating_neg()
+        } else {
+            0
+        };
+        return combine_local_scroll(vertical, columns);
     }
 
-    None
+    // 4. Shift + vertical-only wheel outside mouse/alt-scroll with H: view columns.
+    if modifiers.shift && has_horizontal_overflow && horizontal == 0 && vertical != 0 {
+        return Some(WheelAction::HorizontalColumns(vertical.saturating_neg()));
+    }
+
+    // 5. Plain horizontal delta with H -> view columns; vertical -> scrollback.
+    let columns = if has_horizontal_overflow {
+        horizontal.saturating_neg()
+    } else {
+        0
+    };
+    combine_local_scroll(vertical, columns)
+}
+
+fn combine_local_scroll(lines: i32, columns: i32) -> Option<WheelAction> {
+    match (lines != 0, columns != 0) {
+        (true, true) => Some(WheelAction::ScrollBoth { lines, columns }),
+        (true, false) => Some(WheelAction::Scrollback(lines)),
+        (false, true) => Some(WheelAction::HorizontalColumns(columns)),
+        (false, false) => None,
+    }
 }
 
 fn append_wheel_reports(

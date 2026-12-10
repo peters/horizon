@@ -4,6 +4,8 @@ mod composer_key_rules;
 mod composer_replay;
 mod composer_replay_tabs;
 mod composer_table;
+mod find;
+mod find_worker;
 mod model_picker;
 mod model_picker_unicode;
 mod stop_recovery;

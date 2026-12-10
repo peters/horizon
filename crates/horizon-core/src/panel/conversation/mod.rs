@@ -11,6 +11,8 @@ pub mod composer;
 pub mod composer_keys;
 pub mod composer_messages;
 mod extract;
+mod find;
+mod find_worker;
 mod grid_copy;
 pub mod model_picker;
 mod scroll_tracker;
@@ -258,6 +260,11 @@ pub use extract::{
     CONVERSATION_PARSE_WINDOW, GridSnapshot, conversation_lock_row_budget, extract_grid_snapshot,
     extract_grid_snapshot_from_term, extract_terminal_lines,
 };
+pub use find::{
+    BlockHits, BlockLines, FIND_QUERY_MAX_CHARS, FindCounts, FindQuery, FindQueryError, FindRole, block_lines,
+    count_matches, text_matches,
+};
+pub use find_worker::{ConversationFindWorker, FindOutcome, FindRequest};
 pub use model_picker::{
     EffortChoice, MAX_CATALOG_LABEL_CHARS, MAX_MODEL_LABEL_MATCH_CHARS, MODEL_CHANGE_FAILURE_WINDOW,
     MODEL_CHANGE_SETTLE_WINDOW, ModelChangeState, ModelChipState, ModelPickerRequest, ModelRowAction, ModelSelection,

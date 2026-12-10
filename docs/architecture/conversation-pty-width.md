@@ -1,15 +1,17 @@
 # Fixed PTY width for Conversation view
 
-- **Status:** Accepted (2026-12-10). Rolls out in three serial pull requests
-  behind `features.conversation_pty_width` (default `follow_panel`).
+- **Status:** Accepted (2026-12-10). Rolls out behind
+  `features.conversation_pty_width` (default `follow_panel`).
 - **Scope:** `crates/horizon-core/src/config/features.rs`,
   `crates/horizon-core/src/terminal/resize.rs`,
   `crates/horizon-core/src/panel/`, `crates/horizon-ui/src/terminal_widget/`,
+  `crates/horizon-ui/src/input/mouse.rs`,
+  `crates/horizon-ui/src/app/actions/interaction.rs`,
   `crates/horizon-ui/src/app/panels/`, `crates/horizon-ui/src/app/panel_starts.rs`,
   and `crates/horizon-ui/src/app/headless/grid_fit.rs`.
 - **Related:** [Conversation view of an agent panel](conversation-view.md),
   [Conversation contract](conversation-contract.md) (`CONV-45` to `CONV-47`,
-  `CONV-53`, `CONV-54`),
+  `CONV-53` to `CONV-57`),
   [Fixed PTY width test procedure](../testing/procedures/conversation-pty-width.md).
 
 ## Problem
@@ -81,13 +83,85 @@ the same latch. When `features.conversation_view` is off or the panel has no
 conversation reader, `effective_view` returns `Terminal` and the latch stays
 `false`.
 
+### Scaled Terminal view and horizontal scroll
+
+One pure function in `crates/horizon-ui/src/terminal_widget/grid_viewport.rs`
+computes every cell-to-pixel and pixel-to-cell map: `grid_viewport`. Rendering,
+pointer hit-tests, mouse reports, selection, link clicks, IME placement, and
+scrollbars all read the same `GridViewport` value.
+
+For a fixed-width agent panel in Terminal view, Horizon calls `grid_viewport`
+with `GridFit::FitWidthThenScroll { floor: 0.50 }`:
+
+- **Width-only scale:** scale comes from the body width only, never from body
+  height. Font size quantizes downward in `0.25 pt` steps from `13.0 pt` to
+  `6.5 pt` (27 sizes total, all inside one egui glyph atlas). If measured cell
+  width times column count exceeds body width, font size steps down by `0.25 pt`
+  once without dropping below `6.5 pt`.
+- **Whole-cell horizontal scroll:** below `0.50` scale (fewer than 60 panel
+  columns for a 120-column PTY), font size stays at `6.5 pt`. The viewport shows
+  `floor(body_width / cell_width)` whole columns (at least 1) and scrolls by
+  whole-column offset `col0` in `0..=max_col0`.
+- **Horizontal scrollbar:** when `max_col0 > 0`, the layout reserves 14 canvas
+  points at the bottom of the body (10 pt track plus 4 pt gap) and stops the
+  track short of the bottom-right resize grip by `scrollbar_bottom_clearance`.
+  PTY sizing calls `terminal_viewport_size` with base cell metrics before the
+  horizontal bar reserve, so toggling the bar sends zero `SIGWINCH` signals.
+- **Scroll state ownership:** `TerminalScrollState` lives in
+  `PanelRenderCaches::terminal_scroll_state` as a sibling of
+  `terminal_grid_cache`, removed only on panel close, start, or restart.
+  Terminal output removes `terminal_grid_cache` without resetting manual
+  horizontal scroll offsets.
+
+### Input-armed horizontal cursor follow
+
+Horizontal follow is a pure state transition (`follow_step` in
+`crates/horizon-ui/src/terminal_widget/scroll_state.rs`) with no timer:
+
+1. **Arm:** `h_armed` becomes `true` when the person writes a key or paste to
+   the panel PTY, or on the first Terminal view frame with `max_col0 > 0` (new
+   state, view switch, or panel narrowed below the floor). Local scroll commands
+   and mouse reports do not arm follow.
+2. **Sample:** while `h_armed` is `true` and either input armed this frame or
+   `Terminal::content_generation()` changed, follow reads `cursor.point.column`
+   regardless of cursor visibility (`CursorShape::Hidden` included) and applies
+   a hysteresis band move with margin `M = min(4, (visible_cols - 1) / 2)`. When
+   generation changed, follow sets `armed_saw_output` and requests one follow-up
+   frame.
+3. **Disarm:** on the first quiet frame where `h_armed && armed_saw_output` and
+   `content_generation()` did not change, `h_armed` becomes `false` with zero
+   further repaint requests.
+4. **Output alone:** while disarmed, program output never moves `col0`, whether
+   the cursor is shown or hidden.
+5. **Manual scroll:** wheel scroll, horizontal scrollbar drag, or horizontal
+   selection autoscroll sets `col0` and sets `h_armed = false`. The next key or
+   paste arms follow again and returns the view to the caret.
+
+### Wheel and trackpad routing
+
+When `max_col0 > 0`:
+
+- Mouse reporting on (no `Shift`): both wheel axes go to the program at the
+  scrolled cell.
+- Alternate screen with alternate scroll (no `Shift`): vertical wheel sends
+  up/down arrows; native horizontal delta scrolls `col0`.
+- `Shift` + wheel under mouse reporting or alternate scroll: vertical delta
+  scrolls local scrollback; native horizontal delta scrolls `col0`.
+- Plain Terminal view (no mouse reporting or alternate scroll): native
+  horizontal delta scrolls `col0`; `Shift` + vertical-only delta scrolls `col0`;
+  plain vertical delta scrolls scrollback; diagonal trackpad deltas move both
+  axes.
+- `panel_scroll_exhausted` checks horizontal limits (`col0 == 0` / `col0 ==
+  max_col0`) alongside scrollback limits before chaining wheel input to the
+  board.
+
 ### Setting and store compatibility
 
 `features.conversation_pty_width` is a two-value enum (`follow_panel` or
 `fixed`) with `#[serde(default)]` set to `follow_panel`. An existing settings
 store without the key loads as `follow_panel` with no store version bump.
 
-When the third pull request changes the default to `fixed`, it will bump the
+When the final pull request changes the default to `fixed`, it will bump the
 settings store version and add a one-time migration, as in `#2467`.
 
 ### Zero redundant PTY resizes
@@ -103,46 +177,59 @@ generation 0 and can match the previous terminal's last submitted generation.
 
 ## Rollout plan
 
-The work lands as three serial pull requests:
+The work lands in serial pull requests:
 
-1. **Pull request 1 (core policy and setting, done):** adds
-   `ConversationPtyWidthMode` (`follow_panel` default, `fixed`),
-   `CONVERSATION_MIN_PTY_COLS`, `CONVERSATION_MIN_PTY_ROWS`,
-   `TerminalGridSize`, `PtySizePolicy`, `resolve_pty_grid_size`,
-   `Panel::conversation_view_entered`, `Panel::pty_size_policy`, the
-   zero-resize fix in `Terminal::resize_immediately`, and the terminal-swap
-   generation reset. No UI caller uses the policy in pull request 1.
-2. **Pull request 2 (panel lifecycle wiring, done):** routes every UI and
-   headless panel resize, spawn, restore, detached window, and fullscreen path
-   through one helper module (`crates/horizon-ui/src/terminal_widget/pty_size.rs`)
-   that calls `resolve_pty_grid_size`, and resets generation tracking in
-   `apply_panel_restart`. The default stays `follow_panel`, and no Settings UI
-   or visible view changes.
-3. **Pull request 3 (scaled Terminal view, Settings control, and default flip):**
-   adds scaled Terminal view down to `0.50`, horizontal scroll, cursor follow,
-   short-panel overflow support, and the **Settings > Agents** control (hidden
-   when `features.conversation_view` is off), then flips the default to `fixed`
-   with a store migration.
+1. **Core policy and setting (done):** adds `ConversationPtyWidthMode`
+   (`follow_panel` default, `fixed`), `CONVERSATION_MIN_PTY_COLS`,
+   `CONVERSATION_MIN_PTY_ROWS`, `TerminalGridSize`, `PtySizePolicy`,
+   `resolve_pty_grid_size`, `Panel::conversation_view_entered`,
+   `Panel::pty_size_policy`, the zero-resize fix in
+   `Terminal::resize_immediately`, and the terminal-swap generation reset.
+2. **Panel lifecycle wiring (done):** routes every UI and headless panel resize,
+   spawn, restore, detached window, and fullscreen path through one helper
+   module (`crates/horizon-ui/src/terminal_widget/pty_size.rs`) that calls
+   `resolve_pty_grid_size`.
+3. **Scaled Terminal view part A (`grid_viewport`, done):** routes every
+   Terminal view cell-to-pixel and pixel-to-cell map through `grid_viewport`
+   with `Exact` and `FitBoth` modes and a source guard (`CONV-55`).
+4. **Scaled Terminal view part B (this pull request):** adds
+   `GridFit::FitWidthThenScroll { floor: 0.50 }`, width-only quantized scaling,
+   whole-cell horizontal scroll, the horizontal scrollbar, input-armed
+   horizontal follow, the horizontal wheel table, and horizontal selection
+   autoscroll (`CONV-56`, `CONV-57`). Default stays `follow_panel`.
+5. **Scaled Terminal view part C (next):** adds short-panel vertical viewport
+   scroll, combined scrollback plus `row0` navigation, and vertical cursor
+   follow (`CONV-58`).
+6. **Settings control and default flip (last):** adds the **Settings > Agents**
+   control (hidden when `features.conversation_view` is off), changes the
+   default to `fixed`, and adds the `v17 -> v18` store migration (`CONV-59`).
 
-### What stays off until the third pull request
+### What stays off until the final pull request
 
-Until pull request 3 merges, `features.conversation_pty_width` stays
+Until the final pull request merges, `features.conversation_pty_width` stays
 `follow_panel` by default and has no Settings control. Existing users see no
-behavior change in pull requests 1 and 2.
+behavior change unless they write `fixed` into `settings.sqlite` by hand.
 
 ## Stated limits
 
-- **Manual `fixed` mode between pull requests 2 and 3:** If a person writes
-  `features.conversation_pty_width: fixed` into `settings.sqlite` by hand
-  before pull request 3 merges, Conversation view wraps blocks to the panel
-  width with no clip. In Terminal view inside a panel narrower than 120 columns
-  or shorter than 30 rows, Horizon paints the 120-column by 30-row grid at
-  unscaled 13 pt metrics inside the panel clip rectangle (`ui.painter_at`).
-  Columns past the right edge clip on the right, rows past the bottom edge clip
-  at the bottom, and the cursor clips if it sits in a clipped column or row.
-  Pull request 3 removes this limit when it adds scaled Terminal view and
-  horizontal scroll.
-
+- **Short panels before part C:** if a person enables `fixed` by hand before
+  part C merges, width scaling and horizontal scroll work in Terminal view,
+  while a panel shorter than 30 scaled rows still clips rows at the bottom until
+  part C adds vertical viewport scroll.
+- **Tall narrow panel:** a tall, narrow panel shows the scaled grid at the top
+  and empty space below it, because PTY rows follow the base cell so width drags
+  never send `SIGWINCH`.
+- **Small text at the floor:** text at `6.5 pt` on a 1x display is small.
+  Conversation view is the primary view for a narrow agent panel.
+- **Search jumps:** a search jump reveals the row, not the column.
+- **Pointer reports:** mouse reports use whole cells only. Horizon does not emit
+  SGR pixel-mode (1016) reports.
+- **Pagers and hidden-cursor full-screen programs in a fixed agent panel:**
+  pagers (`less`, `man`) park the cursor at the bottom left, so a key returns a
+  horizontally scrolled view to column 0. Hidden-cursor programs (`htop`) never
+  move without a key and move on a key only when the parked cell sits outside
+  the band. Shell, SSH, and command panels use `Exact` mode and never scroll
+  horizontally.
 - **Panel never opened in Conversation view:** a panel that starts in Terminal
   view and never opens Conversation view keeps `conversation_view_entered` set
   to `false` and follows the panel size.
@@ -151,14 +238,9 @@ behavior change in pull requests 1 and 2.
   `view: None` or `view: Some(Conversation)` opens in Conversation view and
   latches the floor. A panel restored with `view: Some(Terminal)` starts with
   the latch set to `false` and follows the panel size until the person opens
-  Conversation view. This applies even if the panel showed Conversation view
-  before the restart.
+  Conversation view.
 - **Non-agent panels:** shell, SSH, and command panels have no conversation
   reader and always follow the panel size.
 - **Panels wider or taller than the floor:** above 120 columns or 30 rows, the
   PTY grows to match the panel and shrinks back to the floor when the panel
   shrinks.
-- **Narrow Terminal view readability:** below 60 columns, scale stops at `0.50`
-  and the person scrolls horizontally (added in pull request 3).
-- **Very short panels:** a panel shorter than 30 scaled rows needs vertical
-  viewport scroll in Terminal view (added in pull request 3).

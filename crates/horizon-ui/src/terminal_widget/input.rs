@@ -29,12 +29,17 @@ use self::viewport_scroll::{
     update_pointer_selection_endpoint,
 };
 use super::grid_viewport::GridViewport;
-use super::layout::TerminalInteraction;
+use super::layout::{SCROLLBAR_HIT_PADDING, TerminalInteraction};
 use super::open_target::open_terminal_target;
-use super::scrollbar::{scrollbar_pointer_to_scrollback, scrollbar_thumb_height};
+use super::scroll_state::TerminalScrollState;
+use super::scrollbar::{
+    horizontal_scrollbar_pointer_to_col0, horizontal_scrollbar_thumb_width, scrollbar_pointer_to_scrollback,
+    scrollbar_thumb_height,
+};
 
 pub(super) struct PointerSupport<'a> {
-    pub viewport: &'a GridViewport,
+    pub viewport: &'a mut GridViewport,
+    pub scroll_state: Option<&'a mut TerminalScrollState>,
     pub primary_selection: &'a PrimarySelection,
     pub selection_drag: &'a mut TerminalSelectionDragState,
     pub input_blocked: bool,
@@ -43,7 +48,7 @@ pub(super) struct PointerSupport<'a> {
 
 struct PointerContext<'a> {
     interaction: &'a TerminalInteraction,
-    viewport: &'a GridViewport,
+    viewport: GridViewport,
     terminal_mode: TermMode,
     pointer_buttons: input::PointerButtons,
     current_modifiers: egui::Modifiers,
@@ -65,6 +70,7 @@ pub(super) fn handle_terminal_pointer_input(
     let panel_id = panel.id;
     let PointerSupport {
         viewport,
+        mut scroll_state,
         primary_selection,
         selection_drag,
         input_blocked,
@@ -108,9 +114,9 @@ pub(super) fn handle_terminal_pointer_input(
         .hover_pos()
         .filter(|position| interaction.body_hit_rect().contains(*position))
         .and_then(|position| viewport.cell_at(interaction.layout.body, position));
-    let pointer_context = PointerContext {
+    let mut pointer_context = PointerContext {
         interaction,
-        viewport,
+        viewport: *viewport,
         terminal_mode,
         pointer_buttons,
         current_modifiers,
@@ -127,17 +133,19 @@ pub(super) fn handle_terminal_pointer_input(
     let selection_active_at_frame_start = selection_drag.active_for(panel_id);
     let selection_outcome = handle_terminal_body_pointer_actions(
         panel,
-        &pointer_context,
+        &mut pointer_context,
         &frame_events,
         selection_drag,
+        scroll_state.as_deref_mut(),
         selection_drag_threshold,
         input_blocked_triggered,
     );
     let local_scrollback_changed = handle_pointer_events(
         &events,
         panel,
-        &pointer_context,
+        &mut pointer_context,
         selection_drag,
+        scroll_state.as_deref_mut(),
         selection_active_at_frame_start,
         &selection_outcome,
     );
@@ -149,8 +157,10 @@ pub(super) fn handle_terminal_pointer_input(
         selection_outcome.copy_completed_selection,
     );
 
-    handle_scrollbar_drag(ui, panel, interaction, viewport);
+    handle_scrollbar_drag(ui, panel, interaction, &pointer_context.viewport);
+    handle_horizontal_scrollbar_drag(ui, interaction, &mut pointer_context.viewport, scroll_state);
     update_hyperlink_hover_cursor(ui, panel, &pointer_context);
+    *viewport = pointer_context.viewport;
 }
 
 fn update_hyperlink_hover_cursor(ui: &egui::Ui, panel: &Panel, pointer: &PointerContext<'_>) {
@@ -191,7 +201,7 @@ fn update_active_selection_after_scrollback(
             .active_pointer_pos
             .or_else(|| response_pointer_pos(&pointer.interaction.body))
     {
-        update_pointer_selection_endpoint(panel, pos, pointer.interaction.layout.body, pointer.viewport);
+        update_pointer_selection_endpoint(panel, pos, pointer.interaction.layout.body, &pointer.viewport);
     }
 }
 
@@ -204,6 +214,10 @@ fn should_handle_terminal_pointer(
     // Check cheap interaction-state conditions before cloning the event list.
     // For most panels the pointer is elsewhere, so we exit early and avoid the
     // per-panel Vec<Event> clone entirely.
+    let horizontal_bar_active = interaction
+        .horizontal_scrollbar
+        .as_ref()
+        .is_some_and(|sb| response_pointer_pos(sb).is_some() || sb.is_pointer_button_down_on() || sb.clicked());
     response_pointer_pos(&interaction.body).is_some()
         || response_pointer_pos(&interaction.scrollbar).is_some()
         || interaction.body.is_pointer_button_down_on()
@@ -213,18 +227,23 @@ fn should_handle_terminal_pointer(
         || interaction.body.triple_clicked()
         || interaction.body.clicked_by(PointerButton::Middle)
         || interaction.scrollbar.clicked()
+        || horizontal_bar_active
         || pointer_gesture_active
         || ui.input(|input| {
             pointer_event_targets_rect(&input.events, from_global, interaction.body_hit_rect())
                 || pointer_event_targets_rect(&input.events, from_global, interaction.scrollbar_hit_rect())
+                || interaction
+                    .horizontal_scrollbar_hit_rect()
+                    .is_some_and(|rect| pointer_event_targets_rect(&input.events, from_global, rect))
         })
 }
 
 fn handle_pointer_events(
     events: &[egui::Event],
     panel: &mut Panel,
-    pointer: &PointerContext<'_>,
+    pointer: &mut PointerContext<'_>,
     selection_drag: &mut TerminalSelectionDragState,
+    mut scroll_state: Option<&mut TerminalScrollState>,
     selection_active_at_frame_start: bool,
     selection_outcome: &SelectionFrameOutcome,
 ) -> bool {
@@ -269,7 +288,7 @@ fn handle_pointer_events(
                     if *pressed && local_scrollback_changed {
                         start_local_selection_at(panel, pointer, pos);
                     } else if local_scrollback_changed && selection_outcome.release_replay_index == Some(index) {
-                        update_pointer_selection_endpoint(panel, pos, body, pointer.viewport);
+                        update_pointer_selection_endpoint(panel, pos, body, &pointer.viewport);
                         local_scrollback_changed = false;
                     }
                     continue;
@@ -312,9 +331,16 @@ fn handle_pointer_events(
                         *modifiers,
                         pointer.terminal_mode,
                         point,
+                        pointer.viewport.max_col0 > 0,
                     )
                 {
-                    local_scrollback_changed |= apply_wheel_action(panel, action, pointer.input_blocked);
+                    local_scrollback_changed |= apply_wheel_action(
+                        panel,
+                        action,
+                        pointer.input_blocked,
+                        &mut pointer.viewport,
+                        scroll_state.as_deref_mut(),
+                    );
                 }
             }
             _ => {}
@@ -323,7 +349,27 @@ fn handle_pointer_events(
     local_scrollback_changed
 }
 
-fn apply_wheel_action(panel: &mut Panel, action: input::WheelAction, input_blocked: bool) -> bool {
+fn apply_wheel_action(
+    panel: &mut Panel,
+    action: input::WheelAction,
+    input_blocked: bool,
+    viewport: &mut GridViewport,
+    scroll_state: Option<&mut TerminalScrollState>,
+) -> bool {
+    let apply_columns = |columns: i32, viewport: &mut GridViewport, state: Option<&mut TerminalScrollState>| -> bool {
+        let Some(state) = state else {
+            return false;
+        };
+        let moved = state.scroll_manual_columns(columns, viewport.max_col0);
+        *viewport = viewport.with_col0(state.col0());
+        moved
+    };
+    let apply_scrollback = |panel: &mut Panel, lines: i32| -> bool {
+        let before = panel.terminal().map_or(0, horizon_core::Terminal::scrollback);
+        panel.scroll_scrollback_by(lines);
+        panel.terminal().map_or(0, horizon_core::Terminal::scrollback) != before
+    };
+
     match action {
         input::WheelAction::Pty(bytes) => {
             if !input_blocked && !bytes.is_empty() {
@@ -331,10 +377,18 @@ fn apply_wheel_action(panel: &mut Panel, action: input::WheelAction, input_block
             }
             false
         }
-        input::WheelAction::Scrollback(lines) => {
-            let before = panel.terminal().map_or(0, horizon_core::Terminal::scrollback);
-            panel.scroll_scrollback_by(lines);
-            panel.terminal().map_or(0, horizon_core::Terminal::scrollback) != before
+        input::WheelAction::Scrollback(lines) => apply_scrollback(panel, lines),
+        input::WheelAction::HorizontalColumns(columns) => apply_columns(columns, viewport, scroll_state),
+        input::WheelAction::PtyAndHorizontal { pty, columns } => {
+            if !input_blocked && !pty.is_empty() {
+                panel.write_input(&pty);
+            }
+            apply_columns(columns, viewport, scroll_state)
+        }
+        input::WheelAction::ScrollBoth { lines, columns } => {
+            let v_moved = apply_scrollback(panel, lines);
+            let h_moved = apply_columns(columns, viewport, scroll_state);
+            v_moved || h_moved
         }
     }
 }
@@ -470,9 +524,10 @@ fn modifiers_for_event(event: &egui::Event) -> Option<egui::Modifiers> {
 
 fn handle_terminal_body_pointer_actions(
     panel: &mut Panel,
-    pointer: &PointerContext<'_>,
+    pointer: &mut PointerContext<'_>,
     frame_events: &PointerFrameEvents,
     selection_drag: &mut TerminalSelectionDragState,
+    mut scroll_state: Option<&mut TerminalScrollState>,
     selection_drag_threshold: f32,
     input_blocked_triggered: &mut bool,
 ) -> SelectionFrameOutcome {
@@ -523,7 +578,7 @@ fn handle_terminal_body_pointer_actions(
         && let Some(pos) = body_pointer_pos
     {
         selection_drag.mark_dragged(panel.id, pos, selection_drag_threshold);
-        update_active_selection_drag(panel, pointer, selection_drag, pos, true);
+        update_active_selection_drag(panel, pointer, selection_drag, scroll_state.as_deref_mut(), pos, true);
     }
 
     if selection_drag.active_for(panel.id)
@@ -532,7 +587,7 @@ fn handle_terminal_body_pointer_actions(
         && let Some(pos) = frame_events.primary_release_pos
     {
         selection_drag.mark_dragged(panel.id, pos, selection_drag_threshold);
-        update_active_selection_drag(panel, pointer, selection_drag, pos, false);
+        update_active_selection_drag(panel, pointer, selection_drag, scroll_state, pos, false);
     }
 
     if selection_drag.active_for(panel.id) && (outcome.release_completes_drag || !pointer.pointer_buttons.primary) {
@@ -544,28 +599,31 @@ fn handle_terminal_body_pointer_actions(
 
 fn update_active_selection_drag(
     panel: &mut Panel,
-    pointer: &PointerContext<'_>,
+    pointer: &mut PointerContext<'_>,
     selection_drag: &mut TerminalSelectionDragState,
+    scroll_state: Option<&mut TerminalScrollState>,
     pos: Pos2,
     schedule_continuation: bool,
 ) {
     let body_rect = pointer.interaction.layout.body;
-    let outside_body = pos.y < body_rect.min.y || pos.y > body_rect.max.y;
+    let outside_vertical = pos.y < body_rect.min.y || pos.y > body_rect.max.y;
+    let outside_horizontal = pointer.viewport.max_col0 > 0 && (pos.x < body_rect.min.x || pos.x > body_rect.max.x);
+    let outside_body = outside_vertical || outside_horizontal;
     if !outside_body {
         selection_drag.clear_auto_scroll_cadence(panel.id);
-        update_pointer_selection_endpoint(panel, pos, body_rect, pointer.viewport);
+        update_pointer_selection_endpoint(panel, pos, body_rect, &pointer.viewport);
         return;
     }
 
     if let Some(AutoScrollCadence::Waiting(wait)) = selection_drag.auto_scroll_cadence(panel.id, pointer.frame_time) {
-        update_pointer_selection_endpoint(panel, pos, body_rect, pointer.viewport);
+        update_pointer_selection_endpoint(panel, pos, body_rect, &pointer.viewport);
         if schedule_continuation {
             pointer.ui_ctx.request_repaint_after(wait);
         }
         return;
     }
 
-    let auto_scrolled = handle_pointer_selection_drag(panel, pos, body_rect, pointer.viewport);
+    let auto_scrolled = handle_pointer_selection_drag(panel, pos, body_rect, &mut pointer.viewport, scroll_state);
     if auto_scrolled {
         selection_drag.record_auto_scroll(panel.id, pointer.frame_time, SELECTION_AUTO_SCROLL_INTERVAL);
         if schedule_continuation {
@@ -718,6 +776,40 @@ fn handle_scrollbar_drag(
             scroll_limit,
         );
         panel.set_scrollback(target_scrollback);
+    }
+}
+
+fn handle_horizontal_scrollbar_drag(
+    ui: &mut egui::Ui,
+    interaction: &TerminalInteraction,
+    viewport: &mut GridViewport,
+    scroll_state: Option<&mut TerminalScrollState>,
+) {
+    let (Some(h_bar), Some(track_rect), Some(state)) = (
+        interaction.horizontal_scrollbar.as_ref(),
+        interaction.layout.horizontal_scrollbar,
+        scroll_state,
+    ) else {
+        return;
+    };
+    if viewport.max_col0 == 0 {
+        return;
+    }
+    let from_global = ui.ctx().layer_transform_from_global(ui.layer_id());
+    if (h_bar.dragged() || h_bar.clicked())
+        && let Some(pointer_position) = ui
+            .input(|input| input.pointer.interact_pos())
+            .map(|position| transform_pos(from_global, position))
+    {
+        let thumb_width = horizontal_scrollbar_thumb_width(
+            h_bar.rect.width() - (2.0 * SCROLLBAR_HIT_PADDING),
+            viewport.visible.cols,
+            viewport.max_col0,
+        );
+        let target_col0 =
+            horizontal_scrollbar_pointer_to_col0(pointer_position, track_rect, thumb_width, viewport.max_col0);
+        let _ = state.set_manual_col0(target_col0, viewport.max_col0);
+        *viewport = viewport.with_col0(state.col0());
     }
 }
 
