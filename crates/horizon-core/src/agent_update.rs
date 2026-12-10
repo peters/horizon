@@ -16,6 +16,14 @@
 //! resolves to a script (`#!`, for example an npm install that runs `node`)
 //! counts only as `(deleted)`, so a probe can miss an update but does not
 //! report one that did not occur. Linux only: other systems report nothing.
+//!
+//! [`AgentUpdateProbe::activity`] samples the agent process for a panel whose
+//! agent reports background work, and [`QuietWatch`] decides from those
+//! samples when that work has stopped.
+
+mod quiet;
+
+pub use quiet::QuietWatch;
 
 use std::path::PathBuf;
 
@@ -28,6 +36,20 @@ pub struct AgentUpdateProbe {
     root_pid: u32,
     root_start_time: Option<u64>,
     program: &'static str,
+}
+
+/// A sample of the agent process under a panel, read from `/proc`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AgentActivity {
+    pub pid: u32,
+    /// The start time of the process in clock ticks after boot.
+    pub start_time: u64,
+    /// The user and system CPU time of the process in clock ticks.
+    pub cpu_ticks: u64,
+    /// Whether a child of the agent process started later than the agent
+    /// itself: a background shell, a monitor or another tool. The servers
+    /// that an agent starts with it do not count.
+    pub child_work: bool,
 }
 
 /// An agent process that runs an older program than the file of its command.
@@ -80,6 +102,41 @@ impl AgentUpdateProbe {
             None
         }
     }
+
+    /// A sample of the agent process under the panel. Reads `/proc`: call it
+    /// on a worker thread.
+    #[must_use]
+    pub fn activity(&self) -> Option<AgentActivity> {
+        #[cfg(target_os = "linux")]
+        {
+            linux::activity(self)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
+    }
+}
+
+/// The CPU time and the start time of a process, from the text of
+/// `/proc/<pid>/stat`.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ProcessTimes {
+    cpu_ticks: u64,
+    start_time: u64,
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn process_times(stat: &str) -> Option<ProcessTimes> {
+    // The name in parentheses can hold spaces, so the fields count from the
+    // last ')': field 3 (state) is the first after it.
+    let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+    let field = |number: usize| fields.get(number - 3)?.parse::<u64>().ok();
+    Some(ProcessTimes {
+        cpu_ticks: field(14)?.checked_add(field(15)?)?,
+        start_time: field(22)?,
+    })
 }
 
 /// The kernel keeps at most 15 bytes of a process name.
@@ -116,24 +173,58 @@ mod linux {
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
-    use super::{AgentUpdateProbe, OutdatedProgram, environment_value, first_argument, process_name};
+    use super::{
+        AgentActivity, AgentUpdateProbe, OutdatedProgram, ProcessTimes, environment_value, first_argument,
+        process_name, process_times,
+    };
 
     /// The most processes that one probe reads under the panel process.
     const MAX_PROCESSES: usize = 64;
     /// The deepest level under the panel process that one probe reads.
     const MAX_DEPTH: usize = 6;
+    /// A child that starts this long after the agent is work of the agent,
+    /// not a server that started with it. The kernel counts in `USER_HZ`
+    /// ticks, 100 a second on Linux.
+    const CHILD_WORK_AFTER_TICKS: u64 = 30 * 100;
 
     pub(super) fn outdated_program(probe: &AgentUpdateProbe) -> Option<OutdatedProgram> {
+        agent_processes(probe)?.into_iter().find_map(judge)
+    }
+
+    pub(super) fn activity(probe: &AgentUpdateProbe) -> Option<AgentActivity> {
+        let pid = agent_processes(probe)?.into_iter().next()?;
+        let times = read_times(pid)?;
+        let child_work = children(pid)
+            .into_iter()
+            .filter_map(read_times)
+            .any(|child| child.start_time > times.start_time.saturating_add(CHILD_WORK_AFTER_TICKS));
+        Some(AgentActivity {
+            pid,
+            start_time: times.start_time,
+            cpu_ticks: times.cpu_ticks,
+            child_work,
+        })
+    }
+
+    /// The processes under the panel whose name is the agent command, nearest
+    /// first, or `None` when the panel process is no longer the one probed.
+    fn agent_processes(probe: &AgentUpdateProbe) -> Option<Vec<u32>> {
         if let Some(expected) = probe.root_start_time
             && crate::process::linux_start_time(probe.root_pid) != Some(expected)
         {
             return None;
         }
         let name = process_name(probe.program);
-        descendants(probe.root_pid)
-            .into_iter()
-            .filter(|pid| process_comm(*pid).as_deref() == Some(name))
-            .find_map(judge)
+        Some(
+            descendants(probe.root_pid)
+                .into_iter()
+                .filter(|pid| process_comm(*pid).as_deref() == Some(name))
+                .collect(),
+        )
+    }
+
+    fn read_times(pid: u32) -> Option<ProcessTimes> {
+        process_times(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
     }
 
     fn judge(pid: u32) -> Option<OutdatedProgram> {
