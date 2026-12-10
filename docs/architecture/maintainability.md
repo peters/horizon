@@ -609,11 +609,12 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   - `view`: canvas pan/zoom state, coordinate transforms, and focus-to-bounds helpers
   - `workspace`: workspace frame orchestration and rename/drag UI, with
     paint/render/toolbar helpers split into `workspace/`
-- `conversation_composer/` (`mod.rs`, `input.rs`, `paint.rs`, and `tests/`)
+- `conversation_composer/` (`mod.rs`, `input.rs`, `paint.rs`, `model_picker/`,
+  and `tests/`)
   owns the egui composer widget of the conversation view: the growing
-  multi-line field, attachment tiles, Send and Stop controls, question answer
-  card, and focus release (`Ctrl+Escape`). It emits `ComposerAction` values
-  only and does no file I/O and no PTY writes. It does not read dropped files
+  multi-line field, attachment tiles, anchored model picker popup, Send and
+  Stop controls, question answer card, and focus release (`Ctrl+Escape`). It
+  emits `ComposerAction` values only and does no file I/O and no PTY writes. It does not read dropped files
   or drop positions from egui input; the host file-drop router
   (`app/file_drop.rs` in the panel integration task) hit-tests
   `ComposerWidgetState::last_drop_rect`, sets `ComposerProps::file_drop_hovered`,

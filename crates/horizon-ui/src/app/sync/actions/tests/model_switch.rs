@@ -9,7 +9,7 @@ use horizon_core::{PanelKind, PanelOptions};
 use super::super::model_switch::ModelSwitchJob;
 use crate::app::test_support::test_app;
 
-fn codex_catalog() -> SyncAgentModelCatalog {
+pub(super) fn codex_catalog() -> SyncAgentModelCatalog {
     SyncAgentModelCatalog {
         node_id: String::new(),
         kind: SyncPanelKind::Codex as i32,
@@ -23,7 +23,7 @@ fn codex_catalog() -> SyncAgentModelCatalog {
     }
 }
 
-fn action(panel_id: &str, model_id: &str, effort: &str) -> SyncSetAgentModelAction {
+pub(super) fn action(panel_id: &str, model_id: &str, effort: &str) -> SyncSetAgentModelAction {
     SyncSetAgentModelAction {
         panel_id: panel_id.into(),
         model_id: model_id.into(),
@@ -210,7 +210,7 @@ fn home_model_switch_refuses_an_overlapping_change_for_another_panel_with_the_sa
 }
 
 /// The `Confirm` step that the home plans for `/model sonnet` in Claude Code.
-fn claude_sonnet_confirmation() -> Confirmation {
+pub(super) fn claude_sonnet_confirmation() -> Confirmation {
     let catalog = SyncAgentModelCatalog {
         node_id: String::new(),
         kind: SyncPanelKind::Claude as i32,

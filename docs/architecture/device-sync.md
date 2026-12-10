@@ -694,20 +694,48 @@ option (`SYNC-69`). An older peer ignores the new fields.
 
 An away device with the **Full access** role changes the model of a home agent
 with `BoardAction::SetAgentModel` (field `12`). The action names the panel, a
-model ID and an effort level from the catalog. The home refuses a value that
-is not in its catalog, an agent that is working and an agent kind that it does
-not support. Otherwise it types the agent's own command: Claude Code
-`/model <id>` and `/effort <level>`, Codex `/model <id> --reasoning=<level>`,
-and Agy `/model <id>-<level>`. When Claude Code asks `Switch model?` for the
-requested model, the home accepts it, and a `Kept model as` line ends the
-action with `Refused`. The home completes the action with `Delivered`
-only when the agent prints its confirmation line, and with the new outcome
-`Refused` and a detail when it does not. Claude Code names the model in its
-confirmation with the name from its catalog, for example `Set model to Opus
-4.6` for `claude-opus-4-6`, so the home waits for that name. A value counts
-only as a whole name: `Opus 4` does not take the line for `Opus 4.6`. Claude Code and Agy save each change
-as the default for new sessions, so the home puts their settings back after
-the change. The change applies to the running session only (`SYNC-70`).
+model ID and an effort level from the catalog. Both the remote action and the
+local model picker use the same decision function (`decide_model_switch`) and
+the same guarded PTY write path (`HorizonApp::write_composer_pty_bytes`).
+
+Before the home writes a byte to the panel, it returns `TargetMissing` when the
+panel is not on the home, and `Refused` with a detail in each of these states:
+
+- The agent kind does not support model changes (only Claude Code, Codex and
+  Agy do).
+- The model ID or the effort level is not in the home catalog for that agent
+  kind.
+- The agent works.
+- A permission prompt, an unrecognized prompt, an agent menu or a question is
+  open in the panel.
+- The agent process stopped.
+- A full-screen program uses the alternate screen of the terminal.
+- The agent terminal input field holds unsent text.
+- A Stop-restore clear runs on the panel.
+- Another model change runs for the panel, or for another panel that shares its
+  settings file.
+
+When none of those states apply, the home types the agent's own command: Claude
+Code `/model <id>` and `/effort <level>`, Codex
+`/model <id> --reasoning=<level>`, and Agy `/model <id>-<level>`. Before each
+delayed write step, the home examines the live panel state again
+(`model_switch_step_state_allowed`). Command steps accept only an idle panel
+(`WaitingForInput`). A confirmation answer to Claude Code's `Switch model?`
+question accepts only an idle panel or the parsed permission dialog. If the
+panel state changes between steps, or if Stop interrupts the panel, the home
+stops the switch with zero further bytes. The home then puts saved settings
+back and returns `Refused`, or `TargetMissing` when the panel closed.
+
+When Claude Code asks `Switch model?` for the requested model, the home accepts
+it, and a `Kept model as` line ends the action with `Refused`. The home
+completes the action with `Delivered` only when the agent prints its
+confirmation line, and with `Refused` and a detail when it does not. Claude
+Code names the model in its confirmation with the name from its catalog, for
+example `Set model to Opus 4.6` for `claude-opus-4-6`, so the home waits for
+that name. A value counts only as a whole name: `Opus 4` does not take the line
+for `Opus 4.6`. Claude Code and Agy save each change as the default for new
+sessions, so the home puts their settings back after the change. The change
+applies to the current session only (`SYNC-70`).
 
 Each `PanelSummary` of a Claude Code or Codex panel also carries the model ID
 and the effort level of the agent's last request: `agent_model` (field `27`)

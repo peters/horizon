@@ -25,6 +25,7 @@ mod fit_insets;
 mod machine_activity;
 mod mirror_engine;
 mod model_switch;
+mod model_switch_guards;
 mod panel_restart;
 mod panel_width;
 mod repo_clone_workspace;

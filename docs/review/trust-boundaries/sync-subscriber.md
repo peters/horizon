@@ -789,16 +789,33 @@ model and the effort level of one agent panel. The home runs it in
 `crates/horizon-core/src/sync/agent_model_switch.rs`. The model ID, the effort
 and the panel ID are untrusted.
 
-- **Only catalog values reach the terminal.** The home looks up the model and
-  the effort in the catalog that it published for the agent kind of the panel.
-  A value outside that catalog, an agent kind without a supported command, a
-  missing panel and a working agent give `Refused` or `TargetMissing` before a
-  key goes to the panel. Protocol validation already refuses a value with a
-  space, a control character or a leading `-`, so the agent cannot read extra
-  text as a prompt or an option.
-- **The keys are fixed.** The home sends Ctrl-U, the agent's own model command,
-  Escape where the agent opens a completion list, and Enter. Ctrl-U clears a
-  draft that the person typed in that agent's input line.
+- **Only catalog values reach the terminal, and only in safe states.** Both the
+  remote action and the local picker pass through `decide_model_switch`
+  (`crates/horizon-core/src/panel/conversation/model_picker.rs`) and write
+  through `HorizonApp::write_composer_pty_bytes`. The home looks up the model
+  and the effort in the catalog that it published for the agent kind of the
+  panel. Before any key goes to the panel, the home returns `TargetMissing` for
+  a missing panel, and `Refused` with a detail for an unsupported agent kind, a
+  value outside the catalog, a working agent, an open permission prompt or
+  unrecognized prompt, an open agent menu, an open question, a stopped agent, an
+  active alternate screen, unsent text in the agent terminal input field, an
+  active Stop-restore clear, or an active change for the panel or for another
+  panel that shares its settings file. Protocol validation already refuses a
+  value with a space, a control character or a leading `-`, so the agent cannot
+  read extra text as a prompt or an option.
+- **The keys are fixed and never wipe observed unsent text.** The home sends
+  Ctrl-U, the agent's own model command, Escape where the agent opens a
+  completion list, and Enter. When the reader observes unsent text in the agent
+  terminal input field, `decide_model_switch` refuses with zero bytes instead
+  of sending Ctrl-U; when the field is empty or unobserved, Ctrl-U guards the
+  start of the command line.
+- **Live state is checked before every delayed step.** Before each delayed
+  write step, `model_switch_step_state_allowed` examines the live panel state.
+  Command steps require `WaitingForInput`, and Claude Code's `Switch model?`
+  answer accepts `WaitingForInput` or `PermissionOpen(Parsed)`. If the state
+  changes between steps, or if Stop interrupts the panel, the home stops the
+  switch with zero further bytes, puts saved settings back and returns
+  `Refused` (or `TargetMissing` when the panel closed).
 - **The home answers one known question, once.** In a conversation with a
   prompt cache, Claude Code asks `Switch model?` before it changes the model.
   The home sends one Enter only when the screen shows that title and a

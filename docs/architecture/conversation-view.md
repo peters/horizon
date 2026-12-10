@@ -318,25 +318,28 @@ The conversation view has a text field below the conversation.
   models`, or `agy models`), clicking the chip opens an anchored model picker
   popup in `Order::Tooltip` above the focused panel, clamped inside the
   viewport, with main models, an **Effort** sub-page, a **More models**
-  sub-page, keyboard navigation (`Up`, `Down`, `Enter`, `Left`/`Backspace`,
-  `Esc`), and a session-only note. Pressing `Esc` or clicking outside closes the
-  popup, returns keyboard focus to the composer, keeps the draft, and writes
-  zero PTY bytes. One pure total function in `horizon-core`
-  (`decide_model_switch`) validates every choice over `(AgentKind,
-  PanelAgentState, card_open, draft_present, requested model and effort)`: only
-  an idle panel (`WaitingForInput`) with no open card, no active switch, no
-  Stop-restore clear, and no foreign terminal text produces a switch plan; an
-  already-active model and effort return `Unchanged` (zero bytes); any blocked
-  state returns `Refuse` with a visible reason (zero bytes) and keeps the draft.
-  Every PTY byte written by the model picker passes through the single guarded
-  composer write path (`HorizonApp::write_composer_pty_bytes`) and
-  `classify_interrupt_like_action`, checks live panel state before each delayed
-  step (`model_switch_step_state_allowed`), cancels on Stop, and restores
-  Claude Code's `settings.json` defaults (`model`, `modelSettings`,
-  `effortLevel`) off the UI thread so switches apply to that session only.
-  When no catalog is loaded, clicking the chip falls back to `/model` through
-  the same total write rule. Kinds without a recorded model command show a
-  read-only label when a model name is visible.
+  sub-page, keyboard navigation (`Up`, `Down`, `Enter`, `Right`,
+  `Left`/`Backspace`, `Esc`), and a session-only note. Pressing `Esc` or
+  clicking outside closes the popup, returns keyboard focus to the composer,
+  keeps the draft, and writes zero PTY bytes. One pure total function in
+  `horizon-core` (`decide_model_switch`) validates every choice over
+  `(AgentKind, PanelAgentState, card_open, draft_present, requested model and
+  effort)`: only an idle panel (`WaitingForInput`) with no open card, no active
+  switch, no Stop-restore clear, and no foreign terminal text produces a switch
+  plan; an already-active model and effort return `Unchanged` (zero bytes); any
+  blocked state returns `Refuse` with a visible reason (zero bytes) and keeps
+  the draft. Every PTY byte written by the model picker passes through the
+  single guarded composer write path (`HorizonApp::write_composer_pty_bytes`)
+  and `classify_interrupt_like_action`, checks live panel state before each
+  delayed step (`model_switch_step_state_allowed`), cancels on Stop, and
+  restores Claude Code (`settings.json` keys `model`, `modelSettings`,
+  `effortLevel`) and Agy defaults off the UI thread so switches apply to that
+  session only. Remote `SetAgentModel` actions from an away device use the same
+  `decide_model_switch`, `model_switch_step_state_allowed`, and
+  `HorizonApp::write_composer_pty_bytes` path (`SYNC-70`). When no catalog is
+  loaded (or on a remote mirror panel), clicking the chip falls back to
+  `/model` through the same total write rule. Kinds without a recorded model
+  command show a read-only label when a model name is visible.
 - An agent is in the working state from three sources: a position-verified live
   status row directly above the input box, a live `esc to interrupt` footer
   below the input box with no spinner row (in Claude Code or Codex when no
@@ -411,6 +414,11 @@ after a paste, `DelayedTerminalWrites::advance_due` checks the live terminal
 state again and drops the `\r` with an inline reason (restoring the draft) if
 the state changed (a question card or permission prompt opened, the card form
 changed, the agent started working or exited, or an alternate screen started).
+The **Model control** column below mirrors `plan_composer_action_with_prompt`
+(`OpenModelPicker` fallback when no catalog is loaded); catalog-backed choices
+from the anchored model picker and remote `SetAgentModel` actions route through
+`decide_model_switch`, `model_switch_step_state_allowed`, and
+`HorizonApp::write_composer_pty_bytes`.
 
 #### Stop restored-prompt recovery and non-empty input-field guard
 
@@ -443,9 +451,10 @@ by the reader's live `AgentInputField` observation
 - If the field holds foreign text (text that does not match what the composer
   last sent, such as text typed in Terminal view), Horizon never clears it.
   Desktop composer submits are refused with
-  `ComposerError::TerminalInputNotEmpty` until the field is empty. Direct
-  terminal input passes unchanged so the person can edit or clear the field in
-  Terminal view.
+  `ComposerError::TerminalInputNotEmpty`, and local or remote model switches
+  are refused with `ModelSwitchRefusal::TerminalInputNotEmpty` and zero bytes,
+  until the field is empty. Direct terminal input passes unchanged so the
+  person can edit or clear the field in Terminal view.
 - In Codex, a top-level `■ ` interrupt notice outside a tinted person band
   (such as `■ Conversation interrupted - use /feedback if something went wrong`)
   flushes the person bubble and renders as an agent notice line.
@@ -491,7 +500,10 @@ each `(PanelAgentState, ComposerKeyClass)` cell as `write / consume / draft`
 (`W` = write PTY bytes, `R` = refuse with inline reason, `-` = no write;
 `C` = consume event before text field, `P` = pass to text field;
 `D` = may change draft, `N` = draft unchanged). Both `plan_forwarded_key` and
-the composer widget derive their behavior from this table.
+the composer widget derive their behavior from this table. While the slash
+popup or anchored model picker popup is open, popup keys (`Up`, `Down`,
+`Enter`, `Right`, `Left`/`Backspace`, `Esc`) are consumed by the popup and
+write zero PTY bytes, including `Esc` while `Working`.
 
 | Panel state / card form | `SubmitText` | `ShiftEnterEmpty` | `OptionKey` | `Esc` / `CtrlC` | `ShiftTab` | `Tab` / `Left` / `Right` | `EnterEmpty` | `SpaceEmpty` | `ArrowUpDown` | `WhitespaceOnlyInput` | `DraftEdit` |
 |---|---|---|---|---|---|---|---|---|---|---|---|

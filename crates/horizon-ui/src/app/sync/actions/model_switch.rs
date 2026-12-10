@@ -13,8 +13,9 @@ use horizon_core::sync::{
     Confirmation, ModelSwitchPlan, SavedSettings, ScreenTally, SwitchStep, SyncInputOutcome, SyncSetAgentModelAction,
 };
 use horizon_core::{
-    AgentStatus, Config, ModelChangeState, ModelPickerRequest, ModelSwitchDecision, ModelSwitchInput, PanelAgentState,
-    PanelId, active_permission, active_question, decide_model_switch, model_switch_step_state_allowed,
+    AgentStatus, Config, ModelChangeState, ModelPickerRequest, ModelSwitchDecision, ModelSwitchInput,
+    ModelSwitchRefusal, PanelAgentState, PanelId, active_permission, active_question, decide_model_switch,
+    model_switch_step_state_allowed,
 };
 
 use crate::app::HorizonApp;
@@ -257,7 +258,7 @@ impl HorizonApp {
         let Some(kind) = kind else {
             return Some((
                 SyncInputOutcome::Refused,
-                "Model switching is not supported for this agent.".into(),
+                ModelSwitchRefusal::UnsupportedAgent.message().to_owned(),
             ));
         };
         let sync_kind = Config::to_sync_panel_kind(panel_kind);
@@ -319,7 +320,7 @@ impl HorizonApp {
     ) -> Option<(SyncInputOutcome, String)> {
         let refuse = |detail: &str| Some((SyncInputOutcome::Refused, detail.to_string()));
         if self.sync.has_active_model_switch(panel_id) {
-            return refuse("a model change for this agent is still running");
+            return refuse(ModelSwitchRefusal::SwitchInFlight.message());
         }
         if self.board.panel(panel_id).is_none() {
             return Some((SyncInputOutcome::TargetMissing, "panel not found on home".into()));

@@ -634,26 +634,29 @@ until validated.
   `AgentModelCache` (`crates/horizon-core/src/sync/agent_models.rs`, which
   validates model and effort identifiers with `is_valid_agent_model_id` and
   `is_valid_agent_effort`, sanitizes and bounds labels on UTF-8 character
-  boundaries, and bounds entry counts). Every model or effort
-  selection passes through the pure total function `decide_model_switch` in
+  boundaries, and bounds entry counts). Every model or effort selection for
+  both the local picker and remote `SetAgentModel` actions
+  (`crates/horizon-ui/src/app/sync/actions/model_switch.rs`, see
+  `docs/review/trust-boundaries/sync-subscriber.md`) passes through the pure
+  total function `decide_model_switch` in
   `crates/horizon-core/src/panel/conversation/model_picker.rs`, which refuses
   any non-idle state, open card, in-flight switch, active Stop-restore clear,
   or foreign terminal input text with zero PTY bytes. Every byte emitted by a
   switch plan (`plan_model_switch` or `plan_claude_effort_switch` in
   `crates/horizon-core/src/sync/agent_model_switch.rs`) flows through the
   single guarded composer write path (`HorizonApp::write_composer_pty_bytes`)
-  and `classify_interrupt_like_action`, re-validates live panel state before
-  every step (`model_switch_step_state_allowed`), cancels on Stop, keeps any
-  composer draft, and restores Claude Code `settings.json` keys (`model`,
-  `modelSettings`, `effortLevel`) off the UI thread so switches stay
-  session-only. Pressing `Esc` or clicking outside closes the popup without
-  writing to the PTY or interrupting a working turn. When no catalog is loaded,
-  clicking the chip sends only the static `/model` command through
-  `plan_composer_action_with_prompt` and the checked delayed-write state
-  machine. Stated limit: a catalog entry whose identifier passes syntax
+  and `classify_interrupt_like_action`, checks live panel state before every
+  step (`model_switch_step_state_allowed`), cancels on Stop, keeps any composer
+  draft, and restores Claude Code (`settings.json` keys `model`,
+  `modelSettings`, `effortLevel`) and Agy defaults off the UI thread so
+  switches stay session-only. Pressing `Esc` or clicking outside closes the
+  popup without writing to the PTY or interrupting a working turn. When no
+  catalog is loaded, clicking the chip sends only the static `/model` command
+  through `plan_composer_action_with_prompt` and the checked delayed-write
+  state machine. Stated limit: a catalog entry whose identifier passes syntax
   validation can still be rejected at runtime by the agent program; Horizon
   surfaces the refusal when confirmation does not arrive, restores saved
-  Claude defaults, and leaves the session usable.
+  defaults, and leaves the session usable.
 - **Device Sync safety while a permission prompt is open.** Carrying
   `permission_prompt` on `conversation-v1` is a later change. Wire encoding
   refuses documents with an active `permission_prompt`, `ConversationPublisher`
@@ -678,7 +681,9 @@ until validated.
   and only in bounded screen-confirmed rounds (at most `MAX_CLEAR_ROUNDS = 8`
   rounds of at most `MAX_CLEAR_PRESSES_PER_ROUND = 16` presses). Foreign text
   typed in Terminal view is never cleared and causes desktop composer submits
-  to be refused with `ComposerError::TerminalInputNotEmpty`.
+  to be refused with `ComposerError::TerminalInputNotEmpty` and local or remote
+  model switches to be refused with `ModelSwitchRefusal::TerminalInputNotEmpty`
+  and zero PTY bytes.
 
 ## What the composer integration does not guarantee
 
