@@ -183,7 +183,9 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `PanelSummary.last_activity_at_ms` (field `35`) after protocol sanitization
   as a home-side display and sort hint, and relays
   `PanelSummary.agent_update_wait` (field `36`, `SYNC-150`) after protocol
-  sanitization as a home-side display hint.
+  sanitization as a home-side display hint. It relays
+  `PanelSummary.agent_context_tokens` (field `37`) and
+  `agent_cache_expires_at_ms` (field `38`, `SYNC-151`) in the same way.
 - **Browser and device frames stay RAM-only with bounded LRU storage, demand aggregation, and lower outbound priority.**
   `BrowserFrameCache` and `DeviceFrameCache` (backed by `FrameCache` in
   `crates/horizon-hub/src/frame_relay.rs`) store either the newest latest-slot

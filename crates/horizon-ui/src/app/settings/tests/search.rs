@@ -107,3 +107,33 @@ fn search_filter_matches_labels_and_keywords_case_insensitively() {
         "group labels hide while a search query is active"
     );
 }
+
+#[test]
+fn search_filter_matches_wide_terminal_keywords_only_when_conversation_view_on() {
+    use super::super::menu::{SECTIONS, SettingsTab, section_matches_query};
+
+    let matching = |q: &str, conversation_view: bool| -> Vec<SettingsTab> {
+        SECTIONS
+            .iter()
+            .filter(|section| section_matches_query(section, q, conversation_view))
+            .map(|section| section.tab)
+            .collect()
+    };
+
+    for keyword in ["wide", "columns", "scaled", "Keep a wide terminal in agent panels"] {
+        assert!(
+            !matching(keyword, false).contains(&SettingsTab::Agents),
+            "keyword {keyword:?} must not match Agents while conversation_view is off"
+        );
+        assert!(
+            matching(keyword, true).contains(&SettingsTab::Agents),
+            "keyword {keyword:?} must match Agents when conversation_view is on"
+        );
+    }
+    for keyword in ["terminal", "width"] {
+        assert!(
+            matching(keyword, true).contains(&SettingsTab::Agents),
+            "keyword {keyword:?} must match Agents when conversation_view is on"
+        );
+    }
+}

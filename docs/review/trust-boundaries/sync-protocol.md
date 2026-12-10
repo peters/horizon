@@ -185,6 +185,14 @@ input.
   `sanitize_panel_summary` also maps unknown `PanelSummary.agent_update_wait`
   (field `36`, `SYNC-150`) values to `AGENT_UPDATE_WAIT_NONE` (`0`); the value
   is a display hint only and older peers ignore field `36` cleanly.
+  `sanitize_panel_summary` applies `sanitize_agent_context` to
+  `PanelSummary.agent_context_tokens` (field `37`) and
+  `agent_cache_expires_at_ms` (field `38`, `SYNC-151`): a size of `0` or above
+  `MAX_AGENT_CONTEXT_TOKENS` clears both values, and a time later than the
+  current time plus `MAX_AGENT_CACHE_LIFETIME_MS` and
+  `MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS` becomes `0`. A time in the past stays,
+  because it tells that the cache ended. The values are display hints only and
+  older peers ignore the two fields cleanly.
   `sanitize_board_action` validates every `BoardAction` variant: identifiers use
   `validate_sync_id`, coordinates stay finite within `MAX_COORDINATE_MAGNITUDE`
   with non-negative panel sizes, `CreatePanel.command` stays within

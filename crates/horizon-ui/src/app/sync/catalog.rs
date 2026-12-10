@@ -5,10 +5,11 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
-use horizon_core::agent_work::{AgentBrief, BlockedCause, PromptDetail};
+use horizon_core::agent_work::{AgentBrief, AgentContextUse, BlockedCause, PromptDetail};
 
 use horizon_core::browser::manifest::live_host;
 use horizon_core::conversation_assets::PanelConversationAssetSource;
+use horizon_core::sync::SyncPanelSummary;
 use horizon_core::sync::{
     SyncAgentUpdateWait, SyncMachineSummary, SyncNodeCatalog, SyncPanelRegistration, SyncWorkspaceSummary,
     validate_sync_id,
@@ -67,6 +68,32 @@ fn effective_brief_for_publish(
             }
         }
         (None, None) => None,
+    }
+}
+
+/// The context use to publish for a panel. While the agent works, each request changes the size, so a changed
+/// value waits for [`BRIEF_REPUBLISH_INTERVAL`] like a brief. After the turn, the value goes out at once: an away
+/// device needs the cache time of the last request.
+fn effective_context_for_publish(
+    current: Option<AgentContextUse>,
+    working: bool,
+    last: Option<&(AgentContextUse, Instant)>,
+    now: Instant,
+) -> Option<AgentContextUse> {
+    match (current, last) {
+        (Some(cur), Some((prev, published_at)))
+            if working && *prev != cur && now.saturating_duration_since(*published_at) < BRIEF_REPUBLISH_INTERVAL =>
+        {
+            Some(*prev)
+        }
+        (cur, _) => cur,
+    }
+}
+
+fn set_summary_context(summary: &mut SyncPanelSummary, context: Option<AgentContextUse>) {
+    if let Some(context) = context {
+        summary.agent_context_tokens = context.context_tokens;
+        summary.agent_cache_expires_at_ms = context.cache_expires_at_ms.unwrap_or(0);
     }
 }
 
@@ -185,6 +212,21 @@ fn hash_browser_panel_meta(panel: &Panel, available_browser_engines: &[i32], h: 
 }
 
 impl HorizonApp {
+    /// The context use of the panel `local_id` that the next catalog carries, after the hold of a working agent.
+    fn context_for_publish(
+        &self,
+        local_id: &str,
+        attention: horizon_core::Attention,
+        now: Instant,
+    ) -> Option<AgentContextUse> {
+        effective_context_for_publish(
+            self.attention.git_facts(local_id).and_then(|facts| facts.context_use),
+            attention == horizon_core::Attention::Working,
+            self.sync.published_contexts.get(local_id),
+            now,
+        )
+    }
+
     fn raw_sync_panel_owner_actor<'a>(&'a self, panel: &'a Panel) -> Option<&'a str> {
         match panel.kind {
             PanelKind::Browser => panel.browser().and_then(|br| br.owner.as_deref()),
@@ -301,6 +343,7 @@ impl HorizonApp {
                     .and_then(|facts| facts.model_in_use.as_ref())
                     .map(|m| (m.model.as_str(), m.effort.as_str()))
                     .hash(&mut h);
+                self.context_for_publish(&p.local_id, att, now).hash(&mut h);
                 hash_browser_panel_meta(p, available_browser_engines, &mut h);
                 self.hash_device_panel_meta(p, &mut h);
                 let owner = self.resolve_sync_owner_panel(p, &panel_by_id, &live_ws_ids);
@@ -470,6 +513,7 @@ impl HorizonApp {
         let now_ms = u64::try_from(horizon_core::current_unix_millis()).unwrap_or(0);
         let mut next_published_owners: HashMap<PanelId, (String, u64)> = HashMap::new();
         let mut next_published_briefs: HashMap<String, (AgentBrief, Instant)> = HashMap::new();
+        let mut next_contexts: HashMap<String, (AgentContextUse, Instant)> = HashMap::new();
         let mut next_published_prompt_details: HashMap<String, (PromptDetail, Instant)> = HashMap::new();
         let total_panels: usize = planned.iter().map(|w| w.panels.len()).sum();
         let mut panels = Vec::with_capacity(total_panels);
@@ -497,6 +541,9 @@ impl HorizonApp {
                     .git_facts(&local_id)
                     .and_then(|facts| facts.model_in_use.as_ref())
                     .cloned();
+                let prev_context = self.sync.published_contexts.get(&local_id);
+                let context = self.context_for_publish(&local_id, att_info.0, now);
+                record_throttled_publish(&local_id, context.as_ref(), prev_context, now, &mut next_contexts);
                 let prev_brief = self.sync.published_briefs.get(&local_id);
                 let brief = effective_brief_for_publish(self.attention.brief(&local_id), prev_brief, now);
                 record_throttled_publish(&local_id, brief.as_ref(), prev_brief, now, &mut next_published_briefs);
@@ -538,11 +585,13 @@ impl HorizonApp {
                     reg.summary.agent_model = in_use.model;
                     reg.summary.agent_effort = in_use.effort;
                 }
+                set_summary_context(&mut reg.summary, context);
                 panels.push(reg);
             }
         }
         self.sync.published_owners = next_published_owners;
         self.sync.published_briefs = next_published_briefs;
+        self.sync.published_contexts = next_contexts;
         self.sync.published_prompt_details = next_published_prompt_details;
         panels
     }
@@ -660,6 +709,7 @@ impl super::SyncController {
 mod tests {
     use horizon_core::{PanelKind, PanelOptions};
 
+    use super::*;
     use crate::app::test_support::test_app;
 
     #[test]
@@ -702,5 +752,40 @@ mod tests {
             .expect("updated panel upload scope");
         assert_eq!(scope2.node_id(), "tide-home-b");
         assert_eq!(scope2.panel_id(), panel_local_id);
+    }
+
+    fn context(tokens: u64) -> AgentContextUse {
+        AgentContextUse {
+            context_tokens: tokens,
+            cache_expires_at_ms: Some(1_796_904_300_000),
+        }
+    }
+
+    #[test]
+    fn a_changed_context_waits_while_the_agent_works_and_goes_out_at_once_after_the_turn() {
+        let t0 = Instant::now();
+        let published = (context(200_000), t0);
+        let soon = t0 + Duration::from_millis(900);
+        let later = t0 + BRIEF_REPUBLISH_INTERVAL;
+
+        assert_eq!(
+            effective_context_for_publish(Some(context(1)), true, None, t0),
+            Some(context(1))
+        );
+        assert_eq!(
+            effective_context_for_publish(Some(context(204_000)), true, Some(&published), soon),
+            Some(context(200_000)),
+            "a new request of a working agent waits for the interval"
+        );
+        assert_eq!(
+            effective_context_for_publish(Some(context(204_000)), true, Some(&published), later),
+            Some(context(204_000))
+        );
+        assert_eq!(
+            effective_context_for_publish(Some(context(204_000)), false, Some(&published), soon),
+            Some(context(204_000)),
+            "the last request of a turn goes out at once"
+        );
+        assert_eq!(effective_context_for_publish(None, true, Some(&published), soon), None);
     }
 }

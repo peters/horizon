@@ -210,13 +210,15 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `board.rs` can stay focused on production orchestration.
 - `panel.rs` owns panel models and content access; explicit restart logic lives
   in `panel/lifecycle.rs`. `panel/conversation/` (`mod.rs`, `source.rs`, `extract.rs`,
-  `grid_copy.rs`, `scroll_tracker.rs`, `anchors.rs`, `worker.rs`, and `tests/`)
+  `grid_copy.rs`, `scroll_tracker.rs`, `anchors.rs`, `worker.rs`, `paging.rs`,
+  `paging/{copy,seam_join,slide_bridge,store_ops,worker_state}.rs`, and `tests/`)
   splits orchestration (`PanelView`, `Panel` accessors, and re-exports in `mod.rs`)
-  from `ConversationSource` and `ConversationFallback` in `source.rs`, alongside
-  `ConversationScrollTracker`, bounded cell snapshotting
+  from `ConversationSource` and `ConversationFallback` in `source.rs`, on-demand
+  scrollback paging and worker-only `PagedDocument` state in `paging.rs` and
+  `paging/`, alongside `ConversationScrollTracker`, bounded cell snapshotting
   reusing `terminal/ansi_export.rs` color and attribute mapping, and the single
-  `horizon-conversation` background worker with per-panel coalescing and
-  non-blocking drop. `panel/spawn.rs` keeps content selection and command
+  `horizon-conversation` background worker with per-panel tail and page-job
+  queues, coalescing, and non-blocking drop. `panel/spawn.rs` keeps content selection and command
   resolution, while `panel/spawn/terminal.rs` owns terminal construction,
   transcript restoration and disconnected/failure snapshots. Remote client views
   retain an execution reference independently of visual workspace membership;

@@ -12,7 +12,7 @@ owner: horizon
 
 ## 1. Purpose
 
-This procedure proves that the panel head renders and behaves as specified in both themes, for one-row and two-row heads, for every attention and SSH state, across narrow and wide panels, across zoom levels, on mirrored panels, with the Linux Cast button, and with the context readout of a Claude Code panel.
+This procedure proves that the panel head renders and behaves as specified in both themes, for one-row and two-row heads, for every attention and SSH state, across narrow and wide panels, across zoom levels, on mirrored panels, with the Linux Cast button, and with the context readout of a Claude Code panel, local and mirrored.
 
 ## 2. Applicability
 
@@ -150,9 +150,37 @@ The readout shows the context size of the last request of the agent and the stat
 
    Result: The two panels show no readout and no `Context` pair.
 
+### 5.10 `PTB-10` - Context readout of a mirrored panel
+
+This task needs a home and an away desktop that is connected to it, as in [the away screens procedure](sync-away-screens.md). The home has the Claude Code panel of `PTB-09`.
+
+1. On the home, do `PTB-09` step 1. Look at the mirror of the panel on the away desktop.
+
+   Result: In less than 5 seconds, row 1 of the mirrored panel shows `231k` after the title, in the dim color. A mirrored panel shows no session id.
+
+2. Wait until 5 minutes after the `timestamp` of the record. Do not touch the two computers.
+
+   Result: The readout of the mirrored panel changes to `231k cold` in yellow with no input.
+
+3. Click **Details** on the mirrored panel.
+
+   Result: The drawer shows a `Context` pair with the value `231k tokens, prompt cache ended <time> ago`.
+
+4. On the home, do `PTB-09` step 6 (the compaction record).
+
+   Result: The readout of the mirrored panel changes to `47k` in the dim color.
+
+5. Read the panel row of the hub of the home:
+
+   ```sh
+   sqlite3 "$HORIZON_HOME/sync-home.sqlite" "SELECT panel_id, length(proto) FROM panels"
+   ```
+
+   Result: The row of the panel is there. A shell panel of the home shows no readout on the away desktop.
+
 ## 6. Pass criteria
 
-- All tasks `PTB-01` through `PTB-09` produce the stated results in dark and light themes.
+- All tasks `PTB-01` through `PTB-10` produce the stated results in dark and light themes.
 - No text, status mark, chip, or button overlaps at any width from 320 to 2000.
 
 ## 7. Cleanup

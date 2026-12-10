@@ -9,11 +9,16 @@ use std::time::{Duration, Instant};
 
 use horizon_conversation::reader::TerminalLines;
 use horizon_conversation::{
-    AgentInputField, AgentKind, ConversationDocument, IncrementalDocumentBuilder, InterruptMarker, ModelInfo,
-    extract_agent_input_field, extract_interrupt_marker, extract_model_info,
+    AgentInputField, AgentKind, ConversationDocument, IncrementalDocumentBuilder, InterruptMarker, LineRange,
+    ModelInfo, extract_agent_input_field, extract_interrupt_marker, extract_model_info,
 };
 
 use super::extract::GridSnapshot;
+#[cfg(test)]
+use super::paging::worker_state::WorkerThreadOpHook;
+use super::paging::worker_state::{
+    LoadOlderPagePayload, PageJobOutcome, PagedTailOutcome, PanelPagedState, empty_page_outcome,
+};
 use crate::panel::PanelId;
 
 /// Maximum number of distinct panels waiting in the conversation worker queue.
@@ -27,12 +32,26 @@ pub type RepaintHook = Arc<dyn Fn() + Send + Sync>;
 type BuildFn =
     Arc<dyn Fn(AgentKind, &TerminalLines, Option<&ConversationDocument>) -> ConversationDocument + Send + Sync>;
 
+#[cfg(test)]
+pub(crate) type PageJobHook = Arc<dyn Fn(PanelId, u64) + Send + Sync>;
+
 pub(crate) struct BuildRequest {
     pub(crate) panel_id: PanelId,
     pub(crate) request_seq: u64,
     pub(crate) agent_kind: AgentKind,
     pub(crate) snapshot: GridSnapshot,
     pub(crate) reply_tx: Sender<BuildOutcome>,
+    pub(crate) repaint: Option<RepaintHook>,
+}
+
+pub(crate) struct PagedTailRequest {
+    pub(crate) panel_id: PanelId,
+    pub(crate) request_seq: u64,
+    pub(crate) reset_epoch: u64,
+    pub(crate) max_older_pages: usize,
+    pub(crate) agent_kind: AgentKind,
+    pub(crate) snapshot: GridSnapshot,
+    pub(crate) reply_tx: Sender<SourceWorkerOutcome>,
     pub(crate) repaint: Option<RepaintHook>,
 }
 
@@ -45,14 +64,98 @@ pub(crate) struct BuildOutcome {
     pub(crate) changed: bool,
 }
 
+pub(crate) enum SourceWorkerOutcome {
+    Tail {
+        outcome: BuildOutcome,
+        paged: Box<PagedTailOutcome>,
+    },
+    Page(PageJobOutcome),
+}
+
+pub(crate) enum PageJobKind {
+    LoadOlder(LoadOlderPagePayload),
+    ReleaseOutside {
+        keep_range: LineRange,
+        max_older_pages: usize,
+    },
+}
+
+pub(crate) struct PageJob {
+    pub(crate) panel_id: PanelId,
+    pub(crate) job_id: u64,
+    pub(crate) reset_epoch: u64,
+    pub(crate) page_load_epoch: u64,
+    pub(crate) ui_snapshot_seq: u64,
+    pub(crate) kind: PageJobKind,
+    pub(crate) reply_tx: Sender<SourceWorkerOutcome>,
+    pub(crate) repaint: Option<RepaintHook>,
+}
+
+enum TailBuildJob {
+    Plain(BuildRequest),
+    Paged(PagedTailRequest),
+}
+
+impl TailBuildJob {
+    const fn panel_id(&self) -> PanelId {
+        match self {
+            Self::Plain(req) => req.panel_id,
+            Self::Paged(req) => req.panel_id,
+        }
+    }
+}
+
+enum DequeuedWork {
+    Tail(TailBuildJob),
+    Page(PageJob),
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct PanelEpochs {
+    reset_epoch: u64,
+    page_load_epoch: u64,
+}
+
 #[derive(Default)]
 struct WorkerState {
-    queued: HashMap<PanelId, BuildRequest>,
+    queued: HashMap<PanelId, TailBuildJob>,
     order: VecDeque<PanelId>,
+    /// Separate per-panel page-job queue beside the live tail build queue (F14).
+    page_queued: HashMap<PanelId, PageJob>,
+    page_order: VecDeque<PanelId>,
+    /// Live per-panel epochs updated synchronously on submission/invalidation so
+    /// the worker refuses stale jobs BEFORE mutating its page store (R-a).
+    panel_epochs: HashMap<PanelId, PanelEpochs>,
     clear_cache: HashSet<PanelId>,
+    clear_pages: HashSet<PanelId>,
     running: bool,
     busy: bool,
     shutdown: bool,
+}
+
+impl WorkerState {
+    fn advance_reset_epoch(&mut self, panel_id: PanelId, reset_epoch: u64) {
+        let entry = self.panel_epochs.entry(panel_id).or_default();
+        entry.reset_epoch = entry.reset_epoch.max(reset_epoch);
+    }
+
+    fn advance_panel_epochs(&mut self, panel_id: PanelId, reset_epoch: u64, page_load_epoch: u64) {
+        let entry = self.panel_epochs.entry(panel_id).or_default();
+        entry.reset_epoch = entry.reset_epoch.max(reset_epoch);
+        entry.page_load_epoch = entry.page_load_epoch.max(page_load_epoch);
+    }
+
+    fn is_tail_stale(&self, panel_id: PanelId, reset_epoch: u64) -> bool {
+        self.panel_epochs
+            .get(&panel_id)
+            .is_some_and(|live| reset_epoch < live.reset_epoch)
+    }
+
+    fn is_page_job_stale(&self, panel_id: PanelId, reset_epoch: u64, page_load_epoch: u64) -> bool {
+        self.panel_epochs
+            .get(&panel_id)
+            .is_some_and(|live| reset_epoch < live.reset_epoch || page_load_epoch < live.page_load_epoch)
+    }
 }
 
 struct WorkerShared {
@@ -60,7 +163,13 @@ struct WorkerShared {
     changed: Condvar,
     queue_limit: usize,
     #[cfg(test)]
+    manual_step: bool,
+    #[cfg(test)]
     custom_build_fn: Option<BuildFn>,
+    #[cfg(test)]
+    op_hook: Option<WorkerThreadOpHook>,
+    #[cfg(test)]
+    page_hook: Option<PageJobHook>,
 }
 
 impl WorkerShared {
@@ -101,13 +210,47 @@ impl ConversationWorker {
 
     #[cfg(test)]
     pub(crate) fn with_builder(queue_limit: usize, build_fn: BuildFn) -> Self {
+        Self::with_test_hooks(queue_limit, Some(build_fn), None, None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_test_hooks(
+        queue_limit: usize,
+        build_fn: Option<BuildFn>,
+        op_hook: Option<WorkerThreadOpHook>,
+        page_hook: Option<PageJobHook>,
+    ) -> Self {
         Self {
             shared: Arc::new(WorkerShared {
                 state: Mutex::new(WorkerState::default()),
                 changed: Condvar::new(),
                 queue_limit: queue_limit.max(1),
-                custom_build_fn: Some(build_fn),
+                manual_step: false,
+                custom_build_fn: build_fn,
+                op_hook,
+                page_hook,
             }),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_stepped() -> SteppedWorkerHarness {
+        let worker = Self {
+            shared: Arc::new(WorkerShared {
+                state: Mutex::new(WorkerState::default()),
+                changed: Condvar::new(),
+                queue_limit: CONVERSATION_WORKER_QUEUE_LIMIT,
+                manual_step: true,
+                custom_build_fn: None,
+                op_hook: None,
+                page_hook: None,
+            }),
+        };
+        SteppedWorkerHarness {
+            worker,
+            caches: WorkerCaches::default(),
+            in_flight: None,
+            last_was_page: false,
         }
     }
 
@@ -118,30 +261,53 @@ impl ConversationWorker {
                 changed: Condvar::new(),
                 queue_limit,
                 #[cfg(test)]
+                manual_step: false,
+                #[cfg(test)]
                 custom_build_fn: None,
+                #[cfg(test)]
+                op_hook: None,
+                #[cfg(test)]
+                page_hook: None,
             }),
         }
     }
 
-    /// Submit a build request for `req.panel_id`.
+    /// Submit a plain tail build request for `req.panel_id`.
     ///
     /// If a request for the same panel is already queued, it is replaced in
     /// place without growing the queue. Returns `false` if the worker has shut
     /// down or the bounded queue is full for a new panel.
     pub(crate) fn submit(&self, req: BuildRequest) -> bool {
+        self.submit_tail_job(TailBuildJob::Plain(req))
+    }
+
+    /// Submit a tail build request carrying paged history tracking for
+    /// [`super::ConversationSource`].
+    pub(crate) fn submit_paged_tail(&self, req: PagedTailRequest) -> bool {
+        self.submit_tail_job(TailBuildJob::Paged(req))
+    }
+
+    fn submit_tail_job(&self, job: TailBuildJob) -> bool {
         let mut state = self.shared.lock();
         if state.shutdown {
             return false;
         }
-        let panel_id = req.panel_id;
+        let panel_id = job.panel_id();
+        let paged_reset_epoch = match &job {
+            TailBuildJob::Plain(_) => None,
+            TailBuildJob::Paged(req) => Some(req.reset_epoch),
+        };
         if let Some(existing) = state.queued.get_mut(&panel_id) {
-            *existing = req;
+            *existing = job;
         } else {
             if state.queued.len() >= self.shared.queue_limit {
                 return false;
             }
             state.order.push_back(panel_id);
-            state.queued.insert(panel_id, req);
+            state.queued.insert(panel_id, job);
+        }
+        if let Some(reset_epoch) = paged_reset_epoch {
+            state.advance_reset_epoch(panel_id, reset_epoch);
         }
         self.ensure_started(&mut state);
         drop(state);
@@ -149,22 +315,65 @@ impl ConversationWorker {
         true
     }
 
-    /// Drop any queued build for `panel_id` and clear its cached previous
-    /// document on the worker thread.
+    /// Submit an older-history page load or window release job into the
+    /// bounded page queue beside the main tail build queue (F14).
+    pub(crate) fn submit_page_job(&self, job: PageJob) -> bool {
+        let mut state = self.shared.lock();
+        if state.shutdown {
+            return false;
+        }
+        let panel_id = job.panel_id;
+        let reset_epoch = job.reset_epoch;
+        let page_load_epoch = job.page_load_epoch;
+        if let Some(existing) = state.page_queued.get_mut(&panel_id) {
+            *existing = job;
+        } else {
+            if state.page_queued.len() >= self.shared.queue_limit {
+                return false;
+            }
+            state.page_order.push_back(panel_id);
+            state.page_queued.insert(panel_id, job);
+        }
+        state.advance_panel_epochs(panel_id, reset_epoch, page_load_epoch);
+        self.ensure_started(&mut state);
+        drop(state);
+        self.shared.changed.notify_one();
+        true
+    }
+
+    /// Drop any queued build and page job for `panel_id` and clear its cached
+    /// state on the worker thread.
     pub fn cancel_panel(&self, panel_id: PanelId) {
         let mut state = self.shared.lock();
         state.queued.remove(&panel_id);
+        state.page_queued.remove(&panel_id);
         state.clear_cache.insert(panel_id);
         drop(state);
         self.shared.changed.notify_one();
     }
 
-    /// Signal the worker thread to exit without waiting for any in-flight build.
+    /// Drop any queued page job for `panel_id`, advance its live worker-side
+    /// epochs so any in-flight job refuses to mutate before returning (R-a),
+    /// and clear its worker-side paged history state without discarding its
+    /// tail builder.
+    pub(crate) fn cancel_page_jobs(&self, panel_id: PanelId, reset_epoch: u64, page_load_epoch: u64) {
+        let mut state = self.shared.lock();
+        state.page_queued.remove(&panel_id);
+        state.clear_pages.insert(panel_id);
+        state.advance_panel_epochs(panel_id, reset_epoch, page_load_epoch);
+        drop(state);
+        self.shared.changed.notify_one();
+    }
+
+    /// Signal the worker thread to exit without waiting for any in-flight build
+    /// or page job.
     pub fn shutdown(&self) {
         let mut state = self.shared.lock();
         state.shutdown = true;
         state.queued.clear();
         state.order.clear();
+        state.page_queued.clear();
+        state.page_order.clear();
         drop(state);
         self.shared.changed.notify_all();
     }
@@ -178,6 +387,8 @@ impl ConversationWorker {
         state.shutdown = true;
         state.queued.clear();
         state.order.clear();
+        state.page_queued.clear();
+        state.page_order.clear();
         self.shared.changed.notify_all();
 
         while state.running {
@@ -194,13 +405,14 @@ impl ConversationWorker {
         true
     }
 
-    /// Wait up to `timeout` until every queued build has finished, including
-    /// its trailing repaint hook. Returns `true` when the worker is idle.
+    /// Wait up to `timeout` until every queued tail build and page job has
+    /// finished, including its trailing repaint hook. Returns `true` when the
+    /// worker is idle (F8).
     #[must_use]
     pub fn wait_until_idle(&self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         let mut state = self.shared.lock();
-        while state.running && (!state.queued.is_empty() || state.busy) {
+        while state.running && (!state.queued.is_empty() || !state.page_queued.is_empty() || state.busy) {
             let Some(left) = deadline.checked_duration_since(Instant::now()) else {
                 return false;
             };
@@ -221,6 +433,10 @@ impl ConversationWorker {
     }
 
     fn ensure_started(&self, state: &mut WorkerState) {
+        #[cfg(test)]
+        if self.shared.manual_step {
+            return;
+        }
         if state.running {
             return;
         }
@@ -256,16 +472,34 @@ impl Drop for RunningGuard<'_> {
     }
 }
 
+#[derive(Default)]
+struct WorkerCaches {
+    last_docs: HashMap<PanelId, Arc<ConversationDocument>>,
+    incremental_builders: HashMap<PanelId, (AgentKind, IncrementalDocumentBuilder)>,
+    last_models: HashMap<PanelId, Option<ModelInfo>>,
+    last_interrupts: HashMap<PanelId, Option<InterruptMarker>>,
+    last_input_fields: HashMap<PanelId, AgentInputField>,
+    paged_states: HashMap<PanelId, PanelPagedState>,
+}
+
+impl WorkerCaches {
+    fn clear_panel(&mut self, panel_id: PanelId) {
+        self.last_docs.remove(&panel_id);
+        self.incremental_builders.remove(&panel_id);
+        self.last_models.remove(&panel_id);
+        self.last_interrupts.remove(&panel_id);
+        self.last_input_fields.remove(&panel_id);
+        self.paged_states.remove(&panel_id);
+    }
+}
+
 fn worker_loop(shared: &WorkerShared) {
     let _guard = RunningGuard { shared };
-    let mut last_docs: HashMap<PanelId, Arc<ConversationDocument>> = HashMap::new();
-    let mut incremental_builders: HashMap<PanelId, (AgentKind, IncrementalDocumentBuilder)> = HashMap::new();
-    let mut last_models: HashMap<PanelId, Option<ModelInfo>> = HashMap::new();
-    let mut last_interrupts: HashMap<PanelId, Option<InterruptMarker>> = HashMap::new();
-    let mut last_input_fields: HashMap<PanelId, AgentInputField> = HashMap::new();
+    let mut caches = WorkerCaches::default();
+    let mut last_was_page = false;
 
     loop {
-        let req = {
+        let work = {
             let mut state = shared.lock();
             if state.busy {
                 state.busy = false;
@@ -273,92 +507,306 @@ fn worker_loop(shared: &WorkerShared) {
             }
             loop {
                 if !state.clear_cache.is_empty() {
-                    for panel_id in state.clear_cache.drain() {
-                        last_docs.remove(&panel_id);
-                        incremental_builders.remove(&panel_id);
-                        last_models.remove(&panel_id);
-                        last_interrupts.remove(&panel_id);
-                        last_input_fields.remove(&panel_id);
+                    let cleared: Vec<PanelId> = state.clear_cache.drain().collect();
+                    for panel_id in cleared {
+                        caches.clear_panel(panel_id);
+                        if !state.queued.contains_key(&panel_id) && !state.page_queued.contains_key(&panel_id) {
+                            state.panel_epochs.remove(&panel_id);
+                        }
+                    }
+                }
+                if !state.clear_pages.is_empty() {
+                    for panel_id in state.clear_pages.drain() {
+                        caches.paged_states.remove(&panel_id);
                     }
                 }
                 if state.shutdown {
                     return;
                 }
-                if let Some(req) = pop_next_request(&mut state) {
+                if let Some(work) = pop_next_work(&mut state, last_was_page) {
                     state.busy = true;
-                    break req;
+                    break work;
                 }
                 state = shared.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
             }
         };
 
-        let lines = req.snapshot.into_terminal_lines();
-        let previous = last_docs.get(&req.panel_id);
-        let built = {
-            #[cfg(test)]
-            if let Some(custom) = &shared.custom_build_fn {
-                custom(req.agent_kind, &lines, previous.map(Arc::as_ref))
-            } else {
-                build_incremental(&mut incremental_builders, req.panel_id, req.agent_kind, &lines)
+        match work {
+            DequeuedWork::Tail(job) => {
+                last_was_page = false;
+                if !process_tail_job(shared, &mut caches, job) {
+                    return;
+                }
             }
-            #[cfg(not(test))]
-            {
-                build_incremental(&mut incremental_builders, req.panel_id, req.agent_kind, &lines)
+            DequeuedWork::Page(job) => {
+                last_was_page = true;
+                if !process_page_job(shared, &mut caches, job) {
+                    return;
+                }
             }
-        };
-        let model_info = extract_model_info(req.agent_kind, &lines);
-        let interrupt_marker = extract_interrupt_marker(req.agent_kind, &lines);
-        let input_field = extract_agent_input_field(req.agent_kind, &lines);
-        let model_changed = last_models.get(&req.panel_id).is_none_or(|prev| prev != &model_info);
-        let interrupt_changed = last_interrupts
-            .get(&req.panel_id)
-            .is_none_or(|prev| prev != &interrupt_marker);
-        let input_field_changed = last_input_fields
-            .get(&req.panel_id)
-            .is_none_or(|prev| prev != &input_field);
-        let changed = match previous {
-            None => true,
-            Some(prev) => {
-                built.revision != prev.revision
-                    || built.has_conversation_form != prev.has_conversation_form
-                    || model_changed
-                    || interrupt_changed
-                    || input_field_changed
-            }
-        };
-        let doc = Arc::new(built);
-
-        if shared.lock().shutdown {
-            return;
         }
+    }
+}
 
-        let delivered = req
-            .reply_tx
-            .send(BuildOutcome {
+fn process_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, job: TailBuildJob) -> bool {
+    match job {
+        TailBuildJob::Plain(req) => process_plain_tail_job(shared, caches, req),
+        TailBuildJob::Paged(req) => process_paged_tail_job(shared, caches, req),
+    }
+}
+
+fn process_plain_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req: BuildRequest) -> bool {
+    let lines = req.snapshot.into_terminal_lines();
+    let (doc, model_info, interrupt_marker, input_field, changed) =
+        build_tail_document(shared, caches, req.panel_id, req.agent_kind, &lines);
+    if shared.lock().shutdown {
+        return false;
+    }
+    let delivered = req
+        .reply_tx
+        .send(BuildOutcome {
+            request_seq: req.request_seq,
+            document: Arc::clone(&doc),
+            model_info: model_info.clone(),
+            interrupt_marker,
+            input_field: input_field.clone(),
+            changed,
+        })
+        .is_ok();
+    finish_tail_delivery(
+        caches,
+        req.panel_id,
+        delivered,
+        doc,
+        model_info,
+        interrupt_marker,
+        input_field,
+        changed,
+        req.repaint,
+    );
+    true
+}
+
+fn process_paged_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req: PagedTailRequest) -> bool {
+    {
+        let state = shared.lock();
+        if state.shutdown {
+            return false;
+        }
+        if state.is_tail_stale(req.panel_id, req.reset_epoch) {
+            return true;
+        }
+    }
+    let extracted = req.snapshot.into_terminal_lines_with_hrows();
+    let (doc, model_info, interrupt_marker, input_field, changed) =
+        build_tail_document(shared, caches, req.panel_id, req.agent_kind, &extracted.lines);
+    {
+        let state = shared.lock();
+        if state.shutdown {
+            return false;
+        }
+        if state.is_tail_stale(req.panel_id, req.reset_epoch) {
+            return true;
+        }
+    }
+    let paged_state = caches
+        .paged_states
+        .entry(req.panel_id)
+        .or_insert_with(|| PanelPagedState::new(req.agent_kind, req.reset_epoch, req.max_older_pages));
+    #[cfg(test)]
+    paged_state.set_op_hook(shared.op_hook.clone());
+    let Some(paged) = paged_state.on_tail_build(
+        req.agent_kind,
+        req.reset_epoch,
+        req.request_seq,
+        req.max_older_pages,
+        extracted,
+        Arc::clone(&doc),
+    ) else {
+        return true;
+    };
+    let should_repaint = changed || paged.history_changed;
+    if shared.lock().shutdown {
+        return false;
+    }
+    let delivered = req
+        .reply_tx
+        .send(SourceWorkerOutcome::Tail {
+            outcome: BuildOutcome {
                 request_seq: req.request_seq,
                 document: Arc::clone(&doc),
                 model_info: model_info.clone(),
                 interrupt_marker,
                 input_field: input_field.clone(),
                 changed,
-            })
-            .is_ok();
+            },
+            paged: Box::new(paged),
+        })
+        .is_ok();
+    finish_tail_delivery(
+        caches,
+        req.panel_id,
+        delivered,
+        doc,
+        model_info,
+        interrupt_marker,
+        input_field,
+        should_repaint,
+        req.repaint,
+    );
+    true
+}
 
-        if delivered {
-            last_docs.insert(req.panel_id, doc);
-            last_models.insert(req.panel_id, model_info);
-            last_interrupts.insert(req.panel_id, interrupt_marker);
-            last_input_fields.insert(req.panel_id, input_field);
-            if changed && let Some(repaint) = req.repaint {
-                repaint();
-            }
-        } else {
-            last_docs.remove(&req.panel_id);
-            incremental_builders.remove(&req.panel_id);
-            last_models.remove(&req.panel_id);
-            last_interrupts.remove(&req.panel_id);
-            last_input_fields.remove(&req.panel_id);
+fn process_page_job(shared: &WorkerShared, caches: &mut WorkerCaches, job: PageJob) -> bool {
+    #[cfg(test)]
+    if let Some(hook) = &shared.page_hook {
+        hook(job.panel_id, job.job_id);
+    }
+
+    // R-a: check worker-side epoch gate BEFORE touching `paged_states`.
+    {
+        let state = shared.lock();
+        if state.shutdown {
+            return false;
         }
+        if state.is_page_job_stale(job.panel_id, job.reset_epoch, job.page_load_epoch) {
+            return true;
+        }
+    }
+
+    let is_stale = || {
+        let state = shared.lock();
+        state.shutdown || state.is_page_job_stale(job.panel_id, job.reset_epoch, job.page_load_epoch)
+    };
+
+    let outcome = if let Some(paged_state) = caches.paged_states.get_mut(&job.panel_id) {
+        #[cfg(test)]
+        paged_state.set_op_hook(shared.op_hook.clone());
+        match job.kind {
+            PageJobKind::LoadOlder(payload) => paged_state.on_load_older_page(
+                job.job_id,
+                job.reset_epoch,
+                job.page_load_epoch,
+                job.ui_snapshot_seq,
+                payload,
+                &is_stale,
+            ),
+            PageJobKind::ReleaseOutside {
+                keep_range,
+                max_older_pages,
+            } => paged_state.on_release_outside(
+                job.job_id,
+                job.reset_epoch,
+                job.page_load_epoch,
+                job.ui_snapshot_seq,
+                keep_range,
+                max_older_pages,
+                &is_stale,
+            ),
+        }
+    } else {
+        empty_page_outcome(job.job_id, job.reset_epoch, job.page_load_epoch)
+    };
+
+    {
+        let state = shared.lock();
+        if state.shutdown {
+            return false;
+        }
+        if state.is_page_job_stale(job.panel_id, job.reset_epoch, job.page_load_epoch) {
+            return true;
+        }
+    }
+
+    let should_repaint = outcome.update.is_some();
+    let delivered = job.reply_tx.send(SourceWorkerOutcome::Page(outcome)).is_ok();
+    if delivered {
+        if should_repaint && let Some(repaint) = job.repaint {
+            repaint();
+        }
+    } else {
+        caches.clear_panel(job.panel_id);
+    }
+    true
+}
+
+fn build_tail_document(
+    #[cfg_attr(not(test), allow(unused_variables))] shared: &WorkerShared,
+    caches: &mut WorkerCaches,
+    panel_id: PanelId,
+    agent_kind: AgentKind,
+    lines: &TerminalLines,
+) -> (
+    Arc<ConversationDocument>,
+    Option<ModelInfo>,
+    Option<InterruptMarker>,
+    AgentInputField,
+    bool,
+) {
+    #[cfg(test)]
+    if let Some(hook) = &shared.op_hook {
+        hook("tail_incremental_build", thread::current().id());
+    }
+    let previous = caches.last_docs.get(&panel_id);
+    let built = {
+        #[cfg(test)]
+        if let Some(custom) = &shared.custom_build_fn {
+            custom(agent_kind, lines, previous.map(Arc::as_ref))
+        } else {
+            build_incremental(&mut caches.incremental_builders, panel_id, agent_kind, lines)
+        }
+        #[cfg(not(test))]
+        {
+            build_incremental(&mut caches.incremental_builders, panel_id, agent_kind, lines)
+        }
+    };
+    let model_info = extract_model_info(agent_kind, lines);
+    let interrupt_marker = extract_interrupt_marker(agent_kind, lines);
+    let input_field = extract_agent_input_field(agent_kind, lines);
+    let model_changed = caches.last_models.get(&panel_id).is_none_or(|prev| prev != &model_info);
+    let interrupt_changed = caches
+        .last_interrupts
+        .get(&panel_id)
+        .is_none_or(|prev| prev != &interrupt_marker);
+    let input_field_changed = caches
+        .last_input_fields
+        .get(&panel_id)
+        .is_none_or(|prev| prev != &input_field);
+    let changed = match previous {
+        None => true,
+        Some(prev) => {
+            built.revision != prev.revision
+                || built.has_conversation_form != prev.has_conversation_form
+                || model_changed
+                || interrupt_changed
+                || input_field_changed
+        }
+    };
+    (Arc::new(built), model_info, interrupt_marker, input_field, changed)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_tail_delivery(
+    caches: &mut WorkerCaches,
+    panel_id: PanelId,
+    delivered: bool,
+    doc: Arc<ConversationDocument>,
+    model_info: Option<ModelInfo>,
+    interrupt_marker: Option<InterruptMarker>,
+    input_field: AgentInputField,
+    should_repaint: bool,
+    repaint: Option<RepaintHook>,
+) {
+    if delivered {
+        caches.last_docs.insert(panel_id, doc);
+        caches.last_models.insert(panel_id, model_info);
+        caches.last_interrupts.insert(panel_id, interrupt_marker);
+        caches.last_input_fields.insert(panel_id, input_field);
+        if should_repaint && let Some(repaint) = repaint {
+            repaint();
+        }
+    } else {
+        caches.clear_panel(panel_id);
     }
 }
 
@@ -377,11 +825,120 @@ fn build_incremental(
     entry.1.build(lines).clone()
 }
 
-fn pop_next_request(state: &mut WorkerState) -> Option<BuildRequest> {
+fn pop_next_work(state: &mut WorkerState, last_was_page: bool) -> Option<DequeuedWork> {
+    if !state.queued.is_empty() && (state.page_queued.is_empty() || last_was_page) {
+        return pop_next_tail(state).map(DequeuedWork::Tail);
+    }
+    if let Some(work) = pop_next_page_or_its_tail(state) {
+        return Some(work);
+    }
+    pop_next_tail(state).map(DequeuedWork::Tail)
+}
+
+fn pop_next_tail(state: &mut WorkerState) -> Option<TailBuildJob> {
     while let Some(panel_id) = state.order.pop_front() {
         if let Some(req) = state.queued.remove(&panel_id) {
             return Some(req);
         }
     }
     None
+}
+
+fn pop_next_page_or_its_tail(state: &mut WorkerState) -> Option<DequeuedWork> {
+    while let Some(panel_id) = state.page_order.pop_front() {
+        let Some(job) = state.page_queued.remove(&panel_id) else {
+            continue;
+        };
+        // If this panel also has a pending tail build (for example `/clear` or
+        // live output), run the tail build ahead of its page job.
+        if let Some(tail_job) = state.queued.remove(&panel_id) {
+            state.page_queued.insert(panel_id, job);
+            state.page_order.push_front(panel_id);
+            return Some(DequeuedWork::Tail(tail_job));
+        }
+        return Some(DequeuedWork::Page(job));
+    }
+    None
+}
+
+/// Deterministic, single-thread test driver for [`ConversationWorker`] that
+/// executes the exact production queue, epoch gate, and worker handlers while
+/// letting model tests control dequeue, completion, and UI poll interleavings.
+#[cfg(test)]
+pub(crate) struct SteppedWorkerHarness {
+    worker: ConversationWorker,
+    caches: WorkerCaches,
+    in_flight: Option<DequeuedWork>,
+    last_was_page: bool,
+}
+
+#[cfg(test)]
+impl SteppedWorkerHarness {
+    pub(crate) const fn worker(&self) -> &ConversationWorker {
+        &self.worker
+    }
+
+    pub(crate) fn dequeue_next(&mut self) -> bool {
+        if self.in_flight.is_some() {
+            return false;
+        }
+        let mut state = self.worker.shared.lock();
+        if !state.clear_cache.is_empty() {
+            let cleared: Vec<PanelId> = state.clear_cache.drain().collect();
+            for panel_id in cleared {
+                self.caches.clear_panel(panel_id);
+                if !state.queued.contains_key(&panel_id) && !state.page_queued.contains_key(&panel_id) {
+                    state.panel_epochs.remove(&panel_id);
+                }
+            }
+        }
+        if !state.clear_pages.is_empty() {
+            for panel_id in state.clear_pages.drain() {
+                self.caches.paged_states.remove(&panel_id);
+            }
+        }
+        if state.shutdown {
+            return false;
+        }
+        let work = pop_next_work(&mut state, self.last_was_page);
+        if work.is_some() {
+            state.busy = true;
+            self.in_flight = work;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn finish_in_flight(&mut self) -> bool {
+        let Some(work) = self.in_flight.take() else {
+            return false;
+        };
+        match work {
+            DequeuedWork::Tail(job) => {
+                self.last_was_page = false;
+                let _ = process_tail_job(&self.worker.shared, &mut self.caches, job);
+            }
+            DequeuedWork::Page(job) => {
+                self.last_was_page = true;
+                let _ = process_page_job(&self.worker.shared, &mut self.caches, job);
+            }
+        }
+        self.worker.shared.lock().busy = false;
+        true
+    }
+
+    pub(crate) fn step_one(&mut self) -> bool {
+        if self.in_flight.is_some() {
+            return self.finish_in_flight();
+        }
+        if self.dequeue_next() {
+            return self.finish_in_flight();
+        }
+        false
+    }
+
+    pub(crate) fn drain_all(&mut self) {
+        while self.step_one() {}
+    }
 }

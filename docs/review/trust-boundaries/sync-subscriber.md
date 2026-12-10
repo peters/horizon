@@ -601,7 +601,11 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `BoardSummary` attention state, `attention_updated_at_ms`,
   `last_activity_at_ms` (a home-side sort hint for the sidebar order, used
   only when it is not `0`), `agent_update_wait` (a home-side display hint for
-  the sidebar `Update` mark and tooltip, `SYNC-150`), active prompt
+  the sidebar `Update` mark and tooltip, `SYNC-150`), the context readout
+  (`agent_context_tokens` and `agent_cache_expires_at_ms`, home-side display
+  hints that the wire decoder bounds, `SYNC-151`; the mirror compares the
+  cache time with the clock of this device, so a clock difference between
+  the two computers moves the `cold` mark by that difference), active prompt
   metadata (`active_prompt_id`, `active_prompt_label`, already sanitized and
   bounded by the wire decoder), and ownership link hint (`owner_panel_id`,
   `owner_updated_at_ms`) in memory only. The home catalog planner
@@ -664,10 +668,10 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   resizing per preset rules, and accepts a `MovePanel` size from an away device
   after `clamp_coords` (finite, at most `1e6`) and `clamp_panel_size` (a minimum
   size only). A headless home fits the terminal grid to that size. With
-  `features.conversation_pty_width` set to `fixed` and
+  `features.conversation_pty_width` set to `fixed` (default) and
   `features.conversation_view` on, an agent panel that entered Conversation view
-  keeps at least 120 columns by 30 rows. With the default `follow_panel`,
-  nothing changes. In all modes, `bounded_terminal_grid` caps the grid at 500
+  keeps at least 120 columns by 30 rows. With `follow_panel`,
+  the terminal follows the panel size. In all modes, `bounded_terminal_grid` caps the grid at 500
   rows and 1000 columns, so a large size cannot make a large PTY (`SYNC-75`); an away device sends a mirror panel's size or position only on
   pointer release and holds its local layout against board summaries for at
   most 3 seconds after the release (`SYNC-74`); home-side
@@ -729,9 +733,9 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
 - **The home sets the initial size of a new terminal.**
   `CreatePanel` uses the panel rectangle after the home applies its workspace
   layout. The home calculates the columns and rows before it starts the PTY.
-  With `features.conversation_pty_width` set to `fixed` and
+  With `features.conversation_pty_width` set to `fixed` (default) and
   `features.conversation_view` on, an agent panel that opens in Conversation view
-  starts at 120x30 or larger. With the default `follow_panel`, nothing changes.
+  starts at 120x30 or larger. With `follow_panel`, the terminal follows the panel size.
   The Sync screen limits (`bounded_terminal_grid`) bound that allocation. A fit
   lease starts only with **Fit to this device**.
 

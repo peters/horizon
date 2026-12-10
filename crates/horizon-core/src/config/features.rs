@@ -10,13 +10,12 @@ use crate::panel::{PanelKind, PanelView};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConversationPtyWidthMode {
-    /// PTY follows the panel size in both views (default until the scaled
-    /// Terminal view lands).
-    #[default]
+    /// PTY follows the panel size in both views.
     FollowPanel,
     /// Keep the PTY at least the conversation minimum width and height once
     /// the panel enters Conversation view, including after switching to
     /// Terminal view (no PTY resize on view switch).
+    #[default]
     Fixed,
 }
 
@@ -116,14 +115,15 @@ mod tests {
     use super::{ConversationPtyWidthMode, FeaturesConfig};
 
     #[test]
-    fn conversation_pty_width_defaults_to_follow_panel_and_round_trips() {
+    fn conversation_pty_width_defaults_to_fixed_and_round_trips() {
+        assert_eq!(ConversationPtyWidthMode::default(), ConversationPtyWidthMode::Fixed);
         assert_eq!(
             FeaturesConfig::default().conversation_pty_width,
-            ConversationPtyWidthMode::FollowPanel
+            ConversationPtyWidthMode::Fixed
         );
 
-        let legacy: FeaturesConfig = serde_yaml::from_str("conversation_view: true\n").expect("parse legacy features");
-        assert_eq!(legacy.conversation_pty_width, ConversationPtyWidthMode::FollowPanel);
+        let missing_key: FeaturesConfig = serde_yaml::from_str("conversation_view: true\n").expect("parse features");
+        assert_eq!(missing_key.conversation_pty_width, ConversationPtyWidthMode::Fixed);
 
         for (yaml_val, expected) in [
             ("follow_panel", ConversationPtyWidthMode::FollowPanel),

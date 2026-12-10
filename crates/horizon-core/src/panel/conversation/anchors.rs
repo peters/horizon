@@ -192,6 +192,38 @@ pub(super) fn build_newest_anchor(
     })
 }
 
+/// Build a full-width non-empty history anchor. History regions shorter than
+/// [`ANCHOR_WINDOW_LINES`] or containing only blank lines return `None` so
+/// they cannot falsely match identical single lines on the live screen ahead
+/// of the full-width `newest_window_anchor`.
+pub(super) fn build_newest_hist_anchor(
+    cache: &mut LazyLineHashes<'_>,
+    hist_logical_end: usize,
+    total: usize,
+    window_base_line: u64,
+) -> Option<LogicalAnchor> {
+    if hist_logical_end < ANCHOR_WINDOW_LINES {
+        return None;
+    }
+    let default_start = hist_logical_end - ANCHOR_WINDOW_LINES;
+    let scan_floor = hist_logical_end.saturating_sub(ANCHOR_NONEMPTY_SCAN_LIMIT);
+    let mut chosen = None;
+    for idx in (scan_floor..hist_logical_end).rev() {
+        if cache.line_non_empty(idx) {
+            chosen = Some(idx.min(default_start));
+            break;
+        }
+    }
+    let chosen = chosen?;
+    let hash = cache.combine_window_hash(chosen, ANCHOR_WINDOW_LINES)?;
+    Some(LogicalAnchor {
+        line_no: window_base_line + chosen as u64,
+        dist_from_end: total.saturating_sub(chosen),
+        hash,
+        len: ANCHOR_WINDOW_LINES,
+    })
+}
+
 pub(super) fn find_anchor_fast_from_end(
     cache: &mut LazyLineHashes<'_>,
     total: usize,

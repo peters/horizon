@@ -472,6 +472,30 @@ untrusted text: the agent writes it, and its format can change with an update.
   `/model` command typed in the terminal shows only after the agent sends its
   next request.
 
+The same scan reads the context use of the last request of a Claude Code panel
+(`crates/horizon-core/src/agent_work/context_use.rs`), and the publisher puts
+it in `PanelSummary.agent_context_tokens` and `agent_cache_expires_at_ms`
+(`SYNC-151`).
+
+- **Two numbers, no text.** The home sends a token count and a time. It sends
+  no text of the transcript.
+- **The values are bounded twice.** `sanitize_agent_context`
+  (`crates/horizon-sync-protocol/src/agent_context.rs`) clears a size of `0`
+  or above `MAX_AGENT_CONTEXT_TOKENS` together with its time, and clears a
+  time later than the current time plus `MAX_AGENT_CACHE_LIFETIME_MS` and
+  `MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS`. The publisher applies it before it
+  sends, and protocol validation applies it again on each decode.
+- **Bounded publication rate.** The two values are in the republish
+  signature. The home producer holds a changed value of a working agent for
+  at most 2 seconds, the interval of a brief, so a request of an agent adds
+  no publication that its brief does not already cause.
+- **Display only.** No code path of the home or of an away device acts on
+  the values.
+- **Not guaranteed:** that the values are true. A program that can write the
+  transcript can make them wrong. The cache time is the time that the agent
+  wrote plus the lifetime that it asked for: the home does not ask the
+  provider.
+
 ## Agent brief
 
 The home reads an in-memory `AgentBrief` (`goal`, `now`, `result`) per agent

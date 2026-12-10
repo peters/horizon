@@ -278,6 +278,14 @@ impl Terminal {
         }
         self.output_wake.bump_generation();
     }
+
+    #[cfg(test)]
+    pub(crate) fn resize_test_grid(&mut self, rows: u16, cols: u16) {
+        self.rows = rows.max(1);
+        self.cols = cols.max(2);
+        self.term.lock().resize(TerminalDimensions::new(self.rows, self.cols));
+        self.output_wake.bump_generation();
+    }
 }
 
 #[cfg(test)]

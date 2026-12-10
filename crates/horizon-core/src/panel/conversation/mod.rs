@@ -15,6 +15,7 @@ mod find;
 mod find_worker;
 mod grid_copy;
 pub mod model_picker;
+mod paging;
 mod scroll_tracker;
 mod source;
 pub mod stop_guard;
@@ -271,7 +272,10 @@ pub use model_picker::{
     model_switch_state_refusal, model_switch_step_state_allowed, more_models, option_name, plain_effort_name,
     row_action,
 };
-pub use scroll_tracker::ConversationScrollTracker;
+pub use paging::{
+    HistoryGenerationChange, HistoryGenerationChangeReason, HistoryView, HistoryViewKey, PageRequestStatus,
+};
+pub use scroll_tracker::{ConversationScrollTracker, TrackerTransition};
 #[cfg(test)]
 pub use source::MAX_PANEL_ATTACHED_FILES;
 pub use source::{CONVERSATION_MIN_BUILD_INTERVAL, ConversationFallback, ConversationSource, agent_kind_for_panel};

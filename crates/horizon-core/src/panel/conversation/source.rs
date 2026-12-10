@@ -5,12 +5,14 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{AgentInputField, AgentKind, ConversationDocument, InterruptMarker, ModelInfo};
+use horizon_conversation::{AgentInputField, AgentKind, ConversationDocument, InterruptMarker, LineRange, ModelInfo};
 
 use super::super::{PanelId, PanelKind};
+use super::paging::{HistoryGenerationChange, HistoryView, HistoryViewKey, PageRequestStatus, SourcePagingState};
+use super::worker::{PagedTailRequest, SourceWorkerOutcome};
 use super::{
-    BuildOutcome, BuildRequest, ConversationScrollTracker, ConversationWorker, RepaintHook, StopGuard,
-    active_permission, active_question, extract_grid_snapshot,
+    ConversationScrollTracker, ConversationWorker, RepaintHook, StopGuard, active_permission, active_question,
+    extract_grid_snapshot,
 };
 use crate::terminal::Terminal;
 
@@ -68,12 +70,13 @@ pub struct ConversationSource {
     last_submitted_at: Option<Instant>,
     next_request_seq: u64,
     last_applied_seq: u64,
-    reply_tx: Option<Sender<BuildOutcome>>,
-    reply_rx: Option<Receiver<BuildOutcome>>,
+    reply_tx: Option<Sender<SourceWorkerOutcome>>,
+    reply_rx: Option<Receiver<SourceWorkerOutcome>>,
     repaint: Option<RepaintHook>,
     attached_files: Vec<PathBuf>,
     attached_files_version: u64,
     stop_guard: StopGuard,
+    paging: SourcePagingState,
 }
 
 impl std::fmt::Debug for ConversationSource {
@@ -116,7 +119,34 @@ impl ConversationSource {
             attached_files: Vec::new(),
             attached_files_version: 0,
             stop_guard: StopGuard::new(),
+            paging: SourcePagingState::new(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_paging_limits(
+        &mut self,
+        tail_window_lines: usize,
+        page_lines: usize,
+        max_older_pages: usize,
+    ) {
+        self.scroll_tracker.set_parse_window_override(tail_window_lines);
+        self.paging.set_test_limits(page_lines, max_older_pages);
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn next_request_seq(&self) -> u64 {
+        self.next_request_seq
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn last_applied_seq(&self) -> u64 {
+        self.last_applied_seq
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn has_merged_tail_prefix(&self) -> bool {
+        self.paging.has_merged_tail_prefix()
     }
 
     /// Per-panel record of the last Stop, for the Stop window.
@@ -224,14 +254,193 @@ impl ConversationSource {
         &self.input_field
     }
 
-    /// Latest built conversation document when the panel is eligible to display
-    /// conversation view (i.e. [`Self::fallback_reason`] is `None`).
+    /// Latest built live-tail conversation document when the panel is eligible
+    /// to display conversation view (i.e. [`Self::fallback_reason`] is `None`).
+    ///
+    /// Always returns the live tail document only, never older loaded pages, so
+    /// Device Sync publishing, composer cards, working state, and conversation
+    /// find remain isolated from scrollback paging (I4).
     #[must_use]
     pub fn current(&self) -> Option<Arc<ConversationDocument>> {
         if self.fallback_reason().is_some() {
             return None;
         }
         self.current_doc.as_ref().map(Arc::clone)
+    }
+
+    /// Composed conversation history view (loaded older pages plus the live
+    /// tail) alongside its composite [`HistoryViewKey`] (`(tail_revision,
+    /// history_generation)`), or `None` when [`Self::fallback_reason`] is set.
+    ///
+    /// Returns a worker-built `Arc<ConversationDocument>` in O(1) without
+    /// running parsing, joining, or composition on the calling thread (I1–I3).
+    #[must_use]
+    pub fn history_view(&self) -> Option<HistoryView> {
+        if self.fallback_reason().is_some() {
+            return None;
+        }
+        let document = self.paging.history_doc()?;
+        Some(HistoryView {
+            key: self.history_view_key(),
+            document,
+        })
+    }
+
+    /// Composite key `(tail_revision, history_generation)` of the current
+    /// history view (I3).
+    #[must_use]
+    pub fn history_view_key(&self) -> HistoryViewKey {
+        HistoryViewKey {
+            tail_revision: self.revision(),
+            history_generation: self.paging.history_generation(),
+        }
+    }
+
+    /// Monotonic generation bumped on every older-page load, release, cap
+    /// eviction, `/clear`, width reflow, monotonic restart, or reset.
+    #[must_use]
+    pub const fn history_generation(&self) -> u64 {
+        self.paging.history_generation()
+    }
+
+    /// Structured report of the latest `history_generation` change, including
+    /// whether `BlockId`s stayed in the same coordinate space (U8).
+    #[must_use]
+    pub const fn last_history_generation_change(&self) -> Option<HistoryGenerationChange> {
+        self.paging.last_generation_change()
+    }
+
+    /// Whether surviving scrollback exists above the oldest loaded line and no
+    /// `/clear` session boundary blocks loading older pages.
+    #[must_use]
+    pub fn has_more_history_above(&self) -> bool {
+        self.fallback_reason().is_none() && self.paging.has_more_history_above()
+    }
+
+    /// Whether an older-page load or window-release job is currently queued or
+    /// running on [`ConversationWorker`] for this panel.
+    #[must_use]
+    pub const fn is_page_job_in_flight(&self) -> bool {
+        self.paging.is_page_job_in_flight()
+    }
+
+    /// Number of resident older history pages (excluding the live tail page).
+    #[must_use]
+    pub const fn older_page_count(&self) -> usize {
+        self.paging.older_page_count()
+    }
+
+    /// Starting absolute logical line of the oldest loaded page (or tail).
+    #[must_use]
+    pub const fn oldest_loaded_line(&self) -> Option<u64> {
+        self.paging.oldest_loaded_line()
+    }
+
+    /// Loaded absolute line ranges in ascending order (older pages plus tail).
+    #[must_use]
+    pub fn loaded_page_ranges(&self) -> &[LineRange] {
+        self.paging.loaded_page_ranges()
+    }
+
+    /// Exact grid rows read under the terminal lock during the latest tail
+    /// snapshot update.
+    #[must_use]
+    pub const fn last_tail_lock_rows_read(&self) -> usize {
+        self.scroll_tracker.last_lock_rows_read()
+    }
+
+    /// Exact grid rows read under the terminal lock during the latest older
+    /// page copy request.
+    #[must_use]
+    pub const fn last_page_lock_rows_read(&self) -> usize {
+        self.paging.last_page_lock_rows_read()
+    }
+
+    /// Copy one bounded older scrollback page under the terminal lock and
+    /// schedule parsing, joining, and composition on `worker`.
+    pub fn request_older_page(&mut self, terminal: &Terminal, worker: &ConversationWorker) -> PageRequestStatus {
+        if self.fallback_reason().is_some() || self.agent_kind.is_none() {
+            return PageRequestStatus::NoMoreHistory;
+        }
+        let reply_tx = self.ensure_channel();
+        self.paging.request_older_page(
+            self.panel_id,
+            terminal,
+            &self.scroll_tracker,
+            self.last_submitted_generation,
+            self.last_applied_seq,
+            worker,
+            reply_tx,
+            self.repaint.clone(),
+        )
+    }
+
+    /// Request loading the history page containing absolute `line`.
+    ///
+    /// Returns [`PageRequestStatus::AlreadyLoaded`] when `line` is already
+    /// loaded, [`PageRequestStatus::Scheduled`] after scheduling one bounded
+    /// worker job stepping toward `line` (either above the oldest loaded page
+    /// or across a previously released gap), [`PageRequestStatus::InFlight`]
+    /// when a page job is already running, or [`PageRequestStatus::NotLoaded`]
+    /// when `line` is unreachable or cannot be scheduled yet.
+    pub fn request_page_containing(
+        &mut self,
+        line: u64,
+        terminal: &Terminal,
+        worker: &ConversationWorker,
+    ) -> PageRequestStatus {
+        if self.fallback_reason().is_some() || self.agent_kind.is_none() {
+            return PageRequestStatus::NotLoaded;
+        }
+        let reply_tx = self.ensure_channel();
+        self.paging.request_page_containing(
+            line,
+            self.panel_id,
+            terminal,
+            &self.scroll_tracker,
+            self.last_submitted_generation,
+            self.last_applied_seq,
+            worker,
+            reply_tx,
+            self.repaint.clone(),
+        )
+    }
+
+    /// Schedule a worker job to release all loaded older pages that do not
+    /// overlap `keep_range` (never releasing pages overlapping `keep_range` or
+    /// the live tail page) and recompose the history view off the UI thread
+    /// (I2, I5).
+    pub fn release_outside(&mut self, keep_range: LineRange, worker: &ConversationWorker) -> bool {
+        if self.agent_kind.is_none() {
+            return false;
+        }
+        let reply_tx = self.ensure_channel();
+        self.paging
+            .schedule_release(self.panel_id, keep_range, 0, worker, reply_tx, self.repaint.clone())
+    }
+
+    /// Schedule a worker job to enforce the page-window memory bound around
+    /// `keep_range`, retaining at most `max_older_pages` older pages (capped
+    /// at the source's configured window limit) and never releasing `keep_range`
+    /// or the live tail page (I2, I5).
+    pub fn enforce_history_window(
+        &mut self,
+        keep_range: LineRange,
+        max_older_pages: usize,
+        worker: &ConversationWorker,
+    ) -> bool {
+        if self.agent_kind.is_none() {
+            return false;
+        }
+        let reply_tx = self.ensure_channel();
+        self.paging.schedule_release(
+            self.panel_id,
+            keep_range,
+            max_older_pages,
+            worker,
+            reply_tx,
+            self.repaint.clone(),
+        )
     }
 
     /// Monotonic revision of the latest built document, or `0` if none has been
@@ -258,9 +467,11 @@ impl ConversationSource {
         }
     }
 
-    /// Drain any finished documents from the worker without blocking.
+    /// Drain any finished documents and page results from the worker without
+    /// blocking.
     ///
-    /// Returns `true` if a new or updated document was applied.
+    /// Returns `true` if a new or updated tail or history view document was
+    /// applied.
     pub fn poll(&mut self) -> bool {
         let Some(rx) = &self.reply_rx else {
             return false;
@@ -269,17 +480,23 @@ impl ConversationSource {
         let mut disconnected = false;
         loop {
             match rx.try_recv() {
-                Ok(outcome) => {
-                    if outcome.request_seq >= self.last_applied_seq {
+                Ok(SourceWorkerOutcome::Tail { outcome, paged }) => {
+                    if paged.reset_epoch == self.paging.reset_epoch() && outcome.request_seq >= self.last_applied_seq {
                         self.last_applied_seq = outcome.request_seq;
                         let is_first = self.current_doc.is_none();
                         self.current_doc = Some(outcome.document);
                         self.model_info = outcome.model_info;
                         self.interrupt_marker = outcome.interrupt_marker;
                         self.input_field = outcome.input_field;
-                        if is_first || outcome.changed {
+                        let history_changed = self.paging.apply_tail_outcome(*paged);
+                        if is_first || outcome.changed || history_changed {
                             applied_change = true;
                         }
+                    }
+                }
+                Ok(SourceWorkerOutcome::Page(page_outcome)) => {
+                    if self.paging.apply_page_outcome(page_outcome) {
+                        applied_change = true;
                     }
                 }
                 Err(TryRecvError::Empty) => break,
@@ -292,6 +509,7 @@ impl ConversationSource {
         if disconnected {
             self.reply_rx = None;
             self.reply_tx = None;
+            self.paging.close(self.panel_id, None);
         }
         applied_change
     }
@@ -348,18 +566,23 @@ impl ConversationSource {
             return;
         }
 
+        self.paging
+            .handle_tracker_transition(self.panel_id, snapshot.transition(), worker);
+
         let reply_tx = self.ensure_channel();
         self.next_request_seq = self.next_request_seq.saturating_add(1);
-        let req = BuildRequest {
+        let req = PagedTailRequest {
             panel_id: self.panel_id,
             request_seq: self.next_request_seq,
+            reset_epoch: self.paging.reset_epoch(),
+            max_older_pages: self.paging.max_older_pages(),
             agent_kind,
             snapshot,
             reply_tx,
             repaint: self.repaint.clone(),
         };
 
-        if worker.submit(req) {
+        if worker.submit_paged_tail(req) {
             self.last_submitted_at = Some(now);
         } else {
             // Queue was full; retry on a later frame.
@@ -389,12 +612,14 @@ impl ConversationSource {
     }
 
     /// Whether the conversation document reflects `terminal`'s current
-    /// generation with no throttled or in-flight worker rebuilds remaining.
+    /// generation with no throttled or in-flight worker rebuilds or page jobs
+    /// remaining.
     #[must_use]
     pub fn is_settled(&self, terminal: &Terminal) -> bool {
         self.pending_generation.is_none()
             && self.last_applied_seq == self.next_request_seq
             && self.last_submitted_generation == Some(terminal.content_generation())
+            && !self.paging.is_page_job_in_flight()
     }
 
     /// Reset conversation state for a restarted terminal on this panel.
@@ -410,19 +635,22 @@ impl ConversationSource {
         self.reply_tx = None;
         self.reply_rx = None;
         self.stop_guard.reset();
+        self.paging.reset_for_terminal_restart(self.panel_id, worker);
         if let Some(worker) = worker {
             worker.cancel_panel(self.panel_id);
         }
     }
 
-    /// Cancel any queued build for this panel and drop its result channel.
+    /// Cancel any queued build or page job for this panel and drop its result
+    /// channel.
     pub fn close(&mut self, worker: &ConversationWorker) {
         self.reply_tx = None;
         self.reply_rx = None;
+        self.paging.close(self.panel_id, Some(worker));
         worker.cancel_panel(self.panel_id);
     }
 
-    fn ensure_channel(&mut self) -> Sender<BuildOutcome> {
+    fn ensure_channel(&mut self) -> Sender<SourceWorkerOutcome> {
         if let Some(tx) = &self.reply_tx {
             return tx.clone();
         }

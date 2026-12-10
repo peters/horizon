@@ -2,6 +2,7 @@ mod activity_order;
 mod away_screens;
 mod board_mode;
 mod brief;
+mod context;
 mod control_states;
 mod home_recovery;
 mod home_screens;

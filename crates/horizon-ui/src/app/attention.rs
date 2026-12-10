@@ -215,6 +215,16 @@ impl AttentionState {
     }
 
     #[cfg(test)]
+    pub(in crate::app) fn set_context_use_for_test(
+        &mut self,
+        panel: &str,
+        context: horizon_core::agent_work::AgentContextUse,
+    ) {
+        self.git_facts.entry(panel.to_owned()).or_default().context_use = Some(context);
+        self.context_readouts = context_readouts(&self.git_facts);
+    }
+
+    #[cfg(test)]
     pub(in crate::app) fn set_prompt_detail_for_test(&mut self, panel: &str, detail: PromptDetail) {
         if detail.is_empty() {
             self.prompt_details.remove(panel);
