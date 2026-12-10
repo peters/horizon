@@ -117,15 +117,22 @@ pub(super) const fn is_plain_ctrl_c_modifiers(modifiers: Modifiers) -> bool {
     modifiers.ctrl && !modifiers.mac_cmd && !modifiers.shift && !modifiers.alt
 }
 
-/// Collect pressed key events and non-macOS plain-Ctrl `Event::Copy` events
-/// in frame order.
+/// Whether `egui::Event::Copy` can represent a plain `Ctrl+C` interrupt in the
+/// composer on `os`.
 ///
 /// Mirrors `egui-winit`'s `is_copy_command` and the terminal widget's
 /// `is_plain_ctrl_c_copy_command`: on Linux and Windows, `Ctrl+C` arrives as
-/// `Event::Copy` (followed by a released `Key::C`), whereas on macOS `Cmd+C`
-/// produces `Event::Copy` and `Ctrl+C` arrives as a normal pressed `Key::C`.
+/// `Event::Copy` (followed by a released `Key::C`), whereas on macOS
+/// `Command+C` produces `Event::Copy` (clipboard copy only, never an
+/// interrupt) and `Ctrl+C` arrives as a normal pressed `Key::C`.
+pub(crate) fn copy_event_forwards_ctrl_c(os: egui::os::OperatingSystem) -> bool {
+    !os.is_mac()
+}
+
+/// Collect pressed key events and non-macOS plain-Ctrl `Event::Copy` events
+/// in frame order.
 pub(super) fn collect_composer_frame_events(ctx: &egui::Context) -> Vec<ComposerFrameEvent> {
-    let is_mac = ctx.os().is_mac();
+    let allow_copy_as_ctrl_c = copy_event_forwards_ctrl_c(ctx.os());
     ctx.input(|input| {
         let mut out = Vec::new();
         let mut active_modifiers: Option<Modifiers> = None;
@@ -145,7 +152,7 @@ pub(super) fn collect_composer_frame_events(ctx: &egui::Context) -> Vec<Composer
                         modifiers: *modifiers,
                     });
                 }
-                Event::Copy if !is_mac => {
+                Event::Copy if allow_copy_as_ctrl_c => {
                     let tail = &input.events[idx + 1..];
                     if is_non_c_copy_release(tail) {
                         continue;
@@ -351,4 +358,23 @@ fn char_to_byte_index(text: &str, char_idx: usize) -> usize {
     text.char_indices()
         .nth(char_idx)
         .map_or(text.len(), |(byte_idx, _)| byte_idx)
+}
+
+pub(super) fn pointer_in_rect(ui: &egui::Ui, rect: Option<egui::Rect>) -> bool {
+    let Some(rect) = rect else {
+        return false;
+    };
+    let from_global = ui.ctx().layer_transform_from_global(ui.layer_id());
+    ui.input(|input| {
+        input.events.iter().any(|event| {
+            matches!(
+                event,
+                Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    ..
+                } if rect.contains(from_global.map_or(*pos, |transform| transform * *pos))
+            )
+        })
+    })
 }

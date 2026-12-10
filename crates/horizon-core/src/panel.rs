@@ -392,6 +392,9 @@ pub struct Panel {
     conversation: conversation::ConversationSource,
     /// Explicit view override chosen by the user for this panel, if any.
     pub(super) view_override: Option<PanelView>,
+    /// Monotonic latch set to `true` once this panel's effective view is
+    /// Conversation during this session (not persisted across restarts).
+    pub(super) conversation_view_entered: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -620,6 +623,7 @@ impl Panel {
             starting: false,
             conversation: conversation::ConversationSource::new(id, kind),
             view_override: None,
+            conversation_view_entered: false,
         }
     }
 
@@ -1041,6 +1045,7 @@ mod tests {
             starting: false,
             conversation: super::conversation::ConversationSource::new(PanelId(1), PanelKind::Device),
             view_override: None,
+            conversation_view_entered: false,
         }
     }
 

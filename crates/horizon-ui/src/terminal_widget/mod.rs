@@ -16,6 +16,9 @@ use horizon_core::{Panel, Terminal};
 use self::ime::{clear_terminal_ime_state, publish_terminal_ime_output};
 pub(crate) use self::input::SSH_RECONNECT_SHORTCUT;
 pub(crate) use self::input::TerminalSelectionDragState;
+#[cfg(test)]
+pub(crate) use self::input::set_test_stop_guard_now;
+pub(crate) use self::input::stop_guard_now;
 use self::input::{
     PointerSupport, handle_terminal_keyboard_input, handle_terminal_pointer_input, terminal_may_claim_tab,
 };

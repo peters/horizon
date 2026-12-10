@@ -147,16 +147,7 @@ fn handle_single_key_event(
         return false;
     };
 
-    apply_resolved_key_action(
-        ctx,
-        state,
-        props,
-        frame_ctx,
-        key,
-        composer_key,
-        action,
-        &mut output.actions,
-    );
+    apply_resolved_key_action(ctx, state, props, frame_ctx, key, composer_key, action, output);
     false
 }
 
@@ -227,11 +218,18 @@ fn apply_resolved_key_action(
     key: Key,
     composer_key: ComposerKey,
     action: ComposerAction,
-    actions: &mut Vec<ComposerAction>,
+    output: &mut ComposerOutput,
 ) {
+    let actions = &mut output.actions;
     let panel_state = frame_ctx.panel_state;
     match action {
-        ComposerAction::Submit { .. } => handle_submit_key(ctx, state, panel_state, key, actions),
+        ComposerAction::Submit { .. } => {
+            if props.enter_submit_blocked {
+                consume_key_event(ctx, key);
+            } else {
+                handle_submit_key(ctx, state, panel_state, key, actions);
+            }
+        }
         ComposerAction::InsertNewline => {
             let rule = plan_composer_key_rule(ComposerKeyClass::ShiftEnterEmpty, panel_state);
             if !frame_ctx.draft_empty_for_shortcuts || rule.consume {
@@ -240,6 +238,7 @@ fn apply_resolved_key_action(
             if !frame_ctx.draft_empty_for_shortcuts || rule.may_change_draft {
                 match insert_newline_at_cursor(ctx, frame_ctx.text_edit_id, state, frame_ctx.cursor_char_idx) {
                     Ok(()) => {
+                        output.user_edited_text = true;
                         clear_error_if_valid(state);
                         actions.push(ComposerAction::InsertNewline);
                     }
@@ -253,6 +252,7 @@ fn apply_resolved_key_action(
             if let Some(entry) = state.history.step_prev(&state.draft.text).map(str::to_owned) {
                 consume_key_event(ctx, key);
                 if state.draft.set_text(entry).is_ok() {
+                    output.user_edited_text = true;
                     set_cursor_to_end(ctx, frame_ctx.text_edit_id, &state.draft.text);
                     clear_error_if_valid(state);
                     actions.push(ComposerAction::HistoryPrev);
@@ -263,6 +263,7 @@ fn apply_resolved_key_action(
             if let Some(entry) = state.history.step_next().map(str::to_owned) {
                 consume_key_event(ctx, key);
                 if state.draft.set_text(entry).is_ok() {
+                    output.user_edited_text = true;
                     set_cursor_to_end(ctx, frame_ctx.text_edit_id, &state.draft.text);
                     clear_error_if_valid(state);
                     actions.push(ComposerAction::HistoryNext);
@@ -301,6 +302,16 @@ fn apply_resolved_key_action(
                     }
                     actions.push(ComposerAction::AnswerQuestion { option });
                 }
+            }
+        }
+        ComposerAction::Interrupt => {
+            let rule = plan_composer_key_rule(ComposerKeyClass::Esc, panel_state);
+            if rule.consume {
+                consume_key_event(ctx, key);
+            }
+            if rule.terminal_write == ComposerKeyWrite::Write {
+                state.clear_submit_error();
+                actions.push(ComposerAction::Interrupt);
             }
         }
         other => actions.push(other),

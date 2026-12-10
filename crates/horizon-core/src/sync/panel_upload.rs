@@ -15,8 +15,6 @@ use rustix::fs::{AtFlags, CWD, Mode, OFlags, linkat, openat, unlinkat};
 use rustix::io::Errno;
 use uuid::Uuid;
 
-use super::panel_file_refuse::refused_below_home;
-
 use self::store::{
     OLD_UPLOADS, expected_panel_folder, is_upload_name, make_room, open_existing_old_panel_folder,
     open_existing_panel_folder, open_panel_folder, part_name, remove_upload_file,
@@ -325,51 +323,6 @@ impl UploadRoots {
     }
 }
 
-/// The private upload tree stays outside the working-folder grant, including when panels share a folder.
-pub(super) fn preview_location(
-    home: Option<&Path>,
-    uploads: &UploadRoots,
-    cwd: &Path,
-    node: &str,
-    panel: &str,
-    requested: &Path,
-) -> Result<(PathBuf, PathBuf), &'static str> {
-    let home = home.and_then(|p| p.canonicalize().ok()).ok_or("no_home_dir")?;
-    if requested.components().any(|c| c == Component::ParentDir) {
-        return Err("invalid_path");
-    }
-    let expanded;
-    let requested = if let Ok(rest) = requested.strip_prefix("~") {
-        expanded = home.join(rest);
-        expanded.as_path()
-    } else {
-        requested
-    };
-    let root_cwd = cwd.canonicalize().map_err(|_| "no_working_folder")?;
-    let path = if requested.is_absolute() && cwd.is_absolute() {
-        requested
-            .strip_prefix(cwd)
-            .map_or_else(|_| requested.to_path_buf(), |rel| root_cwd.join(rel))
-    } else {
-        root_cwd.join(requested)
-    };
-    match uploads.scope(&path, node, panel) {
-        UploadScope::Own(root, rel) => return Ok((root, rel)),
-        UploadScope::Other => return Err("private_upload_folder"),
-        UploadScope::Outside => {}
-    }
-    let rel = path.strip_prefix(&root_cwd).map_err(|_| "outside_allowed_roots")?;
-    if rel.as_os_str().is_empty() || rel.components().any(|c| !matches!(c, Component::Normal(_))) {
-        return Err("invalid_path");
-    }
-    if let Ok(below_home) = path.strip_prefix(&home)
-        && let Some(group) = refused_below_home(below_home)
-    {
-        return Err(group);
-    }
-    Ok((root_cwd, rel.to_path_buf()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -411,27 +364,36 @@ mod tests {
         fs::write(&old, b"png").expect("old upload");
 
         let uploads = UploadRoots::new(Some(&cache), Some(&root));
-        let preview = |cwd: &Path, path: &Path| preview_location(Some(&root), &uploads, cwd, "n", "a", path);
+        let policy = crate::sync::panel_file::PanelFilePolicy::new(Some(root.clone()), None);
+        let preview = |cwd: &Path, path: &str| {
+            crate::sync::panel_file::resolve_panel_file_location(&policy, &uploads, Some(cwd), "n", "a", path)
+        };
         for mine in [&own, &old] {
-            let (folder, name) = preview(&root, mine).expect("own upload");
+            let (folder, name) = preview(&root, &mine.to_string_lossy()).expect("own upload");
             assert_eq!(folder.join(name), **mine);
         }
-        assert_eq!(preview(&root, &sibling), Err("private_upload_folder"));
+        assert_eq!(preview(&root, &sibling.to_string_lossy()), Err("private_upload_folder"));
         // An unfinished file and a file that the home did not name are not uploads.
         let folder = own.parent().expect("folder");
         for name in [part_name(Uuid::new_v4()), "notes.png".to_owned()] {
-            fs::write(folder.join(&name), b"png").expect("file");
-            assert_eq!(preview(&root, &folder.join(&name)), Err("private_upload_folder"));
+            let entry = folder.join(&name);
+            fs::write(&entry, b"png").expect("file");
+            assert_eq!(preview(&root, &entry.to_string_lossy()), Err("private_upload_folder"));
         }
-        assert!(preview(&root, Path::new("../other/image.png")).is_err());
+        assert_eq!(preview(&root, "../other/image.png"), Err("invalid_path"));
         let link = root.join("linked");
         std::os::unix::fs::symlink(&root, &link).expect("symlink");
         assert!(open_directory(&link).is_err());
-        fs::create_dir(root.join("project")).expect("project");
-        assert!(preview(&root.join("project"), Path::new("file.pdf")).is_ok());
+        let project = root.join("project");
+        fs::create_dir_all(project.join(".github")).expect("project");
+        fs::write(project.join("file.pdf"), b"%PDF-1.7\n").expect("pdf");
+        fs::write(project.join(".github/logo.png"), b"png").expect("logo");
+        fs::create_dir_all(root.join(".ssh")).expect("ssh");
+        fs::write(root.join(".ssh/card.png"), b"png").expect("card");
+        assert!(preview(&project, "file.pdf").is_ok());
         // A dot folder of the project is served. A folder of the refuse list is not.
-        assert!(preview(&root.join("project"), Path::new(".github/logo.png")).is_ok());
-        assert_eq!(preview(&root, Path::new(".ssh/card.png")), Err("keys"));
+        assert!(preview(&project, ".github/logo.png").is_ok());
+        assert_eq!(preview(&root, ".ssh/card.png"), Err("keys"));
     }
 
     #[test]

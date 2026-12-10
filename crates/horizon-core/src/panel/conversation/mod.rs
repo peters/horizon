@@ -9,9 +9,11 @@
 mod anchors;
 pub mod composer;
 pub mod composer_keys;
+pub mod composer_messages;
 mod extract;
 mod grid_copy;
 mod scroll_tracker;
+pub mod stop_guard;
 pub mod stop_recovery;
 mod worker;
 pub mod write_machine;
@@ -73,11 +75,18 @@ impl Panel {
     ///
     /// Returns `true` if the panel's active view changed. Non-agent panels and
     /// no-op requests that match the panel's current view return `false`.
+    /// Latches Conversation view entry for both the view being left and the
+    /// view being entered.
     pub fn set_view(&mut self, view: PanelView) -> bool {
-        if self.kind.conversation_agent_kind().is_none() || self.effective_view(true) == view {
+        if self.kind.conversation_agent_kind().is_none() {
+            return false;
+        }
+        let _ = self.latch_conversation_view_entry(true);
+        if self.effective_view(true) == view {
             return false;
         }
         self.view_override = Some(view);
+        let _ = self.latch_conversation_view_entry(true);
         true
     }
 
@@ -89,12 +98,69 @@ impl Panel {
         if !conversation_view_enabled || self.kind.conversation_agent_kind().is_none() {
             return None;
         }
-        let next = match self.effective_view(true) {
+        let next = match self.effective_view(conversation_view_enabled) {
             PanelView::Conversation => PanelView::Terminal,
             PanelView::Terminal => PanelView::Conversation,
         };
-        self.view_override = Some(next);
+        let _ = self.set_view(next);
         Some(next)
+    }
+
+    /// Latch `conversation_view_entered` whenever this panel's effective view
+    /// is [`PanelView::Conversation`].
+    ///
+    /// This is the sole writer of `conversation_view_entered`. Once latched,
+    /// the flag never resets to `false` for the life of the panel.
+    const fn latch_conversation_view_entry(&mut self, conversation_view_enabled: bool) -> bool {
+        if matches!(self.effective_view(conversation_view_enabled), PanelView::Conversation) {
+            self.conversation_view_entered = true;
+        }
+        self.has_opened_conversation(conversation_view_enabled)
+    }
+
+    /// Whether this panel is in or has entered Conversation view during this
+    /// session, given whether `features.conversation_view` is enabled.
+    #[must_use]
+    pub const fn has_opened_conversation(&self, conversation_view_enabled: bool) -> bool {
+        self.kind.conversation_agent_kind().is_some()
+            && (self.conversation_view_entered
+                || matches!(self.effective_view(conversation_view_enabled), PanelView::Conversation))
+    }
+
+    /// Build the PTY size policy inputs for this panel, latching Conversation
+    /// view entry whenever the panel's effective view is Conversation.
+    ///
+    /// Populates `mirror_dimensions` for synced away panels and
+    /// `locked_dimensions` when `resize_locked` is active (remote
+    /// Fit-to-This-Device lease) so [`crate::terminal::resolve_pty_grid_size`]
+    /// applies the full precedence order in one place.
+    #[must_use]
+    pub fn pty_size_policy(
+        &mut self,
+        conversation_view_enabled: bool,
+        pty_width_mode: crate::config::ConversationPtyWidthMode,
+        resize_locked: bool,
+    ) -> crate::terminal::PtySizePolicy {
+        let has_opened_conversation = self.latch_conversation_view_entry(conversation_view_enabled);
+        let mirror_dimensions = self
+            .terminal()
+            .and_then(crate::terminal::Terminal::mirror_dimensions)
+            .map(|(rows, cols)| crate::terminal::TerminalGridSize::new(rows, cols));
+        let locked_dimensions = if resize_locked {
+            self.terminal()
+                .map(|terminal| crate::terminal::TerminalGridSize::new(terminal.rows(), terminal.cols()))
+        } else {
+            None
+        };
+        crate::terminal::PtySizePolicy {
+            view: self.effective_view(conversation_view_enabled),
+            conversation_view_enabled,
+            pty_width_mode,
+            has_conversation_reader: self.kind.conversation_agent_kind().is_some(),
+            has_opened_conversation,
+            mirror_dimensions,
+            locked_dimensions,
+        }
     }
 
     /// Conversation source for this panel.
@@ -106,6 +172,17 @@ impl Panel {
     /// Mutable accessor for this panel's conversation source.
     pub fn conversation_mut(&mut self) -> &mut ConversationSource {
         &mut self.conversation
+    }
+
+    /// Per-panel record of the last Stop, for the Stop window.
+    #[must_use]
+    pub const fn stop_guard(&self) -> &StopGuard {
+        self.conversation.stop_guard()
+    }
+
+    /// Mutable accessor for this panel's Stop guard.
+    pub fn stop_guard_mut(&mut self) -> &mut StopGuard {
+        self.conversation.stop_guard_mut()
     }
 
     /// Update this panel's conversation source against its live terminal, if any.
@@ -166,8 +243,8 @@ pub use composer::{
     ExpectedPanelStates, MAX_CLEAR_PRESSES_PER_ROUND, MAX_CLEAR_ROUNDS, PanelAgentState, RemoteTerminalInputKind,
     STOP_CLEAR_BYTE, STOP_CLEAR_OBSERVE_STEP, STOP_RESTORE_OBSERVE_WINDOW, StepAdvanceOutcome, StopPromptRecovery,
     StopRecoveryStep, active_permission, active_question, check_input_field_for_composer_send, clear_bytes_for_lines,
-    clear_presses_for_lines, derive_agent_state, field_text_is_sent_prefix, field_text_matches_sent,
-    interrupt_bytes_for_agent, plan_composer_action, plan_composer_action_with_context,
+    clear_presses_for_lines, derive_agent_state, derive_agent_state_with_status, field_text_is_sent_prefix,
+    field_text_matches_sent, interrupt_bytes_for_agent, plan_composer_action, plan_composer_action_with_context,
     plan_composer_action_with_prompt, plan_composer_key_rule, plan_composer_messages, plan_forwarded_key,
     plan_panel_submit, plan_panel_submit_with_input_field, plan_permission_option_bytes, plan_question_option_bytes,
     plan_question_skip_bytes, plan_question_submit_bytes, plan_question_tab_switch_bytes, strip_bracketed_paste,
@@ -181,6 +258,10 @@ pub use extract::{
     extract_grid_snapshot_from_term, extract_terminal_lines,
 };
 pub use scroll_tracker::ConversationScrollTracker;
+pub use stop_guard::{
+    InterruptDecision, InterruptPath, OutgoingPanelAction, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, StopGuard,
+    active_status_text, classify_interrupt_like_action, decide_interrupt, is_interrupt_like_terminal_bytes,
+};
 pub use worker::{CONVERSATION_WORKER_QUEUE_LIMIT, ConversationWorker, RepaintHook};
 
 pub(crate) use worker::{BuildOutcome, BuildRequest};
@@ -244,6 +325,7 @@ pub struct ConversationSource {
     repaint: Option<RepaintHook>,
     attached_files: Vec<PathBuf>,
     attached_files_version: u64,
+    stop_guard: StopGuard,
 }
 
 impl std::fmt::Debug for ConversationSource {
@@ -285,7 +367,27 @@ impl ConversationSource {
             repaint: None,
             attached_files: Vec::new(),
             attached_files_version: 0,
+            stop_guard: StopGuard::new(),
         }
+    }
+
+    /// Per-panel record of the last Stop, for the Stop window.
+    #[must_use]
+    pub const fn stop_guard(&self) -> &StopGuard {
+        &self.stop_guard
+    }
+
+    /// Mutable accessor for this panel's Stop guard.
+    pub fn stop_guard_mut(&mut self) -> &mut StopGuard {
+        &mut self.stop_guard
+    }
+
+    /// Whether the latest conversation document has an active permission
+    /// prompt, question card, or agent overlay open.
+    #[must_use]
+    pub fn has_active_card_or_overlay(&self) -> bool {
+        let doc = self.current();
+        active_permission(doc.as_deref()).is_some() || active_question(doc.as_deref()).is_some()
     }
 
     /// Record a file path dropped or pasted by the person in this panel.
@@ -518,6 +620,15 @@ impl ConversationSource {
         }
     }
 
+    /// Clear generation tracking after the panel swaps in a fresh [`Terminal`]
+    /// (for example when an asynchronous panel start attaches its live PTY),
+    /// because the new terminal's generation counter starts at zero and can
+    /// collide with the placeholder terminal's last submitted generation.
+    pub(in crate::panel) fn reset_generation_tracking(&mut self) {
+        self.last_submitted_generation = None;
+        self.pending_generation = None;
+    }
+
     /// Remaining delay before a throttled terminal change should trigger the
     /// next [`Self::update`] call, or `None` when nothing is throttled.
     #[must_use]
@@ -550,6 +661,7 @@ impl ConversationSource {
         self.last_submitted_at = None;
         self.reply_tx = None;
         self.reply_rx = None;
+        self.stop_guard.reset();
         if let Some(worker) = worker {
             worker.cancel_panel(self.panel_id);
         }

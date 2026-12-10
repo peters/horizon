@@ -4,6 +4,7 @@ mod prompt_card;
 mod prompt_messages_and_combo;
 mod shortcuts;
 mod slash_and_model;
+mod stop_control;
 
 use egui::{Event, ImeEvent, Key, Modifiers, MouseWheelUnit, OutputCommand, Pos2, RawInput, Rect, vec2};
 use horizon_conversation::{

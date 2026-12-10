@@ -7,6 +7,8 @@
   Device Sync.
 - **Contract:** [the conversation contract](conversation-contract.md) holds the
   requirements `CONV-01` and up, with their checks and statuses.
+- **PTY width policy:** [fixed PTY width for Conversation view](conversation-pty-width.md)
+  records the minimum PTY size policy behind `features.conversation_pty_width`.
 
 ## Context
 
@@ -315,12 +317,44 @@ The conversation view has a text field below the conversation.
   because no real recording of an interactive `/model` menu exists yet,
   selection stays in the agent's own UI. Kinds without a recorded model command
   show a read-only label when a model name is visible.
-- While the agent works, the send button is a stop button. It sends the
-  interrupt key of the agent.
+- An agent is in the working state from three sources: a position-verified live
+  status row directly above the input box, a live `esc to interrupt` footer
+  below the input box with no spinner row (in Claude Code or Codex when no
+  `? for shortcuts` footer, completed turn marker, permission prompt, or
+  question is open), or panel `AgentStatus::Working` through
+  `derive_agent_state_with_status` when no higher-precedence state (`Exited`,
+  `AlternateScreen`, `PermissionOpen`, `OverlayOpen`, or `QuestionOpen`) or
+  completed turn summary is active. Wrapped drafts in the input box, idle
+  answers that quote spinner glyphs or `esc to interrupt`, completed turn
+  markers, and `AgentStatus::Idle` do not set the working state. While the
+  agent works and the field is empty, the red **Stop** button (`Stop (Esc)`)
+  replaces **Send**. While the agent works and a draft exists, the red **Stop**
+  button and a disabled **Send** button stay visible side by side. Clicking
+  **Stop** keeps keyboard focus where it was (the composer stays focused if it
+  held focus). **Stop** sends the interrupt key of the agent (`\x1b`, or `\x03`
+  for Grok) and keeps any draft. One per-panel `StopGuard`, which
+  `ConversationSource` in `horizon-core` owns, holds the record of the last
+  Stop: the last interrupt-like key (the **Stop** control, `Esc`, or `Ctrl+C`)
+  that the composer wrote while it showed the working state. For
+  `STOP_POST_COOLDOWN` (600 ms) after a Stop, `decide_interrupt` gives zero
+  bytes for each further **Stop**, `Esc`, and `Ctrl+C` in the composer and in
+  the panel terminal keyboard handler (in Conversation view and in Terminal
+  view). Other keys are not changed, and `Esc` to an open permission card,
+  question card, or agent overlay is written at once. After the window, the
+  next interrupt-like key is written again, also when the agent still works.
+  The guard has no phases and no step that runs for each frame, so a view
+  switch cannot leave it in an old state. If the document shows the same
+  working status text and the panel is quiet (`AgentStatus::Idle`) 2 s after a
+  Stop, `StopGuard::effective_agent_state` shows **Send** again. This rule
+  changes the shown state only.
 - When the field is empty, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent.
-  When a permission prompt, question card, or agent menu is open, plain `Esc`
-  always goes to the agent to cancel or close it while keeping any draft text
-  in the field.
+  When the field holds text, `Shift+Tab` and `Ctrl+C` stay local. While the
+  agent works with text in the field, plain `Esc` interrupts the agent
+  (`ComposerAction::Interrupt`; a repeat in the 600 ms Stop window writes zero
+  bytes) and keeps the draft. When a permission prompt, question card, or agent menu is open with
+  text in the field, plain `Esc` cancels or closes it and keeps the draft.
+  While the agent is idle with text in the field, plain `Esc` does nothing and
+  writes zero bytes.
 - While the composer of a focused agent panel has focus and the Horizon window
   is focused, Horizon reports the panel terminal as focused once on focus
   entry and emits zero repeated `ESC[O` / `ESC[I` focus bytes across frames.
