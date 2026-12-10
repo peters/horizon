@@ -440,6 +440,7 @@ pub(in crate::panel) fn apply_panel_restart(panel: &mut Panel, mut restart: Pane
         new_terminal.write_input(&buffered_input);
     }
     panel.content = PanelContent::Terminal(new_terminal);
+    panel.conversation.reset_generation_tracking();
     if restart.reset_ssh_tracking {
         panel.launched_at_millis = current_unix_millis();
         panel.reset_ssh_tracking();
