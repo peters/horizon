@@ -157,8 +157,12 @@ Enable `sync.allow_panel_file_fetch` in the home settings and restart the test h
    `Hello.client_version` (field `10`, max `64` bytes) accept ASCII
    `[A-Za-z0-9._+-]`, map empty values to `"unknown"`, and replace invalid values
    with `"invalid"`. Old `Hello` bytes decode cleanly on a new home, and new
-   `Hello` bytes decode cleanly on an old home. Sessions that differ only in
-   these fields receive identical access and capability decisions.
+   `Hello` bytes decode cleanly on an old home. Build-commit resolution reports
+   the updated commit after a new commit in a normal checkout, a Git worktree, a
+   detached `HEAD`, or a packed-refs branch, accepts only short hex in
+   `HORIZON_BUILD_COMMIT`, and reports `<version>` only without `.git` or `git`.
+   Sessions that differ only in these fields receive identical access and
+   capability decisions.
 
 2. Start a test home with `horizon home run` and connect an away client. Send a
    panel file preview request that the home refuses (for example, a path outside
