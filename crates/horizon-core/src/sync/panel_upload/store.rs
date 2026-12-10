@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use horizon_sync_protocol::{PanelFileDiscardOutcome, PanelFileOutcome, validate_sync_id};
-use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, fstat, mkdirat, openat, statat, unlinkat};
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, fstat, fstatvfs, mkdirat, openat, statat, unlinkat};
 use rustix::io::Errno;
 use rustix::process::getuid;
 use sha2::{Digest as _, Sha256};
@@ -35,6 +35,8 @@ pub(in crate::sync) struct UploadLimits {
     pub max_age: Duration,
     /// The bytes of all entries of one panel folder.
     pub max_bytes: u64,
+    /// Minimum free bytes that must remain on the cache filesystem after saving an upload.
+    pub min_free_bytes: u64,
     /// The entries of one panel folder. A guard against a flood of small files.
     pub max_files: usize,
     /// A folder without a live panel leaves the home after this time.
@@ -49,7 +51,8 @@ impl Default for UploadLimits {
     fn default() -> Self {
         Self {
             max_age: Duration::from_hours(7 * 24),
-            max_bytes: 2 * 1024 * 1024 * 1024,
+            max_bytes: 4 * 1024 * 1024 * 1024,
+            min_free_bytes: 1024 * 1024 * 1024,
             max_files: 1024,
             orphan_grace: Duration::from_mins(10),
             check_every: Duration::from_secs(30),
@@ -58,7 +61,7 @@ impl Default for UploadLimits {
     }
 }
 
-/// An unfinished file that no save can still write. A save takes less than one second.
+/// An unfinished file that no active upload is writing. Active uploads refresh `mtime` on each chunk.
 const STALE_PART_AGE: Duration = Duration::from_hours(1);
 
 /// The cache folder of the user: `XDG_CACHE_HOME` or `~/.cache`, and `~/Library/Caches` on macOS.
@@ -112,15 +115,17 @@ fn is_panel_folder(name: &str) -> bool {
         .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-/// `true` for the name of a complete upload: an identifier of the home and the suffix of the type.
+/// `true` for the name of a complete upload: a generated UUID, with an optional 1..=10 ASCII alphanumeric suffix.
 pub(in crate::sync) fn is_upload_name(name: &str) -> bool {
-    name.split_once('.').is_some_and(|(id, ext)| {
-        id.len() == 36
-            && Uuid::try_parse(id).is_ok()
-            && !ext.is_empty()
-            && ext.len() <= 8
-            && ext.bytes().all(|b| b.is_ascii_alphanumeric())
-    })
+    match name.split_once('.') {
+        None => name.len() == 36 && Uuid::try_parse(name).is_ok(),
+        Some((id, ext)) => {
+            id.len() == 36
+                && Uuid::try_parse(id).is_ok()
+                && (1..=10).contains(&ext.len())
+                && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+        }
+    }
 }
 
 fn is_part_name(name: &str) -> bool {
@@ -316,15 +321,25 @@ pub(super) fn remove_old_uploads(dir: &OwnedFd, now: SystemTime, max_age: Durati
     remove_files(dir, now, |part, age| age > if part { STALE_PART_AGE } else { max_age })
 }
 
-/// Make the age pass, then say if a new file of `bytes` fits in the folder.
+/// Make the age pass, then say if a new file of `bytes` fits in the folder and leaves enough free disk space.
 pub(super) fn make_room(
     dir: &OwnedFd,
     bytes: u64,
     now: SystemTime,
     limits: &UploadLimits,
+    available_free_override: Option<u64>,
 ) -> Result<(), PanelFileOutcome> {
     let usage = remove_old_uploads(dir, now, limits.max_age).map_err(|_| PanelFileOutcome::Unavailable)?;
     if usage.files >= limits.max_files || usage.bytes.saturating_add(bytes) > limits.max_bytes {
+        return Err(PanelFileOutcome::RateLimited);
+    }
+    let available = if let Some(avail) = available_free_override {
+        avail
+    } else {
+        let stat = fstatvfs(dir).map_err(|_| PanelFileOutcome::Unavailable)?;
+        stat.f_bavail.saturating_mul(stat.f_frsize)
+    };
+    if available < bytes.saturating_add(limits.min_free_bytes) {
         return Err(PanelFileOutcome::RateLimited);
     }
     Ok(())
@@ -548,8 +563,10 @@ mod tests {
                 &UploadLimits {
                     max_bytes,
                     max_files,
+                    min_free_bytes: 0,
                     ..limits()
                 },
+                None,
             )
         };
         assert_eq!(room(20, 100, 6), Ok(()));

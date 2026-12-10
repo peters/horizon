@@ -101,18 +101,20 @@ hub refuse all disallowed requests.
 
 ### 5.6 PFILE-06 Panel upload and preview
 
-1. Run `cargo nextest run -p horizon-core --test sync_panel_file sync_transfer_uploads_in_order_and_previews_only_panel_files`.
-2. Run `cargo nextest run -p horizon-core --lib sync_scope_rejects_a_sibling_upload_and_relative_parent`.
-3. Run `cargo nextest run -p horizon-core --lib sync_preview_serves_sibling_worktree_and_temp_files_for_working_folder_panel sync_preview_and_fetch_share_root_matrix`.
-4. Check that the home returns an empty path before the last chunk and the correct file after it. Check the file and folder permissions. A device with **View & approve** gets a refusal. A disabled home returns `Disabled`.
-5. Check that the working-folder file, a sibling file below the home folder, a file in the user temporary folder, and the uploaded file open. A file outside the allowed roots, a path on the refuse list, a path with `..`, an escaping symbolic link, and the private upload of another panel must give a uniform refusal.
-6. Check that the saved path is below `horizon/panel-files` in the cache folder of the test home user, and that the test home folder has no `.horizon-panel-files` folder.
+1. Run `cargo nextest run -p horizon-sync-protocol -- sync_upload_any_capability_media_type_and_2gib_bounds`.
+2. Run `cargo nextest run -p horizon-core --test sync_panel_file sync_transfer_uploads_in_order_and_previews_only_panel_files`.
+3. Run `cargo nextest run -p horizon-core --lib sync_scope_rejects_a_sibling_upload_and_relative_parent sync_upload_saves_any_type_with_extension_rule_mode_0600_and_streaming_part_cleanup sync_upload_refuses_when_free_space_after_file_is_below_1gib sync_upload_client_`.
+4. Run `cargo nextest run -p horizon-core --lib sync_preview_serves_sibling_worktree_and_temp_files_for_working_folder_panel sync_preview_and_fetch_share_root_matrix`.
+5. Run `cargo nextest run -p horizon-hub --test panel_file_relay hub_allows_long_active_upload_past_old_total_timeout_and_times_out_idle_upload`.
+6. Check that the home returns an empty path before the last chunk and the correct file after it. Check the file and folder permissions (`0700` folder, `0600` saved file, never executable). Check that an MP4, a ZIP, and a file with no extension upload under generated names with the original extension rule (`1..=10` ASCII alphanumeric lowercased, else none), that a file over `2 GiB` is refused with `TooLarge`, that an older home without `panel-file-upload-any-v1` returns `HomeTooOld`, and that a file that changes length during transfer stops with `FileChanged`. A device with **View & approve** gets a refusal. A disabled home returns `Disabled`.
+7. Check that the working-folder file, a sibling file below the home folder, a file in the user temporary folder, and the uploaded file open. A file outside the allowed roots, a path on the refuse list, a path with `..`, an escaping symbolic link, and the private upload of another panel must give a uniform refusal. Fetch and preview keep their `20 MiB` image and PDF allowlist.
+8. Check that the saved path is below `horizon/panel-files` in the cache folder of the test home user, and that the test home folder has no `.horizon-panel-files` folder.
 
 ### 5.7 PFILE-07 Upload folder and refuse list
 
 1. Run `cargo nextest run -p horizon-core -- sync_upload sync_file_refuse_list serves_dot_folders`.
 
-   Result: All tests pass. The upload folder is private and in the cache folder of the user. An upload older than 7 days leaves the folder when the next upload arrives, and a newer file stays. A file that does not fit in the size limit or the entry limit is refused. The folder of a panel that left the home goes away after the grace time, and a folder with a foreign file stays. The folder of earlier versions empties itself by age. Each group of the refuse list refuses its paths, and a different dot folder is served. A picture in the folder of a coding agent is served, and a JSON file there is refused by its type. A request gets a complete upload of its own panel only.
+   Result: All tests pass. The upload folder is private and in the cache folder of the user. An upload older than 7 days leaves the folder when the next upload arrives, and a newer file stays. A file that does not fit in the `4 GiB` size limit, the `1024` entry limit, or the `1 GiB` free-space reserve is refused with `RateLimited`. The folder of a panel that left the home goes away after the grace time, and a folder with a foreign file stays. The folder of earlier versions empties itself by age. Each group of the refuse list refuses its paths, and a different dot folder is served. A picture in the folder of a coding agent is served, and a JSON file there is refused by its type. A request gets a complete upload of its own panel only.
 
 For a cross-machine run, use the candidate home and an away device that declares the transfer capability. Use a test panel and a sample image or PDF.
 

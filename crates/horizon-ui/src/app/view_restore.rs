@@ -203,7 +203,9 @@ impl HorizonApp {
         match self.sync.shown_home_board() {
             Some(node_id) => views.record_home(node_id, self.shown_board_view(Some(node_id))),
             // A local board that still waits for its restore shows a raw view, not the one to keep.
-            None if self.view_restore.pending_local.is_none() => views.record_local(self.shown_board_view(None)),
+            None if self.sync.is_local_board_mode() && self.view_restore.pending_local.is_none() => {
+                views.record_local(self.shown_board_view(None));
+            }
             None => {}
         }
         views

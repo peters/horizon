@@ -5,6 +5,7 @@ mod brief;
 mod control_states;
 mod home_recovery;
 mod home_screens;
+mod home_switch;
 mod lifecycle;
 mod ownership;
 mod popover_route;

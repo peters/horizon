@@ -1,7 +1,7 @@
 //! Shared Device Sync UI models, toolbar/popover entry points, panel chips, and mirror polling.
 
 pub(super) mod banners;
-mod chip;
+pub(super) mod chip;
 mod latency;
 pub(super) mod popover;
 pub(super) mod state;

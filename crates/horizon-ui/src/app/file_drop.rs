@@ -272,6 +272,7 @@ impl HorizonApp {
                         kind,
                         original_text: text.to_owned(),
                         candidates,
+                        allow_any: self.panel_upload_allows_any(),
                     },
                 )
                 .is_ok()
@@ -402,6 +403,7 @@ impl HorizonApp {
                 kind: PastedTextKind::TerminalEventPaste,
                 original_text: pasted.text,
                 candidates: pasted.candidates,
+                allow_any: self.panel_upload_allows_any(),
             },
         );
         match submitted {

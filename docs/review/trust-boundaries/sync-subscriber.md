@@ -391,18 +391,25 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   of the rows is content of the home. A wrong join gives a longer path, which
   goes only into the fetch request to that same home.
 - **A file drop on a mirrored panel sends the file, never a local path, and types only a checked path from the home.**
-  `SyncSubscriber` declares `CAPABILITY_PANEL_FILE_TRANSFER_V1` in `Hello`
-  and records it from `Welcome.capabilities`
-  (`supports_panel_file_upload`). `upload_panel_file`
+  `SyncSubscriber` declares `CAPABILITY_PANEL_FILE_TRANSFER_V1` and
+  `CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1` in `Hello` and records them from
+  `Welcome.capabilities` (`supports_panel_file_upload`,
+  `supports_panel_file_upload_any`). `upload_panel_file`
   (`crates/horizon-core/src/sync/subscriber/panel_files.rs`) returns
   `PanelFileUploadError::Unsupported` and sends no frame when the hub did not
-  confirm the capability, returns `RoleDenied` for a role that is not `Full`,
-  and permits one transfer at a time, a fetch or an upload. The local file is
-  the person's own choice (a drop or a paste), not peer input:
-  `PanelUploadFile` (`crates/horizon-core/src/sync/panel_upload_client.rs`)
-  reads only a regular file of at most `MAX_PANEL_FILE_BYTES` (`20 MiB`) with
-  an allowed signature, on the worker thread `sync-file-upload-read`.
-  `SubscriberFileUploadState` sends one chunk of at most `256 KiB` for each
+  confirm the transfer capability, returns `PanelFileUploadError::HomeTooOld`
+  when the file needs `panel-file-upload-any-v1` and the home did not confirm
+  it, returns `RoleDenied` for a role that is not `Full`, and permits one
+  transfer at a time, a fetch or an upload. The local file is the person's own
+  choice (a drop or a paste), not peer input: `PanelUploadFile`
+  (`crates/horizon-core/src/sync/panel_upload_client.rs`) opens only a regular
+  non-empty file on the worker thread `sync-file-upload-read` (up to
+  `MAX_PANEL_UPLOAD_BYTES` = `2 GiB` of any type when the home supports
+  `panel-file-upload-any-v1`, else `MAX_PANEL_FILE_BYTES` = `20 MiB` image or
+  PDF, returning `HomeTooOld` for files only the new rule accepts) and streams
+  chunks of at most `256 KiB` from the open handle without buffering the whole
+  file in memory, stopping with `FileChanged` if the file length changes during
+  the send. `SubscriberFileUploadState` sends one chunk for each
   `PanelFileUploadReply` (or up to `PANEL_FILE_UPLOAD_WINDOW` = `8` chunks in
   flight in strict sequence order when `Welcome.capabilities` includes
   `panel-file-upload-window-v1`), and ends the upload on a reply with a wrong
@@ -426,15 +433,15 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   deadline) checks every candidate with `symlink_metadata` (following symlinks
   with `metadata`, matching `PanelUploadFile`) and refuses folders, missing
   paths, sockets, FIFOs, and devices without opening them. For a regular file
-  the worker then makes the checks of `PanelUploadFile::probe` (not empty, at
-  most `20 MiB`, an allowed image or PDF type) and reads only the file header;
-  a file that the home would refuse stays pasted text. While a
-  pasted-path mirror upload sends or shows a failure card (and only before home
-  paths are typed), the card offers **Type the original path** so the person can
-  explicitly cancel the upload and type the original text instead. The frame loop only
-  polls a channel and the upload handle. File bytes are held in memory, one
-  file in flight and one read ahead, and are never written to
-  `SyncSubscriberCache`.
+  the worker then makes the checks of `PanelUploadFile::probe` (not empty, up
+  to `2 GiB` of any type for a home with `panel-file-upload-any-v1`, else up to
+  `20 MiB` image or PDF) and reads only the file header; a file that the home
+  would refuse stays pasted text. While a pasted-path mirror upload sends or
+  shows a failure card (and only before home paths are typed), the card offers
+  **Type the original path** so the person can explicitly cancel the upload and
+  type the original text instead. The frame loop only polls a channel and the
+  upload handle. Only active window chunks are held in memory, and file bytes
+  are never written to `SyncSubscriberCache`.
 - **Mirrored device frames decode off the UI thread with zero disk persistence and a read-only default.**
   `SyncSubscriber` sends `DeviceWatch` only when `Welcome.capabilities`
   includes `CAPABILITY_DEVICE_FRAMES_V1`, clamping and capping targets to

@@ -32,6 +32,9 @@ const SHAKE_SECONDS: f32 = 0.3;
 const FRAME: Duration = Duration::from_millis(32);
 const SENDING: &str = "Sending to the home";
 const HINT_TITLE: &str = "Drop to send to the home";
+const HINT_ANY: &str = "Any file, up to 8 files, 2 GB each";
+const HINT_LEGACY: &str = "Images and PDF, up to 8 files, 20 MB each";
+const _: () = assert!(MAX_FILES_PER_DROP == 8);
 pub(super) const TYPE_ORIGINAL_PATH: &str = "Type the original path";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,8 +210,13 @@ impl HorizonApp {
     }
 }
 
+/// Subtitle shown in the drop hint overlay for a mirrored panel.
+pub(super) const fn drop_hint_subtitle(allow_any: bool) -> &'static str {
+    if allow_any { HINT_ANY } else { HINT_LEGACY }
+}
+
 /// Paint the hint of a file drag over a mirrored panel in `area`, the body of the panel.
-pub(in crate::app) fn paint_drop_hint(painter: &Painter, area: Rect) {
+pub(in crate::app) fn paint_drop_hint(painter: &Painter, area: Rect, allow_any: bool) {
     let frame = area.shrink(8.0);
     let accent = theme::ACCENT();
     painter.rect_filled(frame, 10, theme::alpha(accent, 26));
@@ -229,7 +237,7 @@ pub(in crate::app) fn paint_drop_hint(painter: &Painter, area: Rect) {
     painter.text(
         center + Vec2::new(0.0, 13.0),
         Align2::CENTER_CENTER,
-        format!("Images and PDF, up to {MAX_FILES_PER_DROP} files, 20 MB each"),
+        drop_hint_subtitle(allow_any),
         FontId::proportional(13.0),
         theme::FG_SOFT(),
     );

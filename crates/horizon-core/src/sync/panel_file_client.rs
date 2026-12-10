@@ -385,6 +385,7 @@ mod tests {
             media_type: PANEL_FILE_MEDIA_PNG.into(),
             outcome: PanelFileOutcome::Ok as i32,
             detail: String::new(),
+            file_name: String::new(),
         };
         let mut first = b"\x89PNG\r\n\x1a\n".to_vec();
         first.resize(16, 0);

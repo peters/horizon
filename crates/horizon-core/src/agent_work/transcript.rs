@@ -1,5 +1,5 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::ops::ControlFlow;
 use std::path::Path;
 
@@ -16,6 +16,11 @@ pub const MAX_CODEX_REVIEWER_SCAN_BYTES: u64 = 32 * 1024 * 1024;
 /// Maximum length of a single JSONL line inspected during the backwards Codex
 /// `turn_context` scan.
 pub const MAX_CODEX_REVIEWER_LINE_BYTES: usize = 64 * 1024;
+/// Maximum bytes read from the start of a Codex rollout file when inspecting
+/// its `session_meta` record for interactive TUI provenance.
+pub const MAX_CODEX_SESSION_META_BYTES: u64 = 1024 * 1024;
+const CODEX_INTERACTIVE_SESSION_SOURCE: &str = "cli";
+const SESSION_META_BUF_BYTES: usize = 64 * 1024;
 const REVERSE_CHUNK_BYTES: usize = 64 * 1024;
 const OVERSIZED_PREFIX_BYTES: usize = 512;
 
@@ -174,6 +179,81 @@ fn codex_state(value: &Value) -> Option<TurnState> {
 #[must_use]
 pub fn codex_permission_reviewed_by_agent(path: &Path) -> bool {
     codex_turn_approvals_reviewer(path).is_some_and(|reviewer| !reviewer.is_empty() && reviewer != "user")
+}
+
+/// Whether the first `session_meta` record of a Codex JSONL rollout file proves
+/// an interactive TUI session matching `session_id`.
+///
+/// Reads at most [`MAX_CODEX_SESSION_META_BYTES`] from the start of an absolute
+/// regular file owned by the current user, opened with `O_NOFOLLOW | O_NONBLOCK`
+/// and checked with `fstat`. Any failure or non-interactive source returns
+/// `false` so callers refuse the session change conservatively.
+#[must_use]
+pub fn codex_session_is_interactive(transcript_path: &Path, session_id: &str) -> bool {
+    #[cfg(unix)]
+    let expected_uid = crate::horizon_home::current_effective_uid();
+    #[cfg(not(unix))]
+    let expected_uid = 0;
+    codex_session_is_interactive_with_limits(transcript_path, session_id, MAX_CODEX_SESSION_META_BYTES, expected_uid)
+}
+
+fn codex_session_is_interactive_with_limits(path: &Path, session_id: &str, max_bytes: u64, expected_uid: u32) -> bool {
+    if session_id.is_empty() || !path.is_absolute() || max_bytes == 0 {
+        return false;
+    }
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.file_type().is_file() || !check_expected_owner(&meta, expected_uid) {
+        return false;
+    }
+    let Some(file) = open_regular_transcript(path) else {
+        return false;
+    };
+    let Ok(opened_meta) = file.metadata() else {
+        return false;
+    };
+    if !opened_meta.is_file() || !check_expected_owner(&opened_meta, expected_uid) {
+        return false;
+    }
+
+    let mut reader = BufReader::with_capacity(SESSION_META_BUF_BYTES, file.take(max_bytes));
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let Ok(read) = reader.read_until(b'\n', &mut line) else {
+            return false;
+        };
+        if read == 0 || line.last() != Some(&b'\n') {
+            return false;
+        }
+        let trimmed = line.strip_suffix(b"\n").unwrap_or(&line);
+        let trimmed = trimmed.strip_suffix(b"\r").unwrap_or(trimmed);
+        if !trimmed.windows(b"session_meta".len()).any(|w| w == b"session_meta") {
+            continue;
+        }
+        let Ok(val) = serde_json::from_slice::<Value>(trimmed) else {
+            continue;
+        };
+        if val.get("type").and_then(Value::as_str) != Some("session_meta") {
+            continue;
+        }
+        return val.pointer("/payload/id").and_then(Value::as_str) == Some(session_id)
+            && val.pointer("/payload/source").and_then(Value::as_str) == Some(CODEX_INTERACTIVE_SESSION_SOURCE);
+    }
+}
+
+fn check_expected_owner(meta: &fs::Metadata, expected_uid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        meta.uid() == expected_uid
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (meta, expected_uid);
+        true
+    }
 }
 
 /// Reads the `payload.approvals_reviewer` string of the newest `turn_context`
@@ -642,5 +722,159 @@ mod tests {
         std::fs::write(&path, &multi_chunk_content).expect("write");
         assert_eq!(codex_turn_approvals_reviewer(&path).as_deref(), Some("auto_review"));
         assert!(codex_permission_reviewed_by_agent(&path));
+    }
+
+    #[test]
+    fn codex_session_is_interactive_matches_only_cli_session_meta_for_same_id() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sid = "01a25e70-783b-7fd2-93cb-cfad188eec56";
+
+        // Genuine interactive TUI rollout (with realistic ~116 KiB base_instructions).
+        let cli_path = dir.path().join("rollout-cli.jsonl");
+        let cli_line = format!(
+            "{{\"timestamp\":\"2026-12-10T05:33:19.246Z\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"{sid}\",\"source\":\"cli\",\"originator\":\"codex-tui\",\"base_instructions\":\"{}\"}}}}\n",
+            "p".repeat(116 * 1024),
+        );
+        std::fs::write(&cli_path, &cli_line).expect("write cli");
+        assert!(codex_session_is_interactive(&cli_path, sid));
+
+        // CRLF line ending and preamble event before session_meta still match.
+        let crlf_path = dir.path().join("rollout-crlf.jsonl");
+        let crlf = format!(
+            "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"note\"}}}}\r\n{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{sid}\",\"source\":\"cli\"}}}}\r\n"
+        );
+        std::fs::write(&crlf_path, crlf).expect("write crlf");
+        assert!(codex_session_is_interactive(&crlf_path, sid));
+
+        // Large file (> 1 MiB) still succeeds when session_meta is at the start.
+        let large_ok = dir.path().join("rollout-large-ok.jsonl");
+        let mut large_body =
+            format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{sid}\",\"source\":\"cli\"}}}}\n");
+        large_body.push_str(&"x".repeat(1_200_000));
+        large_body.push('\n');
+        std::fs::write(&large_ok, large_body).expect("write large ok");
+        assert!(codex_session_is_interactive(&large_ok, sid));
+
+        // Non-interactive codex exec rollout is refused.
+        let exec_path = dir.path().join("rollout-exec.jsonl");
+        std::fs::write(
+            &exec_path,
+            format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{sid}\",\"source\":\"exec\",\"originator\":\"codex_exec\"}}}}\n"),
+        )
+        .expect("write exec");
+        assert!(!codex_session_is_interactive(&exec_path, sid));
+
+        // First session_meta decides: an exec record followed by a forged cli record is refused.
+        let forged_second = dir.path().join("rollout-forged-second.jsonl");
+        std::fs::write(
+            &forged_second,
+            format!(
+                "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{sid}\",\"source\":\"exec\"}}}}\n{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{sid}\",\"source\":\"cli\"}}}}\n"
+            ),
+        )
+        .expect("write forged second");
+        assert!(!codex_session_is_interactive(&forged_second, sid));
+
+        // Non-string source (subagent object) is refused.
+        let subagent_path = dir.path().join("rollout-subagent.jsonl");
+        std::fs::write(
+            &subagent_path,
+            format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{sid}\",\"source\":{{\"subagent\":{{\"thread_spawn\":{{}}}}}}}}}}\n"),
+        )
+        .expect("write subagent");
+        assert!(!codex_session_is_interactive(&subagent_path, sid));
+
+        // Quoted session_meta inside another record type does not match.
+        let quoted_path = dir.path().join("rollout-quoted.jsonl");
+        let quoted = serde_json::json!({
+            "type": "item_completed",
+            "payload": {
+                "output": format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{sid}\",\"source\":\"cli\"}}}}")
+            }
+        });
+        std::fs::write(&quoted_path, format!("{quoted}\n")).expect("write quoted");
+        assert!(!codex_session_is_interactive(&quoted_path, sid));
+
+        // Wrong session_id and empty session_id are refused.
+        assert!(!codex_session_is_interactive(&cli_path, "different-session-id"));
+        assert!(!codex_session_is_interactive(&cli_path, ""));
+    }
+
+    #[test]
+    fn codex_session_is_interactive_refuses_missing_bad_oversized_truncated_symlink_and_wrong_owner_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sid = "01a25e70-783b-7fd2-93cb-cfad188eec56";
+        let valid_line = format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{sid}\",\"source\":\"cli\"}}}}\n");
+
+        // Missing file, directory (cwd stand-in of codex_input), and relative path.
+        assert!(!codex_session_is_interactive(&dir.path().join("missing.jsonl"), sid));
+        assert!(!codex_session_is_interactive(dir.path(), sid));
+        assert!(!codex_session_is_interactive(Path::new("relative-rollout.jsonl"), sid));
+
+        // Empty and truncated files (mid-JSON or missing trailing newline).
+        let empty = dir.path().join("empty.jsonl");
+        std::fs::write(&empty, "").expect("empty");
+        assert!(!codex_session_is_interactive(&empty, sid));
+
+        let truncated_json = dir.path().join("truncated-json.jsonl");
+        std::fs::write(&truncated_json, "{\"type\":\"session_meta\",\"payload\":{\"id\":\"").expect("truncated json");
+        assert!(!codex_session_is_interactive(&truncated_json, sid));
+
+        let no_newline = dir.path().join("no-newline.jsonl");
+        std::fs::write(&no_newline, valid_line.trim_end()).expect("no newline");
+        assert!(!codex_session_is_interactive(&no_newline, sid));
+
+        // No session_meta within 1 MiB (both padding before session_meta and single oversized line).
+        let beyond_budget = dir.path().join("beyond-1mib.jsonl");
+        let padding_line = format!(
+            "{{\"type\":\"event_msg\",\"payload\":{{\"pad\":\"{}\"}}}}\n",
+            "a".repeat(64 * 1024)
+        );
+        let mut beyond = String::new();
+        for _ in 0..17 {
+            beyond.push_str(&padding_line);
+        }
+        beyond.push_str(&valid_line);
+        std::fs::write(&beyond_budget, beyond).expect("beyond 1 MiB");
+        assert!(!codex_session_is_interactive(&beyond_budget, sid));
+
+        let oversized_line = dir.path().join("oversized-line.jsonl");
+        let huge = format!(
+            "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{sid}\",\"source\":\"cli\",\"pad\":\"{}\"}}}}\n",
+            "b".repeat(1024 * 1024 + 128),
+        );
+        std::fs::write(&oversized_line, huge).expect("oversized line");
+        assert!(!codex_session_is_interactive(&oversized_line, sid));
+
+        // Symlink, wrong-owner, and unreadable files.
+        let real_target = dir.path().join("real.jsonl");
+        std::fs::write(&real_target, &valid_line).expect("real");
+        assert!(codex_session_is_interactive(&real_target, sid));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            let link = dir.path().join("link.jsonl");
+            std::os::unix::fs::symlink(&real_target, &link).expect("symlink");
+            assert!(!codex_session_is_interactive(&link, sid));
+
+            let current_uid = crate::horizon_home::current_effective_uid();
+            assert!(!codex_session_is_interactive_with_limits(
+                &real_target,
+                sid,
+                MAX_CODEX_SESSION_META_BYTES,
+                current_uid.wrapping_add(1),
+            ));
+
+            if current_uid != 0 {
+                let unreadable = dir.path().join("unreadable.jsonl");
+                std::fs::write(&unreadable, &valid_line).expect("unreadable");
+                std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).expect("chmod 000");
+                let answer = codex_session_is_interactive(&unreadable, sid);
+                std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o600)).expect("chmod 600");
+                assert!(!answer);
+            }
+        }
     }
 }

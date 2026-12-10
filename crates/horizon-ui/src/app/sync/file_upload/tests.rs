@@ -215,8 +215,8 @@ fn sync_file_drop_reports_the_refusal_of_a_live_home_and_types_nothing() {
     let viewport = egui::ViewportId::ROOT;
     let image = tmp.path().join("screenshot.png");
     std::fs::write(&image, PNG).expect("image");
-    let notes = tmp.path().join("notes.txt");
-    std::fs::write(&notes, "plain text").expect("notes");
+    let empty = tmp.path().join("empty.txt");
+    std::fs::write(&empty, "").expect("empty");
 
     let many: Vec<_> = (0..=MAX_FILES_PER_DROP).map(|_| dropped_file(image.clone())).collect();
     app.deliver_files_to_terminal(mirror, &many, viewport, true);
@@ -227,7 +227,7 @@ fn sync_file_drop_reports_the_refusal_of_a_live_home_and_types_nothing() {
     // One wrong file stops the drop before the first send.
     app.deliver_files_to_terminal(
         mirror,
-        &[dropped_file(image.clone()), dropped_file(notes)],
+        &[dropped_file(image.clone()), dropped_file(empty)],
         viewport,
         true,
     );
@@ -237,7 +237,7 @@ fn sync_file_drop_reports_the_refusal_of_a_live_home_and_types_nothing() {
         card_rows(&app),
         [
             ("screenshot.png", RowState::NotSent),
-            ("notes.txt", RowState::Refused("Only images and PDF")),
+            ("empty.txt", RowState::Refused("Empty file")),
         ]
     );
     let cause = app
@@ -246,10 +246,7 @@ fn sync_file_drop_reports_the_refusal_of_a_live_home_and_types_nothing() {
         .ended
         .as_ref()
         .and_then(|ended| ended.cause.clone());
-    assert_eq!(
-        cause,
-        Some(failure_message("notes.txt", &PanelFileUploadError::UnsupportedType))
-    );
+    assert_eq!(cause, Some(failure_message("empty.txt", &PanelFileUploadError::Empty)));
 
     // Panel files are off on a new home: the home refuses, and the panel gets no path.
     app.deliver_files_to_terminal(mirror, &[dropped_file(image)], viewport, true);
@@ -702,14 +699,45 @@ fn sync_pasted_path_card_button_on_failed_drop_types_original_path_and_hides_whe
         text: "/tmp/notes.txt".into(),
         kind: PastedTextKind::NativeText,
     });
-    app.sync.file_uploads.ended = Some(EndedDrop::stopped(
-        failed_job,
-        0,
-        &PanelFileUploadError::UnsupportedType,
-    ));
+    app.sync.file_uploads.ended = Some(EndedDrop::stopped(failed_job, 0, &PanelFileUploadError::HomeTooOld));
     let button_pos = find_card_text_center(&mut app, &ctx, mirror, 700.0, TYPE_ORIGINAL_PATH)
         .expect("failed pasted-path card must render the button");
     let _ = draw_cards(&mut app, &ctx, mirror, 700.0, Some(button_pos));
     assert_eq!(card(&app), None, "clicking button closes the failed card");
     assert_eq!(app.sync.test_input_record_count(), 1, "original path was typed");
+}
+
+#[test]
+fn sync_file_drop_hint_failure_texts_and_card_tags_match_home_capability() {
+    assert_eq!(
+        super::card::drop_hint_subtitle(true),
+        "Any file, up to 8 files, 2 GB each"
+    );
+    assert_eq!(
+        super::card::drop_hint_subtitle(false),
+        "Images and PDF, up to 8 files, 20 MB each"
+    );
+
+    assert_eq!(
+        failure_message("recording.mp4", &PanelFileUploadError::TooLarge),
+        "recording.mp4 is larger than 2 GB."
+    );
+    assert_eq!(
+        failure_message("recording.mp4", &PanelFileUploadError::HomeTooOld),
+        "The home runs an older Horizon that accepts only images and PDF files of up to 20 MB. Update Horizon on the home."
+    );
+    assert_eq!(
+        super::file_fault(&PanelFileUploadError::TooLarge),
+        Some("Larger than 2 GB")
+    );
+    assert_eq!(super::file_fault(&PanelFileUploadError::HomeTooOld), None);
+    assert_eq!(
+        super::file_fault(&PanelFileUploadError::FileChanged),
+        Some("File changed")
+    );
+    assert!(failure_message("a.bin", &PanelFileUploadError::RateLimited).contains("4 GiB"));
+
+    assert_eq!(FileRow::new(std::path::Path::new("/tmp/clip.mp4")).tag, "MP4");
+    assert_eq!(FileRow::new(std::path::Path::new("/tmp/archive.zip")).tag, "ZIP");
+    assert_eq!(FileRow::new(std::path::Path::new("/tmp/noext")).tag, "FILE");
 }
