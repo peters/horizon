@@ -16,8 +16,8 @@ use crate::conversation_view::ConversationView;
 use crate::input::TerminalInputEvent;
 use crate::primary_selection::PrimarySelection;
 use crate::terminal_widget::{
-    PastedPathOut, PredictiveEchoFrame, TerminalGridCache, TerminalKeyboardContext, TerminalSelectionDragState,
-    TerminalView,
+    ConversationPtyPolicy, PastedPathOut, PredictiveEchoFrame, TerminalGridCache, TerminalKeyboardContext,
+    TerminalSelectionDragState, TerminalView,
 };
 use crate::theme;
 
@@ -56,6 +56,7 @@ pub(super) struct PanelBodyContext<'a> {
     pub(super) input_blocked_triggered: &'a mut bool,
     pub(super) predictive_echo: Option<PredictiveEchoFrame>,
     pub(super) pasted_path_out: Option<&'a mut PastedPathOut>,
+    pub(super) conversation_pty_policy: ConversationPtyPolicy,
     pub(super) conversation: Option<ConversationBodyContext<'a>>,
 }
 
@@ -169,6 +170,7 @@ pub(super) fn show_panel_body_contents(
                     conv.remote_sync,
                     body_context.terminal_scrollbar_bottom_clearance,
                     body_context.terminal_resize_locked,
+                    body_context.conversation_pty_policy,
                     terminal_keyboard_context(&mut body_context),
                 )
             {
@@ -198,6 +200,7 @@ fn show_terminal_body(
         body_context.terminal_scrollbar_bottom_clearance,
     )
     .with_resize_locked(body_context.terminal_resize_locked)
+    .with_conversation_pty_policy(body_context.conversation_pty_policy)
     .with_predictive_echo(body_context.predictive_echo)
     .with_pointer_blocked(body_context.pointer_blocked)
     .show(
@@ -234,6 +237,13 @@ fn terminal_keyboard_context<'a>(body_context: &'a mut PanelBodyContext<'_>) -> 
 }
 
 impl HorizonApp {
+    pub(in crate::app) const fn conversation_pty_policy(&self) -> ConversationPtyPolicy {
+        ConversationPtyPolicy {
+            conversation_view_enabled: self.template_config.features.conversation_view,
+            pty_width_mode: self.template_config.features.conversation_pty_width,
+        }
+    }
+
     pub(super) fn mirror_predictive_echo_frame(
         &self,
         panel_id: PanelId,
@@ -343,6 +353,7 @@ impl HorizonApp {
                         if conversation_enabled {
                             self.sync.ensure_local_agent_models();
                         }
+                        let conversation_pty_policy = self.conversation_pty_policy();
                         let conversation_repaint =
                             conversation_enabled.then(|| self.ensure_conversation_repaint_hook(ui.ctx()));
                         let file_drop_hovered = self.file_drop_highlight
@@ -440,6 +451,7 @@ impl HorizonApp {
                                     input_blocked_triggered: &mut input_blocked_triggered,
                                     predictive_echo,
                                     pasted_path_out: route_pasted_paths.then_some(&mut pasted_path_out),
+                                    conversation_pty_policy,
                                     conversation,
                                 },
                             );

@@ -20,10 +20,13 @@
 use std::time::{Duration, Instant};
 
 use horizon_conversation::{AgentInputField, AgentKind, ComposerError, PermissionPromptForm, QuestionCardForm};
-use horizon_sync_protocol::{AgentModelCatalog, AgentModelOption, PanelKind as SyncPanelKind};
+use horizon_sync_protocol::{
+    AgentModelCatalog, AgentModelOption, MAX_AGENT_BADGE_CHARS, MAX_AGENT_MODEL_EFFORTS, MAX_AGENT_MODELS,
+    MAX_LABEL_CHARS, PanelKind as SyncPanelKind,
+};
 
 use crate::agent_work::AgentModelInUse;
-use crate::sync::{ModelSwitchPlan, SwitchRefusal, plan_claude_effort_switch, plan_model_switch};
+use crate::sync::{ModelSwitchPlan, SwitchRefusal, plan_claude_effort_switch, plan_model_switch, prefix_chars};
 
 use super::composer::PanelAgentState;
 use super::stop_recovery::check_input_field_for_composer_send;
@@ -33,6 +36,10 @@ use super::stop_recovery::check_input_field_for_composer_send;
 pub const MODEL_CHANGE_SETTLE_WINDOW: Duration = Duration::from_secs(10);
 /// Duration to show a model change failure tint on the chip.
 pub const MODEL_CHANGE_FAILURE_WINDOW: Duration = Duration::from_secs(4);
+/// Maximum Unicode scalar values inspected from a screen or combined model label.
+pub const MAX_MODEL_LABEL_MATCH_CHARS: usize = 512;
+/// Maximum Unicode scalar values inspected or formatted from a catalog label or effort name.
+pub const MAX_CATALOG_LABEL_CHARS: usize = MAX_LABEL_CHARS;
 
 /// Requested model, effort, catalog, and panel runtime context for
 /// [`decide_model_switch`].
@@ -427,40 +434,55 @@ pub enum ModelRowAction {
 /// Main models (`more == false`) in catalog order.
 #[must_use]
 pub fn main_models(catalog: &AgentModelCatalog) -> Vec<&AgentModelOption> {
-    catalog.models.iter().filter(|opt| !opt.more).collect()
+    catalog
+        .models
+        .iter()
+        .take(MAX_AGENT_MODELS)
+        .filter(|opt| !opt.more)
+        .collect()
 }
 
 /// Further models (`more == true`) in catalog order.
 #[must_use]
 pub fn more_models(catalog: &AgentModelCatalog) -> Vec<&AgentModelOption> {
-    catalog.models.iter().filter(|opt| opt.more).collect()
+    catalog
+        .models
+        .iter()
+        .take(MAX_AGENT_MODELS)
+        .filter(|opt| opt.more)
+        .collect()
 }
 
-/// Display name of a catalog option (`label` if non-empty, else `id`).
+/// Display name of a catalog option (`label` if non-empty, else `id`), bounded
+/// to [`MAX_CATALOG_LABEL_CHARS`] Unicode scalar values.
 #[must_use]
 pub fn option_name(option: &AgentModelOption) -> &str {
-    if option.label.is_empty() {
+    let raw = if option.label.is_empty() {
         &option.id
     } else {
         &option.label
-    }
+    };
+    prefix_chars(raw, MAX_CATALOG_LABEL_CHARS)
 }
 
-/// Human-readable fallback name for an effort level ID.
+/// Human-readable fallback name for an effort level ID, bounded to
+/// [`MAX_CATALOG_LABEL_CHARS`] Unicode scalar values.
 #[must_use]
 pub fn plain_effort_name(level: &str) -> String {
-    if level.eq_ignore_ascii_case("xhigh") {
+    let bounded = prefix_chars(level, MAX_CATALOG_LABEL_CHARS);
+    if bounded.eq_ignore_ascii_case("xhigh") {
         return "Extra".to_owned();
     }
-    let mut chars = level.chars();
-    match chars.next() {
-        Some(first) => {
-            let mut out = first.to_uppercase().to_string();
-            out.push_str(&chars.as_str().to_ascii_lowercase());
-            out
-        }
-        None => String::new(),
+    let mut chars = bounded.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let mut out = String::with_capacity(bounded.len());
+    out.extend(first.to_uppercase());
+    for ch in chars {
+        out.extend(ch.to_lowercase());
     }
+    out
 }
 
 /// Effort choices for `option` in catalog order, with catalog labels and badges.
@@ -469,16 +491,22 @@ pub fn effort_choices(option: &AgentModelOption) -> Vec<EffortChoice> {
     option
         .efforts
         .iter()
+        .take(MAX_AGENT_MODEL_EFFORTS)
         .map(|level| {
-            if let Some(named) = option.effort_options.iter().find(|opt| opt.id == *level) {
+            if let Some(named) = option
+                .effort_options
+                .iter()
+                .take(MAX_AGENT_MODEL_EFFORTS)
+                .find(|opt| opt.id == *level)
+            {
                 EffortChoice {
                     id: level.clone(),
                     label: if named.label.is_empty() {
                         plain_effort_name(level)
                     } else {
-                        named.label.clone()
+                        prefix_chars(&named.label, MAX_CATALOG_LABEL_CHARS).to_owned()
                     },
-                    badge: named.badge.clone(),
+                    badge: prefix_chars(&named.badge, MAX_AGENT_BADGE_CHARS).to_owned(),
                     badge_warning: named.badge_warning,
                 }
             } else {
@@ -498,10 +526,20 @@ pub fn effort_choices(option: &AgentModelOption) -> Vec<EffortChoice> {
 pub fn effort_name(level: &str, option: Option<&AgentModelOption>) -> String {
     option
         .and_then(|opt| {
-            effort_choices(opt)
-                .into_iter()
-                .find(|choice| choice.id.eq_ignore_ascii_case(level))
-                .map(|choice| choice.label)
+            let matched_id = opt
+                .efforts
+                .iter()
+                .take(MAX_AGENT_MODEL_EFFORTS)
+                .find(|e| e.eq_ignore_ascii_case(level))?;
+            let named = opt
+                .effort_options
+                .iter()
+                .take(MAX_AGENT_MODEL_EFFORTS)
+                .find(|choice| choice.id == *matched_id && !choice.label.is_empty());
+            Some(match named {
+                Some(choice) => prefix_chars(&choice.label, MAX_CATALOG_LABEL_CHARS).to_owned(),
+                None => plain_effort_name(matched_id),
+            })
         })
         .unwrap_or_else(|| plain_effort_name(level))
 }
@@ -510,7 +548,11 @@ pub fn effort_name(level: &str, option: Option<&AgentModelOption>) -> String {
 #[must_use]
 pub fn effort_for_model_change(option: &AgentModelOption, current_effort: Option<&str>) -> String {
     if let Some(current) = current_effort
-        && let Some(matched) = option.efforts.iter().find(|e| e.eq_ignore_ascii_case(current))
+        && let Some(matched) = option
+            .efforts
+            .iter()
+            .take(MAX_AGENT_MODEL_EFFORTS)
+            .find(|e| e.eq_ignore_ascii_case(current))
     {
         return matched.clone();
     }
@@ -546,51 +588,71 @@ pub fn row_action(option: &AgentModelOption, current: &ModelSelection) -> ModelR
 /// case-insensitive prefix on option `label` or `id` (falling back to a whole
 /// catalog `id` token match for parenthesized confirmation lines), then match
 /// an effort level as a whole word in the remaining text.
+///
+/// Inputs are bounded to [`MAX_MODEL_LABEL_MATCH_CHARS`] for `label`,
+/// [`MAX_CATALOG_LABEL_CHARS`] per catalog string, `MAX_AGENT_MODELS` models,
+/// and `MAX_AGENT_MODEL_EFFORTS` effort levels so matching never allocates
+/// without limit or turns quadratic on hostile text.
 #[must_use]
 pub fn match_current_label(label: Option<&str>, catalog: &AgentModelCatalog) -> ModelSelection {
-    let Some(raw) = label.map(str::trim).filter(|s| !s.is_empty()) else {
+    let Some(raw) = label
+        .map(|s| prefix_chars(s, MAX_MODEL_LABEL_MATCH_CHARS).trim())
+        .filter(|s| !s.is_empty())
+    else {
         return ModelSelection::default();
     };
-    let lower = raw.to_ascii_lowercase();
-    let mut best: Option<(&AgentModelOption, usize, usize)> = None;
-    for option in &catalog.models {
+    let lower = raw.to_lowercase();
+    let mut best: Option<(&AgentModelOption, usize, &str)> = None;
+    for option in catalog.models.iter().take(MAX_AGENT_MODELS) {
         for candidate in [option.label.as_str(), option.id.as_str()] {
-            let trimmed = candidate.trim();
+            let trimmed = prefix_chars(candidate, MAX_CATALOG_LABEL_CHARS).trim();
             if trimmed.is_empty() {
                 continue;
             }
-            let cand_lower = trimmed.to_ascii_lowercase();
-            if prefix_word_match(&lower, &cand_lower) && best.is_none_or(|(_, len, _)| cand_lower.len() > len) {
-                best = Some((option, cand_lower.len(), cand_lower.len()));
+            let cand_lower = trimmed.to_lowercase();
+            let cand_chars = cand_lower.chars().count();
+            if let Some(rest) = prefix_word_remainder(&lower, &cand_lower)
+                && best.is_none_or(|(_, len, _)| cand_chars > len)
+            {
+                best = Some((option, cand_chars, rest));
             }
         }
     }
     if best.is_none() {
-        for option in &catalog.models {
-            let id_lower = option.id.trim().to_ascii_lowercase();
-            if !id_lower.is_empty()
-                && let Some(end) = find_whole_token_end(&lower, &id_lower)
-                && best.is_none_or(|(_, len, _)| id_lower.len() > len)
+        for option in catalog.models.iter().take(MAX_AGENT_MODELS) {
+            let id_trimmed = prefix_chars(&option.id, MAX_CATALOG_LABEL_CHARS).trim();
+            if id_trimmed.is_empty() {
+                continue;
+            }
+            let id_lower = id_trimmed.to_lowercase();
+            let id_chars = id_lower.chars().count();
+            if let Some(end) = find_whole_token_end(&lower, &id_lower)
+                && let Some(rest) = lower.get(end..)
+                && best.is_none_or(|(_, len, _)| id_chars > len)
             {
-                best = Some((option, id_lower.len(), end));
+                best = Some((option, id_chars, rest));
             }
         }
     }
-    let Some((option, _, remainder_start)) = best else {
+    let Some((option, _, remainder)) = best else {
         return ModelSelection::default();
     };
-    let remainder = &lower[remainder_start..];
     let effort = option
         .efforts
         .iter()
+        .take(MAX_AGENT_MODEL_EFFORTS)
         .find(|level| {
-            let level_lower = level.to_ascii_lowercase();
+            let level_lower = prefix_chars(level, MAX_CATALOG_LABEL_CHARS).to_lowercase();
             contains_whole_word(remainder, &level_lower)
                 || option
                     .effort_options
                     .iter()
+                    .take(MAX_AGENT_MODEL_EFFORTS)
                     .find(|e| e.id == **level && !e.label.is_empty())
-                    .is_some_and(|e| contains_whole_word(remainder, &e.label.to_ascii_lowercase()))
+                    .is_some_and(|e| {
+                        let label_lower = prefix_chars(&e.label, MAX_CATALOG_LABEL_CHARS).trim().to_lowercase();
+                        contains_whole_word(remainder, &label_lower)
+                    })
         })
         .cloned();
     ModelSelection {
@@ -599,53 +661,112 @@ pub fn match_current_label(label: Option<&str>, catalog: &AgentModelCatalog) -> 
     }
 }
 
-fn prefix_word_match(haystack: &str, needle: &str) -> bool {
-    let Some(rest) = haystack.strip_prefix(needle) else {
-        return false;
-    };
-    rest.is_empty() || rest.chars().next().is_some_and(|c| !c.is_alphanumeric())
-}
-
-fn find_whole_token_end(haystack: &str, needle: &str) -> Option<usize> {
+fn prefix_word_remainder<'a>(haystack: &'a str, needle: &str) -> Option<&'a str> {
     if needle.is_empty() {
         return None;
     }
-    let bytes = haystack.as_bytes();
-    let mut start = 0;
-    while let Some(offset) = haystack[start..].find(needle) {
-        let abs = start + offset;
-        let end = abs + needle.len();
-        let left_ok = abs == 0 || !is_model_token_byte(bytes[abs - 1]);
-        let right_ok = end == bytes.len() || !is_model_token_byte(bytes[end]);
-        if left_ok && right_ok {
-            return Some(end);
+    let rest = haystack.strip_prefix(needle)?;
+    rest.chars().next().is_none_or(|c| !c.is_alphanumeric()).then_some(rest)
+}
+
+pub(super) fn find_whole_token_end(haystack: &str, needle: &str) -> Option<usize> {
+    find_whole_bounded_end(haystack, needle, is_model_token_char)
+}
+
+fn is_model_token_char(ch: char) -> bool {
+    ch.is_alphanumeric() || matches!(ch, '-' | '_' | '.')
+}
+
+pub(super) fn contains_whole_word(haystack: &str, needle: &str) -> bool {
+    find_whole_bounded_end(haystack, needle, char::is_alphanumeric).is_some()
+}
+
+/// Linear-time whole-match search strictly on UTF-8 character boundaries.
+/// Never slices `haystack` with byte arithmetic; uses a stack buffer for needles
+/// up to `3 * MAX_CATALOG_LABEL_CHARS` scalar values (covering any bounded label
+/// even after Unicode case folding) and falls back to heap storage for longer
+/// needles.
+fn find_whole_bounded_end(haystack: &str, needle: &str, is_inner: impl Fn(char) -> bool) -> Option<usize> {
+    const STACK_CAP: usize = MAX_CATALOG_LABEL_CHARS * 3;
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    let mut stack_chars = ['\0'; STACK_CAP];
+    let mut needle_iter = needle.chars().peekable();
+    let mut len = 0usize;
+    for slot in &mut stack_chars {
+        let Some(ch) = needle_iter.next() else {
+            break;
+        };
+        *slot = ch;
+        len += 1;
+    }
+    if needle_iter.peek().is_none() {
+        let mut stack_lps = [0usize; STACK_CAP];
+        let needle_slice = stack_chars.get(..len)?;
+        let lps_slice = stack_lps.get_mut(..len)?;
+        return kmp_whole_bounded_end(haystack, needle_slice, lps_slice, is_inner);
+    }
+    let mut heap_chars = Vec::with_capacity(len.saturating_add(16));
+    if let Some(prefix) = stack_chars.get(..len) {
+        heap_chars.extend_from_slice(prefix);
+    }
+    heap_chars.extend(needle_iter);
+    let mut heap_lps = vec![0usize; heap_chars.len()];
+    kmp_whole_bounded_end(haystack, &heap_chars, &mut heap_lps, is_inner)
+}
+
+fn kmp_whole_bounded_end(
+    haystack: &str,
+    needle: &[char],
+    lps: &mut [usize],
+    is_inner: impl Fn(char) -> bool,
+) -> Option<usize> {
+    let needle_len = needle.len();
+    if needle_len == 0 || lps.len() < needle_len {
+        return None;
+    }
+    let mut prefix = 0usize;
+    for idx in 1..needle_len {
+        let ch = needle[idx];
+        while prefix > 0 && ch != needle[prefix] {
+            prefix = lps[prefix - 1];
         }
-        start = abs + 1;
+        if ch == needle[prefix] {
+            prefix += 1;
+        }
+        lps[idx] = prefix;
+    }
+
+    let mut lead = haystack.char_indices().peekable();
+    let mut lag = haystack.chars();
+    let mut seen_chars = 0usize;
+    let mut prev_is_inner = false;
+    let mut matched = 0usize;
+
+    while let Some((_, ch)) = lead.next() {
+        if seen_chars >= needle_len {
+            prev_is_inner = lag.next().is_some_and(&is_inner);
+        }
+        seen_chars += 1;
+
+        while matched > 0 && ch != needle[matched] {
+            matched = lps[matched - 1];
+        }
+        if ch == needle[matched] {
+            matched += 1;
+        }
+        if matched == needle_len {
+            let left_ok = !prev_is_inner;
+            let right_ok = lead.peek().is_none_or(|&(_, next_ch)| !is_inner(next_ch));
+            if left_ok && right_ok {
+                let end = lead.peek().map_or(haystack.len(), |&(next_idx, _)| next_idx);
+                return Some(end);
+            }
+            matched = lps[matched - 1];
+        }
     }
     None
-}
-
-const fn is_model_token_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
-}
-
-fn contains_whole_word(haystack: &str, needle: &str) -> bool {
-    if needle.is_empty() {
-        return false;
-    }
-    let bytes = haystack.as_bytes();
-    let mut start = 0;
-    while let Some(offset) = haystack[start..].find(needle) {
-        let abs = start + offset;
-        let end = abs + needle.len();
-        let left_ok = abs == 0 || !bytes[abs - 1].is_ascii_alphanumeric();
-        let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
-        if left_ok && right_ok {
-            return true;
-        }
-        start = abs + 1;
-    }
-    false
 }
 
 /// Combine the live screen label (`extract_model_info`) with the transcript's
@@ -666,27 +787,36 @@ pub fn current_label(
     in_use: Option<&AgentModelInUse>,
     catalog: Option<&AgentModelCatalog>,
 ) -> Option<String> {
-    let screen = screen.map(str::trim).filter(|s| !s.is_empty());
+    let screen = screen
+        .map(|s| prefix_chars(s, MAX_MODEL_LABEL_MATCH_CHARS).trim())
+        .filter(|s| !s.is_empty());
     let Some(in_use) = in_use.filter(|m| !m.model.is_empty()) else {
         return screen.map(str::to_owned);
     };
-    let option = catalog.and_then(|cat| cat.models.iter().find(|opt| opt.id == in_use.model));
-    let model_name = option.map_or(in_use.model.as_str(), option_name);
-    let last_request = if in_use.effort.is_empty() {
+    let option = catalog.and_then(|cat| {
+        cat.models
+            .iter()
+            .take(MAX_AGENT_MODELS)
+            .find(|opt| opt.id == in_use.model)
+    });
+    let model_name = option.map_or_else(
+        || prefix_chars(in_use.model.as_str(), MAX_CATALOG_LABEL_CHARS),
+        option_name,
+    );
+    let effort_str = prefix_chars(in_use.effort.as_str(), MAX_CATALOG_LABEL_CHARS);
+    let last_request = if effort_str.is_empty() {
         model_name.to_owned()
     } else {
-        format!("{model_name} · {}", in_use.effort)
+        format!("{model_name} · {effort_str}")
     };
     let Some(screen_str) = screen else {
         return Some(last_request);
     };
     if let Some(cat) = catalog {
         let shown = match_current_label(Some(screen_str), cat);
-        if shown.effort.is_none()
-            && shown.model_id.as_deref() == Some(in_use.model.as_str())
-            && !in_use.effort.is_empty()
+        if shown.effort.is_none() && shown.model_id.as_deref() == Some(in_use.model.as_str()) && !effort_str.is_empty()
         {
-            return Some(format!("{screen_str} · {}", in_use.effort));
+            return Some(format!("{screen_str} · {effort_str}"));
         }
     }
     Some(screen_str.to_owned())
@@ -746,11 +876,12 @@ pub fn chip_state(
     let cat = catalog?;
     let current = effective_selection(screen_label, change, cat, now);
     let id = current.model_id.as_deref()?;
-    let option = cat.models.iter().find(|opt| opt.id == id)?;
+    let option = cat.models.iter().take(MAX_AGENT_MODELS).find(|opt| opt.id == id)?;
     let effort = current.effort.as_deref().and_then(|level| {
         option
             .efforts
             .iter()
+            .take(MAX_AGENT_MODEL_EFFORTS)
             .any(|e| e.eq_ignore_ascii_case(level))
             .then(|| effort_name(level, Some(option)))
     });

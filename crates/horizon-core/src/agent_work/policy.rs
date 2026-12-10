@@ -179,7 +179,10 @@ impl RestartEvidence<'_> {
                 RestartDecision::NotResumable
             };
         }
-        if ledger.state == TurnState::Blocked || transcript.state == TurnState::Blocked {
+        if ledger.state == TurnState::Blocked
+            || ledger.interrupted_while_blocked
+            || transcript.state == TurnState::Blocked
+        {
             return RestartDecision::Ask(AskReason::WaitingForUser);
         }
         // Only this lifecycle has been verified through PTY teardown and seeded resume.
@@ -582,5 +585,94 @@ mod tests {
             decision(&record, &ledger, &transcript),
             RestartDecision::Ask(AskReason::MissingEvidence)
         );
+    }
+
+    fn interrupted_while_blocked_ledger() -> TurnLedger {
+        let mut ledger = TurnLedger::default();
+        for (at, payload) in [
+            (
+                100,
+                serde_json::json!({"session_id": "session", "hook_event_name": "SessionStart", "source": "startup"}),
+            ),
+            (
+                200,
+                serde_json::json!({"session_id": "session", "turn_id": "prompt", "hook_event_name": "UserPromptSubmit"}),
+            ),
+            (
+                300,
+                serde_json::json!({"session_id": "session", "turn_id": "prompt", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "call-1", "tool_input": {"command": "echo denied"}}),
+            ),
+            (
+                400,
+                serde_json::json!({"session_id": "session", "turn_id": "prompt", "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "echo denied", "description": "Escalation"}}),
+            ),
+            (
+                500,
+                serde_json::json!({"session_id": "session", "turn_id": "prompt", "hook_event_name": "Interrupt"}),
+            ),
+            (
+                2000,
+                serde_json::json!({"session_id": "session", "turn_id": "prompt", "hook_event_name": "SessionEnd", "reason": "other"}),
+            ),
+        ] {
+            let event = serde_json::from_value(payload).expect("hook event");
+            ledger.apply(&event, at);
+        }
+        ledger
+    }
+
+    #[test]
+    fn interrupt_with_an_open_question_never_resumes() {
+        let ledger = interrupted_while_blocked_ledger();
+        assert_eq!(ledger.state, TurnState::Interrupted);
+        assert!(ledger.interrupted_while_blocked);
+
+        let transcript = TranscriptSnapshot {
+            bytes: 10,
+            tail_sha256: [1; 32],
+            state: TurnState::Interrupted,
+        };
+        let record = SuspendRecord {
+            kind: PanelKind::Claude,
+            before_cancel: Some(TranscriptSnapshot {
+                bytes: 5,
+                tail_sha256: [0; 32],
+                state: TurnState::Working,
+            }),
+            panel_local_id: "panel".into(),
+            session_id: "session".into(),
+            prompt_id: "prompt".into(),
+            generation: ledger.generation,
+            suspended_at_millis: 1000,
+            cwd: "/repo".into(),
+            repo_fingerprint: Some("repo".into()),
+            final_transcript: Some(transcript.clone()),
+            cancelled_by_horizon: true,
+        };
+        let policy = ResumePolicy {
+            enabled: true,
+            ..ResumePolicy::default()
+        };
+        let evidence = RestartEvidence {
+            kind: PanelKind::Claude,
+            panel_local_id: "panel",
+            session_id: "session",
+            cwd: "/repo",
+            policy: &policy,
+            handoff: Some(&record),
+            ledger: Some(&ledger),
+            transcript: Some(&transcript),
+            repo_fingerprint: Some("repo"),
+            session_live_elsewhere: false,
+            stale_live_session: false,
+            now_millis: 3000,
+        };
+        assert_eq!(evidence.classify(1), RestartDecision::Ask(AskReason::WaitingForUser));
+
+        let without_handoff = RestartEvidence {
+            handoff: None,
+            ..evidence
+        };
+        assert_eq!(without_handoff.classify(1), RestartDecision::NotResumable);
     }
 }

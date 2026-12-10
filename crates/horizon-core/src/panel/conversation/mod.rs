@@ -259,11 +259,12 @@ pub use extract::{
     extract_grid_snapshot_from_term, extract_terminal_lines,
 };
 pub use model_picker::{
-    EffortChoice, MODEL_CHANGE_FAILURE_WINDOW, MODEL_CHANGE_SETTLE_WINDOW, ModelChangeState, ModelChipState,
-    ModelPickerRequest, ModelRowAction, ModelSelection, ModelSwitchDecision, ModelSwitchInput, ModelSwitchRefusal,
-    chip_state, current_label, decide_model_switch, effective_selection, effort_choices, effort_for_model_change,
-    effort_name, main_models, match_current_label, model_switch_state_refusal, model_switch_step_state_allowed,
-    more_models, option_name, plain_effort_name, row_action,
+    EffortChoice, MAX_CATALOG_LABEL_CHARS, MAX_MODEL_LABEL_MATCH_CHARS, MODEL_CHANGE_FAILURE_WINDOW,
+    MODEL_CHANGE_SETTLE_WINDOW, ModelChangeState, ModelChipState, ModelPickerRequest, ModelRowAction, ModelSelection,
+    ModelSwitchDecision, ModelSwitchInput, ModelSwitchRefusal, chip_state, current_label, decide_model_switch,
+    effective_selection, effort_choices, effort_for_model_change, effort_name, main_models, match_current_label,
+    model_switch_state_refusal, model_switch_step_state_allowed, more_models, option_name, plain_effort_name,
+    row_action,
 };
 pub use scroll_tracker::ConversationScrollTracker;
 pub use stop_guard::{

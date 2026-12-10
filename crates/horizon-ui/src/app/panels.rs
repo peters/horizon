@@ -564,6 +564,7 @@ impl HorizonApp {
                         let buffered_keyboard_events =
                             self.take_panel_keyboard_events(panel_id, snapshot.is_focused, interactive);
                         let conversation_enabled = self.template_config.features.conversation_view;
+                        let conversation_pty_policy = self.conversation_pty_policy();
                         let conversation_repaint =
                             conversation_enabled.then(|| self.ensure_conversation_repaint_hook(ui.ctx()));
                         let file_drop_hovered =
@@ -672,6 +673,7 @@ impl HorizonApp {
                                     input_blocked_triggered: &mut input_blocked_triggered,
                                     predictive_echo,
                                     pasted_path_out: route_pasted_paths.then_some(&mut pasted_path_out),
+                                    conversation_pty_policy,
                                     conversation,
                                 },
                             ) {
@@ -714,6 +716,8 @@ impl HorizonApp {
 mod conversation_composer_tests;
 #[cfg(test)]
 mod conversation_image_tests;
+#[cfg(test)]
+mod conversation_pty_width_tests;
 #[cfg(test)]
 mod conversation_tests;
 #[cfg(test)]
