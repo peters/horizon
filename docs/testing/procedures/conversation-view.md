@@ -622,7 +622,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   unavailable` row without **Open**; the unknown-kind PDF shows its file name
   and **Open**; switching to **Terminal** shows the raw terminal and releases
   image textures, and switching back to **Conversation** restores the pictures.
-- **CV-66** Start the frozen candidate binary on an isolated desktop with a
+- **CV-69** Start the frozen candidate binary on an isolated desktop with a
   private home and two agent panels (one wide and one narrow) that run a
   stand-in script. The script prints a synthetic picture path whose file
   appears after 2 seconds and prints one text line directly below the picture.
