@@ -421,6 +421,16 @@ impl HorizonApp {
                     panel.map(|p| p.display_title())
                 };
                 let session_id = panel.and_then(|p| p.session_id());
+                let context = panel
+                    .and_then(|p| self.attention.context_readout(&p.local_id))
+                    .map(|readout| {
+                        let now_ms = super::panel_chrome::unix_now_ms();
+                        if let Some(left) = readout.warm_time_left(now_ms) {
+                            // One repaint when the prompt cache ends, so the readout turns cold without input.
+                            ui.ctx().request_repaint_after(left);
+                        }
+                        readout.chip(now_ms)
+                    });
 
                 let view_toggle_rects = snapshot.view_toggle.and_then(|_| {
                     layout_view_toggle(
@@ -443,6 +453,7 @@ impl HorizonApp {
                     ssh_status: snapshot.ssh_status,
                     ssh_status_attempt: snapshot.ssh_status_attempt,
                     session_id,
+                    context,
                     row2_tabs_right: view_toggle_rects.map_or(0.0, ViewToggleRects::right_edge),
                     mirror: mirror_input,
                 };
