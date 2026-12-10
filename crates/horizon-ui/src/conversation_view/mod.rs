@@ -21,6 +21,7 @@ mod frame;
 pub mod image_budget;
 pub mod image_cache;
 mod inline;
+mod nav_keys;
 mod premeasure;
 mod question;
 pub mod style;
@@ -79,6 +80,12 @@ use viewport::build_vertical_scroll_area;
 use virtual_list::{ScrollAnchor, VirtualListState};
 
 pub use cache::{DEFAULT_CACHE_CAPACITY, DEFAULT_CACHE_MAX_BYTES, LayoutCacheStats};
+#[allow(unused_imports)]
+pub use nav_keys::{
+    NavKeyChord, NavKeyContext, NavKeyFrameActions, NavKeyKind, NavKeyModifier, NavKeyOwner, NavPageInputs,
+    PageScrollDirection, classify_nav_key, dispatch_conversation_nav_actions, jump_to_history_top, page_scroll_step,
+    resolve_nav_key_owner, take_conversation_nav_actions,
+};
 #[allow(unused_imports)]
 pub use virtual_list::{BlockAlign, ScrollToBlock};
 
@@ -453,6 +460,51 @@ impl ConversationView {
     #[allow(dead_code)]
     pub fn scroll_to_block(&mut self, block_id: BlockId, align: BlockAlign) -> ScrollToBlock {
         self.virtual_list.scroll_to_block(block_id, align)
+    }
+
+    /// Pin the scroll position to the first loaded block at the top of the viewport.
+    pub fn scroll_to_loaded_top(&mut self) -> ScrollToBlock {
+        self.virtual_list.scroll_to_loaded_top()
+    }
+
+    /// Step the scroll position vertically by one viewport minus one line of
+    /// context through the S3 scroll-anchor pin.
+    pub fn scroll_page(
+        &mut self,
+        direction: PageScrollDirection,
+        full_rect: Rect,
+        doc: &ConversationDocument,
+        options: ConversationViewOptions,
+    ) -> bool {
+        let metrics = ConversationMetrics::for_zoom(options.zoom, theme::current_theme());
+        let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
+        let status_height = if options.show_status_line && doc.status.is_some() {
+            metrics.status_height
+        } else {
+            0.0
+        };
+        let base_viewport_height = (full_rect.height() - status_height).max(1.0);
+        let can_scroll_base =
+            self.virtual_list.total_height() + content_pad_y > base_viewport_height + metrics.tail_threshold;
+        let jump_strip_height = if can_scroll_base {
+            (chrome::JUMP_TO_LIVE_STRIP_HEIGHT * metrics.zoom).min((base_viewport_height * 0.35).max(0.0))
+        } else {
+            0.0
+        };
+        let viewport_height = (base_viewport_height - jump_strip_height).max(1.0);
+        let step = nav_keys::page_scroll_step(viewport_height, metrics.body_line_height);
+        let delta_y = match direction {
+            PageScrollDirection::Up => -step,
+            PageScrollDirection::Down => step,
+        };
+        self.virtual_list.scroll_by_page_anchor(
+            delta_y,
+            viewport_height,
+            base_viewport_height,
+            content_pad_y,
+            metrics.scroll_pad_top,
+            metrics.tail_threshold,
+        )
     }
 
     /// Return whether a tool run block is currently expanded.

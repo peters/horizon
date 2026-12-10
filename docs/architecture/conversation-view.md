@@ -408,6 +408,38 @@ conversation renderer:
   width drag, `LayoutInputs` restores the anchor by `within_fraction` within
   the same block rather than clamping pixel offsets.
 
+#### Keyboard navigation (`nav_keys`)
+
+One pure ownership table in `crates/horizon-ui/src/conversation_view/nav_keys.rs`
+routes `PageUp`, `PageDown`, `Home`, `End`, and their `Ctrl` (or `Cmd` on macOS)
+variants in Conversation view:
+
+- **Invariant.** Each navigation key has one owner per frame and writes zero
+  bytes to the PTY in Conversation view (`CONV-65`). Terminal view keeps its
+  existing key forwarding unchanged, and `StopGuard` keeps its `Escape` and
+  `Ctrl+C` path unchanged.
+- **Single-owner table.** `resolve_nav_key_owner` checks context in strict
+  order: inactive panel, open model picker, open permission or question card,
+  other focused widget (such as the toolbar search bar), and focused composer.
+  When the composer holds focus, plain `Home` and `End` stay with the composer
+  to move its caret, while `PageUp`, `PageDown`, `Ctrl+PageUp`,
+  `Ctrl+PageDown`, `Ctrl+Home`, and `Ctrl+End` scroll the conversation. When
+  the composer is unfocused and no overlay or other widget owns focus, all
+  eight navigation keys scroll the conversation.
+- **Anchor-only scrolling.** `dispatch_conversation_nav_actions` applies every
+  jump strictly through the unified scroll anchor (`scroll_by_page_anchor`,
+  `scroll_to_loaded_top` via `scroll_to_block`, and `jump_to_latest`), moving
+  `PageUp` and `PageDown` by one viewport minus one body line of context
+  (`page_scroll_step`), with zero direct offset writes and zero steady-frame
+  allocations.
+- **Hook for paged history.** `Home` and `Ctrl+Home` call the single exposed
+  function `crate::conversation_view::jump_to_history_top`, which scrolls to
+  the top of loaded history and calls `Panel::request_older_conversation_page`
+  on local panels so later paged-history wiring can extend that one entry point
+  to walk all the way to the top while older pages load.
+- **Stated limit.** Plain `Home` and `End` belong to the composer whenever the
+  composer holds keyboard focus.
+
 ### 5. An away device gets the same blocks
 
 Device Sync gets a new capability, `conversation-v1`. A home workstation that
