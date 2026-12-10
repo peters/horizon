@@ -241,6 +241,41 @@ absolute line number of the terminal log where the block starts.
 - A surface keeps its layout for a block while the ID and the content are the
   same.
 
+#### Paged history document (`document/paged`)
+
+The `horizon-conversation` crate adds a pure paged layer in
+`crates/horizon-conversation/src/document/paged.rs` with leaf modules
+(`page.rs`, `window.rs`, `stability.rs`, and `join.rs`). This layer does no
+I/O, starts no threads, and has no caller in `horizon-core` or `horizon-ui`
+yet.
+
+- **Invariant.** For each page size (`>= 1`) and each history within
+  `ReaderLimits::MAX_PARSED_LINES`, the joined paged document equals a one-shot
+  `document::build` of the same lines. Each block appears one time, in order,
+  with the same `BlockId`. Block IDs never change, and `has_conversation_form`,
+  `status`, `permission_prompt`, and `agent_sent_files` stay equal.
+- **Turn-boundary join and seam check.** Each older page aligns on a
+  `BlockBody::Person` turn boundary (`join_before_line`) and appends that line
+  as an end sentinel during the parse. `check_page_join` examines each seam
+  against `ReaderStability`. It checks tail look-back windows, open fences,
+  sentinel parity, session chrome, redraw duplicates, ANSI layout, boxed
+  context, boundary tables, and embed budgets. If a seam is not safe,
+  `build_paged_document` reparses across the seam up to
+  `ReaderLimits::MAX_PARSED_LINES` instead of an approximation.
+- **Window rule for memory.** `select_pages_to_release` and
+  `PagedDocument::enforce_window` bound loaded pages around a caller
+  keep-range. This layer does not drop the oldest blocks above a block cap. The
+  window rule can release far pages on each side of the keep-range. It never
+  releases a page that overlaps the keep-range, and it never releases the live
+  tail page.
+- **Constants in one place.** `CONVERSATION_HISTORY_PAGE_LINES` (`512`) and
+  `MAX_LOADED_HISTORY_PAGES` (`16`) are provisional defaults; the owner did not
+  set final values yet. `MAX_HISTORY_PAGE_LINES` (`1,999`, equal to
+  `ReaderLimits::MAX_PARSED_LINES - 1`) reserves one line for the end sentinel.
+- **Stated limits.** A turn or a cross-edge reparse longer than
+  `MAX_HISTORY_PAGE_LINES` stops at that line bound, splits at a line edge, and
+  sets `HistoryPage::truncated_turn`.
+
 ### 4. The desktop draws blocks with its own egui renderer
 
 Horizon does not use a ready-made Markdown widget. A ready-made widget lays out

@@ -53,10 +53,13 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 - `document/` owns the pure worker-thread pipeline from `TerminalLines` or
   `RawDocument` to a validated `ConversationDocument` (`document/mod.rs` for
   orchestration, tool-run grouping, stable IDs, and revision tracking;
-  `document/prose.rs` for person escaping and agent Markdown emission;
-  `document/table.rs` for pipe-table conversion with OSC 8 links; and
-  `document/question.rs` for bounded `Question`, `QuestionTab`, and
-  `QuestionReviewAnswer` conversion).
+  `document/incremental.rs` for incremental tail updates; `document/paged.rs`
+  with `paged/page.rs`, `paged/window.rs`, `paged/stability.rs`, and
+  `paged/join.rs` for pure backward-paged history parsing, stability-verified
+  turn-boundary joins, and page-window eviction; `document/prose.rs` for person
+  escaping and agent Markdown emission; `document/table.rs` for pipe-table
+  conversion with OSC 8 links; and `document/question.rs` for bounded
+  `Question`, `QuestionTab`, and `QuestionReviewAnswer` conversion).
 - `embeds.rs` owns the single extension-to-`EmbedKind` table
   (`SUPPORTED_IMAGE_EXTENSIONS`), pure embed path syntax checks, and structured
   embed discovery for attached file markers, tool calls/results, and Markdown

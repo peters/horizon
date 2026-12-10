@@ -5,11 +5,18 @@
 //! `TerminalLines -> reader::read -> Horizon Markdown -> typed Blocks`.
 
 mod incremental;
+mod paged;
 mod prose;
 mod question;
 mod table;
 
 pub use incremental::IncrementalDocumentBuilder;
+pub use paged::{
+    CONVERSATION_HISTORY_PAGE_LINES, HistoryPage, LineRange, MAX_HISTORY_PAGE_LINES, MAX_LOADED_HISTORY_PAGES,
+    PageWindowEntry, PagedDocument, ReparseReason, build_paged_document, build_paged_history, check_page_join,
+    evict_blocks_before, first_turn_boundary_line, parse_older_history_page, parse_tail_history_page,
+    select_pages_to_release,
+};
 
 use std::collections::HashSet;
 

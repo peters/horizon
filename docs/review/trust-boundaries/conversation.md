@@ -734,3 +734,47 @@ checks it.
 - It does not search tool calls (`BlockBody::ToolRun`), questions
   (`BlockBody::Question`), dividers (`BlockBody::Divider`), embeds
   (`Node::Embed`) or the status line.
+
+## Untrusted: terminal transcript slices for the paged document
+
+The paged document layer in `crates/horizon-conversation/src/document/paged.rs`
+and `crates/horizon-conversation/src/document/paged/` reads logical terminal
+lines and builds a multi-page `PagedDocument`. Every line, style, and link in a
+page slice is untrusted input from an agent terminal or from tool output.
+
+## What the paged document guarantees
+
+- **Bounded page size and count.** One place defines the constants:
+  `CONVERSATION_HISTORY_PAGE_LINES` (`512`, provisional),
+  `MAX_LOADED_HISTORY_PAGES` (`16`, provisional), and `MAX_HISTORY_PAGE_LINES`
+  (`1,999`, equal to `ReaderLimits::MAX_PARSED_LINES - 1`).
+  `parse_older_history_page` clamps input above `MAX_HISTORY_PAGE_LINES`, so
+  one reader pass never reads more than `ReaderLimits::MAX_PARSED_LINES` lines.
+  `build_paged_document` clamps `page_lines` to `1..=MAX_HISTORY_PAGE_LINES`.
+- **Window release rule.** `select_pages_to_release` and
+  `PagedDocument::enforce_window` bound loaded older pages around a caller
+  keep-range on both sides instead of a block cap. They never release a page
+  that overlaps the keep-range, and they never release the live tail page.
+- **No panic and stable IDs.** Every public function in `document/paged`
+  handles arbitrary bytes, empty input, `u64::MAX` base lines, and shrunk
+  histories without a panic. `BlockId` values stay unique, stay in strict line
+  order, and never change on join or eviction.
+- **One-shot parity within `ReaderLimits::MAX_PARSED_LINES`.**
+  `check_page_join` examines each seam against `ReaderStability`. When a seam
+  is not safe, `build_paged_document` reparses across the seam within
+  `ReaderLimits::MAX_PARSED_LINES` so the joined document equals a one-shot
+  `document::build` of the same lines.
+- **Pure computation only.** The module does no file or network I/O, starts no
+  thread, writes nothing to a terminal, and has no caller in `horizon-core` or
+  `horizon-ui` yet.
+
+## What the paged document does not guarantee
+
+- A single turn or a cross-edge reparse longer than `MAX_HISTORY_PAGE_LINES`
+  cannot fit in one bounded reader pass. The builder stops at that line bound,
+  splits at a line edge, and sets `HistoryPage::truncated_turn`.
+- Across more than `ReaderLimits::MAX_PARSED_LINES` lines, `PagedDocument` does
+  not drop the oldest blocks above `DocumentLimits::MAX_BLOCKS`. Callers keep
+  memory bounded through `enforce_window` and `evict_before_line`.
+- It does not extract lines from a terminal grid, schedule background workers,
+  or draw blocks in the UI. Those paths belong to later changes.
