@@ -152,8 +152,7 @@ mod tests {
     fn an_oversized_image_leaves_no_file_and_no_path() {
         let ctx = egui::Context::default();
         let images = ClipboardImages::new();
-        let mut oversized = ColorImage::filled([1, 1], egui::Color32::RED);
-        oversized.size = [usize::MAX, 2];
+        let oversized = ColorImage::filled([8_294_401, 1], egui::Color32::RED);
         images.persist(&ctx, PanelId(1), std::sync::Arc::new(oversized));
 
         let finished = wait_for_paste(&images);

@@ -66,7 +66,7 @@ fn a_flat_picture_is_an_empty_desktop_and_anything_drawn_on_it_is_not() {
     let mut with_pointer = flat([1920, 1080]);
     for y in 500..512 {
         for x in 960..972 {
-            with_pointer.pixels[y * 1920 + x] = egui::Color32::WHITE;
+            with_pointer.pixels_mut()[y * 1920 + x] = egui::Color32::WHITE;
         }
     }
     assert!(picture::looks_empty(&with_pointer));
@@ -74,7 +74,7 @@ fn a_flat_picture_is_an_empty_desktop_and_anything_drawn_on_it_is_not() {
     let mut at_the_corner = flat([1920, 1080]);
     for y in 0..14 {
         for x in 0..14 {
-            at_the_corner.pixels[y * 1920 + x] = egui::Color32::WHITE;
+            at_the_corner.pixels_mut()[y * 1920 + x] = egui::Color32::WHITE;
         }
     }
     assert!(picture::looks_empty(&at_the_corner));
@@ -83,7 +83,7 @@ fn a_flat_picture_is_an_empty_desktop_and_anything_drawn_on_it_is_not() {
     let mut with_window = flat([1920, 1080]);
     for y in 200..700 {
         for x in 300..900 {
-            with_window.pixels[y * 1920 + x] = egui::Color32::from_rgb(40, 60, 90);
+            with_window.pixels_mut()[y * 1920 + x] = egui::Color32::from_rgb(40, 60, 90);
         }
     }
     assert!(!picture::looks_empty(&with_window));
