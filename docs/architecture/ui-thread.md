@@ -178,6 +178,12 @@ times and does not apply an old result.
 If writes must stay in order, use one worker thread with a job queue. Do not
 start one thread for each write.
 
+- `SettingsIo` in
+  [`app/settings_io.rs`](../../crates/horizon-ui/src/app/settings_io.rs) runs
+  every settings save and reload in order on its `"horizon-settings"` worker
+  thread. For each request, the worker sends its answer, wakes the
+  `egui::Context` with `request_repaint()`, and then clears its in-flight
+  counter.
 - `CredentialWorkbench` in
   [`workbench.rs`](../../crates/horizon-core/src/remote_browser_credential/workbench.rs)
   owns the OS credential store on one thread. The UI sends commands, and
@@ -447,10 +453,11 @@ This work still runs on the UI thread. Do not copy it into new code.
   auto-save queues the board for the session writer thread
   ([`writer.rs`](../../crates/horizon-core/src/session_store/writer.rs)) and
   does not write.
-- `poll_config_reload`, which `prepare_frame` in
+- `poll_config_reload`, which `process_frame_inputs` in
   [`app/lifecycle.rs`](../../crates/horizon-ui/src/app/lifecycle.rs) calls,
-  reads the metadata of the config file at most every 2 s. When the file
-  changed, it also reads and parses the config on the UI thread.
+  reads the metadata of the settings store at most every 2 s. It skips while the
+  Settings panel is open or `SettingsIo` is busy. When the modification time
+  differs from the last known write, it queues a reload on the settings thread.
 - `Choices::set` writes and renames its file on the UI thread. A worker thread
   makes the file durable
   ([#1491](https://github.com/peters/horizon/pull/1491)). With **Keep my choice

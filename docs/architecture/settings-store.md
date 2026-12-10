@@ -88,17 +88,23 @@ chooses by itself: without a store, the command stops before it writes.
 A save and a reload run on the settings thread, not on the UI thread. The
 Settings window reads the version, shows `Saving`, and applies the answer in a
 later frame. The reasons are in [the UI thread guide](ui-thread.md): a save
-commits the store with `synchronous=FULL`.
+commits the store with `synchronous=FULL`. After the settings thread queues an
+answer, it wakes the UI context directly, so the window does not poll while a
+request runs.
 
 | Event | What runs on the settings thread |
 |---|---|
-| Save in the Settings window | Write the store, answer with the saved settings as YAML. |
-| Save of a remote-host preference | Write the store, answer with the saved settings. |
+| Save in the Settings window | Write the store, record its new modification time, and answer with the saved settings as YAML. |
+| Save of a preference | Write the store, record its new modification time, and answer with the saved settings. |
 | The store changed on disk | Read the settings, answer with them. |
 
-A reload is pending from the moment it is asked for until its answer arrives, so
-the window never starts a second one. The bar at the bottom of the Settings
-panel shows `Saving` while a write runs and `Saved` when it ends.
+When a save answer applies, Horizon updates its recorded modification time from
+that answer. The periodic store check skips while a settings request runs and
+never reloads a save that this window wrote. A change by another process still
+gives a new modification time and starts one reload when the 2 s check runs. A
+reload stays active from the moment Horizon asks for it until its answer
+arrives, so the window never starts a second one. The bar at the bottom of the
+Settings panel shows `Saving` while a write runs and `Saved` when it ends.
 
 ## Failures
 

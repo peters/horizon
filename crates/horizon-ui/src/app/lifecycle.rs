@@ -10,6 +10,8 @@ use super::HorizonApp;
 use super::canvas::CanvasGridCache;
 use super::canvas_scroll::reset_canvas_scroll;
 
+const CONFIG_RELOAD_CHECK_INTERVAL: Duration = Duration::from_secs(2);
+
 mod shutdown;
 mod startup_workspace;
 
@@ -224,16 +226,21 @@ impl HorizonApp {
 
     #[profiling::function]
     pub(super) fn poll_config_reload(&mut self) {
-        // Skip while settings editor is open (it manages its own save/reload).
-        if self.settings.is_some() {
+        self.poll_config_reload_at(Instant::now());
+    }
+
+    pub(super) fn poll_config_reload_at(&mut self, now: Instant) {
+        // Skip while settings editor is open (it manages its own save/reload),
+        // or while a settings request is still in flight so we never observe
+        // the unacknowledged modification time of our own save.
+        if self.settings.is_some() || self.settings_io.is_busy() {
             return;
         }
 
         // Check at most every 2 seconds.
-        let now = Instant::now();
         if self
             .config_last_check
-            .is_some_and(|t| now.duration_since(t) < Duration::from_secs(2))
+            .is_some_and(|t| now.saturating_duration_since(t) < CONFIG_RELOAD_CHECK_INTERVAL)
         {
             return;
         }
@@ -253,6 +260,13 @@ impl HorizonApp {
         // settings in a later frame.
         let request_id = self.settings_io.reload(self.config_path.clone());
         self.pending_reload_request = Some(request_id);
+    }
+
+    /// Marks the 2-second settings-reload check due so tests can cross the gate
+    /// deterministically on the next frame without sleeping.
+    #[cfg(test)]
+    pub(in crate::app) fn force_config_reload_gate_due(&mut self) {
+        self.config_last_check = None;
     }
 
     /// Queues a restart of the program of a panel. The program of a mirror

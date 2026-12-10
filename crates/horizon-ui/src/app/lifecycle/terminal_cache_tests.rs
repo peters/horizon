@@ -576,3 +576,69 @@ fn vertical_overflow_exhaustion_and_sixty_idle_frames_with_short_panels() {
     assert_eq!(sub_second_repaints.load(Ordering::Relaxed), 0);
     end_board_programs(&mut app);
 }
+
+#[test]
+fn scaled_board_crossing_two_second_reload_gate_after_view_toggle_requests_zero_sub_second_repaints() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::super::test_support::{end_board_programs, run_app_frame_with_input};
+
+    // `spawn_scaled_idle_board` calls `set_panel_conversation_view`, which
+    // persists `features.conversation_views` via `settings_io.save_config`.
+    let (_temp, ctx, mut app, _first_narrow) = spawn_scaled_idle_board();
+    assert_eq!(
+        app.settings_io.submitted_count(),
+        1,
+        "view toggle during setup queues one settings save"
+    );
+
+    let mut t = ctx.input(|input| input.time) + 1.0;
+    let step_frame = |ctx: &egui::Context, app: &mut HorizonApp, t: &mut f64| -> egui::FullOutput {
+        let mut input = super::super::test_support::raw_input([1280.0, 800.0], None);
+        input.time = Some(*t);
+        input.focused = true;
+        *t += 0.05;
+        run_app_frame_with_input(ctx, app, input)
+    };
+    settle_startup_background_work(&mut app, &[], |app| {
+        let _ = step_frame(&ctx, app, &mut t);
+    });
+    assert!(!app.settings_io.is_busy());
+    assert!(app.config_last_mtime.is_some());
+
+    // Deterministically reproduce the slow-runner case where the 2 s
+    // `poll_config_reload` gate opens right after settle returns (and again
+    // mid-window) without sleeping.
+    let sub_second_repaints = Arc::new(AtomicUsize::new(0));
+    let cb = Arc::clone(&sub_second_repaints);
+    ctx.set_request_repaint_callback(move |info| {
+        if info.delay < Duration::from_secs(1) {
+            cb.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    app.force_config_reload_gate_due();
+    for frame_idx in 0..60 {
+        if frame_idx == 30 {
+            app.force_config_reload_gate_due();
+        }
+        let output = step_frame(&ctx, &mut app, &mut t);
+        let delay = output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map_or(Duration::MAX, |vp| vp.repaint_delay);
+        assert!(
+            delay >= Duration::from_secs(1),
+            "idle frame {frame_idx} after crossing 2 s reload gate requested sub-second repaint (got {delay:?}, causes={:?})",
+            ctx.repaint_causes()
+        );
+    }
+    assert_eq!(sub_second_repaints.load(Ordering::Relaxed), 0);
+    assert!(app.pending_reload_request.is_none());
+    assert_eq!(
+        app.settings_io.submitted_count(),
+        1,
+        "own view-toggle save must never trigger a self-reload across the 2 s gate"
+    );
+    end_board_programs(&mut app);
+}
