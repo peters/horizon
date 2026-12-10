@@ -404,25 +404,42 @@ pub(super) fn show_conversation_body(
         composer.release_focus(ui.ctx());
     }
 
+    let action_button_press_without_focus = !composer.has_focus(ui.ctx())
+        && (composer
+            .last_stop_button_rect()
+            .is_some_and(|rect| primary_press_inside(ui, rect))
+            || composer
+                .last_send_button_rect()
+                .is_some_and(|rect| primary_press_inside(ui, rect)));
+    let clicked_composer_body = is_focused
+        && pointer_interactive
+        && !action_button_press_without_focus
+        && composer
+            .last_drop_rect()
+            .is_some_and(|rect| primary_press_inside(ui, rect));
+    if clicked_composer_body {
+        composer.request_focus();
+    }
+
     let prev_composer_h = composer.last_drop_rect().map_or(INITIAL_COMPOSER_HEIGHT, |rect| {
-        let delta = composer.predicted_focus_height_delta(ui.ctx(), agent_state.is_live());
+        let delta = composer.predicted_field_height_delta(ui, agent_state.is_live(), body_rect.height());
         (rect.height() + delta).max(0.0) + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN
     });
-    let max_composer_h = (body_rect.height() * 0.72).max(INITIAL_COMPOSER_HEIGHT);
+    let short_panel_composer_h = conversation_composer::short_panel_composer_height(body_rect.height());
+    let max_composer_h = (body_rect.height() * 0.72)
+        .max(short_panel_composer_h)
+        .max(INITIAL_COMPOSER_HEIGHT);
     let reserved_h = prev_composer_h.clamp(72.0, max_composer_h).min(body_rect.height());
     let split_y = (body_rect.max.y - reserved_h).max(body_rect.min.y);
 
     let conv_rect = Rect::from_min_max(body_rect.min, pos2(body_rect.max.x, split_y));
     let composer_outer_rect = Rect::from_min_max(pos2(body_rect.min.x, split_y), body_rect.max);
-    let stop_button_press_without_focus = !composer.has_focus(ui.ctx())
-        && composer
-            .last_stop_button_rect()
-            .is_some_and(|stop_rect| primary_press_inside(ui, stop_rect));
-    let clicked_composer = is_focused
-        && pointer_interactive
-        && !stop_button_press_without_focus
-        && primary_press_inside(ui, composer_outer_rect);
-    if clicked_composer {
+    let clicked_composer = clicked_composer_body
+        || (is_focused
+            && pointer_interactive
+            && !action_button_press_without_focus
+            && primary_press_inside(ui, composer_outer_rect));
+    if clicked_composer && !composer.wants_focus() && !composer.has_focus(ui.ctx()) {
         composer.request_focus();
     }
 
@@ -527,6 +544,7 @@ pub(super) fn show_conversation_body(
         file_drop_hovered,
         send_click_blocked: panel.stop_guard().is_send_button_disabled(now),
         enter_submit_blocked: panel.stop_guard().is_enter_submit_blocked(now),
+        panel_height: Some(body_rect.height()),
     };
 
     let composer_col_width = (composer_outer_rect.width() - COMPOSER_SIDE_MARGIN * 2.0)

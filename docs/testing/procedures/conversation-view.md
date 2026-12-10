@@ -231,15 +231,48 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 
 ### 6.4 Composer
 
-- **CV-30** Observe the composer at rest, then click the field to focus it.
-  Result: at rest the field is 1 line tall; on focus it eases to 3 lines while
-  the action row stays fixed, and the transcript above keeps its bottom anchor
-  (follow mode stays at the latest line; when scrolled up, the visible content
-  does not move). Type nine lines with `Shift+Enter`. Result: the keyboard hint
-  hides while the draft has text, the field grows to 8 lines and then scrolls
-  inside, and `Enter` sends. Remove focus with text in the field. Result: the
-  field keeps its height. Clear the field and remove focus. Result: the field
-  eases back to 1 line.
+- **CV-30** Examine the composer in the dark theme and the light theme:
+  1. Remove keyboard focus from the empty field.
+     Result: the field is 1 line tall (`21` points) and does not repaint when
+     idle.
+  2. Click the field.
+     Result: the field grows at once to 3 lines (`63` points) with no animation
+     loop. The action row stays fixed, and the transcript stays at the last
+     line.
+  3. Scroll the transcript up.
+     Result: the transcript stays at that scroll position.
+  4. Remove keyboard focus from the field.
+     Result: the field returns at once to 1 line, and the visible transcript
+     text does not jump.
+  5. Click the field again.
+     Result: the field grows to 3 lines, and the visible transcript text does
+     not jump.
+  6. Type five lines with `Shift+Enter`.
+     Result: the field grows to 5 lines.
+  7. Remove keyboard focus from the field.
+     Result: the field keeps its 5-line height.
+  8. Click the field.
+     Result: the field keeps its 5-line height.
+  9. Type four more lines with `Shift+Enter`.
+     Result: the field stops at 8 lines (`168` points) and scrolls inside.
+  10. Press `Enter`.
+      Result: Horizon sends the message, and the field returns to 3 lines.
+  11. Remove keyboard focus from the field.
+      Result: the field returns at once to 1 line.
+  12. Resize the panel to 250 points in height.
+      Result: the panel stays open with the transcript and composer in view.
+  13. Click the field.
+      Result: the field height clamps to 30 % of the panel body height. The
+      transcript and the action row stay visible.
+  14. Hold the primary pointer button on **Send** with a draft, then release it.
+      Result: **Send** does not move between press and release, and release
+      sends the draft.
+  15. While the agent runs, hold the primary pointer button on **Stop**, then
+      release it.
+      Result: **Stop** does not move between press and release, and release
+      interrupts the agent.
+  16. Move the pointer across the unfocused composer without a click.
+      Result: Horizon runs no continuous repaint once the pointer stops.
 - **CV-31** Send one line, then three lines. Result: in the Terminal view, the
   agent got the one line, and then the three lines as one paste.
 - **CV-32** Attach a PNG with the picker, drop a PDF on the panel and paste an

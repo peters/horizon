@@ -829,3 +829,144 @@ fn focused_composer_emits_zero_pty_focus_chatter_across_frames() {
         "window focus regain must emit focus-in exactly once"
     );
 }
+
+fn pointer_step(pos: egui::Pos2, pressed: bool) -> Vec<Event> {
+    let button = egui::PointerButton::Primary;
+    vec![
+        Event::PointerMoved(pos),
+        Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]
+}
+
+fn set_composer_state(ctx: &egui::Context, app: &mut HorizonApp, id: PanelId, text: &str, focused: bool) {
+    let comp = app
+        .panel_render_caches
+        .conversation_composers
+        .get_mut(&id)
+        .expect("composer");
+    comp.draft.set_text(text).expect("valid");
+    if focused {
+        comp.request_focus();
+    } else {
+        comp.release_focus(ctx);
+    }
+}
+
+fn assert_button_stable_across_click(
+    ctx: &egui::Context,
+    app: &mut HorizonApp,
+    id: PanelId,
+    label: &str,
+    get_rect: impl Fn(&crate::conversation_composer::ComposerWidgetState) -> Option<egui::Rect>,
+) {
+    let rect_now = |app: &HorizonApp| get_rect(&app.panel_render_caches.conversation_composers[&id]).expect("btn");
+    let before = rect_now(app);
+    let pos = before.center();
+    for (phase, pressed) in [("press", true), ("release", false)] {
+        let _ = frame(ctx, app, pointer_step(pos, pressed));
+        let now = rect_now(app);
+        assert!(
+            (now.min.y - before.min.y).abs() < 0.5 && (now.max.y - before.max.y).abs() < 0.5,
+            "{label}: moved on {phase} {before:?} -> {now:?}"
+        );
+    }
+}
+
+#[test]
+fn horizon_app_focus_height_short_panel_and_press_release_stability() {
+    use crate::conversation_composer::ComposerWidgetState;
+
+    use super::{WORKING_CLAUDE_TRANSCRIPT, find_text_rect, take_writes};
+
+    let transcript = long_claude_transcript();
+    let (_temp, ctx, mut app) = app_with_flag(true);
+    app.minimap_visible = false;
+    let (panel_id, writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        transcript.as_bytes(),
+        [40.0, 40.0],
+        [760.0, 560.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, panel_id);
+
+    // 1. Rest height -> click field grows immediately and keeps last row visible.
+    set_composer_state(&ctx, &mut app, panel_id, "", false);
+    let rest_out = frame(&ctx, &mut app, Vec::new());
+    let rest_rect = app.panel_render_caches.conversation_composers[&panel_id]
+        .last_drop_rect()
+        .expect("rest");
+    let click_pos = find_text_rect(&rest_out, "Message the agent")
+        .expect("placeholder")
+        .center();
+    let mut click = pointer_step(click_pos, true);
+    click.extend(pointer_step(click_pos, false));
+    let focus_out = frame(&ctx, &mut app, click);
+    let focused_rect = app.panel_render_caches.conversation_composers[&panel_id]
+        .last_drop_rect()
+        .expect("focused");
+    assert!(focused_rect.height() > rest_rect.height() + 30.0);
+    assert_list_above_composer(&app, panel_id, "after focus click");
+    let last_row = find_text_rect(&focus_out, "Turn 12 verified").expect("last row visible");
+    let placeholder = find_text_rect(&focus_out, "Message the agent").expect("focused placeholder");
+    assert!(last_row.max.y <= placeholder.min.y);
+
+    // 2. Send press-release keeps Send rect fixed (focused and unfocused) and submits.
+    for focused in [true, false] {
+        set_composer_state(&ctx, &mut app, panel_id, "Inspect harbour status", focused);
+        let _ = frame(&ctx, &mut app, Vec::new());
+        let _ = take_writes(&writes);
+        assert_button_stable_across_click(
+            &ctx,
+            &mut app,
+            panel_id,
+            "Send",
+            ComposerWidgetState::last_send_button_screen_rect,
+        );
+        assert!(!take_writes(&writes).is_empty());
+    }
+
+    // 3. Very short working panel (250 pt outer -> ~168 pt body): clamps focused height below 3 lines,
+    //    leaves both status line and transcript visible, and keeps Stop fixed across press and release.
+    let (short_id, short_writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        WORKING_CLAUDE_TRANSCRIPT,
+        [40.0, -280.0],
+        [420.0, 250.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, short_id);
+    for focused in [true, false] {
+        app.board.panel_mut(short_id).expect("panel").stop_guard_mut().reset();
+        set_composer_state(&ctx, &mut app, short_id, "", focused);
+        let _ = frame(&ctx, &mut app, Vec::new());
+        let _ = frame(&ctx, &mut app, Vec::new());
+        assert_list_above_composer(&app, short_id, "very short panel");
+        let short_rect = app.panel_render_caches.conversation_composers[&short_id]
+            .last_drop_rect()
+            .expect("short");
+        if focused {
+            assert!(short_rect.height() < focused_rect.height());
+        }
+        assert!(
+            app.panel_render_caches.conversation_views[&short_id]
+                .last_scroll_rect()
+                .height()
+                > 0.0
+        );
+        let _ = take_writes(&short_writes);
+        assert_button_stable_across_click(
+            &ctx,
+            &mut app,
+            short_id,
+            "Stop",
+            ComposerWidgetState::last_stop_button_screen_rect,
+        );
+        assert_eq!(take_writes(&short_writes), vec![b"\x1b".to_vec()]);
+    }
+}

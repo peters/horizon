@@ -40,9 +40,7 @@ mod slash_popup;
 #[cfg(test)]
 mod tests;
 
-use std::time::Duration;
-
-use egui::{CornerRadius, Event, FontId, Id, ImeEvent, Margin, Rect, ScrollArea, TextEdit, Ui};
+use egui::{CornerRadius, Event, Id, ImeEvent, Margin, Rect, Ui};
 use horizon_conversation::{
     AgentKind, AgentState, ComposerAction, ComposerDraft, ComposerError, ComposerLimits, ImageAttachmentData,
     PermissionPrompt, PermissionPromptForm, PermissionPromptKind, PromptHistory, Question, QuestionCardForm,
@@ -53,8 +51,8 @@ use horizon_core::{PanelAgentState, plan_composer_messages};
 use self::drops::validate_dropped_files;
 pub use self::drops::{ComposerDropRefusal, DroppedFileOffer};
 use self::focus_height::{
-    FOCUSED_MIN_FIELD_HEIGHT, FOCUSED_MIN_FIELD_LINES, FocusHeightAnim, MAX_FIELD_LINES, REST_FIELD_HEIGHT,
-    REST_FIELD_LINES,
+    ComposerHeightState, MAX_FIELD_HEIGHT, primary_press_in_rect, settle_composer_height_after_frame,
+    short_panel_composer_height as focus_short_panel_height, show_multiline_field,
 };
 #[cfg(test)]
 pub(crate) use self::input::copy_event_forwards_ctrl_c;
@@ -63,21 +61,14 @@ use self::recovery::{RecoveryEvent, RecoveryState, transition_recovery};
 
 use crate::theme;
 
-use self::input::{ByteLimitedBuffer, COMPOSER_EVENT_FILTER, pointer_in_rect, take_pasted_images};
+use self::input::{COMPOSER_EVENT_FILTER, pointer_in_rect, take_pasted_images};
 use self::key_dispatch::handle_keyboard_events;
 use self::paint::{
-    ActionRowProps, COMPOSER_MARGIN, COMPOSER_RADIUS, FIELD_FONT_SIZE, MAX_FIELD_HEIGHT, SECTION_GAP,
-    StoppedDraftBannerAction, composer_border_stroke, composer_fill_color, field_height_for_galley, show_action_row,
-    show_attachment_tiles, show_question_card, show_stopped_draft_banner,
+    ActionRowProps, COMPOSER_MARGIN, COMPOSER_RADIUS, SECTION_GAP, StoppedDraftBannerAction, composer_border_stroke,
+    composer_fill_color, show_action_row, show_attachment_tiles, show_question_card, show_stopped_draft_banner,
 };
 use self::prompt_card::show_permission_card;
 use self::slash_popup::{SlashPopupState, handle_slash_popup_keys, show_floating_slash_popup};
-
-/// Half-period of the composer caret blink (~1.9 toggles/s while focused).
-const CARET_BLINK_HALF_CYCLE_SECS: f64 = 0.53;
-/// Lead margin above egui's predicted frame subtraction (~16.7 ms) so a
-/// scheduled caret blink never collapses into an immediate-repaint burst.
-const CARET_BLINK_LEAD_SECS: f64 = 0.035;
 
 /// Persistent per-panel UI state for the conversation composer widget.
 #[derive(Clone, Debug)]
@@ -107,12 +98,16 @@ pub struct ComposerWidgetState {
     wants_initial_focus: bool,
     last_text_edit_id: Option<Id>,
     last_drop_rect: Option<Rect>,
+    last_action_row_rect: Option<Rect>,
     last_stop_button_rect: Option<Rect>,
+    last_send_button_rect: Option<Rect>,
     #[cfg(test)]
     last_stop_button_screen_rect: Option<Rect>,
+    #[cfg(test)]
+    last_send_button_screen_rect: Option<Rect>,
     accepts_input: bool,
     last_caret_activity: Option<f64>,
-    focus_height: FocusHeightAnim,
+    height: ComposerHeightState,
     slash: SlashPopupState,
 }
 
@@ -138,12 +133,16 @@ impl ComposerWidgetState {
             wants_initial_focus: true,
             last_text_edit_id: None,
             last_drop_rect: None,
+            last_action_row_rect: None,
             last_stop_button_rect: None,
+            last_send_button_rect: None,
             #[cfg(test)]
             last_stop_button_screen_rect: None,
+            #[cfg(test)]
+            last_send_button_screen_rect: None,
             accepts_input: true,
             last_caret_activity: None,
-            focus_height: FocusHeightAnim::new(),
+            height: ComposerHeightState::new(),
             slash: SlashPopupState::new(),
         }
     }
@@ -289,10 +288,23 @@ impl ComposerWidgetState {
         self.last_stop_button_rect
     }
 
+    /// Last rendered Send button rectangle in viewport-local egui points when
+    /// the Send button was visible, or `None` otherwise.
+    #[must_use]
+    pub const fn last_send_button_rect(&self) -> Option<Rect> {
+        self.last_send_button_rect
+    }
+
     #[cfg(test)]
     #[must_use]
     pub(crate) const fn last_stop_button_screen_rect(&self) -> Option<Rect> {
         self.last_stop_button_screen_rect
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn last_send_button_screen_rect(&self) -> Option<Rect> {
+        self.last_send_button_screen_rect
     }
 
     /// Deliver external file drops resolved by the host's drop router (such as
@@ -361,25 +373,20 @@ impl ComposerWidgetState {
     }
 
     /// Predict the height delta of the text field for the current frame so the
-    /// parent panel layout can keep the transcript anchored without a one-frame
-    /// jump while the focus/blur ease runs.
+    /// parent panel layout can keep the transcript anchored on the same frame
+    /// without a one-frame jump.
     #[must_use]
-    pub fn predicted_focus_height_delta(&self, ctx: &egui::Context, enabled: bool) -> f32 {
-        let focused = enabled && (self.has_focus(ctx) || self.wants_initial_focus);
-        let now = ctx.input(|i| i.time);
-        self.focus_height.predict_height_delta(
-            now,
-            focused,
-            self.draft.text.is_empty(),
-            REST_FIELD_HEIGHT,
-            FOCUSED_MIN_FIELD_HEIGHT,
-            MAX_FIELD_HEIGHT,
-        )
+    pub fn predicted_field_height_delta(&self, ui: &Ui, enabled: bool, panel_height: f32) -> f32 {
+        let focused = enabled && (self.has_focus(ui.ctx()) || self.wants_initial_focus);
+        let pressed_in_action_row = primary_press_in_rect(ui, self.last_action_row_rect);
+        self.height
+            .predict_height_delta(focused, pressed_in_action_row, &self.draft.text, panel_height)
     }
 
     #[cfg(test)]
-    pub(crate) const fn is_focus_height_animating(&self) -> bool {
-        self.focus_height.is_animating()
+    #[must_use]
+    pub(crate) const fn line_measure_count(&self) -> usize {
+        self.height.line_measure_count()
     }
 }
 
@@ -421,6 +428,10 @@ pub struct ComposerProps<'a> {
     /// cooldown window because Stop restored the stopped prompt into the
     /// composer.
     pub enter_submit_blocked: bool,
+    /// Height of the enclosing panel body in logical points, used to clamp the
+    /// text field to [`MAX_PANEL_HEIGHT_SHARE`] of the panel. When `None`,
+    /// defaults to the available height of the current `Ui`.
+    pub panel_height: Option<f32>,
 }
 
 impl<'a> ComposerProps<'a> {
@@ -443,6 +454,7 @@ impl<'a> ComposerProps<'a> {
             file_drop_hovered: false,
             send_click_blocked: false,
             enter_submit_blocked: false,
+            panel_height: None,
         }
     }
 }
@@ -526,6 +538,7 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
     let messages = plan_composer_messages(panel_state, has_non_whitespace_draft, state.submit_error.is_some());
     let placeholder = resolve_placeholder(props, messages.placeholder);
     let option_keys_disabled = panel_state.has_option_keys() && has_non_whitespace_draft;
+    let panel_height = props.panel_height.unwrap_or_else(|| ui.available_height());
     let vertical_resp = ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = SECTION_GAP;
         show_active_card(
@@ -545,6 +558,7 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
             placeholder,
             enabled,
             was_focused,
+            panel_height,
             &mut output,
         );
     });
@@ -625,7 +639,7 @@ fn lock_composer_focus(ui: &Ui, text_edit_id: Id) {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "composer frame painter takes widget state, props, focus snapshot, and output"
+    reason = "composer frame painter takes widget state, props, focus snapshot, panel height, and output"
 )]
 fn show_composer_frame(
     ui: &mut Ui,
@@ -635,9 +649,14 @@ fn show_composer_frame(
     placeholder: &str,
     enabled: bool,
     was_focused: bool,
+    panel_height: f32,
     output: &mut ComposerOutput,
 ) {
     let focused_now = ui.memory(|mem| mem.has_focus(text_edit_id));
+    let primary_pressed_in_action_row = primary_press_in_rect(ui, state.last_action_row_rect);
+    let height_focused = state
+        .height
+        .resolve_focus_for_frame(enabled && focused_now, primary_pressed_in_action_row);
     let frame = egui::Frame::new()
         .fill(composer_fill_color(enabled, props.file_drop_hovered))
         .stroke(composer_border_stroke(focused_now, enabled, props.file_drop_hovered))
@@ -658,16 +677,22 @@ fn show_composer_frame(
             }
         }
 
-        let (field_height, is_scrolling, scroll_offset_y, field_changed) =
-            show_multiline_field(ui, state, text_edit_id, placeholder, enabled);
-        output.field_height = field_height;
-        output.is_scrolling = is_scrolling;
-        output.user_edited_text |= field_changed;
+        let field_result = show_multiline_field(
+            ui,
+            state,
+            text_edit_id,
+            placeholder,
+            enabled,
+            height_focused,
+            panel_height,
+        );
+        output.field_height = field_result.field_height;
+        output.is_scrolling = field_result.is_scrolling;
+        output.user_edited_text |= field_result.changed;
         #[cfg(test)]
         {
-            output.scroll_offset_y = scroll_offset_y;
+            output.scroll_offset_y = field_result.scroll_offset_y;
         }
-        let _ = scroll_offset_y;
 
         let panel_state = panel_agent_state(props);
         let frame_messages = plan_composer_messages(
@@ -700,27 +725,7 @@ fn show_composer_frame(
             hint: frame_messages.action_row_hint,
         };
         let row_result = show_action_row(ui, &row_props, &mut output.actions, &mut insert_slash);
-        output.stop_button_visible = row_result.stop_visible;
-        state.last_stop_button_rect = if row_result.stop_visible {
-            row_result.primary_button_rect
-        } else {
-            None
-        };
-        #[cfg(test)]
-        {
-            let to_global = ui.ctx().layer_transform_to_global(ui.layer_id());
-            state.last_stop_button_screen_rect = state
-                .last_stop_button_rect
-                .map(|rect| to_global.map_or(rect, |transform| transform * rect));
-            output.primary_button_rect = row_result.primary_button_rect;
-            output.model_chip_rect = row_result.model_chip_rect;
-            output.slash_button_rect = row_result.slash_button_rect;
-        }
-        let _ = (
-            row_result.primary_button_rect,
-            row_result.model_chip_rect,
-            row_result.slash_button_rect,
-        );
+        record_action_row_geometry(ui, state, &row_result, output);
 
         handle_action_row_clicks(
             ui,
@@ -733,16 +738,63 @@ fn show_composer_frame(
             output,
         );
 
-        let keep_focus_on_stop = was_focused
+        let keep_focus_on_action_button = was_focused
             && enabled
             && (row_result.stop_clicked
                 || row_result.stop_pressed
+                || row_result.send_clicked
+                || row_result.send_pressed
                 || (props.send_click_blocked && pointer_in_rect(ui, row_result.primary_button_rect)));
-        if keep_focus_on_stop {
+        if keep_focus_on_action_button {
             ui.memory_mut(|mem| mem.request_focus(text_edit_id));
             lock_composer_focus(ui, text_edit_id);
         }
+
+        settle_composer_height_after_frame(
+            ui,
+            state,
+            text_edit_id,
+            enabled,
+            field_result.field_height,
+            field_result.wrap_width,
+            panel_height,
+        );
     });
+}
+
+fn record_action_row_geometry(
+    ui: &Ui,
+    state: &mut ComposerWidgetState,
+    row_result: &paint::ActionRowResult,
+    output: &mut ComposerOutput,
+) {
+    output.stop_button_visible = row_result.stop_visible;
+    state.last_action_row_rect = Some(row_result.row_rect);
+    state.last_stop_button_rect = if row_result.stop_visible {
+        row_result.primary_button_rect
+    } else {
+        None
+    };
+    state.last_send_button_rect = row_result.send_button_rect;
+    #[cfg(test)]
+    {
+        let to_global = ui.ctx().layer_transform_to_global(ui.layer_id());
+        state.last_stop_button_screen_rect = state
+            .last_stop_button_rect
+            .map(|rect| to_global.map_or(rect, |transform| transform * rect));
+        state.last_send_button_screen_rect = state
+            .last_send_button_rect
+            .map(|rect| to_global.map_or(rect, |transform| transform * rect));
+        output.primary_button_rect = row_result.primary_button_rect;
+        output.model_chip_rect = row_result.model_chip_rect;
+        output.slash_button_rect = row_result.slash_button_rect;
+    }
+    let _ = (
+        ui,
+        row_result.primary_button_rect,
+        row_result.model_chip_rect,
+        row_result.slash_button_rect,
+    );
 }
 
 #[expect(
@@ -873,117 +925,6 @@ fn clear_error_if_valid(state: &mut ComposerWidgetState) {
     }
 }
 
-fn show_multiline_field(
-    ui: &mut Ui,
-    state: &mut ComposerWidgetState,
-    text_edit_id: Id,
-    placeholder: &str,
-    enabled: bool,
-) -> (f32, bool, f32, bool) {
-    let available_width = ui.available_width().max(40.0);
-    let font_id = FontId::proportional(FIELD_FONT_SIZE);
-    let line_height = ui.fonts_mut(|fonts| fonts.row_height(&font_id)).max(14.0);
-    let rest_height = (line_height * REST_FIELD_LINES).max(REST_FIELD_HEIGHT);
-    let cap_height = (line_height * MAX_FIELD_LINES).min(MAX_FIELD_HEIGHT);
-    let focused_min_height = (line_height * FOCUSED_MIN_FIELD_LINES)
-        .max(FOCUSED_MIN_FIELD_HEIGHT)
-        .min(cap_height);
-
-    let has_focus = enabled && ui.memory(|mem| mem.has_focus(text_edit_id));
-    let now = ui.input(|i| i.time);
-    let (animated_min_height, is_animating) = state.focus_height.step(
-        now,
-        has_focus,
-        state.draft.text.is_empty(),
-        rest_height,
-        focused_min_height,
-    );
-    if is_animating {
-        ui.ctx().request_repaint();
-    }
-
-    let galley = ui.painter().layout(
-        if state.draft.text.is_empty() {
-            " ".to_owned()
-        } else {
-            state.draft.text.clone()
-        },
-        font_id.clone(),
-        theme::FG(),
-        available_width,
-    );
-    let content_height = galley.size().y.max(rest_height);
-    let (field_height, is_scrolling) = field_height_for_galley(content_height, animated_min_height, cap_height);
-    state.focus_height.record_rendered(field_height, content_height);
-
-    let previous_len = state.draft.text.len();
-    let mut truncated = false;
-    let mut changed = false;
-
-    let scroll_output = ScrollArea::vertical()
-        .id_salt((text_edit_id, "scroll"))
-        .min_scrolled_height(animated_min_height)
-        .max_height(cap_height)
-        .show(ui, |ui| {
-            let viewport_focused = ui.input(|i| i.focused);
-            ui.visuals_mut().text_cursor.blink = false;
-            if has_focus && viewport_focused {
-                let last_interaction = *state.last_caret_activity.get_or_insert(now);
-                let (caret_visible, wake_in) = caret_blink_schedule(now, last_interaction);
-                if !caret_visible {
-                    ui.visuals_mut().text_cursor.stroke.width = 0.0;
-                }
-                ui.ctx().request_repaint_after(wake_in);
-            } else {
-                state.last_caret_activity = None;
-            }
-
-            let mut buffer = ByteLimitedBuffer::new(&mut state.draft.text, ComposerLimits::MAX_DRAFT_BYTES);
-            let edit = TextEdit::multiline(&mut buffer)
-                .id(text_edit_id)
-                .frame(egui::Frame::NONE)
-                .font(font_id)
-                .text_color(if enabled { theme::FG() } else { theme::FG_DIM() })
-                .hint_text(
-                    egui::RichText::new(placeholder)
-                        .size(FIELD_FONT_SIZE)
-                        .color(theme::FG_DIM()),
-                )
-                .desired_width(available_width)
-                .desired_rows(1)
-                .min_size(egui::vec2(available_width, animated_min_height))
-                .event_filter(COMPOSER_EVENT_FILTER)
-                .return_key(None)
-                .interactive(enabled);
-
-            let response = ui.add(edit);
-            truncated = buffer.was_truncated();
-            changed = response.changed();
-            if changed || response.gained_focus() {
-                state.last_caret_activity = Some(now);
-            }
-        });
-
-    if changed && state.draft.text.len() != previous_len {
-        state.history.reset_navigation();
-    }
-    if truncated {
-        state.submit_error = Some(format!(
-            "draft length exceeds limit of {} bytes; extra text was not inserted",
-            ComposerLimits::MAX_DRAFT_BYTES
-        ));
-    } else if changed {
-        clear_error_if_valid(state);
-    }
-
-    (
-        field_height,
-        is_scrolling,
-        scroll_output.state.clamped_offset().y,
-        changed,
-    )
-}
-
 fn collect_clipboard_image_pastes(
     ui: &Ui,
     state: &mut ComposerWidgetState,
@@ -1022,23 +963,16 @@ fn collect_clipboard_image_pastes(
     }
 }
 
-fn caret_blink_schedule(now: f64, last_interaction: f64) -> (bool, Duration) {
-    let elapsed = (now - last_interaction).max(0.0);
-    let full_cycle = 2.0 * CARET_BLINK_HALF_CYCLE_SECS;
-    let phase = (elapsed + CARET_BLINK_LEAD_SECS) % full_cycle;
-    let visible = phase < CARET_BLINK_HALF_CYCLE_SECS;
-    let remaining = if visible {
-        CARET_BLINK_HALF_CYCLE_SECS - phase
-    } else {
-        full_cycle - phase
-    };
-    (visible, Duration::from_secs_f64(remaining + CARET_BLINK_LEAD_SECS))
-}
-
 /// Expose the maximum composer text-field height (8 lines) for callers and layout.
 #[must_use]
 pub const fn max_field_height() -> f32 {
     MAX_FIELD_HEIGHT
+}
+
+/// Minimum composer reservation needed on a short panel so the action row is not clipped.
+#[must_use]
+pub fn short_panel_composer_height(panel_height: f32) -> f32 {
+    focus_short_panel_height(panel_height)
 }
 
 /// Expose the composer margin for callers aligning surrounding elements.
