@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    AgentModelCatalog, AgentModelOption, MAX_AGENT_MODEL_EFFORTS, MAX_AGENT_MODELS, PanelKind as SyncPanelKind,
-    is_valid_agent_effort, is_valid_agent_model_id,
+    AgentModelCatalog, AgentModelOption, MAX_AGENT_MODEL_EFFORTS, MAX_AGENT_MODELS, MAX_LABEL_CHARS,
+    PanelKind as SyncPanelKind, is_valid_agent_effort, is_valid_agent_model_id, sanitize_label,
 };
 use serde::Deserialize;
 
@@ -46,13 +46,14 @@ pub(crate) struct AgentModelSnapshot {
 }
 
 /// Reads the catalogs at start and then every few hours, until it is dropped.
-pub(crate) struct AgentModelCache {
+pub struct AgentModelCache {
     shared: Arc<Mutex<AgentModelSnapshot>>,
     stop: Arc<AtomicBool>,
 }
 
 impl AgentModelCache {
-    pub(crate) fn start() -> Self {
+    #[must_use]
+    pub fn start() -> Self {
         let shared = Arc::new(Mutex::new(AgentModelSnapshot::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let (worker_shared, worker_stop) = (Arc::clone(&shared), Arc::clone(&stop));
@@ -67,6 +68,18 @@ impl AgentModelCache {
 
     pub(crate) fn snapshot(&self) -> AgentModelSnapshot {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Latest cached catalog for `kind`, if one has been read.
+    #[must_use]
+    pub fn catalog(&self, kind: SyncPanelKind) -> Option<AgentModelCatalog> {
+        self.shared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .catalogs
+            .iter()
+            .find(|catalog| catalog.kind == kind as i32)
+            .cloned()
     }
 }
 
@@ -243,6 +256,9 @@ struct CodexLevel {
 
 /// Parse the JSON of `codex debug models`: the listed models in Codex's own order, each with its reasoning levels.
 fn parse_codex_models(stdout: &[u8]) -> Vec<AgentModelOption> {
+    if stdout.len() > MAX_COMMAND_OUTPUT_BYTES {
+        return Vec::new();
+    }
     let Some(start) = stdout.iter().position(|&b| b == b'{') else {
         return Vec::new();
     };
@@ -269,9 +285,9 @@ fn parse_codex_models(stdout: &[u8]) -> Vec<AgentModelOption> {
                 String::new()
             };
             AgentModelOption {
-                label: m.display_name,
+                label: sanitize_label(&m.display_name, MAX_LABEL_CHARS),
                 id: m.slug,
-                description: m.description,
+                description: sanitize_label(&m.description, MAX_LABEL_CHARS),
                 efforts,
                 default_effort,
                 ..AgentModelOption::default()
@@ -283,6 +299,9 @@ fn parse_codex_models(stdout: &[u8]) -> Vec<AgentModelOption> {
 /// Parse the lines `<id>\t<name>` of `agy models`. Agy names one id for each model and level, such as
 /// `gemini-4-neon-high` and `Gemini 4 Neon (High)`, so the levels of one model come together as one option.
 fn parse_agy_models(stdout: &[u8]) -> Vec<AgentModelOption> {
+    if stdout.len() > MAX_COMMAND_OUTPUT_BYTES {
+        return Vec::new();
+    }
     let text = String::from_utf8_lossy(stdout);
     let mut models: Vec<AgentModelOption> = Vec::new();
     for line in text.lines() {
@@ -307,7 +326,7 @@ fn parse_agy_models(stdout: &[u8]) -> Vec<AgentModelOption> {
         }
         models.push(AgentModelOption {
             id: base.to_string(),
-            label: label.to_string(),
+            label: sanitize_label(label, MAX_LABEL_CHARS),
             efforts: effort.map(str::to_string).into_iter().collect(),
             ..AgentModelOption::default()
         });
@@ -406,5 +425,32 @@ bad id\tBroken\n";
         assert_eq!(ids, ["opus", "fable", "sonnet", "haiku"]);
         assert!(models.iter().all(|m| m.efforts == CLAUDE_EFFORTS));
         assert!(models.iter().all(|m| is_valid_agent_model_id(&m.id)));
+    }
+
+    #[test]
+    fn codex_and_agy_catalogs_sanitize_and_bound_untrusted_unicode_labels() {
+        let long_name = format!("⚡\u{fe0f}İ\x07\n{}", "é".repeat(MAX_LABEL_CHARS + 50));
+        let codex_json = serde_json::json!({
+            "models": [{
+                "slug": "gpt-6.2-sol",
+                "display_name": long_name,
+                "description": long_name,
+                "visibility": "list",
+                "priority": 1,
+                "supported_reasoning_levels": [{"effort": "high"}]
+            }]
+        });
+        let codex = parse_codex_models(codex_json.to_string().as_bytes());
+        assert_eq!(codex.len(), 1);
+        assert!(codex[0].label.chars().count() <= MAX_LABEL_CHARS);
+        assert!(!codex[0].label.chars().any(char::is_control));
+        assert!(codex[0].description.chars().count() <= MAX_LABEL_CHARS);
+
+        let agy_line = format!("gemini-4-neon-high\t{}\x07 (High)\n", "⚡İ".repeat(MAX_LABEL_CHARS));
+        let agy = parse_agy_models(agy_line.as_bytes());
+        assert_eq!(agy.len(), 1);
+        assert!(agy[0].label.chars().count() <= MAX_LABEL_CHARS);
+        assert!(!agy[0].label.chars().any(char::is_control));
+        assert_eq!(agy[0].efforts, ["high"]);
     }
 }

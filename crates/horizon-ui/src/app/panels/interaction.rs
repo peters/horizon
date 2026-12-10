@@ -1,8 +1,10 @@
 use egui::{Context, Pos2, Vec2};
-use horizon_core::{PanelId, WorkspaceId};
+use horizon_core::{PanelId, TerminalGridSize, WorkspaceId};
 
 use crate::app::{HorizonApp, RenameEditAction, util::clamp_panel_size};
-use crate::terminal_widget::viewport_for_available_space;
+use crate::terminal_widget::{
+    PanelPtyResizeOrigin, apply_panel_pty_resize, resolve_panel_pty_grid, viewport_for_available_space,
+};
 
 use super::{PanelCommand, PanelFocusRequest, PanelSnapshot, PanelUiOutcome, panel_body_size_for_panel_size};
 
@@ -103,14 +105,20 @@ impl HorizonApp {
         cell_width: u16,
         cell_height: u16,
     ) -> bool {
-        if self.sync.has_active_home_fit_lease(panel_id) {
-            return false;
-        }
+        let resize_locked = self.sync.has_active_home_fit_lease(panel_id);
+        let pty_policy = self.conversation_pty_policy();
         let Some(panel) = self.board.panel_mut(panel_id) else {
             return false;
         };
-        panel.resize_immediately(rows, cols, cell_width, cell_height);
-        true
+        let action = resolve_panel_pty_grid(panel, TerminalGridSize::new(rows, cols), pty_policy, resize_locked);
+        apply_panel_pty_resize(
+            panel,
+            action,
+            cell_width,
+            cell_height,
+            true,
+            PanelPtyResizeOrigin::DragCommit,
+        )
     }
 
     pub(super) fn apply_panel_outcome(

@@ -15,7 +15,9 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use horizon_sync_protocol::{AgentModelCatalog, PanelKind as SyncPanelKind};
+use horizon_sync_protocol::{
+    AgentModelCatalog, MAX_LABEL_CHARS, MAX_SYNC_SCROLLBACK_LINES, PanelKind as SyncPanelKind,
+};
 use serde_json::{Map, Value};
 
 const CLEAR_LINE: u8 = 0x15;
@@ -25,6 +27,10 @@ const POPUP_SETTLE: Duration = Duration::from_millis(400);
 const ESCAPE_SETTLE: Duration = Duration::from_millis(150);
 const CODEX_ENTER_DELAY: Duration = Duration::from_millis(1_000);
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(8);
+const MAX_CONFIRMATION_LINE_CHARS: usize = 4_096;
+const MAX_CONFIRMATION_VALUE_CHARS: usize = MAX_LABEL_CHARS;
+const MAX_CONFIRMATION_VALUE_LOWER_CHARS: usize = MAX_CONFIRMATION_VALUE_CHARS * 3;
+const MAX_CONFIRMATION_SCREEN_LINES: usize = MAX_SYNC_SCROLLBACK_LINES;
 const CLAUDE_SETTINGS_KEYS: &[&str] = &["model", "modelSettings", "effortLevel"];
 const AGY_SETTINGS_KEYS: &[&str] = &["model"];
 /// Claude Code 2.1 asks this in a conversation that has a prompt cache; its first choice is selected.
@@ -80,6 +86,16 @@ pub struct ScreenTally {
     pub rejected: usize,
 }
 
+/// Borrow at most `max_chars` leading Unicode scalar values of `text` without
+/// allocating or splitting a multibyte UTF-8 sequence.
+#[must_use]
+pub(crate) fn prefix_chars(text: &str, max_chars: usize) -> &str {
+    match text.char_indices().nth(max_chars) {
+        Some((end, _)) => text.get(..end).unwrap_or(text),
+        None => text,
+    }
+}
+
 impl Confirmation {
     /// The number of lines of `screen` that confirm this change. The change is confirmed when the number grows
     /// after the command, so an older confirmation on the screen does not count.
@@ -91,9 +107,10 @@ impl Confirmation {
     /// The confirmation and rejection lines of `screen`. Compare two tallies: an older line does not count.
     #[must_use]
     pub fn tally(&self, screen: &str) -> ScreenTally {
-        let value = self.value.to_ascii_lowercase();
+        let value = prefix_chars(&self.value, MAX_CONFIRMATION_VALUE_CHARS).to_lowercase();
         let mut tally = ScreenTally::default();
-        for line in screen.lines() {
+        for raw_line in screen.lines().take(MAX_CONFIRMATION_SCREEN_LINES) {
+            let line = prefix_chars(raw_line, MAX_CONFIRMATION_LINE_CHARS);
             if line.contains(self.marker) && names_value(line, &value) {
                 tally.confirmed += 1;
             } else if self.rejection.is_some_and(|r| line.contains(r.marker)) {
@@ -107,24 +124,38 @@ impl Confirmation {
     #[must_use]
     pub fn question_keys(&self, screen: &str) -> Option<&'static [u8]> {
         let question = self.question?;
-        let value = self.value.to_ascii_lowercase();
-        let asked = screen.lines().any(|line| line.trim() == question.title);
-        let names_value = screen
-            .lines()
-            .any(|line| line.contains(question.accept) && names_value(line, &value));
-        (asked && names_value).then_some(question.keys)
+        let value = prefix_chars(&self.value, MAX_CONFIRMATION_VALUE_CHARS).to_lowercase();
+        let mut asked = false;
+        let mut matches_value = false;
+        for raw_line in screen.lines().take(MAX_CONFIRMATION_SCREEN_LINES) {
+            let line = prefix_chars(raw_line, MAX_CONFIRMATION_LINE_CHARS);
+            if !asked && line.trim() == question.title {
+                asked = true;
+            }
+            if !matches_value && line.contains(question.accept) && names_value(line, &value) {
+                matches_value = true;
+            }
+            if asked && matches_value {
+                return Some(question.keys);
+            }
+        }
+        None
     }
 }
 
 /// Whether `line` names `value` (lower case) as a whole name: `Opus 5` is not named by `Set model to Opus 5.5`,
 /// and `gpt-6` is not named by `gpt-6-mini`.
 fn names_value(line: &str, value: &str) -> bool {
+    let value = prefix_chars(value, MAX_CONFIRMATION_VALUE_LOWER_CHARS);
     if value.is_empty() {
         return false;
     }
-    let line = line.to_ascii_lowercase();
-    line.match_indices(value).any(|(start, _)| {
-        let mut rest = line[start + value.len()..].chars();
+    let line = prefix_chars(line, MAX_CONFIRMATION_LINE_CHARS).to_lowercase();
+    line.match_indices(value).any(|(start, matched)| {
+        let Some(after) = line.get(start + matched.len()..) else {
+            return false;
+        };
+        let mut rest = after.chars();
         match rest.next() {
             None => true,
             Some('.') => !rest.next().is_some_and(char::is_alphanumeric),
@@ -242,6 +273,34 @@ pub fn plan_model_switch(
     Ok(plan)
 }
 
+/// Plan a Claude Code effort-only change on the already-active `model_id` without
+/// re-sending `/model <model_id>` (which could trigger `Kept model as` or a
+/// needless prompt-cache confirmation dialog).
+///
+/// # Errors
+/// Returns [`SwitchRefusal::UnknownModel`] when `model_id` is not in the Claude
+/// catalog or [`SwitchRefusal::UnknownEffort`] when `effort` is empty or not
+/// offered by `model_id`.
+pub fn plan_claude_effort_switch(
+    catalog: Option<&AgentModelCatalog>,
+    model_id: &str,
+    effort: &str,
+) -> Result<ModelSwitchPlan, SwitchRefusal> {
+    let model = catalog
+        .filter(|c| c.kind == SyncPanelKind::Claude as i32)
+        .and_then(|c| c.models.iter().find(|m| m.id == model_id))
+        .ok_or(SwitchRefusal::UnknownModel)?;
+    if effort.is_empty() || !model.efforts.iter().any(|e| e == effort) {
+        return Err(SwitchRefusal::UnknownEffort);
+    }
+    let mut steps = command_steps(&format!("/effort {effort}"));
+    steps.push(confirm("Set effort level to", effort));
+    Ok(ModelSwitchPlan {
+        steps,
+        settings: claude_settings_path().map(|path| AgentSettingsFile::new(path, CLAUDE_SETTINGS_KEYS)),
+    })
+}
+
 /// Clear the input line, type `command`, close the completion list that the agent opens for it, then press Enter.
 fn command_steps(command: &str) -> Vec<SwitchStep> {
     vec![
@@ -261,7 +320,7 @@ fn confirm(marker: &'static str, value: &str) -> SwitchStep {
 fn confirmation(marker: &'static str, value: &str) -> Confirmation {
     Confirmation {
         marker,
-        value: value.to_string(),
+        value: prefix_chars(value, MAX_CONFIRMATION_VALUE_CHARS).to_owned(),
         timeout: CONFIRM_TIMEOUT,
         question: None,
         rejection: None,

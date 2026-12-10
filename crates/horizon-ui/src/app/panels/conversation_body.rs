@@ -37,7 +37,9 @@ use crate::conversation_composer::{self, ComposerProps, ComposerWidgetState};
 use crate::conversation_view::image_cache::ConversationImageCache;
 use crate::conversation_view::{ConversationAction, ConversationView, ConversationViewOptions};
 use crate::terminal_widget::stop_guard_now;
-use crate::terminal_widget::{ConversationTerminalSync, TerminalKeyboardContext, TerminalView, open_terminal_target};
+use crate::terminal_widget::{
+    ConversationPtyPolicy, ConversationTerminalSync, TerminalKeyboardContext, TerminalView, open_terminal_target,
+};
 
 /// Default reserved height for the composer on its very first layout frame.
 const INITIAL_COMPOSER_HEIGHT: f32 = 96.0;
@@ -350,6 +352,7 @@ pub(super) fn show_conversation_body(
     remote_sync: Option<(&SyncSubscriber, &str, &str)>,
     terminal_scrollbar_bottom_clearance: f32,
     terminal_resize_locked: bool,
+    conversation_pty_policy: ConversationPtyPolicy,
     keyboard: TerminalKeyboardContext<'_>,
 ) -> ConversationBodyOutcome {
     let remote_doc_and_epoch = if let Some((sub, node_id, remote_panel_id)) = remote_sync
@@ -586,6 +589,7 @@ pub(super) fn show_conversation_body(
     let terminal_interactive = interactive && terminal_active;
     TerminalView::new(panel, None, terminal_scrollbar_bottom_clearance)
         .with_resize_locked(terminal_resize_locked)
+        .with_conversation_pty_policy(conversation_pty_policy)
         .sync_for_conversation_view(
             ui,
             body_rect.size(),

@@ -12,12 +12,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use alacritty_terminal::event::WindowSize;
-use horizon_core::{PanelId, PanelStart, prepare_panel_start};
+use horizon_core::{ConversationPtyWidthMode, PanelId, PanelStart, TerminalGridSize, prepare_panel_start};
 
 use super::HorizonApp;
 use super::panels::panel_body_size_for_panel_size;
-use crate::terminal_widget::initial_viewport_for_available_space;
+use crate::terminal_widget::{
+    PanelPtyResizeOrigin, apply_start_request_pty_size, initial_viewport_for_available_space, resolve_panel_pty_grid,
+};
 
 /// Tracks panels currently waiting on the coordination worker to finish
 /// preparing and spawning their terminal process.
@@ -69,22 +70,33 @@ impl HorizonApp {
                 continue;
             }
             let insets = self.panel_body_insets_for_id(id);
-            let conversation_view = self.template_config.features.conversation_view;
+            let pty_policy = self.conversation_pty_policy();
+            let resize_locked = self.sync.has_active_home_fit_lease(id);
             let Some(panel) = self.board.panel_mut(id) else {
                 continue;
             };
-            if !request.is_restore {
-                let has_row2 = super::panel_chrome::panel_shows_view_tabs(panel.kind, conversation_view);
+            let size_for_start = !request.is_restore
+                || (pty_policy.pty_width_mode == ConversationPtyWidthMode::Fixed
+                    && pty_policy.conversation_view_enabled
+                    && panel.has_opened_conversation(true));
+            if size_for_start {
+                let has_row2 =
+                    super::panel_chrome::panel_shows_view_tabs(panel.kind, pty_policy.conversation_view_enabled);
                 let body_size = panel_body_size_for_panel_size(panel.layout.size.into(), has_row2, insets);
                 let viewport = initial_viewport_for_available_space(body_size);
-                request.size_to_panel(
+                let action = resolve_panel_pty_grid(
                     panel,
-                    WindowSize {
-                        num_lines: viewport.rows,
-                        num_cols: viewport.cols,
-                        cell_width: viewport.cell_width,
-                        cell_height: viewport.cell_height,
-                    },
+                    TerminalGridSize::new(viewport.rows, viewport.cols),
+                    pty_policy,
+                    resize_locked,
+                );
+                apply_start_request_pty_size(
+                    &mut request,
+                    panel,
+                    action,
+                    viewport.cell_width,
+                    viewport.cell_height,
+                    PanelPtyResizeOrigin::PanelStart,
                 );
             }
             request.home = home.clone();
