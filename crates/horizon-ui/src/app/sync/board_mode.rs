@@ -36,6 +36,7 @@ pub(super) struct LocalViewSnapshot {
 #[derive(Default)]
 pub(super) struct BoardModeState {
     pub mode: BoardViewMode,
+    pub awaiting_home: Option<String>,
     pub user_chose_local: bool,
     pub local_view: Option<LocalViewSnapshot>,
     pub remote_views: HashMap<String, RemoteViewSnapshot>,
@@ -45,7 +46,7 @@ pub(super) struct BoardModeState {
 
 impl BoardModeState {
     pub(super) fn is_local(&self) -> bool {
-        matches!(self.mode, BoardViewMode::Local)
+        matches!(self.mode, BoardViewMode::Local) && self.awaiting_home.is_none()
     }
 
     pub(super) fn active_remote_node(&self) -> Option<&str> {
@@ -57,6 +58,15 @@ impl BoardModeState {
 
     pub(super) fn reset_to_local(&mut self) {
         self.mode = BoardViewMode::Local;
+        self.awaiting_home = None;
+        self.user_chose_local = false;
+        self.last_remote_node = None;
+        self.pending_remote_restore = None;
+    }
+
+    pub(super) fn await_home(&mut self, home_id: String) {
+        self.mode = BoardViewMode::Local;
+        self.awaiting_home = Some(home_id);
         self.user_chose_local = false;
         self.last_remote_node = None;
         self.pending_remote_restore = None;
@@ -158,6 +168,9 @@ impl HorizonApp {
     }
 
     pub(in crate::app) fn is_workspace_visible_in_board_mode(&self, workspace_id: WorkspaceId) -> bool {
+        if self.sync.board_mode.awaiting_home.is_some() {
+            return false;
+        }
         match &self.sync.board_mode.mode {
             BoardViewMode::Local => self.sync.workspace_owner(workspace_id).is_none(),
             BoardViewMode::RemoteNode(node_id) => self
@@ -187,6 +200,9 @@ impl HorizonApp {
     }
 
     pub(in crate::app) fn capture_current_board_mode_view(&mut self) {
+        if self.sync.board_mode.awaiting_home.is_some() {
+            return;
+        }
         match self.sync.board_mode.mode.clone() {
             BoardViewMode::Local => {
                 let active_workspace = self
@@ -246,8 +262,27 @@ impl HorizonApp {
         }
     }
 
+    pub(in crate::app::sync) fn enter_awaiting_home(&mut self, ctx: &Context, home_id: String) {
+        self.dir_picker = None;
+        self.pending_preset_pick = None;
+        self.sync.board_mode.await_home(home_id);
+        self.board.active_workspace = None;
+        self.board.focused = None;
+        if self
+            .fullscreen_panel
+            .is_some_and(|panel_id| !self.is_panel_visible_in_board_mode(panel_id))
+        {
+            self.fullscreen_panel = None;
+        }
+        self.pan_target = None;
+        if let Some(overlay) = &mut self.search_overlay {
+            overlay.mark_dirty();
+        }
+        ctx.request_repaint();
+    }
+
     pub(in crate::app) fn switch_board_view_mode(&mut self, ctx: &Context, next: BoardViewMode) {
-        if self.sync.board_mode.mode == next {
+        if self.sync.board_mode.mode == next && self.sync.board_mode.awaiting_home.is_none() {
             return;
         }
         self.dir_picker = None;
@@ -258,6 +293,7 @@ impl HorizonApp {
             BoardViewMode::Local => None,
             BoardViewMode::RemoteNode(node_id) => Some(node_id.clone()),
         };
+        self.sync.board_mode.awaiting_home = None;
         self.sync.board_mode.user_chose_local = remote_target.is_none();
         if let Some(ref node_id) = remote_target {
             self.sync.board_mode.last_remote_node = Some(node_id.clone());
@@ -469,7 +505,48 @@ impl HorizonApp {
         ));
     }
 
+    fn resolve_awaiting_home_node(&self, local_nid: &str, sum: &SyncBoardSummary, awaiting_id: &str) -> Option<String> {
+        let online_remotes: Vec<_> = sum
+            .nodes
+            .iter()
+            .filter(|n| n.node_id != local_nid && n.online)
+            .collect();
+        match online_remotes.as_slice() {
+            [] => None,
+            [only] => Some(only.node_id.clone()),
+            many => {
+                let saved_name = self
+                    .template_config
+                    .sync
+                    .homes
+                    .iter()
+                    .find(|h| h.id == awaiting_id)
+                    .map(|h| h.name.trim())
+                    .filter(|name| !name.is_empty());
+                if let Some(target_name) = saved_name
+                    && let Some(matched) = many.iter().find(|n| {
+                        let label =
+                            horizon_core::sync::sanitize_label(&n.display_name, horizon_core::sync::MAX_LABEL_CHARS);
+                        label == target_name || n.display_name.trim() == target_name
+                    })
+                {
+                    return Some(matched.node_id.clone());
+                }
+                self.sync
+                    .primary_remote_node(local_nid, sum)
+                    .filter(|nid| many.iter().any(|n| n.node_id == *nid))
+                    .or_else(|| Some(many[0].node_id.clone()))
+            }
+        }
+    }
+
     pub(super) fn sync_board_mode_after_reconcile(&mut self, ctx: &Context, local_nid: &str, sum: &SyncBoardSummary) {
+        if let Some(awaiting_id) = self.sync.board_mode.awaiting_home.clone() {
+            if let Some(target_node) = self.resolve_awaiting_home_node(local_nid, sum, &awaiting_id) {
+                self.switch_board_view_mode(ctx, BoardViewMode::RemoteNode(target_node));
+            }
+            return;
+        }
         if self.sync.board_mode.is_local() {
             if !self.sync.board_mode.user_chose_local
                 && let Some(primary) = self.sync.primary_remote_node(local_nid, sum)

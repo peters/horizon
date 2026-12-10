@@ -57,10 +57,20 @@ impl<'a> ActiveHomeSnapshot<'a> {
                 sum.panels.iter().filter(|p| p.node_id != local_nid).count(),
             )
         });
+        let awaiting_this = app.sync.board_mode.awaiting_home.as_deref() == Some(home.id.as_str());
+        let remote_offline = app.sync.cached_summary.as_ref().is_some_and(|sum| {
+            sum.nodes.iter().any(|n| n.node_id != local_nid)
+                && !sum.nodes.iter().any(|n| n.node_id != local_nid && n.online)
+        });
+        let connecting = app.sync.flags[0]
+            || (awaiting_this
+                && app.sync.active_failure().is_none()
+                && app.sync.active_error().is_none()
+                && !remote_offline);
         Some(Self {
             home,
             online: app.sync.is_online(),
-            busy: app.sync.flags[0],
+            busy: connecting,
             ws_count,
             panel_count,
         })
@@ -243,6 +253,10 @@ fn apply_away_action(app: &mut HorizonApp, ctx: &Context, local_nid: &str, confi
         AwayAction::Board(BoardChoice::ActiveHome) => {
             if let Some((remote_id, _, _)) = app.sync.remote_board_targets(local_nid).into_iter().next() {
                 app.switch_board_view_mode(ctx, BoardViewMode::RemoteNode(remote_id));
+            } else if let Some(active_id) = app.template_config.sync.active_home().map(|h| h.id.clone()) {
+                app.capture_current_board_mode_view();
+                app.remember_shown_board_view(ctx);
+                app.enter_awaiting_home(ctx, active_id);
             }
         }
         AwayAction::TogglePredictiveEcho => {
@@ -264,7 +278,7 @@ fn apply_away_action(app: &mut HorizonApp, ctx: &Context, local_nid: &str, confi
 
 /// One row for each saved home, then the Local row.
 fn render_board_list(app: &HorizonApp, ui: &mut Ui, list: &BoardList<'_>) -> Option<BoardChoice> {
-    let online = list.active.is_some_and(|active| active.online);
+    let online = list.active.is_some_and(|active| active.online && !active.busy);
     let reading = active_home_reading(app, online);
     let mut choice = None;
     for home in list.homes {
