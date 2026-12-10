@@ -609,12 +609,33 @@ impl HorizonApp {
                                 });
                             let conversation = conversation_repaint.as_ref().and_then(|repaint_hook| {
                                 (panel.effective_view(true) == PanelView::Conversation).then(|| {
+                                    let is_local = remote_sync_key.is_none();
+                                    let model_catalog = is_local
+                                        .then(|| {
+                                            self.sync.agent_model_catalog(horizon_core::Config::to_sync_panel_kind(
+                                                panel.kind,
+                                            ))
+                                        })
+                                        .flatten();
+                                    let model_in_use = is_local
+                                        .then(|| {
+                                            self.attention
+                                                .git_facts(&panel.local_id)
+                                                .and_then(|facts| facts.model_in_use.clone())
+                                        })
+                                        .flatten();
+                                    let model_change = is_local
+                                        .then(|| self.sync.local_model_changes.get(&panel_id).cloned())
+                                        .flatten();
                                     ConversationBodyContext {
                                         view: conversation_views
                                             .entry(panel_id)
                                             .or_insert_with(|| ConversationView::new(panel_id.0)),
                                         composer: conversation_composers.entry(panel_id).or_default(),
                                         file_drop_hovered,
+                                        model_catalog,
+                                        model_in_use,
+                                        model_change,
                                         worker: conversation_worker,
                                         image_caches: conversation_image_caches,
                                         image_worker: conversation_image_worker,

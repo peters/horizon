@@ -136,7 +136,13 @@ fn start_home_on_worker(
     } else {
         None
     };
-    Ok((Arc::new(Mutex::new(service)), status, initial_code))
+    let model_reader = service.agent_model_reader();
+    Ok(HomeStartedPayload {
+        service: Arc::new(Mutex::new(service)),
+        model_reader,
+        status,
+        initial_code,
+    })
 }
 
 fn create_code_on_worker(

@@ -2,13 +2,15 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use egui::Event;
-use horizon_core::{PanelId, PanelKind};
+use horizon_core::{PanelId, PanelKind, PickupList};
 
 use super::{
     HorizonApp, IDLE_CLAUDE_TRANSCRIPT, QUESTION_SINGLE_FIXTURE, VIEWPORT, add_capturing_panel, app_with_flag, frame,
     raw_input, run_app_frame_with_input, wait_for_conversation, wait_for_doc,
 };
+use crate::app::attention::AttentionState;
 use crate::app::frame_stats::FrameStats;
+use crate::app::session_pickup::SessionPickup;
 
 /// Pump frames until background startup probes (`remote_browser_credentials`,
 /// `named_secrets`, `browser_create_host`, `session_pickup`) have finished and,
@@ -30,8 +32,23 @@ fn wait_for_idle_settled(ctx: &egui::Context, app: &mut HorizonApp, panel_id: Op
         let background_settled = !app.remote_browser_credentials.is_busy()
             && !app.named_secrets.is_busy()
             && !app.browser_create_host.io.busy()
-            && !app.session_pickup.is_pending();
+            && !app.session_pickup.is_pending()
+            && !app.remote_hosts_refresh_in_flight
+            && !app.attention.reads()
+            && super::focus_height::casting_settled(app);
         if conversation_settled && background_settled {
+            assert!(
+                app.conversation_worker.wait_until_idle(Duration::from_secs(5)),
+                "timed out waiting for conversation worker to finish repaint hooks"
+            );
+            if let Some(id) = panel_id
+                && app
+                    .board
+                    .panel_mut(id)
+                    .is_some_and(|panel| panel.conversation_mut().poll())
+            {
+                continue;
+            }
             return;
         }
         assert!(
@@ -99,9 +116,13 @@ fn measure_idle_case(
     prepare: impl FnOnce(&tempfile::TempDir, &egui::Context, &mut HorizonApp, PanelId),
 ) -> (usize, usize) {
     let (temp, ctx, mut app) = app_with_flag(flag);
-    // Disable the wall-clock OS window-geometry stabilizer so synthetic idle
-    // frames do not count its 48 ms startup polling as immediate repaints.
+    // Disable the wall-clock OS window-geometry stabilizer and unrelated
+    // startup host discovery threads so synthetic idle frames measure only
+    // steady-state conversation/composer repaints without background wake races.
     app.root_viewport_stabilizer = None;
+    app.remote_hosts_last_refresh = Some(Instant::now());
+    app.session_pickup = SessionPickup::with_list(PickupList::default());
+    app.attention = AttentionState::default();
     let (panel_id, _) = add_capturing_panel(&mut app, PanelKind::Claude, transcript, [40.0, 40.0], [760.0, 560.0]);
     let tracked_panel = flag.then_some(panel_id);
     wait_for_idle_settled(&ctx, &mut app, tracked_panel);

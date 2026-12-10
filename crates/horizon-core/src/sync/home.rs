@@ -30,9 +30,9 @@ use horizon_sync_protocol::{
 use zeroize::Zeroizing;
 
 use super::{
-    DeviceMirrorConfig, DeviceVideoLibraryState, HomeBrowserPicture, HomeDevicePicture, SyncAgentModelCatalog,
-    SyncError, SyncInboundBoardAction, SyncInputOutcome, SyncNodeCatalog, SyncPanelKind, SyncPublisher,
-    SyncPublisherConfig, SyncRetentionPolicy,
+    AgentModelReader, DeviceMirrorConfig, DeviceVideoLibraryState, HomeBrowserPicture, HomeDevicePicture,
+    SyncAgentModelCatalog, SyncError, SyncInboundBoardAction, SyncInputOutcome, SyncNodeCatalog, SyncPanelKind,
+    SyncPublisher, SyncPublisherConfig, SyncRetentionPolicy,
 };
 use crate::{Config, Error as CoreError};
 
@@ -96,6 +96,7 @@ pub struct SyncHomeConfig {
     pub reconnect_max: Duration,
     pub allow_panel_file_fetch: bool,
     pub read_agent_models: bool,
+    pub static_agent_models: Option<Vec<SyncAgentModelCatalog>>,
     pub network_proxy_port: Option<u16>,
     pub network_proxy_half_close_idle_timeout: Duration,
     pub device_mirror: DeviceMirrorConfig,
@@ -126,6 +127,7 @@ impl SyncHomeConfig {
             reconnect_max: Duration::from_secs(5),
             allow_panel_file_fetch: false,
             read_agent_models: false,
+            static_agent_models: None,
             network_proxy_port: None,
             network_proxy_half_close_idle_timeout: HALF_CLOSE_IDLE_TIMEOUT,
             device_mirror: DeviceMirrorConfig::default(),
@@ -170,6 +172,13 @@ impl SyncHomeConfig {
     #[must_use]
     pub const fn with_agent_models(mut self, enabled: bool) -> Self {
         self.read_agent_models = enabled;
+        self
+    }
+
+    /// Seed static agent model catalogs without spawning discovery shells (for deterministic tests).
+    #[must_use]
+    pub fn with_static_agent_models(mut self, catalogs: Vec<SyncAgentModelCatalog>) -> Self {
+        self.static_agent_models = Some(catalogs);
         self
     }
 
@@ -271,6 +280,7 @@ impl SyncHomeService {
         pub_cfg.stop_on_identity_mismatch = true;
         pub_cfg.allow_panel_file_fetch = cfg.allow_panel_file_fetch;
         pub_cfg.read_agent_models = cfg.read_agent_models;
+        pub_cfg.static_agent_models.clone_from(&cfg.static_agent_models);
         pub_cfg.device_mirror = cfg.device_mirror;
         pub_cfg.horizon_root = Some(cfg.horizon_root.clone());
         pub_cfg.enable_conversation_sync = cfg.enable_conversation_sync;
@@ -313,6 +323,16 @@ impl SyncHomeService {
             None
         } else {
             self.publisher.agent_model_catalog(kind)
+        }
+    }
+
+    /// Lock-isolated read handle to the home publisher's agent model cache.
+    #[must_use]
+    pub fn agent_model_reader(&self) -> Option<AgentModelReader> {
+        if self.stopped {
+            None
+        } else {
+            self.publisher.agent_model_reader()
         }
     }
 
@@ -530,6 +550,7 @@ impl SyncHomeService {
     pub fn stop(&mut self, timeout: Duration) {
         if !self.stopped {
             self.stopped = true;
+            self.publisher.stop_agent_models();
             let started = Instant::now();
             self.network_proxy.stop();
             let _ = self.publisher.shutdown(timeout);
@@ -768,5 +789,68 @@ mod tests {
             ready_svc.stop(Duration::from_millis(200));
             assert!(!ready_svc.tailnet_reachable());
         }
+    }
+
+    #[test]
+    fn home_service_agent_model_reader_reads_while_mutex_is_held_and_clears_on_stop() {
+        use std::sync::{Arc, Mutex, mpsc};
+        use std::time::Instant;
+
+        use horizon_sync_protocol::{AgentModelCatalog, AgentModelOption, PanelKind};
+
+        let claude = AgentModelCatalog {
+            node_id: String::new(),
+            kind: PanelKind::Claude as i32,
+            models: vec![AgentModelOption {
+                id: "sonnet".into(),
+                label: "Sonnet".into(),
+                efforts: vec!["medium".into()],
+                default_effort: "medium".into(),
+                ..AgentModelOption::default()
+            }],
+            fetched_at_ms: 1,
+        };
+        let dir = tempdir().expect("tempdir");
+        let cfg = SyncHomeConfig::new(dir.path().to_path_buf(), "node-models", "Models Home")
+            .with_port(0)
+            .with_tailnet_ips(Vec::new())
+            .with_static_agent_models(vec![claude.clone()]);
+        let svc = SyncHomeService::start(cfg).expect("start home service");
+        let reader = svc.agent_model_reader().expect("model reader");
+        let home = Arc::new(Mutex::new(svc));
+
+        let (acquired_tx, acquired_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let holder_home = Arc::clone(&home);
+        let holder = std::thread::spawn(move || {
+            let _guard = holder_home.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _ = acquired_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(10));
+        });
+
+        acquired_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("holder acquired home lock");
+        let started = Instant::now();
+        let contended = home.try_lock().is_err();
+        let got_claude = reader.catalog(PanelKind::Claude);
+        let got_codex = reader.catalog(PanelKind::Codex);
+        let elapsed = started.elapsed();
+
+        let _ = release_tx.send(());
+        holder.join().expect("holder thread joined");
+
+        assert!(contended, "home service mutex must be contended during read");
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "reading through AgentModelReader must not block on home lock ({elapsed:?})"
+        );
+        assert_eq!(got_claude, Some(claude));
+        assert_eq!(got_codex, None);
+
+        home.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .stop(Duration::from_millis(200));
+        assert_eq!(reader.catalog(PanelKind::Claude), None);
     }
 }

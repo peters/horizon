@@ -283,8 +283,28 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   agent reads each file.
 - **CV-34** Type `/`. Result: the command list of the agent opens. Choose one
   command. Result: the agent gets it.
-- **CV-35** Open the model control and choose a different model. Result: the
-  agent reports the new model.
+- **CV-35** Run this procedure in Claude Code and in Codex, in dark and light themes:
+  1. Type a draft in the composer while the agent is idle.
+  2. Click the model chip.
+     Result: The chip shows the active model and effort. The model picker opens above the chip with the main models, **Effort**, **More models** (when extra models exist), and the session-only note.
+  3. Press `Esc`.
+     Result: The picker closes, keyboard focus returns to the composer, the draft stays, and the agent receives zero bytes.
+  4. Click the model chip, and then click outside the picker.
+     Result: The picker closes, the draft stays, and the agent receives zero bytes.
+  5. Click the model chip, move with `Up` and `Down`, and press `Enter` on the active model.
+     Result: The picker closes, the draft stays, and the agent receives zero bytes.
+  6. Click the model chip and select a different model or effort level.
+     Result: The agent switches model in its own status line and next reply, the chip updates, the draft stays, keyboard focus returns to the composer, and Claude Code keeps its saved default in `settings.json`.
+  7. Start a turn so the agent works, and click the model chip.
+     Result: The picker opens with a refusal reason. `Esc` closes the picker with zero bytes sent and does not stop the turn. A model choice refuses with zero bytes sent.
+  8. Open a permission or question card, click the model chip, and select a model.
+     Result: The picker shows a refusal reason, sends zero bytes, and leaves the card open.
+  9. Select a model that the agent refuses.
+     Result: The composer shows the refusal error, the chip recovers to the active model, the draft stays, and saved defaults stay unchanged.
+  10. Resize the panel narrow, pan it near the window edge, click the model chip, and open and close the picker ten times quickly.
+      Result: The picker paints on top of the panel inside the panel and window bounds, sends zero bytes, and keeps focus and draft in the composer.
+  11. Remove focus from an empty composer so the field is 1 line tall, and click the model chip. Close the picker, type 8 lines with `Shift+Enter`, and click the model chip again.
+      Result: The field height stays steady with no jump when the picker opens, navigates, and closes. The picker anchors to the chip above the composer field without covering the caret line, clamps inside the panel, and runs zero idle repaints while open.
 - **CV-36** During a long turn, streaming reply, or tool run in Claude Code and
   in Codex, check the composer with an empty field and with a multi-line draft.
   Result: when empty, the red **Stop** button (with the `Stop (Esc)` tooltip)
@@ -400,12 +420,14 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      the chosen command fills the draft and zero bytes are written until the
      next `Enter`. Press `Enter` again. Result: the byte log records the exact
      bracketed paste and delayed `\r`.
-  3. Click the model control chip in the composer row. Result: the byte log
-     records the agent's model command and delayed `\r`. After an unconfirmed
-     model command the chip drops to the neutral `Model` control; when the
-     agent prints a recorded confirmation line (for example `Set model to
-     Sonnet 5.5 and saved as your default`), banner, or live status line, the
-     chip updates to match.
+  3. Click the model control chip in the composer row. Result: the chip shows
+     the current model and effort when known (never the word unknown on the
+     chip), and the anchored model picker opens above the chip. Select another
+     model from the picker (or trigger the fallback model command when no
+     catalog is loaded). Result: the byte log records the model switch command
+     and delayed `\r`, and when the agent prints a recorded confirmation line
+     (for example `Set model to Sonnet 5.5 and saved as your default`), banner,
+     or live status line, the chip updates to match.
   4. Press `Escape` while the command list is open. Result: the list closes,
      the draft stays, and zero bytes are written.
 - **CV-39f** For offline permission prompt and sub-pixel monospace glyph smoke

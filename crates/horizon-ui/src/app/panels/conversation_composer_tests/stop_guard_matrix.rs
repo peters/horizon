@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers};
 use horizon_conversation::{AgentKind, ComposerAction, ForwardedKey, PermissionPromptForm, QuestionCardForm};
-use horizon_core::{PanelAgentState, PanelKind, PanelView, STOP_POST_COOLDOWN};
+use horizon_core::sync::{SyncAgentModelCatalog, SyncAgentModelOption};
+use horizon_core::{AgentStatus, Config, PanelAgentState, PanelKind, PanelView, STOP_POST_COOLDOWN};
 
 use super::{add_capturing_panel, app_with_flag, frame, key_press, take_writes, wait_for_doc};
 use crate::conversation_composer::copy_event_forwards_ctrl_c;
@@ -81,15 +82,17 @@ fn expected_stop_control_bytes(kind: AgentKind, state: PanelAgentState) -> &'sta
 enum AuditPath {
     ComposerKeyDispatch,
     ComposerStopControl,
+    ModelPickerOpen,
     ConversationTerminalHandler,
     TerminalViewHandler,
     QuestionCardOpen,
     PermissionOrOverlayOpen,
 }
 
-const ALL_AUDIT_PATHS: [AuditPath; 6] = [
+const ALL_AUDIT_PATHS: [AuditPath; 7] = [
     AuditPath::ComposerKeyDispatch,
     AuditPath::ComposerStopControl,
+    AuditPath::ModelPickerOpen,
     AuditPath::ConversationTerminalHandler,
     AuditPath::TerminalViewHandler,
     AuditPath::QuestionCardOpen,
@@ -133,7 +136,10 @@ fn key_applies_to_path(path: AuditPath, key: InterruptKey) -> bool {
     match (path, key) {
         (AuditPath::ComposerStopControl, InterruptKey::StopControl)
         | (
-            AuditPath::ComposerKeyDispatch | AuditPath::QuestionCardOpen | AuditPath::PermissionOrOverlayOpen,
+            AuditPath::ComposerKeyDispatch
+            | AuditPath::ModelPickerOpen
+            | AuditPath::QuestionCardOpen
+            | AuditPath::PermissionOrOverlayOpen,
             InterruptKey::EscLegacy
             | InterruptKey::EscKittyPressRelease
             | InterruptKey::CtrlCLegacy
@@ -198,6 +204,7 @@ fn expected_pty_bytes(
         TimingPhase::InsideWindow => match path {
             AuditPath::ComposerKeyDispatch
             | AuditPath::ComposerStopControl
+            | AuditPath::ModelPickerOpen
             | AuditPath::ConversationTerminalHandler
             | AuditPath::TerminalViewHandler => Vec::new(),
             AuditPath::QuestionCardOpen | AuditPath::PermissionOrOverlayOpen => match key {
@@ -208,6 +215,7 @@ fn expected_pty_bytes(
             },
         },
         TimingPhase::AfterWindow => match path {
+            AuditPath::ModelPickerOpen => Vec::new(),
             AuditPath::ComposerStopControl => {
                 expected_stop_control_bytes(kind, PanelAgentState::WaitingForInput).to_vec()
             }
@@ -228,6 +236,7 @@ fn expected_pty_bytes(
             },
         },
         TimingPhase::AfterWindowWorking => match path {
+            AuditPath::ModelPickerOpen => Vec::new(),
             AuditPath::ComposerStopControl => expected_stop_control_bytes(kind, PanelAgentState::Working).to_vec(),
             AuditPath::ComposerKeyDispatch => match key {
                 InterruptKey::StopControl => Vec::new(),
@@ -327,6 +336,100 @@ fn dispatch_card_or_overlay_cell(
     app.execute_composer_actions(ctx, panel_id, vec![action], state);
 }
 
+fn dispatch_model_picker_open_cell(
+    ctx: &egui::Context,
+    app: &mut crate::app::HorizonApp,
+    panel_id: horizon_core::PanelId,
+    key: InterruptKey,
+    phase: TimingPhase,
+) {
+    let panel_kind = app.board.panel(panel_id).expect("panel").kind;
+    let sync_kind = Config::to_sync_panel_kind(panel_kind) as i32;
+    if !app.sync.test_agent_catalogs.iter().any(|c| c.kind == sync_kind) {
+        app.sync.test_agent_catalogs.push(SyncAgentModelCatalog {
+            node_id: String::new(),
+            kind: sync_kind,
+            fetched_at_ms: 1,
+            models: vec![
+                SyncAgentModelOption {
+                    id: "model-alpha".into(),
+                    label: "Alpha".into(),
+                    ..SyncAgentModelOption::default()
+                },
+                SyncAgentModelOption {
+                    id: "model-beta".into(),
+                    label: "Beta".into(),
+                    ..SyncAgentModelOption::default()
+                },
+            ],
+        });
+    }
+    if let Some(panel) = app.board.panel_mut(panel_id) {
+        panel.set_view(PanelView::Conversation);
+        panel.set_agent_status(if phase == TimingPhase::AfterWindowWorking {
+            AgentStatus::Working
+        } else {
+            AgentStatus::Idle
+        });
+    }
+    app.sync_composer_focus_for_view(ctx, panel_id, PanelView::Conversation);
+    let _ = frame(ctx, app, Vec::new());
+    app.panel_render_caches
+        .conversation_composers
+        .entry(panel_id)
+        .or_default()
+        .open_model_picker_for_test();
+    // Render one frame with the popup open (even with focus surrendered from
+    // the text field) so `picker_was_open` and `last_popup_rect` are active.
+    if let Some(composer) = app.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+        composer.release_focus(ctx);
+    }
+    let _ = frame(ctx, app, Vec::new());
+    assert!(
+        app.panel_render_caches
+            .conversation_composers
+            .get(&panel_id)
+            .is_some_and(crate::conversation_composer::ComposerWidgetState::model_picker_open),
+        "model picker must be open before dispatching {key:?}"
+    );
+
+    let events = match key {
+        InterruptKey::StopControl => Vec::new(),
+        InterruptKey::EscLegacy => vec![key_press(Key::Escape, Modifiers::NONE)],
+        InterruptKey::EscKittyPressRelease => vec![
+            key_press(Key::Escape, Modifiers::NONE),
+            key_release(Key::Escape, Modifiers::NONE),
+        ],
+        InterruptKey::CtrlCLegacy => vec![key_press(Key::C, Modifiers::CTRL)],
+        InterruptKey::CtrlCKittyPressRelease => {
+            vec![key_press(Key::C, Modifiers::CTRL), key_release(Key::C, Modifiers::CTRL)]
+        }
+        InterruptKey::CtrlCCopyEvent => plain_ctrl_c_copy_events(),
+    };
+    let _ = frame(ctx, app, events);
+
+    if matches!(key, InterruptKey::EscLegacy | InterruptKey::EscKittyPressRelease) {
+        let composer = app
+            .panel_render_caches
+            .conversation_composers
+            .get(&panel_id)
+            .expect("composer state");
+        assert!(
+            !composer.model_picker_open(),
+            "{key:?} must close the open model picker"
+        );
+        assert!(
+            composer.has_focus(ctx),
+            "{key:?} closing the model picker must return keyboard focus to the composer"
+        );
+    } else if let Some(composer) = app.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+        composer.close_model_picker_for_test();
+    }
+    if let Some(panel) = app.board.panel_mut(panel_id) {
+        panel.set_agent_status(AgentStatus::Idle);
+    }
+}
+
 fn dispatch_cell(
     ctx: &egui::Context,
     app: &mut crate::app::HorizonApp,
@@ -350,6 +453,7 @@ fn dispatch_cell(
             app.execute_composer_actions(ctx, panel_id, vec![ComposerAction::Interrupt], state);
         }
         AuditPath::ComposerKeyDispatch => dispatch_composer_key_cell(ctx, app, panel_id, key, phase),
+        AuditPath::ModelPickerOpen => dispatch_model_picker_open_cell(ctx, app, panel_id, key, phase),
         AuditPath::ConversationTerminalHandler => {
             app.board
                 .panel_mut(panel_id)

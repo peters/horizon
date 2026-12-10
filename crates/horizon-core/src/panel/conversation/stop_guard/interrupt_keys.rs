@@ -65,6 +65,7 @@ pub fn classify_interrupt_like_action(outgoing: OutgoingPanelAction<'_>) -> Opti
             | ComposerAction::AnswerPermission { .. }
             | ComposerAction::SwitchToTerminal
             | ComposerAction::OpenModelPicker
+            | ComposerAction::SelectModel { .. }
             | ComposerAction::SubmitQuestion
             | ComposerAction::SkipQuestion
             | ComposerAction::SwitchQuestionTab { .. } => None,

@@ -18,15 +18,18 @@ use std::time::Instant;
 
 use egui::{Align, Layout, PointerButton, Rect, Ui, UiBuilder, pos2};
 use horizon_conversation::{AssetRef, ComposerAction, ConversationDocument, ModelInfo};
+use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::conversation_assets::{
     ConversationAssetRoots, ConversationImageWorker, panel_conversation_asset_roots,
 };
 use horizon_core::sync::{
-    AwayPictureContent, ConversationPictureClientHandle, RemoteConversationStatus, SyncSubscriber,
+    AwayPictureContent, ConversationPictureClientHandle, RemoteConversationStatus, SyncAgentModelCatalog,
+    SyncSubscriber,
 };
 use horizon_core::{
-    ConversationWorker, Panel, PanelAgentState, PanelId, PanelView, RepaintHook, active_permission, active_question,
-    active_status_text, derive_agent_state_with_status,
+    ConversationWorker, ModelChangeState, Panel, PanelAgentState, PanelId, PanelView, RepaintHook, active_permission,
+    active_question, active_status_text, chip_state, current_label, derive_agent_state_with_status,
+    effective_selection,
 };
 
 use super::super::HorizonApp;
@@ -360,6 +363,9 @@ pub(super) fn show_conversation_body(
     conversation_view: &mut ConversationView,
     composer: &mut ComposerWidgetState,
     file_drop_hovered: bool,
+    model_catalog: Option<&SyncAgentModelCatalog>,
+    model_in_use: Option<&AgentModelInUse>,
+    model_change: Option<&ModelChangeState>,
     worker: &ConversationWorker,
     image_caches: &mut HashMap<PanelId, PanelConversationImageCache>,
     image_worker: &ConversationImageWorker,
@@ -423,19 +429,32 @@ pub(super) fn show_conversation_body(
     let composer_active = is_focused && interactive;
     let composer_enabled = agent_state.is_live();
 
-    if !composer_active && composer.has_focus(ui.ctx()) {
-        composer.release_focus(ui.ctx());
+    if !composer_active {
+        if composer.has_focus(ui.ctx()) {
+            composer.release_focus(ui.ctx());
+        }
+        if composer.model_picker_open() {
+            composer.close_model_picker();
+        }
+    }
+    if (!composer_enabled || model_catalog.is_none()) && composer.model_picker_open() {
+        composer.close_model_picker();
     }
 
+    let picker_open = composer.model_picker_open();
     let action_button_press_without_focus = !composer.has_focus(ui.ctx())
         && (composer
             .last_stop_button_rect()
             .is_some_and(|rect| primary_press_inside(ui, rect))
             || composer
                 .last_send_button_rect()
+                .is_some_and(|rect| primary_press_inside(ui, rect))
+            || composer
+                .last_model_chip_rect()
                 .is_some_and(|rect| primary_press_inside(ui, rect)));
     let clicked_composer_body = composer_active
         && pointer_interactive
+        && !picker_open
         && !action_button_press_without_focus
         && composer.last_drop_rect().is_some_and(|rect| {
             let band = Rect::from_min_max(
@@ -476,6 +495,7 @@ pub(super) fn show_conversation_body(
     let clicked_composer = clicked_composer_body
         || (composer_active
             && pointer_interactive
+            && !picker_open
             && !action_button_press_without_focus
             && primary_press_inside(ui, composer_outer_rect));
     if clicked_composer && !composer.wants_focus() && !composer.has_focus(ui.ctx()) {
@@ -564,7 +584,12 @@ pub(super) fn show_conversation_body(
     }
 
     let composer_wanted_focus = composer.wants_focus();
-    let model_label = panel.conversation().model_info().map(ModelInfo::display_label);
+    let screen_model_label = panel.conversation().model_info().map(ModelInfo::display_label);
+    let combined_model_label = current_label(screen_model_label.as_deref(), model_in_use, model_catalog);
+    let model_chip = chip_state(combined_model_label.as_deref(), model_change, model_catalog, now);
+    let model_selection =
+        model_catalog.map(|cat| effective_selection(combined_model_label.as_deref(), model_change, cat, now));
+    let model_change_pending = model_change.is_some_and(ModelChangeState::is_pending);
     let composer_props = ComposerProps {
         id_salt: &id_salt,
         agent_kind: panel.kind.conversation_agent_kind(),
@@ -574,7 +599,11 @@ pub(super) fn show_conversation_body(
         alternate_screen: agent_state == PanelAgentState::AlternateScreen,
         active: composer_active,
         placeholder: None,
-        model_label: model_label.as_deref(),
+        model_label: combined_model_label.as_deref(),
+        model_chip: model_chip.as_ref(),
+        model_catalog,
+        model_selection: model_selection.as_ref(),
+        model_change_pending,
         question: question.as_ref(),
         permission_prompt: permission_prompt.as_ref(),
         pasted_image: None,
@@ -609,7 +638,7 @@ pub(super) fn show_conversation_body(
         panel.stop_guard_mut().note_user_text_edit();
     }
 
-    if clicked_composer && composer_enabled && !composer_output.has_focus {
+    if clicked_composer && composer_enabled && !composer_output.has_focus && !composer_output.model_picker_active {
         ui.memory_mut(|mem| mem.request_focus(composer_kbd_id));
     }
 
@@ -630,6 +659,7 @@ pub(super) fn show_conversation_body(
         .has_selection();
 
     let composer_claims_focus = composer_output.has_focus
+        || composer_output.model_picker_active
         || composer_output.focus_released
         || clicked_composer
         || (is_focused && interactive && agent_state.is_live() && composer_wanted_focus);

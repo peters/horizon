@@ -588,6 +588,8 @@ pub enum ComposerAction {
     SwitchToTerminal,
     /// Open the agent's own model picker by sending its recorded model command.
     OpenModelPicker,
+    /// Choose a model and optional effort level from the home-driven model catalog.
+    SelectModel { model_id: String, effort: String },
     /// Submit the current multi-select question card selections.
     SubmitQuestion,
     /// Skip or cancel the current multi-select question card.

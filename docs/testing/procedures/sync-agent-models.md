@@ -103,8 +103,10 @@ account.
 
 ### 6.2 MODEL-02 — An away device changes the model of a home agent
 
-> **CAUTION:** USE A NEW TEST PANEL FOR EACH AGENT. The home types Ctrl-U in the
-> panel, which removes a draft in the input line of that agent.
+> **CAUTION:** USE A NEW TEST PANEL FOR EACH AGENT. When the reader observes
+> unsent text in the agent terminal input field, the home refuses with zero
+> bytes; when the field is unobserved, the home still types Ctrl-U before the
+> command.
 
 1. On the home, back up the agent settings files:
 
@@ -135,10 +137,11 @@ account.
 
    Result: both files are the same as the backups.
 
-5. Send `SetAgentModelAction` with a model that is not in the catalog, and one
-   for a panel whose agent is working.
+5. Send `SetAgentModelAction` in each refused state: a model outside the
+   catalog, a working agent, an open permission prompt or agent menu, and
+   unsent text in the agent terminal input field.
 
-   Result: both complete with `Refused` and a detail. The agents get no keys.
+   Result: each completes with `Refused` and a detail. The agents get zero keys.
 
 6. In the Claude Code panel, send one short prompt and wait for the answer.
    Then, from the away client, send `SetAgentModelAction` with another model.
@@ -198,8 +201,9 @@ the home of MODEL-02.
 
 This task needs the home and the away client of MODEL-02.
 
-> **CAUTION:** USE A NEW TEST PANEL. The home types Ctrl-U in the panel, which
-> removes a draft in the input line of that agent.
+> **CAUTION:** USE A NEW TEST PANEL. When the reader observes unsent text in
+> the agent terminal input field, the home refuses with zero bytes; when the
+> field is unobserved, the home still types Ctrl-U before the command.
 
 1. On the home, open a new Claude Code panel. Wait until it shows its input
    line.
@@ -234,7 +238,7 @@ This task needs the home and the away client of MODEL-02.
 - MODEL-01 step 2 gives no row for a kind whose command is missing.
 - MODEL-01 step 4 gives `1|1|0`.
 - MODEL-02 gives `Delivered` with the new model on each agent, unchanged
-  settings files, and `Refused` for the two refused actions.
+  settings files, and `Refused` with zero keys for each refused action.
 - MODEL-03 gives `0|0` before the first prompt, then `1|0` for Claude Code and
   `0|1` for Codex, and the new model after the change.
 - MODEL-04 gives the model command lines and the text on separate lines, with

@@ -45,6 +45,31 @@ pub(crate) struct AgentModelSnapshot {
     pub catalogs: Arc<[AgentModelCatalog]>,
 }
 
+/// Cloneable, lock-isolated read handle to an [`AgentModelCache`].
+///
+/// The backing mutex only guards an in-memory [`AgentModelSnapshot`] swap
+/// (never file I/O, subprocesses, or network calls), so UI-thread callers can
+/// read the live published catalog without acquiring `Mutex<SyncHomeService>`
+/// and without misreading a contended home-service lock as an absent catalog.
+#[derive(Clone)]
+pub struct AgentModelReader {
+    shared: Arc<Mutex<AgentModelSnapshot>>,
+    stopped: Arc<AtomicBool>,
+}
+
+impl AgentModelReader {
+    /// Latest cached catalog for `kind`, or `None` when none has been read yet
+    /// or the owning cache or service has stopped.
+    #[must_use]
+    pub fn catalog(&self, kind: SyncPanelKind) -> Option<AgentModelCatalog> {
+        if self.stopped.load(Ordering::Acquire) {
+            return None;
+        }
+        let catalogs = Arc::clone(&self.shared.lock().unwrap_or_else(PoisonError::into_inner).catalogs);
+        catalogs.iter().find(|catalog| catalog.kind == kind as i32).cloned()
+    }
+}
+
 /// Reads the catalogs at start and then every few hours, until it is dropped.
 pub struct AgentModelCache {
     shared: Arc<Mutex<AgentModelSnapshot>>,
@@ -66,6 +91,43 @@ impl AgentModelCache {
         Self { shared, stop }
     }
 
+    /// Create an in-memory cache seeded with static catalogs without spawning
+    /// a background refresh thread (for deterministic tests).
+    #[must_use]
+    pub fn from_static_catalogs(catalogs: Vec<AgentModelCatalog>) -> Self {
+        Self {
+            shared: Arc::new(Mutex::new(AgentModelSnapshot {
+                generation: u64::from(!catalogs.is_empty()),
+                catalogs: catalogs.into(),
+            })),
+            stop: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    pub(crate) fn from_publisher_config(
+        read_agent_models: bool,
+        static_agent_models: Option<&[AgentModelCatalog]>,
+    ) -> Option<Self> {
+        if let Some(catalogs) = static_agent_models {
+            Some(Self::from_static_catalogs(catalogs.to_vec()))
+        } else {
+            read_agent_models.then(Self::start)
+        }
+    }
+
+    /// Clone a lock-isolated read handle backed by this cache's snapshot.
+    #[must_use]
+    pub fn reader(&self) -> AgentModelReader {
+        AgentModelReader {
+            shared: Arc::clone(&self.shared),
+            stopped: Arc::clone(&self.stop),
+        }
+    }
+
+    pub(crate) fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+
     pub(crate) fn snapshot(&self) -> AgentModelSnapshot {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
@@ -73,13 +135,37 @@ impl AgentModelCache {
     /// Latest cached catalog for `kind`, if one has been read.
     #[must_use]
     pub fn catalog(&self, kind: SyncPanelKind) -> Option<AgentModelCatalog> {
-        self.shared
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .catalogs
-            .iter()
-            .find(|catalog| catalog.kind == kind as i32)
-            .cloned()
+        if self.stop.load(Ordering::Acquire) {
+            return None;
+        }
+        let catalogs = Arc::clone(&self.shared.lock().unwrap_or_else(PoisonError::into_inner).catalogs);
+        catalogs.iter().find(|catalog| catalog.kind == kind as i32).cloned()
+    }
+}
+
+impl super::SyncPublisher {
+    /// The newest model catalog of one agent kind on this home, if the home reads catalogs and has one.
+    #[must_use]
+    pub fn agent_model_catalog(&self, kind: SyncPanelKind) -> Option<AgentModelCatalog> {
+        if self.0.is_stopped() {
+            return None;
+        }
+        self.0.agent_models.as_ref()?.catalog(kind)
+    }
+
+    /// Lock-isolated read handle to this publisher's agent model cache, if enabled.
+    #[must_use]
+    pub fn agent_model_reader(&self) -> Option<AgentModelReader> {
+        if self.0.is_stopped() {
+            return None;
+        }
+        self.0.agent_models.as_ref().map(AgentModelCache::reader)
+    }
+
+    pub(crate) fn stop_agent_models(&self) {
+        if let Some(models) = &self.0.agent_models {
+            models.stop();
+        }
     }
 }
 
@@ -452,5 +538,60 @@ bad id\tBroken\n";
         assert!(agy[0].label.chars().count() <= MAX_LABEL_CHARS);
         assert!(!agy[0].label.chars().any(char::is_control));
         assert_eq!(agy[0].efforts, ["high"]);
+    }
+
+    #[test]
+    fn agent_model_reader_sees_updates_isolates_kinds_and_clears_on_stop() {
+        let claude_v1 = AgentModelCatalog {
+            node_id: String::new(),
+            kind: SyncPanelKind::Claude as i32,
+            models: vec![AgentModelOption {
+                id: "opus".into(),
+                label: "Opus".into(),
+                efforts: vec!["medium".into()],
+                default_effort: "medium".into(),
+                ..AgentModelOption::default()
+            }],
+            fetched_at_ms: 1,
+        };
+        let cache = AgentModelCache::from_static_catalogs(vec![claude_v1.clone()]);
+        let reader = cache.reader();
+
+        assert_eq!(reader.catalog(SyncPanelKind::Claude), Some(claude_v1));
+        assert_eq!(reader.catalog(SyncPanelKind::Codex), None);
+
+        let claude_v2 = AgentModelCatalog {
+            node_id: String::new(),
+            kind: SyncPanelKind::Claude as i32,
+            models: vec![AgentModelOption {
+                id: "sonnet".into(),
+                label: "Sonnet".into(),
+                efforts: vec!["high".into()],
+                default_effort: "high".into(),
+                ..AgentModelOption::default()
+            }],
+            fetched_at_ms: 2,
+        };
+        let codex = AgentModelCatalog {
+            node_id: String::new(),
+            kind: SyncPanelKind::Codex as i32,
+            models: vec![AgentModelOption {
+                id: "gpt-test".into(),
+                label: "GPT Test".into(),
+                efforts: vec!["low".into()],
+                default_effort: "low".into(),
+                ..AgentModelOption::default()
+            }],
+            fetched_at_ms: 2,
+        };
+        store(&cache.shared, vec![claude_v2.clone(), codex.clone()]);
+
+        assert_eq!(reader.catalog(SyncPanelKind::Claude), Some(claude_v2));
+        assert_eq!(reader.catalog(SyncPanelKind::Codex), Some(codex));
+        assert_eq!(reader.catalog(SyncPanelKind::Agy), None);
+
+        cache.stop();
+        assert_eq!(reader.catalog(SyncPanelKind::Claude), None);
+        assert_eq!(reader.catalog(SyncPanelKind::Codex), None);
     }
 }

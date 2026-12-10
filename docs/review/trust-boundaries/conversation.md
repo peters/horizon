@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-ui/src/terminal_widget/input/keyboard.rs,crates/horizon-core/src/sync/conversation/**"
+applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-core/src/sync/agent_model_switch.rs,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/sync/actions/model_switch.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-ui/src/terminal_widget/input/keyboard.rs,crates/horizon-core/src/sync/conversation/**"
 ---
 
 # Trust boundary of the conversation reader and renderer
@@ -625,12 +625,41 @@ until validated.
   `horizon_conversation::composer::commands` with no filesystem or network I/O.
   `PanelAgentState::allows_slash_popup` blocks the popup while the agent is
   working, showing a question or permission prompt, on the alternate screen, or
-  exited. Model and effort labels are parsed from terminal lines on the
+  exited. Model and effort labels come primarily from terminal lines on the
   conversation worker thread (`horizon_conversation::reader::model_info`),
-  bounded in length, and sanitized before display. Clicking the model chip for
-  an agent with a recorded model command sends only that static command through
-  `plan_composer_action_with_prompt` and the checked delayed-write state
-  machine.
+  bounded in length and sanitized before display, with transcript-based
+  `AgentModelInUse` (`horizon_core::agent_work`) used only as a fallback when
+  the screen has no model or lacks an effort level for the same catalog model.
+  The anchored model picker popup reads only the home-driven
+  `AgentModelCache` (`crates/horizon-core/src/sync/agent_models.rs`, read in
+  Device Sync home mode through its lock-isolated `AgentModelReader` outside
+  `Mutex<SyncHomeService>` so a busy home lock never reads as absent data and
+  stopping the home clears the reader; the cache validates model and effort
+  identifiers with `is_valid_agent_model_id` and `is_valid_agent_effort`,
+  sanitizes and bounds labels on UTF-8 character boundaries, and bounds entry
+  counts). Every model or effort selection for
+  both the local picker and remote `SetAgentModel` actions
+  (`crates/horizon-ui/src/app/sync/actions/model_switch.rs`, see
+  `docs/review/trust-boundaries/sync-subscriber.md`) passes through the pure
+  total function `decide_model_switch` in
+  `crates/horizon-core/src/panel/conversation/model_picker.rs`, which refuses
+  any non-idle state, open card, in-flight switch, active Stop-restore clear,
+  or foreign terminal input text with zero PTY bytes. Every byte emitted by a
+  switch plan (`plan_model_switch` or `plan_claude_effort_switch` in
+  `crates/horizon-core/src/sync/agent_model_switch.rs`) flows through the
+  single guarded composer write path (`HorizonApp::write_composer_pty_bytes`)
+  and `classify_interrupt_like_action`, checks live panel state before every
+  step (`model_switch_step_state_allowed`), cancels on Stop, keeps any composer
+  draft, and restores Claude Code (`settings.json` keys `model`,
+  `modelSettings`, `effortLevel`) and Agy defaults off the UI thread so
+  switches stay session-only. Pressing `Esc` or clicking outside closes the
+  popup without writing to the PTY or interrupting a working turn. When no
+  catalog is loaded, clicking the chip sends only the static `/model` command
+  through `plan_composer_action_with_prompt` and the checked delayed-write
+  state machine. Stated limit: a catalog entry whose identifier passes syntax
+  validation can still be rejected at runtime by the agent program; Horizon
+  surfaces the refusal when confirmation does not arrive, restores saved
+  defaults, and leaves the session usable.
 - **Device Sync safety while a permission prompt is open.** Carrying
   `permission_prompt` on `conversation-v1` is a later change. Wire encoding
   refuses documents with an active `permission_prompt`, `ConversationPublisher`
@@ -655,7 +684,9 @@ until validated.
   and only in bounded screen-confirmed rounds (at most `MAX_CLEAR_ROUNDS = 8`
   rounds of at most `MAX_CLEAR_PRESSES_PER_ROUND = 16` presses). Foreign text
   typed in Terminal view is never cleared and causes desktop composer submits
-  to be refused with `ComposerError::TerminalInputNotEmpty`.
+  to be refused with `ComposerError::TerminalInputNotEmpty` and local or remote
+  model switches to be refused with `ModelSwitchRefusal::TerminalInputNotEmpty`
+  and zero PTY bytes.
 
 ## What the composer integration does not guarantee
 

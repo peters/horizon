@@ -308,6 +308,7 @@ pub(super) struct ComposerHeightState {
     last_attachment_tray_height: f32,
     last_frame_chrome_height: f32,
     press_locked_focus: Option<bool>,
+    picker_locked_focus: Option<bool>,
     cached_lines: Option<CachedDraftLines>,
     consecutive_reservation_repaints: u8,
     consecutive_field_settle_repaints: u8,
@@ -326,6 +327,15 @@ impl Default for ComposerHeightState {
     }
 }
 
+/// Per-frame focus inputs passed to [`ComposerHeightState`] focus-resolution helpers.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FrameFocusFlags {
+    pub(super) has_focus: bool,
+    pub(super) primary_pressed_in_action_row: bool,
+    pub(super) picker_open: bool,
+    pub(super) enabled: bool,
+}
+
 impl ComposerHeightState {
     #[must_use]
     pub const fn new() -> Self {
@@ -337,6 +347,7 @@ impl ComposerHeightState {
             last_attachment_tray_height: 0.0,
             last_frame_chrome_height: 0.0,
             press_locked_focus: None,
+            picker_locked_focus: None,
             cached_lines: None,
             consecutive_reservation_repaints: 0,
             consecutive_field_settle_repaints: 0,
@@ -350,28 +361,67 @@ impl ComposerHeightState {
         }
     }
 
+    /// Latch the pre-open focus-height state when opening the model picker
+    /// popup so opening or navigating the picker never jumps the field height.
+    pub fn latch_picker_focus(&mut self, height_focused: bool) {
+        self.initialized = true;
+        self.picker_locked_focus = Some(height_focused);
+    }
+
+    /// Clear any model-picker focus-height lock when the picker closes.
+    pub fn clear_picker_lock(&mut self) {
+        self.picker_locked_focus = None;
+    }
+
     /// Resolve the focus flag used for field sizing this frame, latching the
-    /// pre-press state across an action-row pointer press through release.
-    pub fn resolve_focus_for_frame(&mut self, has_focus: bool, primary_pressed_in_action_row: bool) -> bool {
+    /// pre-press state across an action-row pointer press through release and
+    /// preserving the pre-open focus-height state while the model picker popup
+    /// is open.
+    pub fn resolve_focus_for_frame(&mut self, flags: FrameFocusFlags) -> bool {
         if !self.initialized {
             self.initialized = true;
-            self.last_height_focused = has_focus;
+            self.last_height_focused = flags.has_focus;
         }
-        if primary_pressed_in_action_row {
+        if !flags.enabled {
+            self.press_locked_focus = None;
+            self.picker_locked_focus = None;
+            return false;
+        }
+        if flags.picker_open {
+            let locked = *self.picker_locked_focus.get_or_insert(self.last_height_focused);
+            if flags.primary_pressed_in_action_row {
+                self.press_locked_focus = Some(locked);
+            }
+            return locked;
+        }
+        self.picker_locked_focus = None;
+        if flags.primary_pressed_in_action_row {
             self.press_locked_focus = Some(self.last_height_focused);
         }
-        self.press_locked_focus.unwrap_or(has_focus)
+        self.press_locked_focus.unwrap_or(flags.has_focus)
     }
 
     /// Inspect the effective focus flag without mutating state.
     #[must_use]
-    pub const fn effective_focus_now(&self, has_focus: bool, primary_pressed_in_action_row: bool) -> bool {
-        if primary_pressed_in_action_row && self.initialized {
+    pub const fn effective_focus_now(&self, flags: FrameFocusFlags) -> bool {
+        if !flags.enabled {
+            return false;
+        }
+        if flags.picker_open {
+            if let Some(locked) = self.picker_locked_focus {
+                return locked;
+            }
+            if self.initialized {
+                return self.last_height_focused;
+            }
+            return flags.has_focus;
+        }
+        if flags.primary_pressed_in_action_row && self.initialized {
             self.last_height_focused
         } else if let Some(locked) = self.press_locked_focus {
             locked
         } else {
-            has_focus
+            flags.has_focus
         }
     }
 
@@ -521,6 +571,7 @@ impl ComposerWidgetState {
     /// Single production call site deciding focus for layout and invoking
     /// [`composer_field_layout`].
     fn evaluate_field_layout(&mut self, ui: &Ui, input: FieldLayoutEvalInput) -> (bool, ComposerFieldLayout) {
+        let picker_open = self.model_picker.is_open();
         let raw_focused = composer_focus_for_layout(ComposerFocusInput {
             has_focus: input.has_focus,
             wants_initial_focus: self.wants_initial_focus,
@@ -528,10 +579,19 @@ impl ComposerWidgetState {
             enabled: input.enabled,
         });
         let height_focused = if input.latch_press_lock {
-            self.height
-                .resolve_focus_for_frame(raw_focused, input.primary_pressed_in_action_row)
+            self.height.resolve_focus_for_frame(FrameFocusFlags {
+                has_focus: raw_focused,
+                primary_pressed_in_action_row: input.primary_pressed_in_action_row,
+                picker_open,
+                enabled: input.enabled,
+            })
         } else {
-            self.height.effective_focus_now(raw_focused, false)
+            self.height.effective_focus_now(FrameFocusFlags {
+                has_focus: raw_focused,
+                primary_pressed_in_action_row: false,
+                picker_open,
+                enabled: input.enabled,
+            })
         };
         let font_id = FontId::proportional(FIELD_FONT_SIZE);
         let draft_lines = self
@@ -623,6 +683,8 @@ pub(super) struct MultilineFieldResult {
     pub(super) is_scrolling: bool,
     pub(super) scroll_offset_y: f32,
     pub(super) changed: bool,
+    #[cfg(test)]
+    pub(super) field_rect: egui::Rect,
 }
 
 /// Render the multiline prompt field sized strictly by `frame_layout`.
@@ -632,6 +694,7 @@ pub(super) fn show_multiline_field(
     text_edit_id: Id,
     placeholder: &str,
     enabled: bool,
+    interactive: bool,
     frame_layout: &ComposerFrameLayout,
 ) -> MultilineFieldResult {
     let available_width = frame_layout.wrap_width;
@@ -648,7 +711,7 @@ pub(super) fn show_multiline_field(
         .min_scrolled_height(layout.height)
         .max_height(layout.height)
         .show(ui, |ui| {
-            let has_kbd_focus = enabled && ui.memory(|mem| mem.has_focus(text_edit_id));
+            let has_kbd_focus = interactive && ui.memory(|mem| mem.has_focus(text_edit_id));
             let viewport_focused = ui.input(|i| i.focused);
             let now = ui.input(|i| i.time);
             ui.visuals_mut().text_cursor.blink = false;
@@ -688,7 +751,7 @@ pub(super) fn show_multiline_field(
                 .layouter(&mut layouter)
                 .event_filter(COMPOSER_EVENT_FILTER)
                 .return_key(None)
-                .interactive(enabled);
+                .interactive(interactive);
 
             let response = ui.add(edit);
             truncated = buffer.was_truncated();
@@ -715,6 +778,8 @@ pub(super) fn show_multiline_field(
         is_scrolling: layout.is_scrolling,
         scroll_offset_y: scroll_output.state.clamped_offset().y,
         changed,
+        #[cfg(test)]
+        field_rect: scroll_output.inner_rect,
     }
 }
 
@@ -1016,5 +1081,38 @@ mod tests {
         assert!(state.should_request_field_settle_repaint(63.0, 84.0, true));
         assert!(state.should_request_field_settle_repaint(84.0, 105.0, true));
         assert!(!state.should_request_field_settle_repaint(84.0, 105.0, true));
+    }
+
+    #[test]
+    fn picker_focus_lock_preserves_pre_open_height_state_and_clears_on_close_or_disable() {
+        let flags = |has_focus, picker_open, enabled| FrameFocusFlags {
+            has_focus,
+            primary_pressed_in_action_row: false,
+            picker_open,
+            enabled,
+        };
+        let mut state = ComposerHeightState::new();
+        // Focused before opening -> stays true while picker is open even if raw focus drops.
+        assert!(state.resolve_focus_for_frame(flags(true, false, true)));
+        state.latch_picker_focus(true);
+        assert!(state.resolve_focus_for_frame(flags(false, true, true)));
+        assert!(state.effective_focus_now(flags(false, true, true)));
+        // Closing releases the lock and returns to live raw focus.
+        assert!(!state.resolve_focus_for_frame(flags(false, false, true)));
+        assert!(state.resolve_focus_for_frame(flags(true, false, true)));
+
+        // Unfocused before opening -> stays false while picker is open even if raw focus changes.
+        let mut unfocused = ComposerHeightState::new();
+        assert!(!unfocused.resolve_focus_for_frame(flags(false, false, true)));
+        unfocused.latch_picker_focus(false);
+        assert!(!unfocused.resolve_focus_for_frame(flags(true, true, true)));
+        assert!(!unfocused.effective_focus_now(flags(true, true, true)));
+
+        // Disabling (exited agent) always clears locks and yields false.
+        let mut disabled = ComposerHeightState::new();
+        assert!(disabled.resolve_focus_for_frame(flags(true, false, true)));
+        disabled.latch_picker_focus(true);
+        assert!(!disabled.resolve_focus_for_frame(flags(true, true, false)));
+        assert!(!disabled.effective_focus_now(flags(true, true, false)));
     }
 }
