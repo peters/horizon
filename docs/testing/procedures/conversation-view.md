@@ -231,8 +231,48 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 
 ### 6.4 Composer
 
-- **CV-30** Type nine lines with `Shift+Enter`. Result: the field grows to 8
-  lines and then scrolls. `Enter` sends.
+- **CV-30** Examine the composer in the dark theme and the light theme:
+  1. Remove keyboard focus from the empty field.
+     Result: the field is 1 line tall (`21` points) and does not repaint when
+     idle.
+  2. Click the field.
+     Result: the field grows at once to 3 lines (`63` points) with no animation
+     loop. The action row stays fixed, and the transcript stays at the last
+     line.
+  3. Scroll the transcript up.
+     Result: the transcript stays at that scroll position.
+  4. Remove keyboard focus from the field.
+     Result: the field returns at once to 1 line, and the visible transcript
+     text does not jump.
+  5. Click the field again.
+     Result: the field grows to 3 lines, and the visible transcript text does
+     not jump.
+  6. Type five lines with `Shift+Enter`.
+     Result: the field grows to 5 lines.
+  7. Remove keyboard focus from the field.
+     Result: the field keeps its 5-line height.
+  8. Click the field.
+     Result: the field keeps its 5-line height.
+  9. Type four more lines with `Shift+Enter`.
+     Result: the field stops at 8 lines (`168` points) and scrolls inside.
+  10. Press `Enter`.
+      Result: Horizon sends the message, and the field returns to 3 lines.
+  11. Remove keyboard focus from the field.
+      Result: the field returns at once to 1 line.
+  12. Resize the panel to 250 points in height.
+      Result: the panel stays open with the transcript and composer in view.
+  13. Click the field.
+      Result: the field height clamps to 30 % of the panel body height. The
+      transcript and the action row stay visible.
+  14. Hold the primary pointer button on **Send** with a draft, then release it.
+      Result: **Send** does not move between press and release, and release
+      sends the draft.
+  15. While the agent runs, hold the primary pointer button on **Stop**, then
+      release it.
+      Result: **Stop** does not move between press and release, and release
+      interrupts the agent.
+  16. Move the pointer across the unfocused composer without a click.
+      Result: Horizon runs no continuous repaint once the pointer stops.
 - **CV-31** Send one line, then three lines. Result: in the Terminal view, the
   agent got the one line, and then the three lines as one paste.
 - **CV-32** Attach a PNG with the picker, drop a PDF on the panel and paste an
@@ -262,7 +302,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   9. Select a model that the agent refuses.
      Result: The composer shows the refusal error, the chip recovers to the active model, the draft stays, and saved defaults stay unchanged.
   10. Resize the panel narrow, pan it near the window edge, click the model chip, and open and close the picker ten times quickly.
-      Result: The picker paints on top of the panel inside the window bounds, sends zero bytes, and keeps focus and draft in the composer.
+      Result: The picker paints on top of the panel inside the panel and window bounds, sends zero bytes, and keeps focus and draft in the composer.
+  11. Remove focus from an empty composer so the field is 1 line tall, and click the model chip. Close the picker, type 8 lines with `Shift+Enter`, and click the model chip again.
+      Result: The field height stays steady with no jump when the picker opens, navigates, and closes. The picker anchors to the chip above the composer field without covering the caret line, clamps inside the panel, and runs zero idle repaints while open.
 - **CV-36** During a long turn, streaming reply, or tool run in Claude Code and
   in Codex, check the composer with an empty field and with a multi-line draft.
   Result: when empty, the red **Stop** button (with the `Stop (Esc)` tooltip)

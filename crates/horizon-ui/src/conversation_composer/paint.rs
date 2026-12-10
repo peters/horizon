@@ -24,12 +24,11 @@ pub(super) const COMPOSER_MARGIN: Margin = Margin {
 pub(super) const SECTION_GAP: f32 = 8.0;
 pub(super) const FIELD_FONT_SIZE: f32 = 14.0;
 pub(super) const FIELD_LINE_HEIGHT: f32 = 21.0;
-pub(super) const MAX_FIELD_HEIGHT: f32 = 8.0 * FIELD_LINE_HEIGHT;
 
-const TILE_SIZE: f32 = 56.0;
+pub(super) const TILE_SIZE: f32 = 56.0;
 const TILE_RADIUS: u8 = 10;
-const TILE_GAP: f32 = 8.0;
-const CTRL_SIZE: f32 = 28.0;
+pub(super) const TILE_GAP: f32 = 8.0;
+pub(super) const CTRL_SIZE: f32 = 28.0;
 const CTRL_RADIUS: u8 = 8;
 const SEND_WIDTH: f32 = 34.0;
 const SEND_RADIUS: u8 = 10;
@@ -396,10 +395,12 @@ fn paint_option_indicator(painter: &egui::Painter, center: Pos2, selected: bool,
     }
 }
 
-/// Render the staged attachment tiles row.
+/// Render the staged attachment tiles tray in fixed-column rows matching
+/// [`super::focus_height::attachment_tray_layout`].
 pub(super) fn show_attachment_tiles(
     ui: &mut Ui,
     attachments: &[ComposerAttachment],
+    columns: usize,
     enabled: bool,
     actions: &mut Vec<ComposerAction>,
 ) {
@@ -407,12 +408,19 @@ pub(super) fn show_attachment_tiles(
         return;
     }
 
-    ui.horizontal_wrapped(|ui| {
+    let cols = columns.max(1);
+    ui.vertical(|ui| {
         ui.spacing_mut().item_spacing = vec2(TILE_GAP, TILE_GAP);
-        for (index, item) in attachments.iter().enumerate() {
-            if show_attachment_tile(ui, index, item, enabled) {
-                actions.push(ComposerAction::RemoveAttachment { index });
-            }
+        for (row_idx, row) in attachments.chunks(cols).enumerate() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = vec2(TILE_GAP, TILE_GAP);
+                for (col_idx, item) in row.iter().enumerate() {
+                    let index = row_idx * cols + col_idx;
+                    if show_attachment_tile(ui, index, item, enabled) {
+                        actions.push(ComposerAction::RemoveAttachment { index });
+                    }
+                }
+            });
         }
     });
 }
@@ -531,11 +539,14 @@ pub(super) struct ActionRowProps<'a> {
 pub(super) struct ActionRowResult {
     pub(super) attach_clicked: bool,
     pub(super) send_clicked: bool,
+    pub(super) send_pressed: bool,
     pub(super) stop_clicked: bool,
     pub(super) stop_pressed: bool,
     pub(super) model_clicked: bool,
     pub(super) stop_visible: bool,
+    pub(super) row_rect: Rect,
     pub(super) primary_button_rect: Option<Rect>,
+    pub(super) send_button_rect: Option<Rect>,
     pub(super) model_chip_rect: Option<Rect>,
     pub(super) slash_button_rect: Option<Rect>,
 }
@@ -550,14 +561,16 @@ pub(super) fn show_action_row(
     let row_width = ui.available_width();
     let mut attach_clicked = false;
     let mut send_clicked = false;
+    let mut send_pressed = false;
     let mut stop_clicked = false;
     let mut stop_pressed = false;
     let mut model_clicked = false;
     let mut stop_visible = false;
     let mut primary_button_rect = None;
+    let mut send_button_rect = None;
     let mut model_chip_rect = None;
     let mut slash_button_rect = None;
-    ui.horizontal(|ui| {
+    let row_resp = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
 
         let (attach_hit, _) = paint_icon_square_button(ui, "Attach file", props.enabled, |painter, rect, color| {
@@ -591,18 +604,15 @@ pub(super) fn show_action_row(
             }
         }
 
-        if row_width >= HINT_MIN_WIDTH
-            && let Some(hint) = props.hint
-        {
-            ui.add_space(4.0);
-            ui.label(RichText::new(hint).size(11.5).color(theme::FG_DIM()));
-        }
+        paint_action_row_hint(ui, row_width, props);
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if props.agent_state == AgentState::Working {
                 stop_visible = true;
                 if props.has_draft {
-                    let (clicked, _) = paint_send_button(ui, props.enabled, props.can_submit, true);
+                    let (clicked, pressed, rect) = paint_send_button(ui, props.enabled, props.can_submit, true);
+                    send_button_rect = Some(rect);
+                    send_pressed = pressed;
                     if clicked {
                         send_clicked = true;
                     }
@@ -615,8 +625,10 @@ pub(super) fn show_action_row(
                     actions.push(ComposerAction::Interrupt);
                 }
             } else {
-                let (clicked, rect) = paint_send_button(ui, props.enabled, props.can_submit, false);
+                let (clicked, pressed, rect) = paint_send_button(ui, props.enabled, props.can_submit, false);
                 primary_button_rect = Some(rect);
+                send_button_rect = Some(rect);
+                send_pressed = pressed;
                 if clicked {
                     send_clicked = true;
                 }
@@ -626,13 +638,45 @@ pub(super) fn show_action_row(
     ActionRowResult {
         attach_clicked,
         send_clicked,
+        send_pressed,
         stop_clicked,
         stop_pressed,
         model_clicked,
         stop_visible,
+        row_rect: row_resp.response.rect,
         primary_button_rect,
+        send_button_rect,
         model_chip_rect,
         slash_button_rect,
+    }
+}
+
+fn paint_action_row_hint(ui: &mut Ui, row_width: f32, props: &ActionRowProps<'_>) {
+    if row_width < HINT_MIN_WIDTH {
+        return;
+    }
+    let Some(hint) = props.hint else {
+        return;
+    };
+    let reserved_right = if props.agent_state == AgentState::Working && props.has_draft {
+        SEND_WIDTH * 2.0 + 18.0
+    } else {
+        SEND_WIDTH + 12.0
+    };
+    let hint_galley = ui
+        .painter()
+        .layout_no_wrap(hint.to_owned(), FontId::proportional(11.5), theme::FG_DIM());
+    if ui.available_width() - reserved_right < hint_galley.size().x + 8.0 {
+        return;
+    }
+    ui.add_space(4.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(hint_galley.size().x, CTRL_SIZE), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        ui.painter().galley(
+            pos2(rect.left(), rect.center().y - hint_galley.size().y * 0.5),
+            hint_galley,
+            theme::FG_DIM(),
+        );
     }
 }
 
@@ -687,7 +731,7 @@ fn paint_icon_square_button(
     (clicked, rect)
 }
 
-fn paint_send_button(ui: &mut Ui, enabled: bool, can_submit: bool, agent_working: bool) -> (bool, Rect) {
+fn paint_send_button(ui: &mut Ui, enabled: bool, can_submit: bool, agent_working: bool) -> (bool, bool, Rect) {
     let active = enabled && can_submit;
     let sense = if active { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(SEND_WIDTH, CTRL_SIZE), sense);
@@ -713,6 +757,7 @@ fn paint_send_button(ui: &mut Ui, enabled: bool, can_submit: bool, agent_working
         }
     }
     let clicked = active && response.clicked();
+    let pressed = active && (response.is_pointer_button_down_on() || clicked);
     let tooltip = if active {
         "Send"
     } else if !enabled {
@@ -728,7 +773,7 @@ fn paint_send_button(ui: &mut Ui, enabled: bool, can_submit: bool, agent_working
         response
     };
     response.on_hover_text(tooltip);
-    (clicked, rect)
+    (clicked, pressed, rect)
 }
 
 fn paint_stop_button(ui: &mut Ui, enabled: bool) -> (bool, bool, Rect) {
@@ -811,16 +856,6 @@ fn paint_up_arrow(painter: &egui::Painter, center: Pos2, color: Color32) {
     );
 }
 
-/// Compute the text-box height for `galley_height` clamped to `cap_height`.
-pub(super) fn field_height_for_galley(galley_height: f32, min_height: f32, cap_height: f32) -> (f32, bool) {
-    let natural = galley_height.max(min_height);
-    if natural > cap_height {
-        (cap_height, true)
-    } else {
-        (natural, false)
-    }
-}
-
 /// Return the outer border stroke for the composer container.
 pub(super) fn composer_border_stroke(focused: bool, enabled: bool, file_drop_hovered: bool) -> Stroke {
     if file_drop_hovered && enabled {
@@ -830,6 +865,25 @@ pub(super) fn composer_border_stroke(focused: bool, enabled: bool, file_drop_hov
     } else {
         Stroke::new(1.0, theme::BORDER_SUBTLE())
     }
+}
+
+/// Build the composer container [`egui::Frame`] with shared margins, corner
+/// radius, fill, and border stroke.
+pub(super) fn composer_container_frame(focused: bool, enabled: bool, file_drop_hovered: bool) -> egui::Frame {
+    egui::Frame::new()
+        .fill(composer_fill_color(enabled, file_drop_hovered))
+        .stroke(composer_border_stroke(focused, enabled, file_drop_hovered))
+        .corner_radius(CornerRadius::same(COMPOSER_RADIUS))
+        .inner_margin(COMPOSER_MARGIN)
+}
+
+/// Total margin sum `(horizontal, vertical)` (`inner_margin + stroke + outer_margin`)
+/// of the composer container frame for layout calculation. Stroke thickness
+/// depends only on `(enabled, file_drop_hovered)`, never on focus.
+pub(super) fn composer_frame_total_margin_sum(enabled: bool, file_drop_hovered: bool) -> egui::Vec2 {
+    composer_container_frame(false, enabled, file_drop_hovered)
+        .total_margin()
+        .sum()
 }
 
 /// Return the background fill color for the composer container.

@@ -17,11 +17,14 @@ use crate::theme;
 pub(super) use self::paint::{ModelChipPaintOptions, paint_model_chip, parse_fallback_chip};
 
 const POPUP_WIDTH: f32 = 320.0;
+const POPUP_MIN_WIDTH: f32 = 160.0;
 const POPUP_MAX_BODY_HEIGHT: f32 = 400.0;
 const POPUP_RADIUS: u8 = 14;
 const POPUP_GAP: f32 = 6.0;
-const POPUP_CHROME_HEIGHT: f32 = 58.0;
-const POPUP_PREFERRED_ABOVE_HEIGHT: f32 = 220.0;
+const POPUP_MARGIN: f32 = 8.0;
+const POPUP_CHROME_HEIGHT: f32 = 64.0;
+const POPUP_MIN_ABOVE_HEIGHT: f32 = 140.0;
+const POPUP_MIN_SCROLL_HEIGHT: f32 = 40.0;
 
 /// Active navigation page inside the model picker popup.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -355,29 +358,62 @@ struct PopupGeometry {
     scroll_max_height: f32,
 }
 
-fn compute_popup_geometry(ui: &Ui, chip_rect: Rect) -> PopupGeometry {
+fn compute_popup_geometry(ui: &Ui, chip_rect: Rect, composer_frame_rect: Rect) -> PopupGeometry {
     let to_global = ui.ctx().layer_transform_to_global(ui.layer_id());
     let screen_chip_rect = to_global.map_or(chip_rect, |transform| transform * chip_rect);
+    let screen_frame_rect = to_global.map_or(composer_frame_rect, |transform| transform * composer_frame_rect);
     let screen = ui.ctx().content_rect();
-    let popup_width = POPUP_WIDTH.min((screen.width() - 16.0).max(200.0));
-    let min_x = screen.left() + 8.0;
-    let max_x = (screen.right() - popup_width - 8.0).max(min_x);
+    let clip_screen = to_global
+        .map_or(ui.clip_rect(), |transform| transform * ui.clip_rect())
+        .intersect(screen);
+
+    let horiz_bounds = if clip_screen.width() >= POPUP_MIN_WIDTH + POPUP_MARGIN * 2.0 {
+        clip_screen
+    } else {
+        screen
+    };
+    let popup_width = POPUP_WIDTH.min((horiz_bounds.width() - POPUP_MARGIN * 2.0).max(POPUP_MIN_WIDTH));
+    let min_x = horiz_bounds.left() + POPUP_MARGIN;
+    let max_x = (horiz_bounds.right() - popup_width - POPUP_MARGIN).max(min_x);
     let anchor_x = screen_chip_rect.left().clamp(min_x, max_x);
 
-    let available_above = (screen_chip_rect.top() - POPUP_GAP - (screen.top() + 8.0)).max(0.0);
-    let available_below = (screen.bottom() - 8.0 - (screen_chip_rect.bottom() + POPUP_GAP)).max(0.0);
-    let open_above = available_above >= POPUP_PREFERRED_ABOVE_HEIGHT || available_above >= available_below;
-    let (pivot, anchor_pos, available_h) = if open_above {
+    let panel_top = clip_screen.top() + POPUP_MARGIN;
+    let panel_bottom = clip_screen.bottom() - POPUP_MARGIN;
+    let panel_above_frame = (screen_frame_rect.top() - POPUP_GAP - panel_top).max(0.0);
+    let panel_below_chip = (panel_bottom - (screen_chip_rect.bottom() + POPUP_GAP)).max(0.0);
+    let panel_above_chip = (screen_chip_rect.top() - POPUP_GAP - panel_top).max(0.0);
+    let min_usable_height = POPUP_CHROME_HEIGHT + POPUP_MIN_SCROLL_HEIGHT;
+
+    let (vert_top, vert_bottom) = if panel_above_frame.max(panel_below_chip).max(panel_above_chip) >= min_usable_height
+    {
+        (panel_top, panel_bottom)
+    } else {
+        (screen.top() + POPUP_MARGIN, screen.bottom() - POPUP_MARGIN)
+    };
+
+    let available_above_frame = (screen_frame_rect.top() - POPUP_GAP - vert_top).max(0.0);
+    let available_below_chip = (vert_bottom - (screen_chip_rect.bottom() + POPUP_GAP)).max(0.0);
+    let available_above_chip = (screen_chip_rect.top() - POPUP_GAP - vert_top).max(0.0);
+
+    let (pivot, anchor_pos, available_h) = if available_above_frame >= POPUP_MIN_ABOVE_HEIGHT
+        || (available_above_frame >= available_below_chip && available_above_frame >= min_usable_height)
+    {
         (
             Align2::LEFT_BOTTOM,
-            pos2(anchor_x, screen_chip_rect.top() - POPUP_GAP),
-            available_above,
+            pos2(anchor_x, screen_frame_rect.top() - POPUP_GAP),
+            available_above_frame,
         )
-    } else {
+    } else if available_below_chip >= POPUP_MIN_ABOVE_HEIGHT || available_below_chip >= available_above_chip {
         (
             Align2::LEFT_TOP,
             pos2(anchor_x, screen_chip_rect.bottom() + POPUP_GAP),
-            available_below,
+            available_below_chip,
+        )
+    } else {
+        (
+            Align2::LEFT_BOTTOM,
+            pos2(anchor_x, screen_chip_rect.top() - POPUP_GAP),
+            available_above_chip,
         )
     };
     PopupGeometry {
@@ -385,7 +421,7 @@ fn compute_popup_geometry(ui: &Ui, chip_rect: Rect) -> PopupGeometry {
         popup_width,
         pivot,
         anchor_pos,
-        scroll_max_height: (available_h - POPUP_CHROME_HEIGHT).clamp(80.0, POPUP_MAX_BODY_HEIGHT),
+        scroll_max_height: (available_h - POPUP_CHROME_HEIGHT).clamp(POPUP_MIN_SCROLL_HEIGHT, POPUP_MAX_BODY_HEIGHT),
     }
 }
 
@@ -405,16 +441,18 @@ fn pointer_pressed_outside(ctx: &egui::Context, popup_rect: Rect, screen_chip_re
     })
 }
 
-/// Render the anchored model picker popup near `chip_rect`, clamped inside the
-/// viewport so it remains usable on narrow panels and near window edges.
+/// Render the anchored model picker popup near `chip_rect`, clearing
+/// `composer_frame_rect` when there is room above and clamping inside the
+/// enclosing panel or viewport bounds.
 #[expect(
     clippy::too_many_arguments,
-    reason = "anchored popup takes chip geometry, picker state, catalog, selection, busy flag, and optional block notice"
+    reason = "anchored popup takes chip and frame geometry, picker state, catalog, selection, busy flag, and optional block notice"
 )]
 pub(super) fn show_model_picker_popup(
     ui: &Ui,
     id_salt: &str,
     chip_rect: Rect,
+    composer_frame_rect: Rect,
     state: &mut ModelPickerState,
     catalog: Option<&SyncAgentModelCatalog>,
     selection: &ModelSelection,
@@ -425,7 +463,7 @@ pub(super) fn show_model_picker_popup(
         return None;
     }
 
-    let geom = compute_popup_geometry(ui, chip_rect);
+    let geom = compute_popup_geometry(ui, chip_rect, composer_frame_rect);
     let entries = build_page_entries(&state.page, catalog, selection);
     if !entries.is_empty() && state.highlighted >= entries.len() {
         state.highlighted = entries.len() - 1;

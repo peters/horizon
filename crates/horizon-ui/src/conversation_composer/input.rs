@@ -4,8 +4,7 @@ use std::any::TypeId;
 use std::ops::Range;
 
 use egui::{
-    Color32, ColorImage, Event, EventFilter, FontId, Id, ImeEvent, Key, Modifiers, ScrollArea, TextBuffer, TextEdit,
-    Ui,
+    Color32, ColorImage, Event, EventFilter, Id, ImeEvent, Key, Modifiers, TextBuffer, TextEdit, Ui,
     text::{CCursor, CCursorRange, CharIndex},
 };
 use horizon_conversation::{
@@ -14,9 +13,7 @@ use horizon_conversation::{
 };
 use horizon_core::PanelAgentState;
 
-use super::paint::{FIELD_FONT_SIZE, FIELD_LINE_HEIGHT, MAX_FIELD_HEIGHT, field_height_for_galley};
-use super::{ComposerProps, ComposerWidgetState, clear_error_if_valid};
-use crate::theme;
+use super::{ComposerProps, ComposerWidgetState};
 
 /// Focus-lock filter used by both the composer wrapper and the inner `TextEdit`
 /// so `Tab`/`Shift+Tab`, `Escape`, and arrow keys never trigger egui focus
@@ -365,12 +362,6 @@ fn char_to_byte_index(text: &str, char_idx: usize) -> usize {
         .map_or(text.len(), |(byte_idx, _)| byte_idx)
 }
 
-/// Half-period of the composer caret blink (~1.9 toggles/s while focused).
-const CARET_BLINK_HALF_CYCLE_SECS: f64 = 0.53;
-/// Lead margin above egui's predicted frame subtraction (~16.7 ms) so a
-/// scheduled caret blink never collapses into an immediate-repaint burst.
-const CARET_BLINK_LEAD_SECS: f64 = 0.035;
-
 pub(super) fn collect_clipboard_image_pastes(
     ui: &Ui,
     state: &mut ComposerWidgetState,
@@ -409,22 +400,6 @@ pub(super) fn collect_clipboard_image_pastes(
     }
 }
 
-pub(super) fn caret_blink_schedule(now: f64, last_interaction: f64) -> (bool, std::time::Duration) {
-    let elapsed = (now - last_interaction).max(0.0);
-    let full_cycle = 2.0 * CARET_BLINK_HALF_CYCLE_SECS;
-    let phase = (elapsed + CARET_BLINK_LEAD_SECS) % full_cycle;
-    let visible = phase < CARET_BLINK_HALF_CYCLE_SECS;
-    let remaining = if visible {
-        CARET_BLINK_HALF_CYCLE_SECS - phase
-    } else {
-        full_cycle - phase
-    };
-    (
-        visible,
-        std::time::Duration::from_secs_f64(remaining + CARET_BLINK_LEAD_SECS),
-    )
-}
-
 pub(super) fn pointer_in_rect(ui: &Ui, rect: Option<egui::Rect>) -> bool {
     let Some(rect) = rect else {
         return false;
@@ -442,99 +417,6 @@ pub(super) fn pointer_in_rect(ui: &Ui, rect: Option<egui::Rect>) -> bool {
             )
         })
     })
-}
-
-pub(super) fn show_multiline_field(
-    ui: &mut Ui,
-    state: &mut ComposerWidgetState,
-    text_edit_id: Id,
-    placeholder: &str,
-    enabled: bool,
-    interactive: bool,
-) -> (f32, bool, f32, bool) {
-    let available_width = ui.available_width().max(40.0);
-    let font_id = FontId::proportional(FIELD_FONT_SIZE);
-    let line_height = ui.fonts_mut(|fonts| fonts.row_height(&font_id)).max(14.0);
-    let cap_height = (line_height * 8.0).min(MAX_FIELD_HEIGHT);
-    let galley = ui.painter().layout(
-        if state.draft.text.is_empty() {
-            " ".to_owned()
-        } else {
-            state.draft.text.clone()
-        },
-        font_id.clone(),
-        theme::FG(),
-        available_width,
-    );
-    let (field_height, is_scrolling) = field_height_for_galley(galley.size().y, FIELD_LINE_HEIGHT, cap_height);
-
-    let previous_len = state.draft.text.len();
-    let mut truncated = false;
-    let mut changed = false;
-
-    let scroll_output = ScrollArea::vertical()
-        .id_salt((text_edit_id, "scroll"))
-        .max_height(cap_height)
-        .show(ui, |ui| {
-            let has_focus = ui.memory(|mem| mem.has_focus(text_edit_id));
-            let viewport_focused = ui.input(|i| i.focused);
-            let now = ui.input(|i| i.time);
-            ui.visuals_mut().text_cursor.blink = false;
-            if interactive && has_focus && viewport_focused {
-                let last_interaction = *state.last_caret_activity.get_or_insert(now);
-                let (caret_visible, wake_in) = caret_blink_schedule(now, last_interaction);
-                if !caret_visible {
-                    ui.visuals_mut().text_cursor.stroke.width = 0.0;
-                }
-                ui.ctx().request_repaint_after(wake_in);
-            } else {
-                state.last_caret_activity = None;
-            }
-
-            let mut buffer = ByteLimitedBuffer::new(&mut state.draft.text, ComposerLimits::MAX_DRAFT_BYTES);
-            let edit = TextEdit::multiline(&mut buffer)
-                .id(text_edit_id)
-                .frame(egui::Frame::NONE)
-                .font(font_id)
-                .text_color(if enabled { theme::FG() } else { theme::FG_DIM() })
-                .hint_text(
-                    egui::RichText::new(placeholder)
-                        .size(FIELD_FONT_SIZE)
-                        .color(theme::FG_DIM()),
-                )
-                .desired_width(available_width)
-                .desired_rows(1)
-                .min_size(egui::vec2(available_width, FIELD_LINE_HEIGHT))
-                .event_filter(COMPOSER_EVENT_FILTER)
-                .return_key(None)
-                .interactive(interactive);
-
-            let response = ui.add(edit);
-            truncated = buffer.was_truncated();
-            changed = response.changed();
-            if changed || response.gained_focus() {
-                state.last_caret_activity = Some(now);
-            }
-        });
-
-    if changed && state.draft.text.len() != previous_len {
-        state.history.reset_navigation();
-    }
-    if truncated {
-        state.submit_error = Some(format!(
-            "draft length exceeds limit of {} bytes; extra text was not inserted",
-            ComposerLimits::MAX_DRAFT_BYTES
-        ));
-    } else if changed {
-        clear_error_if_valid(state);
-    }
-
-    (
-        field_height,
-        is_scrolling,
-        scroll_output.state.clamped_offset().y,
-        changed,
-    )
 }
 
 pub(super) fn lock_composer_focus(ui: &Ui, text_edit_id: Id) {

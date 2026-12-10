@@ -285,7 +285,23 @@ the status line.
 
 The conversation view has a text field below the conversation.
 
-- `Enter` sends. `Shift+Enter` adds a line. The field grows to 8 lines.
+- `Enter` sends. `Shift+Enter` adds a line. One pure focus rule
+  (`conversation_composer::focus_height::composer_focus_for_layout`) and one
+  pure height rule (`composer_field_layout`) are evaluated once per frame via
+  `ComposerWidgetState::plan_frame_layout` and passed to both the panel body
+  height reservation and the composer widget, with no animation loop.
+  The field is 1 line (`21` pt) when unfocused and empty (including unfocused
+  or non-interactive panels with a pending focus request). When the field has
+  focus or holds a draft, it starts at 3 lines (`63` pt) and grows line by line
+  up to `min(8 lines, 30 % of panel body height)` (floored at 1 line on very
+  short panels), then scrolls inside. Focus loss with a draft keeps the grown
+  height until the field is empty and unfocused. The composer caches the wrapped
+  line count so pointer-only frames do no text shaping and request no repaints,
+  and one-frame dynamic card or in-frame edit settle repaints are bounded to at
+  most one extra repaint. When the field grows, the transcript keeps its scroll
+  anchor (bottom-anchored in follow mode, pinned offset when scrolled up). A
+  press-to-release focus lock keeps **Stop** and **Send** fixed under the
+  pointer across a click.
 - The crate decides what a send writes to the terminal: one line and a
   carriage return, or a bracketed paste for more than one line, with the paths
   of attached files before the text. Each surface calls the same function.
@@ -316,12 +332,16 @@ The conversation view has a text field below the conversation.
   (`AgentModelCache` in `horizon-core::sync::agent_models`: Claude Code's
   `cache/model-catalog/*-cc.json` with a CLI-version fallback, `codex debug
   models`, or `agy models`), clicking the chip opens an anchored model picker
-  popup in `Order::Tooltip` above the focused panel, clamped inside the
-  viewport, with main models, an **Effort** sub-page, a **More models**
-  sub-page, keyboard navigation (`Up`, `Down`, `Enter`, `Right`,
-  `Left`/`Backspace`, `Esc`), and a session-only note. Pressing `Esc` or
-  clicking outside closes the popup, returns keyboard focus to the composer,
-  keeps the draft, and writes zero PTY bytes. One pure total function in
+  popup in `Order::Tooltip` above the focused panel, aligned to the chip,
+  clearing the composer field and caret line when there is room above, and
+  clamped inside the enclosing panel or viewport bounds, with main models, an
+  **Effort** sub-page, a **More models** sub-page, keyboard navigation (`Up`,
+  `Down`, `Enter`, `Right`, `Left`/`Backspace`, `Esc`), and a session-only
+  note. Opening or navigating the picker keeps the composer field's focus-height
+  state steady without jumping and schedules zero idle repaints while open;
+  pressing `Esc` or clicking outside closes the popup, returns keyboard focus to
+  the composer, keeps the draft, and writes zero PTY bytes. One pure total
+  function in
   `horizon-core` (`decide_model_switch`) validates every choice over
   `(AgentKind, PanelAgentState, card_open, draft_present, requested model and
   effort)`: only an idle panel (`WaitingForInput`) with no open card, no active

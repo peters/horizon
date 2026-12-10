@@ -36,7 +36,7 @@ use super::super::HorizonApp;
 use super::remote_conversation_images::{
     RemoteConversationImageBackend, RemoteDocEmbedMap, reconcile_remote_doc_update,
 };
-use crate::conversation_composer::{self, ComposerProps, ComposerWidgetState};
+use crate::conversation_composer::{self, ComposerLayoutInput, ComposerProps, ComposerWidgetState};
 use crate::conversation_view::image_cache::ConversationImageCache;
 use crate::conversation_view::{ConversationAction, ConversationView, ConversationViewOptions};
 use crate::terminal_widget::stop_guard_now;
@@ -44,8 +44,8 @@ use crate::terminal_widget::{
     ConversationPtyPolicy, ConversationTerminalSync, TerminalKeyboardContext, TerminalView, open_terminal_target,
 };
 
-/// Default reserved height for the composer on its very first layout frame.
-const INITIAL_COMPOSER_HEIGHT: f32 = 96.0;
+/// Minimum upper bound for the composer reservation clamp on short panels.
+const MIN_COMPOSER_RESERVATION_CEILING: f32 = 96.0;
 /// Outer horizontal padding around the centered composer column.
 const COMPOSER_SIDE_MARGIN: f32 = 12.0;
 /// Outer bottom padding beneath the composer frame.
@@ -54,6 +54,23 @@ const COMPOSER_BOTTOM_MARGIN: f32 = 12.0;
 const COMPOSER_TOP_GAP: f32 = 4.0;
 /// Maximum reading/composer column width matching the design (`720 + 24`).
 const COMPOSER_MAX_OUTER_WIDTH: f32 = 744.0;
+
+fn composer_inner_horizontal_bounds(body_rect: Rect) -> (f32, f32) {
+    let composer_col_width = (body_rect.width() - COMPOSER_SIDE_MARGIN * 2.0)
+        .clamp(120.0, COMPOSER_MAX_OUTER_WIDTH - COMPOSER_SIDE_MARGIN * 2.0);
+    let side_pad = ((body_rect.width() - composer_col_width) * 0.5).max(COMPOSER_SIDE_MARGIN);
+    let x_min = body_rect.min.x + side_pad;
+    let x_max = (body_rect.max.x - side_pad).max(x_min + 40.0);
+    (x_min, x_max)
+}
+
+fn clamp_reserved_composer_height(raw_outer_height: f32, body_height: f32) -> f32 {
+    let short_panel_composer_h = conversation_composer::short_panel_composer_height(body_height);
+    let max_composer_h = (body_height * 0.72)
+        .max(short_panel_composer_h)
+        .max(MIN_COMPOSER_RESERVATION_CEILING);
+    raw_outer_height.clamp(72.0, max_composer_h).min(body_height)
+}
 
 /// Shared callback that opens a resolver-approved local file path with the OS viewer.
 pub(crate) type ConversationEmbedOpener = Arc<dyn Fn(&Path) + Send + Sync>;
@@ -409,28 +426,79 @@ pub(super) fn show_conversation_body(
     let question = active_question(Some(&doc)).cloned();
     let permission_prompt = active_permission(Some(&doc)).cloned();
 
-    if (!is_focused || !interactive) && composer.has_focus(ui.ctx()) {
-        composer.release_focus(ui.ctx());
+    let composer_active = is_focused && interactive;
+    let composer_enabled = agent_state.is_live();
+
+    if !composer_active {
+        if composer.has_focus(ui.ctx()) {
+            composer.release_focus(ui.ctx());
+        }
+        if composer.model_picker_open() {
+            composer.close_model_picker();
+        }
+    }
+    if (!composer_enabled || model_catalog.is_none()) && composer.model_picker_open() {
+        composer.close_model_picker();
     }
 
-    let prev_composer_h = composer.last_drop_rect().map_or(INITIAL_COMPOSER_HEIGHT, |rect| {
-        rect.height() + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN
-    });
-    let max_composer_h = (body_rect.height() * 0.72).max(INITIAL_COMPOSER_HEIGHT);
-    let reserved_h = prev_composer_h.clamp(72.0, max_composer_h).min(body_rect.height());
+    let picker_open = composer.model_picker_open();
+    let action_button_press_without_focus = !composer.has_focus(ui.ctx())
+        && (composer
+            .last_stop_button_rect()
+            .is_some_and(|rect| primary_press_inside(ui, rect))
+            || composer
+                .last_send_button_rect()
+                .is_some_and(|rect| primary_press_inside(ui, rect))
+            || composer
+                .last_model_chip_rect()
+                .is_some_and(|rect| primary_press_inside(ui, rect)));
+    let clicked_composer_body = composer_active
+        && pointer_interactive
+        && !picker_open
+        && !action_button_press_without_focus
+        && composer.last_drop_rect().is_some_and(|rect| {
+            let band = Rect::from_min_max(
+                pos2(body_rect.min.x, (rect.min.y - COMPOSER_TOP_GAP).max(body_rect.min.y)),
+                pos2(
+                    body_rect.max.x,
+                    (rect.max.y + COMPOSER_BOTTOM_MARGIN).min(body_rect.max.y),
+                ),
+            );
+            primary_press_inside(ui, band)
+        });
+    if clicked_composer_body {
+        composer.request_focus();
+    }
+
+    let id_salt = format!("panel_{}", panel.id.0);
+    let composer_kbd_id = conversation_composer::composer_text_edit_id(&id_salt);
+    let (composer_inner_x_min, composer_inner_x_max) = composer_inner_horizontal_bounds(body_rect);
+    let planned_layout = composer.plan_frame_layout(
+        ui,
+        ComposerLayoutInput {
+            id_salt: &id_salt,
+            active: composer_active,
+            enabled: composer_enabled,
+            panel_height: body_rect.height(),
+            composer_width: composer_inner_x_max - composer_inner_x_min,
+            file_drop_hovered,
+        },
+    );
+    let reserved_h = clamp_reserved_composer_height(
+        planned_layout.predicted_composer_height + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN,
+        body_rect.height(),
+    );
     let split_y = (body_rect.max.y - reserved_h).max(body_rect.min.y);
 
     let conv_rect = Rect::from_min_max(body_rect.min, pos2(body_rect.max.x, split_y));
     let composer_outer_rect = Rect::from_min_max(pos2(body_rect.min.x, split_y), body_rect.max);
-    let stop_button_press_without_focus = !composer.has_focus(ui.ctx())
-        && composer
-            .last_stop_button_rect()
-            .is_some_and(|stop_rect| primary_press_inside(ui, stop_rect));
-    let clicked_composer = is_focused
-        && pointer_interactive
-        && !stop_button_press_without_focus
-        && primary_press_inside(ui, composer_outer_rect);
-    if clicked_composer {
+    let clicked_composer = clicked_composer_body
+        || (composer_active
+            && pointer_interactive
+            && !picker_open
+            && !action_button_press_without_focus
+            && primary_press_inside(ui, composer_outer_rect));
+    if clicked_composer && !composer.wants_focus() && !composer.has_focus(ui.ctx()) {
         composer.request_focus();
     }
 
@@ -515,8 +583,6 @@ pub(super) fn show_conversation_body(
         }
     }
 
-    let id_salt = format!("panel_{}", panel.id.0);
-    let composer_kbd_id = ui.make_persistent_id((&id_salt, "conversation_composer_input"));
     let composer_wanted_focus = composer.wants_focus();
     let screen_model_label = panel.conversation().model_info().map(ModelInfo::display_label);
     let combined_model_label = current_label(screen_model_label.as_deref(), model_in_use, model_catalog);
@@ -529,9 +595,9 @@ pub(super) fn show_conversation_body(
         agent_kind: panel.kind.conversation_agent_kind(),
         agent_state: agent_state.composer_agent_state(),
         slash_popup_allowed: agent_state.allows_slash_popup(),
-        live_agent: agent_state.is_live(),
+        live_agent: composer_enabled,
         alternate_screen: agent_state == PanelAgentState::AlternateScreen,
-        active: is_focused && interactive,
+        active: composer_active,
         placeholder: None,
         model_label: combined_model_label.as_deref(),
         model_chip: model_chip.as_ref(),
@@ -544,18 +610,14 @@ pub(super) fn show_conversation_body(
         file_drop_hovered,
         send_click_blocked: panel.stop_guard().is_send_button_disabled(now),
         enter_submit_blocked: panel.stop_guard().is_enter_submit_blocked(now),
+        panel_height: Some(body_rect.height()),
+        frame_layout: Some(planned_layout),
     };
 
-    let composer_col_width = (composer_outer_rect.width() - COMPOSER_SIDE_MARGIN * 2.0)
-        .clamp(120.0, COMPOSER_MAX_OUTER_WIDTH - COMPOSER_SIDE_MARGIN * 2.0);
-    let side_pad = ((composer_outer_rect.width() - composer_col_width) * 0.5).max(COMPOSER_SIDE_MARGIN);
     let composer_inner_rect = Rect::from_min_max(
+        pos2(composer_inner_x_min, composer_outer_rect.min.y + COMPOSER_TOP_GAP),
         pos2(
-            composer_outer_rect.min.x + side_pad,
-            composer_outer_rect.min.y + COMPOSER_TOP_GAP,
-        ),
-        pos2(
-            (composer_outer_rect.max.x - side_pad).max(composer_outer_rect.min.x + side_pad + 40.0),
+            composer_inner_x_max,
             (composer_outer_rect.max.y - COMPOSER_BOTTOM_MARGIN).max(composer_outer_rect.min.y + COMPOSER_TOP_GAP),
         ),
     );
@@ -576,15 +638,16 @@ pub(super) fn show_conversation_body(
         panel.stop_guard_mut().note_user_text_edit();
     }
 
-    if clicked_composer && agent_state.is_live() && !composer_output.has_focus && !composer_output.model_picker_active {
+    if clicked_composer && composer_enabled && !composer_output.has_focus && !composer_output.model_picker_active {
         ui.memory_mut(|mem| mem.request_focus(composer_kbd_id));
     }
 
     if let Some(actual_rect) = composer_output.drop_rect {
-        let actual_reserved = (actual_rect.height() + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN)
-            .clamp(72.0, max_composer_h)
-            .min(body_rect.height());
-        if (actual_reserved - reserved_h).abs() > 1.0 {
+        let actual_reserved = clamp_reserved_composer_height(
+            actual_rect.height() + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN,
+            body_rect.height(),
+        );
+        if composer.should_request_reservation_settle_repaint(reserved_h, actual_reserved) {
             ui.ctx().request_repaint();
         }
     }

@@ -10,8 +10,10 @@ use super::super::test_support::{
     dropped_file, fixture_config, raw_input, run_app_frame_with_input, test_app_with_config_and_startup,
 };
 
+mod focus_height;
 mod idle_and_layout;
 mod model_picker;
+mod model_picker_focus;
 mod permission_card;
 mod stop_guard_matrix;
 mod stop_recovery;
