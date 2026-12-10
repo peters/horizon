@@ -663,6 +663,9 @@ impl KeyInput {
 /// - When an interactive prompt, question, or agent menu is open (`AgentState::Asking`),
 ///   plain `Esc` always forwards to the agent to cancel or close it even if the field
 ///   holds draft text (the draft stays intact).
+/// - When the agent is actively working (`AgentState::Working`), plain `Esc` always
+///   emits [`ComposerAction::Interrupt`] even if the field holds draft text (the draft
+///   stays intact).
 /// - Otherwise, when the field is non-empty: `Esc`, `Shift+Tab`, and `Ctrl+C` stay local (`None`).
 /// - `Up` on the first line navigates to older history; `Down` on the last line
 ///   navigates to newer history.
@@ -679,8 +682,17 @@ pub fn resolve_key_action(input: KeyInput, draft: &ComposerDraft, agent_state: A
 
     match input.key {
         ComposerKey::Enter => resolve_enter_key(input, draft, agent_state),
-        ComposerKey::Escape => (input.no_modifiers() && (agent_state == AgentState::Asking || empty_for_ctrl))
-            .then_some(ComposerAction::ForwardKey(ForwardedKey::Esc)),
+        ComposerKey::Escape => {
+            if !input.no_modifiers() {
+                None
+            } else if agent_state == AgentState::Working {
+                Some(ComposerAction::Interrupt)
+            } else if agent_state == AgentState::Asking || empty_for_ctrl {
+                Some(ComposerAction::ForwardKey(ForwardedKey::Esc))
+            } else {
+                None
+            }
+        }
         ComposerKey::Tab => {
             if input.shift && !input.ctrl && !input.alt && !input.command && empty_for_ctrl {
                 Some(ComposerAction::ForwardKey(ForwardedKey::ShiftTab))
@@ -820,6 +832,10 @@ mod tests {
 
         assert_eq!(
             resolve_key_action(KeyInput::plain(ComposerKey::Escape), &empty, AgentState::Working),
+            Some(ComposerAction::Interrupt)
+        );
+        assert_eq!(
+            resolve_key_action(KeyInput::plain(ComposerKey::Escape), &empty, AgentState::Idle),
             Some(ComposerAction::ForwardKey(ForwardedKey::Esc))
         );
 
@@ -843,12 +859,12 @@ mod tests {
     }
 
     #[test]
-    fn non_empty_field_does_not_forward_esc_shift_tab_or_ctrl_c() {
+    fn non_empty_field_does_not_forward_esc_when_idle_or_shift_tab_or_ctrl_c() {
         let mut draft = ComposerDraft::new();
         draft.set_text("in progress").expect("valid");
 
         assert_eq!(
-            resolve_key_action(KeyInput::plain(ComposerKey::Escape), &draft, AgentState::Working),
+            resolve_key_action(KeyInput::plain(ComposerKey::Escape), &draft, AgentState::Idle),
             None
         );
 
@@ -876,7 +892,7 @@ mod tests {
         );
         assert_eq!(
             resolve_key_action(KeyInput::plain(ComposerKey::Escape), &draft, AgentState::Working),
-            None
+            Some(ComposerAction::Interrupt)
         );
     }
 

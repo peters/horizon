@@ -26,7 +26,7 @@ use horizon_core::sync::{
 };
 use horizon_core::{
     ConversationWorker, Panel, PanelAgentState, PanelId, PanelView, RepaintHook, active_permission, active_question,
-    derive_agent_state,
+    active_status_text, derive_agent_state_with_status,
 };
 
 use super::super::HorizonApp;
@@ -36,6 +36,7 @@ use super::remote_conversation_images::{
 use crate::conversation_composer::{self, ComposerProps, ComposerWidgetState};
 use crate::conversation_view::image_cache::ConversationImageCache;
 use crate::conversation_view::{ConversationAction, ConversationView, ConversationViewOptions};
+use crate::terminal_widget::stop_guard_now;
 use crate::terminal_widget::{ConversationTerminalSync, TerminalKeyboardContext, TerminalView, open_terminal_target};
 
 /// Default reserved height for the composer on its very first layout frame.
@@ -380,11 +381,22 @@ pub(super) fn show_conversation_body(
     let body_rect = ui.available_rect_before_wrap();
     let clicked = pointer_interactive && primary_press_inside(ui, body_rect);
 
-    let agent_state = derive_agent_state(
+    let raw_agent_state = derive_agent_state_with_status(
         Some(&doc),
         panel.conversation().is_process_alive(),
         panel.conversation().is_alternate_screen(),
+        panel.agent_status(),
     );
+    let now = stop_guard_now(ui.ctx());
+    let agent_state = panel.stop_guard().effective_agent_state(
+        raw_agent_state,
+        panel.agent_status(),
+        active_status_text(Some(&doc)),
+        now,
+    );
+    if let Some(due) = panel.stop_guard().next_wake(now) {
+        ui.ctx().request_repaint_after(due.saturating_duration_since(now));
+    }
     let question = active_question(Some(&doc)).cloned();
     let permission_prompt = active_permission(Some(&doc)).cloned();
 
@@ -401,7 +413,14 @@ pub(super) fn show_conversation_body(
 
     let conv_rect = Rect::from_min_max(body_rect.min, pos2(body_rect.max.x, split_y));
     let composer_outer_rect = Rect::from_min_max(pos2(body_rect.min.x, split_y), body_rect.max);
-    let clicked_composer = is_focused && pointer_interactive && primary_press_inside(ui, composer_outer_rect);
+    let stop_button_press_without_focus = !composer.has_focus(ui.ctx())
+        && composer
+            .last_stop_button_rect()
+            .is_some_and(|stop_rect| primary_press_inside(ui, stop_rect));
+    let clicked_composer = is_focused
+        && pointer_interactive
+        && !stop_button_press_without_focus
+        && primary_press_inside(ui, composer_outer_rect);
     if clicked_composer {
         composer.request_focus();
     }
@@ -505,6 +524,8 @@ pub(super) fn show_conversation_body(
         permission_prompt: permission_prompt.as_ref(),
         pasted_image: None,
         file_drop_hovered,
+        send_click_blocked: panel.stop_guard().is_send_button_disabled(now),
+        enter_submit_blocked: panel.stop_guard().is_enter_submit_blocked(now),
     };
 
     let composer_col_width = (composer_outer_rect.width() - COMPOSER_SIDE_MARGIN * 2.0)
@@ -532,6 +553,10 @@ pub(super) fn show_conversation_body(
             },
         )
         .inner;
+
+    if composer_output.user_edited_text {
+        panel.stop_guard_mut().note_user_text_edit();
+    }
 
     if clicked_composer && agent_state.is_live() && !composer_output.has_focus {
         ui.memory_mut(|mem| mem.request_focus(composer_kbd_id));

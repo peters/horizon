@@ -3,9 +3,11 @@
 
 use std::time::{Duration, Instant};
 
-use egui::{Event, Key, Modifiers};
+use egui::{Event, Key, Modifiers, PointerButton};
 use horizon_conversation::{AgentInputField, ComposerAction, ComposerError, PROMPT_SUBMIT_ENTER_DELAY};
-use horizon_core::{PanelAgentState, PanelKind, STOP_CLEAR_BYTE, STOP_CLEAR_OBSERVE_STEP};
+use horizon_core::{PanelAgentState, PanelKind, PanelView, STOP_CLEAR_BYTE, STOP_CLEAR_OBSERVE_STEP};
+
+use crate::terminal_widget::set_test_stop_guard_now;
 
 use super::{add_capturing_panel, app_with_flag, frame, key_press, take_writes, wait_for_conversation, wait_for_doc};
 
@@ -20,7 +22,7 @@ fn decode_fixture(raw: &str) -> Vec<u8> {
     raw.replace("\\x1b", "\x1b").replace('\n', "\r\n").into_bytes()
 }
 
-fn empty_claude_screen() -> &'static [u8] {
+pub(super) fn empty_claude_screen() -> &'static [u8] {
     concat!(
         "\x1b[?2004h\x1b[2J\x1b[H\x1b[39m● Previous reply\r\n\r\n",
         "\x1b[38;2;136;136;136m────────────────────────────────────────────────────────\r\n",
@@ -31,7 +33,7 @@ fn empty_claude_screen() -> &'static [u8] {
     .as_bytes()
 }
 
-fn working_claude_screen() -> &'static [u8] {
+pub(super) fn working_claude_screen() -> &'static [u8] {
     concat!(
         "\x1b[?2004h\x1b[2J\x1b[H\x1b[39m❯ Write a 50-line essay about coastal kelp forests.\r\n\r\n",
         "\x1b[38;2;153;153;153m✻ Thinking… (esc to interrupt)\x1b[39m\r\n\r\n",
@@ -306,6 +308,8 @@ fn desktop_stop_while_question_open_does_not_start_recovery() {
 #[test]
 fn restored_stopped_prompt_stays_inert_in_desktop_composer_until_person_sends() {
     let (_tmp, ctx, mut app) = app_with_flag(true);
+    let t_guard = Instant::now();
+    set_test_stop_guard_now(&ctx, Some(t_guard));
     let (panel_id, writes) = add_capturing_panel(
         &mut app,
         PanelKind::Claude,
@@ -380,7 +384,15 @@ fn restored_stopped_prompt_stays_inert_in_desktop_composer_until_person_sends() 
         .expect("composer");
     assert_eq!(composer.draft.text, prompt);
 
-    // Only when the person presses Enter does the restored prompt send.
+    // Pressing Enter inside the Stop window keeps the restored prompt inert
+    // (preventing accidental immediate re-send); once the person edits or the
+    // Stop window ends, pressing Enter sends it.
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    assert!(
+        take_writes(&writes).is_empty(),
+        "Enter inside the Stop window must not re-send a restored prompt"
+    );
+    set_test_stop_guard_now(&ctx, Some(t_guard + horizon_core::STOP_POST_COOLDOWN));
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
     assert_eq!(
         take_writes(&writes),
@@ -572,4 +584,401 @@ fn desktop_stop_swapped_draft_survives_panel_restart_and_cancels_stale_recovery(
     );
     composer.swap_stashed_stopped_draft();
     assert_eq!(composer.draft.text, "Unsent draft D");
+}
+
+fn streaming_claude_footer_only_screen() -> &'static [u8] {
+    concat!(
+        "\x1b[?2004h\x1b[2J\x1b[H\x1b[39m❯ Write a 35-line rhyming poem about tide pools.\r\n\r\n",
+        "\x1b[39m● Along the granite ledge where coastal waters settle,\r\n",
+        "  the starfish cling beside the silver barnacle.\r\n\r\n",
+        "\x1b[38;2;136;136;136m────────────────────────────────────────────────────────\r\n",
+        "\x1b[39m❯\u{00A0}\r\n",
+        "\x1b[38;2;136;136;136m────────────────────────────────────────────────────────\r\n",
+        "\x1b[39m  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt\r\n"
+    )
+    .as_bytes()
+}
+
+#[test]
+fn desktop_stop_with_draft_during_streaming_footer_only_leads_to_recovery_banner() {
+    let (_tmp, ctx, mut app) = app_with_flag(true);
+    let (panel_id, writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        empty_claude_screen(),
+        [40.0, 40.0],
+        [900.0, 700.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, panel_id);
+
+    // 1. Send the first prompt.
+    let prompt = "Write a 35-line rhyming poem about tide pools.";
+    let _ = frame(&ctx, &mut app, vec![Event::Text(prompt.to_owned())]);
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    let t_send = Instant::now();
+    let _ = take_writes(&writes);
+    app.poll_delayed_composer_writes_at(&ctx, t_send + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    let _ = take_writes(&writes);
+
+    // 2. Real Claude Code streaming prose screen: spinner row is gone while
+    // the footer still shows `esc to interrupt`. State must remain Working.
+    app.board
+        .panel(panel_id)
+        .expect("panel")
+        .terminal()
+        .expect("terminal")
+        .feed_static_bytes(streaming_claude_footer_only_screen());
+    let _ = wait_for_conversation(&ctx, &mut app, panel_id, "streaming footer-only working", |conv| {
+        conv.current()
+            .and_then(|d| d.status.as_ref().map(horizon_conversation::StatusLine::is_active_work))
+            .unwrap_or(false)
+    });
+    let panel = app.board.panel(panel_id).expect("panel");
+    let doc = panel.conversation().current();
+    assert_eq!(
+        horizon_core::derive_agent_state_with_status(
+            doc.as_deref(),
+            panel.conversation().is_process_alive(),
+            panel.conversation().is_alternate_screen(),
+            panel.agent_status(),
+        ),
+        PanelAgentState::Working,
+        "footer-only `esc to interrupt` Claude streaming screen must derive Working"
+    );
+
+    // 3. Person types a second draft while Claude streams, then presses Esc.
+    let next_draft = "Reply with just NEXT_D.";
+    let _ = frame(&ctx, &mut app, vec![Event::Text(next_draft.to_owned())]);
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
+    assert_eq!(
+        take_writes(&writes),
+        vec![b"\x1b".to_vec()],
+        "Esc while streaming with a draft must send interrupt byte"
+    );
+
+    // 4. Claude restores the stopped prompt into its input box -> the composer
+    // keeps the person's draft untouched and surfaces the recovery stash banner.
+    let mut restored = b"\x1b[2J\x1b[H".to_vec();
+    restored.extend_from_slice(&decode_fixture(CLAUDE_STOP_D_FIXTURE));
+    app.board
+        .panel(panel_id)
+        .expect("panel")
+        .terminal()
+        .expect("terminal")
+        .feed_static_bytes(&restored);
+    let _ = wait_for_conversation(
+        &ctx,
+        &mut app,
+        panel_id,
+        "restored prompt after Esc with draft",
+        |conv| conv.input_field().is_non_empty(),
+    );
+    assert_eq!(take_writes(&writes), vec![vec![STOP_CLEAR_BYTE; 2]]);
+
+    let composer = app
+        .panel_render_caches
+        .conversation_composers
+        .get(&panel_id)
+        .expect("composer");
+    assert_eq!(composer.draft.text, next_draft, "person draft must stay intact");
+    assert!(
+        matches!(
+            composer.recovery_stash(),
+            crate::conversation_composer::RecoveryStash::RestoredPrompt(_)
+        ),
+        "recovery banner must show stopped prompt kept aside"
+    );
+    assert_eq!(composer.stashed_stopped_draft().map(|d| d.text.as_str()), Some(prompt));
+}
+
+#[test]
+fn desktop_stop_repeats_write_zero_bytes_for_600_ms_and_stuck_working_shows_send_after_2_s() {
+    let (_tmp, ctx, mut app) = app_with_flag(true);
+    let t0 = Instant::now();
+    set_test_stop_guard_now(&ctx, Some(t0));
+    let (panel_id, writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Codex,
+        concat!(
+            "\x1b[?2004h\x1b[2J\x1b[H",
+            "\x1b[1;2m› \x1b[0mWrite 250 words about sea stars.\r\n\r\n",
+            "• Working (4s • esc to interrupt)\r\n\r\n",
+            "────────────────────────────────────────────────────────\r\n",
+            "› \r\n",
+            "────────────────────────────────────────────────────────\r\n",
+            "  ← for agents · esc to interrupt\r\n",
+        )
+        .as_bytes(),
+        [40.0, 40.0],
+        [900.0, 700.0],
+    );
+    let _ = wait_for_conversation(&ctx, &mut app, panel_id, "codex working", |conv| {
+        conv.current()
+            .and_then(|d| d.status.as_ref().map(horizon_conversation::StatusLine::is_active_work))
+            .unwrap_or(false)
+    });
+
+    // The first Esc while working sends exactly 1 x 0x1b.
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
+    assert_eq!(
+        take_writes(&writes),
+        vec![b"\x1b".to_vec()],
+        "first Stop must send exactly one Esc byte"
+    );
+
+    // A second Esc and a Stop click inside the 600 ms Stop window send ZERO
+    // bytes (never opens Codex's transcript rewind browser).
+    set_test_stop_guard_now(&ctx, Some(t0 + Duration::from_millis(200)));
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
+    set_test_stop_guard_now(&ctx, Some(t0 + Duration::from_millis(599)));
+    app.execute_composer_actions(
+        &ctx,
+        panel_id,
+        vec![horizon_conversation::ComposerAction::Interrupt],
+        PanelAgentState::Working,
+    );
+    assert!(
+        take_writes(&writes).is_empty(),
+        "repeated Stop inside the Stop window must write zero bytes"
+    );
+
+    // The screen still shows the same working status and the panel is quiet
+    // (AgentStatus::Idle) STOP_FALLBACK_RELEASE_AFTER after the Stop: the
+    // composer state is WaitingForInput (Send), so the person is not locked out.
+    let stuck_text = app
+        .board
+        .panel(panel_id)
+        .and_then(|panel| panel.conversation().current())
+        .and_then(|doc| horizon_core::active_status_text(Some(&doc)).map(str::to_owned))
+        .expect("working status text");
+    let t_release = t0 + horizon_core::STOP_FALLBACK_RELEASE_AFTER;
+    let guard = app.board.panel(panel_id).expect("panel").stop_guard().clone();
+    assert_eq!(
+        guard.effective_agent_state(
+            PanelAgentState::Working,
+            horizon_core::AgentStatus::Idle,
+            Some(&stuck_text),
+            t0 + Duration::from_millis(1_999),
+        ),
+        PanelAgentState::Working
+    );
+    assert_eq!(
+        guard.effective_agent_state(
+            PanelAgentState::Working,
+            horizon_core::AgentStatus::Idle,
+            Some(&stuck_text),
+            t_release,
+        ),
+        PanelAgentState::WaitingForInput,
+        "a quiet panel with the same working status must show Send again"
+    );
+
+    // After the Stop window the agent still works: the next Stop is written.
+    set_test_stop_guard_now(&ctx, Some(t0 + Duration::from_millis(600)));
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
+    assert_eq!(
+        take_writes(&writes),
+        vec![b"\x1b".to_vec()],
+        "Stop must send 1 x 0x1b again after the Stop window while the agent still works"
+    );
+    set_test_stop_guard_now(&ctx, None);
+}
+
+#[test]
+fn desktop_stop_click_keeps_focus_and_blocks_esc_at_500_and_575_ms_across_all_paths() {
+    let (_dir, ctx, mut app) = app_with_flag(true);
+    app.minimap_visible = false;
+    let t0 = Instant::now();
+    set_test_stop_guard_now(&ctx, Some(t0));
+
+    // Enable Kitty keyboard protocol (CSI > 31 u) on the PTY just like real
+    // Claude Code and Codex so any terminal-handler Esc would emit `\x1b[27u`.
+    let mut working_kitty = b"\x1b[>31u".to_vec();
+    working_kitty.extend_from_slice(working_claude_screen());
+    let (panel_id, writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        &working_kitty,
+        [40.0, -400.0],
+        [760.0, 500.0],
+    );
+    let _ = wait_for_conversation(&ctx, &mut app, panel_id, "claude working", |conv| {
+        conv.current()
+            .and_then(|d| d.status.as_ref().map(horizon_conversation::StatusLine::is_active_work))
+            .unwrap_or(false)
+    });
+    let _ = take_writes(&writes);
+
+    assert!(
+        app.panel_render_caches
+            .conversation_composers
+            .get(&panel_id)
+            .is_some_and(|composer| composer.has_focus(&ctx)),
+        "composer must hold focus before Stop is clicked"
+    );
+    let stop_pos = app
+        .panel_render_caches
+        .conversation_composers
+        .get(&panel_id)
+        .and_then(crate::conversation_composer::ComposerWidgetState::last_stop_button_screen_rect)
+        .expect("Stop button rect must be recorded while working")
+        .center();
+
+    // Click Stop (separate pointer-down and pointer-up frames, matching real desktop clicks).
+    let _ = frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::PointerMoved(stop_pos),
+            Event::PointerButton {
+                pos: stop_pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+    );
+    assert!(
+        app.panel_render_caches
+            .conversation_composers
+            .get(&panel_id)
+            .is_some_and(|composer| composer.has_focus(&ctx)),
+        "composer must keep focus on Stop pointer press"
+    );
+    let _ = frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::PointerMoved(stop_pos),
+            Event::PointerButton {
+                pos: stop_pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+    );
+    assert_eq!(
+        take_writes(&writes),
+        vec![b"\x1b".to_vec()],
+        "clicking Stop must send exact 1 x 0x1b"
+    );
+    assert!(
+        app.panel_render_caches
+            .conversation_composers
+            .get(&panel_id)
+            .is_some_and(|composer| composer.has_focus(&ctx)),
+        "composer must keep focus after Stop click (focus must not move to terminal)"
+    );
+
+    // Agent returns to idle at +130 ms (before the trailing Esc presses).
+    set_test_stop_guard_now(&ctx, Some(t0 + Duration::from_millis(130)));
+    app.board
+        .panel(panel_id)
+        .expect("panel")
+        .terminal()
+        .expect("terminal")
+        .feed_static_bytes(empty_claude_screen());
+    let _ = wait_for_conversation(&ctx, &mut app, panel_id, "claude idle after stop", |conv| {
+        conv.current().is_some_and(|d| d.status.is_none())
+    });
+    let _ = take_writes(&writes);
+
+    // Two Esc key events at +500 ms and +575 ms write ZERO bytes to the PTY.
+    set_test_stop_guard_now(&ctx, Some(t0 + Duration::from_millis(500)));
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
+    set_test_stop_guard_now(&ctx, Some(t0 + Duration::from_millis(575)));
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
+    assert!(
+        take_writes(&writes).is_empty(),
+        "two Esc events at +500 ms and +575 ms after Stop click must write zero bytes"
+    );
+
+    assert_post_stop_terminal_and_card_paths(&ctx, &mut app, panel_id, &writes, t0);
+    set_test_stop_guard_now(&ctx, None);
+}
+
+fn assert_post_stop_terminal_and_card_paths(
+    ctx: &egui::Context,
+    app: &mut crate::app::HorizonApp,
+    panel_id: horizon_core::PanelId,
+    writes: &std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+    t0: Instant,
+) {
+    // Defense in depth: even when focus IS explicitly moved to the panel's
+    // terminal keyboard handler (Ctrl+Esc) inside the 600 ms window, Esc press
+    // and release still write ZERO bytes (no Kitty `\x1b[27u` or `\x1b[27;1:3u`).
+    let _ = frame(ctx, app, vec![key_press(Key::Escape, Modifiers::CTRL)]);
+    assert!(
+        app.panel_render_caches
+            .conversation_composers
+            .get(&panel_id)
+            .is_some_and(|composer| !composer.has_focus(ctx)),
+        "Ctrl+Esc must release focus to the panel terminal handler"
+    );
+    set_test_stop_guard_now(ctx, Some(t0 + Duration::from_millis(580)));
+    let _ = frame(
+        ctx,
+        app,
+        vec![
+            key_press(Key::Escape, Modifiers::NONE),
+            Event::Key {
+                key: Key::Escape,
+                physical_key: Some(Key::Escape),
+                pressed: false,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+    );
+    assert!(
+        take_writes(writes).is_empty(),
+        "unfocused panel terminal keyboard handler must also block Esc inside 600 ms"
+    );
+
+    // Terminal view during the 600 ms window also blocks plain Esc while
+    // allowing ordinary typing unaffected.
+    app.board
+        .panel_mut(panel_id)
+        .expect("panel")
+        .set_view(PanelView::Terminal);
+    set_test_stop_guard_now(ctx, Some(t0 + Duration::from_millis(590)));
+    let _ = frame(ctx, app, vec![key_press(Key::Escape, Modifiers::NONE)]);
+    assert!(
+        take_writes(writes).is_empty(),
+        "Terminal view must block plain Esc inside 600 ms after composer Stop"
+    );
+    let _ = frame(ctx, app, vec![Event::Text("a".to_owned())]);
+    assert_eq!(
+        take_writes(writes),
+        vec![b"a".to_vec()],
+        "Terminal view must keep all non-Esc keys working during 600 ms window"
+    );
+
+    // Question card open inside the 600 ms window: Esc is a deliberate
+    // different command and works immediately.
+    app.board
+        .panel_mut(panel_id)
+        .expect("panel")
+        .set_view(PanelView::Conversation);
+    app.sync_composer_focus_for_view(ctx, panel_id, PanelView::Conversation);
+    let mut question_bytes = b"\x1b[2J\x1b[H".to_vec();
+    question_bytes.extend_from_slice(&decode_fixture(CLAUDE_MQ_OPEN_FIXTURE));
+    app.board
+        .panel(panel_id)
+        .expect("panel")
+        .terminal()
+        .expect("terminal")
+        .feed_static_bytes(&question_bytes);
+    let _ = wait_for_conversation(ctx, app, panel_id, "question open", |conv| {
+        conv.has_active_card_or_overlay()
+    });
+    let _ = take_writes(writes);
+    set_test_stop_guard_now(ctx, Some(t0 + Duration::from_millis(595)));
+    let _ = frame(ctx, app, vec![key_press(Key::Escape, Modifiers::NONE)]);
+    assert_eq!(
+        take_writes(writes),
+        vec![b"\x1b".to_vec()],
+        "Esc on an open question card must work immediately even inside 600 ms post-Stop window"
+    );
 }
