@@ -1479,7 +1479,7 @@ fn recorded_sessions_under_tests_fixtures_match_one_shot_across_page_sizes() {
 fn sent_file_size_unit_fixtures_match_one_shot_across_page_sizes() {
     let lines = [
         "❯ Deliver two files",
-        "● › [image] ~/work/out/horizon-testbilde.png (328.8KB) › [file] ~/work/out/horizon-testfil.pdf (887 bytes)",
+        "● › [image] ~/work/out/tide-chart.png (328.8KB) › [file] ~/work/out/tide-report.pdf (887 bytes)",
         "  Both files are ready.",
         "",
         "❯ Deliver edge size units",
@@ -1496,6 +1496,73 @@ fn sent_file_size_unit_fixtures_match_one_shot_across_page_sizes() {
     for &ps in &[1, 2, 7, 64, 512] {
         assert_matches_one_shot("sent_file_size_units", AgentKind::Claude, &input, ps);
     }
+}
+
+#[test]
+fn styled_sent_file_and_collision_fixtures_match_one_shot_across_page_sizes() {
+    let styled_lines = [
+        "❯ Deliver styled OSC 8 file links",
+        concat!(
+            "● \x1b]8;;file:///home/demo/untrusted-a.bin\x07",
+            "› [image] ~/work/out/tide-chart.png (328.8KB)\x1b]8;;\x07 ",
+            "\x1b]8;;file:///home/demo/untrusted-b.bin\x07",
+            "› [file] ~/work/out/tide-report.pdf (887 bytes)\x1b]8;;\x07",
+        ),
+        "",
+        "❯ Deliver styled SGR colored wrapped markers with prose",
+        concat!(
+            "● \x1b[1mSummary:\x1b[0m ",
+            "\x1b[36m› [image] ~/work/out/tide-colored.png (328.8KB)\x1b[0m ",
+            "\x1b]8;;https://example.com/tides\x07details\x1b]8;;\x07",
+        ),
+        "  \x1b[36m› [image] ~/work/out/wrap-a.png (328.8KB) › [file]\x1b[0m",
+        "  \x1b[36m~/work/out/wrap-b.pdf (1 byte)\x1b[0m",
+        "  Done.",
+        "",
+        "❯ Negative containers must stay prose",
+        "● Examples:",
+        "  - › [file] ~/work/out/list-item.pdf (887 bytes)",
+        "  ▎ › [file] ~/work/out/quoted.pdf (887 bytes)",
+        "",
+        "❯ Tool collision after earlier sent file",
+        "● › [image] ~/work/out/shared-asset.png (328.8KB)",
+        "",
+        "❯ Read same asset in tool call",
+        "● Read(~/work/out/shared-asset.png)",
+        "  ⎿  Read ~/work/out/shared-asset.png (18 KB)",
+        "● Done reading.",
+    ];
+    let input = TerminalLines::from_raw_lines(0, styled_lines);
+    for &ps in &[1, 2, 3, 7, 16, 64, 512] {
+        assert_matches_one_shot("styled_sent_file_and_collision", AgentKind::Claude, &input, ps);
+    }
+
+    // Also verify trimming Turn 4 (agent sent file) drops `shared-asset.png` from `agent_sent_files`
+    // even though Turn 5 keeps a ToolRun `Node::Embed` for the same path.
+    let page = parse_tail_history_page(AgentKind::Claude, &input);
+    let last_person_line = page
+        .blocks()
+        .iter()
+        .rev()
+        .find(|b| matches!(b.body, horizon_conversation::BlockBody::Person(_)))
+        .expect("last person turn")
+        .id
+        .line();
+    let mut paged = PagedDocument::from_tail(page);
+    assert!(paged.evict_before_line(last_person_line));
+    let remaining_doc = paged.to_document();
+    let tail_slice = slice_terminal_lines(
+        &input,
+        usize::try_from(last_person_line).expect("u64->usize"),
+        input.lines.len(),
+    );
+    let expected_tail = build(AgentKind::Claude, &tail_slice, None);
+    assert_eq!(remaining_doc.blocks, expected_tail.blocks);
+    assert_eq!(
+        remaining_doc.agent_sent_files, expected_tail.agent_sent_files,
+        "evicting the sent-file turn must drop shared-asset.png even when a surviving ToolRun embeds it"
+    );
+    assert!(remaining_doc.agent_sent_files.is_empty());
 }
 
 fn assert_split_reparse_reason(kind: AgentKind, lines: &[TerminalLine], tail_start: usize, expected: ReparseReason) {

@@ -3,14 +3,15 @@
 
 use std::collections::HashSet;
 
-use crate::embeds::{self, SentFileSegment};
+use crate::embeds::{self, SentFileSegment, SentFileSpan};
 use crate::markdown::parse::{allowed_https_link, truncate_utf8};
 use crate::markdown::{self, write};
-use crate::model::{AgentKind, CodeToken, DocumentLimits, Inline, InlineStyle, Node};
+use crate::model::{AgentKind, AssetRef, CodeToken, DocumentLimits, Inline, InlineStyle, Node};
 use crate::reader::layout::{CODE_MARK, QUOTE_BAR};
 use crate::reader::{RawInlineRun, RawParagraph};
 
 use super::table::format_table_paragraph;
+use super::trim_embeds_recursive;
 
 /// Convert a person turn's paragraphs into plain escaped [`Node`]s, preserving
 /// line breaks and preventing any Markdown structure injection, and append any
@@ -122,127 +123,222 @@ fn flush_md_blocks(md_blocks: &mut Vec<String>, nodes: &mut Vec<Node>) {
     nodes.extend(markdown::to_nodes(&md, &DocumentLimits).into_iter().take(remaining));
 }
 
+fn flush_md_blocks_bounded(
+    md_blocks: &mut Vec<String>,
+    nodes: &mut Vec<Node>,
+    block_embed_budget: &mut usize,
+    doc_embed_budget: &mut usize,
+) {
+    if md_blocks.is_empty() || nodes.len() >= DocumentLimits::MAX_NODES_PER_CONTAINER {
+        md_blocks.clear();
+        return;
+    }
+    let md = md_blocks.join("\n\n");
+    md_blocks.clear();
+    let remaining = DocumentLimits::MAX_NODES_PER_CONTAINER.saturating_sub(nodes.len());
+    let mut parsed: Vec<Node> = markdown::to_nodes(&md, &DocumentLimits)
+        .into_iter()
+        .take(remaining)
+        .collect();
+    trim_embeds_recursive(&mut parsed, block_embed_budget, doc_embed_budget);
+    nodes.extend(parsed);
+}
+
+/// Converted nodes and sent-file assets emitted for one agent block.
+pub(crate) struct AgentNodesResult {
+    pub(crate) nodes: Vec<Node>,
+    pub(crate) sent_files: Vec<AssetRef>,
+}
+
+struct SentFileBudget<'a> {
+    block: &'a mut usize,
+    doc: &'a mut usize,
+    sent_files: &'a mut Vec<AssetRef>,
+}
+
 /// Convert an agent turn's paragraphs into structured [`Node`]s through Horizon
 /// Markdown (`markdown::write` + `markdown::to_nodes`), extracting explicit
-/// sent-file markers from non-code, non-quote prose paragraphs.
+/// sent-file markers from non-code, non-quote prose paragraphs under the shared
+/// per-block and per-document embed limits.
 #[must_use]
-pub(crate) fn agent_nodes(paragraphs: &[RawParagraph], is_monospace: bool) -> Vec<Node> {
+pub(crate) fn agent_nodes(
+    paragraphs: &[RawParagraph],
+    is_monospace: bool,
+    remaining_doc_embeds: &mut usize,
+) -> AgentNodesResult {
     if paragraphs.is_empty() {
-        return Vec::new();
+        return AgentNodesResult {
+            nodes: Vec::new(),
+            sent_files: Vec::new(),
+        };
     }
     if is_monospace {
-        let mut code = String::new();
-        for (idx, para) in paragraphs
-            .iter()
-            .take(DocumentLimits::MAX_NODES_PER_CONTAINER)
-            .enumerate()
-        {
-            if idx > 0 {
-                code.push_str("\n\n");
-            }
-            append_stripped_code(&mut code, &para.text);
-        }
-        let md = write::code_block(None, &code);
-        return markdown::to_nodes(&md, &DocumentLimits);
+        return AgentNodesResult {
+            nodes: agent_monospace_nodes(paragraphs),
+            sent_files: Vec::new(),
+        };
     }
 
     let mut nodes: Vec<Node> = Vec::new();
+    let mut sent_files: Vec<AssetRef> = Vec::new();
     let mut md_blocks: Vec<String> = Vec::with_capacity(paragraphs.len());
-    let mut emitted_sent_embeds = 0usize;
+    let mut block_embed_budget = (*remaining_doc_embeds).min(DocumentLimits::MAX_EMBEDS_PER_BLOCK);
     let mut idx = 0usize;
     let limit = paragraphs.len().min(DocumentLimits::MAX_NODES_PER_CONTAINER);
 
     while idx < limit {
         let para = &paragraphs[idx];
         if para.text.starts_with(CODE_MARK) {
-            let mut code = String::new();
-            let mut sgr_tokens: Vec<CodeToken> = Vec::new();
-            while idx < limit && paragraphs[idx].text.starts_with(CODE_MARK) {
-                if !code.is_empty() {
-                    code.push_str("\n\n");
-                }
-                append_stripped_code_with_tokens(&mut code, &mut sgr_tokens, &paragraphs[idx]);
-                idx += 1;
-            }
-            let (language, body) = extract_explicit_fence(&code);
-            if language.is_none() && !sgr_tokens.is_empty() {
-                flush_md_blocks(&mut md_blocks, &mut nodes);
-                let md = write::code_block(None, body);
-                let remaining = DocumentLimits::MAX_NODES_PER_CONTAINER.saturating_sub(nodes.len());
-                for mut node in markdown::to_nodes(&md, &DocumentLimits).into_iter().take(remaining) {
-                    if let Node::Code {
-                        language: None,
-                        text,
-                        tokens,
-                    } = &mut node
-                        && tokens.is_empty()
-                    {
-                        *tokens = clamp_sgr_tokens(&sgr_tokens, text);
-                    }
-                    nodes.push(node);
-                }
-            } else {
-                md_blocks.push(write::code_block(language, body));
-            }
+            append_code_paragraphs(
+                paragraphs,
+                &mut idx,
+                limit,
+                &mut md_blocks,
+                &mut nodes,
+                &mut block_embed_budget,
+                remaining_doc_embeds,
+            );
             continue;
         }
 
         if para.text.starts_with(QUOTE_BAR) {
-            let mut quote_parts = Vec::new();
-            while idx < limit && paragraphs[idx].text.starts_with(QUOTE_BAR) {
-                let inner = format_quoted_paragraph(&paragraphs[idx], 1);
-                if !inner.is_empty() {
-                    quote_parts.push(inner);
-                }
-                idx += 1;
-            }
-            if !quote_parts.is_empty() {
-                md_blocks.push(write::quote(&quote_parts.join("\n\n")));
-            }
+            append_quote_paragraphs(paragraphs, &mut idx, limit, &mut md_blocks);
             continue;
         }
 
         if para.text.starts_with('|') {
-            if let Some(table_md) = format_table_paragraph(para) {
-                md_blocks.push(table_md);
-            } else {
-                let fallback = format_prose_range(para, 0);
-                if !fallback.is_empty() {
-                    md_blocks.push(fallback);
-                }
-            }
+            append_table_or_fallback(para, &mut md_blocks);
             idx += 1;
             continue;
         }
 
-        let remaining_sent = DocumentLimits::MAX_EMBEDS_PER_BLOCK.saturating_sub(emitted_sent_embeds);
-        if remaining_sent > 0 && paragraph_has_sent_file_markers(para, remaining_sent) {
-            flush_md_blocks(&mut md_blocks, &mut nodes);
-            append_prose_with_sent_file_markers(para, &mut nodes, &mut emitted_sent_embeds);
-        } else {
-            let prose_md = format_prose_range(para, 0);
-            if !prose_md.is_empty() {
-                md_blocks.push(prose_md);
+        if block_embed_budget > 0 && paragraph_has_sent_file_markers(para, block_embed_budget) {
+            flush_md_blocks_bounded(
+                &mut md_blocks,
+                &mut nodes,
+                &mut block_embed_budget,
+                remaining_doc_embeds,
+            );
+            if block_embed_budget > 0 {
+                let mut budget = SentFileBudget {
+                    block: &mut block_embed_budget,
+                    doc: remaining_doc_embeds,
+                    sent_files: &mut sent_files,
+                };
+                append_prose_with_sent_file_markers(para, &mut nodes, &mut budget);
+            } else {
+                push_formatted_prose(para, &mut md_blocks);
             }
+        } else {
+            push_formatted_prose(para, &mut md_blocks);
         }
         idx += 1;
     }
 
-    flush_md_blocks(&mut md_blocks, &mut nodes);
-    nodes
+    flush_md_blocks_bounded(
+        &mut md_blocks,
+        &mut nodes,
+        &mut block_embed_budget,
+        remaining_doc_embeds,
+    );
+    AgentNodesResult { nodes, sent_files }
+}
+
+fn agent_monospace_nodes(paragraphs: &[RawParagraph]) -> Vec<Node> {
+    let mut code = String::new();
+    for (idx, para) in paragraphs
+        .iter()
+        .take(DocumentLimits::MAX_NODES_PER_CONTAINER)
+        .enumerate()
+    {
+        if idx > 0 {
+            code.push_str("\n\n");
+        }
+        append_stripped_code(&mut code, &para.text);
+    }
+    let md = write::code_block(None, &code);
+    markdown::to_nodes(&md, &DocumentLimits)
+}
+
+fn append_code_paragraphs(
+    paragraphs: &[RawParagraph],
+    idx: &mut usize,
+    limit: usize,
+    md_blocks: &mut Vec<String>,
+    nodes: &mut Vec<Node>,
+    block_embed_budget: &mut usize,
+    doc_embed_budget: &mut usize,
+) {
+    let mut code = String::new();
+    let mut sgr_tokens: Vec<CodeToken> = Vec::new();
+    while *idx < limit && paragraphs[*idx].text.starts_with(CODE_MARK) {
+        if !code.is_empty() {
+            code.push_str("\n\n");
+        }
+        append_stripped_code_with_tokens(&mut code, &mut sgr_tokens, &paragraphs[*idx]);
+        *idx += 1;
+    }
+    let (language, body) = extract_explicit_fence(&code);
+    if language.is_none() && !sgr_tokens.is_empty() {
+        flush_md_blocks_bounded(md_blocks, nodes, block_embed_budget, doc_embed_budget);
+        let md = write::code_block(None, body);
+        let remaining = DocumentLimits::MAX_NODES_PER_CONTAINER.saturating_sub(nodes.len());
+        for mut node in markdown::to_nodes(&md, &DocumentLimits).into_iter().take(remaining) {
+            if let Node::Code {
+                language: None,
+                text,
+                tokens,
+            } = &mut node
+                && tokens.is_empty()
+            {
+                *tokens = clamp_sgr_tokens(&sgr_tokens, text);
+            }
+            nodes.push(node);
+        }
+    } else {
+        md_blocks.push(write::code_block(language, body));
+    }
+}
+
+fn append_quote_paragraphs(paragraphs: &[RawParagraph], idx: &mut usize, limit: usize, md_blocks: &mut Vec<String>) {
+    let mut quote_parts = Vec::new();
+    while *idx < limit && paragraphs[*idx].text.starts_with(QUOTE_BAR) {
+        let inner = format_quoted_paragraph(&paragraphs[*idx], 1);
+        if !inner.is_empty() {
+            quote_parts.push(inner);
+        }
+        *idx += 1;
+    }
+    if !quote_parts.is_empty() {
+        md_blocks.push(write::quote(&quote_parts.join("\n\n")));
+    }
+}
+
+fn append_table_or_fallback(para: &RawParagraph, md_blocks: &mut Vec<String>) {
+    if let Some(table_md) = format_table_paragraph(para) {
+        md_blocks.push(table_md);
+    } else {
+        push_formatted_prose(para, md_blocks);
+    }
+}
+
+fn push_formatted_prose(para: &RawParagraph, md_blocks: &mut Vec<String>) {
+    let prose_md = format_prose_range(para, 0);
+    if !prose_md.is_empty() {
+        md_blocks.push(prose_md);
+    }
 }
 
 fn paragraph_has_sent_file_markers(para: &RawParagraph, max_embeds: usize) -> bool {
+    if max_embeds == 0 || !para.text.contains('[') || !para.text.contains('(') {
+        return false;
+    }
     let mut line_start = 0usize;
     for raw_line in para.text.split('\n').take(DocumentLimits::MAX_NODES_PER_CONTAINER) {
         let line_end = line_start + raw_line.len();
-        if matches!(
-            classify_line(raw_line, line_start, line_end),
-            ClassifiedLine::Plain { .. }
-        ) && range_is_plain_prose(para, line_start, line_end)
-            && embeds::split_sent_file_markers_in_line(raw_line, max_embeds)
-                .iter()
-                .any(|seg| matches!(seg, SentFileSegment::Embed(_)))
+        if embeds::split_agent_sent_file_line(para, line_start, line_end, max_embeds)
+            .iter()
+            .any(|span| matches!(span, SentFileSpan::Embed { .. }))
         {
             return true;
         }
@@ -251,13 +347,7 @@ fn paragraph_has_sent_file_markers(para: &RawParagraph, max_embeds: usize) -> bo
     false
 }
 
-fn range_is_plain_prose(para: &RawParagraph, start: usize, end: usize) -> bool {
-    para.runs_in(start, end, false)
-        .iter()
-        .all(|run| !run.style.is_code() && run.link_uri.is_none())
-}
-
-fn append_prose_with_sent_file_markers(para: &RawParagraph, nodes: &mut Vec<Node>, emitted_sent_embeds: &mut usize) {
+fn append_prose_with_sent_file_markers(para: &RawParagraph, nodes: &mut Vec<Node>, budget: &mut SentFileBudget<'_>) {
     let mut classified = Vec::new();
     let mut line_start = 0usize;
     for raw_line in para.text.split('\n').take(DocumentLimits::MAX_NODES_PER_CONTAINER) {
@@ -276,67 +366,13 @@ fn append_prose_with_sent_file_markers(para: &RawParagraph, nodes: &mut Vec<Node
                     let ClassifiedLine::Plain { start, end } = classified[idx] else {
                         break;
                     };
-                    let raw_line = &para.text[start..end];
-                    let budget = DocumentLimits::MAX_EMBEDS_PER_BLOCK.saturating_sub(*emitted_sent_embeds);
-                    let segments = if budget > 0 && range_is_plain_prose(para, start, end) {
-                        embeds::split_sent_file_markers_in_line(raw_line, budget)
-                    } else {
-                        vec![SentFileSegment::Prose(raw_line)]
-                    };
-                    let has_embed = segments.iter().any(|seg| matches!(seg, SentFileSegment::Embed(_)));
-                    if has_embed {
-                        for seg in segments {
-                            match seg {
-                                SentFileSegment::Prose(slice) => {
-                                    if let Some(offset) =
-                                        (slice.as_ptr() as usize).checked_sub(raw_line.as_ptr() as usize)
-                                        && let Some(seg_start) = start.checked_add(offset)
-                                        && let Some(seg_end) = seg_start.checked_add(slice.len())
-                                        && seg_end <= end
-                                        && para.text.is_char_boundary(seg_start)
-                                        && para.text.is_char_boundary(seg_end)
-                                    {
-                                        if !runs.is_empty() {
-                                            runs.push(Inline {
-                                                text: String::from("\n"),
-                                                style: InlineStyle::NONE,
-                                                link: None,
-                                            });
-                                        }
-                                        runs.extend(convert_runs(para.runs_in(seg_start, seg_end, false)));
-                                    }
-                                }
-                                SentFileSegment::Embed(embed) => {
-                                    if !runs.is_empty() {
-                                        push_plain_runs_with_markdown_images(&runs, &mut sections);
-                                        runs.clear();
-                                    }
-                                    flush_md_blocks(&mut sections, nodes);
-                                    if *emitted_sent_embeds < DocumentLimits::MAX_EMBEDS_PER_BLOCK
-                                        && nodes.len() < DocumentLimits::MAX_NODES_PER_CONTAINER
-                                    {
-                                        nodes.push(Node::Embed(embed));
-                                        *emitted_sent_embeds += 1;
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        if !runs.is_empty() {
-                            runs.push(Inline {
-                                text: String::from("\n"),
-                                style: InlineStyle::NONE,
-                                link: None,
-                            });
-                        }
-                        runs.extend(convert_runs(para.runs_in(start, end, false)));
-                    }
+                    append_plain_line_with_sent_file_markers(para, start, end, &mut runs, &mut sections, nodes, budget);
                     idx += 1;
                 }
                 if !runs.is_empty() {
                     push_plain_runs_with_markdown_images(&runs, &mut sections);
                 }
-                flush_md_blocks(&mut sections, nodes);
+                flush_md_blocks_bounded(&mut sections, nodes, budget.block, budget.doc);
             }
             ClassifiedLine::ListItem { .. } => {
                 let start = idx;
@@ -346,11 +382,67 @@ fn append_prose_with_sent_file_markers(para: &RawParagraph, nodes: &mut Vec<Node
                 let list_md = format_list_slice(para, &classified[start..idx], 0);
                 if !list_md.is_empty() {
                     sections.push(list_md);
-                    flush_md_blocks(&mut sections, nodes);
+                    flush_md_blocks_bounded(&mut sections, nodes, budget.block, budget.doc);
                 }
             }
         }
     }
+}
+
+fn append_plain_line_with_sent_file_markers(
+    para: &RawParagraph,
+    start: usize,
+    end: usize,
+    runs: &mut Vec<Inline>,
+    sections: &mut Vec<String>,
+    nodes: &mut Vec<Node>,
+    budget: &mut SentFileBudget<'_>,
+) {
+    debug_assert!(!embeds::is_list_item_line(&para.text[start..end]));
+    let spans = embeds::split_agent_sent_file_line(para, start, end, *budget.block);
+    let has_embed = spans.iter().any(|span| matches!(span, SentFileSpan::Embed { .. }));
+    if !has_embed {
+        push_paragraph_runs(para, start, end, runs);
+        return;
+    }
+
+    for span in spans {
+        match span {
+            SentFileSpan::Prose(range) => {
+                push_paragraph_runs(para, range.start, range.end, runs);
+            }
+            SentFileSpan::Embed { range, embed } => {
+                if !runs.is_empty() {
+                    push_plain_runs_with_markdown_images(runs, sections);
+                    runs.clear();
+                }
+                flush_md_blocks_bounded(sections, nodes, budget.block, budget.doc);
+                if *budget.block > 0 && *budget.doc > 0 && nodes.len() < DocumentLimits::MAX_NODES_PER_CONTAINER {
+                    *budget.block -= 1;
+                    *budget.doc -= 1;
+                    budget.sent_files.push(embed.asset.clone());
+                    nodes.push(Node::Embed(embed));
+                } else {
+                    push_paragraph_runs(para, range.start, end, runs);
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn push_paragraph_runs(para: &RawParagraph, start: usize, end: usize, runs: &mut Vec<Inline>) {
+    if start >= end || end > para.text.len() || !para.text.is_char_boundary(start) || !para.text.is_char_boundary(end) {
+        return;
+    }
+    if !runs.is_empty() {
+        runs.push(Inline {
+            text: String::from("\n"),
+            style: InlineStyle::NONE,
+            link: None,
+        });
+    }
+    runs.extend(convert_runs(para.runs_in(start, end, false)));
 }
 
 fn format_quoted_paragraph(para: &RawParagraph, depth: usize) -> String {

@@ -593,6 +593,18 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   unavailable` row without **Open**; the unknown-kind PDF shows its file name
   and **Open**; switching to **Terminal** shows the raw terminal and releases
   image textures, and switching back to **Conversation** restores the pictures.
+- **CV-68** Start the candidate binary on an isolated desktop with synthetic
+  files `~/work/out/tide-chart.png` and `~/work/out/tide-report.pdf` (887 bytes)
+  outside the panel folder. Open an agent panel that prints a styled two-marker
+  agent line with OSC 8 `file://` links and cyan SGR color:
+  `› [image] ~/work/out/tide-chart.png (328.8KB) › [file] ~/work/out/tide-report.pdf (887 bytes)`.
+  Switch the panel between **Terminal** and **Conversation**.
+  Result: **Terminal** shows the raw styled marker line. **Conversation** shows
+  one picture card for `tide-chart.png` and one file row for `tide-report.pdf`
+  with **Open**. No raw marker text stays in prose, and no empty paragraph
+  appears. Run `cargo nextest run -p horizon-conversation --test sent_file_markers`
+  and `cargo nextest run -p horizon-conversation --test paged_document -- sent_file`.
+  Result: all tests pass.
 
 ### 6.6 Performance
 
