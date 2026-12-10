@@ -493,7 +493,7 @@ Long jumps in Conversation view use one bounded state machine in
 `crates/horizon-ui/src/conversation_view/scrollbar_estimate.rs` and
 `crates/horizon-ui/src/app/panels/conversation_paging.rs` wire
 `ConversationSource` paged history into the desktop Conversation view through
-the single S3 scroll-anchor path (`CONV-66`):
+the single S3 scroll-anchor path (`CONV-69`):
 
 - **Invariant.** A page that arrives moves zero visible pixels (0.0 px screen-Y
   shift under `ScrollAnchor`), and the scrollbar thumb fraction changes by less

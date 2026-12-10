@@ -321,7 +321,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   the animation within 1 frame without snapping to the bottom; reduced motion
   (`style.animation_time <= 0.0`) jumps in 0 animation frames; and every
   automated test passes with zero idle repaint requests.
-- **CV-72** Start a real agent (Claude Code and Codex) in Conversation view on a
+- **CV-73** Start a real agent (Claude Code and Codex) in Conversation view on a
   synthetic workspace and produce more than 6,000 lines of real history (header
   meter at or above `6.0k/24k`). Scroll up with the mouse wheel through multiple
   page loads, then drag the scrollbar thumb smoothly to the top of the track
