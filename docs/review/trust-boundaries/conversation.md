@@ -669,3 +669,37 @@ until validated.
 - It does not clear an agent's terminal input field if the reader cannot locate
   a recognized input box (`AgentInputField::Unavailable`), or if the text in
   the field does not match what the composer last sent.
+
+## Untrusted: document text for conversation find
+
+The find engine in `crates/horizon-core/src/panel/conversation/find.rs` and its
+background worker in `crates/horizon-core/src/panel/conversation/find_worker.rs`
+read a `ConversationDocument` to count literal matches and return byte ranges.
+The document text is untrusted input because an agent or a tool can print any
+text. The query that the person types is trusted input after `FindQuery::new`
+checks it.
+
+## What the conversation find engine guarantees
+
+- **Checked query.** `FindQuery::new` accepts only a non-empty string with at
+  most `FIND_QUERY_MAX_CHARS` (256) characters and no line break (`\n` or `\r`).
+- **Literal match only.** `count_matches` and `text_matches` call
+  `horizon_terminal::search_lines` with `regex: false`. Special
+  characters in the query stay literal characters.
+- **Bounded work.** Each call to `search_lines` returns at most `MAX_MATCHES`
+  (200) matches for one block. `block_lines` stops nested node traversal above
+  `DocumentLimits::MAX_NESTING_DEPTH`. `ConversationFindWorker` runs one pass at
+  a time on the `conversation-find` thread with a bounded per-panel queue
+  (`CONVERSATION_WORKER_QUEUE_LIMIT`). A newer request for a panel replaces an
+  older pending request for that panel.
+- **No terminal write and no side effects.** The find engine and its worker
+  write nothing to a terminal and send nothing to an agent. They do no file or
+  network I/O. They do not log, save or sync the query or the document text.
+
+## What the conversation find engine does not guarantee
+
+- It does not count more than 200 matches in one block.
+- It does not find a match across a line break.
+- It does not search tool calls (`BlockBody::ToolRun`), questions
+  (`BlockBody::Question`), dividers (`BlockBody::Divider`), embeds
+  (`Node::Embed`) or the status line.
