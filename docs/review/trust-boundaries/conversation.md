@@ -825,12 +825,27 @@ or from tool output.
   live_end)` across streaming tail slides, scrollback eviction at the cap,
   `/clear` boundaries at any distance from the tail, and page release and
   reload.
+- **Atomic history snapshot and worker-side epoch gate.** What
+  `ConversationSource` holds about history is one atomic `HistorySnapshot` that
+  pairs `Arc<ConversationDocument>` with its matching `PagingStatusSnapshot`
+  (loaded ranges, oldest loaded line, page count, clear-divider presence, and
+  top-reached flag) and monotonic `snapshot_seq`, built in one place on the
+  worker thread. `PageJobOutcome` carries `Option<PageSnapshotUpdate>`, so a
+  status update without a matching document is unrepresentable and a no-op
+  outcome sends no update. The worker tracks per-panel live `reset_epoch` and
+  `page_load_epoch` values updated synchronously on submission and invalidation
+  and checks them before mutating `PanelPagedState` (both before parsing and
+  again immediately before committing), so stale jobs never mutate worker state.
+  Every change of the loaded page set bumps `history_generation`, and
+  `has_more_history_above()` checks `clear_divider_loaded` so a page boundary
+  that lands between a startup banner and `❯ /clear` stays reachable.
 - **Composite view key and generation rule.** `history_view()` returns
   `HistoryViewKey { tail_revision, history_generation }` and never invents a
   synthetic `ConversationDocument::revision`. Every older-page load, release,
   cap eviction, `/clear`, width reflow, monotonic restart, or reset bumps
   `history_generation` monotonically. Stale page job results arriving after
-  `/clear`, `release_outside`, a width reflow, or `reset` are dropped.
+  `/clear`, `release_outside`, a width reflow, or `reset` are dropped on both
+  the worker and UI sides.
 - **Width reflow and restart invalidation.** A PTY column width change
   (`cols != prev_cols`) or a monotonic restart bumps `history_generation`,
   cancels in-flight page jobs, and drops loaded older pages so the view returns

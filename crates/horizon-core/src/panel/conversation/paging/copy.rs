@@ -40,7 +40,6 @@ pub(crate) struct OlderPageRawCopy {
     pub(crate) rows_read: usize,
     pub(crate) start_hrow: u64,
     pub(crate) end_hrow: u64,
-    pub(crate) reached_grid_top: bool,
     pub(crate) leading_partial: bool,
     pub(crate) live_min_surviving_hrow: u64,
     pub(crate) live_total_hist_pushed: u64,
@@ -89,10 +88,7 @@ pub(crate) enum OlderPageCopyResult {
     /// bounded anchor probe could reconcile; caller should wait for `update()`.
     NeedsSync { rows_read: usize },
     /// No surviving scrollback rows exist above `target_end_hrow`.
-    AtGridTop {
-        rows_read: usize,
-        live_min_surviving_hrow: u64,
-    },
+    AtGridTop { rows_read: usize },
     /// Bounded older scrollback rows copied and ready for worker unpacking.
     Copied(OlderPageRawCopy),
 }
@@ -146,10 +142,14 @@ pub(crate) fn copy_older_history_page_from_term<T>(term: &Term<T>, params: Older
     };
 
     let live_min_surviving_hrow = live_total_hist_pushed.saturating_sub(hist as u64);
-    if params.target_end_hrow <= live_min_surviving_hrow {
+    if params.target_end_hrow < live_min_surviving_hrow {
+        return OlderPageCopyResult::NeedsSync {
+            rows_read: reader.rows_read(),
+        };
+    }
+    if params.target_end_hrow == live_min_surviving_hrow {
         return OlderPageCopyResult::AtGridTop {
             rows_read: reader.rows_read(),
-            live_min_surviving_hrow,
         };
     }
     if params.target_end_hrow > live_total_hist_pushed {
@@ -164,7 +164,6 @@ pub(crate) fn copy_older_history_page_from_term<T>(term: &Term<T>, params: Older
     if params.target_end_hrow <= effective_floor_hrow {
         return OlderPageCopyResult::AtGridTop {
             rows_read: reader.rows_read(),
-            live_min_surviving_hrow,
         };
     }
 
@@ -176,7 +175,6 @@ pub(crate) fn copy_older_history_page_from_term<T>(term: &Term<T>, params: Older
     if start_dist == 0 || start_dist > hist {
         return OlderPageCopyResult::AtGridTop {
             rows_read: reader.rows_read(),
-            live_min_surviving_hrow,
         };
     }
 
@@ -272,6 +270,14 @@ fn copy_older_rows_loop(reader: &mut GridRowReader<'_>, args: CopyLoopArgs) -> O
         };
         let wrapped = row_is_wrapped(row, args.grid_cols);
         if copied == 0 {
+            if wrapped {
+                // `target_end_hrow` landed inside a wrapped logical line (for
+                // example right after a row-growth pull before `update()`
+                // settled); wait for the tail sync instead of truncating.
+                return OlderPageCopyResult::NeedsSync {
+                    rows_read: reader.rows_read(),
+                };
+            }
             logical_lines = 1;
         } else if !wrapped {
             if logical_lines >= args.max_logical_lines {
@@ -312,7 +318,6 @@ fn copy_older_rows_loop(reader: &mut GridRowReader<'_>, args: CopyLoopArgs) -> O
         rows_read: reader.rows_read(),
         start_hrow: args.target_end_hrow.saturating_sub(copied as u64),
         end_hrow: args.target_end_hrow,
-        reached_grid_top,
         leading_partial,
         live_min_surviving_hrow: args.live_min_surviving_hrow,
         live_total_hist_pushed: args.live_total_hist_pushed,

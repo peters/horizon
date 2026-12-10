@@ -526,48 +526,41 @@ fn copy_full_window(
     let mut leading_partial = false;
     let mut dist = 1usize;
 
-    if logical_lines <= parse_window {
-        while dist <= hist {
-            if reader.remaining() == 0 {
-                break;
-            }
-            if reader.remaining() == 1 && dist < hist {
-                if let Some(row) = reader.read_history_row(dist) {
-                    if dist == 1 {
-                        new_row_anchor = Some((row_ptr_token(row, cols), row_content_hash(row, cols, grid_cols)));
-                    }
-                    leading_partial = row_is_wrapped(row, grid_cols);
-                }
-                break;
-            }
-
-            let Some(row) = reader.read_history_row(dist) else {
-                break;
-            };
-            let wrapped = row_is_wrapped(row, grid_cols);
-            if dist == 1 {
-                new_row_anchor = Some((row_ptr_token(row, cols), row_content_hash(row, cols, grid_cols)));
-            }
-            if logical_lines == 0 {
-                logical_lines = 1;
-            } else if !wrapped {
-                logical_lines += 1;
-                if logical_lines > parse_window {
-                    break;
-                }
-            }
-            let end = if wrapped { cols } else { trimmed_row_end(row, cols) };
-            hist_rows_rev.push_row(row, end, wrapped);
-            if dist == hist {
-                reached_grid_top = true;
-            }
-            dist += 1;
+    while dist <= hist {
+        if reader.remaining() == 0 {
+            break;
         }
-    } else if hist > 0
-        && let Some(row) = reader.read_history_row(1)
-    {
-        new_row_anchor = Some((row_ptr_token(row, cols), row_content_hash(row, cols, grid_cols)));
-        leading_partial = row_is_wrapped(row, grid_cols);
+        if reader.remaining() == 1 && dist < hist {
+            if let Some(row) = reader.read_history_row(dist) {
+                if dist == 1 {
+                    new_row_anchor = Some((row_ptr_token(row, cols), row_content_hash(row, cols, grid_cols)));
+                }
+                leading_partial = row_is_wrapped(row, grid_cols);
+            }
+            break;
+        }
+
+        let Some(row) = reader.read_history_row(dist) else {
+            break;
+        };
+        let wrapped = row_is_wrapped(row, grid_cols);
+        if dist == 1 {
+            new_row_anchor = Some((row_ptr_token(row, cols), row_content_hash(row, cols, grid_cols)));
+        }
+        if logical_lines == 0 {
+            logical_lines = 1;
+        } else if !wrapped {
+            logical_lines += 1;
+            if logical_lines > parse_window {
+                break;
+            }
+        }
+        let end = if wrapped { cols } else { trimmed_row_end(row, cols) };
+        hist_rows_rev.push_row(row, end, wrapped);
+        if dist == hist {
+            reached_grid_top = true;
+        }
+        dist += 1;
     }
 
     RawGridCopy {

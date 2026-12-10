@@ -11,8 +11,8 @@ use horizon_conversation::reader::TerminalLine;
 
 use super::anchors::{
     ANCHOR_NONEMPTY_SCAN_LIMIT, FNV_OFFSET, FNV_PRIME, LazyLineHashes, LogicalAnchor, LogicalRange,
-    build_logical_ranges, build_newest_anchor, build_window_anchor, find_anchor_fast_from_end,
-    find_anchor_in_window_newest_first,
+    build_logical_ranges, build_newest_anchor, build_newest_hist_anchor, build_window_anchor,
+    find_anchor_fast_from_end, find_anchor_in_window_newest_first,
 };
 use super::extract::{CONVERSATION_MAX_SNAPSHOT_ROWS, CONVERSATION_PARSE_WINDOW, GridSnapshot, SnapshotRun};
 use super::grid_copy::{CopyMode, FullWindowReason, RawGridCopy, row_is_wrapped, trimmed_row_end};
@@ -465,26 +465,51 @@ impl ConversationScrollTracker {
         let total = ranges.len();
 
         // Stage 1: bounded fast path near each anchor's expected position, newest first.
-        for anchor in [self.newest_hist_anchor, self.newest_window_anchor]
-            .into_iter()
-            .flatten()
+        // Prefer `newest_hist_anchor` when it keeps or advances `max_logical_line_no`
+        // (so a static screen footer cannot mask scrolled output). If it would shrink
+        // `live_end` below `max_logical_line_no` (for example after matching a repeated
+        // banner), let a non-shrinking `newest_window_anchor` win before falling back.
+        let mut shrinking_hist: Option<(u64, usize, bool)> = None;
+        if let Some(anchor) = self.newest_hist_anchor
+            && let Some(found_idx) = find_anchor_fast_from_end(&mut cache, total, anchor)
+            && let Some(res) = self.resolve_matched_anchor(
+                &mut cache,
+                ranges,
+                anchor,
+                found_idx,
+                prev_base,
+                had_dropped_prefix,
+                reached_grid_top,
+                leading_dropped,
+                leading_into_screen,
+                valid_hist.len(),
+            )
         {
-            if let Some(found_idx) = find_anchor_fast_from_end(&mut cache, total, anchor)
-                && let Some(res) = self.resolve_matched_anchor(
-                    &mut cache,
-                    ranges,
-                    anchor,
-                    found_idx,
-                    prev_base,
-                    had_dropped_prefix,
-                    reached_grid_top,
-                    leading_dropped,
-                    leading_into_screen,
-                    valid_hist.len(),
-                )
-            {
+            if res.0.saturating_add(total as u64) >= self.max_logical_line_no {
                 return Some(res);
             }
+            shrinking_hist = Some(res);
+        }
+        if let Some(anchor) = self.newest_window_anchor
+            && let Some(found_idx) = find_anchor_fast_from_end(&mut cache, total, anchor)
+            && let Some(res) = self.resolve_matched_anchor(
+                &mut cache,
+                ranges,
+                anchor,
+                found_idx,
+                prev_base,
+                had_dropped_prefix,
+                reached_grid_top,
+                leading_dropped,
+                leading_into_screen,
+                valid_hist.len(),
+            )
+            && (shrinking_hist.is_none() || res.0.saturating_add(total as u64) >= self.max_logical_line_no)
+        {
+            return Some(res);
+        }
+        if let Some(res) = shrinking_hist {
+            return Some(res);
         }
 
         if reached_grid_top && let Some(oldest) = self.oldest_anchor {
@@ -682,11 +707,7 @@ impl ConversationScrollTracker {
         self.newest_window_anchor = build_newest_anchor(&mut cache, total, total, window_base_line);
 
         let hist_logical_end = ranges.partition_point(|r| r.end_row <= hist_rows.len());
-        self.newest_hist_anchor = if hist_logical_end > 0 {
-            build_newest_anchor(&mut cache, hist_logical_end, total, window_base_line)
-        } else {
-            None
-        };
+        self.newest_hist_anchor = build_newest_hist_anchor(&mut cache, hist_logical_end, total, window_base_line);
     }
 }
 

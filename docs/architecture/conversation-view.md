@@ -299,6 +299,16 @@ calling it from `horizon-ui` yet (no visible desktop change):
   thread only swaps in a finished `Arc<ConversationDocument>`.
   `ConversationWorker::wait_until_idle` stays not idle while any page job or
   its trailing repaint hook is queued or running.
+- **Atomic snapshot and worker-side epoch gate.** `ConversationSource` stores
+  one atomic `HistorySnapshot` pairing `history_view()` and its matching
+  `PagingStatusSnapshot` (`loaded_page_ranges`, `oldest_loaded_line`,
+  `older_page_count`, `clear_divider_loaded`, and `reached_grid_top`), built in
+  one place on the worker. `PageJobOutcome` carries `Option<PageSnapshotUpdate>`,
+  making a status update without a matching document unrepresentable; a no-op
+  outcome sends no update. The worker gates both tail and page mutations against
+  live per-panel `reset_epoch` and `page_load_epoch` values before parsing and
+  again before committing, so stale jobs never mutate worker state, and every
+  change of the loaded page set bumps `history_generation`.
 - **One-shot parity and composite key (I1, I3).** For every contiguous loaded
   span within `ReaderLimits::MAX_PARSED_LINES`, `ConversationSource::history_view()`
   matches one-shot `document::build` across live streaming tail slides, cap

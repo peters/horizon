@@ -186,7 +186,17 @@ that names the design.
   `ConversationPublisher` wire bytes stay identical with and without older pages
   loaded. On a 24,000-line synthetic session, paging reaches line 0 while
   resident older pages stay at or below `MAX_LOADED_HISTORY_PAGES` and the live
-  tail stays loaded. Deterministic random interleavings, `/clear` at every
+  tail stays loaded. Named interleaving regressions prove that a release or
+  window enforcement keeping an in-flight load, a mid-parse invalidation before
+  worker commit, post-commit unpolled interleavings, and a page edge split
+  between a startup banner and `/clear` keep status and `history_view()` atomic
+  and bump `history_generation`. A deterministic 2,400-sequence class model test
+  (14 interleaved operations per sequence across all job kinds and completion
+  orders) verifies after every step that status and `history_view()` describe
+  the same page set, `request_page_containing` agrees with `history_view()`,
+  `has_more_history_above() == false` holds the top page, contiguous spans equal
+  one-shot `document::build`, and every page-set change bumps
+  `history_generation`. Deterministic random interleavings, `/clear` at every
   distance from the tail, and page-by-page replay of all manifest recordings
   match one-shot `document::build` with monotonic `HistoryViewKey` pairs.
 

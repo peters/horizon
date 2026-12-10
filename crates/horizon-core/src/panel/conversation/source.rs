@@ -134,6 +134,21 @@ impl ConversationSource {
         self.paging.set_test_limits(page_lines, max_older_pages);
     }
 
+    #[cfg(test)]
+    pub(crate) const fn next_request_seq(&self) -> u64 {
+        self.next_request_seq
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn last_applied_seq(&self) -> u64 {
+        self.last_applied_seq
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn has_merged_tail_prefix(&self) -> bool {
+        self.paging.has_merged_tail_prefix()
+    }
+
     /// Per-panel record of the last Stop, for the Stop window.
     #[must_use]
     pub const fn stop_guard(&self) -> &StopGuard {
@@ -264,10 +279,7 @@ impl ConversationSource {
         if self.fallback_reason().is_some() {
             return None;
         }
-        let document = self
-            .paging
-            .history_doc()
-            .or_else(|| self.current_doc.as_ref().map(Arc::clone))?;
+        let document = self.paging.history_doc()?;
         Some(HistoryView {
             key: self.history_view_key(),
             document,
@@ -347,20 +359,16 @@ impl ConversationSource {
     /// Copy one bounded older scrollback page under the terminal lock and
     /// schedule parsing, joining, and composition on `worker`.
     pub fn request_older_page(&mut self, terminal: &Terminal, worker: &ConversationWorker) -> PageRequestStatus {
-        if self.fallback_reason().is_some() {
+        if self.fallback_reason().is_some() || self.agent_kind.is_none() {
             return PageRequestStatus::NoMoreHistory;
         }
-        let Some(agent_kind) = self.agent_kind else {
-            return PageRequestStatus::NoMoreHistory;
-        };
         let reply_tx = self.ensure_channel();
         self.paging.request_older_page(
             self.panel_id,
-            agent_kind,
             terminal,
             &self.scroll_tracker,
             self.last_submitted_generation,
-            self.next_request_seq,
+            self.last_applied_seq,
             worker,
             reply_tx,
             self.repaint.clone(),
@@ -381,21 +389,17 @@ impl ConversationSource {
         terminal: &Terminal,
         worker: &ConversationWorker,
     ) -> PageRequestStatus {
-        if self.fallback_reason().is_some() {
+        if self.fallback_reason().is_some() || self.agent_kind.is_none() {
             return PageRequestStatus::NotLoaded;
         }
-        let Some(agent_kind) = self.agent_kind else {
-            return PageRequestStatus::NotLoaded;
-        };
         let reply_tx = self.ensure_channel();
         self.paging.request_page_containing(
             line,
             self.panel_id,
-            agent_kind,
             terminal,
             &self.scroll_tracker,
             self.last_submitted_generation,
-            self.next_request_seq,
+            self.last_applied_seq,
             worker,
             reply_tx,
             self.repaint.clone(),
@@ -407,19 +411,12 @@ impl ConversationSource {
     /// the live tail page) and recompose the history view off the UI thread
     /// (I2, I5).
     pub fn release_outside(&mut self, keep_range: LineRange, worker: &ConversationWorker) -> bool {
-        let Some(agent_kind) = self.agent_kind else {
+        if self.agent_kind.is_none() {
             return false;
-        };
+        }
         let reply_tx = self.ensure_channel();
-        self.paging.schedule_release(
-            self.panel_id,
-            agent_kind,
-            keep_range,
-            0,
-            worker,
-            reply_tx,
-            self.repaint.clone(),
-        )
+        self.paging
+            .schedule_release(self.panel_id, keep_range, 0, worker, reply_tx, self.repaint.clone())
     }
 
     /// Schedule a worker job to enforce the page-window memory bound around
@@ -432,13 +429,12 @@ impl ConversationSource {
         max_older_pages: usize,
         worker: &ConversationWorker,
     ) -> bool {
-        let Some(agent_kind) = self.agent_kind else {
+        if self.agent_kind.is_none() {
             return false;
-        };
+        }
         let reply_tx = self.ensure_channel();
         self.paging.schedule_release(
             self.panel_id,
-            agent_kind,
             keep_range,
             max_older_pages,
             worker,
@@ -488,12 +484,11 @@ impl ConversationSource {
                     if paged.reset_epoch == self.paging.reset_epoch() && outcome.request_seq >= self.last_applied_seq {
                         self.last_applied_seq = outcome.request_seq;
                         let is_first = self.current_doc.is_none();
-                        let history_changed = paged.history_changed;
                         self.current_doc = Some(outcome.document);
                         self.model_info = outcome.model_info;
                         self.interrupt_marker = outcome.interrupt_marker;
                         self.input_field = outcome.input_field;
-                        let _ = self.paging.apply_tail_outcome(paged);
+                        let history_changed = self.paging.apply_tail_outcome(*paged);
                         if is_first || outcome.changed || history_changed {
                             applied_change = true;
                         }
@@ -514,7 +509,7 @@ impl ConversationSource {
         if disconnected {
             self.reply_rx = None;
             self.reply_tx = None;
-            self.paging.close();
+            self.paging.close(self.panel_id, None);
         }
         applied_change
     }
@@ -572,7 +567,7 @@ impl ConversationSource {
         }
 
         self.paging
-            .handle_tracker_transition(self.panel_id, snapshot.transition(), self.current_doc.as_ref(), worker);
+            .handle_tracker_transition(self.panel_id, snapshot.transition(), worker);
 
         let reply_tx = self.ensure_channel();
         self.next_request_seq = self.next_request_seq.saturating_add(1);
@@ -651,7 +646,7 @@ impl ConversationSource {
     pub fn close(&mut self, worker: &ConversationWorker) {
         self.reply_tx = None;
         self.reply_rx = None;
-        self.paging.close();
+        self.paging.close(self.panel_id, Some(worker));
         worker.cancel_panel(self.panel_id);
     }
 
