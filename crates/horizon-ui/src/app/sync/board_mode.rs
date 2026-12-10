@@ -190,6 +190,11 @@ impl HorizonApp {
         &self.sync.board_mode.mode
     }
 
+    /// Whether a switch to a saved home waits for that home's first summary.
+    pub(in crate::app) fn is_awaiting_home(&self) -> bool {
+        self.sync.board_mode.awaiting_home.is_some()
+    }
+
     pub(in crate::app) fn is_workspace_visible_in_board_mode(&self, workspace_id: WorkspaceId) -> bool {
         if self.sync.board_mode.awaiting_home.is_some() {
             return false;
@@ -609,6 +614,7 @@ impl HorizonApp {
         let has_node_ws = self.sync.ws_owners.values().any(|(owner, _)| owner == &node_id);
         if !has_node_ws {
             self.sync.board_mode.pending_remote_restore = Some(node_id);
+            self.advance_pending_home_start(ctx, std::time::Instant::now(), Some(sum));
             return;
         }
         let needs_restore = self.sync.board_mode.pending_remote_restore.as_deref() == Some(node_id.as_str());
@@ -677,6 +683,7 @@ impl HorizonApp {
                 }
             }
         }
+        self.advance_pending_home_start(ctx, std::time::Instant::now(), Some(sum));
         self.capture_current_board_mode_view();
     }
 
@@ -716,5 +723,23 @@ impl HorizonApp {
         let _ = self.sync.reconcile(&cfg, &sum, &mut self.board, &self.output_wake);
         let (local_nid, _, _) = cfg.sync.effective_identity();
         self.sync_board_mode_after_reconcile(ctx, &local_nid, &sum);
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn sync_notice_text_for_test(&self) -> Option<&str> {
+        self.sync.notice.as_ref().map(|(text, _)| text.as_str())
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn reconcile_summary_for_test(
+        &mut self,
+        ctx: &Context,
+        local_nid: &str,
+        sum: &SyncBoardSummary,
+    ) {
+        let cfg = self.template_config.clone();
+        let _ = self.sync.reconcile(&cfg, sum, &mut self.board, &self.output_wake);
+        self.sync.cached_summary = Some(sum.clone());
+        self.sync_board_mode_after_reconcile(ctx, local_nid, sum);
     }
 }

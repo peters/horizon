@@ -15,59 +15,85 @@ use super::layout::{ROW_GAP, TILE_GAP, page_width};
 use super::pickup as pickup_section;
 use super::pickup::PickupSectionPress;
 use super::{
-    HEADING, HEADING_BLOCK_GAP, HEADING_FONT, HEADING_GAP, HEADING_MAX_WIDTH, KEY_FONT, KEY_RADIUS, LEAD, LEAD_FONT,
-    PAGE_PAD_BOTTOM, SHORTCUT_GAP, SHORTCUT_ROW, SHORTCUTS_FONT, SHORTCUTS_GAP, SHORTCUTS_LEAD, WelcomeTile,
-    centred_job, heading_job, page_frame, page_top, paint_tile,
+    HEADING_BLOCK_GAP, HEADING_FONT, HEADING_GAP, HEADING_MAX_WIDTH, KEY_FONT, KEY_RADIUS, LEAD_FONT, PAGE_PAD_BOTTOM,
+    SHORTCUT_GAP, SHORTCUT_ROW, SHORTCUTS_FONT, SHORTCUTS_GAP, SHORTCUTS_LEAD, WelcomeTarget, WelcomeTile, centred_job,
+    heading_job, page_frame, page_top, paint_tile,
 };
 
 impl HorizonApp {
-    /// Draws the page of four tiles while the board is empty.
+    /// Draws the first start page while the active board is empty.
     pub(super) fn render_tiles_page(&mut self, ctx: &Context) {
-        if !self.welcome_page_visible() {
+        let Some(target_is_local) = self.welcome_target().map(WelcomeTarget::is_local) else {
             return;
-        }
+        };
         let canvas = self.canvas_rect(ctx);
         let width = page_width(canvas.width());
-        let pickup = self.session_pickup.first_page();
+        let pickup = if target_is_local {
+            self.session_pickup.first_page()
+        } else {
+            Vec::new()
+        };
         let measure = ctx.layer_painter(egui::LayerId::new(
             Order::Background,
             Id::unique("welcome_page_measure"),
         ));
-        let shortcut_lines = self.shortcut_lines();
+        let shortcut_lines = self.shortcut_lines(target_is_local);
         let foot_rows = shortcut_rows(&measure, width, &shortcut_lines);
-        let home_active = self.is_local_home_active();
-        let metrics = self
-            .welcome
-            .metrics(&measure, width, pickup.len(), foot_rows, canvas.height(), home_active);
-        let top = page_top(canvas.height(), metrics.block_height) + canvas.min.y;
-        let left = canvas.min.x + (canvas.width() - width) * 0.5;
-        let inner = Rect::from_min_max(Pos2::new(left, top), Pos2::new(left + width, canvas.max.y));
-        let painted = page_frame(
-            ctx,
-            inner,
-            metrics.block_height + PAGE_PAD_BOTTOM,
-            "welcome_page",
-            |ui, content| {
-                paint_page(
-                    ui,
-                    content,
-                    metrics,
-                    home_active,
-                    &shortcut_lines,
-                    &pickup,
-                    &self.session_pickup,
-                )
-            },
-        )
-        .unwrap_or_default();
+        let home_active = target_is_local && self.is_local_home_active();
+        let painted = {
+            let target = match self.sync.shown_home_board() {
+                None => WelcomeTarget::Local,
+                Some(node_id) => WelcomeTarget::Home {
+                    node_id,
+                    name: self.sync.remote_node_display_name_str(node_id),
+                    full_access: self.template_config.sync.effective_device_role()
+                        == horizon_core::sync::SyncDeviceRole::Full,
+                },
+            };
+            let (heading, lead, metrics) = self.welcome.metrics(
+                &measure,
+                width,
+                pickup.len(),
+                foot_rows,
+                canvas.height(),
+                home_active,
+                target,
+            );
+            let top = page_top(canvas.height(), metrics.block_height) + canvas.min.y;
+            let left = canvas.min.x + (canvas.width() - width) * 0.5;
+            let inner = Rect::from_min_max(Pos2::new(left, top), Pos2::new(left + width, canvas.max.y));
+            let tiles = target.tiles();
+            page_frame(
+                ctx,
+                inner,
+                metrics.block_height + PAGE_PAD_BOTTOM,
+                "welcome_page",
+                |ui, content| {
+                    paint_page(
+                        ui,
+                        content,
+                        heading,
+                        lead,
+                        target_is_local,
+                        tiles,
+                        metrics,
+                        home_active,
+                        &shortcut_lines,
+                        &pickup,
+                        &self.session_pickup,
+                    )
+                },
+            )
+            .unwrap_or_default()
+        };
 
         if let Some(tile) = painted.tile {
             self.start_welcome_tile(ctx, tile);
         }
-        if painted.home_card {
+        if target_is_local && painted.home_card {
             self.request_local_home_from_welcome(ctx);
         }
-        if let Some(press) = painted.pickup {
+        if target_is_local && let Some(press) = painted.pickup {
             self.apply_welcome_pickup_press(ctx, &press);
         }
     }
@@ -80,9 +106,17 @@ struct WelcomePagePress {
     pickup: Option<PickupSectionPress>,
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "paint helper borrows cached slices directly without allocating"
+)]
 fn paint_page(
     ui: &mut Ui,
     content: Rect,
+    heading: &str,
+    lead: &str,
+    is_local: bool,
+    tiles: &[WelcomeTile],
     metrics: WelcomeMetrics,
     home_active: bool,
     shortcuts: &[(String, String)],
@@ -91,9 +125,18 @@ fn paint_page(
 ) -> WelcomePagePress {
     let painter = ui.painter().clone();
     let mut y = content.min.y + HEADING_GAP;
-    y = paint_heading(&painter, content, metrics, y);
+    y = paint_heading(
+        &painter,
+        content,
+        heading,
+        lead,
+        is_local,
+        !tiles.is_empty(),
+        metrics,
+        y,
+    );
     let mut pressed = None;
-    for (index, tile) in WelcomeTile::ALL.iter().enumerate() {
+    for (index, tile) in tiles.iter().enumerate() {
         let (row, column) = metrics.cell(index);
         let col_f = u16::try_from(column).map_or(0.0, f32::from);
         let row_f = u16::try_from(row).map_or(0.0, f32::from);
@@ -104,15 +147,22 @@ fn paint_page(
             pressed = Some(*tile);
         }
     }
-    let rows = u16::try_from(WelcomeTile::ALL.len().div_ceil(metrics.columns.max(1))).map_or(1.0, f32::from);
-    let below_tiles = y + rows * metrics.tile_height + (rows - 1.0).max(0.0) * ROW_GAP;
-    let home_rect = Rect::from_min_size(
-        Pos2::new(content.min.x, below_tiles + ROW_GAP),
-        Vec2::new(content.width(), metrics.home_card_height),
-    );
-    let home_card = home_card::paint_home_card(ui, home_rect, home_active);
-    let below_home = home_rect.max.y;
-    let pickup_press = if metrics.pickup_height > 0.0 {
+    let below_tiles = if tiles.is_empty() {
+        y
+    } else {
+        let rows = u16::try_from(tiles.len().div_ceil(metrics.columns.max(1))).map_or(1.0, f32::from);
+        y + rows * metrics.tile_height + (rows - 1.0).max(0.0) * ROW_GAP
+    };
+    let (home_card, below_home) = if is_local {
+        let home_rect = Rect::from_min_size(
+            Pos2::new(content.min.x, below_tiles + ROW_GAP),
+            Vec2::new(content.width(), metrics.home_card_height),
+        );
+        (home_card::paint_home_card(ui, home_rect, home_active), home_rect.max.y)
+    } else {
+        (false, below_tiles)
+    };
+    let pickup_press = if is_local && metrics.pickup_height > 0.0 {
         pickup_section::paint_section(ui, content, below_home + pickup_section::SECTION_GAP, pickup, |row| {
             state.is_confirmed(row.kind, &row.session_id)
         })
@@ -128,21 +178,49 @@ fn paint_page(
     }
 }
 
-fn paint_heading(painter: &Painter, content: Rect, metrics: WelcomeMetrics, y: f32) -> f32 {
+#[expect(
+    clippy::too_many_arguments,
+    reason = "heading painter shares cached text and metrics"
+)]
+fn paint_heading(
+    painter: &Painter,
+    content: Rect,
+    heading_text: &str,
+    lead_text: &str,
+    is_local: bool,
+    has_tiles: bool,
+    metrics: WelcomeMetrics,
+    y: f32,
+) -> f32 {
     let center = content.center().x;
-    let heading = painter.layout_job(heading_job(HEADING, HEADING_FONT, theme::FG(), Weight::Black));
-    let left = center - heading.size().x * 0.5;
-    painter.galley(Pos2::new(left, y), heading, theme::FG());
+    if is_local {
+        let heading = painter.layout_job(heading_job(heading_text, HEADING_FONT, theme::FG(), Weight::Black));
+        let left = center - heading.size().x * 0.5;
+        painter.galley(Pos2::new(left, y), heading, theme::FG());
+    } else {
+        let heading = painter.layout_job(centred_job(
+            heading_text,
+            &FontId::proportional(HEADING_FONT),
+            theme::FG(),
+            content.width().max(1.0),
+            Weight::Black,
+        ));
+        painter.galley(Pos2::new(center, y), heading, theme::FG());
+    }
     let lead_top = y + metrics.heading_height + HEADING_GAP;
     let lead = painter.layout_job(centred_job(
-        LEAD,
+        lead_text,
         &FontId::proportional(LEAD_FONT),
         theme::FG_SOFT(),
         HEADING_MAX_WIDTH.min(content.width().max(1.0)),
         Weight::Regular,
     ));
     painter.galley(Pos2::new(center, lead_top), lead, theme::FG_SOFT());
-    lead_top + metrics.lead_height + HEADING_BLOCK_GAP - HEADING_GAP
+    if has_tiles {
+        lead_top + metrics.lead_height + HEADING_BLOCK_GAP - HEADING_GAP
+    } else {
+        lead_top + metrics.lead_height
+    }
 }
 
 pub(super) fn shortcut_rows(measure: &Painter, width: f32, lines: &[(String, String)]) -> usize {

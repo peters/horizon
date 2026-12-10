@@ -12,6 +12,8 @@ pub(in crate::app) const ROW_GAP: f32 = 16.0;
 pub(in crate::app) const MAX_BLOCK_WIDTH: f32 = 1480.0;
 /// The smallest canvas width that holds four tiles in one row.
 pub(in crate::app) const FOUR_COLUMNS_MIN_WIDTH: f32 = 900.0;
+/// The smallest canvas width that holds three tiles in one row.
+pub(in crate::app) const THREE_COLUMNS_MIN_WIDTH: f32 = 700.0;
 /// The smallest canvas width that holds two tiles in a row.
 pub(in crate::app) const TWO_COLUMNS_MIN_WIDTH: f32 = 520.0;
 
@@ -31,6 +33,25 @@ pub(in crate::app) fn welcome_columns(width: f32) -> usize {
     }
 }
 
+/// How many tiles stand beside each other for a grid of `tile_count` tiles.
+///
+/// Four tiles follow [`welcome_columns`] (4, 2, or 1). Three tiles sit in one
+/// balanced row of three when `width >= THREE_COLUMNS_MIN_WIDTH` and stack in
+/// one column below that, so no width leaves an orphan slot.
+pub(in crate::app) fn welcome_columns_for(width: f32, tile_count: usize) -> usize {
+    match tile_count {
+        0 => 0,
+        3 => {
+            if !width.is_finite() || width < THREE_COLUMNS_MIN_WIDTH {
+                1
+            } else {
+                3
+            }
+        }
+        _ => welcome_columns(width),
+    }
+}
+
 /// The width of one tile in a grid of `columns` columns that takes `width`
 /// points, with the gaps between them.
 pub(in crate::app) fn tile_width(width: f32, columns: usize) -> f32 {
@@ -43,8 +64,8 @@ pub(in crate::app) fn tile_width(width: f32, columns: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        FOUR_COLUMNS_MIN_WIDTH, MAX_BLOCK_WIDTH, TILE_GAP, TWO_COLUMNS_MIN_WIDTH, page_width, tile_width,
-        welcome_columns,
+        FOUR_COLUMNS_MIN_WIDTH, MAX_BLOCK_WIDTH, THREE_COLUMNS_MIN_WIDTH, TILE_GAP, TWO_COLUMNS_MIN_WIDTH, page_width,
+        tile_width, welcome_columns, welcome_columns_for,
     };
 
     #[test]
@@ -77,5 +98,16 @@ mod tests {
         }
         assert!(tile_width(0.0, 4).abs() <= f32::EPSILON);
         assert!(tile_width(-40.0, 2).abs() <= f32::EPSILON);
+    }
+
+    #[test]
+    fn three_tile_grid_uses_three_columns_or_one_with_no_orphan_slot() {
+        assert_eq!(welcome_columns_for(1200.0, 3), 3);
+        assert_eq!(welcome_columns_for(THREE_COLUMNS_MIN_WIDTH, 3), 3);
+        assert_eq!(welcome_columns_for(THREE_COLUMNS_MIN_WIDTH - 1.0, 3), 1);
+        assert_eq!(welcome_columns_for(400.0, 3), 1);
+        assert_eq!(welcome_columns_for(f32::NAN, 3), 1);
+        assert_eq!(welcome_columns_for(1200.0, 0), 0);
+        assert_eq!(welcome_columns_for(FOUR_COLUMNS_MIN_WIDTH, 4), 4);
     }
 }
