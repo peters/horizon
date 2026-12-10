@@ -30,6 +30,7 @@ mod table;
 mod tool_run;
 mod viewport;
 mod virtual_list;
+pub mod why_strip;
 
 #[cfg(test)]
 mod anchor_tests;
@@ -59,6 +60,8 @@ mod scroll_anim_tests;
 mod scroll_input_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod why_strip_tests;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -281,6 +284,7 @@ pub struct ConversationView {
     id_salt: u64,
     cache: BlockLayoutCache,
     virtual_list: VirtualListState,
+    why_strip: why_strip::WhyStripState,
     toggled_tool_runs: HashSet<BlockId>,
     cached_status: Option<CachedStatusGalley>,
     frame_counter: u64,
@@ -333,6 +337,7 @@ impl ConversationView {
             id_salt,
             cache: BlockLayoutCache::with_limits(cache_capacity, max_bytes),
             virtual_list: VirtualListState::default(),
+            why_strip: why_strip::WhyStripState::default(),
             toggled_tool_runs: HashSet::new(),
             cached_status: None,
             frame_counter: 0,
@@ -367,6 +372,18 @@ impl ConversationView {
     pub fn release_layout_cache(&mut self) {
         self.cache.clear();
         self.cached_status = None;
+        self.why_strip.release_layout_cache();
+    }
+
+    /// Borrow this view's session why-strip state.
+    #[must_use]
+    pub const fn why_strip(&self) -> &why_strip::WhyStripState {
+        &self.why_strip
+    }
+
+    /// Mutably borrow this view's session why-strip state.
+    pub fn why_strip_mut(&mut self) -> &mut why_strip::WhyStripState {
+        &mut self.why_strip
     }
 
     /// Return whether `doc` contains any embed nodes, caching the result per
