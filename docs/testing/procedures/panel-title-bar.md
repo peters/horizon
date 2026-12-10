@@ -12,7 +12,7 @@ owner: horizon
 
 ## 1. Purpose
 
-This procedure proves that the panel head renders and behaves as specified in both themes, for one-row and two-row heads, for every attention and SSH state, across narrow and wide panels, across zoom levels, on mirrored panels, and with the Linux Cast button.
+This procedure proves that the panel head renders and behaves as specified in both themes, for one-row and two-row heads, for every attention and SSH state, across narrow and wide panels, across zoom levels, on mirrored panels, with the Linux Cast button, and with the context readout of a Claude Code panel.
 
 ## 2. Applicability
 
@@ -114,9 +114,45 @@ This procedure proves that the panel head renders and behaves as specified in bo
 
    Result: At 330 wide, the pairs wrap cleanly onto more lines inside the 12 px padding and the `Details` tool drops its word to the three-dot glyph only. Opening **Details** on the shell panel closes the first drawer and shows only the pairs that apply to the shell panel. Pressing `Escape` while the panel has focus closes the drawer without sending Escape to the terminal.
 
+### 5.9 `PTB-09` - Context readout of a Claude Code panel
+
+The readout shows the context size of the last request of the agent and the state of its prompt cache. Horizon reads the two values from the transcript of the Claude Code session. A stand-in for Claude Code is sufficient: the stand-in must send the work hooks of Horizon with an absolute `transcript_path`, and append `assistant` records to that transcript file.
+
+1. Open a Claude Code panel at about 600 wide. Let the session write an `assistant` record with `message.usage` (`input_tokens` 3, `cache_creation_input_tokens` 1000, `cache_read_input_tokens` 230000), `promptCacheRequested` `5m` and a `timestamp` of the current time.
+
+   Result: In less than 2 seconds, row 1 shows `231k` after the session id, in the same small monospace type and dim color as the session id.
+
+2. Wait until 5 minutes after the `timestamp` of the record. Do not touch Horizon.
+
+   Result: The readout changes to `231k cold` in yellow without input. The text stays readable in dark and light themes.
+
+3. Click **Details**.
+
+   Result: The drawer shows a `Context` pair after `Session` with the value `231k tokens, prompt cache ended <time> ago`. The tooltip of the pair says that the next message writes the whole context to the cache again.
+
+4. Append a second `assistant` record with `cache_read_input_tokens` 64000, `promptCacheRequested` `1h` and a `timestamp` of the current time.
+
+   Result: The readout changes to `65k` in the dim color, and the `Context` pair says `65k tokens, prompt cache warm for 59 min`.
+
+5. Append an `assistant` record with `"isSidechain": true` and `cache_read_input_tokens` 900000.
+
+   Result: The readout does not change: a subagent request is not the context of the panel.
+
+6. Append a `system` record with `subtype` `compact_boundary` and `compactMetadata.postTokens` 46965.
+
+   Result: The readout changes to `47k` in the dim color, and the `Context` pair says `47k tokens`.
+
+7. Make the panel narrower until the session id and the readout do not fit together.
+
+   Result: The readout drops first and the session id stays. At a smaller width the session id drops too. No element overlaps.
+
+8. Open a shell panel and a Claude Code panel whose session wrote no `assistant` record.
+
+   Result: The two panels show no readout and no `Context` pair.
+
 ## 6. Pass criteria
 
-- All tasks `PTB-01` through `PTB-08` produce the stated results in dark and light themes.
+- All tasks `PTB-01` through `PTB-09` produce the stated results in dark and light themes.
 - No text, status mark, chip, or button overlaps at any width from 320 to 2000.
 
 ## 7. Cleanup

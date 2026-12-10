@@ -265,6 +265,20 @@ untrusted input.
   (a file basename or the first 40 characters of a command), never full tool
   inputs or file contents. Horizon draws brief fields in egui only and never
   passes them to a shell or child command. In the same bounded transcript scan,
+  `SessionFactsCache` reads an in-memory `AgentContextUse`
+  (`crates/horizon-core/src/agent_work/context_use.rs`) from the last
+  `assistant` record of the main conversation of a Claude Code session: the
+  sum of `input_tokens`, `cache_creation_input_tokens` and
+  `cache_read_input_tokens` of `message.usage`, and the end of the prompt
+  cache lifetime (`timestamp` plus 5 minutes or 1 hour, from
+  `promptCacheRequested` or else from the `cache_creation` counts). A record
+  with a sum of 0, or above `MAX_CONTEXT_TOKENS` (`100_000_000`), gives no
+  value, and a record with `isSidechain` set is not read. A `compact_boundary`
+  record replaces the value with its `compactMetadata.postTokens` and no cache
+  time, or removes the value when that count is absent. Horizon keeps the two
+  numbers in memory only, formats them itself (`231k`, `231k cold`) and draws
+  them in egui in the panel head and the Details drawer; no text of the record
+  is shown or stored. In the same scan,
   `SessionFactsCache` also tracks pending in-memory `PromptDetail` (`detail`,
   `tool`, `harmless`) entries by tool call ID (`PendingPromptCalls`, capped at
   `64` identified entries plus one legacy id-less slot). It removes each call
@@ -496,6 +510,13 @@ untrusted input.
   does not keep the member when the last Horizon of another home exits. A
   model call of another conversation, such as a subagent, does not keep the
   turn of the panel open.
+- **The context readout is an estimate from the transcript.** A program that
+  can write the transcript of a session can make the readout show a wrong size
+  or a wrong cache state; the two numbers change no behavior. An `assistant`
+  record above `MAX_JSONL_LINE_BYTES` is not read, so the readout then shows
+  the request before it. The end of the cache lifetime comes from the time
+  that Claude Code wrote and the lifetime that it asked for: Horizon does not
+  ask the provider, and a clock that changed gives a wrong state.
 - **Manual shells do not register hooks.** When a user starts an agent binary
   inside a `Shell` panel, Horizon uses neither `WorkLaunch` nor
   `title_reports_state`.

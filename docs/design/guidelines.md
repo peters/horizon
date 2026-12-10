@@ -851,8 +851,12 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   focused panel has a 1.5 px `blend(BORDER_SUBTLE, accent, 0.52)` border.
   Row 1 holds the workspace accent dot (radius 3.5), the Inter 13.5 Semibold
   title (`FG` focused, `FG_SOFT` unfocused), an optional plain JetBrains Mono
-  10.5 `FG_DIM` session id after a 10 px gap, one unified attention or SSH
-  status element, and a 28 x 28 close button (`FG_DIM` 9 x 9 cross, `BTN_CLOSE`
+  10.5 `FG_DIM` session id after a 10 px gap, an optional context readout of
+  an agent panel in the same type after one more 10 px gap (the context size
+  of the agent's last request, for example `231k`, in `FG_DIM`; the size and
+  the word `cold`, for example `231k cold`, in `PALETTE_YELLOW` when the prompt
+  cache lifetime of that request ended; the readout drops before the session
+  id when the two do not fit), one unified attention or SSH status element, and a 28 x 28 close button (`FG_DIM` 9 x 9 cross, `BTN_CLOSE`
   with a `blend(PANEL_BG_ALT, FG, 0.08)` radius 6 fill on hover). When row 2
   exists, a single 1 px pixel-snapped `BORDER_SUBTLE` hairline separates row 1
   and row 2 inside the row padding. Row 2 holds word-only `Conversation` and

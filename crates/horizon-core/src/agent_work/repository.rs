@@ -8,6 +8,7 @@ use git2::{Repository, RepositoryState, StatusOptions};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use super::context_use::{AgentContextUse, apply_context_record, line_may_hold_context};
 use super::model_in_use::{AgentModelInUse, line_may_name_model, model_record};
 use crate::util::truncate_chars;
 
@@ -21,21 +22,23 @@ pub const MAX_PULL_REQUEST_NUMBER: u64 = 999_999_999;
 /// Unresolved branch and pull-request metadata from one structured source
 /// (`TurnLedger` or an agent session store), keeping the branch on which a pull
 /// request was recorded so branch switches do not show stale pull requests.
-/// A transcript also gives the model of the agent's last request.
+/// A transcript also gives the model and the context use of the agent's last request.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RawSessionGitFacts {
     pub branch: Option<String>,
     pub pull_request: Option<(u64, Option<String>)>,
     pub model_in_use: Option<AgentModelInUse>,
+    pub context_use: Option<AgentContextUse>,
 }
 
 /// Sanitized Git branch and pull-request label (`PR #<n>`) for an agent panel,
-/// and the model of the agent's last request when its transcript names one.
+/// and the model and the context use of the agent's last request when its transcript gives them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PanelGitFacts {
     pub branch: Option<String>,
     pub pull_request: Option<String>,
     pub model_in_use: Option<AgentModelInUse>,
+    pub context_use: Option<AgentContextUse>,
 }
 
 /// Cleans a Git branch name into a single-line display token without control
@@ -168,6 +171,7 @@ pub fn resolve_panel_git_facts(
         branch,
         pull_request,
         model_in_use: session.model_in_use.clone(),
+        context_use: session.context_use,
     }
 }
 
@@ -434,8 +438,9 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {
     let trimmed = raw.strip_suffix(b"\r").unwrap_or(raw);
     let want_git = line_may_contain_git_facts(trimmed);
     let want_model = line_may_name_model(trimmed);
+    let want_context = line_may_hold_context(trimmed);
     let want_brief = line_may_contain_brief(trimmed);
-    if !want_git && !want_model && !want_brief {
+    if !want_git && !want_model && !want_context && !want_brief {
         return;
     }
     let line = String::from_utf8_lossy(trimmed);
@@ -453,6 +458,9 @@ fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {
         }
         if want_model && let Some(in_use) = model_record(&val) {
             state.facts.model_in_use = Some(in_use);
+        }
+        if want_context {
+            apply_context_record(&mut state.facts.context_use, &val);
         }
     }
     if want_brief {
@@ -732,11 +740,13 @@ mod tests {
             branch: Some("feat/old".into()),
             pull_request: Some((142, Some("feat/old".into()))),
             model_in_use: None,
+            context_use: None,
         };
         let session = RawSessionGitFacts {
             branch: Some("feat/new".into()),
             pull_request: Some((199, Some("feat/new".into()))),
             model_in_use: None,
+            context_use: None,
         };
         for (active, expected_pr) in [
             ("feat/old", Some("PR #142")),
@@ -789,6 +799,57 @@ mod tests {
     }
 
     #[test]
+    fn scan_jsonl_git_facts_follows_the_context_of_the_last_main_request_as_the_transcript_grows() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let tx = dir.path().join("session.jsonl");
+        let request = |read: u64, extra: &str| {
+            format!(
+                "{{{extra}\"message\":{{\"content\":[],\"usage\":{{\"input_tokens\":3,\"cache_creation_input_tokens\":1000,\"cache_read_input_tokens\":{read}}}}},\"type\":\"assistant\",\"promptCacheRequested\":\"5m\",\"timestamp\":\"2026-12-10T12:00:00.000Z\"}}\n"
+            )
+        };
+        let context = |tokens: u64| {
+            Some(AgentContextUse {
+                context_tokens: tokens,
+                cache_expires_at_ms: Some(1_796_904_300_000),
+            })
+        };
+        let mut written = request(200_000, "");
+        written.push_str(&request(900_000, "\"isSidechain\":true,"));
+        written.push_str(
+            "{\"type\":\"assistant\",\"message\":{\"model\":\"<synthetic>\",\"usage\":{\"input_tokens\":0}}}\n",
+        );
+        fs::write(&tx, &written).expect("initial write");
+
+        let mut state = JsonlGitScanState::default();
+        let facts = scan_jsonl_git_facts(&tx, &mut state).expect("facts");
+        assert_eq!(facts.context_use, context(201_003));
+
+        let mut file = fs::OpenOptions::new().append(true).open(&tx).expect("append");
+        let oversized = request(700_000, &format!("\"pad\":\"{}\",", "x".repeat(MAX_JSONL_LINE_BYTES)));
+        std::io::Write::write_all(&mut file, oversized.as_bytes()).expect("append oversized");
+        let facts = scan_jsonl_git_facts(&tx, &mut state).expect("facts");
+        assert_eq!(facts.context_use, context(201_003), "an oversized record is not read");
+
+        std::io::Write::write_all(&mut file, request(64_000, "").as_bytes()).expect("append write");
+        let facts = scan_jsonl_git_facts(&tx, &mut state).expect("facts");
+        assert_eq!(facts.context_use, context(65_003));
+        let panel = resolve_panel_git_facts(None, &RawSessionGitFacts::default(), &facts);
+        assert_eq!(panel.context_use, context(65_003));
+
+        let compaction =
+            "{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"compactMetadata\":{\"postTokens\":46965}}\n";
+        std::io::Write::write_all(&mut file, compaction.as_bytes()).expect("append compaction");
+        let facts = scan_jsonl_git_facts(&tx, &mut state).expect("facts");
+        assert_eq!(
+            facts.context_use,
+            Some(AgentContextUse {
+                context_tokens: 46_965,
+                cache_expires_at_ms: None
+            })
+        );
+    }
+
+    #[test]
     fn scan_jsonl_git_facts_preserves_pr_across_large_appends_cold_starts_and_resets() {
         let dir = tempfile::tempdir().expect("fixture");
         let tx = dir.path().join("session.jsonl");
@@ -805,6 +866,7 @@ mod tests {
             branch: Some("feat/x".into()),
             pull_request: Some((142, Some("feat/x".into()))),
             model_in_use: None,
+            context_use: None,
         };
         assert_eq!(scan_jsonl_git_facts(&tx, &mut state), Some(expected.clone()));
         assert_eq!((state.offset, state.last_scanned_bytes), (initial_len, initial_len));
