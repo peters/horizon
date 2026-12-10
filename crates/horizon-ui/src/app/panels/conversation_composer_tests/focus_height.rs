@@ -51,6 +51,26 @@ fn pointer_step(pos: Pos2, pressed: bool) -> Vec<Event> {
     ]
 }
 
+#[cfg(target_os = "linux")]
+fn casting_settled(app: &HorizonApp) -> bool {
+    !app.casting.pairing_loading() && !app.casting.claims_outstanding()
+}
+
+#[cfg(not(target_os = "linux"))]
+const fn casting_settled(_app: &HorizonApp) -> bool {
+    true
+}
+
+#[cfg(target_os = "linux")]
+fn is_casting_poll_source(loc: &str) -> bool {
+    loc.contains("app/casting/capture.rs")
+}
+
+#[cfg(not(target_os = "linux"))]
+const fn is_casting_poll_source(_loc: &str) -> bool {
+    false
+}
+
 fn wait_for_panels_settled(ctx: &egui::Context, app: &mut HorizonApp, panel_ids: &[PanelId]) {
     for &id in panel_ids {
         let _ = wait_for_doc(ctx, app, id);
@@ -67,8 +87,8 @@ fn wait_for_panels_settled(ctx: &egui::Context, app: &mut HorizonApp, panel_ids:
             && !app.named_secrets.is_busy()
             && !app.browser_create_host.io.busy()
             && !app.session_pickup.is_pending()
-            && !app.casting.pairing_loading()
-            && !app.casting.claims_outstanding();
+            && !app.remote_hosts_refresh_in_flight
+            && casting_settled(app);
         if conv_settled && bg_settled {
             app.settle_browser_host_io();
             app.last_panel_output_at = None;
@@ -468,7 +488,7 @@ fn assert_only_background_host_poll(ctx: &egui::Context, step: usize, delay: Dur
     let only_host_poll = !causes.is_empty()
         && causes.iter().all(|cause| {
             let loc = format!("{cause:?}").replace('\\', "/");
-            loc.contains("app/lifecycle.rs") || loc.contains("app/casting/capture.rs")
+            loc.contains("app/lifecycle.rs") || is_casting_poll_source(&loc)
         });
     assert!(
         only_host_poll,
