@@ -9,9 +9,12 @@
 mod anchors;
 pub mod composer;
 pub mod composer_keys;
+pub mod composer_messages;
 mod extract;
 mod grid_copy;
+pub mod model_picker;
 mod scroll_tracker;
+pub mod stop_guard;
 pub mod stop_recovery;
 mod worker;
 pub mod write_machine;
@@ -108,6 +111,17 @@ impl Panel {
         &mut self.conversation
     }
 
+    /// Per-panel record of the last Stop, for the Stop window.
+    #[must_use]
+    pub const fn stop_guard(&self) -> &StopGuard {
+        self.conversation.stop_guard()
+    }
+
+    /// Mutable accessor for this panel's Stop guard.
+    pub fn stop_guard_mut(&mut self) -> &mut StopGuard {
+        self.conversation.stop_guard_mut()
+    }
+
     /// Update this panel's conversation source against its live terminal, if any.
     pub fn update_conversation(&mut self, worker: &ConversationWorker, visible: bool, in_conversation_view: bool) {
         if let Some(terminal) = self.content.terminal() {
@@ -166,8 +180,8 @@ pub use composer::{
     ExpectedPanelStates, MAX_CLEAR_PRESSES_PER_ROUND, MAX_CLEAR_ROUNDS, PanelAgentState, RemoteTerminalInputKind,
     STOP_CLEAR_BYTE, STOP_CLEAR_OBSERVE_STEP, STOP_RESTORE_OBSERVE_WINDOW, StepAdvanceOutcome, StopPromptRecovery,
     StopRecoveryStep, active_permission, active_question, check_input_field_for_composer_send, clear_bytes_for_lines,
-    clear_presses_for_lines, derive_agent_state, field_text_is_sent_prefix, field_text_matches_sent,
-    interrupt_bytes_for_agent, plan_composer_action, plan_composer_action_with_context,
+    clear_presses_for_lines, derive_agent_state, derive_agent_state_with_status, field_text_is_sent_prefix,
+    field_text_matches_sent, interrupt_bytes_for_agent, plan_composer_action, plan_composer_action_with_context,
     plan_composer_action_with_prompt, plan_composer_key_rule, plan_composer_messages, plan_forwarded_key,
     plan_panel_submit, plan_panel_submit_with_input_field, plan_permission_option_bytes, plan_question_option_bytes,
     plan_question_skip_bytes, plan_question_submit_bytes, plan_question_tab_switch_bytes, strip_bracketed_paste,
@@ -180,7 +194,18 @@ pub use extract::{
     CONVERSATION_PARSE_WINDOW, GridSnapshot, conversation_lock_row_budget, extract_grid_snapshot,
     extract_grid_snapshot_from_term, extract_terminal_lines,
 };
+pub use model_picker::{
+    EffortChoice, MODEL_CHANGE_FAILURE_WINDOW, MODEL_CHANGE_SETTLE_WINDOW, ModelChangeState, ModelChipState,
+    ModelPickerRequest, ModelRowAction, ModelSelection, ModelSwitchDecision, ModelSwitchInput, ModelSwitchRefusal,
+    chip_state, current_label, decide_model_switch, effective_selection, effort_choices, effort_for_model_change,
+    effort_name, main_models, match_current_label, model_switch_state_refusal, model_switch_step_state_allowed,
+    more_models, option_name, plain_effort_name, row_action,
+};
 pub use scroll_tracker::ConversationScrollTracker;
+pub use stop_guard::{
+    InterruptDecision, InterruptPath, OutgoingPanelAction, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, StopGuard,
+    active_status_text, classify_interrupt_like_action, decide_interrupt, is_interrupt_like_terminal_bytes,
+};
 pub use worker::{CONVERSATION_WORKER_QUEUE_LIMIT, ConversationWorker, RepaintHook};
 
 pub(crate) use worker::{BuildOutcome, BuildRequest};
@@ -244,6 +269,7 @@ pub struct ConversationSource {
     repaint: Option<RepaintHook>,
     attached_files: Vec<PathBuf>,
     attached_files_version: u64,
+    stop_guard: StopGuard,
 }
 
 impl std::fmt::Debug for ConversationSource {
@@ -285,7 +311,27 @@ impl ConversationSource {
             repaint: None,
             attached_files: Vec::new(),
             attached_files_version: 0,
+            stop_guard: StopGuard::new(),
         }
+    }
+
+    /// Per-panel record of the last Stop, for the Stop window.
+    #[must_use]
+    pub const fn stop_guard(&self) -> &StopGuard {
+        &self.stop_guard
+    }
+
+    /// Mutable accessor for this panel's Stop guard.
+    pub fn stop_guard_mut(&mut self) -> &mut StopGuard {
+        &mut self.stop_guard
+    }
+
+    /// Whether the latest conversation document has an active permission
+    /// prompt, question card, or agent overlay open.
+    #[must_use]
+    pub fn has_active_card_or_overlay(&self) -> bool {
+        let doc = self.current();
+        active_permission(doc.as_deref()).is_some() || active_question(doc.as_deref()).is_some()
     }
 
     /// Record a file path dropped or pasted by the person in this panel.
@@ -550,6 +596,7 @@ impl ConversationSource {
         self.last_submitted_at = None;
         self.reply_tx = None;
         self.reply_rx = None;
+        self.stop_guard.reset();
         if let Some(worker) = worker {
             worker.cancel_panel(self.panel_id);
         }

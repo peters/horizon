@@ -7,12 +7,11 @@ use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::sync::SyncAgentModelCatalog;
 use horizon_core::{
-    AppShortcuts, Config, ConversationWorker, Panel, PanelAgentState, PanelId, PanelKind, PanelView, RepaintHook,
-    ShortcutBinding, Terminal,
+    AppShortcuts, Config, ConversationWorker, ModelChangeState, Panel, PanelAgentState, PanelId, PanelKind, PanelView,
+    RepaintHook, ShortcutBinding, Terminal,
 };
 
 use crate::conversation_composer::ComposerWidgetState;
-use crate::conversation_composer::model_picker_rules::ModelChangeState;
 use crate::conversation_view::ConversationView;
 use crate::input::TerminalInputEvent;
 use crate::primary_selection::PrimarySelection;
@@ -79,6 +78,7 @@ pub(super) struct ConversationBodyContext<'a> {
     pub(super) repaint_hook: &'a RepaintHook,
     pub(super) pending_actions: &'a mut Option<PendingComposerFrameActions>,
     pub(super) frame_index: u64,
+    pub(super) remote_sync: Option<(&'a horizon_core::sync::SyncSubscriber, &'a str, &'a str)>,
 }
 
 fn show_sync_placeholder_body(ui: &mut egui::Ui, panel_name: &str, placeholder: &horizon_core::SyncPlaceholderState) {
@@ -166,6 +166,7 @@ pub(super) fn show_panel_body_contents(
                     conv.embed_opener,
                     conv.repaint_hook,
                     conv.frame_index,
+                    conv.remote_sync,
                     body_context.terminal_scrollbar_bottom_clearance,
                     body_context.terminal_resize_locked,
                     terminal_keyboard_context(&mut body_context),
@@ -363,15 +364,24 @@ impl HorizonApp {
                             let conversation_image_caches = &mut self.panel_render_caches.conversation_image_caches;
                             let conversation_image_worker = &self.conversation_image_worker;
                             let conversation_embed_opener = &self.conversation_embed_opener;
+                            let remote_sync_key = self.sync.remote_panel_key(panel_id);
+                            let remote_sync_sub = self.sync.subscriber();
                             let conversation = conversation_repaint.as_ref().and_then(|repaint_hook| {
                                 (panel.effective_view(true) == PanelView::Conversation).then(|| {
-                                    let model_catalog =
-                                        self.sync.agent_model_catalog(Config::to_sync_panel_kind(panel.kind));
-                                    let model_in_use = self
-                                        .attention
-                                        .git_facts(&panel.local_id)
-                                        .and_then(|facts| facts.model_in_use.clone());
-                                    let model_change = self.sync.local_model_changes.get(&panel_id).cloned();
+                                    let is_local = remote_sync_key.is_none();
+                                    let model_catalog = is_local
+                                        .then(|| self.sync.agent_model_catalog(Config::to_sync_panel_kind(panel.kind)))
+                                        .flatten();
+                                    let model_in_use = is_local
+                                        .then(|| {
+                                            self.attention
+                                                .git_facts(&panel.local_id)
+                                                .and_then(|facts| facts.model_in_use.clone())
+                                        })
+                                        .flatten();
+                                    let model_change = is_local
+                                        .then(|| self.sync.local_model_changes.get(&panel_id).cloned())
+                                        .flatten();
                                     ConversationBodyContext {
                                         view: self
                                             .panel_render_caches
@@ -394,6 +404,9 @@ impl HorizonApp {
                                         repaint_hook,
                                         pending_actions: &mut pending_composer_actions,
                                         frame_index: conversation_frame_index,
+                                        remote_sync: remote_sync_sub
+                                            .zip(remote_sync_key.as_ref())
+                                            .map(|(sub, key)| (sub, key.0.as_str(), key.1.as_str())),
                                     }
                                 })
                             });

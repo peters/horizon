@@ -2,13 +2,44 @@ use std::collections::VecDeque;
 
 use alacritty_terminal::term::TermMode;
 use egui::Key;
-use horizon_core::{Panel, PanelKind, ShortcutBinding, ShortcutKey, ShortcutModifiers, SshConnectionStatus};
+use horizon_core::{
+    InterruptDecision, InterruptPath, OutgoingPanelAction, Panel, PanelKind, ShortcutBinding, ShortcutKey,
+    ShortcutModifiers, SshConnectionStatus, classify_interrupt_like_action,
+};
 
 use super::super::ime::{prepare_terminal_keyboard_events, store_terminal_ime_enabled, terminal_ime_enabled};
 use super::super::{PendingTerminalPathPaste, TerminalKeyboardContext};
 use crate::app::shortcuts::shortcut_event_matches;
 use crate::input::{self, TerminalInputEvent};
 use crate::primary_selection::PrimarySelection;
+
+#[cfg(test)]
+const TEST_STOP_GUARD_CLOCK_KEY: &str = "horizon_test_stop_guard_now";
+
+/// Current monotonic clock for [`horizon_core::StopGuard`] checks.
+/// In production this is `Instant::now()`; tests can inject a deterministic
+/// clock via [`set_test_stop_guard_now`].
+#[must_use]
+pub(crate) fn stop_guard_now(ctx: &egui::Context) -> std::time::Instant {
+    #[cfg(test)]
+    {
+        if let Some(Some(now)) =
+            ctx.data(|data| data.get_temp::<Option<std::time::Instant>>(egui::Id::unique(TEST_STOP_GUARD_CLOCK_KEY)))
+        {
+            return now;
+        }
+    }
+    let _ = ctx;
+    std::time::Instant::now()
+}
+
+/// Inject or clear a deterministic clock for [`stop_guard_now`] in UI tests.
+#[cfg(test)]
+pub(crate) fn set_test_stop_guard_now(ctx: &egui::Context, now: Option<std::time::Instant>) {
+    ctx.data_mut(|data| {
+        data.insert_temp(egui::Id::unique(TEST_STOP_GUARD_CLOCK_KEY), now);
+    });
+}
 
 pub(crate) const SSH_RECONNECT_SHORTCUT: ShortcutBinding =
     ShortcutBinding::new(ShortcutModifiers::PRIMARY_SHIFT, ShortcutKey::Letter('R'));
@@ -26,6 +57,12 @@ pub(crate) fn handle_terminal_keyboard_input(
     }
 
     let panel_id = panel.id;
+    let now = stop_guard_now(ui.ctx());
+    let card_or_overlay_open = panel.conversation().has_active_card_or_overlay();
+    let terminal_interrupt_allowed = panel
+        .stop_guard()
+        .decide_interrupt(InterruptPath::for_terminal_handler(card_or_overlay_open), now)
+        != InterruptDecision::Swallow;
     let Some(terminal) = panel.terminal_mut() else {
         return false;
     };
@@ -39,6 +76,8 @@ pub(crate) fn handle_terminal_keyboard_input(
         mode,
         forwarder: KeyboardInputForwarder::default(),
         ime_enabled,
+        card_or_overlay_open,
+        terminal_interrupt_allowed,
         keyboard,
     };
 
@@ -52,18 +91,20 @@ pub(crate) fn handle_terminal_keyboard_input(
     }
 
     let emission = dispatch.forwarder.finish();
-    if !emission.bytes.is_empty()
-        && !dispatch.keyboard.input_blocked
-        && let Some(now) = dispatch.keyboard.predictive_echo_now
-    {
-        record_predicted_bytes(dispatch.terminal, &emission.bytes, now);
+    if dispatch.allows_terminal_bytes(&emission.bytes) {
+        if !emission.bytes.is_empty()
+            && !dispatch.keyboard.input_blocked
+            && let Some(now) = dispatch.keyboard.predictive_echo_now
+        {
+            record_predicted_bytes(dispatch.terminal, &emission.bytes, now);
+        }
+        write_or_block(
+            dispatch.terminal,
+            &emission.bytes,
+            dispatch.keyboard.input_blocked,
+            dispatch.keyboard.input_blocked_triggered,
+        );
     }
-    write_or_block(
-        dispatch.terminal,
-        &emission.bytes,
-        dispatch.keyboard.input_blocked,
-        dispatch.keyboard.input_blocked_triggered,
-    );
 
     store_terminal_ime_enabled(ui, terminal_id, dispatch.ime_enabled);
 
@@ -77,6 +118,8 @@ struct KeyboardDispatch<'a, 'b> {
     mode: TermMode,
     forwarder: KeyboardInputForwarder,
     ime_enabled: bool,
+    card_or_overlay_open: bool,
+    terminal_interrupt_allowed: bool,
     keyboard: &'a mut TerminalKeyboardContext<'b>,
 }
 
@@ -96,11 +139,13 @@ impl KeyboardDispatch<'_, '_> {
                     self.ime_enabled = false;
                 }
                 let emission = self.forwarder.on_text(text, self.mode);
-                if emission.clears_selection && !self.keyboard.input_blocked {
-                    self.terminal.clear_selection();
+                if self.allows_terminal_bytes(&emission.bytes) {
+                    if emission.clears_selection && !self.keyboard.input_blocked {
+                        self.terminal.clear_selection();
+                    }
+                    self.record_predicted_text(text, &emission.bytes);
+                    self.write_or_block(&emission.bytes);
                 }
-                self.record_predicted_text(text, &emission.bytes);
-                self.write_or_block(&emission.bytes);
             }
             egui::Event::Paste(text) => return self.handle_paste(text),
             // A terminal takes text, so a clipboard image becomes a private PNG
@@ -117,8 +162,10 @@ impl KeyboardDispatch<'_, '_> {
             }
             egui::Event::Copy => {
                 if event.is_plain_ctrl_c_copy_command() {
-                    self.terminal.reset_mirror_predictor();
-                    self.write_or_block(&[3]);
+                    if self.allows_terminal_bytes(&[3]) {
+                        self.terminal.reset_mirror_predictor();
+                        self.write_or_block(&[3]);
+                    }
                 } else if let Some(text) = take_selection_for_copy(self.terminal) {
                     self.keyboard.primary_selection.copy(&text);
                     self.ui.ctx().copy_text(text);
@@ -157,8 +204,10 @@ impl KeyboardDispatch<'_, '_> {
                     }
                 } else {
                     let emission = self.forwarder.on_key(event, self.mode);
-                    self.record_predicted_key(*key, *pressed, *modifiers, &emission.bytes);
-                    self.write_or_block(&emission.bytes);
+                    if self.allows_terminal_bytes(&emission.bytes) {
+                        self.record_predicted_key(*key, *pressed, *modifiers, &emission.bytes);
+                        self.write_or_block(&emission.bytes);
+                    }
                 }
             }
             _ => {
@@ -173,10 +222,12 @@ impl KeyboardDispatch<'_, '_> {
                         extra_modifiers,
                         self.mode,
                     );
-                    if !emission.bytes.is_empty() && pressed && self.keyboard.predictive_echo_now.is_some() {
-                        self.terminal.reset_mirror_predictor();
+                    if self.allows_terminal_bytes(&emission.bytes) {
+                        if !emission.bytes.is_empty() && pressed && self.keyboard.predictive_echo_now.is_some() {
+                            self.terminal.reset_mirror_predictor();
+                        }
+                        self.write_or_block(&emission.bytes);
                     }
-                    self.write_or_block(&emission.bytes);
                 }
             }
         }
@@ -235,6 +286,15 @@ impl KeyboardDispatch<'_, '_> {
         } else {
             self.terminal.reset_mirror_predictor();
         }
+    }
+
+    fn allows_terminal_bytes(&self, bytes: &[u8]) -> bool {
+        classify_interrupt_like_action(OutgoingPanelAction::TerminalBytes {
+            bytes,
+            card_or_overlay_open: self.card_or_overlay_open,
+        })
+        .is_none()
+            || self.terminal_interrupt_allowed
     }
 
     fn write_or_block(&mut self, bytes: &[u8]) {

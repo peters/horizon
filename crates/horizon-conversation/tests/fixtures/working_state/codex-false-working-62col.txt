@@ -1,0 +1,18 @@
+\x1b[48;2;53;56;64m
+\x1b[1;2m› \x1b[0m\x1b[48;2;53;56;64mReply with ONLY two items: 1) prose line with U+273D
+  followed by ' esc to interrupt' 2) a fenced code block
+  containing U+273B followed by ' Working (12s) esc to
+  interrupt'.
+
+
+\x1b[2m\x1b[49m• \x1b[0m✽ esc to interrupt
+
+  ✻ Working (12s) esc to interrupt
+
+\x1b[2m  Worked for 2s · 3:08 PM\x1b[0m
+
+──────────────────────────────────────────────────────────────
+\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m
+──────────────────────────────────────────────────────────────
+  \x1b[38;2;246;226;183mGPT-6.2-Sol default\x1b[38;2;140;145;155m · /home/demo/tide-pool\x1b[39m
+  \x1b[1m←\x1b[0m for agents · \x1b[1m?\x1b[0m for shortcuts

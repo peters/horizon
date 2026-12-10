@@ -1,0 +1,8 @@
+❯ Check the tide-pool README.
+
+* Hashing… (running UserPromptSubmit hooks… 0/2 · 0s)
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ▸▸ auto mode on (shift+tab to cycle)                      ctrl+g to edit in Vim

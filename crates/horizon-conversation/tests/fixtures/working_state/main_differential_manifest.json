@@ -1,0 +1,700 @@
+[
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c1-conversation.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c13-box-1-two-rules.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c13-box-2-three-rules-label.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c13-box-3-status-present.txt",
+    "main_working": true
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c13-box-4-status-absent.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c13-box-5-top-rule-only.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c14-agent-code-calls.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c14-agent-ends-with-call-more.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c14-agent-ends-with-call.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c14-agent-ends-with-list-call.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c14-agent-ends-with-type-call.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c14-agent-marker-blank.txt",
+    "main_working": true
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c14-agent-marker-shown-again.txt",
+    "main_working": true
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c14-agent-marker-shown.txt",
+    "main_working": true
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c14-agent-unclosed-call.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c14-person-ends-with-call.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c14-person-two-paragraphs.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c14-tool-marker-blank.txt",
+    "main_working": true
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c14-tool-marker-shown-again.txt",
+    "main_working": true
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c14-tool-marker-shown.txt",
+    "main_working": true
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c15-agent-quote.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c17-input-draft.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c17-notices.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "agy",
+    "dir": "terminal",
+    "file": "c18-agy-draft.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "agy",
+    "dir": "terminal",
+    "file": "c18-agy.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "codex",
+    "dir": "terminal",
+    "file": "c18-codex-draft.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "codex",
+    "dir": "terminal",
+    "file": "c18-codex.txt",
+    "main_working": true
+  },
+  {
+    "agent_kind": "grok",
+    "dir": "terminal",
+    "file": "c18-grok-draft.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "grok",
+    "dir": "terminal",
+    "file": "c18-grok.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "pi",
+    "dir": "terminal",
+    "file": "c18-pi-article.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "pi",
+    "dir": "terminal",
+    "file": "c18-pi-dark.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "pi",
+    "dir": "terminal",
+    "file": "c18-pi-draft.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "pi",
+    "dir": "terminal",
+    "file": "c18-pi-light.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "pi",
+    "dir": "terminal",
+    "file": "c18-pi-tool-dark.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "pi",
+    "dir": "terminal",
+    "file": "c18-pi-tool-light.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "agy",
+    "dir": "terminal",
+    "file": "c20-agy-layout.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c20-claude-layout.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "codex",
+    "dir": "terminal",
+    "file": "c20-codex-layout.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c21-claude-wrapped-table.txt",
+    "main_working": true
+  },
+  {
+    "agent_kind": "grok",
+    "dir": "terminal",
+    "file": "c22-agy-tip-interrupted.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c23-claude-inline.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "codex",
+    "dir": "terminal",
+    "file": "c23-codex-inline.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c25-claude-start-screen.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c26-claude-plain-answer.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c27-claude-perm-bash-open.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c28-claude-perm-edit-open.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c29-claude-scrollback-redraw.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "c3-lists-and-tables.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "agy",
+    "dir": "terminal",
+    "file": "c5-shell.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-after-clear.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-after-compact.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-long-33turns.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-model-confirmed.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-model-picker-expanded.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-model-picker-open.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-overlays-dismissed.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-perm-plan-approval.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-perm-webfetch.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-plain-turn1.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-question-ask-after.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-question-ask-open.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-question-mq-after-left.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-question-mq-down-tab1.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-question-mq-open.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-question-mq-review.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-question-mq-tab2.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-question-multi-next.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-question-multi-open.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-question-multi-review.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-resumed.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-scrollback-turn1.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-sent-images.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-start-notices.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-status-overlay.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-stop-a-before-reply.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-stop-b-streaming.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-stop-c-tool.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "claude-stop-d-queued.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "codex",
+    "dir": "terminal",
+    "file": "codex-effort-picker-open.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "codex",
+    "dir": "terminal",
+    "file": "codex-model-confirmed.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "codex",
+    "dir": "terminal",
+    "file": "codex-model-picker-open.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "codex",
+    "dir": "terminal",
+    "file": "codex-perm-command-open.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "codex",
+    "dir": "terminal",
+    "file": "codex-plain-answer-links.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "codex",
+    "dir": "terminal",
+    "file": "codex-start-screen.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "codex",
+    "dir": "terminal",
+    "file": "codex-stop-a-before-reply.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "codex",
+    "dir": "terminal",
+    "file": "codex-stop-a-next.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "codex",
+    "dir": "terminal",
+    "file": "codex-streaming-busy.txt",
+    "main_working": true
+  },
+  {
+    "agent_kind": "codex",
+    "dir": "terminal",
+    "file": "codex-tool-rows.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "agy",
+    "dir": "terminal",
+    "file": "q1-single-two-options.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "q10-first-shore.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "q11-last-color.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "q12-review-color.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "q13-last-colors.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "q14-review-colors.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "q15-review-text.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "q16-only-shapes.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "q17-review-shapes.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "q2-single-four-options.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "agy",
+    "dir": "terminal",
+    "file": "q3-multi-select.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "q4-two-questions.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "q5-cut-in-middle.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "q6-multi-long-question.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "q7-review.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "q8-answered-tab.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "q9-border-under-footer.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "terminal",
+    "file": "status-and-premarker.txt",
+    "main_working": true
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "working_state",
+    "file": "claude-case96-asterisk-12line-draft.txt",
+    "main_working": true
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "working_state",
+    "file": "claude-case96-asterisk-5line-draft.txt",
+    "main_working": true
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "working_state",
+    "file": "claude-false-working-120col.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "working_state",
+    "file": "claude-false-working-62col.txt",
+    "main_working": false
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "working_state",
+    "file": "claude-hooks-asterisk-spinner.txt",
+    "main_working": true
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "working_state",
+    "file": "claude-todos-20rows.txt",
+    "main_working": true
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "working_state",
+    "file": "claude-todos-3rows.txt",
+    "main_working": true
+  },
+  {
+    "agent_kind": "claude",
+    "dir": "working_state",
+    "file": "claude-todos-6rows.txt",
+    "main_working": true
+  },
+  {
+    "agent_kind": "codex",
+    "dir": "working_state",
+    "file": "codex-false-working-120col.txt",
+    "main_working": true,
+    "proved_false_working_reason": "Idle Codex answer at 120 cols quoting `\u273d esc to interrupt` and `\u273b Working (12s) esc to interrupt` above completed `Worked for` marker and idle `? for shortcuts` footer."
+  },
+  {
+    "agent_kind": "codex",
+    "dir": "working_state",
+    "file": "codex-false-working-62col.txt",
+    "main_working": true,
+    "proved_false_working_reason": "Idle Codex answer at 62 cols quoting `\u273d esc to interrupt` and `\u273b Working (12s) esc to interrupt` above completed `Worked for` marker and idle `? for shortcuts` footer."
+  }
+]

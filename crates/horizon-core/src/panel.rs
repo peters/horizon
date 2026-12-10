@@ -16,7 +16,7 @@ use serde::Deserialize;
 
 use crate::agent_definition;
 use crate::agent_work::ResumePolicy;
-use crate::agents::{AGENT_WORKING_SCAN_ROWS, AgentStatus, is_agent_working_line};
+use crate::agents::{AGENT_WORKING_SCAN_ROWS, AgentStatus, detect_agent_status_from_bottom_lines};
 use crate::browser::BrowserPanelState;
 use crate::error::Result;
 use crate::runtime_state::{AgentSessionBinding, PanelTemplateRef, RemoteWorkspaceReference};
@@ -962,15 +962,8 @@ impl Panel {
         let Some(terminal) = self.content.terminal() else {
             return AgentStatus::Idle;
         };
-        if terminal
-            .bottom_lines_text(AGENT_WORKING_SCAN_ROWS)
-            .iter()
-            .any(|line| is_agent_working_line(line))
-        {
-            AgentStatus::Working
-        } else {
-            AgentStatus::Idle
-        }
+        let bottom = terminal.bottom_lines_text(AGENT_WORKING_SCAN_ROWS);
+        detect_agent_status_from_bottom_lines(&bottom)
     }
 
     fn should_track_live_cwd(&self) -> bool {

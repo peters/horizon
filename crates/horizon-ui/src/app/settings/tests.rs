@@ -787,11 +787,20 @@ fn moved_settings_in_workspaces_agents_and_general_write_config_fields() {
     assert_eq!(app.template_config.features.keep_agents_through_restart, !initial_keep);
 
     let initial_conv = app.template_config.features.conversation_view;
+    assert!(initial_conv, "conversation_view must default to true");
     let output = window_frame(&ctx, &mut app, viewport, Vec::new());
     let conv_sw = find_switch_near_label(&output, "Conversation view for agent panels");
     let _ = window_frame(&ctx, &mut app, viewport, click_at(conv_sw));
     let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
     assert_eq!(app.template_config.features.conversation_view, !initial_conv);
+    app.save_settings();
+    app.wait_for_settings_io();
+    let reloaded = Config::load(Some(&app.config_path)).expect("reload store after turning off conversation_view");
+    assert_eq!(reloaded.version, Config::default().version);
+    assert!(
+        !reloaded.features.conversation_view,
+        "turning off conversation_view in Settings must persist explicit false across reloads"
+    );
 }
 
 #[test]

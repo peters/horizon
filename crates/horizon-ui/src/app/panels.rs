@@ -23,6 +23,7 @@ pub(super) use brief_chrome::PanelBriefGalleyCache;
 #[cfg(test)]
 pub(in crate::app) use brief_chrome::PromptDispatchTarget;
 mod conversation_body;
+mod remote_conversation_images;
 pub(crate) use conversation_body::{
     ConversationEmbedOpener, PanelConversationImageCache, default_conversation_embed_opener,
 };
@@ -580,6 +581,8 @@ impl HorizonApp {
                         let conversation_worker = &self.conversation_worker;
                         let conversation_image_worker = &self.conversation_image_worker;
                         let conversation_embed_opener = &self.conversation_embed_opener;
+                        let remote_sync_key = self.sync.remote_panel_key(panel_id);
+                        let remote_sync_sub = self.sync.subscriber();
                         if let Some(panel) = board.panel_mut(panel_id) {
                             let grid_cache = if panel.terminal().is_some() {
                                 Some(terminal_grid_cache.entry(panel_id).or_default())
@@ -599,14 +602,24 @@ impl HorizonApp {
                                 });
                             let conversation = conversation_repaint.as_ref().and_then(|repaint_hook| {
                                 (panel.effective_view(true) == PanelView::Conversation).then(|| {
-                                    let model_catalog = self
-                                        .sync
-                                        .agent_model_catalog(horizon_core::Config::to_sync_panel_kind(panel.kind));
-                                    let model_in_use = self
-                                        .attention
-                                        .git_facts(&panel.local_id)
-                                        .and_then(|facts| facts.model_in_use.clone());
-                                    let model_change = self.sync.local_model_changes.get(&panel_id).cloned();
+                                    let is_local = remote_sync_key.is_none();
+                                    let model_catalog = is_local
+                                        .then(|| {
+                                            self.sync.agent_model_catalog(horizon_core::Config::to_sync_panel_kind(
+                                                panel.kind,
+                                            ))
+                                        })
+                                        .flatten();
+                                    let model_in_use = is_local
+                                        .then(|| {
+                                            self.attention
+                                                .git_facts(&panel.local_id)
+                                                .and_then(|facts| facts.model_in_use.clone())
+                                        })
+                                        .flatten();
+                                    let model_change = is_local
+                                        .then(|| self.sync.local_model_changes.get(&panel_id).cloned())
+                                        .flatten();
                                     ConversationBodyContext {
                                         view: conversation_views
                                             .entry(panel_id)
@@ -623,6 +636,9 @@ impl HorizonApp {
                                         repaint_hook,
                                         pending_actions: &mut pending_composer_actions,
                                         frame_index: conversation_frame_index,
+                                        remote_sync: remote_sync_sub
+                                            .zip(remote_sync_key.as_ref())
+                                            .map(|(sub, key)| (sub, key.0.as_str(), key.1.as_str())),
                                     }
                                 })
                             });

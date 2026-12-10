@@ -13,8 +13,10 @@ use super::super::input;
 use super::super::primary_selection::PrimarySelection;
 
 use self::frame_events::{LocalSelectionEventTracker, PointerFrameEvents, pointer_event_targets_rect, transform_pos};
-pub(crate) use self::keyboard::SSH_RECONNECT_SHORTCUT;
 pub(super) use self::keyboard::handle_terminal_keyboard_input;
+#[cfg(test)]
+pub(crate) use self::keyboard::set_test_stop_guard_now;
+pub(crate) use self::keyboard::{SSH_RECONNECT_SHORTCUT, stop_guard_now};
 pub(super) use self::routing::pty_mouse_reporting_enabled;
 use self::routing::{
     pointer_button_event_needs_handling, pointer_button_opens_osc8_hyperlink, pointer_button_routes_to_pty_mouse,

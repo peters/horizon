@@ -1768,5 +1768,225 @@
     "checks": [
       "CONV-28"
     ]
+  },
+  {
+    "file": "claude-model-confirm-dialog.txt",
+    "expected": "claude-model-confirm-dialog.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-30",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-model-confirmed-expanded.txt",
+    "expected": "claude-model-confirmed-expanded.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-model-session-only.txt",
+    "expected": "claude-model-session-only.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-rewind-overlay.txt",
+    "expected": "claude-rewind-overlay.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-30",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-long-60turns.txt",
+    "expected": "claude-long-60turns.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-effort-confirm-and-dismiss.txt",
+    "expected": "claude-effort-confirm-and-dismiss.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-bash-model-spoof.txt",
+    "expected": "claude-bash-model-spoof.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-resize-repaint-seam.txt",
+    "expected": "claude-resize-repaint-seam.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-partial-banner-repaint.txt",
+    "expected": "claude-partial-banner-repaint.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-resize-orphan-echo-seam.txt",
+    "expected": "claude-resize-orphan-echo-seam.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-resize-r6-conv-62.txt",
+    "expected": "claude-resize-r6-conv-62.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-resize-r6-conv-120.txt",
+    "expected": "claude-resize-r6-conv-120.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-resize-r18-conv-62.txt",
+    "expected": "claude-resize-r18-conv-62.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-resize-r18-conv-120.txt",
+    "expected": "claude-resize-r18-conv-120.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-resize-r18-term-62.txt",
+    "expected": "claude-resize-r18-term-62.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-resize-r18-term-120.txt",
+    "expected": "claude-resize-r18-term-120.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-resize-r18-term-62-orphan-wrap.txt",
+    "expected": "claude-resize-r18-term-62-orphan-wrap.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
   }
 ]

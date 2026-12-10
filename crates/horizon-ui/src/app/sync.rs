@@ -117,12 +117,11 @@ pub(super) struct SyncController {
     home_fit_leases: HashMap<PanelId, actions::HomeFitLease>,
     model_switches: Vec<actions::ModelSwitchJob>,
     local_agent_models: Option<horizon_core::sync::AgentModelCache>,
-    pub(in crate::app) local_model_changes:
-        HashMap<PanelId, crate::conversation_composer::model_picker_rules::ModelChangeState>,
+    pub(in crate::app) local_model_changes: HashMap<PanelId, horizon_core::ModelChangeState>,
     file_opens: file_open::MirrorFileOpens,
     file_uploads: file_upload::MirrorFileUploads,
     #[cfg(test)]
-    test_agent_catalogs: Vec<horizon_core::sync::SyncAgentModelCatalog>,
+    pub(in crate::app) test_agent_catalogs: Vec<horizon_core::sync::SyncAgentModelCatalog>,
     away_fitted_panels: HashMap<PanelId, actions::AwayFitLease>,
     remote_panel_sizes: HashMap<PanelId, [f32; 2]>,
     geometry_holds: geometry_hold::GeometryHolds,
@@ -131,6 +130,11 @@ pub(super) struct SyncController {
 }
 
 impl SyncController {
+    /// Whether a model switch job is currently active for `panel_id`.
+    pub(in crate::app) fn has_active_model_switch(&self, panel_id: PanelId) -> bool {
+        self.model_switches.iter().any(|job| job.panel_id() == panel_id)
+    }
+
     /// Cached list of locally available Sync v2 browser engine wire values,
     /// computed once per controller from `BackendKind::availability`.
     pub(in crate::app::sync) fn available_browser_engines(&mut self) -> Vec<i32> {
@@ -180,6 +184,10 @@ impl SyncController {
         self.panels
             .iter()
             .find_map(|(key, &(pid, _, _))| (pid == panel_id).then(|| key.clone()))
+    }
+
+    pub(in crate::app) fn subscriber(&self) -> Option<&SyncSubscriber> {
+        self.pub_sub.1.as_ref()
     }
 
     /// Whether this device is connected and the last board summary shows the

@@ -908,3 +908,48 @@ fn a_chaining_frame_applies_the_terminals_earlier_wheel_before_moving_it() {
     );
     assert!(app.canvas_view.pan_offset[1] < before[1] - 1000.0);
 }
+
+#[test]
+fn conversation_view_never_chains_wheel_to_canvas_while_loading() {
+    use horizon_core::{ConversationFallback, Panel, PanelId, PanelKind, PanelOptions};
+
+    let (_temp, ctx, mut app) = app_fixture();
+    app.template_config.features.conversation_view = true;
+    let workspace_id = app.board.panels[0].workspace_id;
+    let panel = Panel::spawn(
+        PanelId(199),
+        workspace_id,
+        PanelOptions {
+            kind: PanelKind::Claude,
+            command: Some("/bin/sh".to_string()),
+            args: vec!["-c".to_string(), "sleep 5".to_string()],
+            rows: 10,
+            cols: 40,
+            ..PanelOptions::default()
+        },
+    )
+    .expect("spawn claude panel");
+    assert_eq!(
+        panel.conversation().fallback_reason(),
+        Some(ConversationFallback::NotBuiltYet)
+    );
+    app.board.panels.push(panel);
+
+    let cell = crate::terminal_widget::wheel_cell_size(&ctx);
+    for delta in [
+        Vec2::new(0.0, 1.0),
+        Vec2::new(0.0, -1.0),
+        Vec2::new(1.0, 0.0),
+        Vec2::new(-1.0, 0.0),
+    ] {
+        let step = WheelStep {
+            delta,
+            unit: MouseWheelUnit::Line,
+            modifiers: Modifiers::NONE,
+        };
+        assert!(
+            !app.panel_scroll_exhausted(PanelId(199), step, cell, &mut None),
+            "conversation panel in NotBuiltYet state must not chain delta {delta:?} to canvas"
+        );
+    }
+}

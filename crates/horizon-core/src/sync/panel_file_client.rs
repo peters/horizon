@@ -148,8 +148,33 @@ pub(crate) struct SubscriberFileFetchState {
 }
 
 impl SubscriberFileFetchState {
+    fn prune_cancelled(&mut self) {
+        if self
+            .queued
+            .as_ref()
+            .is_some_and(|(_, f)| f.cancelled.load(Ordering::Acquire))
+        {
+            self.queued = None;
+        }
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|a| a.cancelled.load(Ordering::Acquire))
+        {
+            self.active = None;
+        }
+    }
+
     pub(crate) fn has_in_flight(&self) -> bool {
-        self.queued.is_some() || self.active.is_some()
+        let queued = self
+            .queued
+            .as_ref()
+            .is_some_and(|(_, f)| !f.cancelled.load(Ordering::Acquire));
+        let active = self
+            .active
+            .as_ref()
+            .is_some_and(|a| !a.cancelled.load(Ordering::Acquire));
+        queued || active
     }
 
     pub(crate) fn start_request(
@@ -159,6 +184,7 @@ impl SubscriberFileFetchState {
         path: &str,
         timeout: Duration,
     ) -> Result<PanelFileFetchHandle, PanelFileFetchError> {
+        self.prune_cancelled();
         if self.has_in_flight() {
             return Err(PanelFileFetchError::Busy);
         }
@@ -373,5 +399,28 @@ mod tests {
             ..file
         };
         assert_eq!(unknown.suffix(), None);
+    }
+
+    #[test]
+    fn sync_dropped_fetch_handle_clears_busy_immediately_for_next_request() {
+        let mut state = SubscriberFileFetchState::default();
+        let first = state
+            .start_request("n", "p", "/home/u/first.png", Duration::from_secs(5))
+            .expect("first request");
+        assert!(state.has_in_flight());
+        drop(first);
+        assert!(!state.has_in_flight());
+
+        let second = state
+            .start_request("n", "p", "/home/u/second.png", Duration::from_secs(5))
+            .expect("second request after cancelled queued");
+        let _ = state.take_outbound_request().expect("sent second");
+        drop(second);
+        assert!(!state.has_in_flight());
+
+        let third = state
+            .start_request("n", "p", "/home/u/third.png", Duration::from_secs(5))
+            .expect("third request after cancelled active");
+        assert_eq!(third.request_id(), 3);
     }
 }

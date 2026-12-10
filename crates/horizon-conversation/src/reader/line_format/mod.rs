@@ -4,7 +4,7 @@
 use crate::model::{AgentKind, PermissionPromptKind};
 use crate::reader::agent_common::{
     AGENT_TOOL_VERBS, MARKER_SEARCH_WINDOW, MAX_RAIL_INDENT, TranscriptBuilder, drop_agent_tail, full_row_band_bg,
-    has_bold_text, is_agent_empty_prompt, is_heavy_rail, parse_agent_status, parse_result_hook, split_verb_arg,
+    has_bold_text, is_agent_empty_prompt, is_heavy_rail, parse_result_hook, split_verb_arg,
 };
 use crate::reader::claude::is_known_tool_name;
 use crate::reader::common::{
@@ -13,6 +13,9 @@ use crate::reader::common::{
 };
 use crate::reader::input::{CellAttributes, ReaderLimits, TerminalColor, TerminalLine, TerminalLines, is_zero_width};
 use crate::reader::layout::{AnswerLine, LayoutColors, collapsed_tool, mark_layout};
+use crate::reader::live_status::{
+    has_codex_interrupt_footer, line_format_live_status_index, parse_line_format_live_status,
+};
 use crate::reader::permission::{
     extract_trailing_permission, is_prompt_option_line_in_list, strip_embedded_prompt_menus,
 };
@@ -84,7 +87,11 @@ pub(crate) fn read_with_stability(kind: AgentKind, input: &TerminalLines) -> (Ra
             parse_line_format(terminal_slice, lines, body_end, window_base, kind, colors, on_answer)
         },
     );
-    if codex_tail_busy && body_out.doc.has_conversation_form && body_out.doc.status.is_none() {
+    if codex_tail_busy
+        && !body_out.ended_with_completed_marker
+        && body_out.doc.has_conversation_form
+        && body_out.doc.status.is_none()
+    {
         body_out.doc.status = Some(RawStatus {
             symbol: "•".to_owned(),
             text: "Working…".to_owned(),
@@ -210,20 +217,11 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             self.builder.append_agent(plain, terminal_line, line_no, false, false);
             return;
         }
-        if self.builder.latest_status.is_some() && plain.starts_with(' ') {
-            return;
-        }
         if is_line_format_chrome(plain, trimmed, terminal_line, plain_slice, idx, body_end, self.kind) {
             if self.kind != AgentKind::Codex {
                 self.builder.flush();
                 self.tool_has_rail = false;
             }
-            return;
-        }
-        if let Some(status) = parse_agent_status(plain) {
-            self.builder.flush();
-            self.builder.latest_status = Some(status);
-            self.tool_has_rail = false;
             return;
         }
         if let Some(body) = parse_line_person(plain, terminal_line, plain_slice, idx, body_end, self.kind) {
@@ -355,6 +353,30 @@ struct LineFormatBodyOutput {
     last_active_start_line: Option<u64>,
     has_open_fence: bool,
     has_early_option_lookback: bool,
+    ended_with_completed_marker: bool,
+}
+
+fn ends_with_line_format_completed_marker(
+    kind: AgentKind,
+    terminal_slice: &[TerminalLine],
+    plain_slice: &[String],
+    body_end: usize,
+) -> bool {
+    let Some(last_idx) = (0..body_end).rev().find(|&i| !plain_slice[i].is_empty()) else {
+        return false;
+    };
+    let plain = &plain_slice[last_idx];
+    let trimmed = trim_spaces(plain);
+    let indent = plain.bytes().take_while(|&b| b == b' ').count();
+    if indent > MAX_RAIL_INDENT {
+        return false;
+    }
+    if kind == AgentKind::Codex
+        && is_codex_worked_timing_line(trimmed, &terminal_slice[last_idx], plain_slice, last_idx, body_end)
+    {
+        return true;
+    }
+    is_timed_progress_chrome(trimmed)
 }
 
 fn parse_line_format(
@@ -366,6 +388,9 @@ fn parse_line_format(
     colors: &LayoutColors,
     on_answer: Option<&mut dyn FnMut(AnswerLine)>,
 ) -> LineFormatBodyOutput {
+    let ended_with_completed_marker =
+        ends_with_line_format_completed_marker(kind, terminal_slice, plain_slice, body_end);
+    let tail_live_status = line_format_live_status_index(kind, plain_slice, 0, body_end, ended_with_completed_marker);
     let search_start = body_end.saturating_sub(MARKER_SEARCH_WINDOW);
     let has_marker = (search_start..body_end).any(|idx| {
         parse_line_person(
@@ -386,7 +411,7 @@ fn parse_line_format(
                 kind,
             )
             .is_some()
-            || (kind == AgentKind::Codex && parse_agent_status(&plain_slice[idx]).is_some())
+            || (kind == AgentKind::Codex && tail_live_status == Some(idx))
     });
     if !has_marker {
         return LineFormatBodyOutput {
@@ -394,6 +419,7 @@ fn parse_line_format(
             last_active_start_line: None,
             has_open_fence: false,
             has_early_option_lookback: false,
+            ended_with_completed_marker,
         };
     }
 
@@ -403,7 +429,7 @@ fn parse_line_format(
                 || p.starts_with("›\u{00A0}")
                 || p.starts_with("• ")
                 || p.starts_with("● ")
-                || parse_agent_status(p).is_some()
+                || parse_line_format_live_status(AgentKind::Codex, p).is_some()
         }
         AgentKind::Agy => {
             is_agy_person_start(p)
@@ -414,6 +440,8 @@ fn parse_line_format(
             lead.starts_with("❯ ") || parse_grok_tool(p).is_some() || p.starts_with("> ")
         }
     });
+    let live_status_idx =
+        line_format_live_status_index(kind, plain_slice, body_start, body_end, ended_with_completed_marker);
 
     let has_early_option_lookback = (body_start..body_end.min(6)).any(|i| {
         plain_slice[i]
@@ -427,6 +455,15 @@ fn parse_line_format(
 
     let mut state = LineFormatState::new(kind, window_base, colors, on_answer);
     for idx in body_start..body_end {
+        if live_status_idx == Some(idx)
+            && !state.builder.active.as_ref().is_some_and(ActiveBlock::is_in_fence)
+            && let Some(status) = parse_line_format_live_status(kind, &plain_slice[idx])
+        {
+            state.builder.flush();
+            state.builder.latest_status = Some(status);
+            state.tool_has_rail = false;
+            continue;
+        }
         state.process_line(terminal_slice, plain_slice, body_end, idx);
     }
     let has_open_fence = state.builder.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
@@ -436,6 +473,7 @@ fn parse_line_format(
         last_active_start_line,
         has_open_fence,
         has_early_option_lookback,
+        ended_with_completed_marker,
     }
 }
 
@@ -455,26 +493,30 @@ fn is_line_format_chrome(
     if indent > MAX_RAIL_INDENT {
         return false;
     }
-    if let Some(rest) = ["▸ ", "▾ ", "○ ", "● "]
-        .iter()
-        .find_map(|prefix| trimmed.strip_prefix(prefix))
-    {
-        let timed = ["thought for ", "worked for "]
-            .iter()
-            .find_map(|prefix| {
-                rest.get(..prefix.len())
-                    .filter(|p| p.eq_ignore_ascii_case(prefix))
-                    .map(|_| &rest[prefix.len()..])
-            })
-            .is_some_and(|tail| tail.chars().next().is_some_and(char::is_numeric));
-        if timed {
-            return true;
-        }
+    if is_timed_progress_chrome(trimmed) {
+        return true;
     }
     if kind == AgentKind::Codex && is_codex_worked_timing_line(trimmed, terminal_line, plain_slice, idx, body_end) {
         return true;
     }
     kind == AgentKind::Grok && (trimmed.starts_with("╶╶ ") || trimmed.starts_with("▾ "))
+}
+
+fn is_timed_progress_chrome(trimmed: &str) -> bool {
+    let Some(rest) = ["▸ ", "▾ ", "○ ", "● "]
+        .iter()
+        .find_map(|prefix| trimmed.strip_prefix(prefix))
+    else {
+        return false;
+    };
+    ["thought for ", "worked for "]
+        .iter()
+        .find_map(|prefix| {
+            rest.get(..prefix.len())
+                .filter(|p| p.eq_ignore_ascii_case(prefix))
+                .map(|_| &rest[prefix.len()..])
+        })
+        .is_some_and(|tail| tail.chars().next().is_some_and(char::is_numeric))
 }
 
 fn is_codex_worked_timing_line(
@@ -727,47 +769,6 @@ fn is_agy_person_start(plain: &str) -> bool {
 
 const fn is_person_active(active: Option<&ActiveBlock>) -> bool {
     matches!(active, Some(ActiveBlock::Prose { is_person: true, .. }))
-}
-
-fn has_codex_interrupt_footer(tail: &[String]) -> bool {
-    let scan_start = tail
-        .iter()
-        .rposition(|line| {
-            let t = trim_spaces(line);
-            t == "›" || t.starts_with("› ") || t.starts_with("›\u{00A0}")
-        })
-        .map_or(0, |prompt_idx| {
-            tail[prompt_idx + 1..]
-                .iter()
-                .position(|line| trim_spaces(line).is_empty() || is_border(line))
-                .map_or(tail.len(), |sep| prompt_idx + 1 + sep + 1)
-        });
-
-    let footer_lines = &tail[scan_start..];
-    if footer_lines
-        .iter()
-        .any(|line| is_codex_footer_segment(line, "? for shortcuts"))
-    {
-        return false;
-    }
-    footer_lines
-        .iter()
-        .any(|line| is_codex_footer_segment(line, "esc to interrupt"))
-}
-
-fn is_codex_footer_segment(line: &str, expected: &str) -> bool {
-    let trimmed = trim_spaces(line);
-    if trimmed.is_empty()
-        || ["• ", "● ", "› ", "❯ ", "└", "⎿"]
-            .iter()
-            .any(|prefix| trimmed.starts_with(prefix))
-    {
-        return false;
-    }
-    trimmed
-        .split("  ")
-        .flat_map(|col| col.split('·'))
-        .any(|seg| trim_spaces(seg).eq_ignore_ascii_case(expected))
 }
 
 /// Return `true` when a hookless Codex bullet line matches the recorded styled

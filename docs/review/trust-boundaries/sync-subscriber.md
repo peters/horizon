@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-core/src/picture.rs,crates/horizon-core/src/pasted_paths.rs,crates/horizon-ui/src/pasted_path_check.rs"
+applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-core/src/picture.rs,crates/horizon-core/src/pasted_paths.rs,crates/horizon-ui/src/pasted_path_check.rs"
 ---
 
 # Trust boundary of the sync subscriber, cache, mirror terminals, and sync UI
@@ -353,7 +353,9 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   terminal to the UI job (`crates/horizon-ui/src/app/sync/file_open.rs`) and
   starts no local program with that text. A `file://` link ends there with a
   notice. For a path, the job calls `request_panel_file` with the text that
-  the panel shows; one fetch runs at a time. The file is untrusted. The
+  the panel shows; one fetch runs at a time. Dropping a cancelled
+  `PanelFileFetchHandle` clears the subscriber's local in-flight state at once
+  so a follow-up click is not blocked as `Busy`. The file is untrusted. The
   subscriber accepts only an allowed type whose signature agrees with the
   first bytes, and at most `MAX_PANEL_FILE_BYTES` (`20 MiB`). The worker
   thread `sync-file-preview` writes the bytes to a new file in a private
@@ -931,3 +933,78 @@ enabled.
   `ConversationFallbackReason::Unavailable` and shows the terminal mirror; any
   synchronized `ConversationDocument` held by `RemoteConversationState` always
   has `permission_prompt = None`.
+
+## Conversation picture receiver (`conversation-pictures-v1`)
+
+`crates/horizon-core/src/sync/subscriber/conversation_pictures.rs` and
+`crates/horizon-ui/src/app/panels/remote_conversation_images.rs` request,
+reassemble, and decode conversation picture bytes on an away desktop when
+`features.conversation_view` is enabled and `Welcome.capabilities` includes
+`conversation-v1`, `conversation-epoch-v1`, and `conversation-pictures-v1`
+(`SYNC-147`).
+
+- **Untrusted input.** Every `ConversationPictureChunk` from the hub or home
+  (its `request_id`, `(node_id, panel_id)`, `seq`, `last`, `total_bytes`,
+  `original_width`, `original_height`, `encoded_width`, `encoded_height`,
+  `format`, `outcome`, and `data`) and every `Embed.width` and `Embed.height`
+  stamp in a remote `ConversationDocument` is untrusted input.
+- **Stated limits and bounded assembly.** `ConversationPictureSubState` bounds
+  in-flight wire requests to `CONVERSATION_PICTURE_MAX_IN_FLIGHT_PER_DEVICE`
+  (`4`, bounding chunk assembly RAM to `6 MiB`), outbound picture frames to
+  `MAX_OUTBOUND_PICTURE_FRAMES` (`64`), and per-request wait time to
+  `CONVERSATION_PICTURE_REQUEST_TIMEOUT` (`20 s`). `apply_chunk` is the single
+  wire acceptor: it drops unknown, duplicate, late, or wrong-panel chunks and
+  validates `seq < CONVERSATION_PICTURE_MAX_CHUNKS` (`6`),
+  `data.len() <= CONVERSATION_PICTURE_CHUNK_BYTES` (`262_144`),
+  `1..=CONVERSATION_PICTURE_MAX_BYTES` (`1_572_864`), `format` in
+  `{Png, Jpeg}`, `original_size` within `1..=16_384` per side and `<= 64M`
+  pixels, `encoded_size` within `1..=1_600` per side, header consistency across
+  chunks, and `last` versus `total_bytes` progress before copying bytes,
+  aborting malformed streams with `ConversationPictureCancel`.
+- **Off-UI-thread decode, single panel acceptor, and zero local file access.**
+  Completed bytes decode on one shared lazy background thread
+  (`away-convo-pic-decode`) through `horizon_core::picture::decode_preview`
+  (`MAX_PICTURE_SIDE = 16_384`, `MAX_PICTURE_PIXELS = 64M`,
+  `MAX_DECODE_BYTES = 768 MiB`), never write to SQLite or disk, and never open
+  a local file on click. `PanelConversationImageCache` binds one
+  `RemoteConversationImageBackend` to `(subscriber, node_id, panel_id,
+  stream_epoch)` and recreates it on any binding mismatch;
+  `accept_panel_outcome` drops outcomes from any older `stream_epoch`,
+  superseded `correlation_id`, or cancelled job. GPU textures stay within
+  `ConversationImageCache` caps (`64 MiB`, `128` textures, `512` entries, `2`
+  uploads per frame).
+- **Content, phase, failures, capability fallback, and cancellation.** Each
+  picture entry has two facts, and each fact has one owner. The content (the
+  stamp, the size of the accepted bytes and the box size) is
+  `AwayPictureContent` (`entry_state.rs`); the pure function
+  `away_picture_content_transition`, which has no wildcard arm, is its only
+  writer. The phase (the transfer and the painted state) is the
+  `EntryJobState` of `ConversationImageCache` (`image_cache/entry.rs`); the
+  painted state is the total function `ImageEntry::paint` of the phase and the
+  texture. A first stamp for a picture keeps a transfer in flight or a texture
+  of the same size and sends no request. A different stamp cancels the
+  transfer, drops the texture and fetches the picture again one time. A
+  document revision without a valid stamp for a picture changes no content
+  state. The box size is the validated stamp; without a stamp it is the wire
+  size of the accepted bytes, and before that the default placeholder height.
+  When the delivered wire size is not the stamp, the stamp keeps the box and
+  the picture is fetched again one time for that stamp (`mismatch_retried`). A
+  transient failure (`Busy`, disconnect, timeout, panel reset, unsubscribe)
+  paints the placeholder with the reserved box, or keeps the texture, in the
+  wait and while the retry is in flight; it paints no failure tile. `NotFound`
+  paints the failure tile and keeps it while the re-probe is in flight. A final
+  failure (`NotAllowed`, `TooLarge`, `NotAPicture`, a decode error) paints the
+  failure tile until the stamp changes or the binding is made again. The retry
+  of a transient failure and the re-probe after `NotFound` occur after a
+  bounded wait, on a new document revision and on reconnect. When
+  `conversation-pictures-v1` is absent, the away device sends zero picture
+  requests and keeps the tile. Off-screen movement of the panel, panel close,
+  Terminal view switch, unsubscribe, `stream_epoch` change, or disconnect
+  flushes `ConversationPictureCancel` and releases GPU textures.
+- **Not guaranteed.** Within the protocol bounds, the home controls which
+  stamped dimensions and decoded pixels it sends for an embed; a hostile home
+  can send an unhelpful picture or change stamps across revisions, and the away
+  device relies on the safe Rust decoder crates within the stated pixel and
+  memory limits. A stamp is a pair of dimensions: a picture that changes on the
+  home and keeps its dimensions gets no new stamp, so the away device keeps the
+  old picture until it fetches the picture again for a different cause.

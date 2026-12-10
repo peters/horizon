@@ -8,13 +8,18 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use egui::Context;
+use horizon_conversation::ComposerAction;
 use horizon_core::sync::{
-    Confirmation, SavedSettings, ScreenTally, SwitchStep, SyncInputOutcome, SyncSetAgentModelAction, plan_model_switch,
+    Confirmation, ModelSwitchPlan, SavedSettings, ScreenTally, SwitchStep, SyncInputOutcome, SyncSetAgentModelAction,
 };
-use horizon_core::{AgentStatus, Config, PanelId};
+use horizon_core::{
+    AgentStatus, Config, ModelChangeState, ModelPickerRequest, ModelSwitchDecision, ModelSwitchInput, PanelAgentState,
+    PanelId, active_permission, active_question, decide_model_switch, model_switch_step_state_allowed,
+};
 
 use crate::app::HorizonApp;
-use crate::conversation_composer::model_picker_rules::ModelChangeState;
+use crate::app::conversation_composer::ComposerPtyWrite;
+use crate::terminal_widget::stop_guard_now;
 
 const SCREEN_LINES: usize = 40;
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(5);
@@ -24,8 +29,10 @@ pub(in crate::app::sync) struct ModelSwitchJob {
     device_id: String,
     input_seq: u64,
     panel_id: PanelId,
-    /// Present for local desktop picker switches (`(model_id, effort)`); `None` for remote sync actions.
-    local_request: Option<(String, String)>,
+    model_id: String,
+    effort: String,
+    /// Present for local desktop picker switches; `None` for remote sync actions.
+    is_local: bool,
     /// The settings file that the job puts back; one job at a time may hold it.
     settings_path: Option<PathBuf>,
     steps: std::vec::IntoIter<SwitchStep>,
@@ -83,6 +90,10 @@ struct FinishedModelSwitch {
 }
 
 impl ModelSwitchJob {
+    pub(in crate::app::sync) const fn panel_id(&self) -> PanelId {
+        self.panel_id
+    }
+
     /// A job that waits for a confirmation, with the settings that it must put back.
     #[cfg(test)]
     pub(super) fn confirming_for_test(
@@ -95,7 +106,9 @@ impl ModelSwitchJob {
             device_id: "away-1".into(),
             input_seq: 1,
             panel_id,
-            local_request: None,
+            model_id: "sonnet".into(),
+            effort: String::new(),
+            is_local: false,
             settings_path: None,
             steps: Vec::new().into_iter(),
             baselines: Some(VecDeque::new()),
@@ -111,28 +124,24 @@ impl ModelSwitchJob {
 }
 
 impl HorizonApp {
-    /// Start a local desktop model change initiated from the conversation composer picker.
-    pub(in crate::app) fn start_local_model_switch(
+    /// Start a local desktop model change whose [`ModelSwitchPlan`] has already
+    /// been approved by [`decide_model_switch`].
+    pub(in crate::app) fn start_planned_local_model_switch(
         &mut self,
         ctx: &Context,
         panel_id: PanelId,
         model_id: &str,
         effort: &str,
+        plan: ModelSwitchPlan,
+        now: Instant,
     ) {
-        let refusal = self.enqueue_model_switch(
-            String::new(),
-            0,
-            panel_id,
-            model_id,
-            effort,
-            Some((model_id.to_owned(), effort.to_owned())),
-        );
+        let refusal = self.enqueue_planned_model_switch(String::new(), 0, panel_id, model_id, effort, true, plan, now);
         if let Some((_, detail)) = refusal {
             self.sync.local_model_changes.insert(
                 panel_id,
                 ModelChangeState::Failed {
                     detail: detail.clone(),
-                    failed_at: Instant::now(),
+                    failed_at: now,
                 },
             );
             if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
@@ -146,12 +155,76 @@ impl HorizonApp {
                     effort: effort.to_owned(),
                 },
             );
+            if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+                composer.clear_submit_error();
+            }
             self.advance_model_switches(ctx);
         }
         ctx.request_repaint();
     }
 
-    /// Start a model change, or return the refusal outcome at once.
+    /// Cancel any in-flight model switch for `panel_id` (for example after Stop).
+    ///
+    /// If keys have already been sent and a settings backup is held, the job
+    /// transitions directly into restoring the backup so no further keys are
+    /// written and the saved default is still put back.
+    pub(in crate::app) fn cancel_model_switch_for_panel(&mut self, panel_id: PanelId, now: Instant) {
+        if self
+            .sync
+            .local_model_changes
+            .get(&panel_id)
+            .is_some_and(ModelChangeState::is_pending)
+        {
+            self.sync.local_model_changes.remove(&panel_id);
+        }
+        let mut remote_cancelled = Vec::new();
+        let mut jobs = std::mem::take(&mut self.sync.model_switches);
+        jobs.retain_mut(|job| {
+            if job.panel_id != panel_id {
+                return true;
+            }
+            job.steps = Vec::new().into_iter();
+            let failure = (SyncInputOutcome::Refused, "model change cancelled by stop".to_owned());
+            let prev = std::mem::replace(&mut job.state, JobState::Ready(None));
+            match prev {
+                JobState::Restoring(rx, deadline, existing_failure) => {
+                    job.state = JobState::Restoring(rx, deadline, existing_failure.or(Some(failure)));
+                    true
+                }
+                JobState::Pausing(_, Some(saved))
+                | JobState::Ready(Some(saved))
+                | JobState::Confirming(PendingConfirm { saved: Some(saved), .. }) => {
+                    match start_restore(saved, Some(failure), now) {
+                        Flow::Next(state) | Flow::Wait(state) => {
+                            job.state = state;
+                            true
+                        }
+                        Flow::Done(outcome, detail) => {
+                            if !job.is_local {
+                                remote_cancelled.push((job.device_id.clone(), job.input_seq, outcome, detail));
+                            }
+                            false
+                        }
+                    }
+                }
+                JobState::Capturing(..)
+                | JobState::Pausing(_, None)
+                | JobState::Ready(None)
+                | JobState::Confirming(PendingConfirm { saved: None, .. }) => {
+                    if !job.is_local {
+                        remote_cancelled.push((job.device_id.clone(), job.input_seq, failure.0, failure.1));
+                    }
+                    false
+                }
+            }
+        });
+        self.sync.model_switches = jobs;
+        for (device_id, input_seq, outcome, detail) in remote_cancelled {
+            self.complete_inbound_board_action(device_id, input_seq, outcome, detail);
+        }
+    }
+
+    /// Start a remote-sync model change, or return the refusal outcome at once.
     pub(super) fn start_model_switch(
         &mut self,
         device_id: &str,
@@ -161,41 +234,96 @@ impl HorizonApp {
         let Some(panel_id) = self.resolve_local_home_panel(&action.panel_id) else {
             return Some((SyncInputOutcome::TargetMissing, "panel not found on home".into()));
         };
-        self.enqueue_model_switch(
-            device_id.to_string(),
-            input_seq,
-            panel_id,
-            &action.model_id,
-            &action.effort,
-            None,
-        )
+        let now = Instant::now();
+        let Some(mut state) = self.live_panel_agent_state(panel_id, now) else {
+            return Some((SyncInputOutcome::TargetMissing, "panel not found on home".into()));
+        };
+        let Some((panel_kind, kind, current_doc, input_field, detected_working)) =
+            self.board.panel(panel_id).map(|panel| {
+                (
+                    panel.kind,
+                    panel.kind.conversation_agent_kind(),
+                    panel.conversation().current(),
+                    panel.conversation().input_field().clone(),
+                    panel.detect_agent_status() == AgentStatus::Working,
+                )
+            })
+        else {
+            return Some((SyncInputOutcome::TargetMissing, "panel not found on home".into()));
+        };
+        if state == PanelAgentState::WaitingForInput && detected_working {
+            state = PanelAgentState::Working;
+        }
+        let Some(kind) = kind else {
+            return Some((
+                SyncInputOutcome::Refused,
+                "Model switching is not supported for this agent.".into(),
+            ));
+        };
+        let sync_kind = Config::to_sync_panel_kind(panel_kind);
+        let catalog = self.sync.agent_model_catalog(sync_kind);
+        let card_open =
+            active_permission(current_doc.as_deref()).is_some() || active_question(current_doc.as_deref()).is_some();
+        let clearing_stopped = self
+            .stop_prompt_recoveries
+            .get(&panel_id)
+            .is_some_and(horizon_core::StopPromptRecovery::is_clearing);
+        let decision = decide_model_switch(&ModelSwitchInput {
+            kind,
+            state,
+            card_open,
+            draft_present: false,
+            request: ModelPickerRequest {
+                catalog: catalog.as_ref(),
+                model_id: &action.model_id,
+                effort: &action.effort,
+                current_model_id: None,
+                current_effort: None,
+                switch_in_flight: self.sync.has_active_model_switch(panel_id),
+                input_field: &input_field,
+                clearing_stopped_prompt: clearing_stopped,
+            },
+        });
+        match decision {
+            ModelSwitchDecision::Switch { plan, .. } => self.enqueue_planned_model_switch(
+                device_id.to_string(),
+                input_seq,
+                panel_id,
+                &action.model_id,
+                &action.effort,
+                false,
+                plan,
+                now,
+            ),
+            ModelSwitchDecision::Unchanged { .. } => Some((SyncInputOutcome::Delivered, String::new())),
+            ModelSwitchDecision::Refuse { reason, .. } => {
+                Some((SyncInputOutcome::Refused, reason.message().to_owned()))
+            }
+        }
     }
 
-    fn enqueue_model_switch(
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "planned model switch enqueue takes transport ids, panel, request, locality, plan, and clock"
+    )]
+    fn enqueue_planned_model_switch(
         &mut self,
         device_id: String,
         input_seq: u64,
         panel_id: PanelId,
         model_id: &str,
         effort: &str,
-        local_request: Option<(String, String)>,
+        is_local: bool,
+        plan: ModelSwitchPlan,
+        now: Instant,
     ) -> Option<(SyncInputOutcome, String)> {
         let refuse = |detail: &str| Some((SyncInputOutcome::Refused, detail.to_string()));
-        if self.sync.model_switches.iter().any(|job| job.panel_id == panel_id) {
+        if self.sync.has_active_model_switch(panel_id) {
             return refuse("a model change for this agent is still running");
         }
-        let Some(panel) = self.board.panel(panel_id) else {
+        if self.board.panel(panel_id).is_none() {
             return Some((SyncInputOutcome::TargetMissing, "panel not found on home".into()));
-        };
-        if panel.detect_agent_status() == AgentStatus::Working {
-            return refuse("the agent is working; change the model when it is idle");
         }
-        let kind = Config::to_sync_panel_kind(panel.kind);
-        let catalog = self.sync.agent_model_catalog(kind);
-        let plan = match plan_model_switch(kind, catalog.as_ref(), model_id, effort) {
-            Ok(plan) => plan,
-            Err(refusal) => return refuse(refusal.detail()),
-        };
         let settings_path = plan.settings.as_ref().map(|file| file.path().to_path_buf());
         if settings_path.is_some()
             && self
@@ -219,7 +347,7 @@ impl HorizonApp {
                 if spawned.is_err() {
                     return refuse("the home could not read the agent settings");
                 }
-                JobState::Capturing(rx, Instant::now() + SETTINGS_TIMEOUT)
+                JobState::Capturing(rx, now + SETTINGS_TIMEOUT)
             }
             None => JobState::Ready(None),
         };
@@ -227,7 +355,9 @@ impl HorizonApp {
             device_id,
             input_seq,
             panel_id,
-            local_request,
+            model_id: model_id.to_owned(),
+            effort: effort.to_owned(),
+            is_local,
             settings_path,
             steps: plan.steps.into_iter(),
             baselines: None,
@@ -241,12 +371,12 @@ impl HorizonApp {
         if self.sync.model_switches.is_empty() {
             return false;
         }
-        let finished = self.step_model_switches_internal(Instant::now());
+        let now = stop_guard_now(ctx);
+        let finished = self.step_model_switches_internal(Some(ctx), now);
         if !self.sync.model_switches.is_empty() {
             ctx.request_repaint_after(TICK);
         }
         let any = !finished.is_empty();
-        let now = Instant::now();
         for item in finished {
             if let Some((model_id, effort)) = item.local_request {
                 if item.outcome == SyncInputOutcome::Delivered {
@@ -284,24 +414,24 @@ impl HorizonApp {
 
     /// Advance each job to `now` and return the jobs that finished, with their outcome.
     #[cfg(test)]
-    pub(super) fn step_model_switches(&mut self, now: Instant) -> Vec<(String, u64, SyncInputOutcome, String)> {
-        self.step_model_switches_internal(now)
+    pub(in crate::app) fn step_model_switches(&mut self, now: Instant) -> Vec<(String, u64, SyncInputOutcome, String)> {
+        self.step_model_switches_internal(None, now)
             .into_iter()
             .map(|item| (item.device_id, item.input_seq, item.outcome, item.detail))
             .collect()
     }
 
-    fn step_model_switches_internal(&mut self, now: Instant) -> Vec<FinishedModelSwitch> {
+    fn step_model_switches_internal(&mut self, ctx: Option<&Context>, now: Instant) -> Vec<FinishedModelSwitch> {
         let mut finished = Vec::new();
         let mut jobs = std::mem::take(&mut self.sync.model_switches);
-        jobs.retain_mut(|job| match self.advance_job(job, now) {
+        jobs.retain_mut(|job| match self.advance_job(ctx, job, now) {
             Progress::Waiting => true,
             Progress::Done(outcome, detail) => {
                 finished.push(FinishedModelSwitch {
                     device_id: job.device_id.clone(),
                     input_seq: job.input_seq,
                     panel_id: job.panel_id,
-                    local_request: job.local_request.take(),
+                    local_request: job.is_local.then(|| (job.model_id.clone(), job.effort.clone())),
                     outcome,
                     detail,
                 });
@@ -312,17 +442,17 @@ impl HorizonApp {
         finished
     }
 
-    fn advance_job(&mut self, job: &mut ModelSwitchJob, now: Instant) -> Progress {
+    fn advance_job(&mut self, ctx: Option<&Context>, job: &mut ModelSwitchJob, now: Instant) -> Progress {
         loop {
             let state = std::mem::replace(&mut job.state, JobState::Ready(None));
             let flow = match state {
                 JobState::Capturing(rx, deadline) => poll_capture(rx, deadline, now),
                 JobState::Pausing(until, saved) if now < until => Flow::Wait(JobState::Pausing(until, saved)),
                 JobState::Pausing(_, saved) => Flow::Next(JobState::Ready(saved)),
-                JobState::Confirming(pending) => self.poll_confirm(job.panel_id, pending, now),
+                JobState::Confirming(pending) => self.poll_confirm(ctx, job, pending, now),
                 JobState::Restoring(rx, deadline, failure) => poll_restore(rx, deadline, failure, now),
                 JobState::Ready(saved) if job.baselines.is_none() => self.take_baselines(job, saved),
-                JobState::Ready(saved) => self.run_next_step(job, saved, now),
+                JobState::Ready(saved) => self.run_next_step(ctx, job, saved, now),
             };
             match flow {
                 Flow::Next(state) => job.state = state,
@@ -351,13 +481,43 @@ impl HorizonApp {
         Flow::Next(JobState::Ready(saved))
     }
 
-    fn run_next_step(&mut self, job: &mut ModelSwitchJob, saved: Option<SavedSettings>, now: Instant) -> Flow {
+    fn run_next_step(
+        &mut self,
+        ctx: Option<&Context>,
+        job: &mut ModelSwitchJob,
+        saved: Option<SavedSettings>,
+        now: Instant,
+    ) -> Flow {
         match job.steps.next() {
             Some(SwitchStep::Send(bytes)) => {
-                let Some(panel) = self.board.panel_mut(job.panel_id) else {
+                let Some(live_state) = self.live_panel_agent_state(job.panel_id, now) else {
                     return fail_after_keys(saved, closed_failure(), now);
                 };
-                panel.write_input(&bytes);
+                if let Err(reason) = model_switch_step_state_allowed(live_state, false) {
+                    return fail_after_keys(saved, (SyncInputOutcome::Refused, reason.message().into()), now);
+                }
+                let current_doc = self.board.panel(job.panel_id).and_then(|p| p.conversation().current());
+                let action = ComposerAction::SelectModel {
+                    model_id: job.model_id.clone(),
+                    effort: job.effort.clone(),
+                };
+                if !self.write_composer_pty_bytes(
+                    ctx,
+                    &ComposerPtyWrite {
+                        panel_id: job.panel_id,
+                        action: &action,
+                        agent_state: live_state,
+                        bytes: &bytes,
+                        current_doc: current_doc.as_deref(),
+                        now,
+                    },
+                ) {
+                    return fail_after_keys(
+                        saved,
+                        (SyncInputOutcome::Refused, "model change write was blocked".into()),
+                        now,
+                    );
+                }
                 Flow::Next(JobState::Ready(saved))
             }
             Some(SwitchStep::Pause(wait)) => Flow::Next(JobState::Pausing(now + wait, saved)),
@@ -379,7 +539,14 @@ impl HorizonApp {
         }
     }
 
-    fn poll_confirm(&mut self, panel_id: PanelId, mut pending: PendingConfirm, now: Instant) -> Flow {
+    fn poll_confirm(
+        &mut self,
+        ctx: Option<&Context>,
+        job: &ModelSwitchJob,
+        mut pending: PendingConfirm,
+        now: Instant,
+    ) -> Flow {
+        let panel_id = job.panel_id;
         let text = match self.panel_screen(panel_id) {
             Screen::Gone => return fail_after_keys(pending.saved, closed_failure(), now),
             Screen::Busy => None,
@@ -399,9 +566,38 @@ impl HorizonApp {
             }
             if !pending.answered
                 && let Some(keys) = pending.step.question_keys(&text)
-                && let Some(panel) = self.board.panel_mut(panel_id)
             {
-                panel.write_input(keys);
+                let Some(live_state) = self.live_panel_agent_state(panel_id, now) else {
+                    return fail_after_keys(pending.saved, closed_failure(), now);
+                };
+                if let Err(reason) = model_switch_step_state_allowed(live_state, true) {
+                    return fail_after_keys(pending.saved, (SyncInputOutcome::Refused, reason.message().into()), now);
+                }
+                let current_doc = self.board.panel(panel_id).and_then(|p| p.conversation().current());
+                let action = ComposerAction::SelectModel {
+                    model_id: job.model_id.clone(),
+                    effort: job.effort.clone(),
+                };
+                if !self.write_composer_pty_bytes(
+                    ctx,
+                    &ComposerPtyWrite {
+                        panel_id,
+                        action: &action,
+                        agent_state: live_state,
+                        bytes: keys,
+                        current_doc: current_doc.as_deref(),
+                        now,
+                    },
+                ) {
+                    return fail_after_keys(
+                        pending.saved,
+                        (
+                            SyncInputOutcome::Refused,
+                            "model change confirmation was blocked".into(),
+                        ),
+                        now,
+                    );
+                }
                 pending.answered = true;
                 pending.deadline = now + pending.step.timeout;
                 return Flow::Wait(JobState::Confirming(pending));

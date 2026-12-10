@@ -8,9 +8,9 @@ use egui::{
     vec2,
 };
 use horizon_conversation::{AgentState, ComposerAction, ComposerAttachment, Question};
-use horizon_core::CardNoticeTone;
+use horizon_core::{CardNoticeTone, ModelChipState};
 
-use super::model_picker_rules::ModelChipState;
+use super::model_picker::{ModelChipPaintOptions, paint_model_chip, parse_fallback_chip};
 use crate::theme;
 use crate::typeface::{Weight, format as typeface_format};
 
@@ -515,6 +515,7 @@ fn paint_file_tile_label(painter: &egui::Painter, rect: Rect, name: &str) {
 /// Inputs for painting the bottom control row.
 pub(super) struct ActionRowProps<'a> {
     pub(super) agent_state: AgentState,
+    pub(super) has_draft: bool,
     pub(super) can_submit: bool,
     pub(super) enabled: bool,
     pub(super) slash_enabled: bool,
@@ -522,6 +523,7 @@ pub(super) struct ActionRowProps<'a> {
     pub(super) model_chip: Option<&'a ModelChipState>,
     pub(super) model_supported: bool,
     pub(super) model_enabled: bool,
+    pub(super) model_muted: bool,
     pub(super) hint: Option<&'a str>,
 }
 
@@ -529,6 +531,8 @@ pub(super) struct ActionRowProps<'a> {
 pub(super) struct ActionRowResult {
     pub(super) attach_clicked: bool,
     pub(super) send_clicked: bool,
+    pub(super) stop_clicked: bool,
+    pub(super) stop_pressed: bool,
     pub(super) model_clicked: bool,
     pub(super) stop_visible: bool,
     pub(super) primary_button_rect: Option<Rect>,
@@ -546,6 +550,8 @@ pub(super) fn show_action_row(
     let row_width = ui.available_width();
     let mut attach_clicked = false;
     let mut send_clicked = false;
+    let mut stop_clicked = false;
+    let mut stop_pressed = false;
     let mut model_clicked = false;
     let mut stop_visible = false;
     let mut primary_button_rect = None;
@@ -578,20 +584,7 @@ pub(super) fn show_action_row(
             *insert_slash = true;
         }
 
-        let fallback_chip = props
-            .model_label
-            .filter(|label| !label.is_empty())
-            .map(parse_fallback_chip);
-        let chip_display = props.model_chip.or(fallback_chip.as_ref());
-        let show_neutral_chip = chip_display.is_none() && props.model_supported;
-        if let Some(chip) = chip_display {
-            let (clicked, rect) = paint_model_chip(ui, Some(chip), props.model_supported, props.model_enabled);
-            model_chip_rect = Some(rect);
-            if clicked {
-                model_clicked = true;
-            }
-        } else if show_neutral_chip {
-            let (clicked, rect) = paint_model_chip(ui, None, props.model_supported, props.model_enabled);
+        if let Some((clicked, rect)) = show_action_row_model_chip(ui, props) {
             model_chip_rect = Some(rect);
             if clicked {
                 model_clicked = true;
@@ -608,13 +601,21 @@ pub(super) fn show_action_row(
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if props.agent_state == AgentState::Working {
                 stop_visible = true;
-                let (clicked, rect) = paint_stop_button(ui, props.enabled);
+                if props.has_draft {
+                    let (clicked, _) = paint_send_button(ui, props.enabled, props.can_submit, true);
+                    if clicked {
+                        send_clicked = true;
+                    }
+                }
+                let (clicked, pressed, rect) = paint_stop_button(ui, props.enabled);
                 primary_button_rect = Some(rect);
+                stop_pressed = pressed;
                 if clicked {
+                    stop_clicked = true;
                     actions.push(ComposerAction::Interrupt);
                 }
             } else {
-                let (clicked, rect) = paint_send_button(ui, props.enabled, props.can_submit);
+                let (clicked, rect) = paint_send_button(ui, props.enabled, props.can_submit, false);
                 primary_button_rect = Some(rect);
                 if clicked {
                     send_clicked = true;
@@ -625,12 +626,35 @@ pub(super) fn show_action_row(
     ActionRowResult {
         attach_clicked,
         send_clicked,
+        stop_clicked,
+        stop_pressed,
         model_clicked,
         stop_visible,
         primary_button_rect,
         model_chip_rect,
         slash_button_rect,
     }
+}
+
+fn show_action_row_model_chip(ui: &mut Ui, props: &ActionRowProps<'_>) -> Option<(bool, Rect)> {
+    let fallback_chip = props
+        .model_label
+        .filter(|label| !label.is_empty())
+        .map(parse_fallback_chip);
+    let chip_display = props.model_chip.or(fallback_chip.as_ref());
+    if chip_display.is_none() && !props.model_supported {
+        return None;
+    }
+    Some(paint_model_chip(
+        ui,
+        &ModelChipPaintOptions {
+            chip: chip_display,
+            clickable: props.model_supported,
+            enabled: props.model_enabled,
+            muted: props.model_muted,
+            reserve_two_right_buttons: props.agent_state == AgentState::Working && props.has_draft,
+        },
+    ))
 }
 
 fn paint_icon_square_button(
@@ -663,122 +687,7 @@ fn paint_icon_square_button(
     (clicked, rect)
 }
 
-fn parse_fallback_chip(label: &str) -> ModelChipState {
-    if let Some((model, effort)) = label.split_once(" · ") {
-        ModelChipState {
-            model: model.trim().to_owned(),
-            effort: (!effort.trim().is_empty()).then(|| effort.trim().to_owned()),
-            is_pending: false,
-            is_failed: false,
-        }
-    } else {
-        ModelChipState {
-            model: label.to_owned(),
-            effort: None,
-            is_pending: false,
-            is_failed: false,
-        }
-    }
-}
-
-fn paint_model_chip(ui: &mut Ui, chip: Option<&ModelChipState>, clickable: bool, enabled: bool) -> (bool, Rect) {
-    let interactive = clickable && enabled;
-    let is_neutral = chip.is_none();
-    let model_text = chip.map_or("Model", |c| c.model.as_str());
-    let effort_text = chip.and_then(|c| c.effort.as_deref()).filter(|e| !e.is_empty());
-    let is_pending = chip.is_some_and(|c| c.is_pending);
-    let is_failed = chip.is_some_and(|c| c.is_failed);
-
-    let model_color = if !enabled {
-        theme::FG_DIM()
-    } else if is_failed {
-        theme::PALETTE_RED()
-    } else if is_neutral {
-        theme::FG_SOFT()
-    } else {
-        theme::FG()
-    };
-    let effort_color = if enabled { theme::FG_SOFT() } else { theme::FG_DIM() };
-
-    let mut job = egui::text::LayoutJob::default();
-    job.append(
-        model_text,
-        0.0,
-        typeface_format(
-            &FontId::proportional(12.0),
-            model_color,
-            if is_neutral { Weight::Regular } else { Weight::Medium },
-        ),
-    );
-    if let Some(effort) = effort_text {
-        job.append(
-            &format!("  {effort}"),
-            0.0,
-            typeface_format(&FontId::proportional(12.0), effort_color, Weight::Regular),
-        );
-    }
-    if is_pending {
-        job.append(
-            " …",
-            0.0,
-            typeface_format(&FontId::proportional(12.0), theme::ACCENT(), Weight::Regular),
-        );
-    }
-
-    let extra_w = if clickable { 30.0 } else { 18.0 };
-    let max_chip_w = (ui.available_width() - SEND_WIDTH - 12.0).max(48.0);
-    let galley = ui.painter().layout_job(job);
-    let width = (galley.size().x + extra_w).min(max_chip_w);
-    let sense = if interactive { Sense::click() } else { Sense::hover() };
-    let (rect, response) = ui.allocate_exact_size(vec2(width, CTRL_SIZE), sense);
-    if ui.is_rect_visible(rect) {
-        let fill = if interactive && response.hovered() {
-            theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.06)
-        } else {
-            theme::PANEL_BG_ALT()
-        };
-        let painter = ui.painter();
-        painter.rect(
-            rect,
-            CornerRadius::same(CTRL_RADIUS),
-            fill,
-            Stroke::new(1.0, theme::BORDER_SUBTLE()),
-            StrokeKind::Inside,
-        );
-        let text_right = if clickable {
-            rect.right() - 20.0
-        } else {
-            rect.right() - 8.0
-        };
-        let text_clip = Rect::from_min_max(
-            pos2(rect.left() + 8.0, rect.top()),
-            pos2(text_right.max(rect.left() + 8.0), rect.bottom()),
-        );
-        painter.with_clip_rect(ui.clip_rect().intersect(text_clip)).galley(
-            pos2(rect.left() + 9.0, rect.center().y - galley.size().y * 0.5),
-            galley,
-            model_color,
-        );
-        if clickable {
-            paint_down_chevron(painter, pos2(rect.right() - 12.0, rect.center().y), effort_color);
-        }
-    }
-    let clicked = interactive && response.clicked();
-    let tooltip = if clickable {
-        "Choose model and effort"
-    } else {
-        "Current model (use Terminal view to change)"
-    };
-    let response = if interactive {
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        response
-    };
-    response.on_hover_text(tooltip);
-    (clicked, rect)
-}
-
-fn paint_send_button(ui: &mut Ui, enabled: bool, can_submit: bool) -> (bool, Rect) {
+fn paint_send_button(ui: &mut Ui, enabled: bool, can_submit: bool, agent_working: bool) -> (bool, Rect) {
     let active = enabled && can_submit;
     let sense = if active { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(SEND_WIDTH, CTRL_SIZE), sense);
@@ -808,37 +717,55 @@ fn paint_send_button(ui: &mut Ui, enabled: bool, can_submit: bool) -> (bool, Rec
         "Send"
     } else if !enabled {
         "This agent ended"
+    } else if agent_working {
+        "Agent is working; press Stop or wait to send"
     } else {
         "Type a message or attach a file to send"
+    };
+    let response = if active {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
     };
     response.on_hover_text(tooltip);
     (clicked, rect)
 }
 
-fn paint_stop_button(ui: &mut Ui, enabled: bool) -> (bool, Rect) {
+fn paint_stop_button(ui: &mut Ui, enabled: bool) -> (bool, bool, Rect) {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(SEND_WIDTH, CTRL_SIZE), sense);
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        let fill = if enabled && response.hovered() {
-            theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.08)
+        if enabled {
+            let fill = if response.hovered() {
+                theme::blend(theme::PALETTE_RED(), theme::FG(), 0.12)
+            } else {
+                theme::PALETTE_RED()
+            };
+            painter.rect_filled(rect, CornerRadius::same(SEND_RADIUS), fill);
+            let square = Rect::from_center_size(rect.center(), vec2(9.0, 9.0));
+            painter.rect_filled(square, CornerRadius::same(2), theme::BG());
         } else {
-            theme::PANEL_BG_ALT()
-        };
-        painter.rect(
-            rect,
-            CornerRadius::same(SEND_RADIUS),
-            fill,
-            Stroke::new(1.0, theme::BORDER_STRONG()),
-            StrokeKind::Inside,
-        );
-        let icon_color = if enabled { theme::FG() } else { theme::FG_DIM() };
-        let square = Rect::from_center_size(rect.center(), vec2(9.0, 9.0));
-        painter.rect_filled(square, CornerRadius::same(2), icon_color);
+            painter.rect(
+                rect,
+                CornerRadius::same(SEND_RADIUS),
+                theme::PANEL_BG_ALT(),
+                Stroke::new(1.0, theme::BORDER_SUBTLE()),
+                StrokeKind::Inside,
+            );
+            let square = Rect::from_center_size(rect.center(), vec2(9.0, 9.0));
+            painter.rect_filled(square, CornerRadius::same(2), theme::FG_DIM());
+        }
     }
     let clicked = enabled && response.clicked();
-    response.on_hover_text("Stop");
-    (clicked, rect)
+    let pressed = enabled && (response.is_pointer_button_down_on() || clicked);
+    let response = if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    };
+    response.on_hover_text("Stop (Esc)");
+    (clicked, pressed, rect)
 }
 
 fn paint_plus_icon(painter: &egui::Painter, center: Pos2, half: f32, color: Color32) {
@@ -867,18 +794,6 @@ fn paint_cross_icon(painter: &egui::Painter, center: Pos2, half: f32, color: Col
             pos2(center.x + half, center.y - half),
             pos2(center.x - half, center.y + half),
         ],
-        stroke,
-    );
-}
-
-fn paint_down_chevron(painter: &egui::Painter, center: Pos2, color: Color32) {
-    let stroke = Stroke::new(1.4, color);
-    painter.line_segment(
-        [pos2(center.x - 3.2, center.y - 1.5), pos2(center.x, center.y + 1.8)],
-        stroke,
-    );
-    painter.line_segment(
-        [pos2(center.x, center.y + 1.8), pos2(center.x + 3.2, center.y - 1.5)],
         stroke,
     );
 }

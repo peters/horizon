@@ -48,6 +48,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   A home keeps one row for each device ID. A device ID that the home holds,
   active or revoked, pairs again only with a new pairing code. The home then
   replaces the token and the role of that row, and the earlier token stops.
+- **Conversation view is on by default.** `features.conversation_view` defaults
+  to `true`, so agent panels stream as structured conversations over
+  `conversation-v1` with **Terminal** one click away in the title bar. When
+  either side disables the flag or runs an older build without
+  `conversation-v1`, Device Sync falls back to the terminal mirror automatically.
 - **Each away device pairs with the home itself.** The address is the MagicDNS
   name of the home and the port of `horizon home` (`8787` by default). Do not
   give an away device the address of a separate `horizon-hub` service.

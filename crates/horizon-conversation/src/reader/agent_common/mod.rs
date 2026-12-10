@@ -6,8 +6,7 @@ pub(crate) mod tail;
 use std::collections::BTreeMap;
 
 use crate::reader::common::{
-    ActiveBlock, PrefixCut, PrefixKind, cut_line_prefix, has_ellipsis_word, parse_status, trim_spaces,
-    truncate_argument, update_fence,
+    ActiveBlock, PrefixCut, PrefixKind, cut_line_prefix, trim_spaces, truncate_argument, update_fence,
 };
 use crate::reader::input::{
     CellAttributes, ReaderLimits, TerminalColor, TerminalLine, clamp_utf8, display_width, is_zero_width,
@@ -64,8 +63,6 @@ pub(crate) const AGENT_TOOL_VERBS: &[&str] = &[
     "write",
     "wrote",
 ];
-
-const SPINNER_PREFIX: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '✻', '✽', '◦'];
 
 /// Accumulates conversation blocks and trailing status while scanning a window.
 pub(crate) struct TranscriptBuilder<'a, 'b> {
@@ -361,65 +358,6 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
             }
         }
     }
-}
-
-/// Parse a transient activity status line across agent formats.
-#[must_use]
-pub(crate) fn parse_agent_status(plain: &str) -> Option<RawStatus> {
-    if let Some((symbol, text)) = parse_status(plain) {
-        return Some(RawStatus {
-            symbol,
-            text: clamp_utf8(&text, ReaderLimits::MAX_STATUS_BYTES).to_owned(),
-        });
-    }
-    let indent = plain.bytes().take_while(|&b| b == b' ').count();
-    if indent > MAX_RAIL_INDENT {
-        return None;
-    }
-    let t = trim_spaces(&plain[indent..]);
-    let first = t.chars().next()?;
-    let is_spinner_or_bullet = SPINNER_PREFIX.contains(&first) || matches!(first, '•' | '●' | '◆' | '◈');
-    let is_braille = (0x2800..=0x28FF).contains(&(first as u32));
-    let is_status_word = t.len() >= 7
-        && ["working", "thinking", "running"]
-            .iter()
-            .any(|prefix| t.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(prefix)));
-    let prefix_window = &t.as_bytes()[..t.len().min(256)];
-    if (is_spinner_or_bullet || is_status_word) && contains_ascii_icase(prefix_window, b"esc to interrupt") {
-        if is_spinner_or_bullet {
-            let text = trim_spaces(&t[first.len_utf8()..]);
-            if !text.is_empty() {
-                return Some(RawStatus {
-                    symbol: first.to_string(),
-                    text: clamp_utf8(text, ReaderLimits::MAX_STATUS_BYTES).to_owned(),
-                });
-            }
-            return None;
-        }
-        return Some(RawStatus {
-            symbol: "•".to_owned(),
-            text: clamp_utf8(t, ReaderLimits::MAX_STATUS_BYTES).to_owned(),
-        });
-    }
-    if (SPINNER_PREFIX.contains(&first) || is_braille) && t[first.len_utf8()..].starts_with(' ') {
-        let text = trim_spaces(&t[first.len_utf8() + 1..]);
-        if has_ellipsis_word(text) {
-            return Some(RawStatus {
-                symbol: first.to_string(),
-                text: clamp_utf8(text, ReaderLimits::MAX_STATUS_BYTES).to_owned(),
-            });
-        }
-    }
-    None
-}
-
-fn contains_ascii_icase(haystack: &[u8], needle: &[u8]) -> bool {
-    if needle.is_empty() {
-        return true;
-    }
-    haystack
-        .windows(needle.len())
-        .any(|window| window.eq_ignore_ascii_case(needle))
 }
 
 /// Extract quoted text from a line prefixed with `▎`, `│`, or indented `>`.

@@ -4,14 +4,19 @@ use std::any::TypeId;
 use std::ops::Range;
 
 use egui::{
-    Color32, ColorImage, Event, EventFilter, Id, Key, Modifiers, TextBuffer, TextEdit,
+    Color32, ColorImage, Event, EventFilter, FontId, Id, ImeEvent, Key, Modifiers, ScrollArea, TextBuffer, TextEdit,
+    Ui,
     text::{CCursor, CCursorRange, CharIndex},
 };
 use horizon_conversation::{
-    ComposerError, ComposerKey, ComposerLimits, ImageAttachmentData, truncate_str_to_byte_limit,
+    AgentState, ComposerError, ComposerKey, ComposerLimits, ImageAttachmentData, PermissionPromptForm,
+    PermissionPromptKind, QuestionCardForm, truncate_str_to_byte_limit,
 };
+use horizon_core::PanelAgentState;
 
-use super::ComposerWidgetState;
+use super::paint::{FIELD_FONT_SIZE, FIELD_LINE_HEIGHT, MAX_FIELD_HEIGHT, field_height_for_galley};
+use super::{ComposerProps, ComposerWidgetState, clear_error_if_valid};
+use crate::theme;
 
 /// Focus-lock filter used by both the composer wrapper and the inner `TextEdit`
 /// so `Tab`/`Shift+Tab`, `Escape`, and arrow keys never trigger egui focus
@@ -117,15 +122,22 @@ pub(super) const fn is_plain_ctrl_c_modifiers(modifiers: Modifiers) -> bool {
     modifiers.ctrl && !modifiers.mac_cmd && !modifiers.shift && !modifiers.alt
 }
 
-/// Collect pressed key events and non-macOS plain-Ctrl `Event::Copy` events
-/// in frame order.
+/// Whether `egui::Event::Copy` can represent a plain `Ctrl+C` interrupt in the
+/// composer on `os`.
 ///
 /// Mirrors `egui-winit`'s `is_copy_command` and the terminal widget's
 /// `is_plain_ctrl_c_copy_command`: on Linux and Windows, `Ctrl+C` arrives as
-/// `Event::Copy` (followed by a released `Key::C`), whereas on macOS `Cmd+C`
-/// produces `Event::Copy` and `Ctrl+C` arrives as a normal pressed `Key::C`.
+/// `Event::Copy` (followed by a released `Key::C`), whereas on macOS
+/// `Command+C` produces `Event::Copy` (clipboard copy only, never an
+/// interrupt) and `Ctrl+C` arrives as a normal pressed `Key::C`.
+pub(crate) fn copy_event_forwards_ctrl_c(os: egui::os::OperatingSystem) -> bool {
+    !os.is_mac()
+}
+
+/// Collect pressed key events and non-macOS plain-Ctrl `Event::Copy` events
+/// in frame order.
 pub(super) fn collect_composer_frame_events(ctx: &egui::Context) -> Vec<ComposerFrameEvent> {
-    let is_mac = ctx.os().is_mac();
+    let allow_copy_as_ctrl_c = copy_event_forwards_ctrl_c(ctx.os());
     ctx.input(|input| {
         let mut out = Vec::new();
         let mut active_modifiers: Option<Modifiers> = None;
@@ -145,7 +157,7 @@ pub(super) fn collect_composer_frame_events(ctx: &egui::Context) -> Vec<Composer
                         modifiers: *modifiers,
                     });
                 }
-                Event::Copy if !is_mac => {
+                Event::Copy if allow_copy_as_ctrl_c => {
                     let tail = &input.events[idx + 1..];
                     if is_non_c_copy_release(tail) {
                         continue;
@@ -360,7 +372,7 @@ const CARET_BLINK_HALF_CYCLE_SECS: f64 = 0.53;
 const CARET_BLINK_LEAD_SECS: f64 = 0.035;
 
 pub(super) fn collect_clipboard_image_pastes(
-    ui: &egui::Ui,
+    ui: &Ui,
     state: &mut ComposerWidgetState,
     props: &super::ComposerProps<'_>,
     actions: &mut Vec<horizon_conversation::ComposerAction>,
@@ -411,4 +423,174 @@ pub(super) fn caret_blink_schedule(now: f64, last_interaction: f64) -> (bool, st
         visible,
         std::time::Duration::from_secs_f64(remaining + CARET_BLINK_LEAD_SECS),
     )
+}
+
+pub(super) fn pointer_in_rect(ui: &Ui, rect: Option<egui::Rect>) -> bool {
+    let Some(rect) = rect else {
+        return false;
+    };
+    let from_global = ui.ctx().layer_transform_from_global(ui.layer_id());
+    ui.input(|input| {
+        input.events.iter().any(|event| {
+            matches!(
+                event,
+                Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    ..
+                } if rect.contains(from_global.map_or(*pos, |transform| transform * *pos))
+            )
+        })
+    })
+}
+
+pub(super) fn show_multiline_field(
+    ui: &mut Ui,
+    state: &mut ComposerWidgetState,
+    text_edit_id: Id,
+    placeholder: &str,
+    enabled: bool,
+    interactive: bool,
+) -> (f32, bool, f32, bool) {
+    let available_width = ui.available_width().max(40.0);
+    let font_id = FontId::proportional(FIELD_FONT_SIZE);
+    let line_height = ui.fonts_mut(|fonts| fonts.row_height(&font_id)).max(14.0);
+    let cap_height = (line_height * 8.0).min(MAX_FIELD_HEIGHT);
+    let galley = ui.painter().layout(
+        if state.draft.text.is_empty() {
+            " ".to_owned()
+        } else {
+            state.draft.text.clone()
+        },
+        font_id.clone(),
+        theme::FG(),
+        available_width,
+    );
+    let (field_height, is_scrolling) = field_height_for_galley(galley.size().y, FIELD_LINE_HEIGHT, cap_height);
+
+    let previous_len = state.draft.text.len();
+    let mut truncated = false;
+    let mut changed = false;
+
+    let scroll_output = ScrollArea::vertical()
+        .id_salt((text_edit_id, "scroll"))
+        .max_height(cap_height)
+        .show(ui, |ui| {
+            let has_focus = ui.memory(|mem| mem.has_focus(text_edit_id));
+            let viewport_focused = ui.input(|i| i.focused);
+            let now = ui.input(|i| i.time);
+            ui.visuals_mut().text_cursor.blink = false;
+            if interactive && has_focus && viewport_focused {
+                let last_interaction = *state.last_caret_activity.get_or_insert(now);
+                let (caret_visible, wake_in) = caret_blink_schedule(now, last_interaction);
+                if !caret_visible {
+                    ui.visuals_mut().text_cursor.stroke.width = 0.0;
+                }
+                ui.ctx().request_repaint_after(wake_in);
+            } else {
+                state.last_caret_activity = None;
+            }
+
+            let mut buffer = ByteLimitedBuffer::new(&mut state.draft.text, ComposerLimits::MAX_DRAFT_BYTES);
+            let edit = TextEdit::multiline(&mut buffer)
+                .id(text_edit_id)
+                .frame(egui::Frame::NONE)
+                .font(font_id)
+                .text_color(if enabled { theme::FG() } else { theme::FG_DIM() })
+                .hint_text(
+                    egui::RichText::new(placeholder)
+                        .size(FIELD_FONT_SIZE)
+                        .color(theme::FG_DIM()),
+                )
+                .desired_width(available_width)
+                .desired_rows(1)
+                .min_size(egui::vec2(available_width, FIELD_LINE_HEIGHT))
+                .event_filter(COMPOSER_EVENT_FILTER)
+                .return_key(None)
+                .interactive(interactive);
+
+            let response = ui.add(edit);
+            truncated = buffer.was_truncated();
+            changed = response.changed();
+            if changed || response.gained_focus() {
+                state.last_caret_activity = Some(now);
+            }
+        });
+
+    if changed && state.draft.text.len() != previous_len {
+        state.history.reset_navigation();
+    }
+    if truncated {
+        state.submit_error = Some(format!(
+            "draft length exceeds limit of {} bytes; extra text was not inserted",
+            ComposerLimits::MAX_DRAFT_BYTES
+        ));
+    } else if changed {
+        clear_error_if_valid(state);
+    }
+
+    (
+        field_height,
+        is_scrolling,
+        scroll_output.state.clamped_offset().y,
+        changed,
+    )
+}
+
+pub(super) fn lock_composer_focus(ui: &Ui, text_edit_id: Id) {
+    ui.memory_mut(|mem| {
+        mem.set_focus_lock_filter(text_edit_id, COMPOSER_EVENT_FILTER);
+    });
+}
+
+pub(super) fn return_focus_to_composer(ctx: &egui::Context, state: &mut ComposerWidgetState, text_edit_id: Id) {
+    state.request_focus();
+    ctx.memory_mut(|mem| {
+        mem.request_focus(text_edit_id);
+        mem.set_focus_lock_filter(text_edit_id, COMPOSER_EVENT_FILTER);
+    });
+    ctx.request_repaint();
+}
+
+pub(super) fn panel_agent_state(props: &ComposerProps<'_>) -> PanelAgentState {
+    if !props.live_agent {
+        return PanelAgentState::Exited;
+    }
+    if props.alternate_screen {
+        return PanelAgentState::AlternateScreen;
+    }
+    if let Some(prompt) = props.permission_prompt {
+        if prompt.kind == PermissionPromptKind::AgentOverlay {
+            return PanelAgentState::OverlayOpen;
+        }
+        return PanelAgentState::PermissionOpen(PermissionPromptForm::from_prompt(prompt));
+    }
+    match props.agent_state {
+        AgentState::Working => PanelAgentState::Working,
+        AgentState::Asking => match props.question {
+            Some(question) => PanelAgentState::QuestionOpen(QuestionCardForm::from_question(question)),
+            None => PanelAgentState::QuestionOpen(QuestionCardForm::Fallback),
+        },
+        AgentState::Idle => PanelAgentState::WaitingForInput,
+    }
+}
+
+pub(super) fn resolve_placeholder<'a>(props: &'a ComposerProps<'a>, default_placeholder: &'a str) -> &'a str {
+    if !props.live_agent {
+        return default_placeholder;
+    }
+    props.placeholder.unwrap_or(default_placeholder)
+}
+
+pub(super) fn update_ime_state(ctx: &egui::Context, ime_composing: &mut bool) {
+    ctx.input(|input| {
+        for event in &input.events {
+            if let Event::Ime(ime) = event {
+                match ime {
+                    ImeEvent::Preedit { text, .. } => *ime_composing = !text.is_empty(),
+                    _ => *ime_composing = false,
+                }
+            }
+        }
+    });
 }

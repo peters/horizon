@@ -9,18 +9,22 @@ use std::time::Instant;
 use alacritty_terminal::term::TermMode;
 use egui::{Color32, ColorImage, Context};
 use horizon_conversation::{
-    AgentInputField, AssetRef, ComposerAction, ComposerAttachment, ComposerError, ComposerLimits, DocumentLimits,
-    ForwardedKey, ImageAttachmentData, SUPPORTED_IMAGE_EXTENSIONS,
+    AgentInputField, AgentKind, AssetRef, ComposerAction, ComposerAttachment, ComposerError, ComposerLimits,
+    ConversationDocument, DocumentLimits, ImageAttachmentData, ModelInfo, SUPPORTED_IMAGE_EXTENSIONS,
 };
 use horizon_core::browser::file_chooser::{DirectoryEntry, DirectoryListing, FilePickerState, read_directory};
 use horizon_core::{
-    ComposerWriteOutcome, PanelAgentState, PanelId, PanelView, STOP_CLEAR_OBSERVE_STEP, StepAdvanceOutcome,
-    StopPromptRecovery, StopRecoveryStep, active_permission, derive_agent_state, plan_composer_action_with_context,
+    ComposerWriteOutcome, Config, InterruptDecision, InterruptPath, ModelChangeState, ModelPickerRequest,
+    ModelSwitchDecision, ModelSwitchInput, OutgoingPanelAction, PanelAgentState, PanelId, PanelView,
+    STOP_CLEAR_OBSERVE_STEP, STOP_POST_COOLDOWN, StepAdvanceOutcome, StopPromptRecovery, StopRecoveryStep,
+    active_permission, active_question, active_status_text, classify_interrupt_like_action, current_label,
+    decide_model_switch, derive_agent_state_with_status, match_current_label, plan_composer_action_with_context,
     strip_bracketed_paste, user_home_dir,
 };
 
 use crate::conversation_composer::{ComposerWidgetState, DroppedFileOffer};
 use crate::dir_picker::{PickerEmptyState, PickerModalAction, PickerModalConfig, PickerModalState};
+use crate::terminal_widget::stop_guard_now;
 use crate::theme;
 
 use super::HorizonApp;
@@ -204,6 +208,44 @@ fn rgba_to_color_image(width: u32, height: u32, pixels: &[u8]) -> Option<Arc<Col
     Some(Arc::new(ColorImage::new([w, h], color_pixels)))
 }
 
+fn live_panel_agent_state_from_board(
+    board: &horizon_core::Board,
+    panel_id: PanelId,
+    now: Instant,
+) -> Option<PanelAgentState> {
+    let panel = board.panel(panel_id)?;
+    let current_doc = panel.conversation().current();
+    let process_alive = panel
+        .terminal()
+        .map_or_else(|| panel.conversation().is_process_alive(), |t| !t.child_exited());
+    let alternate_screen = panel.terminal().map_or_else(
+        || panel.conversation().is_alternate_screen(),
+        |t| t.mode().contains(TermMode::ALT_SCREEN),
+    );
+    let raw_state = derive_agent_state_with_status(
+        current_doc.as_deref(),
+        process_alive,
+        alternate_screen,
+        panel.agent_status(),
+    );
+    Some(panel.stop_guard().effective_agent_state(
+        raw_state,
+        panel.agent_status(),
+        active_status_text(current_doc.as_deref()),
+        now,
+    ))
+}
+
+/// Arguments for a single guarded composer or model-switch PTY write.
+pub(in crate::app) struct ComposerPtyWrite<'a> {
+    pub(in crate::app) panel_id: PanelId,
+    pub(in crate::app) action: &'a ComposerAction,
+    pub(in crate::app) agent_state: PanelAgentState,
+    pub(in crate::app) bytes: &'a [u8],
+    pub(in crate::app) current_doc: Option<&'a ConversationDocument>,
+    pub(in crate::app) now: Instant,
+}
+
 impl HorizonApp {
     pub(in crate::app) fn focus_panel_and_sync_composer(&mut self, panel_id: PanelId) {
         let was_focused = self.board.focused == Some(panel_id);
@@ -257,7 +299,7 @@ impl HorizonApp {
         if actions.is_empty() {
             return;
         }
-        let now = Instant::now();
+        let now = stop_guard_now(ctx);
         for action in actions {
             match action {
                 ComposerAction::RemoveAttachment { index } => {
@@ -278,15 +320,53 @@ impl HorizonApp {
                     self.sync_composer_focus_for_view(ctx, panel_id, PanelView::Terminal);
                     ctx.request_repaint();
                 }
-                ComposerAction::SelectModel { model_id, effort } => {
-                    self.start_local_model_switch(ctx, panel_id, &model_id, &effort);
-                }
                 ComposerAction::InsertNewline | ComposerAction::HistoryPrev | ComposerAction::HistoryNext => {}
                 other => {
                     self.execute_pty_composer_action(ctx, panel_id, &other, agent_state, now);
                 }
             }
         }
+    }
+
+    /// Single guarded PTY write path for every conversation composer action
+    /// and model-switch step.
+    ///
+    /// Classifies every outgoing action through [`classify_interrupt_like_action`]
+    /// and applies the panel's Stop guard before writing bytes to the PTY.
+    /// Returns `true` when bytes were written, or `false` when swallowed or
+    /// when the target panel no longer exists.
+    pub(in crate::app) fn write_composer_pty_bytes(
+        &mut self,
+        ctx: Option<&Context>,
+        write: &ComposerPtyWrite<'_>,
+    ) -> bool {
+        let interrupt_path = classify_interrupt_like_action(OutgoingPanelAction::Composer {
+            action: write.action,
+            effective_state: write.agent_state,
+        });
+        if let Some(path) = interrupt_path
+            && self.apply_stop_guard(ctx, write.panel_id, path, write.current_doc, write.now)
+                == InterruptDecision::Swallow
+        {
+            return false;
+        }
+        let Some(panel) = self.board.panel_mut(write.panel_id) else {
+            return false;
+        };
+        if let ComposerAction::Submit { attachments, .. } = write.action {
+            for asset in attachments {
+                panel.record_attached_file(PathBuf::from(asset.as_str()));
+            }
+        }
+        panel.write_input(write.bytes);
+        true
+    }
+
+    /// Derive the live effective [`PanelAgentState`] for `panel_id` at `now`,
+    /// combining document state, process liveness, alternate screen, cached
+    /// working status, and the panel's Stop guard.
+    pub(in crate::app) fn live_panel_agent_state(&self, panel_id: PanelId, now: Instant) -> Option<PanelAgentState> {
+        live_panel_agent_state_from_board(&self.board, panel_id, now)
     }
 
     fn execute_pty_composer_action(
@@ -312,6 +392,27 @@ impl HorizonApp {
             return;
         };
 
+        let clearing_stopped = self
+            .stop_prompt_recoveries
+            .get(&panel_id)
+            .is_some_and(StopPromptRecovery::is_clearing);
+
+        if let ComposerAction::SelectModel { model_id, effort } = action {
+            self.execute_select_model_action(
+                ctx,
+                panel_id,
+                kind,
+                agent_state,
+                model_id,
+                effort,
+                current_doc.as_deref(),
+                &input_field,
+                clearing_stopped,
+                now,
+            );
+            return;
+        }
+
         let submitted_draft = if matches!(action, ComposerAction::Submit { .. }) {
             self.panel_render_caches
                 .conversation_composers
@@ -322,10 +423,6 @@ impl HorizonApp {
         };
 
         let active_prompt = active_permission(current_doc.as_deref());
-        let clearing_stopped = self
-            .stop_prompt_recoveries
-            .get(&panel_id)
-            .is_some_and(StopPromptRecovery::is_clearing);
         match plan_composer_action_with_context(
             action,
             kind,
@@ -336,63 +433,235 @@ impl HorizonApp {
             clearing_stopped,
         ) {
             ComposerWriteOutcome::Write(plan) => {
-                let is_interrupt = matches!(action, ComposerAction::Interrupt)
-                    || (agent_state == PanelAgentState::Working
-                        && matches!(
-                            action,
-                            ComposerAction::ForwardKey(ForwardedKey::Esc | ForwardedKey::CtrlC)
-                        ));
-                if let Some(panel) = self.board.panel_mut(panel_id) {
-                    if let ComposerAction::Submit { attachments, .. } = action {
-                        for asset in attachments {
-                            panel.record_attached_file(PathBuf::from(asset.as_str()));
-                        }
-                    }
-                    panel.write_input(&plan.initial);
-                }
-                if matches!(action, ComposerAction::Submit { .. }) && agent_state == PanelAgentState::WaitingForInput {
-                    let sent_text = String::from_utf8_lossy(&strip_bracketed_paste(&plan.initial)).into_owned();
-                    self.stop_prompt_recoveries
-                        .entry(panel_id)
-                        .or_default()
-                        .note_composer_submit(sent_text, submitted_draft.clone());
-                }
-                if is_interrupt {
-                    self.delayed_composer_writes.cancel_panel(panel_id);
-                    let recovery = self.stop_prompt_recoveries.entry(panel_id).or_default();
-                    recovery.note_interrupt_in_state(agent_state, now);
-                    if recovery.is_active() {
-                        ctx.request_repaint_after(STOP_CLEAR_OBSERVE_STEP);
-                    }
-                }
-                if let Some(follow_up) = plan.follow_up {
-                    let delay = follow_up.delay;
-                    self.delayed_composer_writes.schedule_submit_with_draft(
-                        panel_id,
-                        agent_state,
-                        now,
-                        follow_up,
-                        submitted_draft,
-                    );
-                    ctx.request_repaint_after(delay);
-                }
-                ctx.request_repaint();
+                self.dispatch_written_composer_plan(
+                    ctx,
+                    panel_id,
+                    action,
+                    agent_state,
+                    current_doc.as_deref(),
+                    submitted_draft,
+                    plan,
+                    now,
+                );
             }
             ComposerWriteOutcome::Refused(err) => {
-                if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
-                    if let Some(draft) = submitted_draft {
-                        composer.restore_draft_if_empty(draft);
-                    } else if let ComposerAction::Submit { text, .. } = action
-                        && composer.draft.is_empty()
-                        && !text.is_empty()
-                    {
-                        let _ = composer.draft.set_text(text.clone());
-                    }
-                    composer.set_submit_error(err.to_string());
-                }
+                self.handle_refused_composer_action(panel_id, action, submitted_draft, &err);
             }
             ComposerWriteOutcome::NoWrite => {}
         }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "plan dispatch needs context, panel, action, state, doc, optional draft, write plan, and clock"
+    )]
+    fn dispatch_written_composer_plan(
+        &mut self,
+        ctx: &Context,
+        panel_id: PanelId,
+        action: &ComposerAction,
+        agent_state: PanelAgentState,
+        current_doc: Option<&ConversationDocument>,
+        submitted_draft: Option<horizon_conversation::ComposerDraft>,
+        plan: horizon_conversation::TerminalWritePlan,
+        now: Instant,
+    ) {
+        let interrupt_path = classify_interrupt_like_action(OutgoingPanelAction::Composer {
+            action,
+            effective_state: agent_state,
+        });
+        let is_interrupt =
+            matches!(action, ComposerAction::Interrupt) || interrupt_path == Some(InterruptPath::ComposerWhileWorking);
+        if !self.write_composer_pty_bytes(
+            Some(ctx),
+            &ComposerPtyWrite {
+                panel_id,
+                action,
+                agent_state,
+                bytes: &plan.initial,
+                current_doc,
+                now,
+            },
+        ) {
+            return;
+        }
+        if matches!(action, ComposerAction::Submit { .. }) && agent_state == PanelAgentState::WaitingForInput {
+            let sent_text = String::from_utf8_lossy(&strip_bracketed_paste(&plan.initial)).into_owned();
+            self.stop_prompt_recoveries
+                .entry(panel_id)
+                .or_default()
+                .note_composer_submit(sent_text, submitted_draft.clone());
+        }
+        if is_interrupt {
+            self.delayed_composer_writes.cancel_panel(panel_id);
+            self.cancel_model_switch_for_panel(panel_id, now);
+            let recovery = self.stop_prompt_recoveries.entry(panel_id).or_default();
+            recovery.note_interrupt_in_state(agent_state, now);
+            if recovery.is_active() {
+                ctx.request_repaint_after(STOP_CLEAR_OBSERVE_STEP);
+            }
+        }
+        if let Some(follow_up) = plan.follow_up {
+            let delay = follow_up.delay;
+            self.delayed_composer_writes.schedule_submit_with_draft(
+                panel_id,
+                agent_state,
+                now,
+                follow_up,
+                submitted_draft,
+            );
+            ctx.request_repaint_after(delay);
+        }
+        ctx.request_repaint();
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "model-switch execution needs panel context, state, request, doc, input field, recovery flag, and clock"
+    )]
+    fn execute_select_model_action(
+        &mut self,
+        ctx: &Context,
+        panel_id: PanelId,
+        kind: AgentKind,
+        agent_state: PanelAgentState,
+        model_id: &str,
+        effort: &str,
+        current_doc: Option<&ConversationDocument>,
+        input_field: &AgentInputField,
+        clearing_stopped: bool,
+        now: Instant,
+    ) {
+        let Some((panel_kind, local_id, screen_label)) = self.board.panel(panel_id).map(|panel| {
+            (
+                panel.kind,
+                panel.local_id.clone(),
+                panel.conversation().model_info().map(ModelInfo::display_label),
+            )
+        }) else {
+            return;
+        };
+        let sync_kind = Config::to_sync_panel_kind(panel_kind);
+        let catalog = self.sync.agent_model_catalog(sync_kind);
+        let model_in_use = self
+            .attention
+            .git_facts(&local_id)
+            .and_then(|facts| facts.model_in_use.clone());
+        let combined_label = current_label(screen_label.as_deref(), model_in_use.as_ref(), catalog.as_ref());
+        let current_selection = catalog
+            .as_ref()
+            .zip(combined_label.as_deref())
+            .map(|(cat, label)| match_current_label(Some(label), cat))
+            .unwrap_or_default();
+        let card_open = active_permission(current_doc).is_some() || active_question(current_doc).is_some();
+        let draft_present = self
+            .panel_render_caches
+            .conversation_composers
+            .get(&panel_id)
+            .is_some_and(|composer| !composer.draft.is_empty());
+
+        let decision = decide_model_switch(&ModelSwitchInput {
+            kind,
+            state: agent_state,
+            card_open,
+            draft_present,
+            request: ModelPickerRequest {
+                catalog: catalog.as_ref(),
+                model_id,
+                effort,
+                current_model_id: current_selection.model_id.as_deref(),
+                current_effort: current_selection.effort.as_deref(),
+                switch_in_flight: self.sync.has_active_model_switch(panel_id),
+                input_field,
+                clearing_stopped_prompt: clearing_stopped,
+            },
+        });
+
+        match decision {
+            ModelSwitchDecision::Unchanged { .. } => {
+                if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+                    composer.clear_submit_error();
+                }
+                ctx.request_repaint();
+            }
+            ModelSwitchDecision::Refuse { reason, .. } => {
+                let message = reason.message();
+                self.sync.local_model_changes.insert(
+                    panel_id,
+                    ModelChangeState::Failed {
+                        detail: message.to_owned(),
+                        failed_at: now,
+                    },
+                );
+                if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+                    if reason.is_state_bound() {
+                        composer.set_state_submit_error(message, agent_state);
+                    } else {
+                        composer.set_submit_error(message);
+                    }
+                }
+                ctx.request_repaint();
+            }
+            ModelSwitchDecision::Switch { plan, .. } => {
+                let select_action = ComposerAction::SelectModel {
+                    model_id: model_id.to_owned(),
+                    effort: effort.to_owned(),
+                };
+                if let Some(path) = classify_interrupt_like_action(OutgoingPanelAction::Composer {
+                    action: &select_action,
+                    effective_state: agent_state,
+                }) && self.apply_stop_guard(Some(ctx), panel_id, path, current_doc, now)
+                    == InterruptDecision::Swallow
+                {
+                    return;
+                }
+                self.start_planned_local_model_switch(ctx, panel_id, model_id, effort, plan, now);
+            }
+        }
+    }
+
+    fn handle_refused_composer_action(
+        &mut self,
+        panel_id: PanelId,
+        action: &ComposerAction,
+        submitted_draft: Option<horizon_conversation::ComposerDraft>,
+        err: &ComposerError,
+    ) {
+        if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+            if let Some(draft) = submitted_draft {
+                composer.restore_draft_if_empty(draft);
+            } else if let ComposerAction::Submit { text, .. } = action
+                && composer.draft.is_empty()
+                && !text.is_empty()
+            {
+                let _ = composer.draft.set_text(text.clone());
+            }
+            composer.set_submit_error(err.to_string());
+        }
+    }
+
+    /// Decide one interrupt-like composer key with the panel's Stop guard.
+    /// A missing panel swallows the key.
+    fn apply_stop_guard(
+        &mut self,
+        ctx: Option<&Context>,
+        panel_id: PanelId,
+        path: InterruptPath,
+        current_doc: Option<&ConversationDocument>,
+        now: Instant,
+    ) -> InterruptDecision {
+        let Some(panel) = self.board.panel_mut(panel_id) else {
+            return InterruptDecision::Swallow;
+        };
+        let decision = panel
+            .stop_guard_mut()
+            .apply_interrupt(path, active_status_text(current_doc), now);
+        if decision == InterruptDecision::WriteAsStop
+            && let Some(ctx) = ctx
+        {
+            ctx.request_repaint_after(STOP_POST_COOLDOWN);
+        }
+        decision
     }
 
     fn handle_composer_attach_action(&mut self, ctx: &Context, panel_id: PanelId, data: ImageAttachmentData) {
@@ -429,22 +698,10 @@ impl HorizonApp {
         if self.delayed_composer_writes.is_empty() {
             return;
         }
-        let outcomes = self.delayed_composer_writes.advance_due(now, |panel_id| {
-            let panel = self.board.panel(panel_id)?;
-            let current_doc = panel.conversation().current();
-            let process_alive = panel
-                .terminal()
-                .map_or_else(|| panel.conversation().is_process_alive(), |t| !t.child_exited());
-            let alternate_screen = panel.terminal().map_or_else(
-                || panel.conversation().is_alternate_screen(),
-                |t| t.mode().contains(TermMode::ALT_SCREEN),
-            );
-            Some(derive_agent_state(
-                current_doc.as_deref(),
-                process_alive,
-                alternate_screen,
-            ))
-        });
+        let board = &self.board;
+        let outcomes = self
+            .delayed_composer_writes
+            .advance_due(now, |panel_id| live_panel_agent_state_from_board(board, panel_id, now));
         for (panel_id, outcome) in outcomes {
             match outcome {
                 StepAdvanceOutcome::Write { bytes, .. } => {
@@ -496,12 +753,14 @@ impl HorizonApp {
                     restored_draft,
                     clear_bytes,
                 } => {
-                    self.panel_render_caches
+                    let composer = self
+                        .panel_render_caches
                         .conversation_composers
                         .entry(panel_id)
-                        .or_default()
-                        .recover_stopped_prompt(restored_text, restored_draft);
+                        .or_default();
+                    composer.recover_stopped_prompt(restored_text, restored_draft);
                     if let Some(panel) = self.board.panel_mut(panel_id) {
+                        panel.stop_guard_mut().note_prompt_restored(stop_guard_now(ctx));
                         panel.write_input(&clear_bytes);
                     }
                     ctx.request_repaint();

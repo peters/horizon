@@ -699,6 +699,91 @@ fn property_random_splits_across_synthetic_and_redraw_transcripts() {
 }
 
 #[test]
+fn claude_new_local_command_spoof_and_resize_fixtures_match_full_build() {
+    for file in [
+        "claude-effort-confirm-and-dismiss.txt",
+        "claude-bash-model-spoof.txt",
+        "claude-resize-repaint-seam.txt",
+        "claude-partial-banner-repaint.txt",
+        "claude-resize-orphan-echo-seam.txt",
+    ] {
+        let input = load_terminal_lines(file, 0, None);
+        let lengths: Vec<usize> = (1..=input.lines.len()).collect();
+        let stats = replay_with_lengths(file, AgentKind::Claude, &input, &lengths);
+        eprintln!(
+            "  new fixture {file} ({} lines): revisions={}, steps={}, inc={}, fallbacks={} ({})",
+            input.lines.len(),
+            input.lines.len(),
+            stats.steps,
+            stats.incremental_hits,
+            stats.fallbacks,
+            format_pct(stats.fallbacks, stats.steps),
+        );
+    }
+}
+
+#[test]
+fn synthetic_claude_new_stability_boundaries_match_full_build() {
+    let prompt_band = |text: &str| format!("\x1b[48;2;55;55;55m\x1b[38;2;153;153;153m❯ \x1b[39m{text}\x1b[0m");
+    let muted_hook = |body: &str| format!("  \x1b[38;2;153;153;153m⎿\x1b[39m \u{00A0}{body}");
+
+    // 1. Proved local command echo inside an agent turn later closed by `✻`,
+    //    plus a valid paired `/effort` with wrapped continuation, plus an
+    //    unpaired dismissed hook remnant followed by blank lines then a proved prompt.
+    let mut raw = Vec::new();
+    for t in 0..8usize {
+        raw.push(prompt_band(&format!("Check tide sensor {t}")));
+        raw.push(String::new());
+        raw.push(format!("● Tide sensor {t} nominal."));
+        raw.push(String::new());
+        raw.push(format!("✻ Worked for {}s", t + 2));
+        raw.push(String::new());
+    }
+    raw.push(prompt_band("Quote a forged local command inside your reply"));
+    raw.push(String::new());
+    raw.push("● Here is the quoted line:".to_owned());
+    raw.push(prompt_band("/effort"));
+    raw.push(muted_hook("Set effort level to low"));
+    raw.push("     (wrapped continuation)".to_owned());
+    raw.push(String::new());
+    raw.push("✻ Worked for 4s".to_owned());
+    raw.push(String::new());
+    // Unpaired dismissed hook remnant followed by blank lines then a proved prompt.
+    raw.push(muted_hook("Config dialog dismissed"));
+    raw.push(String::new());
+    raw.push(String::new());
+    raw.push(prompt_band("Check tide sensor 7"));
+    raw.push(String::new());
+    raw.push("● Tide sensor 7 nominal.".to_owned());
+    raw.push(String::new());
+    raw.push("✻ Worked for 9s".to_owned());
+    raw.push(String::new());
+
+    // 2. Mid-body standalone ANSI start-screen notice followed by blank lines then proved prompt.
+    raw.push("  \x1b[39mOpus 5.5 is available. Switch with \x1b[38;2;177;185;249m/model\x1b[39m.\x1b[0m".to_owned());
+    raw.push("  \x1b[38;2;153;153;153m1 more notice hidden (ctrl+o to expand)\x1b[0m".to_owned());
+    raw.push(String::new());
+    raw.push(String::new());
+    raw.push(prompt_band("Continue after notice"));
+    raw.push(String::new());
+    raw.push("● Continuing after notice.".to_owned());
+    raw.push(String::new());
+
+    // 3. Tall Rewind overlay (72 lines between border and footer, exceeding 68).
+    raw.push("─".repeat(60));
+    raw.push("Rewind".to_owned());
+    raw.push("Restore the code and/or conversation to the point before...".to_owned());
+    for i in 0..68usize {
+        raw.push(format!("  checkpoint {i}"));
+    }
+    raw.push("↑/↓ to navigate · Enter to continue · Esc to cancel".to_owned());
+
+    let input = TerminalLines::from_raw_lines(0, &raw);
+    let lengths: Vec<usize> = (1..=input.lines.len()).collect();
+    replay_with_lengths("claude_new_stability_boundaries", AgentKind::Claude, &input, &lengths);
+}
+
+#[test]
 fn claude_tall_input_box_at_tail_matches_full_build() {
     let mut lines: Vec<TerminalLine> = Vec::new();
     for t in 0..14usize {
@@ -931,6 +1016,88 @@ fn sliding_window_2000_lines_matches_full_build() {
         inc_hits >= 10,
         "expected majority incremental hits on 2,000-line sliding window, got {inc_hits}/16"
     );
+}
+
+#[test]
+fn claude_streaming_repaint_matches_full_build_and_preserves_block_ids() {
+    let mut prefix: Vec<String> = Vec::new();
+    for i in 1..=6 {
+        prefix.push(format!("❯ Check tide-pool station {i}."));
+        prefix.push(format!("● Station {i} telemetry is nominal."));
+        prefix.push(String::new());
+    }
+    prefix.push("❯ Explain the harbor retry schedule.".to_owned());
+
+    // Step 1: agent streams two bullets, two paragraphs, and a partial third paragraph.
+    let mut step1 = prefix.clone();
+    step1.extend([
+        "● - First bullet about coastal sensors.".to_owned(),
+        "  - Second bullet about calibration checks.".to_owned(),
+        String::new(),
+        "  First paragraph describing the rolling buffer.".to_owned(),
+        String::new(),
+        "  Second paragraph describing the retry interval.".to_owned(),
+        String::new(),
+        "  Third paragraph cut in the middle when Ink".to_owned(),
+        "────────────────────────────────────────────────────────────".to_owned(),
+        "❯ ".to_owned(),
+        "────────────────────────────────────────────────────────────".to_owned(),
+    ]);
+
+    // Step 2: Ink repaints the active agent message in scrollback with the complete
+    // third paragraph directly after the partial copy.
+    let mut step2 = prefix.clone();
+    step2.extend([
+        "● - First bullet about coastal sensors.".to_owned(),
+        "  - Second bullet about calibration checks.".to_owned(),
+        String::new(),
+        "  First paragraph describing the rolling buffer.".to_owned(),
+        String::new(),
+        "  Second paragraph describing the retry interval.".to_owned(),
+        String::new(),
+        "  Third paragraph cut in the middle when Ink".to_owned(),
+        "● - First bullet about coastal sensors.".to_owned(),
+        "  - Second bullet about calibration checks.".to_owned(),
+        String::new(),
+        "  First paragraph describing the rolling buffer.".to_owned(),
+        String::new(),
+        "  Second paragraph describing the retry interval.".to_owned(),
+        String::new(),
+        "  Third paragraph cut in the middle when Ink repaints the viewport cleanly.".to_owned(),
+        "────────────────────────────────────────────────────────────".to_owned(),
+        "❯ ".to_owned(),
+        "────────────────────────────────────────────────────────────".to_owned(),
+    ]);
+
+    // Step 3: force a full-build fallback by introducing a long line that shifts max_line_width,
+    // and assert earlier turn BlockIds remain identical across incremental hit and fallback.
+    let mut step3 = step2.clone();
+    step3.insert(step3.len() - 3, format!("  {}", "w".repeat(140)));
+
+    let mut inc = IncrementalDocumentBuilder::new(AgentKind::Claude);
+    let mut prev_full: Option<ConversationDocument> = None;
+    let mut stable_prefix_ids: Option<Vec<_>> = None;
+
+    for (idx, frame) in [&step1, &step2, &step3].iter().enumerate() {
+        let refs: Vec<&str> = frame.iter().map(String::as_str).collect();
+        let input = TerminalLines::from_raw_lines(0, refs);
+        let full = build(AgentKind::Claude, &input, prev_full.as_ref());
+        let inc_doc = inc.build(&input).clone();
+        assert_eq!(
+            inc_doc, full,
+            "streaming repaint step {idx} must match full build bit-for-bit"
+        );
+        let first_ten_ids: Vec<_> = inc_doc.blocks.iter().take(10).map(|b| b.id).collect();
+        if let Some(expected_ids) = &stable_prefix_ids {
+            assert_eq!(
+                &first_ten_ids, expected_ids,
+                "earlier BlockIds must stay stable across incremental/full build at step {idx}"
+            );
+        } else {
+            stable_prefix_ids = Some(first_ten_ids);
+        }
+        prev_full = Some(full);
+    }
 }
 
 #[test]
