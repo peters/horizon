@@ -32,6 +32,8 @@ pub(super) enum AttentionJob {
     },
     Forget(String),
     ResetCache,
+    #[cfg(test)]
+    Barrier(Sender<()>),
 }
 
 pub(super) struct AttentionResult {
@@ -123,6 +125,15 @@ impl AttentionWorker {
 
     pub(super) fn forget(&self, local_id: String) {
         let _ = self.jobs.send(AttentionJob::Forget(local_id));
+    }
+
+    #[cfg(test)]
+    pub(super) fn wait_until_idle(&self, timeout: std::time::Duration) -> bool {
+        let (tx, rx) = channel();
+        if self.jobs.send(AttentionJob::Barrier(tx)).is_err() {
+            return true;
+        }
+        rx.recv_timeout(timeout).is_ok()
     }
 
     pub(super) fn take(&self) -> Result<Option<AttentionResult>, ()> {
@@ -355,6 +366,10 @@ fn run_worker(
             Some(AttentionJob::ResetCache) => {
                 cache = WorkerCache::default();
                 watched = None;
+            }
+            #[cfg(test)]
+            Some(AttentionJob::Barrier(done)) => {
+                let _ = done.send(());
             }
             None => {
                 if let Some(board) = &watched

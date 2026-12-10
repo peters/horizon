@@ -103,7 +103,7 @@ impl HorizonApp {
         if active
             || self.casting.discovery.is_some()
             || self.casting.paired_refresh.is_some()
-            || self.casting.claims_outstanding()
+            || self.casting.claim.has_active_work()
         {
             ctx.request_repaint_after(CAPTURE_INTERVAL);
         }

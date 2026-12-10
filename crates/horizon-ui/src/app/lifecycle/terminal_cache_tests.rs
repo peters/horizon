@@ -5,7 +5,10 @@ use horizon_core::{PanelId, PanelKind, PanelOptions, RuntimeState, StartupDecisi
 
 use super::super::DetachedWorkspaceViewportState;
 use super::super::HorizonApp;
-use super::super::test_support::{editor_workspace_state, raw_input, run_app_frame_with_input, test_app_with_startup};
+use super::super::test_support::{
+    editor_workspace_state, isolate_startup_background_workers, raw_input, run_app_frame_with_input,
+    settle_startup_background_work, test_app_with_startup,
+};
 use crate::terminal_widget::TerminalGridCache;
 
 const OFFSCREEN_POSITION: [f32; 2] = [100_000.0, 100_000.0];
@@ -216,19 +219,15 @@ fn drain_until_text_within(app: &mut HorizonApp, panel_id: PanelId, marker: &str
 }
 
 fn spawn_scaled_idle_board() -> (tempfile::TempDir, egui::Context, HorizonApp, PanelId) {
-    use horizon_core::{ConversationPtyWidthMode, PanelView, PickupList};
+    use horizon_core::{ConversationPtyWidthMode, PanelView};
 
-    use super::super::attention::AttentionState;
-    use super::super::session_pickup::SessionPickup;
-    use super::super::test_support::{run_app_frame, test_app};
+    use super::super::test_support::run_app_frame;
 
-    let (temp, mut app) = test_app();
-    let ctx = egui::Context::default();
-    app.root_viewport_stabilizer = None;
+    let (temp, ctx, mut app) = test_app_with_startup(StartupDecision::Ephemeral {
+        runtime_state: Box::new(RuntimeState::default()),
+    });
+    isolate_startup_background_workers(&mut app);
     app.minimap_visible = false;
-    app.remote_hosts_last_refresh = Some(Instant::now());
-    app.session_pickup = SessionPickup::with_list(PickupList::default());
-    app.attention = AttentionState::default();
     app.template_config.features.conversation_view = true;
     app.template_config.features.conversation_pty_width = ConversationPtyWidthMode::Fixed;
     let ws = app.board.create_workspace("tide-pool");
@@ -330,31 +329,15 @@ fn idle_scaled_panels_request_zero_repaints_over_sixty_frames_and_keep_scroll_ac
         *t += 0.05;
         super::super::test_support::run_app_frame_with_input(ctx, app, input)
     };
-    let settle_deadline = Instant::now() + Duration::from_secs(15);
-    while app.remote_browser_credentials.is_busy()
-        || app.named_secrets.is_busy()
-        || app.browser_create_host.io.busy()
-        || app.session_pickup.is_pending()
-        || app.remote_hosts_refresh_in_flight
-        || app.attention.reads()
-    {
-        let _ = step_frame(&ctx, &mut app, &mut t);
-        assert!(
-            Instant::now() < settle_deadline,
-            "background startup probes did not settle"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(
-        app.conversation_worker.wait_until_idle(Duration::from_secs(5)),
-        "conversation worker did not finish trailing repaint hooks"
-    );
+    settle_startup_background_work(&mut app, &[], |app| {
+        let _ = step_frame(&ctx, app, &mut t);
+    });
     for _ in 0..8 {
         let _ = step_frame(&ctx, &mut app, &mut t);
     }
-    app.settle_browser_host_io();
-    app.last_panel_output_at = None;
-    app.frame_stats = super::super::frame_stats::FrameStats::default();
+    settle_startup_background_work(&mut app, &[], |app| {
+        let _ = step_frame(&ctx, app, &mut t);
+    });
 
     // Count non-steady-state repaint requests (< 1 s delay) over 60 completely
     // idle frames across all 4 scaled panels.

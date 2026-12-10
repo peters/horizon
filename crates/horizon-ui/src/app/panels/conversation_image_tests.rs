@@ -14,7 +14,8 @@ use tempfile::TempDir;
 
 use super::super::frame_stats::FrameStats;
 use super::super::test_support::{
-    dropped_file, fixture_config, raw_input, run_app_frame_with_input, test_app_with_config_and_startup,
+    dropped_file, fixture_config, isolate_startup_background_workers, raw_input, run_app_frame_with_input,
+    settle_startup_background_work, test_app_with_config_and_startup,
 };
 use crate::app::HorizonApp;
 
@@ -603,7 +604,7 @@ fn build_six_panel_board(work_dir: &Path, with_pictures: bool) -> (TempDir, egui
             runtime_state: Box::new(RuntimeState::default()),
         },
     );
-    app.root_viewport_stabilizer = None;
+    isolate_startup_background_workers(&mut app);
     app.initial_pan_done = true;
     let mut ids = Vec::new();
     for p in 0_u8..6 {
@@ -629,6 +630,9 @@ fn build_six_panel_board(work_dir: &Path, with_pictures: bool) -> (TempDir, egui
     for &id in &ids {
         let _ = wait_for_conversation_doc(&ctx, &mut app, id);
     }
+    settle_startup_background_work(&mut app, &ids, |app| {
+        let _ = frame(&ctx, app, Vec::new());
+    });
     if with_pictures {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
@@ -646,8 +650,12 @@ fn build_six_panel_board(work_dir: &Path, with_pictures: bool) -> (TempDir, egui
             std::thread::sleep(Duration::from_millis(5));
         }
     }
+    settle_startup_background_work(&mut app, &ids, |app| {
+        let _ = frame(&ctx, app, Vec::new());
+    });
+    let warmup_base = ctx.input(|input| input.time) + 1.0;
     for step in 1..=6 {
-        let _ = frame_at(&ctx, &mut app, Vec::new(), Some(f64::from(step) * 0.5));
+        let _ = frame_at(&ctx, &mut app, Vec::new(), Some(warmup_base + f64::from(step) * 0.5));
     }
     (temp, ctx, app, ids)
 }
@@ -694,9 +702,10 @@ fn six_panels_with_five_pictures_each_match_idle_and_measure_scroll_cost() {
     // The real invariant is that the picture cache and image worker cause zero
     // repaint requests, zero uploads, zero probes, and zero decodes once settled.
     let idle_steps = 60_u16;
+    let idle_base = ctx_yes.input(|input| input.time) + 1.0;
     for step in 0..idle_steps {
         app_yes.frame_stats = FrameStats::default();
-        let t = 10.0 + f64::from(step) * (10.0 / f64::from(idle_steps));
+        let t = idle_base + f64::from(step) * (10.0 / f64::from(idle_steps));
         let _ = frame_at(&ctx_yes, &mut app_yes, Vec::new(), Some(t));
     }
 
@@ -718,6 +727,7 @@ fn six_panels_with_five_pictures_each_match_idle_and_measure_scroll_cost() {
     // Measure scroll frame cost as best of 3 samples with a generous guard.
     let iterations = 60_u16;
     let mut best_avg_scroll_ms = f64::INFINITY;
+    let scroll_base = ctx_yes.input(|input| input.time) + 1.0;
     for sample in 0..3_u16 {
         let start = Instant::now();
         for step in 0..iterations {
@@ -727,7 +737,7 @@ fn six_panels_with_five_pictures_each_match_idle_and_measure_scroll_cost() {
                     view.set_scroll_offset_y(offset);
                 }
             }
-            let t = 30.0 + f64::from(sample) * 5.0 + f64::from(step) * 0.016;
+            let t = scroll_base + f64::from(sample) * 5.0 + f64::from(step) * 0.016;
             let _ = frame_at(&ctx_yes, &mut app_yes, Vec::new(), Some(t));
         }
         let avg_ms = (start.elapsed().as_secs_f64() * 1000.0) / f64::from(iterations);
