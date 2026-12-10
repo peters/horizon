@@ -1102,6 +1102,12 @@ person's input. Examples in the current UI:
   loading and visible on screen; static `0.05` blend with zero shimmer repaints
   when reduced motion is active; captions use `FG_SOFT` for at least 4.5:1
   contrast in both themes).
+- The conversation scroll animation (`190 ms` cubic ease-out, travel capped at
+  `1.5` viewports for **Jump to live**, `End`, `Ctrl+End`, `Home`, and
+  `Ctrl+Home`; `PageUp` and `PageDown` stay instant; tracks a live growing
+  bottom target while streaming; cancels in 1 frame on scrolling user input;
+  stops repainting once landed or cancelled; jumps immediately when reduced
+  motion is active).
 
 Motion is not decoration: a new animation needs a state to report and a redraw
 budget, and must stop repainting when that state ends.

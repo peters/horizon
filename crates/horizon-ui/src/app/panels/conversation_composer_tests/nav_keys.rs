@@ -189,6 +189,20 @@ fn press_and_release_key(ctx: &egui::Context, app: &mut HorizonApp, key: Key, mo
     let _ = frame(ctx, app, vec![key_release(key, modifiers)]);
 }
 
+fn settle_scroll_animation(ctx: &egui::Context, app: &mut HorizonApp, panel_id: PanelId) {
+    for _ in 0..15 {
+        let animating = app
+            .panel_render_caches
+            .conversation_views
+            .get(&panel_id)
+            .is_some_and(ConversationView::is_scroll_animating);
+        if !animating {
+            break;
+        }
+        let _ = frame(ctx, app, Vec::new());
+    }
+}
+
 fn set_mid_scroll(ctx: &egui::Context, app: &mut HorizonApp, panel_id: PanelId) -> f32 {
     let bottom = {
         let conv = app
@@ -303,6 +317,7 @@ fn assert_focused_draft_nav_matrix(
                 Some(line2_mid),
                 "focused-draft {label} must not move composer caret"
             );
+            settle_scroll_animation(ctx, app, panel_id);
             assert_conversation_scroll_outcome(app, panel_id, key, &format!("focused-draft {label}"), before);
         }
     }
@@ -327,6 +342,7 @@ fn nav_key_matrix_unfocused_and_focused_composer_empty_and_with_draft() {
         press_and_release_key(&ctx, &mut app, key, mods);
         let pty = take_writes(&writes);
         assert!(pty.is_empty(), "unfocused {label} must write 0 PTY bytes, got {pty:?}");
+        settle_scroll_animation(&ctx, &mut app, panel_id);
         assert_conversation_scroll_outcome(&app, panel_id, key, &format!("unfocused {label}"), before);
     }
 
@@ -351,6 +367,7 @@ fn nav_key_matrix_unfocused_and_focused_composer_empty_and_with_draft() {
                 "focused-empty {label} belongs to composer and must not scroll: {before} -> {after}"
             );
         } else {
+            settle_scroll_animation(&ctx, &mut app, panel_id);
             assert_conversation_scroll_outcome(&app, panel_id, key, &format!("focused-empty {label}"), before);
         }
     }
@@ -487,6 +504,7 @@ fn page_step_moves_one_viewport_minus_one_line_and_returns_to_live_at_bottom() {
     press_and_release_key(&ctx, &mut app, Key::PageUp, Modifiers::NONE);
     press_and_release_key(&ctx, &mut app, Key::PageUp, Modifiers::NONE);
     press_and_release_key(&ctx, &mut app, Key::End, Modifiers::NONE);
+    settle_scroll_animation(&ctx, &mut app, panel_id);
     let _ = take_writes(&writes);
 
     let bottom_y = scroll_y(&app, panel_id);
@@ -566,9 +584,10 @@ fn home_jumps_to_loaded_top_and_requests_older_page_via_exposed_hook() {
     assert!(before > 500.0);
     press_and_release_key(&ctx, &mut app, Key::Home, Modifiers::CTRL);
     assert!(take_writes(&writes).is_empty(), "Ctrl+Home must write 0 PTY bytes");
+    settle_scroll_animation(&ctx, &mut app, panel_id);
     assert!(
         scroll_y(&app, panel_id) <= 1.0,
-        "Ctrl+Home must jump to top of loaded history, got {}",
+        "Ctrl+Home must animate to top of loaded history, got {}",
         scroll_y(&app, panel_id)
     );
     assert!(
@@ -603,6 +622,7 @@ fn home_jumps_to_loaded_top_and_requests_older_page_via_exposed_hook() {
         "remote jump_to_history_top must not schedule local paging"
     );
     let _ = frame(&ctx, &mut app, Vec::new());
+    settle_scroll_animation(&ctx, &mut app, panel_id);
     assert!(scroll_y(&app, panel_id) <= 1.0);
     assert_eq!(
         app.board
@@ -757,4 +777,107 @@ fn nav_key_transitions_settle_to_zero_idle_repaints() {
         let _ = run_idle_step(&ctx, &mut app, &mut clock, false);
         assert_idle_steps_quiet(&ctx, &mut app, &mut clock, false, 24, Duration::from_millis(900), label);
     }
+}
+
+#[test]
+fn scroll_animation_end_home_cancel_and_reduced_motion_settle_to_zero_idle_repaints() {
+    let replay = scrollable_transcript(80);
+    let (_temp, ctx, mut app) = quiet_conversation_app();
+    let (panel_id, writes) = add_capturing_panel(&mut app, PanelKind::Claude, &replay, [40.0, 40.0], [760.0, 520.0]);
+    wait_for_panels_settled(&ctx, &mut app, &[panel_id]);
+    set_composer_focus(&ctx, &mut app, panel_id, false);
+    let _ = take_writes(&writes);
+
+    // 1. Home animates across frames and settles to zero idle repaints once landed.
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Home, Modifiers::NONE)]);
+    assert!(
+        app.panel_render_caches.conversation_views[&panel_id].is_scroll_animating(),
+        "Home must start scroll animation when motion is enabled"
+    );
+    let _ = frame(&ctx, &mut app, vec![key_release(Key::Home, Modifiers::NONE)]);
+    settle_scroll_animation(&ctx, &mut app, panel_id);
+    assert!(scroll_y(&app, panel_id) <= 1.0);
+    let mut clock = ctx.input(|i| i.time) + 0.5;
+    let _ = run_idle_step(&ctx, &mut app, &mut clock, false);
+    assert_idle_steps_quiet(
+        &ctx,
+        &mut app,
+        &mut clock,
+        false,
+        24,
+        Duration::from_millis(900),
+        "after Home animation lands",
+    );
+
+    // 2. End animates back to live bottom and settles to zero idle repaints.
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::End, Modifiers::NONE)]);
+    assert!(
+        app.panel_render_caches.conversation_views[&panel_id].is_scroll_animating(),
+        "End must start scroll animation when far from bottom"
+    );
+    let _ = frame(&ctx, &mut app, vec![key_release(Key::End, Modifiers::NONE)]);
+    settle_scroll_animation(&ctx, &mut app, panel_id);
+    assert!(is_at_bottom(&app, panel_id));
+    clock = ctx.input(|i| i.time) + 0.5;
+    let _ = run_idle_step(&ctx, &mut app, &mut clock, false);
+    assert_idle_steps_quiet(
+        &ctx,
+        &mut app,
+        &mut clock,
+        false,
+        24,
+        Duration::from_millis(900),
+        "after End animation lands",
+    );
+
+    // 3. Home cancelled mid-flight by PageDown stops animating immediately and idles quietly.
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Home, Modifiers::NONE)]);
+    assert!(app.panel_render_caches.conversation_views[&panel_id].is_scroll_animating());
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::PageDown, Modifiers::NONE)]);
+    assert!(
+        !app.panel_render_caches.conversation_views[&panel_id].is_scroll_animating(),
+        "PageDown must cancel active Home animation within one frame"
+    );
+    let _ = frame(
+        &ctx,
+        &mut app,
+        vec![
+            key_release(Key::Home, Modifiers::NONE),
+            key_release(Key::PageDown, Modifiers::NONE),
+        ],
+    );
+    clock = ctx.input(|i| i.time) + 0.5;
+    let _ = run_idle_step(&ctx, &mut app, &mut clock, false);
+    assert_idle_steps_quiet(
+        &ctx,
+        &mut app,
+        &mut clock,
+        false,
+        24,
+        Duration::from_millis(900),
+        "after animation cancelled by PageDown",
+    );
+
+    // 4. Reduced motion (`animation_time = 0.0`) jumps immediately with zero animation frames and zero idle repaints.
+    ctx.all_styles_mut(|style| style.animation_time = 0.0);
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Home, Modifiers::NONE)]);
+    assert!(!app.panel_render_caches.conversation_views[&panel_id].is_scroll_animating());
+    assert!(scroll_y(&app, panel_id) <= 1.0);
+    let _ = frame(&ctx, &mut app, vec![key_release(Key::Home, Modifiers::NONE)]);
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::End, Modifiers::NONE)]);
+    assert!(!app.panel_render_caches.conversation_views[&panel_id].is_scroll_animating());
+    assert!(is_at_bottom(&app, panel_id));
+    let _ = frame(&ctx, &mut app, vec![key_release(Key::End, Modifiers::NONE)]);
+    clock = ctx.input(|i| i.time) + 0.5;
+    let _ = run_idle_step(&ctx, &mut app, &mut clock, false);
+    assert_idle_steps_quiet(
+        &ctx,
+        &mut app,
+        &mut clock,
+        false,
+        24,
+        Duration::from_millis(900),
+        "after reduced-motion Home and End",
+    );
+    assert!(take_writes(&writes).is_empty());
 }

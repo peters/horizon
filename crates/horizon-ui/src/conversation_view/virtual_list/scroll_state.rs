@@ -1,7 +1,21 @@
 use egui::Ui;
 use horizon_conversation::BlockId;
 
+use super::super::scroll_anim::ScrollAnimTarget;
 use super::{AnchorRestoreMode, BlockAlign, ScrollAnchor, ScrollPin, ScrollToBlock, VirtualListState};
+
+/// Post-viewport scroll state reported to [`VirtualListState::finish_scroll_frame`].
+#[derive(Clone, Copy, Debug)]
+pub struct ScrollFrameFinish {
+    pub actual_scroll_y: f32,
+    pub painted_y: f32,
+    pub actual_content_height: f32,
+    pub viewport_height: f32,
+    pub content_pad_y: f32,
+    pub tail_threshold: f32,
+    pub scrollbar_interacted: bool,
+    pub any_height_changed: bool,
+}
 
 impl VirtualListState {
     /// Capture the current top-visible [`ScrollAnchor`] at `self.scroll_offset_y`.
@@ -100,6 +114,8 @@ impl VirtualListState {
         if self.find_slot(block_id).is_none() {
             return ScrollToBlock::NotLoaded;
         }
+        self.scroll_anim.cancel();
+        self.ignoring_stale_wheel_coast = false;
         self.follow_tail = false;
         self.pending_scroll_to_bottom = false;
         self.pending_explicit_jump = false;
@@ -109,19 +125,210 @@ impl VirtualListState {
         ScrollToBlock::Scheduled
     }
 
-    /// Pin the scroll position to the first loaded block at the top of the
-    /// viewport through [`Self::scroll_to_block`].
-    pub fn scroll_to_loaded_top(&mut self) -> ScrollToBlock {
-        let Some(first_id) = self
-            .slots
+    fn first_loaded_block_id(&self) -> Option<BlockId> {
+        self.slots
             .iter()
             .find(|slot| slot.height > 0.0)
             .or_else(|| self.slots.first())
             .map(|slot| slot.id)
-        else {
+    }
+
+    /// Pin the scroll position to the first loaded block at the top of the
+    /// viewport through [`Self::scroll_to_block`].
+    pub fn scroll_to_loaded_top(&mut self) -> ScrollToBlock {
+        let Some(first_id) = self.first_loaded_block_id() else {
             return ScrollToBlock::NotLoaded;
         };
         self.scroll_to_block(first_id, BlockAlign::Top)
+    }
+
+    /// Arm a short ease-out animation to the live bottom (falling back to an
+    /// instant jump under reduced motion). Follow mode turns on when it lands.
+    pub fn animate_to_latest(&mut self) {
+        if self.scroll_anim.is_running() && self.scroll_anim.target() == Some(ScrollAnimTarget::Bottom) {
+            return;
+        }
+        self.scroll_anim.request(ScrollAnimTarget::Bottom);
+        self.pending_scroll_to_bottom = false;
+        self.pending_explicit_jump = true;
+        self.pending_scroll_offset = None;
+        self.active_pin = None;
+        self.user_scrolled_up_this_frame = false;
+    }
+
+    /// Arm a short ease-out animation to the first loaded block at the top of
+    /// the viewport (falling back to an instant jump under reduced motion).
+    pub fn animate_to_loaded_top(&mut self) -> ScrollToBlock {
+        if self.first_loaded_block_id().is_none() {
+            return ScrollToBlock::NotLoaded;
+        }
+        if self.scroll_anim.is_running() && self.scroll_anim.target() == Some(ScrollAnimTarget::LoadedTop) {
+            return ScrollToBlock::Scheduled;
+        }
+        self.follow_tail = false;
+        self.scroll_anim.request(ScrollAnimTarget::LoadedTop);
+        self.pending_scroll_to_bottom = false;
+        self.pending_explicit_jump = true;
+        self.pending_scroll_offset = None;
+        self.active_pin = None;
+        self.user_scrolled_up_this_frame = false;
+        ScrollToBlock::Scheduled
+    }
+
+    /// Arm a short ease-out animation to `block_id` aligned at `align` inside
+    /// the viewport (returns [`ScrollToBlock::NotLoaded`] without mutating
+    /// scroll state if `block_id` is absent).
+    #[allow(dead_code)]
+    pub fn animate_scroll_to_block(&mut self, block_id: BlockId, align: BlockAlign) -> ScrollToBlock {
+        if self.find_slot(block_id).is_none() {
+            return ScrollToBlock::NotLoaded;
+        }
+        let target = ScrollAnimTarget::Block { block_id, align };
+        if self.scroll_anim.is_running() && self.scroll_anim.target() == Some(target) {
+            return ScrollToBlock::Scheduled;
+        }
+        self.follow_tail = false;
+        self.scroll_anim.request(target);
+        self.pending_scroll_to_bottom = false;
+        self.pending_explicit_jump = true;
+        self.pending_scroll_offset = None;
+        self.active_pin = None;
+        self.user_scrolled_up_this_frame = false;
+        ScrollToBlock::Scheduled
+    }
+
+    /// Cancel any pending or active scroll animation immediately.
+    pub fn cancel_scroll_animation(&mut self) {
+        self.scroll_anim.cancel();
+        self.ignoring_stale_wheel_coast = false;
+    }
+
+    /// Advance or start any pending/active scroll animation for the current
+    /// frame, routing every movement strictly through the S3 [`ScrollAnchor`]
+    /// pin and landing through [`Self::jump_to_latest`] or
+    /// [`Self::scroll_to_block`]. Never writes a scroll offset directly.
+    pub fn step_scroll_animation(
+        &mut self,
+        now_secs: f64,
+        reduced_motion: bool,
+        viewport_height: f32,
+        content_pad_y: f32,
+        scroll_pad_top: f32,
+    ) {
+        let Some(target) = self.scroll_anim.target() else {
+            return;
+        };
+        let max_scroll = (self.total_height + content_pad_y - viewport_height).max(0.0);
+        if self.slots.is_empty() || !now_secs.is_finite() {
+            self.cancel_scroll_animation();
+            self.land_scroll_animation(target);
+            return;
+        }
+        let Some(target_y) = self.resolve_anim_target(target, viewport_height, content_pad_y, scroll_pad_top) else {
+            self.cancel_scroll_animation();
+            return;
+        };
+
+        if self.scroll_anim.is_pending() {
+            let from_y = if let Some(pin_y) = self.resolve_active_pin(viewport_height, content_pad_y, scroll_pad_top) {
+                pin_y
+            } else if self.follow_tail && self.last_viewport_height <= 0.0 {
+                max_scroll
+            } else {
+                self.scroll_offset_y
+            }
+            .clamp(0.0, max_scroll);
+            let start_y = self.scroll_anim.begin(
+                from_y,
+                target,
+                target_y,
+                max_scroll,
+                viewport_height,
+                now_secs,
+                reduced_motion,
+            );
+            if self.scroll_anim.is_running() {
+                let start_anchor = self.capture_anchor_at(start_y, scroll_pad_top);
+                self.scroll_anim.set_start_anchor(start_anchor);
+                self.pin_offset_via_anchor(start_y, scroll_pad_top);
+            } else {
+                self.ignoring_stale_wheel_coast = false;
+                self.land_scroll_animation(target);
+            }
+            return;
+        }
+
+        if reduced_motion {
+            self.cancel_scroll_animation();
+            self.land_scroll_animation(target);
+            return;
+        }
+
+        let live_start_y = self.scroll_anim.start_anchor().and_then(|(anchor, mode)| {
+            self.find_slot(anchor.block_id)
+                .map(|_| self.restore_anchor_clamped(anchor, scroll_pad_top, mode, viewport_height, content_pad_y))
+        });
+        let Some(step) = self.scroll_anim.sample(now_secs, live_start_y, target_y, max_scroll) else {
+            return;
+        };
+        if step.finished {
+            self.ignoring_stale_wheel_coast = false;
+            self.land_scroll_animation(step.target);
+        } else {
+            self.pin_offset_via_anchor(step.offset_y, scroll_pad_top);
+        }
+    }
+
+    fn resolve_anim_target(
+        &self,
+        target: ScrollAnimTarget,
+        viewport_height: f32,
+        content_pad_y: f32,
+        scroll_pad_top: f32,
+    ) -> Option<f32> {
+        let max_scroll = (self.total_height + content_pad_y - viewport_height).max(0.0);
+        match target {
+            ScrollAnimTarget::Bottom => Some(max_scroll),
+            ScrollAnimTarget::LoadedTop => {
+                let first_id = self.first_loaded_block_id()?;
+                Some(
+                    self.resolve_block_align(first_id, BlockAlign::Top, viewport_height, scroll_pad_top)
+                        .clamp(0.0, max_scroll),
+                )
+            }
+            ScrollAnimTarget::Block { block_id, align } => {
+                self.find_slot(block_id)?;
+                Some(
+                    self.resolve_block_align(block_id, align, viewport_height, scroll_pad_top)
+                        .clamp(0.0, max_scroll),
+                )
+            }
+        }
+    }
+
+    fn pin_offset_via_anchor(&mut self, target_y: f32, scroll_pad_top: f32) {
+        let Some(anchor) = self.capture_anchor_at(target_y, scroll_pad_top) else {
+            return;
+        };
+        self.follow_tail = false;
+        self.pending_scroll_to_bottom = false;
+        self.pending_scroll_offset = None;
+        self.active_pin = Some(ScrollPin::Anchor {
+            anchor,
+            mode: AnchorRestoreMode::ExactPx,
+        });
+    }
+
+    fn land_scroll_animation(&mut self, target: ScrollAnimTarget) {
+        match target {
+            ScrollAnimTarget::Bottom => self.apply_jump_to_latest(false),
+            ScrollAnimTarget::LoadedTop => {
+                let _ = self.scroll_to_loaded_top();
+            }
+            ScrollAnimTarget::Block { block_id, align } => {
+                let _ = self.scroll_to_block(block_id, align);
+            }
+        }
     }
 
     /// Step the scroll position vertically by `delta_y` strictly through the
@@ -139,6 +346,7 @@ impl VirtualListState {
         if !delta_y.is_finite() || delta_y.abs() <= f32::EPSILON || self.slots.is_empty() {
             return false;
         }
+        self.cancel_scroll_animation();
         let max_scroll = (self.total_height + content_pad_y - viewport_height).max(0.0);
         let base_max_scroll = (self.total_height + content_pad_y - base_viewport_height).max(0.0);
         if max_scroll <= 1.0 {
@@ -316,9 +524,15 @@ impl VirtualListState {
 
     /// Force the view to scroll to the latest block on the next frame and resume tail-follow.
     pub fn jump_to_latest(&mut self) {
+        self.apply_jump_to_latest(true);
+    }
+
+    fn apply_jump_to_latest(&mut self, mark_explicit_jump: bool) {
+        self.scroll_anim.cancel();
+        self.ignoring_stale_wheel_coast = false;
         self.follow_tail = true;
         self.pending_scroll_to_bottom = true;
-        self.pending_explicit_jump = true;
+        self.pending_explicit_jump = mark_explicit_jump;
         self.pending_scroll_offset = None;
         self.active_pin = None;
         self.user_scrolled_up_this_frame = false;
@@ -333,6 +547,7 @@ impl VirtualListState {
     /// (wheel notch or smooth touchpad delta), even on a frame where live
     /// streaming output also arrives.
     pub fn on_user_scroll_up(&mut self) {
+        self.cancel_scroll_animation();
         self.follow_tail = false;
         self.pending_scroll_to_bottom = false;
         self.active_pin = None;
@@ -354,6 +569,7 @@ impl VirtualListState {
     #[allow(dead_code)]
     pub fn set_scroll_offset_y(&mut self, offset: f32) {
         let clamped = offset.max(0.0);
+        self.cancel_scroll_animation();
         self.follow_tail = false;
         self.scroll_offset_y = clamped;
         self.pending_scroll_offset = Some(clamped);
@@ -366,7 +582,10 @@ impl VirtualListState {
     /// per CONV-51, a question card opens below the list, or the panel resizes).
     pub fn sync_viewport_height(&mut self, viewport_height: f32, scroll_pad_top: f32) {
         if self.last_viewport_height > 0.0 && (viewport_height - self.last_viewport_height).abs() > 0.5 {
-            if self.follow_tail {
+            if self.scroll_anim.is_pending_or_active() {
+                // The animation tracks the live target and anchored start across
+                // viewport height changes (composer growth or panel resize).
+            } else if self.follow_tail {
                 self.pending_scroll_to_bottom = true;
             } else if self.active_pin.is_none() && self.pending_scroll_offset.is_none() {
                 let target = self
@@ -412,27 +631,47 @@ impl VirtualListState {
         None
     }
 
-    /// Update follow-the-tail state after a frame's scroll pass.
-    pub fn finish_scroll_frame(
-        &mut self,
-        actual_scroll_y: f32,
-        actual_content_height: f32,
-        viewport_height: f32,
-        content_pad_y: f32,
-        tail_threshold: f32,
-    ) {
+    /// Update follow-the-tail state after a frame's scroll pass, cancelling an
+    /// active scroll animation immediately if the person scrolled, dragged the
+    /// scrollbar thumb, or clicked the scrollbar track during the pass.
+    pub fn finish_scroll_frame(&mut self, finish: ScrollFrameFinish) {
+        let ScrollFrameFinish {
+            actual_scroll_y,
+            painted_y,
+            actual_content_height,
+            viewport_height,
+            content_pad_y,
+            tail_threshold,
+            scrollbar_interacted,
+            any_height_changed,
+        } = finish;
         let max_scroll = (self.total_height + content_pad_y - viewport_height).max(0.0);
         let actual_max_scroll = (actual_content_height - viewport_height).max(0.0);
         let effective_max_scroll = max_scroll.min(actual_max_scroll);
-        let prev_scroll = self.scroll_offset_y;
         let user_scrolled_up = std::mem::take(&mut self.user_scrolled_up_this_frame);
+        let clamped_by_shrink =
+            any_height_changed && actual_scroll_y + 1.0 >= actual_max_scroll && painted_y > actual_max_scroll;
+        let user_moved_during_pass = (actual_scroll_y - painted_y).abs() > 0.5 && !clamped_by_shrink;
+
+        let mut prev_scroll = self.scroll_offset_y;
+        if self.scroll_anim.is_running() {
+            if user_scrolled_up || scrollbar_interacted || user_moved_during_pass {
+                self.cancel_scroll_animation();
+                prev_scroll = painted_y;
+            } else {
+                self.follow_tail = false;
+                self.scroll_offset_y = actual_scroll_y;
+                return;
+            }
+        }
+
         let clamped_at_bottom = actual_scroll_y + 1.0 >= effective_max_scroll;
         let moved_up = actual_scroll_y + 0.5 < prev_scroll && !clamped_at_bottom;
         let moved_down = actual_scroll_y > prev_scroll + 0.5;
 
         if self.applied_scroll_to_bottom_this_frame {
             self.applied_scroll_to_bottom_this_frame = false;
-            if user_scrolled_up {
+            if user_scrolled_up || (scrollbar_interacted && actual_scroll_y + tail_threshold < effective_max_scroll) {
                 self.follow_tail = false;
                 self.pending_scroll_to_bottom = false;
             } else {

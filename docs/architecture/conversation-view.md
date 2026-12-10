@@ -358,10 +358,12 @@ the full document in each frame and has no block model.
   block or permission command box shows a visible horizontal scrollbar and a
   right-edge fade cue whenever a line exceeds the box width.
 - There is no continuous animation loop. The status line changes only when the
-  terminal changes, and the picture loading placeholder shimmers on a bounded
+  terminal changes, the picture loading placeholder shimmers on a bounded
   32 ms cadence only while a visible picture is queued, probing, decoding, or
-  awaiting upload (stopped when settled, failed, over texture budget, off
-  screen, or under reduced motion).
+  awaiting upload, and a conversation scroll jump (`Jump to live`, `Home`,
+  `Ctrl+Home`, `End`, `Ctrl+End`) runs a bounded `190 ms` ease-out animation
+  that stops repainting as soon as it lands, is cancelled, or reduced motion
+  is active.
 
 #### Scroll anchor (`virtual_list` and `premeasure`)
 
@@ -430,18 +432,58 @@ variants in Conversation view:
   the composer is unfocused and no overlay or other widget owns focus, all
   eight navigation keys scroll the conversation.
 - **Anchor-only scrolling.** `dispatch_conversation_nav_actions` applies every
-  jump strictly through the unified scroll anchor (`scroll_by_page_anchor`,
-  `scroll_to_loaded_top` via `scroll_to_block`, and `jump_to_latest`), moving
-  `PageUp` and `PageDown` by one viewport minus one body line of context
-  (`page_scroll_step`), with zero direct offset writes and zero steady-frame
+  move strictly through the unified scroll anchor (`scroll_by_page_anchor` for
+  instant `PageUp` and `PageDown` by one viewport minus one body line of
+  context via `page_scroll_step`, and `animate_to_loaded_top` /
+  `animate_to_latest` via `scroll_anim.rs` for `Home`, `Ctrl+Home`, `End`, and
+  `Ctrl+End`), with zero direct offset writes and zero steady-frame
   allocations.
 - **Hook for paged history.** `Home` and `Ctrl+Home` call the single exposed
-  function `crate::conversation_view::jump_to_history_top`, which scrolls to
-  the top of loaded history and calls `Panel::request_older_conversation_page`
+  function `crate::conversation_view::jump_to_history_top`, which starts the
+  loaded-top scroll animation and calls `Panel::request_older_conversation_page`
   on local panels so later paged-history wiring can extend that one entry point
   to walk all the way to the top while older pages load.
 - **Stated limit.** Plain `Home` and `End` belong to the composer whenever the
   composer holds keyboard focus.
+
+#### Scroll animation (`scroll_anim`)
+
+Long jumps in Conversation view use one bounded state machine in
+`crates/horizon-ui/src/conversation_view/scroll_anim.rs` driven by
+`virtual_list/scroll_state.rs` (`CONV-67`):
+
+- **Curve and travel cap.** **Jump to live**, `End`, `Ctrl+End`, `Home`, and
+  `Ctrl+Home` run a `190 ms` (`SCROLL_ANIM_DURATION_SECS`) cubic ease-out
+  (`1 - (1 - t)^3`) animation that completes within `220 ms` with zero
+  overshoot. Travel is capped at `1.5` viewports
+  (`SCROLL_ANIM_MAX_TRAVEL_VIEWPORTS`): a jump longer than `1.5` viewports
+  starts `1.5` viewports from the target so the motion always reads as arriving
+  rather than a long ride. `PageUp` and `PageDown` stay instant so rapid
+  repeated page presses remain responsive.
+- **One anchor rule.** Every animation step moves the viewport strictly through
+  `ScrollAnchor` (`pin_offset_via_anchor` -> `ScrollPin::Anchor`), and landing
+  resolves through `apply_jump_to_latest(false)` or `scroll_to_loaded_top` /
+  `scroll_to_block`. There is no second scroll path and no direct offset write.
+  The animation start position also records a `ScrollAnchor` so off-screen
+  height refinements or window evictions above the start point keep progress
+  coherent.
+- **Live target.** When animating to the live bottom (`ScrollAnimTarget::Bottom`),
+  each frame recomputes the bottom target from the current document extent. If
+  new streaming output arrives while the animation runs, the curve tracks the
+  growing bottom and enables tail-follow when it lands. While animating toward
+  the bottom, the **Jump to live** strip hides so viewport height does not jump
+  at landing, and returns at once if the animation is cancelled.
+- **Immediate cancellation.** Any scrolling user input cancels an active
+  animation within 1 frame: mouse wheel up or down, touchpad scroll, scrollbar
+  thumb drag, scrollbar track click, or a navigation key. Upward wheel and
+  touchpad input keep the follow-tail release rule (`CONV-19`). Non-scrolling
+  inputs (`Shift+wheel`, `Ctrl+wheel`, horizontal swipe, and pre-jump wheel
+  deceleration coast with no new wheel event) do not cancel the animation.
+- **Reduced motion and idle budget.** When reduced motion is active
+  (`ui.style().animation_time <= 0.0`), the jump completes in the same frame
+  with zero animation frames. While an animation runs it calls
+  `ctx.request_repaint()`; once it lands or is cancelled the next frames
+  request zero repaints.
 
 ### 5. An away device gets the same blocks
 

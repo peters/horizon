@@ -61,7 +61,7 @@ impl VirtualListState {
         } else {
             metrics.scroll_pad_top
         };
-        let pin_before_sync = if self.follow_tail || self.slots.is_empty() {
+        let pin_before_sync = if self.follow_tail || self.slots.is_empty() || self.scroll_anim.is_running() {
             None
         } else {
             match self.active_pin {
@@ -108,6 +108,9 @@ impl VirtualListState {
         self.last_hide_trailing_question = hide_trailing_question;
         self.recompute_offsets(metrics.block_gap);
 
+        if geometry_changed && self.scroll_anim.is_running() {
+            self.scroll_anim.on_layout_context_changed();
+        }
         let changed_extent =
             self.slots.len() != prev_len || (self.total_height - prev_total).abs() > MEASURED_HEIGHT_EPSILON;
         if self.follow_tail {
@@ -210,6 +213,8 @@ impl VirtualListState {
         }
         if self.follow_tail {
             self.pending_scroll_to_bottom = true;
+        } else if self.scroll_anim.is_running() {
+            self.scroll_anim.on_layout_context_changed();
         } else {
             let pin = match self.active_pin {
                 Some(ScrollPin::Block { block_id, align }) => Some(ScrollPin::Block { block_id, align }),

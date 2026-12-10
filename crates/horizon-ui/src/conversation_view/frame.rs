@@ -16,7 +16,7 @@ pub(super) struct FrameRects {
     pub(super) column_width: f32,
     scroll_intent: TranscriptScrollIntent,
     was_following_tail: bool,
-    executing_explicit_jump: bool,
+    suppress_wheel_y: bool,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -30,7 +30,7 @@ pub(super) struct FrameChromeState {
 
 impl ConversationView {
     pub(super) fn reconcile_post_viewport_scroll_intent(&mut self, ui: &Ui, rects: &FrameRects) {
-        if rects.executing_explicit_jump {
+        if rects.suppress_wheel_y {
             ui.input_mut(|input| {
                 input.smooth_scroll_delta.y = 0.0;
             });
@@ -48,7 +48,7 @@ impl ConversationView {
                     self.virtual_list.cancel_user_scroll_up(rects.was_following_tail);
                 }
             }
-            TranscriptScrollIntent::None => {}
+            TranscriptScrollIntent::None | TranscriptScrollIntent::DownwardVertical => {}
         }
     }
 
@@ -74,16 +74,41 @@ impl ConversationView {
         );
         let was_following_tail = self.virtual_list.is_following_tail();
         let executing_explicit_jump = self.virtual_list.take_pending_explicit_jump();
+        let smooth_delta_y = ui.input(egui::InputState::smooth_scroll_delta).y;
+        if executing_explicit_jump {
+            self.virtual_list
+                .set_ignoring_stale_wheel_coast(smooth_delta_y.abs() > 0.0);
+        } else if self.virtual_list.ignoring_stale_wheel_coast() {
+            let has_new_wheel_event = ui.input(|input| {
+                input
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::MouseWheel { .. }))
+            });
+            if has_new_wheel_event || smooth_delta_y == 0.0 || !self.virtual_list.is_animating() {
+                self.virtual_list.set_ignoring_stale_wheel_coast(false);
+            }
+        }
+        let suppress_wheel_y = executing_explicit_jump || self.virtual_list.ignoring_stale_wheel_coast();
         let current_max_scroll =
             (self.virtual_list.total_height() + content_pad_y - base_scroll_rect.height().max(1.0)).max(0.0);
-        let can_scroll_up = current_max_scroll > 1.0 && self.virtual_list.scroll_offset_y() > 0.5;
-        let scroll_intent = if options.pointer_interactive && !executing_explicit_jump {
+        let can_scroll_up =
+            current_max_scroll > 1.0 && (self.virtual_list.scroll_offset_y() > 0.5 || self.virtual_list.is_animating());
+        let scroll_intent = if options.pointer_interactive && !suppress_wheel_y {
             classify_transcript_scroll_intent(ui, base_scroll_rect, can_scroll_up)
         } else {
             TranscriptScrollIntent::None
         };
-        if scroll_intent == TranscriptScrollIntent::UpwardVertical {
-            self.virtual_list.on_user_scroll_up();
+        match scroll_intent {
+            TranscriptScrollIntent::UpwardVertical => {
+                self.virtual_list.on_user_scroll_up();
+            }
+            TranscriptScrollIntent::DownwardVertical if self.virtual_list.is_animating() => {
+                self.virtual_list.cancel_scroll_animation();
+            }
+            TranscriptScrollIntent::None
+            | TranscriptScrollIntent::HorizontalDominant
+            | TranscriptScrollIntent::DownwardVertical => {}
         }
         let inner_width = (base_scroll_rect.width() - metrics.scroll_pad_x * 2.0).max(80.0);
         let column_width = inner_width.min(metrics.max_column_width);
@@ -105,11 +130,13 @@ impl ConversationView {
 
         let can_scroll_base = self.virtual_list.total_height() + content_pad_y
             > base_scroll_rect.height().max(1.0) + metrics.tail_threshold;
-        let jump_strip_height = if can_scroll_base && !self.virtual_list.is_following_tail() {
-            (JUMP_TO_LIVE_STRIP_HEIGHT * metrics.zoom).min((base_scroll_rect.height() * 0.35).max(0.0))
-        } else {
-            0.0
-        };
+        let jump_strip_height =
+            if can_scroll_base && !self.virtual_list.is_following_tail() && !self.virtual_list.is_animating_to_bottom()
+            {
+                (JUMP_TO_LIVE_STRIP_HEIGHT * metrics.zoom).min((base_scroll_rect.height() * 0.35).max(0.0))
+            } else {
+                0.0
+            };
         let (scroll_rect, jump_strip_rect, status_rect) = split_view_rects(full_rect, jump_strip_height, status_height);
         FrameRects {
             scroll_rect,
@@ -118,7 +145,7 @@ impl ConversationView {
             column_width,
             scroll_intent,
             was_following_tail,
-            executing_explicit_jump,
+            suppress_wheel_y,
         }
     }
 
@@ -136,11 +163,12 @@ impl ConversationView {
         let mut jump_rect = None;
         if let Some(strip_rect) = jump_strip_rect
             && !self.virtual_list.is_following_tail()
+            && !self.virtual_list.is_animating_to_bottom()
         {
             let (clicked, rect) = paint_jump_to_live_strip(ui, strip_rect, metrics);
             jump_rect = Some(rect);
             if options.pointer_interactive && clicked {
-                self.virtual_list.jump_to_latest();
+                self.virtual_list.animate_to_latest();
             }
         }
 

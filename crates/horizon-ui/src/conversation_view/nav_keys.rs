@@ -18,7 +18,9 @@
 //! - When the composer does not hold focus (and no higher-precedence surface
 //!   is active), all eight navigation keys scroll the conversation.
 //! - All scroll jumps go through [`ConversationView`]'s single scroll-anchor
-//!   and `scroll_to_block` path with no animation and zero direct offset writes.
+//!   and `scroll_to_block` path with zero direct offset writes (`PageUp` and
+//!   `PageDown` are instant; `Home`, `Ctrl+Home`, `End`, and `Ctrl+End` use
+//!   [`super::ScrollAnimation`] unless reduced motion is active).
 //! - Terminal view bypasses this module and keeps forwarding every key to the
 //!   PTY unchanged.
 
@@ -247,9 +249,10 @@ pub fn take_conversation_nav_actions(ctx: &egui::Context, nav_ctx: NavKeyContext
     actions
 }
 
-/// Jump `view` to the top of the currently loaded conversation history through
-/// [`ConversationView::scroll_to_loaded_top`] (`scroll_to_block(..., BlockAlign::Top)`)
-/// and request the next older scrollback page above it from `panel`'s
+/// Animate `view` to the top of the currently loaded conversation history through
+/// [`ConversationView::animate_to_loaded_top`] (instant under reduced motion,
+/// landing via `scroll_to_block(..., BlockAlign::Top)`) and request the next
+/// older scrollback page above it from `panel`'s
 /// [`horizon_core::ConversationSource`] when local older history remains.
 ///
 /// Part S5 extends this single entry point to continue walking toward the top
@@ -260,7 +263,7 @@ pub fn jump_to_history_top(
     worker: &ConversationWorker,
     is_remote: bool,
 ) -> Option<PageRequestStatus> {
-    let _ = view.scroll_to_loaded_top();
+    let _ = view.animate_to_loaded_top();
     if is_remote || !panel.conversation().has_more_history_above() {
         return None;
     }
@@ -297,7 +300,7 @@ pub fn dispatch_conversation_nav_actions(
                 let _ = jump_to_history_top(view, panel, worker, is_remote);
             }
             NavKeyKind::End => {
-                view.jump_to_latest();
+                view.animate_to_latest();
             }
         }
     }
