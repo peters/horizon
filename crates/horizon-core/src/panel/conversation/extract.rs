@@ -15,7 +15,7 @@ use alacritty_terminal::vte::ansi::Color;
 use horizon_conversation::reader::{CellAttributes, ReaderLimits, TerminalCell, TerminalLine, TerminalLines};
 
 use super::grid_copy::{RawGridCopy, copy_bounded_grid_from_term};
-use super::scroll_tracker::{CachedRow, ConversationScrollTracker};
+use super::scroll_tracker::{CachedRow, ConversationScrollTracker, TrackerTransition};
 use crate::terminal::{Terminal, map_cell_attributes, map_cell_color};
 
 /// Maximum trailing logical terminal lines (scrollback plus screen) extracted
@@ -75,6 +75,16 @@ pub(super) struct SnapshotRun {
     pub(super) cells: u16,
 }
 
+/// Converted logical lines alongside exact per-line physical scrollback row
+/// origins for worker-side paged history coordination.
+pub(crate) struct ExtractedTerminalLines {
+    pub(crate) lines: TerminalLines,
+    pub(crate) line_start_hrows: Vec<Option<u64>>,
+    pub(crate) tail_hist_start_hrow: u64,
+    pub(crate) total_hist_rows_pushed: u64,
+    pub(crate) min_surviving_hrow: u64,
+}
+
 /// Owned snapshot of the trailing terminal grid copied under the terminal lock.
 ///
 /// The background worker joins `WRAPLINE`-connected rows into logical
@@ -83,6 +93,10 @@ pub(super) struct SnapshotRun {
 pub struct GridSnapshot {
     pub(crate) alternate_screen: bool,
     pub(crate) base_line: u64,
+    pub(crate) transition: TrackerTransition,
+    pub(crate) total_hist_rows_pushed: u64,
+    pub(crate) min_surviving_hrow: u64,
+    pub(crate) tail_hist_start_hrow: u64,
     pub(super) history_rows: Vec<Arc<CachedRow>>,
     pub(super) screen_rows: Vec<CachedRow>,
 }
@@ -93,16 +107,29 @@ impl GridSnapshot {
         Self {
             alternate_screen: true,
             base_line: 0,
+            transition: TrackerTransition::AlternateScreen,
+            total_hist_rows_pushed: 0,
+            min_surviving_hrow: 0,
+            tail_hist_start_hrow: 0,
             history_rows: Vec::new(),
             screen_rows: Vec::new(),
         }
     }
 
     #[must_use]
-    pub(super) fn empty(base_line: u64) -> Self {
+    pub(super) fn empty(
+        base_line: u64,
+        transition: TrackerTransition,
+        total_hist_rows_pushed: u64,
+        min_surviving_hrow: u64,
+    ) -> Self {
         Self {
             alternate_screen: false,
             base_line,
+            transition,
+            total_hist_rows_pushed,
+            min_surviving_hrow,
+            tail_hist_start_hrow: total_hist_rows_pushed,
             history_rows: Vec::new(),
             screen_rows: Vec::new(),
         }
@@ -114,15 +141,36 @@ impl GridSnapshot {
         self.alternate_screen
     }
 
+    /// Transition classification reported by [`ConversationScrollTracker`] for
+    /// this snapshot.
+    #[must_use]
+    pub const fn transition(&self) -> TrackerTransition {
+        self.transition
+    }
+
     /// Convert this copied grid snapshot into logical [`TerminalLines`] outside
     /// the terminal lock, joining `WRAPLINE`-connected rows and safely cutting
     /// any logical line that exceeds [`CONVERSATION_MAX_CELLS_PER_LINE`].
     #[must_use]
     pub fn into_terminal_lines(self) -> TerminalLines {
+        self.into_terminal_lines_with_hrows().lines
+    }
+
+    /// Convert this copied grid snapshot into logical [`TerminalLines`] plus
+    /// exact per-line starting physical scrollback row indices for worker-side
+    /// paged history tracking.
+    #[must_use]
+    pub(crate) fn into_terminal_lines_with_hrows(self) -> ExtractedTerminalLines {
         if self.alternate_screen || (self.history_rows.is_empty() && self.screen_rows.is_empty()) {
-            return TerminalLines {
-                base_line: self.base_line,
-                lines: Vec::new(),
+            return ExtractedTerminalLines {
+                lines: TerminalLines {
+                    base_line: self.base_line,
+                    lines: Vec::new(),
+                },
+                line_start_hrows: Vec::new(),
+                tail_hist_start_hrow: self.tail_hist_start_hrow,
+                total_hist_rows_pushed: self.total_hist_rows_pushed,
+                min_surviving_hrow: self.min_surviving_hrow,
             };
         }
 
@@ -131,13 +179,18 @@ impl GridSnapshot {
         let has_screen = !self.screen_rows.is_empty();
         let hist_len = self.history_rows.len();
         for (idx, row) in self.history_rows.iter().enumerate() {
+            let row_hrow = self.tail_hist_start_hrow.saturating_add(idx as u64);
             let wrapped = row.wrapped && (has_screen || idx + 1 < hist_len);
             if !acc.in_logical_line && !wrapped && row.links.is_empty() {
                 let line = row
                     .cached_line
                     .get_or_init(|| convert_standalone_row(&row.text, &row.runs));
                 acc.lines.push(line.clone());
+                acc.line_start_hrows.push(Some(row_hrow));
                 continue;
+            }
+            if !acc.in_logical_line {
+                acc.current_start_hrow = Some(row_hrow);
             }
             let shared_links = acc.convert_links(&row.links);
             acc.push_row(&row.text, &row.runs, &shared_links, wrapped);
@@ -145,20 +198,63 @@ impl GridSnapshot {
 
         let screen_len = self.screen_rows.len();
         for (idx, row) in self.screen_rows.into_iter().enumerate() {
+            if !acc.in_logical_line {
+                acc.current_start_hrow = None;
+            }
             let shared_links = acc.convert_links(&row.links);
             let wrapped = row.wrapped && idx + 1 < screen_len;
             acc.push_row(&row.text, &row.runs, &shared_links, wrapped);
         }
 
-        TerminalLines {
-            base_line: self.base_line,
-            lines: acc.finish(),
+        let (lines, line_start_hrows) = acc.finish();
+        ExtractedTerminalLines {
+            lines: TerminalLines {
+                base_line: self.base_line,
+                lines,
+            },
+            line_start_hrows,
+            tail_hist_start_hrow: self.tail_hist_start_hrow,
+            total_hist_rows_pushed: self.total_hist_rows_pushed,
+            min_surviving_hrow: self.min_surviving_hrow,
         }
     }
 }
 
+/// Convert chronological scrollback [`CachedRow`]s (starting at physical row
+/// `start_hrow`) into logical [`TerminalLine`]s and their exact starting
+/// physical scrollback row indices using the shared accumulator rules.
+pub(super) fn convert_history_rows_to_lines(rows: &[CachedRow], start_hrow: u64) -> (Vec<TerminalLine>, Vec<u64>) {
+    if rows.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let mut acc = LogicalLineAccumulator::new(rows.len());
+    let len = rows.len();
+    for (idx, row) in rows.iter().enumerate() {
+        let row_hrow = start_hrow.saturating_add(idx as u64);
+        let wrapped = row.wrapped && idx + 1 < len;
+        if !acc.in_logical_line && !wrapped && row.links.is_empty() {
+            let line = row
+                .cached_line
+                .get_or_init(|| convert_standalone_row(&row.text, &row.runs));
+            acc.lines.push(line.clone());
+            acc.line_start_hrows.push(Some(row_hrow));
+            continue;
+        }
+        if !acc.in_logical_line {
+            acc.current_start_hrow = Some(row_hrow);
+        }
+        let shared_links = acc.convert_links(&row.links);
+        acc.push_row(&row.text, &row.runs, &shared_links, wrapped);
+    }
+    let (lines, hrows_opt) = acc.finish();
+    let hrows = hrows_opt.into_iter().map(|h| h.unwrap_or(start_hrow)).collect();
+    (lines, hrows)
+}
+
 struct LogicalLineAccumulator {
     lines: Vec<TerminalLine>,
+    line_start_hrows: Vec<Option<u64>>,
+    current_start_hrow: Option<u64>,
     cell_buf: Vec<TerminalCell>,
     line_cells: usize,
     line_bytes: usize,
@@ -169,8 +265,11 @@ struct LogicalLineAccumulator {
 
 impl LogicalLineAccumulator {
     fn new(row_count: usize) -> Self {
+        let cap = row_count.min(CONVERSATION_PARSE_WINDOW);
         Self {
-            lines: Vec::with_capacity(row_count.min(CONVERSATION_PARSE_WINDOW)),
+            lines: Vec::with_capacity(cap),
+            line_start_hrows: Vec::with_capacity(cap),
+            current_start_hrow: None,
             cell_buf: Vec::new(),
             line_cells: 0,
             line_bytes: 0,
@@ -264,16 +363,17 @@ impl LogicalLineAccumulator {
             self.lines.push(TerminalLine::from_cells(&self.cell_buf));
             self.cell_buf.clear();
         }
+        self.line_start_hrows.push(self.current_start_hrow.take());
         self.line_cells = 0;
         self.line_bytes = 0;
         self.in_logical_line = false;
     }
 
-    fn finish(mut self) -> Vec<TerminalLine> {
+    fn finish(mut self) -> (Vec<TerminalLine>, Vec<Option<u64>>) {
         if self.in_logical_line {
             self.flush_logical_line();
         }
-        self.lines
+        (self.lines, self.line_start_hrows)
     }
 }
 

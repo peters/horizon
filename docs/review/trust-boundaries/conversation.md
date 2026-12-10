@@ -779,8 +779,8 @@ page slice is untrusted input from an agent terminal or from tool output.
   pages stay refused until `reset_for_history_shrink` starts a new session or a
   live tail covers that line without a divider.
 - **Pure computation only.** The module does no file or network I/O, starts no
-  thread, writes nothing to a terminal, and has no caller in `horizon-core` or
-  `horizon-ui` yet.
+  thread, writes nothing to a terminal, and has no caller in `horizon-ui` yet
+  (`horizon-core` wires it through `ConversationSource` paging below).
 
 ## What the paged document does not guarantee
 
@@ -791,4 +791,90 @@ page slice is untrusted input from an agent terminal or from tool output.
   not drop the oldest blocks above `DocumentLimits::MAX_BLOCKS`. Callers keep
   memory bounded through `enforce_window` and `evict_before_line`.
 - It does not extract lines from a terminal grid, schedule background workers,
-  or draw blocks in the UI. Those paths belong to later changes.
+  or draw blocks in the UI. Extraction and worker paging belong to
+  `ConversationSource` below; UI integration belongs to a later change.
+
+## Untrusted: scrollback page reads and worker paging in ConversationSource
+
+The paging modules in `crates/horizon-core/src/panel/conversation/paging.rs`
+and `crates/horizon-core/src/panel/conversation/paging/` read older rows from
+the live terminal scrollback grid on demand and compose a multi-page
+`ConversationDocument` through `horizon_conversation::document::paged`. Every
+scrollback cell, style, and hyperlink is untrusted input from an agent terminal
+or from tool output.
+
+## What ConversationSource paging guarantees
+
+- **Bounded terminal lock reads.** `extract_older_history_page_raw` reads older
+  scrollback rows through the same single `GridRowReader` budget
+  (`conversation_lock_row_budget(cols)`, capped by
+  `CONVERSATION_MAX_SNAPSHOT_ROWS` and `CONVERSATION_MAX_LOCK_CELLS`) as tail
+  snapshots. The calling thread drops the terminal lock before unpacking rows,
+  and never runs parsing, `check_page_join`, `PagedDocument` mutations, window
+  release, or `to_document` composition.
+- **Worker-only composition and idle accounting.** All older-page parsing,
+  turn-boundary joining, sliding-tail bridging, scrollback-cap eviction, window
+  release, and document composition run on the background
+  `horizon-conversation` worker thread in a bounded per-panel page queue beside
+  the tail queue. The calling thread only swaps in a finished
+  `Arc<ConversationDocument>`. `ConversationWorker::wait_until_idle` reports
+  busy while any page job or its trailing repaint hook is queued or running.
+- **One-shot parity across live updates.** For any contiguous loaded span
+  within `ReaderLimits::MAX_PARSED_LINES`, `ConversationSource::history_view()`
+  equals a one-shot `document::build` of the lines `[oldest_loaded_line,
+  live_end)` across streaming tail slides, scrollback eviction at the cap,
+  `/clear` boundaries at any distance from the tail, and page release and
+  reload.
+- **Atomic history snapshot and worker-side epoch gate.** What
+  `ConversationSource` holds about history is one atomic `HistorySnapshot` that
+  pairs `Arc<ConversationDocument>` with its matching `PagingStatusSnapshot`
+  (loaded ranges, oldest loaded line, page count, clear-divider presence, and
+  top-reached flag) and monotonic `snapshot_seq`, built in one place on the
+  worker thread. `PageJobOutcome` carries `Option<PageSnapshotUpdate>`, so a
+  status update without a matching document is unrepresentable and a no-op
+  outcome sends no update. The worker tracks per-panel live `reset_epoch` and
+  `page_load_epoch` values updated synchronously on submission and invalidation
+  and checks them before mutating `PanelPagedState` (both before parsing and
+  again immediately before committing), so stale jobs never mutate worker state.
+  Every change of the loaded page set bumps `history_generation`, and
+  `has_more_history_above()` checks `clear_divider_loaded` so a page boundary
+  that lands between a startup banner and `❯ /clear` stays reachable.
+- **Composite view key and generation rule.** `history_view()` returns
+  `HistoryViewKey { tail_revision, history_generation }` and never invents a
+  synthetic `ConversationDocument::revision`. Every older-page load, release,
+  cap eviction, `/clear`, width reflow, monotonic restart, or reset bumps
+  `history_generation` monotonically. Stale page job results arriving after
+  `/clear`, `release_outside`, a width reflow, or `reset` are dropped on both
+  the worker and UI sides.
+- **Width reflow and restart invalidation.** A PTY column width change
+  (`cols != prev_cols`) or a monotonic restart bumps `history_generation`,
+  cancels in-flight page jobs, and drops loaded older pages so the view returns
+  to the post-resize tail. `last_history_generation_change()` records whether
+  `BlockId`s stayed in the same coordinate space (`coordinates_preserved`).
+  Row-only resizes (`cols == prev_cols`) and scrollback eviction at the cap
+  keep surviving older pages.
+- **Bounded resident memory.** `PanelPagedState` bounds resident older pages
+  through `PagedDocument::enforce_window` around the caller keep-range (at most
+  `MAX_LOADED_HISTORY_PAGES` older pages, provisional default `16`). The live
+  tail is never released, and the top of the 24,000-line scrollback stays
+  reachable page by page.
+- **Away-device sync bytes unchanged.** `ConversationSource::current()` stays
+  the live tail document only. `ConversationPublisher` reads the tail pipeline
+  directly, so an away device receives the exact same wire bytes whether or not
+  older pages are loaded locally.
+
+## What ConversationSource paging does not guarantee
+
+- When the terminal column width changes while older history is loaded,
+  `ConversationSource` drops the loaded older pages and returns
+  `history_view()` to the post-resize tail (newest messages). Restoring the
+  person's scroll position across a width change belongs to the later UI layer
+  through `request_page_containing` when `coordinates_preserved` is true.
+- A single turn or cross-edge reparse longer than
+  `ReaderLimits::MAX_PARSED_LINES` cannot fit in one reader pass and stops at
+  the pure paged layer's line bound.
+- If a single terminal update bursts past the entire tail window (`> 2,000`
+  lines in one step), loaded older pages are released and the view returns to
+  the live tail rather than leaving an unbridged gap.
+- No `horizon-ui` caller reads `history_view()` yet; visible desktop behavior
+  is unchanged.

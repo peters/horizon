@@ -16,7 +16,7 @@ use horizon_conversation::reader::ReaderLimits;
 
 use super::extract::{
     CONVERSATION_MAX_CELLS_PER_LINE, CONVERSATION_MAX_COMBINING_SCALARS, CONVERSATION_MAX_LINK_BYTES,
-    CONVERSATION_MAX_LINKS_PER_SNAPSHOT, CONVERSATION_PARSE_WINDOW, SnapshotRun, conversation_lock_row_budget,
+    CONVERSATION_MAX_LINKS_PER_SNAPSHOT, SnapshotRun, conversation_lock_row_budget,
 };
 use super::scroll_tracker::{CachedRow, ConversationScrollTracker, row_content_hash};
 use crate::terminal::{is_trailing_blank_cell, row_ptr_token};
@@ -52,7 +52,7 @@ pub(super) struct FlatRowBuffer {
 }
 
 impl FlatRowBuffer {
-    fn with_capacity(rows_hint: usize, cols_hint: usize) -> Self {
+    pub(super) fn with_capacity(rows_hint: usize, cols_hint: usize) -> Self {
         Self {
             text: Vec::with_capacity(rows_hint.saturating_mul(cols_hint)),
             runs: Vec::with_capacity(rows_hint.saturating_mul(2)),
@@ -61,7 +61,7 @@ impl FlatRowBuffer {
         }
     }
 
-    fn push_row(&mut self, row: &Row<Cell>, end: usize, wrapped: bool) {
+    pub(super) fn push_row(&mut self, row: &Row<Cell>, end: usize, wrapped: bool) {
         let text_start = self.text.len();
         let run_start = self.runs.len();
         let link_start = self.links.len();
@@ -208,7 +208,7 @@ impl RawGridCopy {
 
 /// Single-pass bounded grid row reader enforcing [`conversation_lock_row_budget`]
 /// as a hard cap on every lock hold.
-struct GridRowReader<'a> {
+pub(super) struct GridRowReader<'a> {
     grid: &'a Grid<Cell>,
     hist: usize,
     rows_read: usize,
@@ -216,7 +216,7 @@ struct GridRowReader<'a> {
 }
 
 impl<'a> GridRowReader<'a> {
-    const fn new(grid: &'a Grid<Cell>, hist: usize, budget: usize) -> Self {
+    pub(super) const fn new(grid: &'a Grid<Cell>, hist: usize, budget: usize) -> Self {
         Self {
             grid,
             hist,
@@ -225,11 +225,11 @@ impl<'a> GridRowReader<'a> {
         }
     }
 
-    const fn remaining(&self) -> usize {
+    pub(super) const fn remaining(&self) -> usize {
         self.budget.saturating_sub(self.rows_read)
     }
 
-    const fn rows_read(&self) -> usize {
+    pub(super) const fn rows_read(&self) -> usize {
         self.rows_read
     }
 
@@ -241,7 +241,7 @@ impl<'a> GridRowReader<'a> {
         Some(&self.grid[Line(i32::try_from(screen_row).unwrap_or(i32::MAX))])
     }
 
-    fn read_history_row(&mut self, dist: usize) -> Option<&'a Row<Cell>> {
+    pub(super) fn read_history_row(&mut self, dist: usize) -> Option<&'a Row<Cell>> {
         if self.rows_read >= self.budget || dist == 0 || dist > self.hist {
             return None;
         }
@@ -267,12 +267,30 @@ pub(super) fn copy_bounded_grid_from_term<T>(term: &Term<T>, tracker: &Conversat
         return RawGridCopy::empty(screen, grid_cols, hist, 0);
     }
 
+    let parse_window = tracker.parse_window();
+
     if !tracker.is_initialized() {
-        return copy_full_window(grid, screen, cols, grid_cols, hist, FullWindowReason::Initial);
+        return copy_full_window(
+            grid,
+            screen,
+            cols,
+            grid_cols,
+            hist,
+            parse_window,
+            FullWindowReason::Initial,
+        );
     }
 
     if grid_cols != tracker.prev_cols() {
-        return copy_full_window(grid, screen, cols, grid_cols, hist, FullWindowReason::Reanchor);
+        return copy_full_window(
+            grid,
+            screen,
+            cols,
+            grid_cols,
+            hist,
+            parse_window,
+            FullWindowReason::Reanchor,
+        );
     }
 
     if hist < tracker.prev_history_size() {
@@ -282,7 +300,15 @@ pub(super) fn copy_bounded_grid_from_term<T>(term: &Term<T>, tracker: &Conversat
             if pulled <= tracker.cached_history_len() {
                 return copy_pulled_to_screen(grid, screen, cols, grid_cols, hist, pulled);
             }
-            return copy_full_window(grid, screen, cols, grid_cols, hist, FullWindowReason::Reanchor);
+            return copy_full_window(
+                grid,
+                screen,
+                cols,
+                grid_cols,
+                hist,
+                parse_window,
+                FullWindowReason::Reanchor,
+            );
         }
         return copy_full_window(
             grid,
@@ -290,12 +316,21 @@ pub(super) fn copy_bounded_grid_from_term<T>(term: &Term<T>, tracker: &Conversat
             cols,
             grid_cols,
             hist,
+            parse_window,
             FullWindowReason::HistoryClearedOrReset,
         );
     }
 
     if hist == 0 && screen < tracker.prev_rows() {
-        return copy_full_window(grid, screen, cols, grid_cols, hist, FullWindowReason::Reanchor);
+        return copy_full_window(
+            grid,
+            screen,
+            cols,
+            grid_cols,
+            hist,
+            parse_window,
+            FullWindowReason::Reanchor,
+        );
     }
 
     copy_steady_state(grid, screen, cols, grid_cols, hist, tracker)
@@ -306,7 +341,7 @@ fn copy_screen_rows_rev(
     screen: usize,
     cols: usize,
     grid_cols: usize,
-    stop_at_parse_window: bool,
+    stop_at_parse_window: Option<usize>,
 ) -> (FlatRowBuffer, usize) {
     let mut buf = FlatRowBuffer::with_capacity(screen.min(reader.remaining()), cols);
     let mut logical_lines = 0usize;
@@ -320,7 +355,7 @@ fn copy_screen_rows_rev(
         if have_nonblank {
             if !wrapped {
                 logical_lines += 1;
-                if stop_at_parse_window && logical_lines > CONVERSATION_PARSE_WINDOW {
+                if stop_at_parse_window.is_some_and(|limit| logical_lines > limit) {
                     break;
                 }
             }
@@ -349,7 +384,7 @@ fn copy_pulled_to_screen(
     pulled: usize,
 ) -> RawGridCopy {
     let mut reader = GridRowReader::new(grid, hist, conversation_lock_row_budget(cols));
-    let (screen_rows_rev, _) = copy_screen_rows_rev(&mut reader, screen, cols, grid_cols, false);
+    let (screen_rows_rev, _) = copy_screen_rows_rev(&mut reader, screen, cols, grid_cols, None);
     let new_row_anchor = if hist > 0 {
         reader
             .read_history_row(1)
@@ -379,7 +414,7 @@ fn copy_steady_state(
     tracker: &ConversationScrollTracker,
 ) -> RawGridCopy {
     let mut reader = GridRowReader::new(grid, hist, conversation_lock_row_budget(cols));
-    let (screen_rows_rev, _) = copy_screen_rows_rev(&mut reader, screen, cols, grid_cols, false);
+    let (screen_rows_rev, _) = copy_screen_rows_rev(&mut reader, screen, cols, grid_cols, None);
 
     if hist == 0 {
         return RawGridCopy {
@@ -478,10 +513,11 @@ fn copy_full_window(
     cols: usize,
     grid_cols: usize,
     hist: usize,
+    parse_window: usize,
     reason: FullWindowReason,
 ) -> RawGridCopy {
     let mut reader = GridRowReader::new(grid, hist, conversation_lock_row_budget(cols));
-    let (screen_rows_rev, mut logical_lines) = copy_screen_rows_rev(&mut reader, screen, cols, grid_cols, true);
+    let (screen_rows_rev, mut logical_lines) = copy_screen_rows_rev(&mut reader, screen, cols, grid_cols, None);
 
     let hist_hint = hist.min(reader.remaining());
     let mut hist_rows_rev = FlatRowBuffer::with_capacity(hist_hint, cols);
@@ -490,43 +526,41 @@ fn copy_full_window(
     let mut leading_partial = false;
     let mut dist = 1usize;
 
-    if logical_lines <= CONVERSATION_PARSE_WINDOW {
-        while dist <= hist {
-            if reader.remaining() == 0 {
-                break;
-            }
-            if reader.remaining() == 1 && dist < hist {
-                if let Some(row) = reader.read_history_row(dist) {
-                    if dist == 1 {
-                        new_row_anchor = Some((row_ptr_token(row, cols), row_content_hash(row, cols, grid_cols)));
-                    }
-                    leading_partial = row_is_wrapped(row, grid_cols);
-                }
-                break;
-            }
-
-            let Some(row) = reader.read_history_row(dist) else {
-                break;
-            };
-            let wrapped = row_is_wrapped(row, grid_cols);
-            if dist == 1 {
-                new_row_anchor = Some((row_ptr_token(row, cols), row_content_hash(row, cols, grid_cols)));
-            }
-            if logical_lines == 0 {
-                logical_lines = 1;
-            } else if !wrapped {
-                logical_lines += 1;
-                if logical_lines > CONVERSATION_PARSE_WINDOW {
-                    break;
-                }
-            }
-            let end = if wrapped { cols } else { trimmed_row_end(row, cols) };
-            hist_rows_rev.push_row(row, end, wrapped);
-            if dist == hist {
-                reached_grid_top = true;
-            }
-            dist += 1;
+    while dist <= hist {
+        if reader.remaining() == 0 {
+            break;
         }
+        if reader.remaining() == 1 && dist < hist {
+            if let Some(row) = reader.read_history_row(dist) {
+                if dist == 1 {
+                    new_row_anchor = Some((row_ptr_token(row, cols), row_content_hash(row, cols, grid_cols)));
+                }
+                leading_partial = row_is_wrapped(row, grid_cols);
+            }
+            break;
+        }
+
+        let Some(row) = reader.read_history_row(dist) else {
+            break;
+        };
+        let wrapped = row_is_wrapped(row, grid_cols);
+        if dist == 1 {
+            new_row_anchor = Some((row_ptr_token(row, cols), row_content_hash(row, cols, grid_cols)));
+        }
+        if logical_lines == 0 {
+            logical_lines = 1;
+        } else if !wrapped {
+            logical_lines += 1;
+            if logical_lines > parse_window {
+                break;
+            }
+        }
+        let end = if wrapped { cols } else { trimmed_row_end(row, cols) };
+        hist_rows_rev.push_row(row, end, wrapped);
+        if dist == hist {
+            reached_grid_top = true;
+        }
+        dist += 1;
     }
 
     RawGridCopy {

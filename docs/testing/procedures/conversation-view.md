@@ -171,6 +171,35 @@ that names the design.
   constant time without a full document copy, and arbitrary input causes no
   panic.
 
+- **CV-19b** In the checkout, run
+  `cargo nextest run -p horizon-core -E 'test(paging) | test(i4_publisher_wire_bytes)'`.
+  Result: all tests pass. Bounded lock reads (`<= conversation_lock_row_budget(cols)`)
+  and worker-thread-only parse, join, release, and compose hold across widths up
+  to 200 columns with 24,000 wrapped rows. `ConversationWorker::wait_until_idle`
+  stays not idle while a page job or its trailing repaint hook is in flight, and
+  shutdown exits cleanly with a job in flight. Stale page jobs arriving after
+  `/clear`, `release_outside`, width reflow, or `reset` are dropped. Row-only
+  resizes and scrollback eviction at the cap keep surviving older pages, while a
+  PTY column width change bumps `history_generation`, drops loaded older pages
+  so `history_view()` returns to the post-resize tail, and reports
+  `coordinates_preserved`. `ConversationSource::current()` and away-device
+  `ConversationPublisher` wire bytes stay identical with and without older pages
+  loaded. On a 24,000-line synthetic session, paging reaches line 0 while
+  resident older pages stay at or below `MAX_LOADED_HISTORY_PAGES` and the live
+  tail stays loaded. Named interleaving regressions prove that a release or
+  window enforcement keeping an in-flight load, a mid-parse invalidation before
+  worker commit, post-commit unpolled interleavings, and a page edge split
+  between a startup banner and `/clear` keep status and `history_view()` atomic
+  and bump `history_generation`. A deterministic 2,400-sequence class model test
+  (14 interleaved operations per sequence across all job kinds and completion
+  orders) verifies after every step that status and `history_view()` describe
+  the same page set, `request_page_containing` agrees with `history_view()`,
+  `has_more_history_above() == false` holds the top page, contiguous spans equal
+  one-shot `document::build`, and every page-set change bumps
+  `history_generation`. Deterministic random interleavings, `/clear` at every
+  distance from the tail, and page-by-page replay of all manifest recordings
+  match one-shot `document::build` with monotonic `HistoryViewKey` pairs.
+
 ### 6.3 Drawing
 
 You can run the standalone gallery before full panel integration:
