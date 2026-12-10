@@ -458,7 +458,7 @@ impl HorizonApp {
     }
 
     pub(in crate::app) fn poll_delayed_composer_writes(&mut self, ctx: &Context) {
-        self.poll_delayed_composer_writes_at(ctx, Instant::now());
+        self.poll_delayed_composer_writes_at(ctx, stop_guard_now(ctx));
     }
 
     pub(in crate::app) fn poll_delayed_composer_writes_at(&mut self, ctx: &Context, now: Instant) {
@@ -527,8 +527,13 @@ impl HorizonApp {
         for panel_id in active_ids {
             let input_field = self
                 .board
-                .panel(panel_id)
-                .map_or(AgentInputField::Unavailable, |p| p.conversation().input_field().clone());
+                .panel_mut(panel_id)
+                .map_or(AgentInputField::Unavailable, |p| {
+                    // Drain any worker outcome that arrived before this frame's
+                    // body render so clearing never retries on a stale snapshot.
+                    let _ = p.conversation_mut().poll();
+                    p.conversation().input_field().clone()
+                });
             let Some(recovery) = self.stop_prompt_recoveries.get_mut(&panel_id) else {
                 continue;
             };
@@ -547,7 +552,7 @@ impl HorizonApp {
                         .or_default();
                     composer.recover_stopped_prompt(restored_text, restored_draft);
                     if let Some(panel) = self.board.panel_mut(panel_id) {
-                        panel.stop_guard_mut().note_prompt_restored(stop_guard_now(ctx));
+                        panel.stop_guard_mut().note_prompt_restored(now);
                         panel.write_input(&clear_bytes);
                     }
                     ctx.request_repaint();
