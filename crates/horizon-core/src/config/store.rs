@@ -757,37 +757,63 @@ fn settings_store_conversation_view_migrates_old_stores_once_and_keeps_v17_false
 }
 
 #[test]
-fn settings_store_conversation_pty_width_defaults_on_old_store_and_round_trips() {
+fn settings_store_conversation_pty_width_migrates_old_stores_once_and_keeps_v18_follow_panel() {
     use super::ConversationPtyWidthMode;
 
-    // 1. Fresh defaults keep follow_panel until the scaled Terminal view lands.
+    // 1. A fresh home with no store and no YAML copy falls back to Config::default(),
+    //    where conversation_pty_width is fixed.
+    let fresh = Home::new();
+    assert!(
+        ConfigStore::resolve(&fresh.config_path())
+            .load()
+            .expect("check empty store")
+            .is_none(),
+        "fresh home must have no store on disk"
+    );
     assert_eq!(
         Config::default().features.conversation_pty_width,
-        ConversationPtyWidthMode::FollowPanel
+        ConversationPtyWidthMode::Fixed
     );
 
-    // 2. An existing SQLite store whose features row omits conversation_pty_width
-    //    reads as follow_panel without a store version bump.
-    let old_store_home = Home::new();
-    Config::save(&old_store_home.config_path(), &Config::default()).expect("create baseline store");
+    // 2. An existing v17 SQLite store holding the old default follow_panel migrates once
+    //    to CURRENT_CONFIG_VERSION with conversation_pty_width = fixed.
+    let legacy_home = Home::new();
+    let mut legacy = Config {
+        version: 17,
+        ..Config::default()
+    };
+    legacy.features.conversation_pty_width = ConversationPtyWidthMode::FollowPanel;
+    Config::save(&legacy_home.config_path(), &legacy).expect("save v17 store with old default");
+    let migrated = legacy_home.load().expect("load and migrate v17 store");
+    assert_eq!(migrated.version, CURRENT_CONFIG_VERSION);
+    assert_eq!(
+        migrated.features.conversation_pty_width,
+        ConversationPtyWidthMode::Fixed
+    );
+
+    // 3. An existing SQLite store whose features row omits conversation_pty_width
+    //    inherits the default fixed.
+    let absent_home = Home::new();
+    Config::save(&absent_home.config_path(), &Config::default()).expect("create baseline store");
     {
-        let conn = rusqlite::Connection::open(old_store_home.store_path()).expect("open sqlite store");
+        let conn = rusqlite::Connection::open(absent_home.store_path()).expect("open sqlite store");
         conn.execute(
             "UPDATE settings SET data = ?1 WHERE section = 'features'",
             rusqlite::params![r#"{"conversation_view":true}"#],
         )
         .expect("write features row without conversation_pty_width key");
     }
-    let loaded_old = old_store_home
+    let loaded_absent = absent_home
         .load()
         .expect("load store without conversation_pty_width key");
-    assert_eq!(loaded_old.version, CURRENT_CONFIG_VERSION);
+    assert_eq!(loaded_absent.version, CURRENT_CONFIG_VERSION);
     assert_eq!(
-        loaded_old.features.conversation_pty_width,
-        ConversationPtyWidthMode::FollowPanel
+        loaded_absent.features.conversation_pty_width,
+        ConversationPtyWidthMode::Fixed
     );
 
-    // 3. Both modes round-trip through the SQLite settings store.
+    // 4. Both modes round-trip through the v18 SQLite settings store and explicit
+    //    follow_panel stays follow_panel across reloads.
     for mode in [ConversationPtyWidthMode::FollowPanel, ConversationPtyWidthMode::Fixed] {
         let round_trip_home = Home::new();
         let mut config = Config::default();

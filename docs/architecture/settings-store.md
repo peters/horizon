@@ -150,6 +150,18 @@ config-version migrations and reads the stored value as is. Per-kind view
 choices live in `features.conversation_views` and stay untouched by the
 migration and while `features.conversation_view` is `false`.
 
+`features.conversation_pty_width` (default `fixed`, config version 18) controls
+whether an agent panel that entered Conversation view keeps a PTY of at least
+120 columns and 30 rows (`fixed`) or resizes with the panel (`follow_panel`).
+Existing stores below version 18 are moved once to `fixed` by the `v17 -> v18`
+migration, because earlier builds wrote the old default `follow_panel` whenever
+the store was saved. An explicit `follow_panel` saved at version 18 or above
+stays `follow_panel` across reloads and restarts, and a store written by a
+newer config version (above 18) is not modified. **Settings > Agents** shows
+the **Keep a wide terminal in agent panels** switch directly under
+**Conversation view for agent panels** only when `features.conversation_view`
+is `true`.
+
 ## What is not in the store
 
 | Item | Owner |

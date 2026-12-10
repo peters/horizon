@@ -159,8 +159,12 @@ pub(super) fn section_matches_query(section: &SectionMeta, query: &str, conversa
     if trimmed.is_empty() {
         return true;
     }
-    let extra_keywords = if conversation_view_enabled && section.tab == SettingsTab::Shortcuts {
-        "toggle conversation view"
+    let extra_keywords = if conversation_view_enabled {
+        match section.tab {
+            SettingsTab::Shortcuts => "toggle conversation view",
+            SettingsTab::Agents => "wide terminal width columns scaled",
+            _ => "",
+        }
     } else {
         ""
     };

@@ -13,20 +13,25 @@ owner: peters
 ## 1. Purpose
 
 This procedure proves the policy, lifecycle wiring, scaled Terminal view,
-horizontal and short-panel vertical scroll, and cursor follow for
+horizontal and short-panel vertical scroll, cursor follow, Settings control,
+default `fixed` migration, and release gate for
 `features.conversation_pty_width` (`CONV-45` through `CONV-47`, `CONV-53`
-through `CONV-57`, `CONV-60`).
+through `CONV-57`, `CONV-60`, `CONV-62`).
 
 ## 2. Applicability
 
 - Candidate: a source build of Horizon with `features.conversation_pty_width`
-  wired through `crates/horizon-ui/src/terminal_widget/pty_size.rs`,
-  `crates/horizon-ui/src/terminal_widget/grid_viewport.rs`, and
-  `crates/horizon-ui/src/terminal_widget/scroll_state.rs`.
+  defaulted to `fixed` at config version 18 (`CURRENT_CONFIG_VERSION = 18`)
+  and wired through `crates/horizon-ui/src/terminal_widget/pty_size.rs`,
+  `crates/horizon-ui/src/terminal_widget/grid_viewport.rs`,
+  `crates/horizon-ui/src/terminal_widget/scroll_state.rs`, and
+  `crates/horizon-ui/src/app/settings/`.
 - Platforms: Linux with an isolated desktop (`Xvfb` and `openbox`) and macOS
-  unit/widget tests.
-- This procedure does not test the **Settings > Agents** control and default
-  flip (`CPW-11`, part D).
+  unit, widget, migration, and stand-in desktop checks.
+- API-key-backed real-agent checks in `CPW-12` run only on an authorized host
+  with credentials supplied strictly through the agent process environment. On
+  hosts where API keys are not authorized, `CPW-12` runs the stand-in lane and
+  records the real-agent gap in the report.
 
 ## 3. Safety
 
@@ -159,17 +164,22 @@ through `CONV-57`, `CONV-60`).
    the board and in the detached window sends `SIGWINCH` and resizes below `120`
    columns, and total `SIGWINCH` count is much higher than in `fixed`.
 
-### 6.5 CPW-05: Default setting stays follow_panel
+### 6.5 CPW-05: Default fixed and v17 to v18 migration
 
-1. Run the settings store default test:
+1. Run the default value, store migration, and table migration tests:
 
    ```sh
    RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-core -- \
-     settings_store_conversation_pty_width_defaults_on_old_store_and_round_trips
+     conversation_pty_width_defaults_to_fixed_and_round_trips \
+     settings_store_conversation_pty_width_migrates_old_stores_once_and_keeps_v18_follow_panel \
+     config_migration::tests::conversation_pty_width
    ```
 
-   Result: the test passes and shows that a store without the key loads as
-   `follow_panel`.
+   Result: all 7 tests pass and show that a fresh store defaults to `fixed` at
+   config version 18, every store below version 18 (absent, `follow_panel`, or
+   `fixed`) migrates once to `fixed`, an explicit `follow_panel` saved at
+   version 18 or above stays across reloads and reruns, and a store written by
+   a newer config version (above 18) is not modified.
 
 ### 6.6 CPW-06: Scaled Terminal view widths in dark and light themes
 
@@ -329,40 +339,101 @@ through `CONV-57`, `CONV-60`).
    Result: the horizontal scrollbar stays clear of the resize grip at each zoom
    factor, and the detached window keeps `30x120` with `0` `SIGWINCH` signals.
 
-### 6.11 CPW-12: Real agent verification in fixed mode
+### 6.11 CPW-11: Settings control, search, live toggle, and idle budget
+
+1. Run the Settings control, search keyword, live toggle, and zero-idle-repaint
+   tests:
+
+   ```sh
+   RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-ui -- \
+     agents_section_renders_keep_wide_terminal_only_when_conversation_view_on_and_persists \
+     fresh_default_store_latches_agent_panel_and_settings_toggle_resizes_terminal_live \
+     settings_window_open_and_closed_request_zero_idle_repaints_with_default_fixed \
+     search_filter_matches_wide_terminal_keywords_only_when_conversation_view_on
+   ```
+
+   Result: all 4 tests pass with exit code `0`.
+
+2. On the isolated desktop with a fresh store (no `settings.sqlite`), open an
+   agent panel, narrow it to `40` columns, then open **Settings > Agents**.
+
+   Result: the **LOCAL AGENTS** card displays **Keep a wide terminal in agent
+   panels** switched on directly under **Conversation view for agent panels**,
+   and searching `wide`, `terminal`, `width`, `columns`, or `scaled` finds
+   **Agents** only while **Conversation view for agent panels** is on.
+
+3. Toggle **Keep a wide terminal in agent panels** off and close Settings.
+
+   Result: the narrow agent panel sends one resize to match its panel width,
+   removes the horizontal scrollbar, persists `follow_panel` at config version
+   18, and keeps `follow_panel` after restart.
+
+### 6.12 CPW-12: Eight-step release gate (real agents on Linux, stand-in on macOS)
 
 > **CAUTION:** DO NOT PRINT, LOG, OR COPY API KEYS. Pass each key only as an
-> environment variable of the agent process, scan produced files for key
-> prefixes, and delete every private home after the run.
+> environment variable of the agent process on an authorized host, scan
+> produced files for key prefixes, and delete every private home after the run.
+> Do not copy API keys to hosts where keys are not authorized.
 
 1. Start the isolated desktop with a private home (`0700`), a synthetic
-   repository, and `features.conversation_pty_width` set to `fixed`.
+   repository, `features.conversation_view` set to `true`, and
+   `features.conversation_pty_width` set to `fixed` in a version 18 store.
 
-   Result: the frozen candidate launches with a matching `/proc/<pid>/exe`
-   SHA-256.
+   Result: the frozen candidate launches with a recorded binary SHA-256.
 
-2. Launch real Claude Code (cheapest model) and real Codex (cheapest model) in
-   separate agent panels and test each item for both programs:
-   - At `60` columns wide, the full `120`-column grid scales with no horizontal
-     bar.
-   - At `40` columns wide, the horizontal bar appears; a long typed line follows
-     the caret, and streamed output causes zero sideways jumps.
-   - In a `12`-row-high panel and in a `40`-column-wide by `12`-row-high panel:
-     the input box stays visible while you type and after you send a prompt, the
-     last output stays visible while output streams, manual scroll up holds
-     while output streams, and a key press returns to the input box.
-   - Switch between Conversation view and Terminal view `10` times and drag the
-     width or height `20` times: `0` `SIGWINCH` signals, and Conversation view
-     shows the same blocks as the transcript with zero duplicates or gaps.
-   - Click a file path and a link in the scaled, vertically and horizontally
-     scrolled view.
-   - Select and copy text across scrolled-out rows and columns.
-   - Answer a permission prompt in the short and narrow Terminal view.
+2. On Linux with real Claude Code (cheapest model) and real Codex (cheapest
+   model), run all 8 gate steps for each program and record PTY resize counts
+   (`SIGWINCH`), Conversation blocks against the agent transcript (duplicates
+   and missing blocks), and the step-specific observations:
+   - **Step 1:** Narrow drag `119 -> 40 -> 119` columns while the agent
+     streams. Expected: `0` `SIGWINCH`, PTY stays `30x120`, zero sideways
+     horizontal-scrollbar jump while streaming, `0` duplicate and `0` missing
+     blocks.
+   - **Step 2:** Switch Conversation <-> Terminal `10` times in a `50`-column
+     panel. Expected: `0` `SIGWINCH`, PTY stays `30x120`, `0` duplicate and `0`
+     missing blocks.
+   - **Step 3:** Run a `30`-turn session with small tool calls and terminal
+     history above `2,000` lines, then scroll up into scrollback and back to
+     the bottom in Terminal view. Expected: `0` `SIGWINCH`, history above
+     `2,000` lines, scrollback moves and returns cleanly, `0` duplicate and `0`
+     missing blocks against the transcript, approximate token usage recorded.
+   - **Step 4:** Answer a permission card in Conversation view, then answer a
+     permission prompt in a `40`-column Terminal view at a non-zero `col0`, and
+     verify a mouse click in Terminal view at a non-zero `col0` selects the
+     option under the pointer (testing with an SGR mouse-reporting menu on the
+     same frozen candidate when the inline agent does not enable terminal mouse
+     reporting). Expected: `0` `SIGWINCH`, both commands execute, and the
+     scrolled click selects the option under the pointer.
+   - **Step 5:** Close and relaunch Horizon with the panel in Conversation
+     view, then again in Terminal view. Expected: Conversation-view restore
+     starts at `30x120` with `0` `SIGWINCH`; Terminal-view restore follows the
+     documented entry-latch-across-restart rule until switching back to
+     Conversation view latches `30x120`.
+   - **Step 6:** Detach the workspace into a second window, resize the detached
+     window narrow, and reattach it. Expected: `0` `SIGWINCH`, PTY stays
+     `30x120`, `0` duplicate and `0` missing blocks.
+   - **Step 7:** Enter panel fullscreen (`F11`) and exit (`Escape`). Expected:
+     exact documented resizes (grow to fullscreen dimensions on enter, return
+     to `30x120` floor on exit) and `0` duplicate or missing blocks.
+   - **Step 8:** Open `/model` (or another full-height overlay) in a `15`-row
+     short panel in Terminal view, navigate it, and dismiss it. Expected: `0`
+     `SIGWINCH`, PTY stays `30x120`, overlay stays visible and usable, `0`
+     duplicate and `0` missing blocks.
 
-   Result: both programs pass every item, and a secret scan of logs finds `0`
-   matches.
+   Result: all 8 steps pass for both real programs, and a secret scan of logs
+   and result files finds `0` matches.
 
-### 6.12 CPW-13: Profiling comparison against main
+3. On macOS (no API keys copied), build the candidate, run the migration and
+   UI test suites, verify `v17 -> v18` migration and `v18` `follow_panel`
+   preservation on the frozen binary, and run Steps `1`, `2`, `5`, `6`, and `7`
+   in a private home with a synthetic streaming stand-in agent without touching
+   any running Horizon server or real settings store.
+
+   Result: build, tests, migration, and stand-in Steps `1`, `2`, `5`, `6`, and
+   `7` pass; the report records explicitly which gate steps macOS did not run
+   with a real program.
+
+### 6.13 CPW-13: Profiling comparison against main
 
 1. Build `main` and the candidate with
    `cargo build --profile profiling --features trace-profiling` and freeze both
@@ -382,11 +453,11 @@ through `CONV-57`, `CONV-60`).
 
 ## 7. Pass criteria
 
-- `CPW-01` through `CPW-03`, `CPW-05` through `CPW-10` automated checks pass
+- `CPW-01` through `CPW-03`, `CPW-05` through `CPW-11` automated checks pass
   with exit code `0` on Linux and macOS.
-- `CPW-04`, `CPW-12`, and `CPW-13` pass on the isolated desktop with recorded
-  candidate SHA-256, `SIGWINCH` counts, real-agent results, and span `avg_us`
-  comparisons.
+- `CPW-04`, `CPW-11`, `CPW-12`, and `CPW-13` pass on the isolated desktop with
+  recorded candidate SHA-256, `SIGWINCH` counts, real-agent results, macOS
+  stand-in results and gap disclosure, and span `avg_us` comparisons.
 
 ## 8. Cleanup
 

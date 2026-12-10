@@ -1,18 +1,22 @@
 # Fixed PTY width for Conversation view
 
-- **Status:** Accepted (2026-12-10). Rolls out behind
-  `features.conversation_pty_width` (default `follow_panel`).
+- **Status:** Accepted and enabled by default (2026-12-10, config version 18).
+  Controlled by `features.conversation_pty_width` (default `fixed`) and the
+  **Keep a wide terminal in agent panels** switch in **Settings > Agents**.
 - **Scope:** `crates/horizon-core/src/config/features.rs`,
+  `crates/horizon-core/src/config_migration.rs`,
   `crates/horizon-core/src/terminal/resize.rs`,
   `crates/horizon-core/src/panel/`, `crates/horizon-ui/src/terminal_widget/`,
   `crates/horizon-ui/src/input/mouse.rs`,
   `crates/horizon-ui/src/app/actions/interaction.rs`,
   `crates/horizon-ui/src/app/actions/search.rs`,
   `crates/horizon-ui/src/app/panels/`, `crates/horizon-ui/src/app/panel_starts.rs`,
-  and `crates/horizon-ui/src/app/headless/grid_fit.rs`.
+  `crates/horizon-ui/src/app/settings/`, and
+  `crates/horizon-ui/src/app/headless/grid_fit.rs`.
 - **Related:** [Conversation view of an agent panel](conversation-view.md),
   [Conversation contract](conversation-contract.md) (`CONV-45` to `CONV-47`,
-  `CONV-53` to `CONV-57`, `CONV-60`),
+  `CONV-53` to `CONV-57`, `CONV-60`, `CONV-62`),
+  [Settings store](settings-store.md),
   [Fixed PTY width test procedure](../testing/procedures/conversation-pty-width.md).
 
 ## Problem
@@ -61,11 +65,11 @@ The function applies a strict precedence order from highest to lowest:
 2. `locked_dimensions`: current grid dimensions while a remote
    Fit-to-This-Device lease locks local resize (`resize_locked`).
 3. Local policy (`features.conversation_pty_width`):
-   - `follow_panel` (default): returns the clamped panel size.
-   - `fixed`: when `features.conversation_view` is on, the panel has a
+   - `fixed` (default): when `features.conversation_view` is on, the panel has a
      conversation reader, and the panel is in or entered Conversation view,
      returns `max(panel_rows, 30)` by `max(panel_cols, 120)`. Otherwise returns
      the clamped panel size.
+   - `follow_panel`: returns the clamped panel size.
 
 Every returned dimension clamps to at least 1 row and 2 columns.
 
@@ -192,14 +196,29 @@ When `max_col0 > 0`:
   max_col0`) alongside scrollback limits before chaining wheel input to the
   board.
 
-### Setting and store compatibility
+### Setting, Settings control, and store compatibility
 
-`features.conversation_pty_width` is a two-value enum (`follow_panel` or
-`fixed`) with `#[serde(default)]` set to `follow_panel`. An existing settings
-store without the key loads as `follow_panel` with no store version bump.
+`features.conversation_pty_width` is a two-value enum (`fixed` or
+`follow_panel`) with `#[serde(default)]` set to `fixed` at config version 18
+(`CURRENT_CONFIG_VERSION = 18`).
 
-When the final pull request changes the default to `fixed`, it will bump the
-settings store version and add a one-time migration, as in `#2467`.
+- **Settings control:** **Settings > Agents** (card `LOCAL AGENTS`) shows a
+  toggle switch titled **Keep a wide terminal in agent panels** directly under
+  **Conversation view for agent panels** only when `features.conversation_view`
+  is `true`. Search matches the keywords `wide terminal width columns scaled`
+  only when `features.conversation_view` is `true`.
+- **Runtime switch:** turning the switch off (`fixed -> follow_panel`) resizes
+  each latched agent panel smaller than `120x30` once to match its panel cells
+  and resets scaled scroll offsets. Turning it back on (`follow_panel -> fixed`)
+  resizes each latched narrow panel once up to `120x30`. Panels at or above the
+  floor receive zero resizes both ways. Turning `features.conversation_view` off
+  hides the row and behaves like `fixed -> follow_panel`.
+- **Store migration (`v17 -> v18`):** existing stores below config version 18
+  are moved once to `fixed` because earlier builds wrote the old default
+  `follow_panel` on save. An explicit `follow_panel` saved at version 18 or
+  above stays `follow_panel` across reloads and restarts. Stores written by a
+  newer config version (above 18) are not modified. The SQLite store stays at
+  schema version 1.
 
 ### Zero redundant PTY resizes
 
@@ -234,19 +253,12 @@ The work lands in serial pull requests:
    whole-cell horizontal scroll, the horizontal scrollbar, input-armed
    horizontal follow, the horizontal wheel table, and horizontal selection
    autoscroll (`CONV-56`, `CONV-57`). Default stays `follow_panel`.
-5. **Scaled Terminal view part C (this pull request):** adds short-panel
-   vertical viewport scroll, combined scrollback plus `row0` navigation,
-   vertical cursor follow, and search row jumps (`CONV-60`; `CONV-47` moves to
-   `Pass`). Default stays `follow_panel`.
-6. **Settings control and default flip (last):** adds the **Settings > Agents**
+5. **Scaled Terminal view part C (done):** adds short-panel vertical viewport
+   scroll, combined scrollback plus `row0` navigation, vertical cursor follow,
+   and search row jumps (`CONV-60`; `CONV-47` moves to `Pass`).
+6. **Settings control and default flip (done):** adds the **Settings > Agents**
    control (hidden when `features.conversation_view` is off), changes the
-   default to `fixed`, and adds the `v17 -> v18` store migration.
-
-### What stays off until the final pull request
-
-Until the final pull request merges, `features.conversation_pty_width` stays
-`follow_panel` by default and has no Settings control. Existing users see no
-behavior change unless they write `fixed` into `settings.sqlite` by hand.
+   default to `fixed`, and adds the `v17 -> v18` store migration (`CONV-62`).
 
 ## Stated limits
 

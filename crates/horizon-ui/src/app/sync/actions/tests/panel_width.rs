@@ -6,18 +6,27 @@ use crate::app::bootstrap::configure_fonts;
 use crate::app::panels::{PanelBodyInsets, panel_body_size_for_panel_size};
 use crate::terminal_widget::viewport_for_available_space;
 
+use horizon_core::{CONVERSATION_MIN_PTY_COLS, CONVERSATION_MIN_PTY_ROWS, ConversationPtyWidthMode};
+
 #[test]
 fn away_agent_starts_at_the_arranged_panel_width_without_a_home_frame() {
-    check_initial_grid(true);
+    check_initial_grid(true, ConversationPtyWidthMode::Fixed);
+    check_initial_grid(true, ConversationPtyWidthMode::FollowPanel);
 }
 
 #[test]
 fn local_agent_starts_at_the_panel_width_before_its_first_frame() {
-    check_initial_grid(false);
+    check_initial_grid(false, ConversationPtyWidthMode::Fixed);
+    check_initial_grid(false, ConversationPtyWidthMode::FollowPanel);
 }
 
-fn check_initial_grid(remote: bool) {
+fn check_initial_grid(remote: bool, mode: ConversationPtyWidthMode) {
     let (temp, mut app) = test_app();
+    if mode == ConversationPtyWidthMode::Fixed {
+        assert_eq!(app.template_config.features.conversation_pty_width, mode);
+    } else {
+        app.template_config.features.conversation_pty_width = mode;
+    }
     let ctx = Context::default();
     let ws = app.board.create_workspace("Work");
     app.board.workspace_mut(ws).expect("workspace").cwd = Some(temp.path().to_path_buf());
@@ -68,9 +77,16 @@ fn check_initial_grid(remote: bool) {
     let display = Context::default();
     display.set_fonts(configure_fonts());
     display.begin_pass(egui::RawInput::default());
-    let expected = viewport_for_available_space(&display, body);
+    let measured = viewport_for_available_space(&display, body);
     display.end_pass().textures_delta.clear();
-    let expected_grid = Some((expected.rows, expected.cols));
+    let (expected_rows, expected_cols) = match mode {
+        ConversationPtyWidthMode::Fixed => (
+            measured.rows.max(CONVERSATION_MIN_PTY_ROWS),
+            measured.cols.max(CONVERSATION_MIN_PTY_COLS),
+        ),
+        ConversationPtyWidthMode::FollowPanel => (measured.rows, measured.cols),
+    };
+    let expected_grid = Some((expected_rows, expected_cols));
 
     // The child must read the right size before applying the worker result can resize its PTY.
     let marker = temp.path().join("first-size");
@@ -84,7 +100,7 @@ fn check_initial_grid(remote: bool) {
         assert!(Instant::now() < deadline, "the agent did not record its first PTY size");
         std::thread::sleep(Duration::from_millis(10));
     };
-    assert_eq!(first_size.trim(), format!("{} {}", expected.rows, expected.cols));
+    assert_eq!(first_size.trim(), format!("{expected_rows} {expected_cols}"));
     assert_eq!(waiting_size, expected_grid);
     app.settle_panel_starts();
     assert_eq!(term_size(&app, id), expected_grid);

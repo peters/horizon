@@ -189,9 +189,9 @@ the new layout to the home on release and keeps the panel in place until the
 home publishes it (`SYNC-74`). The home terminal then gets the grid of its new
 panel size. A home window does this in the terminal widget. A headless home
 does it in its run loop (`SYNC-75`). With `features.conversation_pty_width`
-set to `fixed` and `features.conversation_view` on, an agent panel that
+set to `fixed` (default) and `features.conversation_view` on, an agent panel that
 entered Conversation view keeps at least 120 columns by 30 rows, still capped
-by `bounded_terminal_grid`; with `follow_panel`, nothing changes. The grid is
+by `bounded_terminal_grid`; with `follow_panel`, the terminal follows the panel size. The grid is
 in canvas points, so a 5K screen and a 1080p screen show the same rows and
 columns. A **Fit to this
 device** lease gives one terminal the size of one away device and keeps it
@@ -212,7 +212,7 @@ An older hub or away device that removes OSC 8 shows the label as text.
 
 For a new terminal, the home calculates the initial PTY size from the panel
 body after it applies the workspace layout (`SYNC-25`). With
-`features.conversation_pty_width` set to `fixed` and
+`features.conversation_pty_width` set to `fixed` (default) and
 `features.conversation_view` on, an agent panel that opens in Conversation
 view starts at 120x30 or larger. A headless home can
 calculate this size without a window. A fit lease starts only with **Fit to
