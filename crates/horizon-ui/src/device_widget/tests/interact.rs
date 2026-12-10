@@ -245,7 +245,8 @@ fn modifiers_and_wheel_reach_the_desktop_and_escape_drops_capture() {
         vec![key_event(egui::Key::Enter, true, egui::Modifiers::NONE)],
     );
     drain(&mut receiver);
-    let outside = egui::Pos2::new(SCREEN.x - 4.0, SCREEN.y - 4.0);
+    // In the toolbar row, above the image.
+    let outside = egui::Pos2::new(SCREEN.x - 4.0, 4.0);
     frame(&ctx, &mut state, &device, click_events(outside, true));
     frame(&ctx, &mut state, &device, click_events(outside, false));
     let released = keys(&drain(&mut receiver));
@@ -420,7 +421,7 @@ fn a_fast_drag_that_ends_outside_the_image_keeps_its_press_and_release() {
     click_label(&ctx, &mut state, &device, "Interact");
     let output = frame(&ctx, &mut state, &device, Vec::new());
     let start = image_rect(&output).center();
-    let outside = egui::Pos2::new(SCREEN.x - 4.0, SCREEN.y - 4.0);
+    let outside = egui::Pos2::new(SCREEN.x - 4.0, 4.0);
     frame(&ctx, &mut state, &device, vec![egui::Event::PointerMoved(start)]);
     drain(&mut receiver);
     // Press on the image, drag off it and release, all before one repaint.
@@ -588,7 +589,7 @@ fn wheel_events_go_to_the_image_under_the_pointer_when_they_happened() {
     click_label(&ctx, &mut state, &device, "Interact");
     let output = frame(&ctx, &mut state, &device, Vec::new());
     let middle = image_rect(&output).center();
-    let outside = egui::Pos2::new(SCREEN.x - 4.0, SCREEN.y - 4.0);
+    let outside = egui::Pos2::new(SCREEN.x - 4.0, 4.0);
     let wheel = egui::Event::MouseWheel {
         source: egui::MouseWheelSource::Unknown,
         unit: egui::MouseWheelUnit::Line,

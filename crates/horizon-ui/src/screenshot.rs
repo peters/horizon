@@ -125,7 +125,7 @@ fn write_png(directory: &Path, file_prefix: &str, image: &ColorImage) -> Result<
         .tempfile_in(directory)
         .map_err(|error| error.to_string())?;
     let rgba: Vec<_> = image
-        .pixels
+        .pixels()
         .iter()
         .flat_map(egui::Color32::to_srgba_unmultiplied)
         .collect();
@@ -222,11 +222,11 @@ pub(crate) fn browser_image(browser: &BrowserPanelState) -> Result<ColorImage, S
 }
 
 fn validate(image: &ColorImage) -> Result<(u32, u32), String> {
-    let [width, height] = image.size;
+    let [width, height] = image.resolution();
     let count = width
         .checked_mul(height)
         .filter(|count| *count > 0 && *count <= MAX_PIXELS);
-    if count != Some(image.pixels.len()) {
+    if count != Some(image.pixels().len()) {
         return Err("Screenshot has invalid dimensions or pixels".into());
     }
     Ok((
@@ -408,9 +408,8 @@ mod tests {
         );
         let output = ctx
             .run_ui(egui::RawInput::default(), |ui| {
-                let mut malformed = image.clone();
-                malformed.size = [usize::MAX, 2];
-                assert!(screenshots.export(ui.ctx(), "panel".into(), malformed, true).is_err());
+                let oversized = ColorImage::filled([MAX_PIXELS + 1, 1], Color32::GREEN);
+                assert!(screenshots.export(ui.ctx(), "panel".into(), oversized, true).is_err());
             })
             .discard_textures();
         assert!(output.platform_output.commands.is_empty());
