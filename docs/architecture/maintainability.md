@@ -192,6 +192,15 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 
 - Owns board state, workspace metadata, panel lifecycle, persistence
   projections, and shared layout math.
+- `background_work.rs` owns `BackgroundWork`, `WorkSource`, `WorkTicket`,
+  `WorkSnapshot`, and `PeriodicGate`. New worker threads that `HorizonApp`
+  owns start through this registry and end each job that wakes the UI with
+  `WorkTicket::finish`. The source-scan guard
+  `crates/horizon-ui/tests/background_work_guard.rs` forbids new raw thread
+  spawns in scanned UI paths, with a shrink-only allowlist for unmigrated
+  sites. The guard classifies every spawn in `horizon-core` and in the other
+  UI modules. It also requires `PeriodicGate` in front of time-gated ticket
+  starts.
 - `config.rs` owns configuration loading, validation and aggregate settings.
   Preset models, panel-option conversion and existing default/migration helpers
   live in `config/presets.rs`, with stable public re-exports from the parent.

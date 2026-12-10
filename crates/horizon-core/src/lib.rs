@@ -5,6 +5,7 @@ pub mod agent_update;
 pub mod agent_work;
 mod agents;
 mod attention;
+mod background_work;
 mod board;
 pub mod browser;
 mod config;
@@ -66,6 +67,7 @@ pub use attention::{
     Attention, AttentionBoard, AttentionTarget, TerminalStateObservation, Waiting, current_unix_millis,
     next_attention_target,
 };
+pub use background_work::{BackgroundWork, PeriodicGate, WorkSnapshot, WorkSource, WorkTicket};
 pub use board::{
     Board, BoardProcessOutput, ForcedBrowserShutdownStatus, MAX_PENDING_RECENT_FOLDER_EVENTS, OrphanedRemoteHold,
     RecentFolderEvent, ShutdownProgress, WorkspaceAlignment, WorkspaceDockSide, WorkspaceLayout, WorkspaceTidy,

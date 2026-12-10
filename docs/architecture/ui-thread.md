@@ -123,6 +123,51 @@ result half of the same work: the recovery claims and answers, the provider
 usage, catalog, cloud offer and cloud request results, and the manifest owner
 read of each remote panel.
 
+## Tracked background work
+
+Every worker thread that `HorizonApp` owns must register its work in one
+`BackgroundWork` registry (`crates/horizon-core/src/background_work.rs`). Three
+clauses define the rule.
+
+- **Census (R1).** Each unit of work that leaves the UI thread holds a
+  `WorkTicket` from one `BackgroundWork` registry. Do not call raw
+  `std::thread::spawn`, `std::thread::Builder` or `std::thread::scope` in
+  `crates/horizon-ui/src/app/**` or the other scanned UI modules.
+- **Order (R2).** A worker thread ends each job that wakes the UI with
+  `WorkTicket::finish`. That method delivers the result, calls the wake
+  callback, and then drops the ticket to decrease `in_flight`. A worker thread
+  must not write this order by hand.
+- **Periodic gates (R3).** A time gate that starts ticketed work must use
+  `PeriodicGate` (`due`, `due_since` or `is_due`). Tests call
+  `BackgroundWork::force_gates_due` so idle settle helpers cross each time gate
+  without a sleep.
+
+The source-scan test `crates/horizon-ui/tests/background_work_guard.rs`
+enforces clauses R1 and R3.
+
+### Register a new worker thread
+
+1. If no current variant fits, add a variant to `WorkSource` in
+   `crates/horizon-core/src/background_work.rs`.
+2. Pass a clone of the `BackgroundWork` registry to the worker constructor.
+3. For a one-shot thread, start the thread with `background.spawn` or
+   `background.spawn_joinable`.
+   Result: The registry starts the thread with one `WorkTicket` in flight.
+4. For a service loop thread, start the thread with `background.spawn_service`.
+5. Before you send a job to a service loop, call `background.begin(source)` on
+   the UI thread.
+6. Put the returned `WorkTicket` in that job.
+7. On the worker thread, end each job that wakes the UI with
+   `ticket.finish(deliver, wake)`.
+   Result: The result enters the channel and `request_repaint()` runs before
+   `in_flight` decreases.
+8. On the worker thread, end each quiet job with `ticket.finish_quiet()`.
+9. If a periodic check starts ticketed work, check the interval with
+   `PeriodicGate::due`, `due_since` or `is_due`.
+10. Run `cargo test -p horizon-ui --test background_work_guard`.
+    Result: The guard passes with zero unclassified spawns and zero unguarded
+    time gates.
+
 ## Patterns
 
 Use these patterns. Each pattern names code that uses it.
@@ -378,7 +423,9 @@ that `horizon-ui` calls during a frame.
   I/O, a network call or a credential store call.
 - [ ] No new `recv`, `recv_timeout`, `join` or `sleep` runs on the UI thread,
   except a bounded wait at exit.
-- [ ] Each worker thread sends its result and then calls `request_repaint()`.
+- [ ] Each worker thread starts through `BackgroundWork` and ends each job that
+  wakes the UI with `WorkTicket::finish`.
+- [ ] Each time gate that starts ticketed work uses `PeriodicGate`.
 - [ ] The UI drops a result from an earlier generation, session or board.
 - [ ] The UI shows a busy state, and a second request of the same work is
   refused or merged.
