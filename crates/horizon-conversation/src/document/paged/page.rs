@@ -3,11 +3,11 @@
 
 use std::collections::HashSet;
 
-use crate::model::{AgentKind, AssetRef, Block, BlockBody, ConversationDocument, Node};
+use crate::model::{AgentKind, AssetRef, Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, Node};
 use crate::reader::{ReaderLimits, ReaderStability, TerminalLine, TerminalLines};
 
 use super::{CONVERSATION_CLEARED_LABEL, LineRange, MAX_HISTORY_PAGE_LINES, PageWindowEntry};
-use crate::document::build_with_stability;
+use crate::document::{SentFilesByBlock, build_with_stability_and_sent_files};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PageRole {
@@ -26,6 +26,7 @@ pub struct HistoryPage {
     pub(crate) embed_count: usize,
     pub(crate) clear_divider_line: Option<u64>,
     pub(crate) stability: ReaderStability,
+    pub(crate) sent_files_by_block: SentFilesByBlock,
 }
 
 impl HistoryPage {
@@ -142,7 +143,8 @@ impl HistoryPage {
         self.doc.blocks.drain(..first_keep);
         self.range = LineRange::new(min_line.min(self.range.end_line), self.range.end_line);
         if dropped_agent {
-            prune_sent_files_to_blocks(&mut self.doc.agent_sent_files, &self.doc.blocks);
+            self.sent_files_by_block.retain(|(id, _)| id.line() >= min_line);
+            rebuild_sent_files_from_blocks(&mut self.doc.agent_sent_files, &self.sent_files_by_block);
         }
         self.embed_count = count_doc_embeds(&self.doc);
         if self.is_tail() {
@@ -171,7 +173,8 @@ impl HistoryPage {
         self.doc.blocks.truncate(keep_len);
         self.range = LineRange::new(self.range.start_line, max_line_excl.max(self.range.start_line));
         if dropped_agent {
-            prune_sent_files_to_blocks(&mut self.doc.agent_sent_files, &self.doc.blocks);
+            self.sent_files_by_block.retain(|(id, _)| id.line() < max_line_excl);
+            rebuild_sent_files_from_blocks(&mut self.doc.agent_sent_files, &self.sent_files_by_block);
         }
         self.embed_count = count_doc_embeds(&self.doc);
         if self.is_tail() {
@@ -203,7 +206,7 @@ pub fn parse_tail_history_page(kind: AgentKind, tail_lines: &TerminalLines) -> H
     let slice_start = tail_lines.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
     let window_base = tail_lines.base_line.saturating_add(slice_start as u64);
     let window_end = tail_lines.base_line.saturating_add(tail_lines.lines.len() as u64);
-    let (doc, stability) = build_with_stability(kind, tail_lines, None);
+    let (doc, stability, sent_files_by_block) = build_with_stability_and_sent_files(kind, tail_lines, None);
     let clear_divider_line = find_clear_divider_line(&doc.blocks);
     let embed_count = count_doc_embeds(&doc);
     HistoryPage {
@@ -214,6 +217,7 @@ pub fn parse_tail_history_page(kind: AgentKind, tail_lines: &TerminalLines) -> H
         embed_count,
         clear_divider_line,
         stability,
+        sent_files_by_block,
     }
 }
 
@@ -247,7 +251,7 @@ pub fn parse_older_history_page(
         base_line: page_base,
         lines: combined_lines,
     };
-    let (mut doc, stability) = build_with_stability(kind, &input, None);
+    let (mut doc, stability, mut sent_files_by_block) = build_with_stability_and_sent_files(kind, &input, None);
 
     let sentinel_matched_person = trailing_sentinel.is_some()
         && doc
@@ -266,7 +270,8 @@ pub fn parse_older_history_page(
         .any(|block| block.id.line() >= end_line && matches!(block.body, BlockBody::Agent(_)));
     doc.blocks.retain(|block| block.id.line() < end_line);
     if had_agent_after {
-        prune_sent_files_to_blocks(&mut doc.agent_sent_files, &doc.blocks);
+        sent_files_by_block.retain(|(id, _)| id.line() < end_line);
+        rebuild_sent_files_from_blocks(&mut doc.agent_sent_files, &sent_files_by_block);
     }
     doc.status = None;
     doc.permission_prompt = None;
@@ -285,6 +290,7 @@ pub fn parse_older_history_page(
         embed_count,
         clear_divider_line,
         stability,
+        sent_files_by_block,
     }
 }
 
@@ -324,6 +330,21 @@ fn find_clear_divider_line(blocks: &[Block]) -> Option<u64> {
         .rev()
         .find(|block| matches!(&block.body, BlockBody::Divider(label) if label == CONVERSATION_CLEARED_LABEL))
         .map(|block| block.id.line())
+}
+
+fn rebuild_sent_files_from_blocks(out: &mut Vec<AssetRef>, by_block: &[(BlockId, Vec<AssetRef>)]) {
+    out.clear();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for (_, files) in by_block {
+        for asset in files {
+            if out.len() >= DocumentLimits::MAX_EMBEDS_PER_DOCUMENT {
+                return;
+            }
+            if seen.insert(asset.as_str()) {
+                out.push(asset.clone());
+            }
+        }
+    }
 }
 
 fn prune_sent_files_to_blocks(sent_files: &mut Vec<AssetRef>, blocks: &[Block]) {

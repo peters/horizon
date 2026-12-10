@@ -59,14 +59,25 @@ workstation. The receiver examines the block again.
   for the panel file path. It is never a URL. Embed discovery in
   `horizon_conversation::embeds` runs only on structured sources (attached file
   markers, explicit sent-file markers of the exact form `(chevron '›' or line
-  start) [letters] <path> (<size>)` in non-code, non-quote agent or person
-  prose, tool call arguments and preview lines naming image files, and Markdown
-  images with `asset:` or valid local file paths) and never scans bare paths in
-  free prose. One shared extension table (`SUPPORTED_IMAGE_EXTENSIONS`: `png`,
-  `jpg`, `jpeg`, `gif`, `webp`, `bmp`) classifies raster images; `svg` and all
-  other extensions map to `EmbedKind::Other` regardless of the bracket word.
-  Counts are bounded at `DocumentLimits::MAX_EMBEDS_PER_BLOCK` (16) and
-  `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT` (512). A surface gets the content
+  start) [letters] <path> (<size>)` (where `<size>` is a number with optional
+  decimal part plus optional space and `B`, `KB`, `MB`, or `GB`, or an integer
+  plus space and `byte` or `bytes`), tool call arguments and preview lines
+  naming image files, and Markdown images with `asset:` or valid local file
+  paths) and never scans bare paths in free prose. One function
+  (`split_agent_sent_file_line`) decides sent-file markers for both the agent
+  prose path and `collect_agent_sent_files`, and one shared pass applies
+  `DocumentLimits::MAX_EMBEDS_PER_BLOCK` (16) and
+  `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT` (512) so the set of markers removed
+  from agent prose always equals `doc.agent_sent_files`. Real code blocks
+  (`CODE_MARK` and `is_monospace`), quotes (`QUOTE_BAR` and leading `>`, `│`,
+  `┃`), pipe-prefixed paragraphs, list items, person messages, and tool calls or
+  results never populate `agent_sent_files`. A marker whose terminal runs carry
+  an OSC 8 link (any scheme), a non-base foreground color, or emphasis is
+  eligible; the link target is never trusted or used, and the asset path comes
+  only from the visible marker text. One shared extension table
+  (`SUPPORTED_IMAGE_EXTENSIONS`: `png`, `jpg`, `jpeg`, `gif`, `webp`, `bmp`)
+  classifies raster images; `svg` and all other extensions map to
+  `EmbedKind::Other` regardless of the bracket word. A surface gets the content
   through the panel file path, which has its own boundary and its own limits.
 - **Links.** One shared rule in `horizon_conversation::links::is_allowed_link_target`
   checks every link target. A target passes only when it uses the `https`

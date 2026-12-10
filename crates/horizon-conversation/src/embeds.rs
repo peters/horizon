@@ -6,10 +6,11 @@
 //! and Markdown images.
 
 use std::collections::HashSet;
+use std::ops::Range;
 
 use crate::model::{AgentKind, AssetRef, DocumentLimits, Embed, EmbedKind, ToolCall};
 use crate::reader::layout::{CODE_MARK, QUOTE_BAR};
-use crate::reader::{RawBlockContent, RawDocument};
+use crate::reader::{RawDocument, RawParagraph};
 
 /// Supported raster image file extensions (ASCII lowercase, without leading dot).
 ///
@@ -402,33 +403,120 @@ pub enum SentFileSegment<'a> {
     Embed(Embed),
 }
 
+/// One byte-range segment produced by splitting a line around sent-file markers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SentFileSpan {
+    /// Non-marker prose range inside the source text.
+    Prose(Range<usize>),
+    /// Recognized sent-file marker range inside the source text and its [`Embed`].
+    Embed { range: Range<usize>, embed: Embed },
+}
+
+/// Return `true` when `para` is an agent prose paragraph eligible for sent-file
+/// marker recognition (not a real code block marked with `CODE_MARK`, not a
+/// quote marked with `QUOTE_BAR`, and not a pipe-prefixed paragraph).
+#[must_use]
+pub(crate) fn is_agent_sent_file_eligible_paragraph(para: &RawParagraph) -> bool {
+    !para.text.starts_with(CODE_MARK) && !para.text.starts_with(QUOTE_BAR) && !para.text.starts_with('|')
+}
+
+/// Return `true` when `raw_line` starts with a list item marker formatted as a
+/// list item rather than plain prose in [`crate::document::prose`].
+#[must_use]
+pub(crate) fn is_list_item_line(raw_line: &str) -> bool {
+    let indent = raw_line.bytes().take_while(|&b| b == b' ').count();
+    let trimmed = &raw_line[indent..];
+    if trimmed.starts_with("- ") || trimmed.starts_with("• ") || trimmed.starts_with("◦ ") {
+        return true;
+    }
+    let digits_len = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+    digits_len > 0 && trimmed[digits_len..].starts_with(". ") && trimmed[..digits_len].parse::<u64>().is_ok()
+}
+
+/// The single decision function for sent-file markers on one line of an agent
+/// paragraph.
+///
+/// Both the prose path (`document::prose::agent_nodes`) and
+/// [`collect_agent_sent_files`] decide marker eligibility through this function:
+/// - Rejects real code blocks (`CODE_MARK`), quotes (`QUOTE_BAR` and leading
+///   `>` / `│` / `┃`), pipe-prefixed paragraphs, and list items.
+/// - Accepts markers whose terminal runs carry OSC 8 links (any scheme; the
+///   link target is never trusted or used and the path comes strictly from the
+///   marker text), non-base SGR foreground colors, or emphasis attributes.
+/// - Enforces the strict sent-file marker structure and `max_embeds` bound.
+#[must_use]
+pub(crate) fn split_agent_sent_file_line(
+    para: &RawParagraph,
+    line_start: usize,
+    line_end: usize,
+    max_embeds: usize,
+) -> Vec<SentFileSpan> {
+    let Some(raw_line) = para.text.get(line_start..line_end) else {
+        return Vec::new();
+    };
+    if raw_line.is_empty() {
+        return Vec::new();
+    }
+    if max_embeds == 0 || !is_agent_sent_file_eligible_paragraph(para) || is_list_item_line(raw_line) {
+        return vec![SentFileSpan::Prose(line_start..line_end)];
+    }
+    split_sent_file_spans_in_line(raw_line, max_embeds)
+        .into_iter()
+        .map(|span| match span {
+            SentFileSpan::Prose(range) => SentFileSpan::Prose((line_start + range.start)..(line_start + range.end)),
+            SentFileSpan::Embed { range, embed } => SentFileSpan::Embed {
+                range: (line_start + range.start)..(line_start + range.end),
+                embed,
+            },
+        })
+        .collect()
+}
+
 /// Split one logical line into alternating prose slices and sent-file [`Embed`]s.
 ///
 /// Recognizes markers only in the exact structure:
 /// `(chevron '›' + space | line start) + '[' letters ']' + space + path + space + '(' size ')'`
-/// where `size` is a number (with optional decimal part) followed by a unit
-/// (`B`, `KB`, `MB`, or `GB`). Bare paths in prose are never matched.
+/// where `size` is either a number (with optional decimal part) followed by an
+/// optional space and `B`, `KB`, `MB`, or `GB`, or an integer followed by a
+/// space and `byte` or `bytes`. Bare paths in prose are never matched.
 ///
 /// The embed kind always comes from [`embed_kind_for_path`] (the bracketed word is
 /// only a structural marker). Emits at most `max_embeds.min(DocumentLimits::MAX_EMBEDS_PER_BLOCK)`
 /// embeds.
 #[must_use]
 pub fn split_sent_file_markers_in_line(line: &str, max_embeds: usize) -> Vec<SentFileSegment<'_>> {
+    split_sent_file_spans_in_line(line, max_embeds)
+        .into_iter()
+        .filter_map(|span| match span {
+            SentFileSpan::Prose(range) => line.get(range).map(SentFileSegment::Prose),
+            SentFileSpan::Embed { embed, .. } => Some(SentFileSegment::Embed(embed)),
+        })
+        .collect()
+}
+
+fn split_sent_file_spans_in_line(line: &str, max_embeds: usize) -> Vec<SentFileSpan> {
     if line.is_empty() {
         return Vec::new();
     }
     let limit = max_embeds.min(DocumentLimits::MAX_EMBEDS_PER_BLOCK);
-    if limit == 0 || line.trim_start_matches([' ', '\t']).starts_with(['>', '│', '┃', '▎']) {
-        return vec![SentFileSegment::Prose(line)];
+    if limit == 0
+        || line
+            .trim_start_matches([' ', '\t'])
+            .starts_with([CODE_MARK, QUOTE_BAR, '>', '│', '┃'])
+    {
+        return vec![SentFileSpan::Prose(0..line.len())];
     }
 
-    let mut segments = Vec::new();
+    let mut spans = Vec::new();
     let mut cursor = 0usize;
     let mut embed_count = 0usize;
 
-    let first_non_ws = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let first_non_ws = trim_range_start(line, 0, line.len());
     let mut scan = if let Some((marker_end, embed)) = try_parse_sent_file_marker_at(line, first_non_ws, true) {
-        segments.push(SentFileSegment::Embed(embed));
+        spans.push(SentFileSpan::Embed {
+            range: first_non_ws..marker_end,
+            embed,
+        });
         embed_count += 1;
         cursor = marker_end;
         marker_end
@@ -446,22 +534,25 @@ pub fn split_sent_file_markers_in_line(line: &str, max_embeds: usize) -> Vec<Sen
             .trim_end_matches([' ', '\t'])
             .chars()
             .next_back()
-            .is_some_and(|ch| matches!(ch, '>' | '│' | '┃' | '▎'));
+            .is_some_and(|ch| matches!(ch, CODE_MARK | QUOTE_BAR | '>' | '│' | '┃'));
         let preceded_by_boundary =
             !preceded_by_quote && (chevron_pos == cursor || before_chevron.ends_with([' ', '\t']));
         if preceded_by_boundary
             && let Some((marker_end, embed)) = try_parse_sent_file_marker_at(line, chevron_pos, false)
         {
-            let before_raw = &line[cursor..chevron_pos];
-            let before = if embed_count > 0 {
-                before_raw.trim_matches([' ', '\t'])
+            let before_start = if embed_count > 0 {
+                trim_range_start(line, cursor, chevron_pos)
             } else {
-                before_raw.trim_end_matches([' ', '\t'])
+                cursor
             };
-            if !before.is_empty() {
-                segments.push(SentFileSegment::Prose(before));
+            let before_end = trim_range_end(line, before_start, chevron_pos);
+            if before_start < before_end {
+                spans.push(SentFileSpan::Prose(before_start..before_end));
             }
-            segments.push(SentFileSegment::Embed(embed));
+            spans.push(SentFileSpan::Embed {
+                range: chevron_pos..marker_end,
+                embed,
+            });
             embed_count += 1;
             cursor = marker_end;
             scan = marker_end;
@@ -471,66 +562,40 @@ pub fn split_sent_file_markers_in_line(line: &str, max_embeds: usize) -> Vec<Sen
     }
 
     if cursor < line.len() {
-        let tail = if embed_count > 0 {
-            line[cursor..].trim_start_matches([' ', '\t'])
+        let tail_start = if embed_count > 0 {
+            trim_range_start(line, cursor, line.len())
         } else {
-            &line[cursor..]
+            cursor
         };
-        if !tail.is_empty() {
-            segments.push(SentFileSegment::Prose(tail));
+        if tail_start < line.len() {
+            spans.push(SentFileSpan::Prose(tail_start..line.len()));
         }
     }
 
-    segments
+    spans
+}
+
+fn trim_range_start(line: &str, start: usize, end: usize) -> usize {
+    let slice = &line[start..end];
+    start + (slice.len() - slice.trim_start_matches([' ', '\t']).len())
+}
+
+fn trim_range_end(line: &str, start: usize, end: usize) -> usize {
+    let slice = &line[start..end];
+    start + slice.trim_end_matches([' ', '\t']).len()
 }
 
 /// Collect all file paths that the agent explicitly sent via sent-file markers in
-/// non-code, non-quote [`RawBlockContent::Agent`] paragraphs of `raw`.
+/// non-code, non-quote [`crate::reader::RawBlockContent::Agent`] paragraphs of `raw`.
 ///
-/// Markers in person blocks, tool calls/results, code blocks, or quoted blocks are
-/// ignored and never returned here. Bounded by [`DocumentLimits::MAX_EMBEDS_PER_DOCUMENT`].
+/// Uses the exact same marker decision function and document/block embed limits
+/// as [`crate::document::build_from_raw`], so the returned paths always equal
+/// the set of sent-file markers removed from agent prose. Markers in person
+/// blocks, tool calls/results, code blocks, quotes, or list items are ignored
+/// and never returned here. Bounded by [`DocumentLimits::MAX_EMBEDS_PER_DOCUMENT`].
 #[must_use]
 pub fn collect_agent_sent_files(raw: &RawDocument) -> Vec<AssetRef> {
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-
-    for block in raw.blocks.iter().take(DocumentLimits::MAX_BLOCKS) {
-        if out.len() >= DocumentLimits::MAX_EMBEDS_PER_DOCUMENT {
-            break;
-        }
-        let RawBlockContent::Agent {
-            paragraphs,
-            is_monospace: false,
-        } = &block.content
-        else {
-            continue;
-        };
-        let mut block_remaining = DocumentLimits::MAX_EMBEDS_PER_BLOCK;
-        for para in paragraphs.iter().take(DocumentLimits::MAX_NODES_PER_CONTAINER) {
-            if block_remaining == 0 || out.len() >= DocumentLimits::MAX_EMBEDS_PER_DOCUMENT {
-                break;
-            }
-            if para.text.starts_with(CODE_MARK) || para.text.starts_with(QUOTE_BAR) || para.text.starts_with('|') {
-                continue;
-            }
-            for line in para.text.split('\n').take(DocumentLimits::MAX_NODES_PER_CONTAINER) {
-                if block_remaining == 0 || out.len() >= DocumentLimits::MAX_EMBEDS_PER_DOCUMENT {
-                    break;
-                }
-                let budget = block_remaining.min(DocumentLimits::MAX_EMBEDS_PER_DOCUMENT - out.len());
-                for seg in split_sent_file_markers_in_line(line, budget) {
-                    if let SentFileSegment::Embed(embed) = seg {
-                        block_remaining = block_remaining.saturating_sub(1);
-                        if seen.insert(embed.asset.as_str().to_owned()) {
-                            out.push(embed.asset);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    out
+    crate::document::collect_agent_sent_files(raw)
 }
 
 /// Maximum byte length of the bracketed kind word in a sent-file marker.
@@ -627,16 +692,22 @@ fn is_valid_sent_file_size(raw: &str) -> bool {
     if int_len == 0 || int_len > 12 {
         return false;
     }
-    let rest = if let Some(after_dot) = after_int.strip_prefix('.') {
+    let (has_frac, rest) = if let Some(after_dot) = after_int.strip_prefix('.') {
         let after_frac = after_dot.trim_start_matches(|ch: char| ch.is_ascii_digit());
         let frac_len = after_dot.len() - after_frac.len();
         if frac_len == 0 || frac_len > 6 {
             return false;
         }
-        after_frac
+        (true, after_frac)
     } else {
-        after_int
+        (false, after_int)
     };
+    if !has_frac
+        && let Some(word) = rest.strip_prefix(' ')
+        && (word.eq_ignore_ascii_case("byte") || word.eq_ignore_ascii_case("bytes"))
+    {
+        return true;
+    }
     let unit = rest.strip_prefix(' ').unwrap_or(rest);
     unit.eq_ignore_ascii_case("B")
         || unit.eq_ignore_ascii_case("KB")
