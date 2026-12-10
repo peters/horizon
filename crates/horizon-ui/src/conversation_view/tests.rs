@@ -45,6 +45,10 @@ pub(super) fn test_ctx() -> Context {
     ctx
 }
 
+pub(crate) fn metrics_for_test(factor: f32, resolved_theme: ResolvedTheme) -> ConversationMetrics {
+    ConversationMetrics::for_view(1280.0, factor, resolved_theme)
+}
+
 pub(super) fn run_frame(
     ctx: &Context,
     size: Vec2,
@@ -391,7 +395,7 @@ fn tail_follow_tracks_scroll_and_jump_to_latest() {
 
 #[test]
 fn scroll_position_compensates_when_block_above_viewport_grows() {
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = metrics_for_test(1.0, ResolvedTheme::Dark);
     let doc = ConversationDocument {
         has_conversation_form: true,
         blocks: (0..10)
@@ -671,8 +675,8 @@ fn framed_block_samples() -> Vec<(&'static str, Block)> {
 fn all_framed_blocks_match_column_width_exactly() {
     let _guard = with_theme(ResolvedTheme::Dark);
     let ctx = test_ctx();
-    let column_width = 720.0_f32;
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = ConversationMetrics::for_view(1280.0, 1.0, ResolvedTheme::Dark);
+    let column_width = metrics.column_width;
 
     for (label, block) in framed_block_samples() {
         let mut measured_w = 0.0_f32;
@@ -736,7 +740,7 @@ fn drag_selection_and_copy_work_in_prose_and_code() {
     let doc = builder.build();
 
     let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 900.0));
-    let mut run_events = |events: Vec<egui::Event>| -> Vec<String> {
+    let mut run_events = |events: Vec<egui::Event>| -> (Vec<String>, Option<Rect>) {
         let mut full = ctx.run_ui(
             RawInput {
                 screen_rect: Some(screen),
@@ -750,38 +754,50 @@ fn drag_selection_and_copy_work_in_prose_and_code() {
             },
         );
         full.textures_delta.clear();
-        full.platform_output
+        let copied = full
+            .platform_output
             .commands
             .into_iter()
             .filter_map(|cmd| match cmd {
                 egui::OutputCommand::CopyText(text) => Some(text),
                 _ => None,
             })
-            .collect()
+            .collect();
+        (copied, view.last_layout().column_rect)
     };
 
-    // Initial layout frame (column starts at x = (1280 - 720) / 2 = 280, top pad = 18).
-    let _ = run_events(Vec::new());
+    // Initial layout frame: read column geometry and metrics from the rendered view.
+    let (_, initial_col) = run_events(Vec::new());
+    let metrics = ConversationMetrics::for_view(screen.width(), options.zoom, ResolvedTheme::Dark);
+    let col = initial_col.expect("rendered column rect");
+
+    let mut drag_and_copy = |start_x: f32, end_x: f32, y: f32| -> Vec<String> {
+        let _ = run_events(vec![
+            egui::Event::PointerMoved(Pos2::new(start_x, y)),
+            egui::Event::PointerButton {
+                pos: Pos2::new(start_x, y),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        let _ = run_events(vec![egui::Event::PointerMoved(Pos2::new(end_x, y))]);
+        let _ = run_events(vec![egui::Event::PointerButton {
+            pos: Pos2::new(end_x, y),
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        run_events(vec![egui::Event::Copy]).0
+    };
 
     // 1. Drag across prose paragraph and copy.
-    let prose_y = 32.0;
-    let _ = run_events(vec![
-        egui::Event::PointerMoved(Pos2::new(286.0, prose_y)),
-        egui::Event::PointerButton {
-            pos: Pos2::new(286.0, prose_y),
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        },
-    ]);
-    let _ = run_events(vec![egui::Event::PointerMoved(Pos2::new(440.0, prose_y))]);
-    let _ = run_events(vec![egui::Event::PointerButton {
-        pos: Pos2::new(440.0, prose_y),
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    }]);
-    let copied_prose = run_events(vec![egui::Event::Copy]);
+    let prose_y = col.min.y + metrics.body_line_height * 0.5;
+    let copied_prose = drag_and_copy(
+        col.min.x + 6.0 * metrics.zoom,
+        col.min.x + 160.0 * metrics.zoom,
+        prose_y,
+    );
     assert!(
         copied_prose
             .iter()
@@ -790,25 +806,17 @@ fn drag_selection_and_copy_work_in_prose_and_code() {
     );
 
     // 2. Drag across code block body and copy.
-    // Prose (~22.4) + node_gap (10) + header (28) + pad_y (10) + half line (~9) ~= 97.
-    let code_y = 97.0;
-    let _ = run_events(vec![
-        egui::Event::PointerMoved(Pos2::new(294.0, code_y)),
-        egui::Event::PointerButton {
-            pos: Pos2::new(294.0, code_y),
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        },
-    ]);
-    let _ = run_events(vec![egui::Event::PointerMoved(Pos2::new(480.0, code_y))]);
-    let _ = run_events(vec![egui::Event::PointerButton {
-        pos: Pos2::new(480.0, code_y),
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    }]);
-    let copied_code = run_events(vec![egui::Event::Copy]);
+    let code_y = col.min.y
+        + metrics.body_line_height
+        + metrics.node_gap
+        + metrics.code_header_height
+        + 10.0 * metrics.zoom
+        + metrics.code_line_height * 0.5;
+    let copied_code = drag_and_copy(
+        col.min.x + 14.0 * metrics.zoom,
+        col.min.x + 200.0 * metrics.zoom,
+        code_y,
+    );
     assert!(
         copied_code
             .iter()

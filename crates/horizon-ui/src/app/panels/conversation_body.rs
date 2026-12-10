@@ -39,6 +39,7 @@ use super::remote_conversation_images::{
 };
 use crate::conversation_composer::{self, ComposerLayoutInput, ComposerProps, ComposerWidgetState};
 use crate::conversation_view::image_cache::ConversationImageCache;
+use crate::conversation_view::style::text_layout;
 use crate::conversation_view::{
     ConversationAction, ConversationView, ConversationViewOptions, NavKeyContext, NavPageInputs, classify_nav_key,
     dispatch_conversation_nav_actions, take_conversation_nav_actions,
@@ -57,12 +58,9 @@ const COMPOSER_SIDE_MARGIN: f32 = 12.0;
 const COMPOSER_BOTTOM_MARGIN: f32 = 12.0;
 /// Outer top gap between the conversation/status area and the composer frame.
 const COMPOSER_TOP_GAP: f32 = 4.0;
-/// Maximum reading/composer column width matching the design (`720 + 24`).
-const COMPOSER_MAX_OUTER_WIDTH: f32 = 744.0;
 
-fn composer_inner_horizontal_bounds(body_rect: Rect) -> (f32, f32) {
-    let composer_col_width = (body_rect.width() - COMPOSER_SIDE_MARGIN * 2.0)
-        .clamp(120.0, COMPOSER_MAX_OUTER_WIDTH - COMPOSER_SIDE_MARGIN * 2.0);
+fn composer_inner_horizontal_bounds(body_rect: Rect, text_factor: f32) -> (f32, f32) {
+    let composer_col_width = text_layout(body_rect.width(), text_factor).column_width.max(120.0);
     let side_pad = ((body_rect.width() - composer_col_width) * 0.5).max(COMPOSER_SIDE_MARGIN);
     let x_min = body_rect.min.x + side_pad;
     let x_max = (body_rect.max.x - side_pad).max(x_min + 40.0);
@@ -507,9 +505,15 @@ pub(super) fn show_conversation_body(
         composer.request_focus();
     }
 
+    let conv_options = ConversationViewOptions {
+        hide_trailing_question: question.is_some(),
+        pointer_interactive,
+        history: super::conversation_paging::history_extent_input(panel, is_remote),
+        ..ConversationViewOptions::default()
+    };
     let id_salt = format!("panel_{}", panel.id.0);
     let composer_kbd_id = conversation_composer::composer_text_edit_id(&id_salt);
-    let (composer_inner_x_min, composer_inner_x_max) = composer_inner_horizontal_bounds(body_rect);
+    let (composer_inner_x_min, composer_inner_x_max) = composer_inner_horizontal_bounds(body_rect, conv_options.zoom);
     let planned_layout = composer.plan_frame_layout(
         ui,
         ComposerLayoutInput {
@@ -539,12 +543,6 @@ pub(super) fn show_conversation_body(
         composer.request_focus();
     }
 
-    let conv_options = ConversationViewOptions {
-        hide_trailing_question: question.is_some(),
-        pointer_interactive,
-        history: super::conversation_paging::history_extent_input(panel, is_remote),
-        ..ConversationViewOptions::default()
-    };
     let terminal_kbd_id = ui.make_persistent_id(("terminal", panel.id.0));
     let focused_widget = ui.memory(egui::Memory::focused);
     let window_focused = ui.input(|input| input.viewport().focused.unwrap_or(true));

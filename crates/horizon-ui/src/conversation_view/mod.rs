@@ -100,6 +100,8 @@ pub use scroll_anim::{
 pub use scrollbar_estimate::HistoryExtentInput;
 #[allow(unused_imports)]
 pub(crate) use scrollbar_estimate::{ConversationPagingState, PrefetchTarget, ReflowRestoreState};
+#[cfg(test)]
+pub(crate) use tests::metrics_for_test;
 #[allow(unused_imports)]
 pub use virtual_list::{BlockAlign, PREFETCH_OLDER_VIEWPORTS, ScrollToBlock};
 
@@ -590,7 +592,7 @@ impl ConversationView {
         doc: &ConversationDocument,
         options: ConversationViewOptions,
     ) -> bool {
-        let metrics = ConversationMetrics::for_zoom(options.zoom, theme::current_theme());
+        let metrics = ConversationMetrics::for_view(full_rect.width(), options.zoom, theme::current_theme());
         let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
         let status_height = if options.show_status_line && doc.status.is_some() {
             metrics.status_height
@@ -658,11 +660,11 @@ impl ConversationView {
         let frame = self.frame_counter;
         let atlas_epoch = crate::typeface::font_atlas_epoch(ui.ctx());
         let resolved_theme = theme::current_theme();
-        let metrics = ConversationMetrics::for_zoom(options.zoom, resolved_theme);
+        let full_rect = ui.available_rect_before_wrap();
+        let metrics = ConversationMetrics::for_view(full_rect.width(), options.zoom, resolved_theme);
         if self.cache.sync_atlas_epoch(atlas_epoch) {
             self.virtual_list.invalidate_all_measured(metrics.scroll_pad_top);
         }
-        let full_rect = ui.available_rect_before_wrap();
 
         embed_painter.begin_frame(ui.ctx());
         embed_painter.set_document_revision(doc.revision);

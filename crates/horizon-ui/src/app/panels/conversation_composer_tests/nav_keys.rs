@@ -496,7 +496,10 @@ fn page_step_moves_one_viewport_minus_one_line_and_returns_to_live_at_bottom() {
     set_composer_focus(&ctx, &mut app, panel_id, false);
     let _ = take_writes(&writes);
 
-    let line_h = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark).body_line_height;
+    let view_width = app.panel_render_caches.conversation_views[&panel_id]
+        .last_scroll_rect()
+        .width();
+    let line_h = ConversationMetrics::for_view(view_width, 1.0, ResolvedTheme::Dark).body_line_height;
 
     // Warm the bottom three viewports once so slot heights in this region are exact
     // measured heights rather than pre-visit estimates.

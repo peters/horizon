@@ -786,7 +786,14 @@ fn queued_pictures_repaint_bounds_normal_reduced_motion_and_offscreen() {
     }
     let long_doc = ConversationDocument::from_parts(true, long_blocks, None, 2, Vec::new());
     let small_vp = Vec2::new(760.0, 420.0);
-    for (label, scroll_y, t_base) in [("offscreen", 2400.0, 1.400), ("overscan", 1400.0, 2.200)] {
+    let _ = run_view_frame(&ctx, &mut view, &long_doc, &mut cache, small_vp, 1.0, 1.350);
+    let small_metrics =
+        crate::conversation_view::style::ConversationMetrics::for_view(small_vp.x, 1.0, ResolvedTheme::Dark);
+    let pics_bottom =
+        small_metrics.scroll_pad_top + view.virtual_list.slots()[11].y_start + view.virtual_list.slots()[11].height;
+    let overscan_y = pics_bottom + 40.0;
+    let offscreen_y = pics_bottom + small_metrics.overscan + 400.0;
+    for (label, scroll_y, t_base) in [("offscreen", offscreen_y, 1.400), ("overscan", overscan_y, 2.200)] {
         view.set_scroll_offset_y(scroll_y);
         let _ = run_view_frame(&ctx, &mut view, &long_doc, &mut cache, small_vp, 1.0, t_base);
         let _ = run_view_frame(&ctx, &mut view, &long_doc, &mut cache, small_vp, 1.0, t_base + 0.2);

@@ -169,7 +169,7 @@ impl Rig {
             script,
             clock,
             ctx: Context::default(),
-            metrics: ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark),
+            metrics: crate::conversation_view::metrics_for_test(1.0, ResolvedTheme::Dark),
             revision: 1,
         }
     }

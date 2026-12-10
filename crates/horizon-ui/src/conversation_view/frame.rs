@@ -110,8 +110,7 @@ impl ConversationView {
             | TranscriptScrollIntent::HorizontalDominant
             | TranscriptScrollIntent::DownwardVertical => {}
         }
-        let inner_width = (base_scroll_rect.width() - metrics.scroll_pad_x * 2.0).max(80.0);
-        let column_width = inner_width.min(metrics.max_column_width);
+        let column_width = metrics.column_width;
         let viewport_inputs =
             block_layout_cache_key(BlockId(0), 0, column_width, ui.ctx().pixels_per_point(), false, metrics).inputs;
 
@@ -203,4 +202,74 @@ fn split_view_rects(full_rect: Rect, jump_strip_height: f32, status_height: f32)
         .then(|| Rect::from_min_max(pos2(full_rect.min.x, scroll_bottom), pos2(full_rect.max.x, status_top)));
     let status_rect = Rect::from_min_max(pos2(full_rect.min.x, status_top), full_rect.max);
     (scroll_rect, jump_strip_rect, status_rect)
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::{Context, Pos2, RawInput, Rect, Vec2};
+    use horizon_conversation::{
+        Block, BlockBody, BlockId, ConversationDocument, Inline, InlineStyle, Node, StatusLine,
+    };
+
+    use super::*;
+    use crate::conversation_view::PlaceholderEmbedPainter;
+    use crate::test_egui::{DiscardTextures as _, with_theme};
+    use crate::theme::ResolvedTheme;
+
+    #[test]
+    fn prepare_frame_rects_keeps_full_rect_width_and_uses_metrics_column_width() {
+        let _guard = with_theme(ResolvedTheme::Dark);
+        let ctx = Context::default();
+        let doc = ConversationDocument::from_parts(
+            true,
+            vec![Block {
+                id: BlockId::new(1),
+                body: BlockBody::Agent(vec![Node::Paragraph(vec![Inline {
+                    text: "Tide gauge reading.".to_owned(),
+                    style: InlineStyle::NONE,
+                    link: None,
+                }])]),
+            }],
+            Some(StatusLine {
+                text: "Working...".to_owned(),
+            }),
+            1,
+            Vec::new(),
+        );
+        let options = ConversationViewOptions::default();
+        let painter = PlaceholderEmbedPainter;
+
+        for width in [476.0_f32, 700.0, 936.0, 1280.0] {
+            let full_rect = Rect::from_min_size(pos2(12.0, 24.0), Vec2::new(width, 400.0));
+            let metrics = ConversationMetrics::for_view(full_rect.width(), options.zoom, ResolvedTheme::Dark);
+            let mut view = ConversationView::new(77);
+            let mut rects_out = None;
+            let _ = ctx
+                .run_ui(
+                    RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width + 40.0, 500.0))),
+                        ..RawInput::default()
+                    },
+                    |ui| {
+                        let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
+                        rects_out = Some(view.prepare_frame_rects(
+                            ui,
+                            full_rect,
+                            &doc,
+                            options,
+                            &metrics,
+                            &painter,
+                            content_pad_y,
+                        ));
+                    },
+                )
+                .discard_textures();
+            let rects = rects_out.expect("frame rects");
+            assert_eq!(rects.scroll_rect.min.x, full_rect.min.x);
+            assert_eq!(rects.scroll_rect.max.x, full_rect.max.x);
+            assert_eq!(rects.scroll_rect.width(), full_rect.width());
+            assert_eq!(rects.status_rect.width(), full_rect.width());
+            assert_eq!(rects.column_width, metrics.column_width);
+        }
+    }
 }
