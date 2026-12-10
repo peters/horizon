@@ -58,10 +58,16 @@ untrusted input.
   (`valid_observed_session_id`), and stored JSON records at `MAX_RECORD_BYTES`
   (`262_144` bytes). Paths in hook inputs must be absolute.
 - **Session, prompt, generation, and clock checks prevent replay.** `TurnLedger`
-  refuses another `session_id` unless the launch starts a new session (`clear`,
-  `compact`, `resume`, after `SessionEnd`, or after `deliberate_exit`). A
+  refuses another `session_id` unless the launch starts a new session
+  (`SessionStart` with `source` in `clear`, `compact`, or `resume`,
+  `SessionStart` after `SessionEnd`, `UserPromptSubmit` or `SessionEnd` after
+  `deliberate_exit`, or `SessionStart` or `UserPromptSubmit` when no turn is
+  open). While a turn is open (`Working` or `Blocked`, and not `turn_closed`),
+  `TurnLedger` still refuses `SessionStart` with another `source` such as
+  `startup`, `UserPromptSubmit` without `deliberate_exit`, and every non-start
+  event of another session (`crates/horizon-core/src/agent_work/ledger.rs`). A
   session change increments `generation`, resets the ledger, and drops any prior
-  `handoff` (`crates/horizon-core/src/agent_work/ledger.rs`). `TurnLedger` also
+  `handoff` (`crates/horizon-core/src/agent_work/store.rs`). `TurnLedger` also
   ignores unrelated `prompt_id` values and resets to `TurnState::Unknown` if time
   moves backward.
 - **A permission request without a tool ID follows the announced tool call.**
@@ -301,7 +307,13 @@ untrusted input.
   `.pending.` marker. An invalidated marker or an uncompleted hook vetoes
   `WorkStore::read`, while `WorkStore::read_report` still serves sidebar state.
   `WorkStore::reconcile_live_session` updates a drifted ledger and does not
-  restore an invalidated health marker.
+  restore an invalidated health marker. When `WorkStore::apply_hook` refuses a
+  foreign `session_id` (`ForeignSession`), `HookContext::process` still vetoes
+  continuation and removes its `.pending.` marker, and the hook process exits
+  `0` with no output on stdout or stderr (Agy still writes `{}`) so the agent
+  program does not print hook failures. Malformed or oversized input, I/O
+  errors, and wrong owner or panel kind still exit `1`, and a failed health
+  invalidation still exits `3`. The hook process never exits `2`.
 - **Session binding follows the live process or launch token, with one panel per
   session.** `poll_watched_agent_panels`
   (`crates/horizon-core/src/agent_work/lifecycle.rs`),
@@ -464,6 +476,14 @@ untrusted input.
 - **Manual shells do not register hooks.** When a user starts an agent binary
   inside a `Shell` panel, Horizon uses neither `WorkLaunch` nor
   `title_reports_state`.
+- **A nested program of the same kind can take the ledger of an idle panel.**
+  Every child process of an agent panel inherits `HORIZON_WORK_*`, and user
+  hooks such as Codex hooks run for every process of that kind. While no turn
+  is open on the panel, a nested program of the same kind can take the panel
+  ledger with `SessionStart` or `UserPromptSubmit` until the next prompt of
+  the panel takes it back. While a turn is open (`Working` or `Blocked`, and
+  not `turn_closed`), `TurnLedger` refuses the nested program quietly and
+  vetoes automatic continuation.
 - **No secret redaction in agent briefs or prompt details.** Transcript text is
   untrusted agent output and user prompts that can hold secrets the person
   typed. Horizon bounds and sanitizes brief fields and prompt detail fields for

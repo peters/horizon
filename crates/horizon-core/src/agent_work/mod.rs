@@ -37,7 +37,7 @@ pub use repository::{
     RawSessionGitFacts, clean_branch_name, format_pull_request, parse_pull_request_number, parse_pull_request_str,
     read_folder_branch, resolve_panel_git_facts,
 };
-pub use store::{HookInput, StoredWork, WorkStore};
+pub use store::{ForeignSession, HookInput, StoredWork, WorkStore};
 pub use title::{
     MAX_STATE_TITLE_BYTES, TITLE_SETTLE_MILLIS, TitleClaim, TitleState, title_name, title_reports_state,
     title_shows_working_spinner, title_state,

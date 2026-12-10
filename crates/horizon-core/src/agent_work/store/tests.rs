@@ -792,3 +792,82 @@ fn restart_context_claim_is_once_per_owner_keeps_health_and_prunes_on_relaunch()
             .expect("new launch can claim")
     );
 }
+
+#[test]
+fn apply_hook_distinguishes_foreign_session_from_owner_kind_and_input_errors() {
+    let mut fixture = Fixture::new();
+    let is_foreign = |err: &io::Error| {
+        err.kind() == io::ErrorKind::InvalidData && matches!(err.get_ref(), Some(inner) if inner.is::<ForeignSession>())
+    };
+
+    // Foreign session on an open turn returns InvalidData wrapping ForeignSession.
+    fixture.input.event.session_id = "other-session".into();
+    fixture.input.event.hook_event_name = "SessionStart".into();
+    fixture.input.event.source = Some("startup".into());
+    let foreign_start = fixture
+        .store
+        .apply_hook("panel", PanelKind::Claude, "host", &fixture.input, 10)
+        .expect_err("foreign startup during open turn");
+    assert!(is_foreign(&foreign_start));
+
+    fixture.input.event.hook_event_name = "UserPromptSubmit".into();
+    let foreign_prompt = fixture
+        .store
+        .apply_hook("panel", PanelKind::Claude, "host", &fixture.input, 11)
+        .expect_err("foreign prompt during open turn");
+    assert!(is_foreign(&foreign_prompt));
+
+    // Wrong kind returns InvalidData WITHOUT ForeignSession.
+    let wrong_kind = fixture
+        .store
+        .apply_hook("panel", PanelKind::Codex, "host", &fixture.input, 12)
+        .expect_err("wrong kind");
+    assert_eq!(wrong_kind.kind(), io::ErrorKind::InvalidData);
+    assert!(!is_foreign(&wrong_kind));
+
+    // Wrong owner returns an error WITHOUT ForeignSession.
+    let wrong_owner = fixture
+        .store
+        .apply_hook("panel", PanelKind::Claude, "wrong-host", &fixture.input, 13)
+        .expect_err("wrong owner");
+    assert!(!is_foreign(&wrong_owner));
+
+    // Empty session_id returns InvalidData WITHOUT ForeignSession.
+    fixture.input.event.session_id.clear();
+    let empty_sid = fixture
+        .store
+        .apply_hook("panel", PanelKind::Claude, "host", &fixture.input, 14)
+        .expect_err("empty session id");
+    assert_eq!(empty_sid.kind(), io::ErrorKind::InvalidData);
+    assert!(!is_foreign(&empty_sid));
+}
+
+#[test]
+fn codex_new_session_after_closed_turn_drops_handoff_and_keeps_health() {
+    let mut fixture = Fixture::new();
+    fixture.seal();
+    fixture.event("Stop", 5);
+    assert_eq!(
+        fixture.store.read("panel").expect("read").expect("record").ledger.state,
+        TurnState::Finished
+    );
+
+    let next_transcript = fixture.directory.path().join("codex-new.jsonl");
+    fs::write(&next_transcript, "{}\n").expect("transcript");
+    fixture.input.transcript_path = next_transcript.clone();
+    fixture.input.event.session_id = "new-codex-session".into();
+    fixture.input.event.prompt_id = None;
+    fixture.input.event.source = Some("startup".into());
+    fixture.input.event.hook_event_name = "SessionStart".into();
+    fixture
+        .store
+        .apply_hook("panel", PanelKind::Claude, "host", &fixture.input, 10)
+        .expect("startup adopts new session when closed");
+
+    let record = fixture.store.read("panel").expect("healthy").expect("record");
+    assert_eq!(record.ledger.session_id, "new-codex-session");
+    assert_eq!(record.ledger.state, TurnState::Unknown);
+    assert_eq!(record.transcript_path, next_transcript);
+    assert!(record.handoff.is_none(), "old handoff must drop on session change");
+    assert!(!record.consumed);
+}

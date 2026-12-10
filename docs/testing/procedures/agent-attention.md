@@ -500,6 +500,63 @@ panel.
     sub-agent tool hook runs, `stop_review` stays `clear`. When the sub-agent
     ends and wakes the main turn, the row changes to **Done**.
 
+### 6.10 A10: Codex `/new` session rollover, quiet refusal, and restart
+
+1. Start the candidate with `--new-session` on a workspace `Alpha` with one
+   `Codex` panel and a workspace `Beta` with one `Shell` panel. Send one turn
+   on the `Codex` panel and click `Beta`.
+
+   Result: Every hook call exits `0`, the work record stores session `s1` with
+   `finished`, and the `Codex` panel row moves from **Working** to **Done**.
+
+2. Click the `Codex` panel in `Alpha`, run `/new`, and send two turns while
+   `Beta` holds focus during each reply.
+
+   Result: `SessionStart` with `source` set to `startup`, `UserPromptSubmit`,
+   and `Stop` for session `s2` all exit `0` with no output. The `Codex`
+   terminal prints no `Hook failed` lines. The work record stores `s2` with
+   `generation` incremented and keeps a `1`-byte health marker. The `Codex`
+   panel row moves from **Working** to **Done** on each turn.
+
+3. Close the candidate window normally and start the candidate again on the
+   same saved session.
+
+   Result: The candidate launches `Codex` with `resume` for `s2`, not `s1`, and
+   the resumed panel continues the second conversation.
+
+4. Start a turn on the `Codex` panel, press `Esc` to interrupt it, run `/new`,
+   and send a prompt while `Beta` holds focus.
+
+   Result: `Interrupt` closes the turn as `interrupted`. After `/new`, every
+   hook exits `0`, the work record adopts the new session, and the `Codex`
+   panel row moves from **Working** to **Done**.
+
+5. With an open `working` turn on session `s1` in the work record, run `/new`
+   and send a prompt on session `s2`.
+
+   Result: Each hook of `s2` exits `0` with empty stdout and empty stderr, and
+   prints no `Hook failed` line. The work record keeps `s1` and `working`, and
+   truncates the launch health marker to `0` bytes.
+
+6. In the `Shell` panel of `Beta`, start an unrelated `Codex` command by hand.
+
+   Result: The shell has no `HORIZON_WORK_*` variables, zero hook calls reach
+   the `Alpha` `Codex` panel, and the work record of `Alpha` does not change.
+
+7. On the `Alpha` `Codex` panel, run a turn whose tool command invokes a nested
+   `Codex` process while the parent turn is open.
+
+   Result: The nested process hooks exit `0` with no output, the work record
+   stays on the parent session during the open turn, and the parent turn closes
+   as `finished`.
+
+8. On a `Claude` panel in `Alpha`, run one turn, run `/clear`, run a second
+   turn, run `/compact`, and restart the candidate on the saved session.
+
+   Result: Every hook call exits `0`, `/clear` moves the work record to the new
+   session as in 6.6, the row moves from **Working** to **Done**, and restart
+   resumes the post-`/clear` session.
+
 ## 7. Pass criteria
 
 - 6.1 shows `Working`, `Needs you`, and `Done` on panel and workspace rows, and
@@ -539,6 +596,13 @@ panel.
   `request_user_input`, keeps the single and parallel allow paths unchanged,
   and keeps `stop_review` at `clear` when a `Claude` background sub-agent runs
   a tool after main `Stop`.
+- 6.10 adopts a new `Codex` session after `/new` from a closed or interrupted
+  turn with exit `0` hooks, no `Hook failed` lines, working **Working** and
+  **Done** badges, and a saved session binding that resumes the new session
+  after restart; refuses a foreign session while a turn is open quietly with
+  exit `0` and health invalidation; keeps a manual `Shell` `Codex` isolated
+  and a nested `Codex` from moving an open turn; and keeps `Claude` `/clear`,
+  `/compact`, and restart unchanged.
 
 ## 8. Cleanup
 

@@ -508,4 +508,203 @@ mod tests {
 
         board.shutdown_terminal_panels_with_homes(Some(&home.join(".horizon")), Some(&home));
     }
+
+    fn apply_codex_turn(
+        store: &WorkStore,
+        local_id: &str,
+        repo: &Path,
+        rollout: &Path,
+        session_id: &str,
+        turn_id: &str,
+        start_at: i64,
+    ) {
+        std::fs::write(rollout, "{}\n").expect("rollout");
+        for (offset, payload) in [
+            (
+                0,
+                serde_json::json!({"session_id": session_id, "hook_event_name": "SessionStart", "source": "startup", "cwd": repo, "transcript_path": rollout}),
+            ),
+            (
+                10,
+                serde_json::json!({"session_id": session_id, "turn_id": turn_id, "hook_event_name": "UserPromptSubmit", "cwd": repo, "transcript_path": rollout}),
+            ),
+            (
+                20,
+                serde_json::json!({"session_id": session_id, "turn_id": turn_id, "hook_event_name": "Stop", "cwd": repo, "transcript_path": rollout}),
+            ),
+        ] {
+            let input: HookInput = serde_json::from_value(payload).expect("hook input");
+            store
+                .apply_hook(local_id, PanelKind::Codex, "codex-owner", &input, start_at + offset)
+                .expect("hook succeeds");
+        }
+    }
+
+    fn assert_codex_resume_launch(
+        resume: &PanelResume,
+        binding: Option<&AgentSessionBinding>,
+        expected: &str,
+        rejected: &str,
+    ) {
+        let (_, launch_args) = resolve_launch_command(
+            None,
+            Vec::new(),
+            None,
+            PanelKind::Codex,
+            AgentLaunchContext {
+                resume,
+                session_binding: binding,
+                should_resume_binding: binding.is_some(),
+                is_restore: true,
+            },
+        );
+        let joined = launch_args.join(" ");
+        assert!(
+            joined.contains(&format!("resume {expected}")),
+            "expected resume {expected}, got {joined}"
+        );
+        assert!(
+            !joined.contains(rejected),
+            "must not resume old session {rejected}: {joined}"
+        );
+    }
+
+    #[test]
+    fn codex_new_session_moves_binding_and_resumes_new_session_on_restart() {
+        let temp = tempfile::tempdir().expect("fixture");
+        let repo = temp.path().join("tide-pool");
+        std::fs::create_dir_all(&repo).expect("repo");
+        let store = WorkStore::new(temp.path());
+        let mut board = Board::new();
+        let workspace = board.create_workspace("alpha");
+        let panel_id = board
+            .create_panel(
+                PanelOptions {
+                    kind: PanelKind::Codex,
+                    command: Some("sleep".into()),
+                    args: vec!["30".into()],
+                    cwd: Some(repo.clone()),
+                    ..PanelOptions::default()
+                },
+                workspace,
+            )
+            .expect("codex panel");
+        let local_id = board.panel(panel_id).expect("panel").local_id.clone();
+        store
+            .register_owner(&local_id, PanelKind::Codex, "codex-owner", None, &repo)
+            .expect("register");
+        board
+            .panel_mut(panel_id)
+            .expect("panel")
+            .terminal_mut()
+            .expect("terminal")
+            .work_owner = Some(WorkOwner::for_test(store.clone(), &local_id, "codex-owner"));
+
+        let s1 = "01a25da4-0a94-73f1-8042-c669a64111f9";
+        let s2 = "01a25da4-6da3-7401-aca6-320e174f3924";
+        apply_codex_turn(
+            &store,
+            &local_id,
+            &repo,
+            &repo.join("rollout-s1.jsonl"),
+            s1,
+            "turn-1",
+            10,
+        );
+        let poll1 = crate::agent_work::poll_watched_agent_panels(&store, None, &board.watched_agent_panels());
+        assert!(board.apply_polled_agent_sessions(&poll1.sessions, &poll1.foreign_claude_sessions));
+        assert_eq!(board.panel(panel_id).expect("panel").session_id(), Some(s1));
+
+        // Codex /new starts s2 without SessionEnd; Turn 2 updates both ledger and panel binding.
+        apply_codex_turn(
+            &store,
+            &local_id,
+            &repo,
+            &repo.join("rollout-s2.jsonl"),
+            s2,
+            "turn-2",
+            40,
+        );
+        let poll2 = crate::agent_work::poll_watched_agent_panels(&store, None, &board.watched_agent_panels());
+        assert!(board.apply_polled_agent_sessions(&poll2.sessions, &poll2.foreign_claude_sessions));
+        let panel = board.panel(panel_id).expect("panel");
+        assert_eq!(panel.session_id(), Some(s2));
+        assert_eq!(panel.observed_work_session_from_store(), Some((s2.to_owned(), 60)));
+        assert_codex_resume_launch(&panel.resume, panel.session_binding.as_ref(), s2, s1);
+
+        board.shutdown_terminal_panels();
+    }
+
+    #[test]
+    fn codex_new_session_startup_repair_resumes_new_session() {
+        use std::collections::HashSet;
+
+        use crate::runtime_state::{PanelState, RuntimeState, WorkspaceState};
+
+        let temp = tempfile::tempdir().expect("fixture");
+        let repo = temp.path().join("tide-pool");
+        std::fs::create_dir_all(&repo).expect("repo");
+        let store = WorkStore::new(temp.path());
+        let local_id = "codex-panel-1".to_owned();
+        let s1 = "01a25da4-0a94-73f1-8042-c669a64111f9";
+        let s2 = "01a25da4-6da3-7401-aca6-320e174f3924";
+        store
+            .register_owner(&local_id, PanelKind::Codex, "codex-owner", Some(s1), &repo)
+            .expect("register");
+        apply_codex_turn(
+            &store,
+            &local_id,
+            &repo,
+            &repo.join("rollout-s1.jsonl"),
+            s1,
+            "turn-1",
+            10,
+        );
+        apply_codex_turn(
+            &store,
+            &local_id,
+            &repo,
+            &repo.join("rollout-s2.jsonl"),
+            s2,
+            "turn-2",
+            40,
+        );
+
+        let cwd_str = Some(repo.display().to_string());
+        let mut saved = RuntimeState {
+            workspaces: vec![WorkspaceState {
+                local_id: "ws".into(),
+                cwd: cwd_str.clone(),
+                panels: vec![PanelState {
+                    local_id,
+                    kind: PanelKind::Codex,
+                    cwd: cwd_str.clone(),
+                    resume: PanelResume::Session { session_id: s1.into() },
+                    session_binding: Some(AgentSessionBinding::new(
+                        PanelKind::Codex,
+                        s1.into(),
+                        cwd_str,
+                        None,
+                        Some(30),
+                    )),
+                    ..PanelState::default()
+                }],
+                ..WorkspaceState::default()
+            }],
+            ..RuntimeState::default()
+        };
+        assert!(
+            saved
+                .repair_drifted_bindings_from_work_store(&store, &HashSet::new())
+                .changed
+        );
+        assert_eq!(
+            saved.exact_session_ids_requiring_validation(),
+            HashSet::from([s2.to_owned()])
+        );
+        let repaired = &saved.workspaces[0].panels[0];
+        assert_eq!(repaired.stored_session_id(), Some(s2));
+        assert_eq!(repaired.resume, PanelResume::Session { session_id: s2.into() });
+        assert_codex_resume_launch(&repaired.resume, repaired.session_binding.as_ref(), s2, s1);
+    }
 }

@@ -392,6 +392,10 @@ impl TurnLedger {
             .filter(|id| !id.is_empty())
     }
 
+    fn has_open_turn(&self) -> bool {
+        matches!(self.state, TurnState::Working | TurnState::Blocked) && !self.turn_closed
+    }
+
     /// Whether `event` belongs to this ledger's current session or legitimately
     /// starts a replacement session inside the same authenticated panel launch.
     #[must_use]
@@ -406,8 +410,10 @@ impl TurnLedger {
             "SessionStart" => {
                 matches!(event.source.as_deref(), Some("clear" | "compact" | "resume"))
                     || self.ended_at_millis.is_some()
+                    || !self.has_open_turn()
             }
-            "UserPromptSubmit" | "SessionEnd" => self.deliberate_exit,
+            "UserPromptSubmit" => self.deliberate_exit || !self.has_open_turn(),
+            "SessionEnd" => self.deliberate_exit,
             _ => false,
         }
     }

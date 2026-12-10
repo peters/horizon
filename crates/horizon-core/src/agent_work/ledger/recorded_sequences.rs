@@ -3,11 +3,18 @@ use serde_json::{Value, json};
 
 use super::{BlockedCause, BlockedKind, HookEvent, StopReview, TurnLedger, TurnState};
 
+mod new_session;
+
 fn apply_recorded(ledger: &mut TurnLedger, events: &[(i64, Value)]) {
     for (at, payload) in events {
         let event: HookEvent = serde_json::from_value(payload.clone()).expect("recorded hook event");
         ledger.apply(&event, *at);
     }
+}
+
+fn apply_ev(ledger: &mut TurnLedger, at: i64, payload: Value) {
+    let event: HookEvent = serde_json::from_value(payload).expect("recorded hook event");
+    ledger.apply(&event, at);
 }
 
 #[test]
@@ -342,6 +349,15 @@ const fn s1(state: TurnState, prompt_id: Option<&'static str>, turn_closed: bool
     }
 }
 
+const fn s2(state: TurnState, prompt_id: Option<&'static str>, turn_closed: bool) -> Expected {
+    Expected {
+        state,
+        session_id: "s2",
+        prompt_id,
+        turn_closed,
+    }
+}
+
 type TableRow = (TurnState, TableEvent, SessRel, [Expected; 3]);
 
 const P1: Option<&str> = Some("p1");
@@ -373,8 +389,8 @@ const TRANSITION_TABLE: &[TableRow] = {
         (U, Perm,     Own,     [s1(U, PN, false), s1(U, PN, false), s1(U, PN, false)]),
         (U, Elic,     Own,     [s1(U, PN, false), s1(U, PN, false), s1(U, PN, false)]),
         (U, ElicRes,  Own,     [s1(U, PN, false), s1(U, PN, false), s1(U, PN, false)]),
-        (U, Start,    Foreign, [s1(U, PN, false), s1(U, PN, false), s1(U, PN, false)]),
-        (U, Ups,      Foreign, [s1(U, PN, false), s1(U, PN, false), s1(U, PN, false)]),
+        (U, Start,    Foreign, [s2(U, PN, false), s2(U, PN, false), s2(U, PN, false)]),
+        (U, Ups,      Foreign, [s2(W, P1, false), s2(W, P2, false), s2(U, PN, false)]),
         (U, End,      Foreign, [s1(U, PN, false), s1(U, PN, false), s1(U, PN, false)]),
         (U, Stop,     Foreign, [s1(U, PN, false), s1(U, PN, false), s1(U, PN, false)]),
         (U, StopFail, Foreign, [s1(U, PN, false), s1(U, PN, false), s1(U, PN, false)]),
@@ -448,8 +464,8 @@ const TRANSITION_TABLE: &[TableRow] = {
         (F, Perm,     Own,     [s1(F, P1, true),  s1(F, P1, true),  s1(F, P1, true)]),
         (F, Elic,     Own,     [s1(F, P1, true),  s1(F, P1, true),  s1(F, P1, true)]),
         (F, ElicRes,  Own,     [s1(F, P1, true),  s1(F, P1, true),  s1(F, P1, true)]),
-        (F, Start,    Foreign, [s1(F, P1, true),  s1(F, P1, true),  s1(F, P1, true)]),
-        (F, Ups,      Foreign, [s1(F, P1, true),  s1(F, P1, true),  s1(F, P1, true)]),
+        (F, Start,    Foreign, [s2(U, PN, false), s2(U, PN, false), s2(U, PN, false)]),
+        (F, Ups,      Foreign, [s2(W, P1, false), s2(W, P2, false), s2(U, PN, false)]),
         (F, End,      Foreign, [s1(F, P1, true),  s1(F, P1, true),  s1(F, P1, true)]),
         (F, Stop,     Foreign, [s1(F, P1, true),  s1(F, P1, true),  s1(F, P1, true)]),
         (F, StopFail, Foreign, [s1(F, P1, true),  s1(F, P1, true),  s1(F, P1, true)]),
@@ -473,8 +489,8 @@ const TRANSITION_TABLE: &[TableRow] = {
         (I, Perm,     Own,     [s1(I, P1, true),  s1(I, P1, true),  s1(I, P1, true)]),
         (I, Elic,     Own,     [s1(I, P1, true),  s1(I, P1, true),  s1(I, P1, true)]),
         (I, ElicRes,  Own,     [s1(I, P1, true),  s1(I, P1, true),  s1(I, P1, true)]),
-        (I, Start,    Foreign, [s1(I, P1, true),  s1(I, P1, true),  s1(I, P1, true)]),
-        (I, Ups,      Foreign, [s1(I, P1, true),  s1(I, P1, true),  s1(I, P1, true)]),
+        (I, Start,    Foreign, [s2(U, PN, false), s2(U, PN, false), s2(U, PN, false)]),
+        (I, Ups,      Foreign, [s2(W, P1, false), s2(W, P2, false), s2(U, PN, false)]),
         (I, End,      Foreign, [s1(I, P1, true),  s1(I, P1, true),  s1(I, P1, true)]),
         (I, Stop,     Foreign, [s1(I, P1, true),  s1(I, P1, true),  s1(I, P1, true)]),
         (I, StopFail, Foreign, [s1(I, P1, true),  s1(I, P1, true),  s1(I, P1, true)]),
@@ -498,8 +514,8 @@ const TRANSITION_TABLE: &[TableRow] = {
         (X, Perm,     Own,     [s1(X, P1, true),  s1(X, P1, true),  s1(X, P1, true)]),
         (X, Elic,     Own,     [s1(X, P1, true),  s1(X, P1, true),  s1(X, P1, true)]),
         (X, ElicRes,  Own,     [s1(X, P1, true),  s1(X, P1, true),  s1(X, P1, true)]),
-        (X, Start,    Foreign, [s1(X, P1, true),  s1(X, P1, true),  s1(X, P1, true)]),
-        (X, Ups,      Foreign, [s1(X, P1, true),  s1(X, P1, true),  s1(X, P1, true)]),
+        (X, Start,    Foreign, [s2(U, PN, false), s2(U, PN, false), s2(U, PN, false)]),
+        (X, Ups,      Foreign, [s2(W, P1, false), s2(W, P2, false), s2(U, PN, false)]),
         (X, End,      Foreign, [s1(X, P1, true),  s1(X, P1, true),  s1(X, P1, true)]),
         (X, Stop,     Foreign, [s1(X, P1, true),  s1(X, P1, true),  s1(X, P1, true)]),
         (X, StopFail, Foreign, [s1(X, P1, true),  s1(X, P1, true),  s1(X, P1, true)]),
@@ -593,7 +609,14 @@ fn transition_table_is_total() {
             (IdRel::Missing, outcomes[2]),
         ] {
             let mut ledger = ledger_in_state(state);
-            ledger.apply(&table_event(event, id_rel, sess_rel), 100);
+            let ev = table_event(event, id_rel, sess_rel);
+            let expected_accepted = sess_rel == SessRel::Same || expected.session_id == "s2";
+            assert_eq!(
+                ledger.accepts_session(&ev),
+                expected_accepted,
+                "accepts_session mismatch for ({state:?}, {event:?}, {id_rel:?}, {sess_rel:?})"
+            );
+            ledger.apply(&ev, 100);
             assert_eq!(
                 (
                     ledger.state,
@@ -634,12 +657,20 @@ enum TurnEnd {
     Interrupt,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Rollover {
+    None,
+    Clear,
+    CodexNew,
+    PromptOnly,
+}
+
 #[derive(Clone, Debug)]
 struct ModeledTurn {
     steps: Vec<TurnStep>,
     end: TurnEnd,
     post_stop_subagent_events: Vec<u8>,
-    rollover_after: bool,
+    rollover_after: Rollover,
 }
 
 fn turn_step_strategy() -> impl Strategy<Value = TurnStep> {
@@ -662,11 +693,17 @@ fn modeled_turn_strategy() -> impl Strategy<Value = ModeledTurn> {
         Just(TurnEnd::StopFailure),
         Just(TurnEnd::Interrupt)
     ];
+    let rollover = prop_oneof![
+        Just(Rollover::None),
+        Just(Rollover::Clear),
+        Just(Rollover::CodexNew),
+        Just(Rollover::PromptOnly),
+    ];
     (
         prop::collection::vec(turn_step_strategy(), 0..=10),
         end,
         prop::collection::vec(0u8..6, 0..=4),
-        any::<bool>(),
+        rollover,
     )
         .prop_map(|(steps, end, post_stop_subagent_events, rollover_after)| ModeledTurn {
             steps,
@@ -719,12 +756,10 @@ fn check_modeled_turn(
 ) -> Result<(), TestCaseError> {
     let pid = format!("prompt-{turn_idx}");
     *clock += 10;
-    apply_recorded(
+    apply_ev(
         ledger,
-        &[(
-            *clock,
-            json!({"session_id": sid.as_str(), "prompt_id": pid, "hook_event_name": "UserPromptSubmit"}),
-        )],
+        *clock,
+        json!({"session_id": sid.as_str(), "prompt_id": pid, "hook_event_name": "UserPromptSubmit"}),
     );
     for step in &turn.steps {
         *clock += 10;
@@ -737,12 +772,10 @@ fn check_modeled_turn(
         TurnEnd::Interrupt => "Interrupt",
     };
     *clock += 10;
-    apply_recorded(
+    apply_ev(
         ledger,
-        &[(
-            *clock,
-            json!({"session_id": sid.as_str(), "prompt_id": pid, "hook_event_name": end_name}),
-        )],
+        *clock,
+        json!({"session_id": sid.as_str(), "prompt_id": pid, "hook_event_name": end_name}),
     );
 
     prop_assert!(!matches!(ledger.state, TurnState::Working | TurnState::Blocked));
@@ -769,27 +802,37 @@ fn check_modeled_turn(
     ];
     for &idx in &turn.post_stop_subagent_events {
         *clock += 10;
-        apply_recorded(
+        let sub_name = sub_names[usize::from(idx)];
+        apply_ev(
             ledger,
-            &[(
-                *clock,
-                json!({"session_id": sid.as_str(), "prompt_id": pid, "agent_id": "sub-bg", "hook_event_name": sub_names[usize::from(idx)], "tool_name": "Bash", "tool_use_id": "sub-call"}),
-            )],
+            *clock,
+            json!({"session_id": sid.as_str(), "prompt_id": pid, "agent_id": "sub-bg", "hook_event_name": sub_name, "tool_name": "Bash", "tool_use_id": "sub-call"}),
         );
         prop_assert_eq!(&*ledger, &post_end);
         prop_assert!(!ledger.needs_stop_review());
     }
-    if turn.rollover_after {
-        *session_idx += 1;
-        *sid = format!("session-{session_idx}");
-        *clock += 10;
-        apply_recorded(
-            ledger,
-            &[(
+    match turn.rollover_after {
+        Rollover::None => {}
+        Rollover::Clear | Rollover::CodexNew => {
+            *session_idx += 1;
+            *sid = format!("session-{session_idx}");
+            *clock += 10;
+            let source = if matches!(turn.rollover_after, Rollover::Clear) {
+                "clear"
+            } else {
+                "startup"
+            };
+            apply_ev(
+                ledger,
                 *clock,
-                json!({"session_id": sid.as_str(), "hook_event_name": "SessionStart", "source": "clear"}),
-            )],
-        );
+                json!({"session_id": sid.as_str(), "hook_event_name": "SessionStart", "source": source}),
+            );
+            prop_assert_eq!(ledger.session_id.as_str(), sid.as_str());
+        }
+        Rollover::PromptOnly => {
+            *session_idx += 1;
+            *sid = format!("session-{session_idx}");
+        }
     }
     Ok(())
 }
@@ -828,6 +871,7 @@ fn assert_foreign_preserves_open_turn(
     clock: &mut i64,
 ) -> Result<(), TestCaseError> {
     prop_assert!(matches!(ledger.state, TurnState::Working | TurnState::Blocked) && !ledger.turn_closed);
+    prop_assert!(!ledger.accepts_session(foreign));
     let before = (ledger.session_id.clone(), ledger.prompt_id.clone(), ledger.state);
     *clock += 10;
     ledger.apply(foreign, *clock);
@@ -862,13 +906,8 @@ proptest! {
     ) {
         let mut ledger = TurnLedger::default();
         let mut clock = 10i64;
-        apply_recorded(
-            &mut ledger,
-            &[
-                (clock, json!({"session_id": "s1", "hook_event_name": "SessionStart", "source": "startup"})),
-                (clock + 10, json!({"session_id": "s1", "prompt_id": "p1", "hook_event_name": "UserPromptSubmit"})),
-            ],
-        );
+        apply_ev(&mut ledger, clock, json!({"session_id": "s1", "hook_event_name": "SessionStart", "source": "startup"}));
+        apply_ev(&mut ledger, clock + 10, json!({"session_id": "s1", "prompt_id": "p1", "hook_event_name": "UserPromptSubmit"}));
         clock += 20;
         let mut foreign_iter = foreign_events.iter();
         for step in &own_steps {
