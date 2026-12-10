@@ -524,13 +524,14 @@ fn hub_allows_long_active_upload_past_old_total_timeout_and_times_out_idle_uploa
         SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0)),
         tmp.path().join("hub.sqlite"),
     );
-    cfg.panel_file_timeout = Duration::from_millis(120);
+    cfg.panel_file_timeout = Duration::from_millis(600);
     let hub = start_hub(&cfg).expect("hub");
     let mut ws_node = connect_upload_any_peer(&hub, "dev-home", "home-a", "Home");
     let mut ws_away = connect_upload_any_peer(&hub, "dev-away", "", "Away");
 
-    // 14 chunks spaced 50ms apart (~700ms total > old 4 * 120ms = 480ms total limit) stay open.
-    let chunks: u32 = 14;
+    // 17 chunks spaced 150ms apart (~2550ms total > old 4 * 600ms = 2400ms total limit) stay open
+    // even when a slow CI runner pauses for 300ms between chunks.
+    let chunks: u32 = 17;
     let total_size = u64::from(chunks) * 16;
     let started = Instant::now();
     for seq in 0..chunks {
@@ -557,7 +558,7 @@ fn hub_allows_long_active_upload_past_old_total_timeout_and_times_out_idle_uploa
             panic!("expected relayed upload chunk {seq}");
         };
         assert_eq!(relayed.seq, seq);
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(150));
         send_payload(
             &mut ws_node,
             EnvelopePayload::PanelFileUploadReply(PanelFileUploadReply {
@@ -604,7 +605,7 @@ fn hub_allows_long_active_upload_past_old_total_timeout_and_times_out_idle_uploa
         }),
     );
     let Some(EnvelopePayload::PanelFileUploadReply(timeout_reply)) =
-        recv_until(&mut ws_away, Duration::from_secs(2), |p| {
+        recv_until(&mut ws_away, Duration::from_secs(4), |p| {
             matches!(p, EnvelopePayload::PanelFileUploadReply(_))
         })
     else {

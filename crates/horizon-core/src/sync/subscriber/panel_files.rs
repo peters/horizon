@@ -1,6 +1,7 @@
 //! Panel file transfers of the subscriber: the fetch of a file from a home panel and the upload of a local file to
 //! one. The hub permits one transfer for each device, so a fetch and an upload do not run together.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use horizon_sync_protocol::{
@@ -172,10 +173,20 @@ impl SyncSubscriber {
         } else {
             1
         };
-        let handle = st
-            .panel_files
-            .upload
-            .start(node_id, panel_id, file, DEFAULT_CLIENT_PANEL_FILE_TIMEOUT, window)?;
+        let wake_ref = Arc::downgrade(&self.0);
+        let wake = Arc::new(move || {
+            if let Some(sh) = wake_ref.upgrade() {
+                sh.wake_io();
+            }
+        });
+        let handle = st.panel_files.upload.start(
+            node_id,
+            panel_id,
+            file,
+            DEFAULT_CLIENT_PANEL_FILE_TIMEOUT,
+            window,
+            Some(wake),
+        )?;
         self.0.wake(st);
         Ok(handle)
     }
