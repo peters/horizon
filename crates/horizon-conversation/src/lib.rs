@@ -20,6 +20,7 @@ pub mod links;
 pub mod markdown;
 pub mod model;
 pub mod reader;
+pub mod why;
 
 pub use composer::{
     AgentState, BRACKETED_PASTE_END, BRACKETED_PASTE_START, ComposerAction, ComposerAttachment, ComposerDraft,
@@ -45,4 +46,9 @@ pub use model::{
 pub use reader::{
     AgentInputField, InterruptMarker, InterruptMarkerKind, ModelInfo, extract_agent_input_field,
     extract_interrupt_marker, extract_model_info,
+};
+pub use why::{
+    WHY_ASK_MAX_BYTES, WHY_ASK_MAX_CHARS, WHY_MAX_ASKS, WHY_MAX_EARLIER, WHY_QUESTION_MAX_BYTES,
+    WHY_QUESTION_MAX_CHARS, WHY_SHORT_ANSWER_MAX_CHARS, WHY_SUMMARY_MAX_TEXT_BYTES, WhyAsk, WhyQuestion,
+    WhyQuestionKind, WhySummary, derive_why_summary,
 };

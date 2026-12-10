@@ -332,6 +332,7 @@ impl Home {
             .send(BuildOutcome {
                 request_seq: self.request_seq,
                 document: doc,
+                why_summary: Arc::default(),
                 model_info: None,
                 interrupt_marker: None,
                 input_field: horizon_conversation::AgentInputField::default(),

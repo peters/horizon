@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{AgentInputField, AgentKind, ConversationDocument, InterruptMarker, LineRange, ModelInfo};
+use horizon_conversation::{
+    AgentInputField, AgentKind, ConversationDocument, InterruptMarker, LineRange, ModelInfo, WhySummary,
+};
 
 use super::super::{PanelId, PanelKind};
 use super::paging::{HistoryGenerationChange, HistoryView, HistoryViewKey, PageRequestStatus, SourcePagingState};
@@ -62,6 +64,7 @@ pub struct ConversationSource {
     process_alive: bool,
     scroll_tracker: ConversationScrollTracker,
     current_doc: Option<Arc<ConversationDocument>>,
+    why_summary: Option<Arc<WhySummary>>,
     model_info: Option<ModelInfo>,
     interrupt_marker: Option<InterruptMarker>,
     input_field: AgentInputField,
@@ -105,6 +108,7 @@ impl ConversationSource {
             process_alive: false,
             scroll_tracker: ConversationScrollTracker::default(),
             current_doc: None,
+            why_summary: None,
             model_info: None,
             interrupt_marker: None,
             input_field: AgentInputField::Unavailable,
@@ -266,6 +270,16 @@ impl ConversationSource {
             return None;
         }
         self.current_doc.as_ref().map(Arc::clone)
+    }
+
+    /// Cached session why summary computed on the conversation worker for the
+    /// same revision as [`Self::current`].
+    #[must_use]
+    pub fn why_summary(&self) -> Option<Arc<WhySummary>> {
+        if self.fallback_reason().is_some() {
+            return None;
+        }
+        self.why_summary.as_ref().map(Arc::clone)
     }
 
     /// Composed conversation history view (loaded older pages plus the live
@@ -485,6 +499,7 @@ impl ConversationSource {
                         self.last_applied_seq = outcome.request_seq;
                         let is_first = self.current_doc.is_none();
                         self.current_doc = Some(outcome.document);
+                        self.why_summary = Some(outcome.why_summary);
                         self.model_info = outcome.model_info;
                         self.interrupt_marker = outcome.interrupt_marker;
                         self.input_field = outcome.input_field;
@@ -627,6 +642,7 @@ impl ConversationSource {
         self.alternate_screen = false;
         self.scroll_tracker.reset();
         self.current_doc = None;
+        self.why_summary = None;
         self.interrupt_marker = None;
         self.input_field = AgentInputField::Unavailable;
         self.last_submitted_generation = None;
