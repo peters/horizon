@@ -102,6 +102,10 @@ message Hello {
   DeviceRole role = 6;
   repeated string capabilities = 7;
   string known_store_id = 8;
+  // Self-declared client software name and version for home-side diagnostic logs only.
+  // Never used for access control, capability negotiation, or protocol branching.
+  string client_software = 9;
+  string client_version = 10;
 }
 
 // Hub handshake response establishing store epoch and durable input watermark.

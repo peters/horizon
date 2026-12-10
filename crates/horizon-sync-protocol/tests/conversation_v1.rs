@@ -1003,6 +1003,7 @@ fn capability_negotiation_and_old_peer_unknown_field_behavior() {
             CAPABILITY_CONVERSATION_EPOCH_V1.into(),
         ],
         known_store_id: String::new(),
+        ..Default::default()
     };
     assert_eq!(
         roundtrip(EnvelopePayload::Hello(hello.clone())).payload,

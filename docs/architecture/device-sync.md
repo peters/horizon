@@ -108,6 +108,30 @@ cache (`sync-cache-<device_id>-<home_id>.sqlite`). Before a person chooses a
 role or configures a hub URL, Horizon spawns zero sync threads and writes zero
 sync files (`SYNC-40`).
 
+Each peer `Hello` frame also carries two additive optional string fields under
+protocol version `2` (`SYNC-149`). `client_software` (field `9`, max `32` bytes)
+is `"horizon-desktop"` for the desktop client and `"horizon-home"` for a
+headless home. `client_version` (field `10`, max `64` bytes) is
+`<version>+<commit>` when `HORIZON_BUILD_COMMIT` gives a valid short hex commit
+(`7` to `12` hex digits) or when Git resolves the short commit and its ref files
+at build time. When Git or its ref files are absent (for example, a source
+archive or file copy without `.git`), `client_version` is `<version>` only so a
+build never sends a stale commit. The build script does not add a `-dirty`
+suffix because Cargo does not rerun the script on unrelated working-tree edits
+and release builds edit `Cargo.toml` before compilation.
+
+Boundary validation restricts both fields to ASCII `[A-Za-z0-9._+-]`, maps
+omitted values to `"unknown"`, and replaces invalid values with `"invalid"`
+before they reach logs. The home keeps both values with the session and logs
+them on connect and on refused or failed panel file, upload, discard, folder
+list, and repository clone requests. Panel file fetch and preview refusals also record `path_scope`
+(`"working_folder"` for `PanelFilePreview` or `"home_wide"` for
+`PanelFileRequest`) and never record private file paths. Both request paths
+allow the same roots through `resolve_panel_file_location`; `path_scope` tells
+which request the client sent. Both `Hello` fields are self-declared and for
+diagnosis only: they never affect access control, capability negotiation, or
+protocol branching.
+
 An authenticated away device can also revoke its own pairing with
 `DeviceSelfRevoke` (field `70`) when `Welcome.capabilities` includes
 `device-self-revoke-v1` (`SYNC-95`). The request holds no device ID. The hub

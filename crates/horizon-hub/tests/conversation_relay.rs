@@ -67,6 +67,7 @@ fn connect_peer(
             role: role as i32,
             capabilities,
             known_store_id: String::new(),
+            ..Default::default()
         }),
     );
     let welcome = wait_for(&mut ws, EVENT_WAIT_TIMEOUT, |p| match p {

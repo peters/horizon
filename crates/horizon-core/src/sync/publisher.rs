@@ -18,8 +18,8 @@ use horizon_sync_protocol::{
     Attention, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, FolderListRequest, InputOutcome,
     InputStatus, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES, MAX_SYNC_PANELS_PER_WORKSPACE,
     MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary, NodePublish, PanelFileChunk,
-    PanelFileChunkAck, PanelFileDiscard, PanelFileRequest, PanelKind, PanelSummary, PanelSyncCursor, PendingRestart,
-    Pong, Welcome, WorkspaceSummary, clamp_machine_timestamp_ms, conversation_pictures_usable_on_connection,
+    PanelFileChunkAck, PanelFileDiscard, PanelKind, PanelSummary, PanelSyncCursor, PendingRestart, Pong, Welcome,
+    WorkspaceSummary, clamp_machine_timestamp_ms, conversation_pictures_usable_on_connection,
     conversation_usable_on_connection, decode_and_sanitize_envelope, effective_client_input_ttl_ms,
     evaluate_node_input, sanitize_brief_field, sanitize_label, sanitize_path_display, sanitize_prompt_detail,
     sanitize_prompt_tool, validate_machine_name, validate_machine_session, validate_sync_id,
@@ -558,8 +558,12 @@ impl SessionCtx<'_> {
                             true
                         }
                         Some(EnvelopePayload::ClientInput(inp)) => self.handle_client_input(inp),
-                        Some(EnvelopePayload::PanelFileRequest(req)) => self.handle_panel_file_request(req, false),
-                        Some(EnvelopePayload::PanelFilePreview(req)) => self.handle_panel_file_request(req, true),
+                        Some(EnvelopePayload::PanelFileRequest(req)) => {
+                            session::handle_panel_file_request(self, req, false)
+                        }
+                        Some(EnvelopePayload::PanelFilePreview(req)) => {
+                            session::handle_panel_file_request(self, req, true)
+                        }
                         Some(EnvelopePayload::PanelFileUpload(chunk)) => self.handle_panel_upload(&chunk),
                         Some(EnvelopePayload::PanelFileDiscard(req)) => self.handle_panel_discard(&req),
                         Some(EnvelopePayload::PanelFileChunkAck(ack)) => self.handle_panel_file_chunk_ack(&ack),
@@ -731,24 +735,6 @@ impl SessionCtx<'_> {
                 send_payload(self.ws, EnvelopePayload::InputStatus(status)).is_ok()
             }
         }
-    }
-
-    fn handle_panel_file_request(&mut self, req: PanelFileRequest, scoped: bool) -> bool {
-        if req.node_id != self.cfg.node_id {
-            return true;
-        }
-        let allow_enabled = self.slot.allow_panel_file_fetch();
-        let registration = allow_enabled.then(|| self.file_panel(&req.panel_id)).flatten();
-        let terminal = registration.as_ref().and_then(|p| p.terminal.clone());
-        let cwd = registration.and_then(|p| p.file_working_dir);
-        if let Some(chunk) =
-            self.rt
-                .panel_files
-                .submit_open(req, allow_enabled, scoped, terminal, cwd, Arc::clone(self.sync_wake))
-        {
-            return send_payload(self.ws, EnvelopePayload::PanelFileChunk(chunk)).is_ok();
-        }
-        true
     }
 
     fn flush_panel_file_opens(&mut self) -> bool {

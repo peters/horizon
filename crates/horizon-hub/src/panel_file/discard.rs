@@ -8,6 +8,7 @@ use horizon_sync_protocol::{
 
 use super::{ActivePanelFileDiscard, ActivePanelFileRelay, FileOperation, PanelFileRelayState, PendingUploadCancel};
 use crate::server::HubState;
+use crate::session::SessionClientInfo;
 
 const MAX_IN_FLIGHT_DISCARDS_PER_DEVICE: usize = 8;
 
@@ -107,11 +108,16 @@ pub(crate) fn handle_discard(
         Ok(Some(owner_cid)) => {
             let relay_id = st.panel_files.alloc_relay_id();
             let client_request_id = req.request_id;
+            let client_info = st
+                .sessions
+                .get(&cid)
+                .map_or_else(SessionClientInfo::unknown, |s| s.client.clone());
             st.panel_files.discards_by_relay_id.insert(
                 relay_id,
                 ActivePanelFileDiscard {
                     client_conn_id: Some(cid),
                     client_device_id: dev_id.to_string(),
+                    client_info,
                     client_request_id,
                     node_id: req.node_id.clone(),
                     panel_id: req.panel_id.clone(),
@@ -125,6 +131,16 @@ pub(crate) fn handle_discard(
         }
         Ok(None) => {}
         Err(outcome) => {
+            if let Some(slot) = st.sessions.get(&cid) {
+                log_discard_failure(
+                    &slot.device_id,
+                    &slot.client,
+                    &req.node_id,
+                    &req.panel_id,
+                    req.request_id,
+                    outcome,
+                );
+            }
             if let Some(slot) = st.sessions.get_mut(&cid) {
                 slot.push_control(EnvelopePayload::PanelFileDiscardReply(discard_reply(&req, outcome)));
             }
@@ -150,6 +166,17 @@ pub(crate) fn handle_discard_reply(st: &mut HubState, cid: u64, mut reply: Panel
         return true;
     };
     if let Some(client) = discard.client_conn_id {
+        let outcome = PanelFileDiscardOutcome::try_from(reply.outcome).unwrap_or(PanelFileDiscardOutcome::Unspecified);
+        if outcome != PanelFileDiscardOutcome::Deleted {
+            log_discard_failure(
+                &discard.client_device_id,
+                &discard.client_info,
+                &reply.node_id,
+                &reply.panel_id,
+                discard.client_request_id,
+                outcome,
+            );
+        }
         reply.request_id = discard.client_request_id;
         if let Some(slot) = st.sessions.get_mut(&client) {
             slot.push_control(EnvelopePayload::PanelFileDiscardReply(reply));
@@ -179,6 +206,7 @@ pub(super) fn resolve_pending_upload_cancel(
                     } else {
                         String::new()
                     },
+                    client_info: relay.client_info,
                     client_request_id: cancel.client_discard.map_or(0, |(_, r)| r),
                     node_id: relay.node_id.clone(),
                     panel_id: relay.panel_id.clone(),
@@ -261,6 +289,7 @@ pub(super) fn notify_node_upload_abandoned(st: &mut HubState, relay: &ActivePane
         ActivePanelFileDiscard {
             client_conn_id: None,
             client_device_id: String::new(),
+            client_info: SessionClientInfo::unknown(),
             client_request_id: 0,
             node_id: relay.node_id.clone(),
             panel_id: relay.panel_id.clone(),
@@ -294,6 +323,9 @@ pub(super) fn send_discard_reply_to_client(
     outcome: PanelFileDiscardOutcome,
 ) {
     if let Some(slot) = st.sessions.get_mut(&client_cid) {
+        if outcome != PanelFileDiscardOutcome::Deleted {
+            log_discard_failure(&slot.device_id, &slot.client, &node_id, &panel_id, request_id, outcome);
+        }
         slot.push_control(EnvelopePayload::PanelFileDiscardReply(PanelFileDiscardReply {
             node_id,
             panel_id,
@@ -301,6 +333,27 @@ pub(super) fn send_discard_reply_to_client(
             outcome: outcome as i32,
         }));
     }
+}
+
+fn log_discard_failure(
+    device_id: &str,
+    client: &SessionClientInfo,
+    node_id: &str,
+    panel_id: &str,
+    request_id: u64,
+    outcome: PanelFileDiscardOutcome,
+) {
+    tracing::info!(
+        device_id = %device_id,
+        client_software = %client.software,
+        client_version = %client.version,
+        node_id = %node_id,
+        panel_id = %panel_id,
+        request_id,
+        operation = "discard",
+        outcome = ?outcome,
+        "panel file request failed"
+    );
 }
 
 fn upload_outcome_to_discard_outcome(raw_outcome: i32) -> PanelFileDiscardOutcome {

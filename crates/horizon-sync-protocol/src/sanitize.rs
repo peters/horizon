@@ -11,6 +11,7 @@ use crate::browser::{
     sanitize_browser_action, sanitize_browser_frame, sanitize_browser_frame_ack, sanitize_browser_panel_meta,
     sanitize_browser_watch, sanitize_browser_watch_demand,
 };
+use crate::client_info::{MAX_CLIENT_SOFTWARE_BYTES, MAX_CLIENT_VERSION_BYTES, sanitize_hello_client_field};
 use crate::conversation::{
     sanitize_conversation_delta, sanitize_conversation_fallback, sanitize_conversation_full,
     sanitize_conversation_picture_cancel, sanitize_conversation_picture_chunk, sanitize_conversation_picture_request,
@@ -396,6 +397,8 @@ pub fn validate_and_sanitize_hello(mut hello: Hello) -> Result<Hello, ProtocolVa
     validate_opt_id(&hello.node_id, "hello.node_id")?;
     validate_opt_id(&hello.known_store_id, "hello.known_store_id")?;
     hello.display_name = fallback_label(&hello.display_name, "Peer");
+    sanitize_hello_client_field(&mut hello.client_software, MAX_CLIENT_SOFTWARE_BYTES);
+    sanitize_hello_client_field(&mut hello.client_version, MAX_CLIENT_VERSION_BYTES);
     Ok(hello)
 }
 
