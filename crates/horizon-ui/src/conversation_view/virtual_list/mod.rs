@@ -24,9 +24,12 @@ mod estimate;
 mod scroll_state;
 mod slots;
 
+pub use scroll_state::ScrollFrameFinish;
+
 use horizon_conversation::BlockId;
 
 use super::cache::LayoutInputs;
+use super::scroll_anim::ScrollAnimation;
 
 /// Screen-pixel anchor identifying the top visible block in the virtual list.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,6 +121,8 @@ pub struct VirtualListState {
     user_scrolled_up_this_frame: bool,
     offsets_dirty: bool,
     active_pin: Option<ScrollPin>,
+    scroll_anim: ScrollAnimation,
+    ignoring_stale_wheel_coast: bool,
 }
 
 impl Default for VirtualListState {
@@ -141,6 +146,8 @@ impl Default for VirtualListState {
             user_scrolled_up_this_frame: false,
             offsets_dirty: false,
             active_pin: None,
+            scroll_anim: ScrollAnimation::default(),
+            ignoring_stale_wheel_coast: false,
         }
     }
 }
@@ -153,7 +160,34 @@ impl VirtualListState {
 
     #[must_use]
     pub const fn has_pending_scroll(&self) -> bool {
-        self.pending_scroll_to_bottom || self.pending_scroll_offset.is_some() || self.active_pin.is_some()
+        self.pending_scroll_to_bottom
+            || self.pending_scroll_offset.is_some()
+            || self.active_pin.is_some()
+            || self.scroll_anim.is_pending_or_active()
+    }
+
+    #[must_use]
+    pub const fn is_animating(&self) -> bool {
+        self.scroll_anim.is_pending_or_active()
+    }
+
+    #[must_use]
+    pub const fn is_animating_to_bottom(&self) -> bool {
+        self.scroll_anim.is_targeting_bottom()
+    }
+
+    #[must_use]
+    pub const fn applied_scroll_to_bottom_this_frame(&self) -> bool {
+        self.applied_scroll_to_bottom_this_frame
+    }
+
+    #[must_use]
+    pub const fn ignoring_stale_wheel_coast(&self) -> bool {
+        self.ignoring_stale_wheel_coast
+    }
+
+    pub fn set_ignoring_stale_wheel_coast(&mut self, value: bool) {
+        self.ignoring_stale_wheel_coast = value;
     }
 
     #[must_use]

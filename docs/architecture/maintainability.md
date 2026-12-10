@@ -666,7 +666,11 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `premeasure.rs` owns the bounded off-screen pre-measure loop and
   post-viewport anchor reconciliation pass; `nav_keys.rs` owns single-owner
   Conversation view keyboard navigation routing (`PageUp`, `PageDown`, `Home`,
-  `End`, and `Ctrl` variants) and the exposed `jump_to_history_top` hook.
+  `End`, and `Ctrl` variants) and the exposed `jump_to_history_top` hook;
+  `scroll_anim.rs` owns the bounded `190 ms` cubic ease-out `ScrollAnimation`
+  state machine (travel capped at `1.5` viewports, live bottom target,
+  reduced-motion bypass, and immediate cancel) executed through
+  `virtual_list/scroll_state.rs` on the unified `ScrollAnchor` path.
   `style.rs` holds the zoom-scaled typography, spacing, radii, and syntax token
   palette mapping. `cache.rs` owns the bounded per-block `BlockLayoutCache` and
   FNV-1a content hashing. `virtual_list/` (`mod.rs`, `slots.rs`,
