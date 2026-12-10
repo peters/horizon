@@ -11,8 +11,8 @@ use horizon_conversation::reader::TerminalLine;
 
 use super::anchors::{
     ANCHOR_NONEMPTY_SCAN_LIMIT, FNV_OFFSET, FNV_PRIME, LazyLineHashes, LogicalAnchor, LogicalRange,
-    build_logical_ranges, build_newest_anchor, build_window_anchor, find_anchor_fast_from_end,
-    find_anchor_in_window_newest_first,
+    build_logical_ranges, build_newest_anchor, build_newest_hist_anchor, build_window_anchor,
+    find_anchor_fast_from_end, find_anchor_in_window_newest_first,
 };
 use super::extract::{CONVERSATION_MAX_SNAPSHOT_ROWS, CONVERSATION_PARSE_WINDOW, GridSnapshot, SnapshotRun};
 use super::grid_copy::{CopyMode, FullWindowReason, RawGridCopy, row_is_wrapped, trimmed_row_end};
@@ -36,6 +36,30 @@ impl CachedRow {
     fn is_blank(&self) -> bool {
         self.text.is_empty() || self.text.bytes().all(|b| b == b' ')
     }
+}
+
+/// Transition classification of the most recent [`ConversationScrollTracker`]
+/// snapshot update.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TrackerTransition {
+    /// Alternate screen buffer is active; loaded older pages stay untouched
+    /// and no new paging runs.
+    AlternateScreen,
+    /// Initial snapshot, steady-state streaming, scrollback cap eviction at
+    /// constant column width, or row-only resize. Loaded older pages remain
+    /// valid.
+    #[default]
+    Continuous,
+    /// Column width changed (reflow) or bounded reanchor ran. Loaded older
+    /// pages must be dropped and `history_generation` bumped.
+    /// `coordinates_preserved` is `true` when anchor matching kept `BlockId`s
+    /// in the same coordinate space, or `false` when anchors missed and
+    /// `BlockId`s restarted monotonically.
+    Reflow { coordinates_preserved: bool },
+    /// Scrollback was cleared (`CSI 3 J`), reset (`ESC c`), or burst-evicted
+    /// past the lock budget. Loaded older pages must be dropped and
+    /// `BlockId`s restarted monotonically (`coordinates_preserved == false`).
+    MonotonicRestart,
 }
 
 /// Tracks stable absolute **logical** line numbers across scrollback growth,
@@ -96,12 +120,26 @@ pub struct ConversationScrollTracker {
     /// Exact count of terminal grid rows read under the lock on the most
     /// recent snapshot update.
     last_lock_rows_read: usize,
+    /// Exclusive physical scrollback row index at the bottom of scrollback
+    /// (`Line(-1)` has index `total_hist_rows_pushed - 1`). Reset to
+    /// `raw.hist` on any `FullWindow` transition.
+    total_hist_rows_pushed: u64,
+    /// Transition classification of the most recent snapshot update.
+    last_transition: TrackerTransition,
+    #[cfg(test)]
+    parse_window_override: Option<usize>,
 }
 
 impl ConversationScrollTracker {
     /// Reset tracker state (for example when a panel restarts with a fresh terminal).
     pub fn reset(&mut self) {
+        #[cfg(test)]
+        let parse_window_override = self.parse_window_override;
         *self = Self::default();
+        #[cfg(test)]
+        {
+            self.parse_window_override = parse_window_override;
+        }
     }
 
     /// Exact number of terminal grid rows read under the terminal lock during
@@ -109,6 +147,35 @@ impl ConversationScrollTracker {
     #[must_use]
     pub const fn last_lock_rows_read(&self) -> usize {
         self.last_lock_rows_read
+    }
+
+    /// Transition classification of the most recent snapshot update.
+    #[must_use]
+    pub const fn last_transition(&self) -> TrackerTransition {
+        self.last_transition
+    }
+
+    #[cfg_attr(not(test), allow(clippy::unused_self))]
+    pub(super) const fn parse_window(&self) -> usize {
+        #[cfg(test)]
+        if let Some(override_lines) = self.parse_window_override {
+            return override_lines;
+        }
+        CONVERSATION_PARSE_WINDOW
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_parse_window_override(&mut self, lines: usize) {
+        self.parse_window_override = Some(lines.clamp(1, CONVERSATION_PARSE_WINDOW));
+    }
+
+    pub(super) const fn total_hist_rows_pushed(&self) -> u64 {
+        self.total_hist_rows_pushed
+    }
+
+    pub(super) const fn min_surviving_hrow(&self) -> u64 {
+        self.total_hist_rows_pushed
+            .saturating_sub(self.prev_history_size as u64)
     }
 
     pub(super) const fn is_initialized(&self) -> bool {
@@ -147,20 +214,29 @@ impl ConversationScrollTracker {
         match raw.mode {
             CopyMode::AlternateScreen => {
                 self.in_alt_screen = true;
+                self.last_transition = TrackerTransition::AlternateScreen;
                 GridSnapshot::alternate_screen()
             }
             CopyMode::Empty => {
                 self.in_alt_screen = false;
+                self.last_transition = TrackerTransition::Continuous;
                 if !self.initialized {
                     self.initialized = true;
                     self.prev_rows = raw.rows;
                     self.prev_cols = raw.grid_cols;
                     self.prev_history_size = raw.hist;
+                    self.total_hist_rows_pushed = raw.hist as u64;
                 }
-                GridSnapshot::empty(self.base_logical_line_no)
+                GridSnapshot::empty(
+                    self.base_logical_line_no,
+                    self.last_transition,
+                    self.total_hist_rows_pushed,
+                    self.min_surviving_hrow(),
+                )
             }
             CopyMode::PulledToScreen { pulled } => {
                 self.in_alt_screen = false;
+                self.last_transition = TrackerTransition::Continuous;
                 for _ in 0..pulled {
                     if self.cached_history.pop_back().is_none() {
                         break;
@@ -170,6 +246,7 @@ impl ConversationScrollTracker {
                     self.dropped_prefix_rows = self.cached_history.len();
                     self.dropping_partial_into_screen = true;
                 }
+                self.total_hist_rows_pushed = self.total_hist_rows_pushed.saturating_sub(pulled as u64);
                 self.prev_rows = raw.rows;
                 self.prev_history_size = raw.hist;
                 self.row_anchor = raw.new_row_anchor;
@@ -178,7 +255,14 @@ impl ConversationScrollTracker {
             }
             CopyMode::Scrolled => {
                 self.in_alt_screen = false;
+                self.last_transition = TrackerTransition::Continuous;
                 let new_hist = raw.hist_rows_rev.into_arc_rows_chronological();
+                let pushed = new_hist.len() as u64;
+                if self.row_anchor.is_none() && self.prev_history_size > 0 {
+                    self.total_hist_rows_pushed = raw.hist as u64;
+                } else {
+                    self.total_hist_rows_pushed = self.total_hist_rows_pushed.saturating_add(pushed);
+                }
                 for row in new_hist {
                     let wrapped = row.wrapped;
                     self.cached_history.push_back(row);
@@ -204,46 +288,75 @@ impl ConversationScrollTracker {
                 reason,
                 reached_grid_top,
                 leading_partial,
-            } => {
-                self.in_alt_screen = false;
-                let new_hist = raw.hist_rows_rev.into_arc_rows_chronological();
-                let screen_rows = raw.screen_rows_rev.into_rows_chronological();
-                let (dropped, into_screen) = if leading_partial {
-                    count_partial_prefix_in_history(&new_hist)
+            } => self.finish_full_window_snapshot(raw, reason, reached_grid_top, leading_partial),
+        }
+    }
+
+    fn finish_full_window_snapshot(
+        &mut self,
+        raw: RawGridCopy,
+        reason: FullWindowReason,
+        reached_grid_top: bool,
+        leading_partial: bool,
+    ) -> GridSnapshot {
+        self.in_alt_screen = false;
+        let cols_changed = self.initialized && raw.grid_cols != self.prev_cols;
+        let prev_hist = self.prev_history_size;
+        let new_hist = raw.hist_rows_rev.into_arc_rows_chronological();
+        let screen_rows = raw.screen_rows_rev.into_rows_chronological();
+        let (dropped, into_screen) = if leading_partial {
+            count_partial_prefix_in_history(&new_hist)
+        } else {
+            (0, false)
+        };
+
+        match reason {
+            FullWindowReason::Initial => {
+                self.initialized = true;
+                let init_base = if reached_grid_top {
+                    0
                 } else {
-                    (0, false)
+                    raw.hist.saturating_sub(new_hist.len()) as u64
                 };
-
-                match reason {
-                    FullWindowReason::Initial => {
-                        self.initialized = true;
-                        let init_base = if reached_grid_top {
-                            0
-                        } else {
-                            raw.hist.saturating_sub(new_hist.len()) as u64
-                        };
-                        self.base_logical_line_no = init_base;
-                        self.min_valid_base = 0;
-                        self.max_logical_line_no = init_base;
-                        self.dropped_prefix_rows = dropped;
-                        self.dropping_partial_into_screen = into_screen;
-                        self.cached_history = VecDeque::from(new_hist);
-                    }
-                    FullWindowReason::HistoryClearedOrReset | FullWindowReason::BurstEvicted => {
-                        self.advance_monotonic_state(dropped, into_screen, new_hist);
-                    }
-                    FullWindowReason::Reanchor => {
-                        self.reanchor_from_anchors(new_hist, &screen_rows, reached_grid_top, dropped, into_screen);
-                    }
+                self.base_logical_line_no = init_base;
+                self.min_valid_base = 0;
+                self.max_logical_line_no = init_base;
+                self.dropped_prefix_rows = dropped;
+                self.dropping_partial_into_screen = into_screen;
+                self.cached_history = VecDeque::from(new_hist);
+                self.last_transition = TrackerTransition::Continuous;
+            }
+            FullWindowReason::HistoryClearedOrReset | FullWindowReason::BurstEvicted => {
+                self.advance_monotonic_state(dropped, into_screen, new_hist);
+                self.last_transition = TrackerTransition::MonotonicRestart;
+            }
+            FullWindowReason::Reanchor => {
+                let matched =
+                    self.reanchor_from_anchors(new_hist, &screen_rows, reached_grid_top, dropped, into_screen);
+                if cols_changed {
+                    self.last_transition = TrackerTransition::Reflow {
+                        coordinates_preserved: matched,
+                    };
+                } else if matched || (raw.hist == 0 && prev_hist == 0) {
+                    self.last_transition = TrackerTransition::Continuous;
+                } else {
+                    self.last_transition = TrackerTransition::MonotonicRestart;
                 }
-
-                self.prev_rows = raw.rows;
-                self.prev_cols = raw.grid_cols;
-                self.prev_history_size = raw.hist;
-                self.row_anchor = raw.new_row_anchor;
-                self.build_snapshot_and_refresh_anchors(screen_rows, true)
             }
         }
+
+        if !cols_changed && matches!(reason, FullWindowReason::Reanchor) && raw.hist <= prev_hist {
+            self.total_hist_rows_pushed = self
+                .total_hist_rows_pushed
+                .saturating_sub((prev_hist - raw.hist) as u64);
+        } else {
+            self.total_hist_rows_pushed = raw.hist as u64;
+        }
+        self.prev_rows = raw.rows;
+        self.prev_cols = raw.grid_cols;
+        self.prev_history_size = raw.hist;
+        self.row_anchor = raw.new_row_anchor;
+        self.build_snapshot_and_refresh_anchors(screen_rows, true)
     }
 
     fn advance_monotonic_state(&mut self, dropped: usize, into_screen: bool, new_hist: Vec<Arc<CachedRow>>) {
@@ -292,7 +405,7 @@ impl ConversationScrollTracker {
         reached_grid_top: bool,
         leading_dropped: usize,
         leading_into_screen: bool,
-    ) {
+    ) -> bool {
         let prev_base = self.base_logical_line_no;
         let had_dropped_prefix = self.dropped_prefix_rows > 0;
         let screen_start = find_screen_start(screen_rows, leading_into_screen);
@@ -317,8 +430,10 @@ impl ConversationScrollTracker {
             self.dropped_prefix_rows = new_dropped;
             self.dropping_partial_into_screen = new_into_screen;
             self.cached_history = VecDeque::from(new_hist);
+            true
         } else {
             self.advance_monotonic_state(leading_dropped, leading_into_screen, new_hist);
+            false
         }
     }
 
@@ -350,26 +465,51 @@ impl ConversationScrollTracker {
         let total = ranges.len();
 
         // Stage 1: bounded fast path near each anchor's expected position, newest first.
-        for anchor in [self.newest_hist_anchor, self.newest_window_anchor]
-            .into_iter()
-            .flatten()
+        // Prefer `newest_hist_anchor` when it keeps or advances `max_logical_line_no`
+        // (so a static screen footer cannot mask scrolled output). If it would shrink
+        // `live_end` below `max_logical_line_no` (for example after matching a repeated
+        // banner), let a non-shrinking `newest_window_anchor` win before falling back.
+        let mut shrinking_hist: Option<(u64, usize, bool)> = None;
+        if let Some(anchor) = self.newest_hist_anchor
+            && let Some(found_idx) = find_anchor_fast_from_end(&mut cache, total, anchor)
+            && let Some(res) = self.resolve_matched_anchor(
+                &mut cache,
+                ranges,
+                anchor,
+                found_idx,
+                prev_base,
+                had_dropped_prefix,
+                reached_grid_top,
+                leading_dropped,
+                leading_into_screen,
+                valid_hist.len(),
+            )
         {
-            if let Some(found_idx) = find_anchor_fast_from_end(&mut cache, total, anchor)
-                && let Some(res) = self.resolve_matched_anchor(
-                    &mut cache,
-                    ranges,
-                    anchor,
-                    found_idx,
-                    prev_base,
-                    had_dropped_prefix,
-                    reached_grid_top,
-                    leading_dropped,
-                    leading_into_screen,
-                    valid_hist.len(),
-                )
-            {
+            if res.0.saturating_add(total as u64) >= self.max_logical_line_no {
                 return Some(res);
             }
+            shrinking_hist = Some(res);
+        }
+        if let Some(anchor) = self.newest_window_anchor
+            && let Some(found_idx) = find_anchor_fast_from_end(&mut cache, total, anchor)
+            && let Some(res) = self.resolve_matched_anchor(
+                &mut cache,
+                ranges,
+                anchor,
+                found_idx,
+                prev_base,
+                had_dropped_prefix,
+                reached_grid_top,
+                leading_dropped,
+                leading_into_screen,
+                valid_hist.len(),
+            )
+            && (shrinking_hist.is_none() || res.0.saturating_add(total as u64) >= self.max_logical_line_no)
+        {
+            return Some(res);
+        }
+        if let Some(res) = shrinking_hist {
+            return Some(res);
         }
 
         if reached_grid_top && let Some(oldest) = self.oldest_anchor {
@@ -476,21 +616,28 @@ impl ConversationScrollTracker {
                 self.newest_hist_anchor = None;
                 self.newest_window_anchor = None;
             }
-            return GridSnapshot::empty(self.base_logical_line_no);
+            return GridSnapshot::empty(
+                self.base_logical_line_no,
+                self.last_transition,
+                self.total_hist_rows_pushed,
+                self.min_surviving_hrow(),
+            );
         }
 
+        let parse_window = self.parse_window().max(valid_screen_len);
         let (total_logical, window_start_row) = compute_logical_window(
             &self.cached_history,
             dropped_hist,
             valid_hist_len,
             &screen_rows[screen_start..],
+            parse_window,
         );
         let end_exclusive = self.base_logical_line_no.saturating_add(total_logical as u64);
         if end_exclusive > self.max_logical_line_no {
             self.max_logical_line_no = end_exclusive;
         }
 
-        let take_logical = total_logical.min(CONVERSATION_PARSE_WINDOW);
+        let take_logical = total_logical.min(parse_window);
         let skip_logical = total_logical.saturating_sub(take_logical);
         let base_line = self.base_logical_line_no.saturating_add(skip_logical as u64);
 
@@ -499,6 +646,10 @@ impl ConversationScrollTracker {
         } else {
             (eff_hist, screen_start + (window_start_row - valid_hist_len))
         };
+
+        let cache_start_hrow = self.total_hist_rows_pushed.saturating_sub(hist_len as u64);
+        let tail_hist_start_hrow = cache_start_hrow.saturating_add(hist_copy_start as u64);
+        let min_surviving_hrow = self.min_surviving_hrow();
 
         let mut history_rows = Vec::with_capacity(eff_hist.saturating_sub(hist_copy_start));
         for idx in hist_copy_start..eff_hist {
@@ -519,6 +670,10 @@ impl ConversationScrollTracker {
         GridSnapshot {
             alternate_screen: false,
             base_line,
+            transition: self.last_transition,
+            total_hist_rows_pushed: self.total_hist_rows_pushed,
+            min_surviving_hrow,
+            tail_hist_start_hrow,
             history_rows,
             screen_rows: final_screen_rows,
         }
@@ -552,11 +707,7 @@ impl ConversationScrollTracker {
         self.newest_window_anchor = build_newest_anchor(&mut cache, total, total, window_base_line);
 
         let hist_logical_end = ranges.partition_point(|r| r.end_row <= hist_rows.len());
-        self.newest_hist_anchor = if hist_logical_end > 0 {
-            build_newest_anchor(&mut cache, hist_logical_end, total, window_base_line)
-        } else {
-            None
-        };
+        self.newest_hist_anchor = build_newest_hist_anchor(&mut cache, hist_logical_end, total, window_base_line);
     }
 }
 
@@ -641,6 +792,7 @@ fn compute_logical_window(
     dropped_hist: usize,
     valid_hist_len: usize,
     screen_rows: &[CachedRow],
+    parse_window: usize,
 ) -> (usize, usize) {
     let total_rows = valid_hist_len + screen_rows.len();
     if total_rows == 0 {
@@ -660,11 +812,11 @@ fn compute_logical_window(
             total_logical += 1;
         }
     }
-    if total_logical <= CONVERSATION_PARSE_WINDOW {
+    if total_logical <= parse_window {
         return (total_logical, 0);
     }
 
-    let skip_logical = total_logical - CONVERSATION_PARSE_WINDOW;
+    let skip_logical = total_logical - parse_window;
     let mut seen_starts = 1usize;
     for idx in 0..(total_rows - 1) {
         if !wrapped_at(idx) {

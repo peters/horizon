@@ -15,7 +15,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 /// The most tokens that a context record can name; a larger value is not a real context size.
-pub const MAX_CONTEXT_TOKENS: u64 = 100_000_000;
+pub const MAX_CONTEXT_TOKENS: u64 = horizon_sync_protocol::MAX_AGENT_CONTEXT_TOKENS;
 
 const SHORT_CACHE_LIFETIME: Duration = Duration::from_mins(5);
 const LONG_CACHE_LIFETIME: Duration = Duration::from_hours(1);

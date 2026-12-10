@@ -206,7 +206,7 @@ An automatic reconnect or **Retry** keeps the history. Switching homes or restar
 With **Full access**, drag a mirror panel or its resize corner as you do with a
 local panel. When you release the pointer, the home panel gets the same
 position and size, and the home terminal gets the rows and columns of the new
-size. With `features.conversation_pty_width` set to `fixed` and
+size. With `features.conversation_pty_width` set to `fixed` (default) and
 `features.conversation_view` on, an agent panel that entered Conversation view
 keeps at least 120 columns by 30 rows. All away devices then show the new
 layout. The terminal grid does not depend on the screen resolution of the

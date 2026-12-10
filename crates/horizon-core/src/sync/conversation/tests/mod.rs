@@ -703,3 +703,118 @@ fn permission_prompt_emits_unavailable_fallback_without_loop_and_resumes_full_wi
     }
     assert_eq!(rx.document().as_deref(), Some(doc5.as_ref()));
 }
+
+fn collect_published_full_wire_bytes(term: &Terminal, now: &mut Instant) -> Vec<Vec<u8>> {
+    use horizon_sync_protocol::{SyncEnvelope, encode_envelope};
+
+    let reg = SyncPanelRegistration::new("p-i4", "ws-1", "p-i4", SyncPanelKind::Claude, Some(term.sync_handle()));
+    let panels = vec![&reg];
+    let wake: crate::panel::conversation::RepaintHook = Arc::new(|| {});
+    let mut publisher = ConversationPublisher::default();
+    assert!(
+        publisher
+            .handle_subscribe(
+                NODE_ID,
+                &ConversationSubscribe {
+                    node_id: NODE_ID.into(),
+                    panel_id: "p-i4".into(),
+                    last_revision: 0,
+                    subscriber_id: 1,
+                    stream_epoch: 0,
+                },
+                &panels,
+            )
+            .is_empty()
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        *now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out, _) = publisher.step(NODE_ID, &panels, &wake, *now);
+        let encoded: Vec<Vec<u8>> = out
+            .iter()
+            .filter_map(|p| match p {
+                EnvelopePayload::ConversationFull(msg) => {
+                    let mut norm = msg.clone();
+                    norm.stream_epoch = 42;
+                    Some(
+                        encode_envelope(&SyncEnvelope {
+                            payload: Some(EnvelopePayload::ConversationFull(norm)),
+                        })
+                        .expect("encode ConversationFull"),
+                    )
+                }
+                _ => None,
+            })
+            .collect();
+        if !encoded.is_empty() {
+            return encoded;
+        }
+        assert!(Instant::now() < deadline, "publisher must emit full chunks");
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn i4_publisher_wire_bytes_match_with_and_without_source_pages_loaded() {
+    use std::fmt::Write as _;
+
+    use crate::panel::conversation::{
+        CONVERSATION_MIN_BUILD_INTERVAL, ConversationSource, ConversationWorker, PageRequestStatus,
+    };
+    use crate::panel::{PANEL_SCROLLBACK_LIMIT, PanelId, PanelKind};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut term = Terminal::spawn(TerminalSpawnOptions {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), "stty -echo raw; exec cat".into()],
+        cwd: Some(dir.path().to_path_buf()),
+        rows: 40,
+        cols: 120,
+        cell_width: 8,
+        cell_height: 16,
+        scrollback_limit: PANEL_SCROLLBACK_LIMIT,
+        window_id: 2,
+        replay_bytes: Vec::new(),
+        env: HashMap::new(),
+        kitty_keyboard: false,
+    })
+    .expect("spawn cat terminal");
+    let mut bytes = String::with_capacity(700 * 80);
+    for t in 0..700usize {
+        if t > 0 {
+            bytes.push_str("\r\n");
+        }
+        let _ = write!(bytes, "❯ Turn {t:04} tide-pool\r\n\r\n● Station {t:04} ok.\r\n");
+    }
+    term.feed_test_bytes(bytes.as_bytes());
+
+    let worker = ConversationWorker::new();
+    let mut source = ConversationSource::new(PanelId(881), PanelKind::Claude);
+    let mut clock = Instant::now();
+    clock += CONVERSATION_MIN_BUILD_INTERVAL;
+    source.update_at(&term, &worker, true, true, clock);
+    assert!(worker.wait_until_idle(Duration::from_secs(5)));
+    source.poll();
+    assert_eq!(source.older_page_count(), 0);
+    assert!(source.has_more_history_above());
+
+    let wire_without_pages = collect_published_full_wire_bytes(&term, &mut clock);
+    let tail_without_pages = source.current().expect("tail doc");
+
+    while source.has_more_history_above() {
+        assert_eq!(source.request_older_page(&term, &worker), PageRequestStatus::Scheduled);
+        assert!(worker.wait_until_idle(Duration::from_secs(5)));
+        source.poll();
+    }
+    assert!(source.older_page_count() >= 1);
+    assert!(source.history_view().expect("history_view").document.blocks.len() > tail_without_pages.blocks.len());
+
+    let wire_with_pages = collect_published_full_wire_bytes(&term, &mut clock);
+    assert_eq!(
+        wire_without_pages, wire_with_pages,
+        "I4: away-device published wire bytes must be identical with and without older pages loaded"
+    );
+    assert_eq!(source.current().as_deref(), Some(tail_without_pages.as_ref()));
+    assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
+    assert!(term.shutdown_with_timeout(Duration::from_secs(2)));
+}

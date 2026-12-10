@@ -1,0 +1,440 @@
+//! Named interleaving regression tests for `ConversationSource` paging:
+//! - Reported finding: release/window keeping the page being loaded while in flight
+//! - Worker epoch gate mid-parse (R-a Gate 2) before committing mutations
+//! - Post-commit unpolled interleavings (`snapshot_seq` atomic resync + generation bump)
+//! - Page boundary landing directly on `❯ /clear` below its startup banner
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use horizon_conversation::{AgentKind, BlockBody, LineRange, MAX_LOADED_HISTORY_PAGES};
+
+use super::super::{
+    CONVERSATION_MIN_BUILD_INTERVAL, CONVERSATION_WORKER_QUEUE_LIMIT, ConversationSource, ConversationWorker,
+    PageRequestStatus,
+};
+use super::paging::{assert_contiguous_matches_one_shot, feed_synthetic_claude_turns, settle, step_update_and_settle};
+use super::{feed_lines, make_mirror_terminal};
+use crate::panel::{PanelId, PanelKind};
+
+#[derive(Clone, Copy, Debug)]
+enum KeepReleaseKind {
+    ReleaseOutside,
+    EnforceHistoryWindow,
+}
+
+fn run_release_keeping_loading_page_case(kind: KeepReleaseKind, load_to_top: bool) {
+    let gate_next = Arc::new(AtomicBool::new(false));
+    let gate_flag = Arc::clone(&gate_next);
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let release_rx = Arc::new(Mutex::new(release_rx));
+
+    let worker = ConversationWorker::with_test_hooks(
+        CONVERSATION_WORKER_QUEUE_LIMIT,
+        None,
+        None,
+        Some(Arc::new(move |_panel_id, _job_id| {
+            if gate_flag.swap(false, Ordering::AcqRel) {
+                let _ = entered_tx.send(());
+                let _ = release_rx
+                    .lock()
+                    .expect("release_rx")
+                    .recv_timeout(Duration::from_secs(5));
+            }
+        })),
+    );
+
+    let terminal = make_mirror_terminal(30, 100, 1024);
+    let mut source = ConversationSource::new(PanelId(410), PanelKind::Claude);
+    // 28 turns * 4 lines = 112 lines; tail window = 64 lines.
+    // When `load_to_top` is true, one older page reaches line 0 (grid top).
+    let (tail_window, page_lines) = if load_to_top { (64, 52) } else { (64, 24) };
+    source.set_test_paging_limits(tail_window, page_lines, MAX_LOADED_HISTORY_PAGES);
+    let mut clock = Instant::now();
+
+    feed_synthetic_claude_turns(&terminal, "keep_race", 0, 28);
+    step_update_and_settle(&mut source, &terminal, &worker, &mut clock);
+
+    let initial_oldest = source.oldest_loaded_line().expect("initial oldest");
+    assert!(initial_oldest > 0, "tail must leave older history above");
+    let live_end = source.loaded_page_ranges().last().expect("tail range").end_line;
+    let gen_before = source.history_generation();
+    let older_before = source.older_page_count();
+    let ranges_before = source.loaded_page_ranges().to_vec();
+
+    // 1. Start LoadOlder and pause it inside the worker thread.
+    gate_next.store(true, Ordering::Release);
+    assert_eq!(
+        source.request_older_page(&terminal, &worker),
+        PageRequestStatus::Scheduled
+    );
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("LoadOlder job must start running on worker");
+
+    // 2. While LoadOlder is running, issue a release/window call whose keep
+    // range overlaps the page being loaded (`0..live_end` keeps every page).
+    let keep_all = LineRange::new(0, live_end);
+    let scheduled = match kind {
+        KeepReleaseKind::ReleaseOutside => source.release_outside(keep_all, &worker),
+        KeepReleaseKind::EnforceHistoryWindow => {
+            source.enforce_history_window(keep_all, MAX_LOADED_HISTORY_PAGES, &worker)
+        }
+    };
+    assert!(
+        scheduled,
+        "release/window call must schedule while LoadOlder is in flight"
+    );
+
+    // 3. Unblock LoadOlder and let both jobs complete and settle.
+    let _ = release_tx.send(());
+    settle(&mut source, &worker);
+
+    // 4. Oracle checks: status and history_view() must agree atomically.
+    let label = format!("kind={kind:?}/load_to_top={load_to_top}");
+    let view = source
+        .history_view()
+        .unwrap_or_else(|| panic!("{label}: expected history_view"));
+    let ranges_after = source.loaded_page_ranges().to_vec();
+    let oldest_after = source.oldest_loaded_line().expect("oldest after");
+
+    let first_block_line = view.document.blocks.first().map_or(u64::MAX, |b| b.id.line());
+    assert!(
+        first_block_line >= oldest_after && first_block_line < oldest_after + 8,
+        "{label}: history_view() first block line {first_block_line} does not match status oldest_loaded_line {oldest_after} (ranges={ranges_after:?}, older_count={})",
+        source.older_page_count()
+    );
+    if oldest_after < initial_oldest {
+        assert_eq!(
+            source.request_page_containing(first_block_line, &terminal, &worker),
+            PageRequestStatus::AlreadyLoaded,
+            "{label}: first_block_line {first_block_line} is in loaded_page_ranges"
+        );
+        assert!(
+            source.history_generation() > gen_before,
+            "{label}: page set changed ({ranges_before:?} -> {ranges_after:?}) without bumping history_generation ({gen_before} -> {})",
+            source.history_generation()
+        );
+    } else {
+        assert_eq!(source.older_page_count(), older_before);
+        assert!(source.has_more_history_above());
+    }
+
+    if !source.has_more_history_above() {
+        assert_eq!(oldest_after, 0);
+        assert!(view.document.blocks.iter().any(|b| b.id.line() == 0));
+    }
+
+    assert_contiguous_matches_one_shot(&label, AgentKind::Claude, &terminal, &source);
+    assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
+}
+
+#[test]
+fn release_keeping_loading_page_keeps_status_and_history_view_in_sync() {
+    for kind in [KeepReleaseKind::ReleaseOutside, KeepReleaseKind::EnforceHistoryWindow] {
+        for load_to_top in [false, true] {
+            run_release_keeping_loading_page_case(kind, load_to_top);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum MidParseInvalidator {
+    ReleaseKeepingAll,
+    EnforceKeepingAll,
+    WidthReflow,
+    SourceReset,
+}
+
+fn run_mid_parse_invalidation_case(invalidator: MidParseInvalidator) {
+    let gate_next = Arc::new(AtomicBool::new(false));
+    let gate_flag = Arc::clone(&gate_next);
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let release_rx = Arc::new(Mutex::new(release_rx));
+
+    let worker = ConversationWorker::with_test_hooks(
+        CONVERSATION_WORKER_QUEUE_LIMIT,
+        None,
+        Some(Arc::new(move |op, _tid| {
+            // Gate AFTER Gate 1 (inside `older_page_parse`) and BEFORE Gate 2 (commit).
+            if op == "older_page_parse" && gate_flag.swap(false, Ordering::AcqRel) {
+                let _ = entered_tx.send(());
+                let _ = release_rx
+                    .lock()
+                    .expect("release_rx")
+                    .recv_timeout(Duration::from_secs(5));
+            }
+        })),
+        None,
+    );
+
+    let mut terminal = make_mirror_terminal(30, 100, 1024);
+    let mut source = ConversationSource::new(PanelId(420), PanelKind::Claude);
+    source.set_test_paging_limits(64, 24, MAX_LOADED_HISTORY_PAGES);
+    let mut clock = Instant::now();
+
+    feed_synthetic_claude_turns(&terminal, "midparse", 0, 32);
+    step_update_and_settle(&mut source, &terminal, &worker, &mut clock);
+
+    let oldest_before = source.oldest_loaded_line().expect("oldest before");
+    let live_end = source.loaded_page_ranges().last().expect("tail").end_line;
+
+    gate_next.store(true, Ordering::Release);
+    assert_eq!(
+        source.request_older_page(&terminal, &worker),
+        PageRequestStatus::Scheduled
+    );
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("older_page_parse must start");
+
+    match invalidator {
+        MidParseInvalidator::ReleaseKeepingAll => {
+            assert!(source.release_outside(LineRange::new(0, live_end), &worker));
+        }
+        MidParseInvalidator::EnforceKeepingAll => {
+            assert!(source.enforce_history_window(LineRange::new(0, live_end), MAX_LOADED_HISTORY_PAGES, &worker));
+        }
+        MidParseInvalidator::WidthReflow => {
+            terminal.resize_test_grid(30, 76);
+            clock += CONVERSATION_MIN_BUILD_INTERVAL;
+            source.update_at(&terminal, &worker, true, true, clock);
+        }
+        MidParseInvalidator::SourceReset => {
+            source.reset(Some(&worker));
+        }
+    }
+
+    let _ = release_tx.send(());
+    settle(&mut source, &worker);
+
+    match invalidator {
+        MidParseInvalidator::SourceReset => {
+            assert!(source.history_view().is_none());
+            assert!(source.loaded_page_ranges().is_empty());
+            assert_eq!(source.older_page_count(), 0);
+        }
+        MidParseInvalidator::WidthReflow => {
+            assert_eq!(source.older_page_count(), 0);
+            assert_contiguous_matches_one_shot("midparse_reflow", AgentKind::Claude, &terminal, &source);
+        }
+        MidParseInvalidator::ReleaseKeepingAll | MidParseInvalidator::EnforceKeepingAll => {
+            // Gate 2 refused mutating `PanelPagedState`, so the stale page was
+            // never inserted on the worker and UI stays at the pre-load tail.
+            assert_eq!(source.older_page_count(), 0);
+            assert_eq!(source.oldest_loaded_line(), Some(oldest_before));
+            assert!(source.has_more_history_above());
+            assert_contiguous_matches_one_shot(
+                &format!("midparse_{invalidator:?}"),
+                AgentKind::Claude,
+                &terminal,
+                &source,
+            );
+        }
+    }
+
+    assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
+}
+
+#[test]
+fn mid_parse_invalidation_refuses_worker_mutation_before_commit() {
+    for invalidator in [
+        MidParseInvalidator::ReleaseKeepingAll,
+        MidParseInvalidator::EnforceKeepingAll,
+        MidParseInvalidator::WidthReflow,
+        MidParseInvalidator::SourceReset,
+    ] {
+        run_mid_parse_invalidation_case(invalidator);
+    }
+}
+
+fn check_unpolled_load_then_keeping_window() {
+    let mut harness = ConversationWorker::new_stepped();
+    let terminal = make_mirror_terminal(24, 100, 1024);
+    let mut source = ConversationSource::new(PanelId(430), PanelKind::Claude);
+    source.set_test_paging_limits(64, 24, MAX_LOADED_HISTORY_PAGES);
+    let mut clock = Instant::now();
+
+    feed_synthetic_claude_turns(&terminal, "unpolled_a", 0, 32);
+    clock += CONVERSATION_MIN_BUILD_INTERVAL;
+    source.update_at(&terminal, harness.worker(), true, true, clock);
+    harness.drain_all();
+    source.poll();
+
+    let oldest_before = source.oldest_loaded_line().expect("oldest before");
+    let live_end = source.loaded_page_ranges().last().expect("tail").end_line;
+    let gen_before = source.history_generation();
+
+    assert_eq!(
+        source.request_older_page(&terminal, harness.worker()),
+        PageRequestStatus::Scheduled
+    );
+    // Complete LoadOlder on worker WITHOUT polling UI yet.
+    assert!(harness.step_one());
+    // UI calls enforce_history_window keeping the just-committed page.
+    assert!(source.enforce_history_window(LineRange::new(0, live_end), MAX_LOADED_HISTORY_PAGES, harness.worker()));
+    harness.drain_all();
+    source.poll();
+
+    let oldest_after = source.oldest_loaded_line().expect("oldest after");
+    assert!(oldest_after < oldest_before, "kept page must sync to UI");
+    assert!(
+        source.history_generation() > gen_before,
+        "page set grew from unpolled LoadOlder + keeping EnforceWindow; generation must bump"
+    );
+    let view = source.history_view().expect("view");
+    let first_loaded_block_line = view.document.blocks.first().expect("first block").id.line();
+    assert!(first_loaded_block_line < oldest_before);
+    assert_eq!(
+        source.request_page_containing(first_loaded_block_line, &terminal, harness.worker()),
+        PageRequestStatus::AlreadyLoaded
+    );
+    assert_contiguous_matches_one_shot("unpolled_a", AgentKind::Claude, &terminal, &source);
+}
+
+fn check_unpolled_release_then_keeping_window() {
+    let mut harness = ConversationWorker::new_stepped();
+    let terminal = make_mirror_terminal(30, 100, 1024);
+    let mut source = ConversationSource::new(PanelId(431), PanelKind::Claude);
+    source.set_test_paging_limits(64, 24, MAX_LOADED_HISTORY_PAGES);
+    let mut clock = Instant::now();
+
+    feed_synthetic_claude_turns(&terminal, "unpolled_b", 0, 50);
+    clock += CONVERSATION_MIN_BUILD_INTERVAL;
+    source.update_at(&terminal, harness.worker(), true, true, clock);
+    harness.drain_all();
+    source.poll();
+
+    for _ in 0..4 {
+        if source.request_older_page(&terminal, harness.worker()) == PageRequestStatus::Scheduled {
+            harness.drain_all();
+            source.poll();
+        }
+    }
+    assert!(source.older_page_count() >= 2);
+    let tail_range = *source.loaded_page_ranges().last().expect("tail");
+    let gen_before = source.history_generation();
+
+    assert!(source.release_outside(tail_range, harness.worker()));
+    assert!(harness.step_one()); // ReleaseOutside commits unpolled.
+    assert!(source.enforce_history_window(tail_range, MAX_LOADED_HISTORY_PAGES, harness.worker()));
+    harness.drain_all();
+    source.poll();
+
+    assert_eq!(source.older_page_count(), 0);
+    assert!(source.history_generation() > gen_before);
+    assert_contiguous_matches_one_shot("unpolled_b", AgentKind::Claude, &terminal, &source);
+}
+
+fn check_unpolled_load_plus_tail_then_epoch_bump() {
+    let mut harness = ConversationWorker::new_stepped();
+    let terminal = make_mirror_terminal(30, 100, 1024);
+    let mut source = ConversationSource::new(PanelId(432), PanelKind::Claude);
+    source.set_test_paging_limits(64, 24, MAX_LOADED_HISTORY_PAGES);
+    let mut clock = Instant::now();
+
+    feed_synthetic_claude_turns(&terminal, "unpolled_c", 0, 40);
+    clock += CONVERSATION_MIN_BUILD_INTERVAL;
+    source.update_at(&terminal, harness.worker(), true, true, clock);
+    harness.drain_all();
+    source.poll();
+
+    let gen_before = source.history_generation();
+    let live_end = source.loaded_page_ranges().last().expect("tail").end_line;
+
+    assert_eq!(
+        source.request_older_page(&terminal, harness.worker()),
+        PageRequestStatus::Scheduled
+    );
+    assert!(harness.dequeue_next()); // LoadOlder is now in flight.
+
+    feed_synthetic_claude_turns(&terminal, "unpolled_c", 40, 1);
+    clock += CONVERSATION_MIN_BUILD_INTERVAL;
+    source.update_at(&terminal, harness.worker(), true, true, clock);
+
+    // Worker finishes LoadOlder AND TailRefresh before UI polls either.
+    assert!(harness.finish_in_flight());
+    assert!(harness.step_one());
+
+    // UI bumps page_load_epoch via a keeping EnforceWindow before polling.
+    assert!(source.enforce_history_window(
+        LineRange::new(0, live_end + 8),
+        MAX_LOADED_HISTORY_PAGES,
+        harness.worker()
+    ));
+    harness.drain_all();
+    source.poll();
+
+    assert!(
+        source.history_generation() > gen_before,
+        "page set changed via TailRefresh after dropped LoadOlder; generation must bump"
+    );
+    assert_contiguous_matches_one_shot("unpolled_c", AgentKind::Claude, &terminal, &source);
+}
+
+#[test]
+fn unpolled_commit_interleavings_resync_atomically_and_bump_generation() {
+    check_unpolled_load_then_keeping_window();
+    check_unpolled_release_then_keeping_window();
+    check_unpolled_load_plus_tail_then_epoch_bump();
+}
+
+#[test]
+fn clear_boundary_split_between_banner_and_clear_command_stays_reachable() {
+    let mut harness = ConversationWorker::new_stepped();
+    let terminal = make_mirror_terminal(16, 80, 200);
+    let mut source = ConversationSource::new(PanelId(433), PanelKind::Claude);
+    source.set_test_paging_limits(20, 10, 4);
+    let mut clock = Instant::now();
+
+    feed_synthetic_claude_turns(&terminal, "pre_clear", 0, 10);
+    terminal.feed_test_bytes(b"\r\n");
+    feed_lines(
+        &terminal,
+        &[
+            " \x1b[38;5;209m▐▛███▛█\x1b[0m   Claude Code v2.1.99",
+            " \x1b[38;5;209m▝▜█████▛\x1b[0m  Opus 5.5 · Claude Max",
+            "",
+            "\x1b[38;5;250m❯ /clear\x1b[0m",
+            "",
+        ],
+    );
+    // Feed enough post-clear turns so the initial tail sees `/clear`, then
+    // stream more turns so the tail slides strictly past `/clear` by an exact
+    // multiple of `page_lines` (10), making the first older-page load land
+    // right on `❯ /clear` below its banner.
+    feed_synthetic_claude_turns(&terminal, "post_clear", 0, 3);
+    clock += CONVERSATION_MIN_BUILD_INTERVAL;
+    source.update_at(&terminal, harness.worker(), true, true, clock);
+    harness.drain_all();
+    source.poll();
+
+    feed_synthetic_claude_turns(&terminal, "post_clear", 3, 5);
+    clock += CONVERSATION_MIN_BUILD_INTERVAL;
+    source.update_at(&terminal, harness.worker(), true, true, clock);
+    harness.drain_all();
+    source.poll();
+
+    let mut loads = 0usize;
+    while source.has_more_history_above() {
+        assert_eq!(
+            source.request_older_page(&terminal, harness.worker()),
+            PageRequestStatus::Scheduled
+        );
+        harness.drain_all();
+        source.poll();
+        loads += 1;
+        assert!(loads <= 10, "paging above /clear must terminate");
+        assert_contiguous_matches_one_shot(&format!("clear_split_{loads}"), AgentKind::Claude, &terminal, &source);
+    }
+
+    let view = source.history_view().expect("final view");
+    assert!(
+        matches!(view.document.blocks.first().map(|b| &b.body), Some(BlockBody::Divider(label)) if label == "Conversation cleared"),
+        "has_more_history_above() == false must hold the proved Conversation cleared divider at the top, got {:?}",
+        view.document.blocks.first().map(|b| &b.body)
+    );
+}

@@ -189,9 +189,9 @@ the new layout to the home on release and keeps the panel in place until the
 home publishes it (`SYNC-74`). The home terminal then gets the grid of its new
 panel size. A home window does this in the terminal widget. A headless home
 does it in its run loop (`SYNC-75`). With `features.conversation_pty_width`
-set to `fixed` and `features.conversation_view` on, an agent panel that
+set to `fixed` (default) and `features.conversation_view` on, an agent panel that
 entered Conversation view keeps at least 120 columns by 30 rows, still capped
-by `bounded_terminal_grid`; with `follow_panel`, nothing changes. The grid is
+by `bounded_terminal_grid`; with `follow_panel`, the terminal follows the panel size. The grid is
 in canvas points, so a 5K screen and a 1080p screen show the same rows and
 columns. A **Fit to this
 device** lease gives one terminal the size of one away device and keeps it
@@ -212,7 +212,7 @@ An older hub or away device that removes OSC 8 shows the label as text.
 
 For a new terminal, the home calculates the initial PTY size from the panel
 body after it applies the workspace layout (`SYNC-25`). With
-`features.conversation_pty_width` set to `fixed` and
+`features.conversation_pty_width` set to `fixed` (default) and
 `features.conversation_view` on, an agent panel that opens in Conversation
 view starts at 120x30 or larger. A headless home can
 calculate this size without a window. A fit lease starts only with **Fit to
@@ -756,6 +756,20 @@ these records count, so a side query or a subagent does not change the value.
 An away device shows the model and level of each agent from these fields,
 without waiting for the agent to print them on its screen. The fields are
 empty before the first request and for the other agent kinds (`SYNC-77`).
+
+Each `PanelSummary` of a Claude Code panel also carries the context use of
+the agent's last request: `agent_context_tokens` (field `37`) and
+`agent_cache_expires_at_ms` (field `38`). The first is the context size of the
+request in tokens. The second is the end of the prompt cache lifetime of that
+request in Unix epoch milliseconds. The same scan reads them from the
+`assistant` records of the main conversation, and a `compact_boundary` record
+gives the size of a compacted context with no cache time. After the end time,
+the next message to the agent writes the whole context to the prompt cache
+again, so an away device shows the size and marks it `cold` after that time.
+The away device compares the end time with its own clock. While the agent
+works, the home sends a changed value at most each 2 seconds; after the turn
+it sends the value at once. The fields are `0` when the home does not know the
+value and for the other agent kinds (`SYNC-151`).
 
 ### 12. Planned restart of a home with a drain
 

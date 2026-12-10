@@ -4,6 +4,7 @@ use super::SettingsStatus;
 use crate::app::test_support::test_app_with_startup;
 
 mod cards;
+mod pty_width;
 mod remote;
 mod replies;
 mod search;

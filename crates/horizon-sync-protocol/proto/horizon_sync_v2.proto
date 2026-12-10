@@ -308,6 +308,12 @@ message PanelSummary {
   // Why a panel whose agent program was updated on the home still runs the older program.
   // Display hint only; 0 when no update waits or the home does not report it.
   AgentUpdateWait agent_update_wait = 36;
+  // The context size of the agent's last request in tokens, and the end of the prompt cache lifetime of that
+  // request in Unix epoch milliseconds, as the agent wrote them in its own transcript. 0 when the home does not
+  // know the value. Display hints only: after the end time, the next message to the agent writes the whole
+  // context to the prompt cache again.
+  uint64 agent_context_tokens = 37;
+  uint64 agent_cache_expires_at_ms = 38;
 }
 
 // Compact summary of a live tmux session watched on a registered machine.

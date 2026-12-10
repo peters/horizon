@@ -852,7 +852,8 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   Row 1 holds the workspace accent dot (radius 3.5), the Inter 13.5 Semibold
   title (`FG` focused, `FG_SOFT` unfocused), an optional plain JetBrains Mono
   10.5 `FG_DIM` session id after a 10 px gap, an optional context readout of
-  an agent panel in the same type after one more 10 px gap (the context size
+  an agent panel in the same type after one more 10 px gap, or after the
+  title when the panel shows no session id, as a mirrored panel does (the context size
   of the agent's last request, for example `231k`, in `FG_DIM`; the size and
   the word `cold`, for example `231k cold`, in `PALETTE_YELLOW` when the prompt
   cache lifetime of that request ended; the readout drops before the session

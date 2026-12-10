@@ -54,27 +54,26 @@ pub(super) fn paint_titlebar_contents(
         painted_title_right = (layout.title_start_x + title_width).min(layout.title_max_right);
     }
 
+    let after_title_x = painted_title_right + SESSION_ID_GAP;
     if layout.session_id_fits
         && let Some(session_id) = chrome.session_id
     {
-        let short = short_session_id(session_id);
-        let sid_x = painted_title_right + SESSION_ID_GAP;
         painter.text(
-            pos2(sid_x, row1_cy),
+            pos2(after_title_x, row1_cy),
             Align2::LEFT_CENTER,
-            short,
+            short_session_id(session_id),
             FontId::monospace(SESSION_ID_FONT_SIZE),
             theme::FG_DIM(),
         );
-        if let Some((chip, offset)) = context {
-            painter.text(
-                pos2(sid_x + offset, row1_cy),
-                Align2::LEFT_CENTER,
-                chip.text,
-                FontId::monospace(CONTEXT_FONT_SIZE),
-                context_color(chip.cold),
-            );
-        }
+    }
+    if let Some((chip, offset)) = context {
+        painter.text(
+            pos2(after_title_x + offset, row1_cy),
+            Align2::LEFT_CENTER,
+            chip.text,
+            FontId::monospace(CONTEXT_FONT_SIZE),
+            context_color(chip.cold),
+        );
     }
 
     if let Some(rect) = layout.attention_rect {

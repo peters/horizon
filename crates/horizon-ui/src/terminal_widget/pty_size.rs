@@ -12,19 +12,10 @@ use horizon_core::{ConversationPtyWidthMode, Panel, StartRequest, TerminalGridSi
 
 /// Configuration inputs for conversation PTY sizing, threaded from
 /// `FeaturesConfig` into [`resolve_panel_pty_grid`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ConversationPtyPolicy {
     pub(crate) conversation_view_enabled: bool,
     pub(crate) pty_width_mode: ConversationPtyWidthMode,
-}
-
-impl Default for ConversationPtyPolicy {
-    fn default() -> Self {
-        Self {
-            conversation_view_enabled: false,
-            pty_width_mode: ConversationPtyWidthMode::FollowPanel,
-        }
-    }
 }
 
 /// Which lifecycle surface requested a policy-resolved PTY resize.

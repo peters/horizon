@@ -1,5 +1,5 @@
 use egui::{FontId, RichText, Ui};
-use horizon_core::{AppearanceTheme, Config, NotificationSetting, WindowCloseSetting};
+use horizon_core::{AppearanceTheme, Config, ConversationPtyWidthMode, NotificationSetting, WindowCloseSetting};
 
 use super::widgets::{self, SegmentOption};
 use crate::theme;
@@ -302,6 +302,32 @@ pub(super) fn render_agents(ui: &mut Ui, config: &mut Config) -> bool {
                         .changed();
                     },
                 );
+
+                if config.features.conversation_view {
+                    scope.setting_row(
+                        ui,
+                        "Keep a wide terminal in agent panels",
+                        "An agent panel keeps a terminal of at least 120 columns and 30 rows. A narrow panel shows \
+                         the terminal smaller and scrolls sideways when the text would get too small. Turn this off \
+                         to resize the terminal with the panel.",
+                        None,
+                        40.0,
+                        |ui| {
+                            let mut keep_wide =
+                                config.features.conversation_pty_width == ConversationPtyWidthMode::Fixed;
+                            if widgets::toggle_switch(ui, &mut keep_wide, "Keep a wide terminal in agent panels")
+                                .changed()
+                            {
+                                config.features.conversation_pty_width = if keep_wide {
+                                    ConversationPtyWidthMode::Fixed
+                                } else {
+                                    ConversationPtyWidthMode::FollowPanel
+                                };
+                                changed = true;
+                            }
+                        },
+                    );
+                }
             });
         }
         _ => {

@@ -303,6 +303,7 @@ mod tests {
             .discard_textures();
 
         let (_tmp, mut app) = test_app();
+        app.template_config.features.conversation_pty_width = horizon_core::ConversationPtyWidthMode::FollowPanel;
         app.canvas_view = horizon_core::CanvasViewState::default();
         let ws = app.board.create_workspace("Brief");
         let panel_id = app
