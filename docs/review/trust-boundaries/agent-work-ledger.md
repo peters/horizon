@@ -82,9 +82,17 @@ untrusted input.
   `deliberate_exit`, and other-session events, even with
   `from_interactive_session`. A session change increments `generation`, resets
   the ledger, and drops any previous `handoff`
-  (`crates/horizon-core/src/agent_work/store.rs`). `TurnLedger` also ignores
-  unrelated `prompt_id` values and resets to `TurnState::Unknown` if time moves
-  backward.
+  (`crates/horizon-core/src/agent_work/store.rs`). While a turn is open, a
+  `UserPromptSubmit` with the active `prompt_id` sets `queued_prompt` and keeps
+  open tool tracking, open blockers, and `state_changed_at_millis` unchanged.
+  A later same-session `PreToolUse`, `PostToolUse`, `PostToolUseFailure`,
+  `PermissionRequest`, `Elicitation`, `ElicitationResult`, `Stop`, or
+  `StopFailure` with a non-empty `prompt_id` different from both the active
+  `prompt_id` and `previous_prompt_id` adopts that prompt only when the turn is
+  open, `queued_prompt` is `true`, and `from_subagent` is `false`. `Interrupt`
+  does not adopt another prompt, and `close_turn` and `reset_for_session` clear
+  `queued_prompt`. `TurnLedger` ignores all other unrelated `prompt_id` values
+  and resets to `TurnState::Unknown` if time moves backward.
 - **A permission request without a tool ID follows the announced tool call.**
   Claude Code and Codex send `PermissionRequest` without `tool_use_id`, directly
   after the `PreToolUse` event of the same tool. `TurnLedger` keeps the ID and

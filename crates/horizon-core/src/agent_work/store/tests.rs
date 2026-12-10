@@ -891,3 +891,72 @@ fn codex_new_session_after_closed_turn_drops_handoff_and_keeps_health() {
     );
     assert!(!record.consumed);
 }
+
+#[test]
+fn queued_prompt_adoption_persists_across_work_store_hook_writes() {
+    let mut fixture = Fixture::new();
+    // Fixture starts with session="session", prompt="prompt" in Working.
+    fixture.input.event.hook_event_name = "PreToolUse".into();
+    fixture.input.event.tool_name = Some("Bash".into());
+    fixture.input.event.tool_use_id = Some("tool-1".into());
+    fixture
+        .store
+        .apply_hook("panel", PanelKind::Claude, "host", &fixture.input, 10)
+        .expect("pre tool");
+
+    // Queued UserPromptSubmit(same prompt_id) writes queued_prompt=true to disk and keeps open tool.
+    fixture.input.event.hook_event_name = "UserPromptSubmit".into();
+    fixture.input.event.tool_name = None;
+    fixture.input.event.tool_use_id = None;
+    fixture
+        .store
+        .apply_hook("panel", PanelKind::Claude, "host", &fixture.input, 20)
+        .expect("queued ups");
+    let after_queue = fixture.store.read("panel").expect("healthy").expect("record");
+    assert!(after_queue.ledger.queued_prompt);
+    assert_eq!(after_queue.ledger.open_tool_use_count(), 1);
+
+    // Queued turn after Esc starts with PreToolUse(p2) -> PermissionRequest(p2, no id) -> PostToolUse(p2) -> Stop(p2).
+    fixture.input.event.prompt_id = Some("prompt-2".into());
+    fixture.input.event.hook_event_name = "PreToolUse".into();
+    fixture.input.event.tool_name = Some("Bash".into());
+    fixture.input.event.tool_use_id = Some("tool-2".into());
+    fixture
+        .store
+        .apply_hook("panel", PanelKind::Claude, "host", &fixture.input, 30)
+        .expect("adopt on pre tool");
+    let after_adopt = fixture.store.read("panel").expect("healthy").expect("record");
+    assert_eq!(after_adopt.ledger.prompt_id.as_deref(), Some("prompt-2"));
+    assert_eq!(after_adopt.ledger.previous_prompt_id.as_deref(), Some("prompt"));
+    assert!(!after_adopt.ledger.queued_prompt);
+
+    fixture.input.event.hook_event_name = "PermissionRequest".into();
+    fixture.input.event.tool_use_id = None;
+    fixture
+        .store
+        .apply_hook("panel", PanelKind::Claude, "host", &fixture.input, 40)
+        .expect("perm req");
+    let after_perm = fixture.store.read("panel").expect("healthy").expect("record");
+    assert_eq!(after_perm.ledger.state, TurnState::Blocked);
+    assert_eq!(after_perm.ledger.blocked_tool_use_id(), Some("tool-2"));
+
+    fixture.input.event.hook_event_name = "PostToolUse".into();
+    fixture.input.event.tool_use_id = Some("tool-2".into());
+    fixture
+        .store
+        .apply_hook("panel", PanelKind::Claude, "host", &fixture.input, 50)
+        .expect("post tool");
+
+    fixture.input.event.hook_event_name = "Stop".into();
+    fixture.input.event.tool_name = None;
+    fixture.input.event.tool_use_id = None;
+    fixture
+        .store
+        .apply_hook("panel", PanelKind::Claude, "host", &fixture.input, 60)
+        .expect("stop");
+    let after_stop = fixture.store.read("panel").expect("healthy").expect("record");
+    assert_eq!(after_stop.ledger.state, TurnState::Finished);
+    assert!(after_stop.ledger.turn_closed);
+    assert_eq!(after_stop.ledger.prompt_id.as_deref(), Some("prompt-2"));
+    assert!(!after_stop.ledger.queued_prompt);
+}

@@ -233,6 +233,16 @@ impl TitleClaim {
 
     fn open_turn(&mut self, now_millis: i64) {
         self.plain_since_millis = None;
+        if self.ledger.state == TurnState::Blocked {
+            let prompt = self.ledger.prompt_id.clone();
+            let wait = self.wait_id();
+            self.ledger
+                .apply(&Self::event("PostToolUse", prompt, Some(wait)), now_millis);
+            return;
+        }
+        if self.open() {
+            return;
+        }
         let prompt = self.next_prompt();
         self.ledger
             .apply(&Self::event("UserPromptSubmit", Some(prompt), None), now_millis);

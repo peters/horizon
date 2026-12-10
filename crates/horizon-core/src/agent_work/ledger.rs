@@ -277,6 +277,14 @@ pub struct TurnLedger {
     /// suspend-race veto in [`super::RestartEvidence::classify`].
     #[serde(default)]
     pub(super) interrupted_while_blocked: bool,
+    /// Whether the agent announced a queued prompt carrying the active turn's
+    /// `prompt_id` while this turn was open.
+    #[serde(default)]
+    pub(super) queued_prompt: bool,
+    /// The `prompt_id` of the immediately preceding turn in this session, kept
+    /// so late events of that retired prompt cannot adopt a queued turn.
+    #[serde(default)]
+    pub(super) previous_prompt_id: Option<String>,
     /// The tool calls that `PreToolUse` announced in this turn and that have no
     /// `PostToolUse` yet, as `(tool_use_id, tool_name)`. Claude Code sends
     /// `PermissionRequest` without a `tool_use_id`; it is matched to a call here
@@ -403,6 +411,36 @@ impl TurnLedger {
         matches!(self.state, TurnState::Working | TurnState::Blocked) && !self.turn_closed
     }
 
+    fn is_queued_turn_adoption_event(name: &str) -> bool {
+        matches!(
+            name,
+            "PreToolUse"
+                | "PostToolUse"
+                | "PostToolUseFailure"
+                | "PermissionRequest"
+                | "Elicitation"
+                | "ElicitationResult"
+                | "Stop"
+                | "StopFailure"
+        )
+    }
+
+    fn can_adopt_queued_prompt(&self, event: &HookEvent) -> bool {
+        if !self.has_open_turn()
+            || !self.queued_prompt
+            || event.from_subagent
+            || !Self::is_queued_turn_adoption_event(event.hook_event_name.as_str())
+        {
+            return false;
+        }
+        let Some(id) = event.prompt_id.as_deref().filter(|id| !id.is_empty()) else {
+            return false;
+        };
+        self.prompt_id.is_some()
+            && self.prompt_id.as_deref() != Some(id)
+            && self.previous_prompt_id.as_deref() != Some(id)
+    }
+
     /// Whether `event` belongs to this ledger's current session or legitimately
     /// starts a replacement session inside the same authenticated panel launch.
     #[must_use]
@@ -438,10 +476,11 @@ impl TurnLedger {
             self.blocked_kind = None;
             self.pending_causes.clear();
             self.pending_kinds.clear();
+            self.queued_prompt = false;
             return;
         }
         let prev = (self.generation, self.state, self.background_tasks > 0);
-        let is_new_prompt = event.hook_event_name == "UserPromptSubmit";
+        let mut is_new_prompt = false;
         let session_changed = !self.session_id.is_empty() && self.session_id != event.session_id;
         if session_changed {
             self.reset_for_session(&event.session_id);
@@ -454,12 +493,40 @@ impl TurnLedger {
                 let session_id = std::mem::take(&mut self.session_id);
                 self.reset_for_session(&session_id);
             }
-            "UserPromptSubmit" => self.begin_prompt(event.prompt_id.as_deref()),
+            "SessionStart" => return,
+            "UserPromptSubmit" => {
+                let incoming_id = event.prompt_id.as_deref().filter(|id| !id.is_empty());
+                if self.has_open_turn() && self.prompt_id.is_some() && self.prompt_id.as_deref() == incoming_id {
+                    self.queued_prompt = true;
+                } else {
+                    self.begin_prompt(event.prompt_id.as_deref());
+                    is_new_prompt = true;
+                }
+            }
             "SessionEnd" => {
                 self.ended_at_millis = Some(now_millis);
                 self.deliberate_exit |= event.reason.as_deref() != Some("other");
             }
-            _ if self.prompt_id.is_none() || self.prompt_id != event.prompt_id => return,
+            _ => {
+                let adopted_queued_prompt = self.can_adopt_queued_prompt(event);
+                if adopted_queued_prompt {
+                    self.begin_prompt(event.prompt_id.as_deref());
+                    is_new_prompt = true;
+                }
+                if self.prompt_id.is_none() || self.prompt_id != event.prompt_id {
+                    return;
+                }
+                if !self.apply_turn_event(event, adopted_queued_prompt) {
+                    return;
+                }
+            }
+        }
+        self.apply_git_metadata(event);
+        self.record_timestamp(prev, is_new_prompt, now_millis);
+    }
+
+    fn apply_turn_event(&mut self, event: &HookEvent, adopted_queued_prompt: bool) -> bool {
+        match event.hook_event_name.as_str() {
             "Stop" => {
                 if self.stop_review != StopReview::Vetoed {
                     self.stop_review = StopReview::Clear;
@@ -484,7 +551,7 @@ impl TurnLedger {
                 if self.state == TurnState::Finished =>
             {
                 if event.from_subagent {
-                    return;
+                    return false;
                 }
                 // Another Stop hook may have continued the turn. Late events
                 // cannot prove that, so keep completion as an automatic veto.
@@ -492,7 +559,7 @@ impl TurnLedger {
                     self.stop_review = StopReview::PossibleContinuation;
                 }
             }
-            _ if self.turn_closed => return,
+            _ if self.turn_closed => return false,
             "PermissionRequest" if event.reviewed_by_agent => {}
             "PermissionRequest" => self.block_on_permission(event),
             "Elicitation" => self.block_on(
@@ -515,18 +582,23 @@ impl TurnLedger {
             }
             "PreToolUse" => {
                 self.remember_tool_use(event);
-                return;
+                return adopted_queued_prompt;
             }
             "PostToolUse" | "ElicitationResult" => self.finish_tool_use(event),
             "PostToolUseFailure" => self.fail_tool_use(event),
-            _ => return,
+            _ => return false,
         }
-        self.apply_git_metadata(event);
-        self.record_timestamp(prev, is_new_prompt, now_millis);
+        true
     }
 
     fn begin_prompt(&mut self, prompt_id: Option<&str>) {
-        self.prompt_id = prompt_id.filter(|id| !id.is_empty()).map(str::to_owned);
+        let next_prompt_id = prompt_id.filter(|id| !id.is_empty()).map(str::to_owned);
+        if self.prompt_id != next_prompt_id
+            && let Some(old_prompt_id) = self.prompt_id.take()
+        {
+            self.previous_prompt_id = Some(old_prompt_id);
+        }
+        self.prompt_id = next_prompt_id;
         self.state = if self.prompt_id.is_some() {
             TurnState::Working
         } else {
@@ -543,6 +615,7 @@ impl TurnLedger {
         self.deliberate_exit = false;
         self.turn_closed = false;
         self.interrupted_while_blocked = false;
+        self.queued_prompt = false;
         self.stop_review = StopReview::Clear;
         self.background_tasks = 0;
     }
@@ -699,6 +772,8 @@ impl TurnLedger {
         self.deliberate_exit = false;
         self.turn_closed = false;
         self.interrupted_while_blocked = false;
+        self.queued_prompt = false;
+        self.previous_prompt_id = None;
         self.stop_review = StopReview::Clear;
         self.background_tasks = 0;
     }
@@ -706,6 +781,7 @@ impl TurnLedger {
     fn close_turn(&mut self, state: TurnState) {
         self.turn_closed = true;
         self.state = state;
+        self.queued_prompt = false;
         if state != TurnState::Blocked {
             self.pending_questions.clear();
             self.pending_causes.clear();
