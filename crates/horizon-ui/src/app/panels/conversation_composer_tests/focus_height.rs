@@ -154,7 +154,9 @@ fn assert_short_working_panel_clamp_and_stop_stability(ctx: &egui::Context, app:
         PanelKind::Claude,
         WORKING_CLAUDE_TRANSCRIPT,
         [40.0, -280.0],
-        [420.0, 250.0],
+        // 76 pt head + 16 pt panel padding + 200 pt body: focused composer clamps
+        // (60 < 63 pt) while why strip (34 pt) + status (28 pt) keep positive scroll height.
+        [420.0, 292.0],
     );
     let _ = wait_for_doc(ctx, app, short_id);
     for focused in [true, false] {
@@ -618,16 +620,17 @@ fn focus_height_matrix_predicted_equals_rendered_same_frame_and_zero_idle_repain
     ];
 
     for (card_open, panel_id) in [(false, plain_id), (true, card_id)] {
-        let list_top = app.panel_render_caches.conversation_views[&panel_id]
-            .last_scroll_rect()
-            .min
-            .y;
+        let view = &app.panel_render_caches.conversation_views[&panel_id];
+        let body_top = view.why_strip().last_strip_rect().map_or_else(
+            || view.last_scroll_rect().min.y,
+            |rect| rect.min.y + crate::app::PANEL_PADDING,
+        );
         let comp_bottom = app.panel_render_caches.conversation_composers[&panel_id]
             .last_drop_rect()
             .expect("comp")
             .max
             .y;
-        let body_height = (comp_bottom + COMPOSER_BOTTOM_MARGIN) - list_top;
+        let body_height = (comp_bottom + COMPOSER_BOTTOM_MARGIN) - body_top;
 
         for panel_focused in [false, true] {
             for interactive in [false, true] {

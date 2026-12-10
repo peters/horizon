@@ -321,6 +321,32 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   the animation within 1 frame without snapping to the bottom; reduced motion
   (`style.animation_time <= 0.0`) jumps in 0 animation frames; and every
   automated test passes with zero idle repaint requests.
+- **CV-72** Start the candidate binary in an isolated desktop with a synthetic
+  agent session that prints four person messages (with a short `yes` reply
+  after an agent question) and then waits with a question (summary derivation
+  is checked separately in `CV-66`). Examine dark and light themes at panel
+  widths 476, 820, and 1,600 points with the strip closed and with the sheet
+  open. Click **Go to the message** and then an earlier message **Go** link.
+  Type in the composer while the sheet is closed, click the strip to open the
+  sheet and type again while it stays open, then press `Escape`. Turn
+  `features.conversation_why_strip` off in the private settings store (or
+  **Settings > Agents > Show why strip**) and relaunch. Also run
+  `cargo nextest run --locked -p horizon-core -- conversation_why_strip` and
+  `cargo nextest run --locked -p horizon-ui -- why_strip conversation_why`.
+  Result: the 34-point why strip sits flush below the title bar with the 3-point
+  accent edge bar, `WHY`, the guillemet quote, `to «...»`, right-aligned
+  `Asked you`, and chevron with no overlap at 476 points. Clicking opens the
+  elevated overlay sheet without pushing the conversation list; the quote box
+  spans the full text column width with elevated fill mixed with 10 % accent, a
+  1-point border mixed with 28 % accent, radius 9, and padding 10 x 13.
+  Clicking **Go to the message** and an earlier **Go** link scrolls to the
+  matching `BlockId` and closes the sheet; `NotLoaded` entries show no link
+  style. Typing enters the composer draft when the sheet is closed or open, and
+  `Escape` closes the sheet first while keeping the draft. Turning the flag off
+  removes the strip row completely. All automated tests pass with contrast at
+  least 4.5:1, `PageUp` steps of one visible list viewport minus one body line
+  with the strip on and with the flag off, and zero idle layout or repaint
+  requests.
 - **CV-74** Open a Conversation panel and check view widths 476, 700, 740, 936
   and 1,816 points in dark and light themes. Result: the body text size is 15,
   16, 17, 18 and 18 points; the text column is 431, 640, 680, 720 and 720
