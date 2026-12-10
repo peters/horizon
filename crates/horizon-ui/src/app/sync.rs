@@ -31,7 +31,7 @@ use zeroize::Zeroizing;
 
 pub(crate) use self::away_ctrl::AWAY_SUBSCRIBER_TIMING;
 use self::away_ctrl::{AwayPairRequest, AwayUiController};
-use self::board_mode::BoardModeState;
+use self::board_mode::{BoardModeState, PendingRemoteWorkspaceSelect};
 pub(super) use self::file_upload::{OriginalPastedPath, paint_drop_hint};
 use self::home_ctrl::{HomeUiState, HomeWorkerEvent, HomeWorkerOp, execute_home_worker_op, stop_home_arc};
 use self::prompt::{CachedSyncLink, RemoteMirrorState};
@@ -124,7 +124,7 @@ pub(super) struct SyncController {
     remote_panel_sizes: HashMap<PanelId, [f32; 2]>,
     geometry_holds: geometry_hold::GeometryHolds,
     remote_tidy: Option<actions::RemoteTidy>,
-    pending_remote_workspace_select: Option<(String, String, Instant)>,
+    pending_remote_workspace_select: Option<PendingRemoteWorkspaceSelect>,
 }
 
 impl SyncController {

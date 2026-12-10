@@ -163,7 +163,7 @@ impl HorizonApp {
                     });
                 options.position = super::add_panel_position(&self.board, workspace_id, None);
                 match self.create_panel_with_options(options, workspace_id) {
-                    Ok(panel_id) => self.reveal_new_panel(ctx, workspace_id, panel_id),
+                    Ok(panel_id) => self.reveal_new_workspace_panel(ctx, workspace_id, panel_id),
                     Err(error) => tracing::error!("failed to create panel: {error}"),
                 }
             }
@@ -175,7 +175,7 @@ impl HorizonApp {
                 let mut options = preset_panel_options(&preset, &self.template_config.browser);
                 options.position = Some(canvas_pos);
                 match self.create_panel_with_options(options, workspace_id) {
-                    Ok(panel_id) => self.reveal_new_panel(ctx, workspace_id, panel_id),
+                    Ok(panel_id) => self.reveal_new_workspace_panel(ctx, workspace_id, panel_id),
                     Err(error) => tracing::error!("failed to create panel: {error}"),
                 }
             }
@@ -334,7 +334,7 @@ impl HorizonApp {
                 let mut options = preset_panel_options(&preset, &self.template_config.browser);
                 options.position = Some(canvas_pos);
                 match self.create_panel_with_options(options, workspace_id) {
-                    Ok(panel_id) => self.reveal_new_panel(ctx, workspace_id, panel_id),
+                    Ok(panel_id) => self.reveal_new_workspace_panel(ctx, workspace_id, panel_id),
                     Err(error) => tracing::error!("failed to create panel: {error}"),
                 }
                 self.mark_runtime_dirty();

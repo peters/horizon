@@ -399,14 +399,16 @@ impl HorizonApp {
             || format!("Workspace {}", self.board.workspaces.len() + 1),
             crate::app::session_pickup::folder_name,
         );
-        self.send_sync_board_action(
+        if self.send_sync_board_action(
             node_id,
             SyncBoardActionKind::CreateWorkspace(SyncCreateWorkspaceAction {
                 name,
                 cwd: path.map_or_else(String::new, |p| p.to_string_lossy().into_owned()),
                 color_idx: 0,
             }),
-        );
+        ) {
+            self.queue_new_remote_workspace_reveal(node_id);
+        }
     }
 
     pub(in crate::app) fn try_remote_rename_panel(&mut self, panel_id: PanelId, name: &str) -> bool {

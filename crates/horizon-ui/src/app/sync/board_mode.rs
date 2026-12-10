@@ -1,7 +1,8 @@
 //! Board view mode (`Local` vs synced `RemoteNode`), restart viewport continuity,
 //! and dismissed-mirror reopen actions.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use egui::{Context, Rect};
 use horizon_core::sync::SyncBoardSummary;
@@ -31,6 +32,28 @@ pub(super) struct LocalViewSnapshot {
     pub active_workspace: Option<WorkspaceId>,
     pub focused_panel: Option<PanelId>,
     pub camera: CanvasViewState,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum PendingRemoteWorkspaceSelect {
+    ById {
+        node_id: String,
+        remote_ws_id: String,
+        deadline: Instant,
+    },
+    NewOnNode {
+        node_id: String,
+        existing_remote_ids: HashSet<String>,
+        deadline: Instant,
+    },
+}
+
+impl PendingRemoteWorkspaceSelect {
+    fn deadline(&self) -> Instant {
+        match self {
+            Self::ById { deadline, .. } | Self::NewOnNode { deadline, .. } => *deadline,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -473,6 +496,9 @@ impl HorizonApp {
         self.board.active_workspace = Some(ws_id);
         self.board.focused = self.board.workspace(ws_id).and_then(|ws| ws.panels.first().copied());
         self.sync.pending_remote_workspace_select = None;
+        if let Some((pos, size)) = self.workspace_focus_frame(ws_id) {
+            self.pan_to_canvas_pos_aligned(ctx, pos, size, true);
+        }
         self.capture_current_board_mode_view();
         ctx.request_repaint();
         true
@@ -494,15 +520,33 @@ impl HorizonApp {
             self.board.active_workspace = Some(ws_id);
             self.board.focused = self.board.workspace(ws_id).and_then(|ws| ws.panels.first().copied());
             self.sync.pending_remote_workspace_select = None;
+            if let Some((pos, size)) = self.workspace_focus_frame(ws_id) {
+                self.pan_to_canvas_pos_aligned(ctx, pos, size, true);
+            }
             self.capture_current_board_mode_view();
             ctx.request_repaint();
             return;
         }
-        self.sync.pending_remote_workspace_select = Some((
-            node_id.to_owned(),
-            remote_ws_id.to_owned(),
-            std::time::Instant::now() + std::time::Duration::from_secs(15),
-        ));
+        self.sync.pending_remote_workspace_select = Some(PendingRemoteWorkspaceSelect::ById {
+            node_id: node_id.to_owned(),
+            remote_ws_id: remote_ws_id.to_owned(),
+            deadline: Instant::now() + Duration::from_secs(15),
+        });
+    }
+
+    pub(in crate::app) fn queue_new_remote_workspace_reveal(&mut self, node_id: &str) {
+        let existing_remote_ids = self
+            .sync
+            .ws_map
+            .keys()
+            .filter(|(owner, _)| owner == node_id)
+            .map(|(_, remote_id)| remote_id.clone())
+            .collect();
+        self.sync.pending_remote_workspace_select = Some(PendingRemoteWorkspaceSelect::NewOnNode {
+            node_id: node_id.to_owned(),
+            existing_remote_ids,
+            deadline: Instant::now() + Duration::from_secs(15),
+        });
     }
 
     fn resolve_awaiting_home_node(&self, local_nid: &str, sum: &SyncBoardSummary, awaiting_id: &str) -> Option<String> {
@@ -590,16 +634,47 @@ impl HorizonApp {
                 .workspace(active_ws)
                 .and_then(|ws| ws.panels.first().copied());
         }
-        if let Some((target_node, target_ws, deadline)) = self.sync.pending_remote_workspace_select.clone() {
-            if std::time::Instant::now() > deadline {
+        if let Some(pending) = self.sync.pending_remote_workspace_select.clone() {
+            if Instant::now() > pending.deadline() {
                 self.sync.pending_remote_workspace_select = None;
-            } else if target_node == node_id
-                && let Some(&ws_id) = self.sync.ws_map.get(&(target_node, target_ws))
-                && self.board.workspace(ws_id).is_some()
-            {
-                self.board.active_workspace = Some(ws_id);
-                self.board.focused = self.board.workspace(ws_id).and_then(|ws| ws.panels.first().copied());
-                self.sync.pending_remote_workspace_select = None;
+            } else {
+                let matched_ws = match pending {
+                    PendingRemoteWorkspaceSelect::ById {
+                        node_id: target_node,
+                        remote_ws_id: target_ws,
+                        ..
+                    } if target_node == node_id => self
+                        .sync
+                        .ws_map
+                        .get(&(target_node, target_ws))
+                        .copied()
+                        .filter(|ws_id| self.board.workspace(*ws_id).is_some()),
+                    PendingRemoteWorkspaceSelect::NewOnNode {
+                        node_id: target_node,
+                        existing_remote_ids,
+                        ..
+                    } if target_node == node_id => sum
+                        .workspaces
+                        .iter()
+                        .rev()
+                        .find(|ws| ws.node_id == node_id && !existing_remote_ids.contains(&ws.workspace_id))
+                        .and_then(|ws| {
+                            self.sync
+                                .ws_map
+                                .get(&(node_id.clone(), ws.workspace_id.clone()))
+                                .copied()
+                        })
+                        .filter(|ws_id| self.board.workspace(*ws_id).is_some()),
+                    _ => None,
+                };
+                if let Some(ws_id) = matched_ws {
+                    self.board.active_workspace = Some(ws_id);
+                    self.board.focused = self.board.workspace(ws_id).and_then(|ws| ws.panels.first().copied());
+                    self.sync.pending_remote_workspace_select = None;
+                    if let Some((pos, size)) = self.workspace_focus_frame(ws_id) {
+                        self.pan_to_canvas_pos_aligned(ctx, pos, size, true);
+                    }
+                }
             }
         }
         self.capture_current_board_mode_view();
