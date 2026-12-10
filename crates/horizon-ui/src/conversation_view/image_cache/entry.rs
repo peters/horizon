@@ -84,13 +84,179 @@
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use egui::{TextureHandle, TextureId};
 use horizon_core::conversation_assets::ImageLoadFailure;
 use horizon_core::picture::PreviewPicture;
 
+use super::super::embed::{ImageEmbedPaintState, PlaceholderVisual, SHIMMER_REPAINT_INTERVAL};
 use super::super::image_budget::{MAX_REDECODES_PER_IMAGE_PER_WINDOW, REDECODE_WINDOW};
+
+/// Delay before showing the loading picture skeleton so fast loads (< 120 ms)
+/// never flash.
+pub const LOADING_SHOW_DELAY_SECS: f64 = 0.120;
+
+/// Minimum dwell time once the loading picture skeleton becomes visible
+/// (250 ms) so loads finishing just after 120 ms never flicker.
+pub const LOADING_MIN_VISIBLE_SECS: f64 = 0.250;
+
+/// Floating-point tolerance (1 microsecond) so stepped-clock boundary checks at
+/// exact `started_at + 0.120` or `shown_at + 0.250` never miss by `1e-16` s.
+const GATE_TIME_EPSILON_SECS: f64 = 1e-6;
+
+/// Output of advancing [`PlaceholderLoadingGate`] for one visible frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoadingGateOutput {
+    /// Whether the loading skeleton is visible on this frame.
+    pub visible: bool,
+    /// Optional delay after which the UI should wake to cross the 120 ms delay,
+    /// advance the shimmer, or finish the 250 ms minimum dwell. `None` when
+    /// idle or when reduced motion suppresses shimmer repaints.
+    pub next_wake: Option<Duration>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+enum LoadingGatePhase {
+    #[default]
+    Idle,
+    Pending {
+        started_at: f64,
+    },
+    Visible {
+        shown_at: f64,
+    },
+}
+
+/// Deterministic stepped-clock anti-flash gate for picture placeholders: shown
+/// only after [`LOADING_SHOW_DELAY_SECS`] (120 ms), then held visible for at
+/// least [`LOADING_MIN_VISIBLE_SECS`] (250 ms).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PlaceholderLoadingGate {
+    phase: LoadingGatePhase,
+}
+
+impl PlaceholderLoadingGate {
+    pub const fn reset(&mut self) {
+        self.phase = LoadingGatePhase::Idle;
+    }
+
+    #[must_use]
+    pub fn update(&mut self, loading: bool, now_secs: f64, reduced_motion: bool) -> LoadingGateOutput {
+        let now = if now_secs.is_finite() { now_secs } else { 0.0 };
+        match self.phase {
+            LoadingGatePhase::Idle => {
+                if loading {
+                    self.phase = LoadingGatePhase::Pending { started_at: now };
+                    LoadingGateOutput {
+                        visible: false,
+                        next_wake: Some(Duration::from_secs_f64(LOADING_SHOW_DELAY_SECS)),
+                    }
+                } else {
+                    LoadingGateOutput {
+                        visible: false,
+                        next_wake: None,
+                    }
+                }
+            }
+            LoadingGatePhase::Pending { started_at } => {
+                if !loading {
+                    self.phase = LoadingGatePhase::Idle;
+                    return LoadingGateOutput {
+                        visible: false,
+                        next_wake: None,
+                    };
+                }
+                if now < started_at {
+                    self.phase = LoadingGatePhase::Pending { started_at: now };
+                    return LoadingGateOutput {
+                        visible: false,
+                        next_wake: Some(Duration::from_secs_f64(LOADING_SHOW_DELAY_SECS)),
+                    };
+                }
+                let elapsed = now - started_at;
+                if elapsed + GATE_TIME_EPSILON_SECS >= LOADING_SHOW_DELAY_SECS {
+                    self.phase = LoadingGatePhase::Visible { shown_at: now };
+                    LoadingGateOutput {
+                        visible: true,
+                        next_wake: (!reduced_motion).then_some(SHIMMER_REPAINT_INTERVAL),
+                    }
+                } else {
+                    let remaining = (LOADING_SHOW_DELAY_SECS - elapsed).max(0.001);
+                    LoadingGateOutput {
+                        visible: false,
+                        next_wake: Some(Duration::from_secs_f64(remaining)),
+                    }
+                }
+            }
+            LoadingGatePhase::Visible { shown_at } => {
+                if loading {
+                    if now < shown_at {
+                        self.phase = LoadingGatePhase::Visible { shown_at: now };
+                    }
+                    LoadingGateOutput {
+                        visible: true,
+                        next_wake: (!reduced_motion).then_some(SHIMMER_REPAINT_INTERVAL),
+                    }
+                } else if now < shown_at || (now - shown_at) + GATE_TIME_EPSILON_SECS >= LOADING_MIN_VISIBLE_SECS {
+                    self.phase = LoadingGatePhase::Idle;
+                    LoadingGateOutput {
+                        visible: false,
+                        next_wake: None,
+                    }
+                } else {
+                    let remaining = (LOADING_MIN_VISIBLE_SECS - (now - shown_at)).max(0.001);
+                    LoadingGateOutput {
+                        visible: true,
+                        next_wake: Some(Duration::from_secs_f64(remaining)),
+                    }
+                }
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn is_visible_at(&self, loading: bool, now_secs: f64) -> bool {
+        let now = if now_secs.is_finite() { now_secs } else { 0.0 };
+        match self.phase {
+            LoadingGatePhase::Idle => false,
+            LoadingGatePhase::Pending { started_at } => {
+                loading && now >= started_at && (now - started_at) + GATE_TIME_EPSILON_SECS >= LOADING_SHOW_DELAY_SECS
+            }
+            LoadingGatePhase::Visible { shown_at } => {
+                loading || (now >= shown_at && (now - shown_at) + GATE_TIME_EPSILON_SECS < LOADING_MIN_VISIBLE_SECS)
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn is_dwelling_at(&self, now_secs: f64) -> bool {
+        let now = if now_secs.is_finite() { now_secs } else { 0.0 };
+        matches!(
+            self.phase,
+            LoadingGatePhase::Visible { shown_at }
+                if now >= shown_at && (now - shown_at) + GATE_TIME_EPSILON_SECS < LOADING_MIN_VISIBLE_SECS
+        )
+    }
+
+    #[must_use]
+    pub fn is_in_anti_flash_delay(&self, loading: bool, now_secs: f64) -> bool {
+        let now = if now_secs.is_finite() { now_secs } else { 0.0 };
+        match self.phase {
+            LoadingGatePhase::Idle => loading,
+            LoadingGatePhase::Pending { started_at } => {
+                loading && (now < started_at || (now - started_at) + GATE_TIME_EPSILON_SECS < LOADING_SHOW_DELAY_SECS)
+            }
+            LoadingGatePhase::Visible { .. } => false,
+        }
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub const fn is_visible(&self) -> bool {
+        matches!(self.phase, LoadingGatePhase::Visible { .. })
+    }
+}
 
 pub(super) struct UploadedTexture {
     pub(super) texture: TextureHandle,
@@ -189,6 +355,7 @@ pub(super) struct ImageEntry {
     /// Transient failures in sequence since the last decoded picture, refetch or wake.
     pub(super) transient_attempts: u8,
     pub(super) recent_decodes: [Option<Instant>; MAX_REDECODES_PER_IMAGE_PER_WINDOW as usize],
+    pub(super) loading_gate: PlaceholderLoadingGate,
 }
 
 impl ImageEntry {
@@ -201,6 +368,9 @@ impl ImageEntry {
             last_used_frame: frame,
             transient_attempts: 0,
             recent_decodes: [None; MAX_REDECODES_PER_IMAGE_PER_WINDOW as usize],
+            loading_gate: PlaceholderLoadingGate {
+                phase: LoadingGatePhase::Idle,
+            },
         }
     }
 
@@ -232,6 +402,55 @@ impl ImageEntry {
         }
     }
 
+    /// Derive the full [`ImageEmbedPaintState`] (including the anti-flash
+    /// loading visual and dwell) for this entry at `frame_time_secs`.
+    pub(super) fn paint_state(
+        &self,
+        hint_size: Option<[u32; 2]>,
+        frame_time_secs: f64,
+        reduced_motion: bool,
+    ) -> ImageEmbedPaintState {
+        let box_size = self.known_size.or(hint_size);
+        match self.paint() {
+            EntryPaint::FailureTile(failure) => ImageEmbedPaintState::Failed(failure),
+            EntryPaint::Picture(texture_id) => {
+                if self.loading_gate.is_dwelling_at(frame_time_secs) {
+                    ImageEmbedPaintState::Placeholder {
+                        known_size: box_size,
+                        byte_len: self.byte_len,
+                        visual: PlaceholderVisual::Loading { shimmer: false },
+                    }
+                } else {
+                    ImageEmbedPaintState::Ready {
+                        texture_id,
+                        file_size: box_size.unwrap_or([1, 1]),
+                        byte_len: self.byte_len,
+                    }
+                }
+            }
+            EntryPaint::Placeholder => {
+                let loading_or_handoff = self.is_loading_or_handoff();
+                let visual = if self.loading_gate.is_visible_at(loading_or_handoff, frame_time_secs) {
+                    PlaceholderVisual::Loading {
+                        shimmer: self.is_loading_placeholder() && !reduced_motion,
+                    }
+                } else if self
+                    .loading_gate
+                    .is_in_anti_flash_delay(loading_or_handoff, frame_time_secs)
+                {
+                    PlaceholderVisual::AntiFlashDelay
+                } else {
+                    PlaceholderVisual::Static
+                };
+                ImageEmbedPaintState::Placeholder {
+                    known_size: box_size,
+                    byte_len: self.byte_len,
+                    visual,
+                }
+            }
+        }
+    }
+
     /// The cancel flag of the request in flight, if the phase has one.
     pub(super) const fn in_flight_cancel(&self) -> Option<&Arc<AtomicBool>> {
         match &self.job {
@@ -249,6 +468,51 @@ impl ImageEntry {
 
     pub(super) const fn is_in_flight(&self) -> bool {
         self.in_flight_cancel().is_some()
+    }
+
+    /// `true` while an active off-UI-thread header probe or pixel decode is in
+    /// flight for an entry without an uploaded texture. Maps the old
+    /// `PendingHeader` / `Decoding` shimmer rule to [`EntryJobState`] phases,
+    /// excluding `ReprobingMissing` (which keeps the failure tile).
+    pub(super) const fn is_loading_placeholder(&self) -> bool {
+        match (&self.job, &self.uploaded) {
+            (EntryJobState::Probing { .. } | EntryJobState::Decoding { .. }, None) => true,
+            (
+                EntryJobState::Idle
+                | EntryJobState::ReprobingMissing { .. }
+                | EntryJobState::ReadyToUpload { .. }
+                | EntryJobState::WaitingForBudget
+                | EntryJobState::RetryWait { .. }
+                | EntryJobState::Missing { .. }
+                | EntryJobState::Failed(_),
+                None,
+            )
+            | (_, Some(_)) => false,
+        }
+    }
+
+    /// `true` during `paint_embed` while loading or in a single-frame
+    /// `Header -> Decode` / `Decoded -> Upload` handoff before `end_frame`
+    /// settles the next phase, preventing one-frame placeholder flicker.
+    pub(super) const fn is_loading_or_handoff(&self) -> bool {
+        match (&self.job, &self.uploaded) {
+            (
+                EntryJobState::Probing { .. }
+                | EntryJobState::Decoding { .. }
+                | EntryJobState::ReadyToUpload { .. }
+                | EntryJobState::Idle,
+                None,
+            ) => true,
+            (
+                EntryJobState::ReprobingMissing { .. }
+                | EntryJobState::WaitingForBudget
+                | EntryJobState::RetryWait { .. }
+                | EntryJobState::Missing { .. }
+                | EntryJobState::Failed(_),
+                None,
+            )
+            | (_, Some(_)) => false,
+        }
     }
 
     /// `true` for `RetryWait`, `Missing` and `Failed`: phases that scheduling does not leave

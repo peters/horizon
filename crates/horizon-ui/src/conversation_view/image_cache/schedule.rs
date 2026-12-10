@@ -2,7 +2,7 @@
 //! scheduling for [`ConversationImageCache`].
 
 use std::sync::atomic::Ordering;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use horizon_conversation::AssetRef;
 use horizon_core::conversation_assets::ImageLoadPhase;
@@ -11,7 +11,7 @@ use super::super::image_budget::{
     MAX_DECODE_REQUESTS_PER_FRAME, PlannedImageTarget, VisibleImageDemand, plan_visible_targets,
     should_redecode_for_target,
 };
-use super::{ConversationImageCache, EntryJobState, ImageEntry, MAX_IN_FLIGHT_DECODES};
+use super::{ConversationImageCache, EntryJobState, EntryPaint, ImageEntry, MAX_IN_FLIGHT_DECODES};
 
 /// A transient failure asks for its own repaint at the retry time only this many times in
 /// sequence. After that, the retry waits for a frame that another cause paints.
@@ -55,6 +55,7 @@ impl ConversationImageCache {
             if self.visible_this_frame.contains_key(asset) {
                 continue;
             }
+            entry.loading_gate.reset();
             match &entry.job {
                 EntryJobState::Probing { cancel, .. }
                 | EntryJobState::ReprobingMissing { cancel, .. }
@@ -554,6 +555,42 @@ impl ConversationImageCache {
                 self.stats.evictions = self.stats.evictions.saturating_add(1);
                 self.stats.texture_bytes_used = self.texture_bytes_used;
             }
+        }
+    }
+
+    /// Advance the anti-flash loading gate for each visible on-screen picture
+    /// entry and schedule at most one `request_repaint_after` when a delay,
+    /// active shimmer (without reduced motion), or minimum dwell wake is due.
+    pub(super) fn sync_visible_loading_gates(&mut self) {
+        let now_secs = self.frame_time_secs;
+        let reduced_motion = self.reduced_motion;
+        let mut min_wake: Option<Duration> = None;
+
+        for asset in &self.visible_order {
+            let painted_on_screen = self
+                .visible_this_frame
+                .get(asset)
+                .is_some_and(|req| req.painted_on_screen);
+            let Some(entry) = self.entries.get_mut(asset) else {
+                continue;
+            };
+            if !painted_on_screen || matches!(entry.paint(), EntryPaint::FailureTile(_)) {
+                entry.loading_gate.reset();
+                continue;
+            }
+            let out = entry
+                .loading_gate
+                .update(entry.is_loading_placeholder(), now_secs, reduced_motion);
+            if let Some(delay) = out.next_wake {
+                min_wake = Some(min_wake.map_or(delay, |prev| prev.min(delay)));
+            }
+        }
+
+        if let Some(delay) = min_wake
+            && let Some(ctx) = &self.frame_ctx
+        {
+            self.stats.repaint_requests = self.stats.repaint_requests.saturating_add(1);
+            ctx.request_repaint_after(delay);
         }
     }
 }

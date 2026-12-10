@@ -305,8 +305,10 @@ the full document in each frame and has no block model.
   only the **Copy** control in its header. Every horizontally scrollable code
   block or permission command box shows a visible horizontal scrollbar and a
   right-edge fade cue whenever a line exceeds the box width.
-- There is no animation loop. The status line changes only when the terminal
-  changes.
+- There is no continuous animation loop. The status line changes only when the
+  terminal changes, and the picture loading placeholder shimmers on a bounded
+  32 ms cadence only while a visible picture is actively probing or decoding
+  (stopped when idle, settled, failed, off screen, or under reduced motion).
 
 #### Scroll anchor (`virtual_list` and `premeasure`)
 
@@ -662,9 +664,22 @@ sizes a picture from its original pixel dimensions (`original_width` x
   centered reading column (at most `720` logical points wide), never upscale
   beyond `1` logical point per file pixel (at most `2` screen pixels per file
   pixel on a 2x display), and bound the box height to `[64, 420]` logical
-  points (scaled by canvas zoom). When `embed.width` and `embed.height` are
-  present in the document, reserve this exact height before picture bytes
-  arrive so layout does not jump.
+  points (scaled by canvas zoom). One helper (`embed::image_embed_total_height`
+  with `IMAGE_CAPTION_HEIGHT = 26.0` pt and integer logical-point rounding) and
+  the shared container width helpers in `blocks.rs` compute the exact height
+  for the actual column width across `virtual_list/estimate.rs` (consulting
+  `EmbedPainter::known_image_size`), `measure_image_embed_height`, placeholder
+  paint, and decoded picture paint so layout shift is 0 px whenever dimensions
+  are known. Unknown-size pictures use a fixed `188.0` pt placeholder at 1x
+  (`[-96, +260]` pt bounded shift; above-viewport growth preserves the anchor
+  through `CONV-61`). While an entry without an uploaded texture is actively
+  probing or decoding (`Probing` or `Decoding`, excluding `ReprobingMissing`),
+  `PlaceholderLoadingGate` shows a rounded-8 skeleton (`BORDER_SUBTLE` 1 px
+  border, `blend(PANEL_BG_ALT, FG, 0.03..=0.09)` over a `1.4 s` shimmer wave,
+  and `FG_SOFT` captions meeting 4.5:1 contrast in both Dark and Light themes)
+  only after `120 ms` and holds it for at least `250 ms`. Shimmer repaints
+  (`32 ms`) run only while loading and painted on screen and stop under reduced
+  motion (`style.animation_time <= 0.0`).
 - **Standalone picture preview window (from #2382):** size the window body to
   the picture's own pixels at a scale of at most `2` screen pixels per file
   pixel (`max_fit = max(2.0 / pixels_per_point, 1.0)`), cap the window at `90 %`
