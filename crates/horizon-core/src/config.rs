@@ -19,7 +19,7 @@ mod remote_hosts;
 mod sync;
 
 pub use browser_host::{BrowserHostConfig, browser_host, browser_mcp_args, configure_browser_host};
-pub use features::FeaturesConfig;
+pub use features::{ConversationPtyWidthMode, FeaturesConfig};
 pub use presets::PresetConfig;
 use presets::default_presets;
 pub(crate) use presets::{

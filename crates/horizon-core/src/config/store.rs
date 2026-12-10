@@ -755,3 +755,46 @@ fn settings_store_conversation_view_migrates_old_stores_once_and_keeps_v17_false
         "explicit conversation_view = false at v17 must be kept across reloads"
     );
 }
+
+#[test]
+fn settings_store_conversation_pty_width_defaults_on_old_store_and_round_trips() {
+    use super::ConversationPtyWidthMode;
+
+    // 1. Fresh defaults keep follow_panel until the scaled Terminal view lands.
+    assert_eq!(
+        Config::default().features.conversation_pty_width,
+        ConversationPtyWidthMode::FollowPanel
+    );
+
+    // 2. An existing SQLite store whose features row omits conversation_pty_width
+    //    reads as follow_panel without a store version bump.
+    let old_store_home = Home::new();
+    Config::save(&old_store_home.config_path(), &Config::default()).expect("create baseline store");
+    {
+        let conn = rusqlite::Connection::open(old_store_home.store_path()).expect("open sqlite store");
+        conn.execute(
+            "UPDATE settings SET data = ?1 WHERE section = 'features'",
+            rusqlite::params![r#"{"conversation_view":true}"#],
+        )
+        .expect("write features row without conversation_pty_width key");
+    }
+    let loaded_old = old_store_home
+        .load()
+        .expect("load store without conversation_pty_width key");
+    assert_eq!(loaded_old.version, CURRENT_CONFIG_VERSION);
+    assert_eq!(
+        loaded_old.features.conversation_pty_width,
+        ConversationPtyWidthMode::FollowPanel
+    );
+
+    // 3. Both modes round-trip through the SQLite settings store.
+    for mode in [ConversationPtyWidthMode::FollowPanel, ConversationPtyWidthMode::Fixed] {
+        let round_trip_home = Home::new();
+        let mut config = Config::default();
+        config.features.conversation_pty_width = mode;
+        Config::save(&round_trip_home.config_path(), &config).expect("save mode to sqlite store");
+        let reloaded = round_trip_home.load().expect("reload mode from sqlite store");
+        assert_eq!(reloaded.version, CURRENT_CONFIG_VERSION);
+        assert_eq!(reloaded.features.conversation_pty_width, mode);
+    }
+}
