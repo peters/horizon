@@ -368,12 +368,6 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Result: the field returns at once to 1 line.
   12. Resize the panel to 250 points in height.
       Result: the panel stays open with the transcript and composer in view.
-- **CV-70** Open an agent panel in Conversation view with a code block or table
-  that fills the text column. Resize the panel to 476, 700, and 936 points wide.
-  At 476 points, type three lines in the composer. Result: at each width, the
-  left and the right edge of the composer frame align with the left and the
-  right edge of the text column above it within 1 point. Typing three lines
-  grows the composer upward and keeps its two edges aligned.
   13. Click the field.
       Result: the field height clamps to 30 % of the panel body height. The
       transcript and the action row stay visible.
@@ -579,6 +573,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   `PromptDecision::ReplyText`) with zero PTY bytes, and passes direct terminal
   input (option digits, bare Enter, Escape, arrow keys, typed characters) and
   non-paste input from devices without the conversation capability unchanged.
+- **CV-70** Open an agent panel in Conversation view with a code block or table
+  that fills the text column. Resize the panel to 476, 700, and 936 points wide.
+  At 476 points, type three lines in the composer. Result: at each width, the
+  left and the right edge of the composer frame align with the left and the
+  right edge of the text column above it within 1 point. Typing three lines
+  grows the composer upward and keeps its two edges aligned.
 
 ### 6.5 Images and embeds
 
