@@ -591,3 +591,120 @@ fn sync_subscriber_uploads_a_multichunk_file_and_reports_each_refusal() {
     assert!(view.shutdown(Duration::from_secs(2)));
     assert!(publisher.shutdown(Duration::from_secs(2)));
 }
+
+fn seed_scrollback_terminal(cols: u16, rows: u16, target_lines: u64, screen_lines: Vec<String>) -> Terminal {
+    let (term, mirror_h) = Terminal::spawn_synced_mirror(rows, cols, horizon_sync_protocol::MAX_SYNC_SCROLLBACK_LINES);
+    let mut mirror_state = horizon_sync_protocol::PanelMirrorState::new("node-home", "panel-1");
+    let filler = "x".repeat(40);
+    let mut batch_lines = Vec::with_capacity(horizon_sync_protocol::MAX_BATCH_LINES);
+    let mut line_no = 0u64;
+    while line_no < target_lines {
+        batch_lines.clear();
+        let count = (target_lines - line_no).min(horizon_sync_protocol::MAX_BATCH_LINES as u64);
+        for i in 0..count {
+            batch_lines.push(format!("log {:06} {filler}", line_no + i));
+        }
+        let _ = mirror_state.apply_line_log_batch(&horizon_sync_protocol::LineLogBatch {
+            node_id: "node-home".into(),
+            panel_id: "panel-1".into(),
+            epoch: 1,
+            base_line_no: 0,
+            start_line_no: line_no,
+            lines: batch_lines.clone(),
+        });
+        line_no += count;
+    }
+    let _ = mirror_state.apply_screen_snapshot(&horizon_sync_protocol::ScreenSnapshot {
+        node_id: "node-home".into(),
+        panel_id: "panel-1".into(),
+        epoch: 1,
+        screen_rev: 1,
+        base_line_no: 0,
+        tail_line_no: line_no,
+        rows: u32::from(rows),
+        cols: u32::from(cols),
+        cursor_row: 3,
+        cursor_col: 0,
+        cursor_visible: true,
+        lines: screen_lines,
+        input_modes: 0,
+    });
+    assert!(mirror_h.apply_mirror_state(&mirror_state));
+    term
+}
+
+#[test]
+fn sync_panel_file_scans_long_scrollback_off_session_thread() {
+    let dir = TempDir::new().expect("tempdir");
+    let home = dir.path().join("home");
+    let temp = dir.path().join("tmp");
+    let project = home.join("project");
+    let docs = project.join("docs");
+    fs::create_dir_all(&docs).expect("docs");
+    fs::create_dir_all(&temp).expect("temp");
+
+    let mut png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR".to_vec();
+    png.resize(8192, b'P');
+    let shot = docs.join("shot.png");
+    let missing = docs.join("does-not-exist.png");
+    fs::write(&shot, &png).expect("write png");
+
+    let term = seed_scrollback_terminal(
+        250,
+        40,
+        4_000,
+        vec![format!("abs: {}", shot.display()), "rel: docs/shot.png".into()],
+    );
+    assert!(term.history_size() >= 1_000);
+
+    let hub = start_hub(&HubConfig::new(
+        "127.0.0.1:0".parse().expect("addr"),
+        dir.path().join("hub.sqlite"),
+    ))
+    .expect("hub");
+    let url = format!("ws://{}/sync", hub.local_addr());
+    let node_tok = issue_tok(&hub, "dev-home", "Home", DeviceRole::Full, "node-home");
+    let sub_tok = issue_tok(&hub, "dev-away", "Away", DeviceRole::Full, "");
+
+    let mut publisher = start_home_pub(&url, &node_tok, home, temp, &term);
+    publisher.set_allow_panel_file_fetch(true);
+    let mut sub = start_sub(
+        &url,
+        &sub_tok,
+        dir.path().join("away.sqlite"),
+        "dev-away",
+        SyncDeviceRole::Full,
+    );
+    assert!(wait_until(Duration::from_secs(3), || {
+        sub.supports_panel_file_fetch()
+    }));
+
+    let wait = Duration::from_secs(5);
+
+    // 1. Existing absolute path (newest-first hit on off-session worker)
+    let fetched_abs = sub
+        .request_panel_file("node-home", "panel-1", &shot.to_string_lossy())
+        .expect("start abs")
+        .recv_timeout(wait)
+        .expect("fetch abs");
+    assert_eq!(fetched_abs.bytes, png);
+
+    // 2. Relative path stays refused on the home
+    let rel_err = sub
+        .request_panel_file("node-home", "panel-1", "docs/shot.png")
+        .expect("start rel")
+        .recv_timeout(wait)
+        .expect_err("relative path must refuse");
+    assert_eq!(rel_err, PanelFileFetchError::Refused);
+
+    // 3. Missing absolute path (forces full bounded scrollback scan on off-session worker)
+    let missing_err = sub
+        .request_panel_file("node-home", "panel-1", &missing.to_string_lossy())
+        .expect("start missing")
+        .recv_timeout(wait)
+        .expect_err("missing must refuse");
+    assert_eq!(missing_err, PanelFileFetchError::Refused);
+
+    assert!(sub.shutdown(Duration::from_secs(2)));
+    assert!(publisher.shutdown(Duration::from_secs(2)));
+}

@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-core/src/sync/conversation/**"
+applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-ui/src/terminal_widget/input/keyboard.rs,crates/horizon-core/src/sync/conversation/**"
 ---
 
 # Trust boundary of the conversation reader and renderer
@@ -122,7 +122,15 @@ workstation. The receiver examines the block again.
   immediately after a redrawn banner while no prose block is active (skipping
   only an immediately following muted `Earlier messages are saved in ...` line),
   and `/compact` + `⎿ Compacted` echoes drop only at column 0 outside code
-  fences with muted/dim cells. Ink viewport redraw deduplication drops an
+  fences with muted/dim cells. A Claude Code local command echo (`❯ /model`,
+  `❯ /effort`, `❯ /config`, `❯ /status`) and its result row are hidden, and the
+  result changes the model chip, only when the echo is a column-0 row on the
+  prompt band with a known command and the result row has the recorded hook
+  structure. The reader relies on the layout of the program here: Claude Code
+  indents each row of tool output and each continuation row of an answer, so
+  quoted or tool-printed text cannot be at column 0 on the prompt band. The same
+  text on those indents, in a code fence, or in a person message stays visible
+  and does not change the chip. Ink viewport redraw deduplication drops an
   earlier turn frame only when every block of the earlier frame is preserved in
   order in the later frame and a proved redraw signal holds (an incomplete turn
   with no completion status, a shared completion status, or a tool-only
@@ -131,7 +139,40 @@ workstation. The receiver examines the block again.
   alone. A dropped Codex dim line must have `DIM` or `Ansi(8)` on every visible
   character and match `Worked for <duration> • <clock>` (or `·`). It must also
   sit outside fenced code and quotes, stand alone between blank lines or window
-  edges, with at most 2 spaces before it.
+  edges, with at most 2 spaces before it. In all supported readers
+  (`horizon_conversation::reader::live_status`), working state is derived only
+  by position and positive structure in each program's live region directly
+  above or below the input box, never by matching status text mid-body. Live
+  status rows count only at the isolated final non-empty row directly above the
+  input box (outside code fences, quotes, answers, and tool results) matching
+  that program's recorded positive structure (in Claude Code, including any
+  contiguous indented `⎿` or todo sub-lines under the column-0 spinner row,
+  ended by a blank or column-0 row, and accepting ASCII `*` when it carries a
+  Unicode ellipsis `…` and either ends there or carries a parenthesised timer,
+  token, interrupt, thinking, or hook clause), and a completed turn marker
+  (`Worked for <duration> • <clock>` / `· <clock>`, `▸ Worked for ...`,
+  `✻ Worked for ...`, `▸ Thought for ...`, `○ Thought for ...`, `▣ ...`) or
+  idle `? for shortcuts` footer below it always wins. Stated limit: a bare
+  column-0 `* Loading…` (Unicode ellipsis with no parenthesised clause) or
+  `* Loading… (5s)` placed directly above an idle Claude Code input box with no
+  completed summary below is structurally identical to a real `*` spinner frame
+  and reports `Working` (**Send** returns 2 s after a **Stop**, see below), whereas
+  indented `* ` bullets, `* Working...`, and `* Loading… (see below)` stay idle
+  and remain in the transcript. In Claude Code and Codex, footer busy detection
+  (`has_claude_interrupt_footer`, `has_codex_interrupt_footer`) inspects only
+  lines below the input box when `has_conversation_form` is true, `doc.status`
+  is `None`, no completed turn marker ends the body, and no trailing permission
+  prompt or question is open. It sets active `Working…` status only when a
+  footer segment (split on `"  "` or `·`, case-insensitive) equals
+  `esc to interrupt`, no footer segment equals `? for shortcuts`, and the line
+  does not start with a conversation or prompt prefix (`• `, `● `, `⏺ `, `› `,
+  `❯ `, `└`, `⎿`). Wrapped drafts inside the input box and idle answers
+  containing spinner glyphs or `esc to interrupt` in prose, quotes, tool
+  results, or code blocks stay idle and keep their text verbatim. In
+  `horizon-core`, `detect_agent_status_from_bottom_lines` scans the bottom
+  visible terminal rows in reverse and stops before any completed turn marker so
+  spinner glyphs inside an already-finished answer cannot flip `AgentStatus` to
+  `Working`.
 
 ## What the crate does not guarantee
 
@@ -446,9 +487,61 @@ until validated.
   when a permission prompt opens before the delayed `\r` fires), the remaining
   steps are dropped with a visible inline reason and the snapshotted
   `ComposerDraft` (text and attachments) is restored so typed text is never
-  lost silently. Stop, forwarded keys, question-card actions, and
-  permission-card answers emit only the fixed bytes permitted by that state and
-  card form.
+  lost silently. `derive_agent_state_with_status` derives
+  `PanelAgentState::Working` from three sources: a position-verified live
+  status row directly above the input box, a live `esc to interrupt` footer
+  below the input box with no spinner row, or panel `AgentStatus::Working`
+  when no higher-precedence state (`Exited`, `AlternateScreen`,
+  `PermissionOpen`, `OverlayOpen`, or `QuestionOpen`) or completed turn summary
+  is active. `AgentStatus::Idle` does not promote `WaitingForInput` to
+  `Working`, and `detect_agent_status_from_bottom_lines` stops before completed
+  turn markers. Clicking **Stop** keeps keyboard focus where it was (the
+  composer stays focused if it held focus). While `Working`, clicking **Stop**
+  or pressing plain `Esc` (with or without a draft) emits
+  `ComposerAction::Interrupt` and keeps the draft. One per-panel `StopGuard`,
+  which `ConversationSource` in `horizon-core` owns, holds the record of the
+  last Stop: the last interrupt-like key (the **Stop** control, `Esc` in any
+  encoding, or `Ctrl+C`) that the composer wrote while it showed `Working`.
+  The pure function `decide_interrupt` makes the decision for each
+  interrupt-like key from the time, the time of the last Stop, and the path
+  (`InterruptPath`), with a total match. `classify_interrupt_like_action`
+  gives each key class the same path value, so the decision cannot be
+  different for `Esc`, `Ctrl+C`, and the **Stop** control. For
+  `STOP_POST_COOLDOWN` (600 ms) after a Stop, (a) each further `Esc`,
+  `Ctrl+C`, and **Stop** writes zero bytes on every local input path of the
+  panel (composer key dispatch, the **Stop** control, and the panel terminal
+  keyboard handler in Conversation view and in Terminal view, including Kitty
+  `Esc` and `Ctrl+C` press and release sequences), for every agent kind, while
+  the agent works and after it returns to idle. A key that writes zero bytes
+  does not move the window. `Esc` or `Ctrl+C` to an open permission card,
+  question card, or agent overlay (`InterruptPath::CardOrOverlay`) is written
+  at once, and keys that are not interrupt-like are not changed. (b) The
+  **Send** button is painted disabled and ignores clicks, so a click on the
+  place of **Stop** cannot send a restored prompt. (c) `Enter` sends, unless
+  Stop restored the stopped prompt in that window. A text edit by the person
+  permits **Send** and `Enter` again at once and does not end (a). After the
+  window, the next interrupt-like key is written again, and only a Stop
+  starts a new window. The guard has no phases and reads no derived agent
+  state after the Stop. No code must advance it for each frame, so a view
+  that does not render, a view switch, or a turn that starts in Terminal view
+  cannot make **Stop** write zero bytes after the window. With no Stop from
+  the composer, the guard changes no key. If the document shows the same
+  working status text and the panel is quiet (`AgentStatus::Idle`)
+  `STOP_FALLBACK_RELEASE_AFTER` (2 s) after a Stop,
+  `StopGuard::effective_agent_state` gives `WaitingForInput` (**Send**), so a
+  wrong working state does not prevent a send. This rule is a pure function of
+  the record of the last Stop. It changes the shown state only and never makes
+  a key write zero bytes. Stated limits: (1) a second **Stop** more than
+  600 ms after the first is written while the composer still shows `Working`,
+  also when the working state is wrong and the agent is idle; (2) keys through
+  the terminal keyboard handler with no Stop from the composer are not
+  guarded, which is the usual terminal behavior; (3) the **Send** rule
+  compares the working status text with the text at the last Stop, so a later
+  turn that shows the same text while `AgentStatus` is `Idle` also shows
+  **Send** until the text changes. While `Idle` with a draft, plain
+  `Esc` writes zero bytes. Stop, forwarded keys, question-card
+  actions, and permission-card answers emit only the fixed bytes permitted by
+  that state and card form.
 - **Permission prompt display and unknown-prompt safety net.** Terminal text
   inside a permission prompt (command, environment, agent description, diff,
   structured fields, plan Markdown, path, title, option labels) is untrusted
@@ -509,13 +602,18 @@ until validated.
   menu card, and every other form maps to `QuestionCardForm::Fallback`; both
   offer **Open terminal view**. Interactive
   agent overlays and pickers
-  (such as Claude Code `/model`, expanded `More models`, and `/status`, and
-  Codex `/model` `Select Model and Effort` and `Select Reasoning Level`) map to
+  (such as Claude Code `/model`, expanded `More models`, `/status`, and
+  bordered navigation overlays like `Rewind` with `to navigate`,
+  `Enter to continue`, and `Esc to cancel`, and Codex `/model` `Select Model
+  and Effort` and `Select Reasoning Level`) map to
   `PermissionPromptKind::AgentOverlay` (`PanelAgentState::OverlayOpen`), which
   trims the overlay lines out of the conversation body, refuses free text,
   digits, Enter, slash popup, model control, and away composer submits, allows
   `Esc` (even with draft text, keeping the draft) and `Ctrl+C` (empty draft),
-  and offers **Open terminal view** on a neutral card.
+  and offers **Open terminal view** on a neutral card. Bordered navigation
+  overlays require a horizontal rule above the title and a non-question title;
+  unbordered prompts or prompts whose title ends with `?` stay
+  `PermissionPromptKind::Unknown` or map to the typed permission classifier.
   State-blocking composer refusals clear automatically when the panel leaves that
   state. Any other prompt-like screen whose exact form is not recognized maps to
   `PermissionPromptKind::Unknown`

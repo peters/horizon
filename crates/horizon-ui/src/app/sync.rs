@@ -167,6 +167,10 @@ impl SyncController {
             .find_map(|(key, &(pid, _, _))| (pid == panel_id).then(|| key.clone()))
     }
 
+    pub(in crate::app) fn subscriber(&self) -> Option<&SyncSubscriber> {
+        self.pub_sub.1.as_ref()
+    }
+
     /// Whether this device is connected and the last board summary shows the
     /// home `node_id` online, so a board action can reach it now.
     pub(in crate::app) fn home_node_reachable(&self, node_id: &str) -> bool {

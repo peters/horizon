@@ -1,0 +1,22 @@
+❯ Run python3 -c "import time; time.sleep(16); print('draft12-done')"
+
+● Bash(python3 -c "import time; time.sleep(16); print('draft12-done')")
+
+* Bootstrapping… (5s · ↓ 21 tokens)
+  ⎿  Tip: Use /help to see available commands
+
+────────────────────────────────────────────────────────────────────────────────
+❯ own draft line 1
+  own draft line 2
+  own draft line 3
+  own draft line 4
+  own draft line 5
+  own draft line 6
+  own draft line 7
+  own draft line 8
+  own draft line 9
+  own draft line 10
+  own draft line 11
+  own draft line 12
+────────────────────────────────────────────────────────────────────────────────
+  ▸▸ auto mode on (shift+tab to cycle)                      ctrl+g to edit in Vim

@@ -23,6 +23,7 @@ mod pairing_qr;
 mod panel_file;
 mod panel_file_client;
 mod panel_file_refuse;
+mod panel_file_worker;
 mod panel_upload;
 mod panel_upload_client;
 mod predict;
@@ -123,8 +124,12 @@ pub use self::repo_clone_node::{
     SyncRepoCloneWorkspaceRequest,
 };
 pub use self::subscriber::{
-    DEAD_LINK_PROBE_RTT_MULTIPLIER, DEAD_LINK_REASON_MESSAGE, DeadLinkReason, MAX_ACK_PROBE_AFTER, MAX_SCHEDULE_STEPS,
-    MIN_ACK_PROBE_AFTER, ScheduleStep, ScheduleStepStatus, SimulatedLinkRequest, SimulatedLinkStatus, SyncSubscriber,
+    AwayPictureBoxSource, AwayPictureContent, AwayPictureContentAction, AwayPictureContentEvent,
+    AwayPictureContentTransition, CONVERSATION_PICTURE_REQUEST_TIMEOUT, ConversationPictureAbortReason,
+    ConversationPictureClientHandle, ConversationPictureDelivery, ConversationPictureFetchRequest,
+    ConversationPictureResult, DEAD_LINK_PROBE_RTT_MULTIPLIER, DEAD_LINK_REASON_MESSAGE, DeadLinkReason,
+    MAX_ACK_PROBE_AFTER, MAX_OUTBOUND_PICTURE_FRAMES, MAX_SCHEDULE_STEPS, MIN_ACK_PROBE_AFTER, ScheduleStep,
+    ScheduleStepStatus, SimulatedLinkRequest, SimulatedLinkStatus, SyncSubscriber, away_picture_content_transition,
 };
 pub use crate::config::{
     DeviceMirrorConfig, DeviceMirrorVideoCodec, MAX_SAVED_HOMES, SavedHome, SyncMode, SyncRole, normalize_home_ws_url,

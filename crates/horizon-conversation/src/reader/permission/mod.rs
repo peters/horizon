@@ -11,6 +11,7 @@ use crate::model::{
     AgentKind, DocumentLimits, PermissionPrompt, PermissionPromptCode, PermissionPromptField, PermissionPromptKind,
     PermissionPromptOption,
 };
+use crate::reader::claude::history::ClaudeLinePositions;
 use crate::reader::common::{STATUS_GLYPHS, is_border, is_hint_line, trim_spaces};
 use crate::reader::input::{ReaderLimits, TerminalLine, clamp_utf8};
 
@@ -39,6 +40,20 @@ pub(crate) fn extract_trailing_permission(
     terminal_slice: &[TerminalLine],
     plain_slice: &[String],
 ) -> Option<(usize, PermissionPrompt)> {
+    let claude_positions = (kind == AgentKind::Claude)
+        .then(|| ClaudeLinePositions::classify(plain_slice, terminal_slice, plain_slice.len()));
+    extract_trailing_permission_with_claude_positions(kind, terminal_slice, plain_slice, claude_positions.as_ref())
+}
+
+/// Extract a trailing permission or approval prompt using a precomputed
+/// [`ClaudeLinePositions`] pass when `kind == AgentKind::Claude`.
+#[must_use]
+pub(crate) fn extract_trailing_permission_with_claude_positions(
+    kind: AgentKind,
+    terminal_slice: &[TerminalLine],
+    plain_slice: &[String],
+    claude_positions: Option<&ClaudeLinePositions>,
+) -> Option<(usize, PermissionPrompt)> {
     let last_idx = plain_slice
         .iter()
         .rposition(|l| !l.trim().is_empty() && !is_border(l))?;
@@ -56,7 +71,7 @@ pub(crate) fn extract_trailing_permission(
 
     match kind {
         AgentKind::Claude => {
-            if let Some((rel_start, overlay)) = parse_claude_agent_overlay(tail) {
+            if let Some((rel_start, overlay)) = parse_claude_agent_overlay(tail, tail_start, claude_positions) {
                 return Some((tail_start + rel_start, overlay));
             }
             if let Some((rel_start, prompt)) = parse_claude_permission(tail, term_tail) {
@@ -250,6 +265,22 @@ fn is_prompt_key_hint_line(line: &str) -> bool {
         || (lower.contains("to navigate") && lower.contains("cancel"))
 }
 
+/// Earliest line index in `lines[..body_end]` that a future trailing
+/// permission prompt or agent overlay (including Rewind, up to
+/// [`TAIL_SCAN_LIMIT`] = 80 lines plus preceding blank/border lines) could
+/// consume when more lines are appended after `body_end`.
+#[must_use]
+pub(crate) fn permission_tail_lookback_start(kind: AgentKind, lines: &[String], body_end: usize) -> usize {
+    if body_end == 0 {
+        return 0;
+    }
+    let mut start = permission_tail_start(kind, lines, body_end - 1);
+    while start > 0 && (lines[start - 1].is_empty() || is_border(&lines[start - 1])) {
+        start -= 1;
+    }
+    start
+}
+
 fn permission_tail_start(kind: AgentKind, lines: &[String], last_idx: usize) -> usize {
     let win = last_idx.saturating_sub(TAIL_SCAN_LIMIT);
     (win..=last_idx)
@@ -282,11 +313,21 @@ fn permission_tail_start(kind: AgentKind, lines: &[String], last_idx: usize) -> 
         .map_or(win, |i| i + 1)
 }
 
-fn parse_claude_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPrompt)> {
+fn parse_claude_agent_overlay(
+    tail: &[String],
+    tail_start: usize,
+    claude_positions: Option<&ClaudeLinePositions>,
+) -> Option<(usize, PermissionPrompt)> {
     let last_idx = tail.iter().rposition(|l| !l.trim().is_empty() && !is_border(l))?;
+    if claude_positions.is_some_and(|pos| !pos.is_boundary_or_preamble(tail_start + last_idx)) {
+        return None;
+    }
     let last_lower = trim_spaces(&tail[last_idx]).to_lowercase();
 
     let is_close_overlay_footer = last_lower.contains("esc to close");
+    let is_nav_continue_overlay_footer = last_lower.contains("esc to cancel")
+        && last_lower.contains("to navigate")
+        && last_lower.contains("enter to continue");
     let is_picker_overlay_footer = last_lower.contains("esc to cancel")
         && (last_lower.contains("enter to save")
             || last_lower.contains("enter to collapse")
@@ -295,7 +336,7 @@ fn parse_claude_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPromp
             || last_lower.contains("←/→ to adjust")
             || last_lower.contains("←/→ to switch"));
 
-    if !is_close_overlay_footer && !is_picker_overlay_footer {
+    if !is_close_overlay_footer && !is_nav_continue_overlay_footer && !is_picker_overlay_footer {
         return None;
     }
     if last_lower.contains("enter to select") {
@@ -303,11 +344,18 @@ fn parse_claude_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPromp
     }
 
     let border_idx = tail[..last_idx].iter().rposition(|l| is_border(l));
-    if is_close_overlay_footer && border_idx.is_none() {
+    if (is_close_overlay_footer || is_nav_continue_overlay_footer)
+        && !border_idx.is_some_and(|b| {
+            !tail[b].starts_with(' ') && claude_positions.is_none_or(|pos| pos.is_boundary_or_preamble(tail_start + b))
+        })
+    {
         return None;
     }
     let content_start_search = border_idx.map_or(0, |b| b + 1);
     let title_idx = (content_start_search..last_idx).find(|&i| !tail[i].trim().is_empty() && !is_border(&tail[i]))?;
+    if claude_positions.is_some_and(|pos| !pos.is_boundary_or_preamble(tail_start + title_idx)) {
+        return None;
+    }
     let raw_title = trim_spaces(&tail[title_idx]);
     let title_lower = raw_title.to_lowercase();
 

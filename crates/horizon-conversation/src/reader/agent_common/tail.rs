@@ -5,7 +5,9 @@ use crate::AgentKind;
 use crate::reader::common::{is_border, strip_left, trim_spaces};
 use crate::reader::input::{TerminalLine, display_width};
 
-use super::{full_row_band_bg, is_dim_placeholder, is_heavy_rail, parse_agent_status, strip_heavy_border};
+use crate::reader::live_status::is_live_status_line;
+
+use super::{full_row_band_bg, is_dim_placeholder, is_heavy_rail, strip_heavy_border};
 
 const AGENT_FOOTER_HINTS: &[&str] = &[
     "? for shortcuts",
@@ -254,7 +256,7 @@ pub(crate) fn is_agent_empty_prompt(plain: &str) -> bool {
 /// Return `true` when `plain` is a footer shortcut or session-info hint line.
 #[must_use]
 pub(crate) fn is_agent_footer_hint(plain: &str, kind: AgentKind) -> bool {
-    if parse_agent_status(plain).is_some() {
+    if is_live_status_line(kind, plain) {
         return false;
     }
     let t = trim_spaces(plain);

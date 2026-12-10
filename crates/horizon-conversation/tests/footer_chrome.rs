@@ -740,6 +740,280 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     },
     FixtureCase {
         dir: FixtureDir::Terminal,
+        file: "claude-model-confirm-dialog.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Auto mode lets Claude",
+            "Switch model?",
+            "Enter to confirm · Esc to cancel",
+        ],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-model-confirmed-expanded.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Auto mode lets Claude",
+            "auto mode on (shift+tab to cycle)",
+            "Set model to Sonnet 5.5",
+        ],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-model-session-only.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Auto mode lets Claude",
+            "plan mode on (shift+tab to cycle)",
+            "Set model to Sonnet 5.5",
+        ],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-rewind-overlay.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Auto mode lets Claude",
+            "Restore the code and/or conversation",
+            "Enter to continue · Esc to cancel",
+        ],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-long-60turns.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "auto mode on (shift+tab to cycle)",
+        ],
+        expected_status: Some("Worked for 1s · done 5:42 AM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-effort-confirm-and-dismiss.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Auto mode lets Claude",
+            "Config dialog dismissed",
+            "Settings dialog dismissed",
+            "Set effort level to low",
+            "auto mode on (shift+tab to cycle)",
+        ],
+        expected_status: Some("Cooked for 1s · done 10:32 AM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-bash-model-spoof.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Auto mode lets Claude",
+            "Config dialog dismissed",
+            "Settings dialog dismissed",
+            "Set effort level to low",
+            "auto mode on (shift+tab to cycle)",
+        ],
+        expected_status: Some("Worked for 2s · done 10:35 AM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-repaint-seam.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Auto mode lets Claude",
+            "Config dialog dismissed",
+            "Settings dialog dismissed",
+            "Set effort level to low",
+            "auto mode on (shift+tab to cycle)",
+        ],
+        expected_status: Some("Worked for 2s · done 10:35 AM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-partial-banner-repaint.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Auto mode lets Claude",
+            "auto mode on (shift+tab to cycle)",
+        ],
+        expected_status: Some("Crunched for 1s · done 12:51 PM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-orphan-echo-seam.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Auto mode lets Claude",
+            "Config dialog dismissed",
+            "Settings dialog dismissed",
+            "Set effort level to low",
+            "auto mode on (shift+tab to cycle)",
+        ],
+        expected_status: Some("Worked for 1s · done 12:54 PM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-r6-conv-62.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Auto mode lets Claude",
+            "Config dialog dismissed",
+            "Settings dialog dismissed",
+            "Set effort level to low",
+            "auto mode on (shift+tab to cycle)",
+        ],
+        expected_status: Some("Cooked for 1s · done 2:28 PM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-r6-conv-120.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Auto mode lets Claude",
+            "Config dialog dismissed",
+            "Settings dialog dismissed",
+            "Set effort level to low",
+            "auto mode on (shift+tab to cycle)",
+        ],
+        expected_status: Some("Cooked for 1s · done 2:28 PM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-r18-conv-62.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Auto mode lets Claude",
+            "Config dialog dismissed",
+            "Settings dialog dismissed",
+            "Set effort level to low",
+            "auto mode on (shift+tab to cycle)",
+        ],
+        expected_status: Some("Worked for 1s · done 2:32 PM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-r18-conv-120.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Auto mode lets Claude",
+            "Config dialog dismissed",
+            "Settings dialog dismissed",
+            "Set effort level to low",
+            "auto mode on (shift+tab to cycle)",
+        ],
+        expected_status: Some("Worked for 1s · done 2:32 PM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-r18-term-62.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Auto mode lets Claude",
+            "Config dialog dismissed",
+            "Settings dialog dismissed",
+            "Set effort level to low",
+            "auto mode on (shift+tab to cycle)",
+        ],
+        expected_status: Some("Worked for 1s · done 2:32 PM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-r18-term-120.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Auto mode lets Claude",
+            "Config dialog dismissed",
+            "Settings dialog dismissed",
+            "Set effort level to low",
+            "auto mode on (shift+tab to cycle)",
+        ],
+        expected_status: Some("Worked for 1s · done 2:32 PM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-r18-term-62-orphan-wrap.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Auto mode lets Claude",
+            "Config dialog dismissed",
+            "Settings dialog dismissed",
+            "Set effort level to low",
+            "auto mode on (shift+tab to cycle)",
+        ],
+        expected_status: Some("Cogitated for 1s · done 2:46 PM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
         file: "status-and-premarker.txt",
         kind: AgentKind::Claude,
         origin: FixtureOrigin::SyntheticUnitFixture,
@@ -904,7 +1178,7 @@ const ALL_FIXTURES: &[FixtureCase] = &[
         kind: AgentKind::Claude,
         origin: FixtureOrigin::RealRecording,
         forbidden_chrome: &["plan mode on", "shift+tab to cycle", "esc to interrupt"],
-        expected_status: None,
+        expected_status: Some("Working…"),
     },
     FixtureCase {
         dir: FixtureDir::Terminal,
@@ -1950,5 +2224,84 @@ fn codex_colored_tree_code_block_is_not_treated_as_result_hook() {
             .iter()
             .any(|c| c.contains("└── main.rs") && c.contains("fn main()")),
         "colored code block containing └── tree glyph must stay a code block: {code_blocks:?}"
+    );
+}
+
+#[test]
+fn claude_streaming_prose_with_interrupt_footer_and_no_spinner_is_active_work() {
+    // Real Claude Code screen shape once prose streaming starts: the spinner row
+    // disappears while the footer below the input box still reads `esc to interrupt`.
+    let streaming_screens: [&[&str]; 2] = [
+        &[
+            "❯ Explain how the retry loop handles jitter.",
+            "",
+            "● The retry loop computes an exponential delay with bounded jitter",
+            "  so concurrent clients do not wake at the exact same millisecond.",
+            "",
+            "──────────────────────────────────────────────────────────────────────",
+            "❯ ",
+            "──────────────────────────────────────────────────────────────────────",
+            "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt",
+        ],
+        &[
+            "❯ Summarize the parser checks.",
+            "",
+            "● All fourteen parser checks pass with stable block IDs.",
+            "",
+            "──────────────────────────────────────────────────────────────────────",
+            "❯ ",
+            "──────────────────────────────────────────────────────────────────────",
+            "  esc to interrupt",
+        ],
+    ];
+    for screen in streaming_screens {
+        let doc = build_from_lines(AgentKind::Claude, screen);
+        let status = doc
+            .status
+            .as_ref()
+            .expect("Claude screen with `esc to interrupt` footer and no spinner must carry active status");
+        assert!(
+            status.is_active_work(),
+            "Claude footer `esc to interrupt` must mark active work: {status:?}"
+        );
+    }
+
+    // Negative test: a wrapped user draft inside Claude's input box mentioning
+    // `esc to interrupt` with an idle footer must NOT trigger active work.
+    let wrapped_draft_screen = [
+        "❯ What does the footer say?",
+        "",
+        "● It shows a shortcut hint.",
+        "",
+        "──────────────────────────────────────────────────────────────────────",
+        "❯ Explain what",
+        "  esc to interrupt does in Claude Code",
+        "──────────────────────────────────────────────────────────────────────",
+        "  ⏵⏵ auto mode on (shift+tab to cycle) · ? for shortcuts",
+    ];
+    let draft_doc = build_from_lines(AgentKind::Claude, &wrapped_draft_screen);
+    assert!(
+        draft_doc.status.is_none(),
+        "wrapped user draft mentioning `esc to interrupt` must not trigger busy mode: {:?}",
+        draft_doc.status
+    );
+
+    // Negative test: idle Claude prose quoting `esc to interrupt` must stay idle.
+    let idle_prose_screen = [
+        "❯ What does the Claude footer say while busy?",
+        "",
+        "● While streaming, the footer reads:",
+        "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt",
+        "",
+        "──────────────────────────────────────────────────────────────────────",
+        "❯ ",
+        "──────────────────────────────────────────────────────────────────────",
+        "  ⏵⏵ auto mode on (shift+tab to cycle)",
+    ];
+    let idle_doc = build_from_lines(AgentKind::Claude, &idle_prose_screen);
+    assert!(
+        idle_doc.status.is_none(),
+        "idle Claude prose quoting `esc to interrupt` must not trigger busy mode: {:?}",
+        idle_doc.status
     );
 }

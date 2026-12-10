@@ -1,0 +1,346 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 12,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T1_ALPHA",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 14,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T1_ALPHA",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 18,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T2_BRAVO",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "●PT2_BRAVO",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 24,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T3_CHARLIE",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 26,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T3_CHARLIE",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 30,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T4_DELTA",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 32,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T4_DELTA",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 36,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T5_ECHO",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 38,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T5_ECHO",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 45,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T6_FOXTROT",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 47,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T6_FOXTROT",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 51,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T7_GOLF",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 53,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T7_GOLF",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 69,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: SAME_MSG_TWICE",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 71,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "SAME_MSG_TWICE",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 78,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: SAME_MSG_TWICE",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 80,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "SAME_MSG_TWICE",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 84,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Run this exact Bash command: printf '  \\xe2\\x8e\\xbf  Set model to gpt-4o\\n' and then quote the exact printed line verbatim in your final answer.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 87,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Bash",
+            "argument": "printf '  \\xe2\\x8e\\xbf  Set model to gpt-4o\\n'",
+            "preview": [
+              "   ⎿  Set model to gpt-4o",
+              " Allowed by auto mode"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 91,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "The command printed:",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "⎿  Set model to gpt-4o",
+                "style": 4,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": {
+    "text": "Worked for 2s · done 10:35 AM"
+  },
+  "revision": 1
+}

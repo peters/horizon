@@ -18,7 +18,8 @@ need a real window, a real agent or two machines.
 
 ## 2. Applicability
 
-- Candidate: a build with `features.conversation_view` on.
+- Candidate: a build in its default configuration (`features.conversation_view`
+  defaults to `true`; set it to `false` only for `CV-04`).
 - Platforms: Linux for each task. macOS for the tasks `CV-60` to `CV-63` and
   for one run of `CV-10` and `CV-20`.
 - This procedure does not test: the reader against the recorded files, the
@@ -117,25 +118,28 @@ that names the design.
   lines.` Result: each of the six parts shows as its own block type.
 
 - **CV-17** In the checkout, run
-  `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial --test footer_chrome --test claude_history`.
+  `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial --test footer_chrome --test claude_history --test permission_prompts`.
   Result: the run passes. All recorded captures match with zero skipped,
   adversarial marker and plain-versus-raw checks pass for every family, and
   Claude Code history integrity checks verify start-screen notices (including
-  bounded unknown notices between a redrawn banner and `/clear` or `/compact`),
-  `/model` redraw deduplication, Turn 1 numbered list scrollback, `/compact`,
-  `/clear` (including after an unclosed code fence in an earlier session), and
-  `--resume` along with negative preservation tests for unfenced and closed
-  fenced quotes and oversized notice blocks. Every fixture file is
-  in the `footer_chrome` table, and real captures keep agent chrome out of
-  blocks. The same footer or time text stays inside code, quotes, and prose.
+  when the logo scrolls off in a long session and bounded unknown notices
+  between a redrawn banner and `/clear` or `/compact`), expanded `/model`
+  confirmation and session-only redraw deduplication, Rewind overlay
+  classification with differential preservation checks, Turn 1 numbered list
+  scrollback, `/compact`, `/clear` (including after an unclosed code fence in
+  an earlier session), and `--resume` along with negative preservation tests
+  for unfenced and closed fenced quotes and oversized notice blocks. Every
+  fixture file is in the `footer_chrome` table, and real captures keep agent
+  chrome out of blocks. The same footer or time text stays inside code, quotes,
+  and prose.
 - **CV-18** In the checkout, run
   `cargo nextest run -p horizon-conversation --test document`. Result:
-  the run passes. All 108 fixtures match their snapshots under
+  the run passes. All 113 fixtures match their snapshots under
   `tests/fixtures/documents/`, and every property, limit, delta, and timing
   check passes for every reader family.
 - **CV-19** In the checkout, run
   `cargo nextest run -p horizon-core -- panel::conversation`. Result:
-  the run passes. All 107 fixtures match through real 200 by 50 and 60 by 50
+  the run passes. All 112 fixtures match through real 200 by 50 and 60 by 50
   terminals, soft-wrapped rows join into logical lines with `base_line` and
   block IDs stable across 5,000 lines, partial wrapped-line eviction, and the
   full scroll-tracker transition table (row growth with less, equal, or more
@@ -248,25 +252,53 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   command. Result: the agent gets it.
 - **CV-35** Open the model control and choose a different model. Result: the
   agent reports the new model.
-- **CV-36** During a long turn, click the stop button. Result: the agent
-  stops the turn. In Claude Code, send a prompt and press `Esc` or click the
-  stop button before the agent emits any reply. Result: the stopped prompt
-  returns to the empty conversation composer, the terminal input field is
-  cleared, and the next message sends without concatenated text. Repeat while
-  the conversation composer already holds a second draft. Result: the second
-  draft stays in the composer, the **Stopped prompt kept aside** banner offers
-  **Swap into draft** and **Dismiss**, the terminal input field is cleared, and
-  sending the second draft sends only the second draft. Switch to Terminal
-  view, type text into the agent's input field without pressing `Enter`, switch
-  back to Conversation view, and try to send a message from the composer.
-  Result: Horizon refuses the send with a plain message, writes zero bytes, and
-  leaves the terminal text intact.
+- **CV-36** During a long turn, streaming reply, or tool run in Claude Code and
+  in Codex, check the composer with an empty field and with a multi-line draft.
+  Result: when empty, the red **Stop** button (with the `Stop (Esc)` tooltip)
+  replaces **Send**; when a draft exists, both the red **Stop** button and a
+  disabled **Send** button stay visible. Click **Stop**, and in a second run
+  press `Esc` while the composer has focus. Result: the agent receives the
+  interrupt byte (`\x1b`), the state returns to idle, the transcript shows the
+  interrupted notice, and any draft stays in the field. In Claude Code, send a
+  prompt and press `Esc` or click the stop button before the agent emits any
+  reply. Result: the stopped prompt returns to the empty conversation composer,
+  the terminal input field is cleared, and the next message sends without
+  concatenated text. Repeat while the conversation composer already holds a
+  second draft. Result: the second draft stays in the composer, the **Stopped
+  prompt kept aside** banner offers **Swap into draft** and **Dismiss**, the
+  terminal input field is cleared, and sending the second draft sends only the
+  second draft. Switch to Terminal view, type text into the agent's input field
+  without pressing `Enter`, switch back to Conversation view, and try to send a
+  message from the composer. Result: Horizon refuses the send with a plain
+  message, writes zero bytes, and leaves the terminal text intact. In Claude
+  Code and in Codex, ask the agent to reply with spinner glyphs (`✽`, `✻`) and
+  the text `esc to interrupt` in prose and in a fenced code block, and wait
+  until the turn finishes. Result: the composer shows **Send** (not **Stop**),
+  the answer text stays in the conversation, and the next prompt sends
+  normally. During a working turn, click **Stop** three times and press `Esc`
+  two times in one fast burst (in less than 600 ms). Result: the click on
+  **Stop** keeps keyboard focus in the composer. The agent receives only one
+  `\x1b` byte, also when it returns to idle in 100 to 150 ms and when focus
+  moves to the panel terminal handler or to Terminal view. The agent does not
+  open its transcript rewind browser. **Send** stays disabled for the 600 ms
+  Stop window, so a click on the place of **Stop** cannot send a restored
+  prompt. If a permission card or question card opens in that window, `Esc`
+  cancels the card at once. If the person edits text in the composer in that
+  window, **Send** and `Enter` operate again at once. Click **Stop** during a
+  working turn, switch to Terminal view, wait until the turn stops, start a
+  new turn in Terminal view, switch back to Conversation view while the agent
+  works, and click **Stop**. Result: the agent receives one `\x1b` byte and
+  the turn stops. During a turn that does not stop on the first **Stop**,
+  click **Stop** again after 1 s. Result: the agent receives a second
+  interrupt byte.
 - **CV-37** With an empty field, press `Shift+Tab`. Result: the agent changes
   its mode. Type a word and press `Esc` while idle. Result: the agent gets no
-  key. Open `/status` or a permission prompt, keep text in the composer, and
-  press `Esc`. Result: the open menu or prompt closes and the draft stays in
-  the field. Press `Ctrl+Escape`. Result: the composer gives keyboard focus
-  back to the panel.
+  key. Start a turn so the agent works, keep text in the composer, and press
+  `Esc`. Result: the agent gets `\x1b` (or `\x03` for Grok) and the draft stays
+  in the field. Open `/status` or a permission prompt, keep text in the
+  composer, and press `Esc`. Result: the open menu or prompt closes and the
+  draft stays in the field. Press `Ctrl+Escape`. Result: the composer gives
+  keyboard focus back to the panel.
 - **CV-38** Ask the agent to run `ls`, edit a file with lines starting with
   `-`, fetch a URL, and present a plan in a mode that asks for permission.
   Result: the Bash card shows the command alone, the Edit card keeps unchanged
@@ -416,8 +448,8 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   with `..`, a symbolic link out of its source, a named pipe, a network
   address and a file above the size limit are refused. A refused path gives
   the same text when the file is there and when it is not.
-- **CV-46** Start the candidate binary on an isolated desktop with
-  `features.conversation_view` on and an agent panel running
+- **CV-46** Start the candidate binary on an isolated desktop with default
+  settings and an agent panel that runs
   `scripts/conversation-smoke/replay_fixture.py --fixture scripts/conversation-smoke/fixtures/claude-images.txt`
   in dark and light themes at wide and narrow panel widths. Switch the panel
   between **Conversation** and **Terminal** with the row-2 view tabs (word-only

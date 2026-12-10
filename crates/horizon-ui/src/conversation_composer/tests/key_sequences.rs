@@ -824,21 +824,39 @@ fn esc_with_draft_text_closes_overlay_permission_and_question_while_keeping_draf
         );
     }
 
-    // Negative cases: Idle and Working with a non-empty draft keep Esc local.
-    for (name, agent_state) in [("idle", AgentState::Idle), ("working", AgentState::Working)] {
+    // Negative case: Idle with a non-empty draft keeps Esc local.
+    {
         let ctx = egui::Context::default();
         let mut state = ComposerWidgetState::new();
         state.draft.set_text("unsent draft").expect("draft");
         state.request_focus();
-        let id = format!("esc_draft_neg_{name}");
-        let mut props = ComposerProps::new(&id);
-        props.agent_state = agent_state;
+        let mut props = ComposerProps::new("esc_draft_neg_idle");
+        props.agent_state = AgentState::Idle;
 
         arm_composer_focus(&ctx, &mut state, &props);
         let out = run_frame(&ctx, key_input(Key::Escape, Modifiers::NONE, None), &mut state, &props);
         assert!(
             out.actions.is_empty(),
-            "{name}: Esc with non-empty draft must not write to PTY when no prompt/menu is open"
+            "idle: Esc with non-empty draft must not write to PTY when no prompt/menu is open"
+        );
+        assert_eq!(state.draft.text, "unsent draft");
+    }
+
+    // Working with a non-empty draft interrupts without losing the draft.
+    {
+        let ctx = egui::Context::default();
+        let mut state = ComposerWidgetState::new();
+        state.draft.set_text("unsent draft").expect("draft");
+        state.request_focus();
+        let mut props = ComposerProps::new("esc_draft_working");
+        props.agent_state = AgentState::Working;
+
+        arm_composer_focus(&ctx, &mut state, &props);
+        let out = run_frame(&ctx, key_input(Key::Escape, Modifiers::NONE, None), &mut state, &props);
+        assert_eq!(
+            out.actions,
+            vec![ComposerAction::Interrupt],
+            "working: Esc with non-empty draft must interrupt the running turn"
         );
         assert_eq!(state.draft.text, "unsent draft");
     }

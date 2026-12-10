@@ -238,12 +238,20 @@ most `256 KiB`, with one chunk in flight until a `PanelFileChunkAck` arrives.
 The hub relays the chunks with no disk or cache storage and enforces the role,
 one active transfer per device, a rate limit and a timeout.
 The home node returns `PanelFileOutcome::Disabled` with an empty `detail` field
-when the setting is off without inspecting files, and otherwise enforces panel
-output presence, canonical root and dot-component rules, pre-open regular-file
-checks (never opening devices, sockets, or FIFOs), single-open `openat` +
-`O_NOFOLLOW`, `fstat` regular-file and process-uid ownership checks in both
-roots, magic-byte content checks, and uniform `PanelFileOutcome::Refused`
-refusals off the UI thread.
+when the setting is off without inspecting files, and otherwise runs panel
+output verification and file opening off `horizon-sync-pub` on a bounded
+`horizon-panel-file` worker (at most `4` concurrent opens, waking the session
+when ready) so typing echo and terminal export never stall behind a file click
+(`SYNC-148`). `contains_output_text` scans newest-first in `256`-row slices
+(`OUTPUT_SEARCH_SLICE_ROWS`), releases the terminal lock between slices, checks
+plain and hard-wrapped paths in one pass, carries soft-wrap boundary and
+continuation context across every slice cut so it gives the same answer as the
+unsliced scan (`false` at the caps), and bounds each scan to `24_500` rows
+(`MAX_OUTPUT_SEARCH_ROWS`). It enforces panel output presence, canonical root
+and dot-component rules, pre-open regular-file checks (never opening devices,
+sockets, or FIFOs), single-open `openat` + `O_NOFOLLOW`, `fstat` regular-file
+and process-uid ownership checks in both roots, magic-byte content checks, and
+uniform `PanelFileOutcome::Refused` refusals off the UI thread.
 
 The messages and the home node checks (`SYNC-56`), the hub relay and the away
 device client (`SYNC-54`, `SYNC-57`) are built. The command that sets the

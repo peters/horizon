@@ -1,0 +1,553 @@
+{
+  "blocks": [
+    {
+      "id": 51,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M01"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M01"
+        }
+      ]
+    },
+    {
+      "id": 53,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M01"
+                }
+              ]
+            }
+          ],
+          "text": "M01"
+        }
+      ]
+    },
+    {
+      "id": 57,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M02"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M02"
+        }
+      ]
+    },
+    {
+      "id": 59,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M02"
+                }
+              ]
+            }
+          ],
+          "text": "M02"
+        }
+      ]
+    },
+    {
+      "id": 82,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M03"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M03"
+        }
+      ]
+    },
+    {
+      "id": 84,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M03"
+                }
+              ]
+            }
+          ],
+          "text": "M03"
+        }
+      ]
+    },
+    {
+      "id": 88,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M04"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M04"
+        }
+      ]
+    },
+    {
+      "id": 90,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M04"
+                }
+              ]
+            }
+          ],
+          "text": "M04"
+        }
+      ]
+    },
+    {
+      "id": 94,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M05"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M05"
+        }
+      ]
+    },
+    {
+      "id": 96,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M05"
+                }
+              ]
+            }
+          ],
+          "text": "M05"
+        }
+      ]
+    },
+    {
+      "id": 100,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M06"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M06"
+        }
+      ]
+    },
+    {
+      "id": 102,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M06"
+                }
+              ]
+            }
+          ],
+          "text": "M06"
+        }
+      ]
+    },
+    {
+      "id": 106,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "/model"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "                                                     "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "⎿"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Kept model as "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "Sonnet"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "5.5"
+                }
+              ]
+            }
+          ],
+          "text": "/model                                                       ⎿  Kept model as Sonnet 5.5"
+        }
+      ]
+    },
+    {
+      "id": 114,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M03"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M03"
+        }
+      ]
+    },
+    {
+      "id": 116,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M03"
+                }
+              ]
+            }
+          ],
+          "text": "M03"
+        }
+      ]
+    },
+    {
+      "id": 117,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M03"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M03"
+        }
+      ]
+    },
+    {
+      "id": 119,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M03"
+                }
+              ]
+            }
+          ],
+          "text": "M03"
+        }
+      ]
+    },
+    {
+      "id": 123,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M04"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M04"
+        }
+      ]
+    },
+    {
+      "id": 125,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M04"
+                }
+              ]
+            }
+          ],
+          "text": "M04"
+        }
+      ]
+    },
+    {
+      "id": 129,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M05"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M05"
+        }
+      ]
+    },
+    {
+      "id": 131,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M05"
+                }
+              ]
+            }
+          ],
+          "text": "M05"
+        }
+      ]
+    },
+    {
+      "id": 135,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M06"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M06"
+        }
+      ]
+    },
+    {
+      "id": 137,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M06"
+                }
+              ]
+            }
+          ],
+          "text": "M06"
+        }
+      ]
+    }
+  ],
+  "hasConversationForm": true,
+  "status": {
+    "symbol": "✻",
+    "text": "Cooked for 1s · done 2:28 PM"
+  }
+}
