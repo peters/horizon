@@ -16,6 +16,7 @@ use crate::test_egui::DiscardTextures;
 use crate::typeface::Weight;
 
 mod drawings;
+mod home;
 mod rows;
 mod scroll;
 mod wheel;

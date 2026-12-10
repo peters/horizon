@@ -2,7 +2,7 @@ use egui::{CornerRadius, Pos2, Rect, StrokeKind, Vec2};
 
 use crate::theme;
 
-use super::layout::{f32_to_usize, quantize_visible_rows, usize_to_f32};
+use super::layout::{SCROLLBAR_MIN_TRACK_HEIGHT, f32_to_usize, quantize_visible_rows, usize_to_f32};
 
 const SCROLLBAR_MIN_THUMB_HEIGHT: f32 = 18.0;
 
@@ -76,9 +76,91 @@ pub(super) fn scrollbar_pointer_to_scrollback(
     f32_to_usize((ratio * usize_to_f32(scrollback_limit.max(1))).round())
 }
 
+pub(super) fn render_horizontal_scrollbar(
+    ui: &egui::Ui,
+    rect: Rect,
+    col0: u16,
+    visible_cols: u16,
+    max_col0: u16,
+    highlighted: bool,
+) {
+    if max_col0 == 0 || rect.width() < SCROLLBAR_MIN_TRACK_HEIGHT {
+        return;
+    }
+
+    let painter = ui.painter_at(rect.expand2(Vec2::new(0.0, 2.0)));
+    let track_fill = if highlighted {
+        theme::alpha(theme::PANEL_BG_ALT(), 220)
+    } else {
+        theme::alpha(theme::PANEL_BG_ALT(), 170)
+    };
+    painter.rect_filled(rect, CornerRadius::same(u8::MAX), track_fill);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(u8::MAX),
+        egui::Stroke::new(1.0_f32, theme::alpha(theme::BORDER_SUBTLE(), 180)),
+        StrokeKind::Outside,
+    );
+
+    let thumb_width = horizontal_scrollbar_thumb_width(rect.width(), visible_cols, max_col0);
+    let thumb_rect = horizontal_scrollbar_thumb_rect(rect, thumb_width, col0, max_col0);
+    painter.rect_filled(
+        thumb_rect,
+        CornerRadius::same(u8::MAX),
+        if col0 > 0 || highlighted {
+            theme::alpha(theme::ACCENT(), 210)
+        } else {
+            theme::alpha(theme::FG_DIM(), 140)
+        },
+    );
+}
+
+pub(super) fn horizontal_scrollbar_thumb_width(track_width: f32, visible_cols: u16, max_col0: u16) -> f32 {
+    if track_width <= SCROLLBAR_MIN_THUMB_HEIGHT {
+        return track_width.max(0.0);
+    }
+
+    let visible = f32::from(visible_cols.max(1));
+    let total = visible + f32::from(max_col0.max(1));
+    (track_width * (visible / total)).clamp(SCROLLBAR_MIN_THUMB_HEIGHT, track_width)
+}
+
+fn horizontal_scrollbar_thumb_rect(track_rect: Rect, thumb_width: f32, col0: u16, max_col0: u16) -> Rect {
+    let max_offset = f32::from(max_col0.max(1));
+    let scroll_ratio = (f32::from(col0.min(max_col0)) / max_offset).clamp(0.0, 1.0);
+    let travel = (track_rect.width() - thumb_width).max(0.0);
+    let thumb_left = track_rect.min.x + (travel * scroll_ratio);
+
+    Rect::from_min_size(
+        Pos2::new(thumb_left, track_rect.min.y + 1.0),
+        Vec2::new(thumb_width, (track_rect.height() - 2.0).max(4.0)),
+    )
+}
+
+pub(super) fn horizontal_scrollbar_pointer_to_col0(
+    pointer_position: Pos2,
+    track_rect: Rect,
+    thumb_width: f32,
+    max_col0: u16,
+) -> u16 {
+    if max_col0 == 0 {
+        return 0;
+    }
+    let clamped_x = pointer_position.x.clamp(track_rect.min.x, track_rect.max.x);
+    let travel = (track_rect.width() - thumb_width).max(1.0);
+    let relative = (clamped_x - track_rect.min.x - (thumb_width * 0.5)).clamp(0.0, travel);
+    let ratio = (relative / travel).clamp(0.0, 1.0);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let offset = (ratio * f32::from(max_col0)).round() as u16;
+    offset.min(max_col0)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{scrollbar_pointer_to_scrollback, scrollbar_thumb_height};
+    use super::{
+        horizontal_scrollbar_pointer_to_col0, horizontal_scrollbar_thumb_width, scrollbar_pointer_to_scrollback,
+        scrollbar_thumb_height,
+    };
     use egui::{Pos2, Rect, Vec2};
 
     #[test]
@@ -103,6 +185,26 @@ mod tests {
         assert_eq!(
             scrollbar_pointer_to_scrollback(Pos2::new(16.0, track_rect.min.y), track_rect, thumb_height, 200),
             200
+        );
+    }
+
+    #[test]
+    fn horizontal_scrollbar_thumb_and_pointer_map_cleanly() {
+        let track_rect = Rect::from_min_size(Pos2::new(10.0, 200.0), Vec2::new(200.0, 10.0));
+        let thumb_width = horizontal_scrollbar_thumb_width(track_rect.width(), 74, 46);
+        assert!(thumb_width >= 18.0 && thumb_width <= track_rect.width());
+
+        assert_eq!(
+            horizontal_scrollbar_pointer_to_col0(Pos2::new(track_rect.min.x, 205.0), track_rect, thumb_width, 46),
+            0
+        );
+        assert_eq!(
+            horizontal_scrollbar_pointer_to_col0(Pos2::new(track_rect.max.x, 205.0), track_rect, thumb_width, 46),
+            46
+        );
+        assert_eq!(
+            horizontal_scrollbar_pointer_to_col0(Pos2::new(track_rect.center().x, 205.0), track_rect, thumb_width, 46),
+            23
         );
     }
 }

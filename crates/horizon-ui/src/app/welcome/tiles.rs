@@ -20,6 +20,8 @@ pub(in crate::app) enum WelcomeTile {
 impl WelcomeTile {
     /// Every tile, in the order of the page.
     pub(in crate::app) const ALL: [Self; 4] = [Self::Agents, Self::Folder, Self::Machine, Self::Browser];
+    /// Tiles shown on an empty home board (Full access), in page order.
+    pub(in crate::app) const HOME: [Self; 3] = [Self::Agents, Self::Folder, Self::Browser];
 
     /// The title of the tile.
     pub(in crate::app) const fn title(self) -> &'static str {

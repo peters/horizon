@@ -13,30 +13,104 @@ use std::time::{Duration, Instant};
 
 use egui::Context;
 use horizon_core::session_pickup::{find_program, preset_program};
-use horizon_core::{PanelKind, PanelResume, PresetConfig};
+use horizon_core::sync::{SyncBoardSummary, SyncDeviceRole};
+use horizon_core::{PanelKind, PresetConfig};
 
 use super::super::HorizonApp;
-use super::{WelcomeTile, no_agent_program, welcome_page_shows};
+use super::super::sync::BoardViewMode;
+use super::home_start::{HomeStartStep, default_browser_preset, home_agent_start_preset, home_browser_start_preset};
+use super::{WelcomeTarget, WelcomeTile, no_agent_program, welcome_page_shows};
 
 const NOTICE_DURATION: Duration = Duration::from_secs(6);
 
 impl HorizonApp {
-    /// Draws the first start page while the board holds no workspace and no
-    /// panel.
+    /// Draws the first start page while the active board holds no workspace and
+    /// no panel (local board, or a live synced home board).
     pub(in crate::app) fn render_welcome_page(&mut self, ctx: &Context) {
-        if !self.welcome_page_visible() {
-            return;
-        }
         self.render_tiles_page(ctx);
     }
 
     /// Starts what a tile of the first start page names.
     pub(super) fn start_welcome_tile(&mut self, ctx: &Context, tile: WelcomeTile) {
-        match tile {
-            WelcomeTile::Agents => self.start_agent_tile(ctx),
-            WelcomeTile::Folder => self.open_new_workspace_dir_picker(ctx),
-            WelcomeTile::Machine => self.toggle_remote_hosts_overlay(ctx),
-            WelcomeTile::Browser => self.start_browser_tile(ctx),
+        let home = match self.welcome_target() {
+            Some(WelcomeTarget::Local) => None,
+            Some(WelcomeTarget::Home {
+                node_id,
+                name,
+                full_access: true,
+            }) => Some((node_id.to_owned(), name.to_owned())),
+            _ => return,
+        };
+        match home {
+            None => match tile {
+                WelcomeTile::Agents => self.start_agent_tile(ctx),
+                WelcomeTile::Folder => self.open_new_workspace_dir_picker(ctx),
+                WelcomeTile::Machine => self.toggle_remote_hosts_overlay(ctx),
+                WelcomeTile::Browser => self.start_browser_tile(ctx),
+            },
+            Some((node_id, name)) => match tile {
+                WelcomeTile::Folder => {
+                    let _ = self.try_open_home_workspace_picker(ctx);
+                }
+                WelcomeTile::Agents => {
+                    let home_kinds = self.sync.home_agent_kinds(&node_id);
+                    let preset = home_agent_start_preset(&self.presets, |kind| {
+                        home_kinds.contains(&(horizon_core::Config::to_sync_panel_kind(kind) as i32))
+                    });
+                    self.start_home_workspace_then_panel(ctx, &node_id, &name, preset);
+                }
+                WelcomeTile::Browser => {
+                    let preset = home_browser_start_preset(&self.presets);
+                    self.start_home_workspace_then_panel(ctx, &node_id, &name, preset);
+                }
+                WelcomeTile::Machine => {}
+            },
+        }
+    }
+
+    fn start_home_workspace_then_panel(&mut self, ctx: &Context, node_id: &str, home_name: &str, preset: PresetConfig) {
+        // One start at a time: a second press would create a second workspace
+        // with the same name, and the panel could land in either of them.
+        if self.sync.pending_home_start.is_pending() {
+            return;
+        }
+        let Some(workspace_name) = self.create_workspace_on_home(node_id, None) else {
+            return;
+        };
+        self.sync.pending_home_start.enqueue(
+            node_id.to_owned(),
+            home_name.to_owned(),
+            workspace_name,
+            preset,
+            Instant::now(),
+        );
+        ctx.request_repaint();
+    }
+
+    /// Advances any pending empty-home start (create workspace -> create panel)
+    /// against `now` and an optional newly-reconciled board `summary`.
+    pub(in crate::app) fn advance_pending_home_start(
+        &mut self,
+        ctx: &Context,
+        now: Instant,
+        summary: Option<&SyncBoardSummary>,
+    ) {
+        match self.sync.pending_home_start.advance(now, summary) {
+            HomeStartStep::Waiting => {}
+            HomeStartStep::CreatePanel {
+                node_id,
+                remote_workspace_id,
+                preset,
+            } => {
+                if let Some(ws_id) = self.sync.mirror_workspace_id(&node_id, &remote_workspace_id) {
+                    let _ = self.try_remote_create_panel(ws_id, preset.kind, &preset.name, preset.command.as_deref());
+                    ctx.request_repaint();
+                }
+            }
+            HomeStartStep::TimedOut { notice } => {
+                self.sync.set_notice(notice, now);
+                ctx.request_repaint();
+            }
         }
     }
 
@@ -94,15 +168,7 @@ impl HorizonApp {
             .iter()
             .find(|preset| preset.kind == PanelKind::Browser)
             .cloned()
-            .unwrap_or_else(|| PresetConfig {
-                name: "Browser".to_owned(),
-                alias: None,
-                kind: PanelKind::Browser,
-                command: None,
-                args: Vec::new(),
-                resume: PanelResume::Fresh,
-                ssh_connection: None,
-            });
+            .unwrap_or_else(default_browser_preset);
         let workspace_id = self.ensure_workspace_visible(ctx);
         self.add_panel_to_workspace(ctx, workspace_id, preset, None);
     }
@@ -113,9 +179,13 @@ impl HorizonApp {
         ctx.request_repaint_after(NOTICE_DURATION);
     }
 
-    /// Whether the first page shows: no workspace, no panel, and no side-panel
-    /// overlay covering the canvas.
-    pub(in crate::app) fn welcome_page_visible(&self) -> bool {
+    /// Target board for the first start page, or `None` when the page should
+    /// stay hidden (workspaces or panels visible, overlay active, or home
+    /// offline/connecting).
+    pub(in crate::app) fn welcome_target(&self) -> Option<WelcomeTarget<'_>> {
+        if self.is_awaiting_home() {
+            return None;
+        }
         let visible_workspaces = self
             .board
             .workspaces
@@ -128,10 +198,29 @@ impl HorizonApp {
             .iter()
             .filter(|panel| self.is_workspace_visible_in_board_mode(panel.workspace_id))
             .count();
-        welcome_page_shows(
-            visible_workspaces,
-            visible_panels,
-            self.fixed_overlays_visible() && self.sync.is_local_board_mode(),
-        )
+        if !welcome_page_shows(visible_workspaces, visible_panels, self.fixed_overlays_visible()) {
+            return None;
+        }
+        match self.board_view_mode() {
+            BoardViewMode::Local => Some(WelcomeTarget::Local),
+            BoardViewMode::RemoteNode(node_id) => {
+                if !self.sync.home_board_is_live(node_id) {
+                    return None;
+                }
+                let name = self.sync.remote_node_display_name_str(node_id);
+                let full_access = self.template_config.sync.effective_device_role() == SyncDeviceRole::Full;
+                Some(WelcomeTarget::Home {
+                    node_id: node_id.as_str(),
+                    name,
+                    full_access,
+                })
+            }
+        }
+    }
+
+    /// Whether the first page shows: no workspace, no panel, no side-panel
+    /// overlay covering the canvas, and (for a home board) the home is live.
+    pub(in crate::app) fn welcome_page_visible(&self) -> bool {
+        self.welcome_target().is_some()
     }
 }

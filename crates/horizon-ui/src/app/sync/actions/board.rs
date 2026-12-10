@@ -384,7 +384,20 @@ impl HorizonApp {
         true
     }
 
-    pub(in crate::app) fn create_workspace_on_home(&mut self, node_id: &str, path: Option<&Path>) {
+    /// Number of workspaces on the board of the home `node_id`; the local workspaces do not count.
+    fn home_workspace_count(&self, node_id: &str) -> usize {
+        self.board
+            .workspaces
+            .iter()
+            .filter(|ws| {
+                self.sync
+                    .workspace_owner(ws.id)
+                    .is_some_and(|(owner, _)| owner == node_id)
+            })
+            .count()
+    }
+
+    pub(in crate::app) fn create_workspace_on_home(&mut self, node_id: &str, path: Option<&Path>) -> Option<String> {
         if self.sync.board_mode.active_remote_node() != Some(node_id)
             || self.template_config.sync.effective_device_role() != SyncDeviceRole::Full
             || self.sync.pub_sub.1.is_none()
@@ -393,21 +406,24 @@ impl HorizonApp {
                 "The home board is unavailable for workspace creation.".into(),
                 std::time::Instant::now() + super::NOTICE_TTL,
             ));
-            return;
+            return None;
         }
         let name = path.map_or_else(
-            || format!("Workspace {}", self.board.workspaces.len() + 1),
+            || format!("Workspace {}", self.home_workspace_count(node_id) + 1),
             crate::app::session_pickup::folder_name,
         );
         if self.send_sync_board_action(
             node_id,
             SyncBoardActionKind::CreateWorkspace(SyncCreateWorkspaceAction {
-                name,
+                name: name.clone(),
                 cwd: path.map_or_else(String::new, |p| p.to_string_lossy().into_owned()),
                 color_idx: 0,
             }),
         ) {
             self.queue_new_remote_workspace_reveal(node_id);
+            Some(name)
+        } else {
+            None
         }
     }
 

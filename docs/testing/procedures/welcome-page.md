@@ -15,7 +15,8 @@ owner: peters
 This procedure proves that an empty board shows the Welcome start page with four
 action tiles, **Pick up where you left off**, and the shortcut row. It checks
 each tile action, the no-agent fallback notice, responsive column counts,
-short-window scroll without board pan or zoom, an empty home, and both themes.
+short-window scroll without board pan or zoom, an empty local home, an empty
+synced home board (Full access, View & approve, and offline), and both themes.
 
 ## 2. Applicability
 
@@ -358,9 +359,75 @@ Give each result to the report with the task ID.
 
     Result: The candidate process stops.
 
+### 6.10 W10: Empty synced home with Full access
+
+1. Pair the away desktop to a live synthetic home (`cloud-node`) that has zero
+   workspaces and zero panels, with the **Full access** role.
+
+   Result: The toolbar shows `cloud-node`.
+
+2. Select `cloud-node` in the board switcher so the window shows the home board.
+
+   Result: The Welcome start page shows:
+   - **What do you want to do on cloud-node?**
+   - `cloud-node has no workspace yet. Choose a start below. It runs on cloud-node, not on this computer.`
+   - Three tiles of equal height in one row: **Run agents side by side**
+     (**Start with one agent**), **Open a project folder** (**Choose a folder**),
+     and **A browser that stays signed in** (**Open a browser**).
+   - No **Connect another machine** tile, no **Use this computer as a home**
+     card, and no **Pick up where you left off** list.
+   - Footer key hint for **Quick Nav** only (no **New terminal** and no
+     **Remote Hosts**).
+
+3. Click **Open a project folder**.
+
+   Result: The home folder picker opens for `cloud-node`.
+
+4. Press `Escape` to close the home folder picker.
+
+   Result: The Welcome start page stays visible.
+
+5. Click **Run agents side by side**.
+
+   Result: Horizon creates a workspace with the name `Workspace 1` on
+   `cloud-node`. The local workspaces do not change this number. When that
+   workspace appears in the board summary within 15 seconds, Horizon creates a
+   panel in it with the first agent preset in **Presets** order whose agent
+   `cloud-node` reports as installed. If `cloud-node` reports no such agent,
+   Horizon uses the first `Shell` preset, or a default terminal. A preset of an
+   agent that `cloud-node` does not have never starts there. The Welcome start
+   page hides.
+
+6. Close the workspace on `cloud-node` so the home board is empty again.
+
+   Result: The Welcome start page appears again on `cloud-node`.
+
+7. Click **A browser that stays signed in**.
+
+   Result: Horizon creates a workspace on `cloud-node`. When that workspace
+   appears in the board summary within 15 seconds, Horizon creates a `Browser`
+   panel in it and hides the Welcome start page.
+
+### 6.11 W11: Empty synced home with View & approve
+
+1. Pair the away desktop to a live empty home (`cloud-node`) with the
+   **View & approve** role and show the `cloud-node` board.
+
+   Result: The Welcome start page shows **What do you want to do on
+   cloud-node?** and `cloud-node has no workspace yet. This device can view and
+   approve only.` No action tiles appear.
+
+### 6.12 W12: Empty synced home offline or connecting
+
+1. Stop the `cloud-node` home process while the away desktop shows its empty
+   board.
+
+   Result: While `cloud-node` is offline or connecting, the Welcome start page
+   does not appear.
+
 ## 7. Pass criteria
 
-- Tasks W1 through W9 match their expected results with zero crashes or panics.
+- Tasks W1 through W12 match their expected results with zero crashes or panics.
 - The candidate executable digest matches `SHA256SUMS`.
 
 ## 8. Cleanup

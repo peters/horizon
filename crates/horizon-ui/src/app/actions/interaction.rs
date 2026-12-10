@@ -496,8 +496,8 @@ impl HorizonApp {
                         .is_some_and(|body| pointer_position.is_some_and(|position| body.contains(position)))
             })
         });
-        let cell_size = crate::terminal_widget::wheel_cell_size(ctx);
-        let mut pending_scrollback = None;
+        let base_cell_size = crate::terminal_widget::wheel_cell_size(ctx);
+        let mut pending_scroll = None;
         let mut scroll_routing = route_canvas_scroll(
             ctx,
             scroll_target,
@@ -505,11 +505,11 @@ impl HorizonApp {
             |panel, step| {
                 // A latched owner outside the pointer's terminal body will
                 // not receive this event, so earlier events cannot move its
-                // predicted scrollback either.
+                // predicted scroll position either.
                 if terminal_under_pointer != Some(panel) {
-                    pending_scrollback = None;
+                    pending_scroll = None;
                 }
-                self.panel_scroll_exhausted(panel, step, cell_size, &mut pending_scrollback)
+                self.panel_scroll_exhausted(panel, step, base_cell_size, &mut pending_scroll)
             },
         );
         scroll_routing.discard_displaced_wheels(scroll_target);
@@ -542,14 +542,15 @@ impl HorizonApp {
     /// gesture.
     ///
     /// The terminal applies a frame's wheel events only after routing, so
-    /// `pending` carries the scrollback position the events already judged
-    /// will leave it at, advanced with the terminal's own step conversion.
+    /// `pending` carries the vertical and horizontal positions the events
+    /// already judged will leave it at, advanced with the panel's stored
+    /// viewport cell size and the terminal's own step conversion.
     pub(in crate::app) fn panel_scroll_exhausted(
         &self,
         panel: PanelId,
         step: WheelStep,
-        cell_size: Vec2,
-        pending: &mut Option<(PanelId, usize)>,
+        base_cell_size: Vec2,
+        pending: &mut Option<PendingTerminalScroll>,
     ) -> bool {
         let Some(candidate) = self.board.panels.iter().find(|candidate| candidate.id == panel) else {
             return false;
@@ -565,33 +566,70 @@ impl HorizonApp {
         let Some(terminal) = candidate.terminal() else {
             return false;
         };
+        let scroll_state = self.panel_render_caches.terminal_scroll_state.get(&panel);
+        let cell_size = crate::terminal_widget::wheel_cell_size_for_state(base_cell_size, scroll_state);
+        let max_col0 = scroll_state.map_or(0, crate::terminal_widget::TerminalScrollState::last_max_col0);
+        let has_h = max_col0 > 0;
         let mode = terminal.mode();
-        if mode.intersects(TermMode::MOUSE_MODE) || mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
-            return false;
-        }
+        let mouse_mode = mode.intersects(TermMode::MOUSE_MODE);
+        let alt_scroll = mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL);
+
         let history = terminal.history_size();
-        let position = pending
-            .filter(|(owner, _)| *owner == panel)
-            .map_or_else(|| terminal.scrollback(), |(_, position)| position);
-        let exhausted = if step.delta.y > 0.0 {
-            position >= history
-        } else if step.delta.y < 0.0 {
-            position == 0
+        let (position, col0) = pending.filter(|state| state.panel == panel).map_or_else(
+            || {
+                (
+                    terminal.scrollback(),
+                    scroll_state.map_or(0, |s| s.col0().min(max_col0)),
+                )
+            },
+            |state| (state.scrollback, state.col0),
+        );
+
+        let exhausted = if mouse_mode || alt_scroll {
+            if !has_h || (!step.modifiers.shift && mouse_mode) || step.delta.y != 0.0 {
+                false
+            } else if step.delta.x > 0.0 {
+                col0 == 0
+            } else if step.delta.x < 0.0 {
+                col0 >= max_col0
+            } else {
+                true
+            }
+        } else if step.modifiers.shift && has_h && step.delta.x == 0.0 && step.delta.y != 0.0 {
+            if step.delta.y > 0.0 {
+                col0 == 0
+            } else {
+                col0 >= max_col0
+            }
         } else {
-            // Horizontal-only swipes have nothing to absorb in the scrollback.
-            true
+            let v_can = (step.delta.y > 0.0 && position < history) || (step.delta.y < 0.0 && position > 0);
+            let h_can = has_h && ((step.delta.x > 0.0 && col0 > 0) || (step.delta.x < 0.0 && col0 < max_col0));
+            !(v_can || h_can)
         };
+
         if !exhausted {
             let point = GridPoint { line: 0, column: 0 };
-            let lines = match wheel_action(step.delta, step.unit, cell_size, step.modifiers, mode, point) {
-                Some(WheelAction::Scrollback(lines)) => lines,
-                Some(WheelAction::Pty(_)) | None => 0,
-            };
-            let moved = i64::try_from(position)
+            let (lines, col_delta) =
+                match wheel_action(step.delta, step.unit, cell_size, step.modifiers, mode, point, has_h) {
+                    Some(WheelAction::Scrollback(lines)) => (lines, 0),
+                    Some(
+                        WheelAction::HorizontalColumns(delta) | WheelAction::PtyAndHorizontal { columns: delta, .. },
+                    ) => (0, delta),
+                    Some(WheelAction::ScrollBoth { lines, columns }) => (lines, columns),
+                    Some(WheelAction::Pty(_)) | None => (0, 0),
+                };
+            let moved_v = i64::try_from(position)
                 .unwrap_or(i64::MAX)
                 .saturating_add(i64::from(lines));
-            let history = i64::try_from(history).unwrap_or(i64::MAX);
-            *pending = Some((panel, usize::try_from(moved.clamp(0, history)).unwrap_or(0)));
+            let history_i64 = i64::try_from(history).unwrap_or(i64::MAX);
+            let next_scrollback = usize::try_from(moved_v.clamp(0, history_i64)).unwrap_or(0);
+            let moved_h = i32::from(col0).saturating_add(col_delta).clamp(0, i32::from(max_col0));
+            let next_col0 = u16::try_from(moved_h).unwrap_or(0);
+            *pending = Some(PendingTerminalScroll {
+                panel,
+                scrollback: next_scrollback,
+                col0: next_col0,
+            });
         }
         exhausted
     }
@@ -626,6 +664,13 @@ impl HorizonApp {
         let frame_keyboard_events = self.frame_keyboard_events.remove(&viewport_id).unwrap_or_default();
         terminal_input_events(events, frame_keyboard_events)
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) struct PendingTerminalScroll {
+    pub(in crate::app) panel: PanelId,
+    pub(in crate::app) scrollback: usize,
+    pub(in crate::app) col0: u16,
 }
 
 #[derive(Clone, Copy)]
