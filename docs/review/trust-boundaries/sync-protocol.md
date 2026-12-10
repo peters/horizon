@@ -12,6 +12,7 @@ mirror reducers. The files live in
 `crates/horizon-sync-protocol/src/lib.rs`,
 `crates/horizon-sync-protocol/src/board_action.rs`,
 `crates/horizon-sync-protocol/src/browser.rs`,
+`crates/horizon-sync-protocol/src/client_info.rs`,
 `crates/horizon-sync-protocol/src/device.rs`,
 `crates/horizon-sync-protocol/src/network_share.rs`,
 `crates/horizon-sync-protocol/src/pairing_code.rs`,
@@ -66,6 +67,20 @@ input.
   `sanitize_panel_summary` sets `PanelSummary.owner_updated_at_ms` (field `25`)
   to `0`. Older peers that omit fields `24` and `25` decode cleanly to `""` and
   `0`.
+- **`Hello` client software metadata is bounded, validated for logs, and diagnostic only (`SYNC-149`).**
+  `Hello.client_software` (field `9`, `MAX_CLIENT_SOFTWARE_BYTES` = `32`) and
+  `Hello.client_version` (field `10`, `MAX_CLIENT_VERSION_BYTES` = `64`) are
+  additive optional protobuf strings under `PROTOCOL_VERSION` (`2`).
+  `sanitize_client_info_for_log` accepts only ASCII `[A-Za-z0-9._+-]` within the
+  byte cap, returns `"unknown"` (`CLIENT_INFO_UNKNOWN`) for an empty string, and
+  returns `"invalid"` (`CLIENT_INFO_INVALID`) for any value that exceeds the cap
+  or contains another byte (such as control characters, newlines, spaces, or
+  non-ASCII bytes). `validate_and_sanitize_hello` keeps empty strings empty for
+  wire compatibility and replaces invalid non-empty values with `"invalid"`, so
+  raw untrusted strings never reach logs. Older peers ignore fields `9` and `10`,
+  and newer peers accept `Hello` frames without them. Both fields are
+  self-declared and for diagnosis only: they never take part in an access
+  decision, a capability decision, or a protocol branch.
 - **Unknown future protobuf fields and enum numbers do not drop updates.**
   `BoardSummary`, `Welcome`, and `InputStatus` keep known items when a peer
   sends unknown protobuf field tags. `WorkspaceSummary.sort_order` (field `9`)

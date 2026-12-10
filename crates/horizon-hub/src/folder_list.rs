@@ -9,10 +9,12 @@ use horizon_sync_protocol::{
 
 use crate::MAX_REGISTERED_DEVICES;
 use crate::server::HubState;
+use crate::session::SessionClientInfo;
 
 struct ActiveFolderListRelay {
     client_conn_id: u64,
     client_device_id: String,
+    client_info: SessionClientInfo,
     client_request_id: u64,
     node_id: String,
     started_at: Instant,
@@ -108,6 +110,7 @@ pub(crate) fn handle_folder_list_request(
         return true;
     }
     let dev_id = peer.device_id.clone();
+    let client_info = peer.client.clone();
     if st.folder_lists.by_device.contains_key(&dev_id)
         || !st.folder_lists.check_and_record_rate(
             &dev_id,
@@ -136,6 +139,7 @@ pub(crate) fn handle_folder_list_request(
     let relay = ActiveFolderListRelay {
         client_conn_id: cid,
         client_device_id: dev_id.clone(),
+        client_info,
         client_request_id: req.request_id,
         node_id: req.node_id.clone(),
         started_at: now,
@@ -167,6 +171,16 @@ pub(crate) fn handle_folder_list_reply(st: &mut HubState, owned: Option<&str>, m
     let Some(relay) = st.folder_lists.remove_relay(relay_id) else {
         return true;
     };
+    let outcome = FolderListOutcome::try_from(reply.outcome).unwrap_or(FolderListOutcome::Unspecified);
+    if outcome != FolderListOutcome::Ok {
+        log_folder_list_failure(
+            &relay.client_device_id,
+            &relay.client_info,
+            &reply.node_id,
+            relay.client_request_id,
+            outcome,
+        );
+    }
     reply.request_id = relay.client_request_id;
     if let Some(client_slot) = st.sessions.get_mut(&relay.client_conn_id) {
         client_slot.push_control(EnvelopePayload::FolderListReply(reply));
@@ -245,10 +259,29 @@ fn push_error_to_client(
     outcome: FolderListOutcome,
 ) {
     if let Some(slot) = st.sessions.get_mut(&client_cid) {
+        log_folder_list_failure(&slot.device_id, &slot.client, node_id, request_id, outcome);
         slot.push_control(EnvelopePayload::FolderListReply(folder_list_error_reply(
             node_id, request_id, outcome, "",
         )));
     }
+}
+
+fn log_folder_list_failure(
+    device_id: &str,
+    client: &SessionClientInfo,
+    node_id: &str,
+    request_id: u64,
+    outcome: FolderListOutcome,
+) {
+    tracing::info!(
+        device_id = %device_id,
+        client_software = %client.software,
+        client_version = %client.version,
+        node_id = %node_id,
+        request_id,
+        outcome = ?outcome,
+        "folder list request failed"
+    );
 }
 
 #[cfg(test)]
@@ -271,6 +304,7 @@ mod tests {
             ActiveFolderListRelay {
                 client_conn_id: 1,
                 client_device_id: "away".into(),
+                client_info: SessionClientInfo::unknown(),
                 client_request_id: 2,
                 node_id: "node".into(),
                 started_at: Instant::now(),

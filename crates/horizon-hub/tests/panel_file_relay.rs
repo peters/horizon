@@ -81,6 +81,7 @@ fn mk_hello(device_id: &str, node_id: &str, role: DeviceRole, with_file_cap: boo
         role: role as i32,
         capabilities: caps,
         known_store_id: String::new(),
+        ..Default::default()
     }
 }
 

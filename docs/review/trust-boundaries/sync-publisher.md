@@ -338,7 +338,12 @@ input.
   Every refusal other than the off setting returns the same
   `PanelFileOutcome::Refused` chunk with an empty `detail` field so the away
   device gets no hint about file existence. The node records each refusal reason
-  and each served file with `tracing::info!` and never logs file bytes.
+  and each served file with `tracing::info!`, includes `path_scope`
+  (`"working_folder"` for `PanelFilePreview` or `"home_wide"` for
+  `PanelFileRequest`, so the log tells which request the client sent even
+  though both paths share `resolve_panel_file_location`) plus
+  the session's validated `client_software` and `client_version` (`"unknown"`
+  when absent, `SYNC-149`), and never logs the requested file path or file bytes.
 
 - **The home checks a workspace path before it creates the workspace.**
   A `CreateWorkspace` action can contain an untrusted `cwd`. The publisher

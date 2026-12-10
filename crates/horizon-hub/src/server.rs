@@ -206,6 +206,13 @@ impl HubHandle {
         self.shared.lock().device_frames.total_bytes()
     }
 
+    /// Look up the sanitized `(client_software, client_version)` of the session that originated
+    /// an active panel-file relay (`relay_request_id`), for home-side diagnostic logs only.
+    #[must_use]
+    pub fn panel_file_relay_client(&self, relay_request_id: u64) -> Option<(String, String)> {
+        self.shared.lock().panel_files.relay_client(relay_request_id)
+    }
+
     /// Pause or resume outbound draining for all active sessions of `device_id`.
     ///
     /// Returns the number of matching sessions updated. Intended for integration tests that

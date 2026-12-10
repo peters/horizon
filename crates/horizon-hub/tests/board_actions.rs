@@ -75,6 +75,7 @@ fn send_hello_with_caps(
             role: role as i32,
             capabilities,
             known_store_id: String::new(),
+            ..Default::default()
         }),
     );
     let caps = recv_matching(ws, |p| match p {
