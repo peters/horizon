@@ -256,3 +256,28 @@ fn a_zoomed_out_grip_keeps_a_usable_track_rather_than_the_clearance() {
     assert!(scrollbar_hit.height() >= 24.0);
     assert!(scrollbar_hit.max.y <= available.y);
 }
+
+#[test]
+fn the_horizontal_scrollbar_stays_clear_of_the_grip_at_each_zoom() {
+    let panel = Rect::from_min_size(Pos2::new(80.0, 80.0), Vec2::new(360.0, 320.0));
+    for has_row2 in [false, true] {
+        let head_h = PanelHead::height_for(has_row2);
+        let available = Vec2::new(
+            panel.width() - 2.0 * PANEL_PADDING,
+            panel.height() - head_h - 2.0 * PANEL_PADDING,
+        );
+        let terminal_origin = panel.min + Vec2::new(PANEL_PADDING, head_h + PANEL_PADDING);
+        for zoom in [0.5, 1.0, 1.5, 2.0, 4.0] {
+            let clearance = scrollbar_bottom_clearance(panel, zoom, head_h);
+            let h_hit = crate::terminal_widget::horizontal_scrollbar_hit_rect(available, clearance)
+                .expect("horizontal scrollbar hit rect")
+                .translate(terminal_origin.to_vec2());
+            let grip = handle_rect(panel, zoom, head_h);
+            assert!(
+                !h_hit.intersects(grip),
+                "zoom {zoom}, has_row2 {has_row2}: horizontal bar hit {h_hit:?} meets grip {grip:?}"
+            );
+            assert!(h_hit.width() >= 24.0, "zoom {zoom}");
+        }
+    }
+}

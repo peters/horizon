@@ -3,16 +3,20 @@ use horizon_core::{TerminalGridSize, TerminalSide};
 
 use crate::input::GridPoint;
 
-use super::layout::usize_to_f32;
+use super::layout::{quantize_dimension, usize_to_f32};
 
 const MIN_FIT_BOTH_FONT_SIZE: f32 = 1.0;
+pub(super) const FIXED_GRID_SCALE_FLOOR: f32 = 0.50;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum GridFit {
     /// Grid matches panel cells (shell panels, panels >= 120x30, `follow_panel`).
     Exact,
     /// Away mirror, remote Fit lease, or resize-budget fallback.
     FitBoth,
+    /// Local fixed grid wider than the panel: scale by width down to `floor`,
+    /// then scroll horizontally in whole cells.
+    FitWidthThenScroll { floor: f32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,21 +69,27 @@ pub(super) struct GridViewport {
 }
 
 #[must_use]
-pub(super) fn grid_viewport(input: &GridViewportInput, measure: impl Fn(f32) -> Vec2) -> GridViewport {
+pub(super) fn grid_viewport(input: &GridViewportInput, mut measure: impl FnMut(f32) -> Vec2) -> GridViewport {
     let grid = TerminalGridSize::new(input.grid.rows.max(1), input.grid.cols.max(2));
-    let (font_size, cell) = match input.fit {
+    let (font_size, cell, visible) = match input.fit {
         GridFit::Exact => (
             input.base.font_size,
             Vec2::new(input.base.char_width, input.base.line_height),
+            grid,
         ),
-        GridFit::FitBoth => fit_both_cell(input.body, input.base, grid, measure),
+        GridFit::FitBoth => {
+            let (size, cell) = fit_both_cell(input.body, input.base, grid, &mut measure);
+            (size, cell, grid)
+        }
+        GridFit::FitWidthThenScroll { floor } => {
+            fit_width_then_scroll(input.body, input.base, grid, floor, &mut measure)
+        }
     };
     let scale = if input.base.font_size.is_finite() && input.base.font_size > 0.0 {
         (font_size / input.base.font_size).clamp(f32::EPSILON, 1.0)
     } else {
         1.0
     };
-    let visible = grid;
     let max_row0 = grid.rows.saturating_sub(visible.rows);
     let max_col0 = grid.cols.saturating_sub(visible.cols);
     let first = GridCell {
@@ -204,11 +214,28 @@ impl GridViewport {
 
     #[inline]
     #[must_use]
+    pub(super) fn with_col0(mut self, col0: u16) -> Self {
+        self.first.col0 = col0.min(self.max_col0);
+        self
+    }
+
+    #[inline]
+    #[must_use]
     pub(super) fn overshoot_rows(&self, overshoot: f32) -> i32 {
         let lines = (overshoot / self.cell.y).ceil().max(1.0);
         #[allow(clippy::cast_possible_truncation)]
         {
             (lines as i32).min(5)
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub(super) fn overshoot_cols(&self, overshoot: f32) -> u16 {
+        let cols = (overshoot / self.cell.x).ceil().max(1.0);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        {
+            (cols as u16).min(5)
         }
     }
 
@@ -238,6 +265,10 @@ fn sanitize_extent(value: f32) -> f32 {
     if value.is_finite() && value > 0.0 { value } else { 1.0 }
 }
 
+fn sanitize_cell(measured: Vec2) -> Vec2 {
+    Vec2::new(sanitize_extent(measured.x), sanitize_extent(measured.y))
+}
+
 fn quantize_font_size(size: f32) -> f32 {
     if !size.is_finite() {
         return MIN_FIT_BOTH_FONT_SIZE;
@@ -245,7 +276,51 @@ fn quantize_font_size(size: f32) -> f32 {
     ((size * 4.0).floor() * 0.25).max(MIN_FIT_BOTH_FONT_SIZE)
 }
 
-fn fit_both_cell(body: Vec2, base: CellMetrics, grid: TerminalGridSize, measure: impl Fn(f32) -> Vec2) -> (f32, Vec2) {
+fn fit_width_then_scroll(
+    body: Vec2,
+    base: CellMetrics,
+    grid: TerminalGridSize,
+    floor: f32,
+    measure: &mut impl FnMut(f32) -> Vec2,
+) -> (f32, Vec2, TerminalGridSize) {
+    let body_w = sanitize_extent(body.x);
+    let cols = f32::from(grid.cols);
+    let base_cw = base.char_width.max(f32::EPSILON);
+    let natural_width = cols * base_cw;
+    if natural_width <= body_w {
+        return (base.font_size, Vec2::new(base.char_width, base.line_height), grid);
+    }
+
+    let floor = if floor.is_finite() {
+        floor.clamp(f32::EPSILON, 1.0)
+    } else {
+        FIXED_GRID_SCALE_FLOOR
+    };
+    let floor_font_size = quantize_font_size(base.font_size * floor).min(base.font_size);
+    let scale_x = body_w / natural_width;
+
+    if scale_x >= floor {
+        let mut font_size = quantize_font_size(base.font_size * scale_x).clamp(floor_font_size, base.font_size);
+        let mut cell = sanitize_cell(measure(font_size));
+        if cols * cell.x > body_w && font_size > floor_font_size {
+            font_size = (font_size - 0.25).max(floor_font_size);
+            cell = sanitize_cell(measure(font_size));
+        }
+        (font_size, cell, grid)
+    } else {
+        let font_size = floor_font_size;
+        let cell = sanitize_cell(measure(font_size));
+        let visible_cols = quantize_dimension(body_w / cell.x).clamp(1, grid.cols);
+        (font_size, cell, TerminalGridSize::new(grid.rows, visible_cols))
+    }
+}
+
+fn fit_both_cell(
+    body: Vec2,
+    base: CellMetrics,
+    grid: TerminalGridSize,
+    measure: &mut impl FnMut(f32) -> Vec2,
+) -> (f32, Vec2) {
     let body_w = sanitize_extent(body.x).max(1.0);
     let body_h = sanitize_extent(body.y).max(1.0);
     let cols = f32::from(grid.cols);
@@ -294,8 +369,8 @@ mod tests {
     use horizon_core::{TerminalGridSize, TerminalSide};
 
     use super::{
-        CellMetrics, GridCell, GridFit, GridOffsets, GridViewport, GridViewportInput, MIN_FIT_BOTH_FONT_SIZE,
-        grid_viewport,
+        CellMetrics, FIXED_GRID_SCALE_FLOOR, GridCell, GridFit, GridOffsets, GridViewport, GridViewportInput,
+        MIN_FIT_BOTH_FONT_SIZE, grid_viewport,
     };
     use crate::input::GridPoint;
     use crate::terminal_widget::layout::{mirror_body_size, terminal_layout, usize_to_f32};
@@ -484,7 +559,13 @@ mod tests {
             Vec2::new(100.0, f32::NAN),
             Vec2::new(f32::INFINITY, f32::NEG_INFINITY),
         ] {
-            for fit in [GridFit::Exact, GridFit::FitBoth] {
+            for fit in [
+                GridFit::Exact,
+                GridFit::FitBoth,
+                GridFit::FitWidthThenScroll {
+                    floor: FIXED_GRID_SCALE_FLOOR,
+                },
+            ] {
                 let vp = grid_viewport(
                     &GridViewportInput {
                         body: bad_body,
@@ -499,7 +580,8 @@ mod tests {
                 assert!(vp.cell.x.is_finite() && vp.cell.x > 0.0);
                 assert!(vp.cell.y.is_finite() && vp.cell.y > 0.0);
                 assert!(vp.scale.is_finite() && vp.scale > 0.0 && vp.scale <= 1.0);
-                assert_eq!(vp.visible, TerminalGridSize::new(1, 2));
+                assert_eq!(vp.visible.rows, 1);
+                assert!(vp.visible.cols >= 1 && vp.visible.cols <= 2);
             }
         }
     }
@@ -595,8 +677,167 @@ mod tests {
         );
         assert_eq!(calls.get(), 2, "wider glyph advance triggers the adjustment step");
         assert!(120.0 * vp_adjusted.cell.x <= 400.0 + 1e-3);
-
         assert_bad_body_sizes_stay_finite(base);
+    }
+
+    #[test]
+    fn grid_viewport_fit_width_then_scroll_table() {
+        let base = default_base();
+        let calls = Cell::new(0usize);
+        // FitWidthThenScroll: width-only scaling, boundaries 59/60/61 and 119/120/121 cols, 29/30 rows.
+        let fixed_fit = GridFit::FitWidthThenScroll {
+            floor: FIXED_GRID_SCALE_FLOOR,
+        };
+        let grid_floor = TerminalGridSize::new(30, 120);
+
+        // At 120 and 121 panel columns (s >= 1.0), base metrics stay exact with zero measure calls.
+        for (panel_cols, panel_rows) in [(120_u16, 30_u16), (121, 30), (120, 29)] {
+            calls.set(0);
+            let vp = grid_viewport(
+                &GridViewportInput {
+                    body: Vec2::new(
+                        f32::from(panel_cols) * base.char_width,
+                        f32::from(panel_rows) * base.line_height,
+                    ),
+                    base,
+                    grid: grid_floor,
+                    fit: fixed_fit,
+                    offsets: GridOffsets { row0: 4, col0: 9 },
+                },
+                |size| {
+                    calls.set(calls.get() + 1);
+                    linear_measure(size)
+                },
+            );
+            assert_eq!(calls.get(), 0, "width >= natural width must not call measure");
+            assert_eq!(vp.font_size.to_bits(), base.font_size.to_bits());
+            assert_eq!(vp.cell.x.to_bits(), base.char_width.to_bits());
+            assert_eq!(vp.cell.y.to_bits(), base.line_height.to_bits());
+            assert_eq!(vp.visible, grid_floor);
+            assert_eq!(vp.max_col0, 0);
+            assert_eq!(vp.first, GridCell { row0: 0, col0: 0 });
+        }
+
+        // Case C: 60, 61, 80, 119 panel columns (0.50 <= s < 1.0): full 120 cols fit, max_col0 == 0,
+        // height never changes font_size.
+        for panel_cols in [60_u16, 61, 80, 119] {
+            calls.set(0);
+            let body_w = f32::from(panel_cols) * base.char_width;
+            let tall = grid_viewport(
+                &GridViewportInput {
+                    body: Vec2::new(body_w, 800.0),
+                    base,
+                    grid: grid_floor,
+                    fit: fixed_fit,
+                    offsets: GridOffsets { row0: 0, col0: 12 },
+                },
+                |size| {
+                    calls.set(calls.get() + 1);
+                    linear_measure(size)
+                },
+            );
+            assert!(calls.get() <= 2);
+            let short = grid_viewport(
+                &GridViewportInput {
+                    body: Vec2::new(body_w, 120.0),
+                    base,
+                    grid: grid_floor,
+                    fit: fixed_fit,
+                    offsets: GridOffsets { row0: 0, col0: 12 },
+                },
+                linear_measure,
+            );
+            assert_eq!(
+                tall.font_size.to_bits(),
+                short.font_size.to_bits(),
+                "height must never shrink text (panel_cols={panel_cols})"
+            );
+            assert!(tall.font_size >= 6.5 && tall.font_size < base.font_size);
+            assert_eq!((tall.font_size * 4.0).fract(), 0.0, "quantized to 0.25 pt");
+            assert!(120.0 * tall.cell.x <= body_w + 1e-3);
+            assert_eq!(tall.visible.cols, 120);
+            assert_eq!(tall.max_col0, 0);
+            assert_eq!(tall.first.col0, 0);
+        }
+        assert_fit_width_then_scroll_floor_cases(base, fixed_fit, grid_floor);
+    }
+
+    fn assert_fit_width_then_scroll_floor_cases(base: CellMetrics, fixed_fit: GridFit, grid_floor: TerminalGridSize) {
+        let calls = Cell::new(0usize);
+        // Exactly s == 0.50 (60 panel columns): font_size == 6.5, no horizontal bar.
+        let vp_60 = grid_viewport(
+            &GridViewportInput {
+                body: Vec2::new(60.0 * base.char_width, 400.0),
+                base,
+                grid: grid_floor,
+                fit: fixed_fit,
+                offsets: GridOffsets::default(),
+            },
+            linear_measure,
+        );
+        assert_eq!(vp_60.font_size, 6.5);
+        assert_eq!(vp_60.visible.cols, 120);
+        assert_eq!(vp_60.max_col0, 0);
+
+        // Case C wider-than-linear measure forces one 0.25 pt step down (2 measure calls).
+        let vp_wide_c = grid_viewport(
+            &GridViewportInput {
+                body: Vec2::new(90.0 * base.char_width, 400.0),
+                base,
+                grid: grid_floor,
+                fit: fixed_fit,
+                offsets: GridOffsets::default(),
+            },
+            |size| {
+                calls.set(calls.get() + 1);
+                Vec2::new(size * 0.615, size * LINE_HEIGHT_FACTOR)
+            },
+        );
+        assert_eq!(calls.get(), 2, "wider cell in Case C steps down by 0.25 pt");
+        assert_eq!(vp_wide_c.font_size, 9.5);
+        assert_eq!(vp_wide_c.max_col0, 0);
+
+        // Case D: 59 and 40 panel columns (s < 0.50): pinned at 6.5 pt, whole-cell scroll, clamped col0.
+        for (panel_cols, expected_vis, expected_max) in [(59_u16, 118_u16, 2_u16), (40, 80, 40)] {
+            calls.set(0);
+            let vp = grid_viewport(
+                &GridViewportInput {
+                    body: Vec2::new(f32::from(panel_cols) * base.char_width, 400.0),
+                    base,
+                    grid: grid_floor,
+                    fit: fixed_fit,
+                    offsets: GridOffsets { row0: 0, col0: 99 },
+                },
+                |size| {
+                    calls.set(calls.get() + 1);
+                    linear_measure(size)
+                },
+            );
+            assert_eq!(calls.get(), 1);
+            assert_eq!(vp.font_size, 6.5);
+            assert_eq!(vp.visible.cols, expected_vis);
+            assert_eq!(vp.max_col0, expected_max);
+            assert_eq!(vp.first.col0, expected_max, "col0 clamps to max_col0");
+            assert_eq!(vp.with_col0(1).first.col0, 1);
+            assert_eq!(vp.overshoot_cols(0.1), 1);
+            assert_eq!(vp.overshoot_cols(vp.cell.x * 2.5), 3);
+            assert_eq!(vp.overshoot_cols(vp.cell.x * 20.0), 5);
+        }
+
+        // Case F: tiny body width < one scaled cell keeps visible.cols == 1 and max_col0 == C - 1.
+        let vp_tiny = grid_viewport(
+            &GridViewportInput {
+                body: Vec2::new(2.0, 2.0),
+                base,
+                grid: grid_floor,
+                fit: fixed_fit,
+                offsets: GridOffsets::default(),
+            },
+            linear_measure,
+        );
+        assert_eq!(vp_tiny.font_size, 6.5);
+        assert_eq!(vp_tiny.visible.cols, 1);
+        assert_eq!(vp_tiny.max_col0, 119);
     }
 
     fn assert_viewport_matches_oracle_cells_and_pointers(
@@ -717,6 +958,7 @@ mod tests {
                     GridFit::FitBoth => {
                         oracle_mirror_grid_metrics_from_base(&oracle_base, available, rows, cols, measure_w)
                     }
+                    GridFit::FitWidthThenScroll { .. } => unreachable!("oracle covers Exact and FitBoth only"),
                 };
                 let measure_calls = Cell::new(0usize);
                 let vp = grid_viewport(
@@ -875,6 +1117,40 @@ mod tests {
         }
     }
 
+    #[test]
+    fn pixel_cell_round_trip_fit_width_then_scroll() {
+        let base = default_base();
+        let origin = Pos2::new(42.5, 19.25);
+        let fixed_fit = GridFit::FitWidthThenScroll {
+            floor: FIXED_GRID_SCALE_FLOOR,
+        };
+        let grid = TerminalGridSize::new(6, 120);
+        for panel_cols in [120_u16, 100, 80, 61, 60, 59, 40] {
+            let body = Rect::from_min_size(origin, Vec2::new(f32::from(panel_cols) * base.char_width, 200.0));
+            let base_vp = grid_viewport(
+                &GridViewportInput {
+                    body: body.size(),
+                    base,
+                    grid,
+                    fit: fixed_fit,
+                    offsets: GridOffsets::default(),
+                },
+                linear_measure,
+            );
+            for col0 in 0..=base_vp.max_col0 {
+                let vp = base_vp.with_col0(col0);
+                for c in usize::from(col0)..usize::from(col0 + vp.visible.cols) {
+                    let rect = vp.cell_rect(body, 0, c).expect("visible fixed cell");
+                    assert_eq!(
+                        vp.cell_at(body, rect.center()).map(pt_key),
+                        Some((0, c)),
+                        "panel_cols={panel_cols} col0={col0} c={c}"
+                    );
+                }
+            }
+        }
+    }
+
     pub(crate) fn forbidden_grid_mapping_lines(rel: &str, prod: &str) -> Vec<String> {
         const BANNED: [&str; 5] = [
             "grid_point_from_position",
@@ -948,6 +1224,11 @@ mod tests {
                 "terminal_widget/mod.rs",
                 "let m = scaled_grid_metrics(&base, b, 10, 40);",
             ),
+            (
+                "terminal_widget/scroll_state.rs",
+                "let px = col0 as f32 * metrics.char_width;",
+            ),
+            ("terminal_widget/scrollbar.rs", "let cols = track_width / char_width;"),
             ("app/panels/body.rs", "let col = pos.x / char_width;"),
         ] {
             assert!(
@@ -955,8 +1236,9 @@ mod tests {
                 "guard must reject planted mapping in {rel}: {snippet}"
             );
         }
-        assert!(
-            forbidden_grid_mapping_lines("terminal_widget/grid_viewport.rs", "let x = col * char_width;").is_empty()
+        assert_eq!(
+            forbidden_grid_mapping_lines("terminal_widget/grid_viewport.rs", "let x = col * char_width;"),
+            Vec::<String>::new()
         );
         let sample = "pub(crate) fn terminal_viewport_size(a: Vec2, char_width: f32, line_height: f32) {\n    let _ = a.x / char_width;\n}\nlet bad = a.y / line_height;";
         assert_eq!(

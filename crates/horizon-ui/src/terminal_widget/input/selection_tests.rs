@@ -96,7 +96,7 @@ impl PointerHarness {
                 if let Some(clip) = self.clip_rect {
                     ui.set_clip_rect(ui.clip_rect().intersect(clip));
                 }
-                let viewport = test_viewport();
+                let mut viewport = test_viewport();
                 let layout = terminal_layout(TEST_PANEL_SIZE, viewport.cell, 0.0);
                 let interaction = terminal_interaction(ui, layout, self.panel.id.0, true);
                 body_rect = interaction.layout.body;
@@ -105,7 +105,8 @@ impl PointerHarness {
                     &mut self.panel,
                     &interaction,
                     PointerSupport {
-                        viewport: &viewport,
+                        viewport: &mut viewport,
+                        scroll_state: None,
                         primary_selection: &self.primary_selection,
                         selection_drag: &mut self.selection_drag,
                         input_blocked: false,
@@ -171,7 +172,8 @@ impl PointerHarness {
     }
 
     fn selection_drag_at(&mut self, position: Pos2, body_rect: Rect) -> bool {
-        handle_pointer_selection_drag(&mut self.panel, position, body_rect, &test_viewport())
+        let mut viewport = test_viewport();
+        handle_pointer_selection_drag(&mut self.panel, position, body_rect, &mut viewport, None)
     }
 }
 

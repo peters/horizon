@@ -7,6 +7,7 @@ mod open_target;
 mod pty_size;
 mod render;
 mod resize_budget;
+mod scroll_state;
 mod scrollbar;
 
 use std::time::{Duration, Instant};
@@ -17,7 +18,9 @@ use horizon_core::{Panel, TerminalGridSize};
 
 #[cfg(test)]
 pub(crate) use self::grid_viewport::forbidden_grid_mapping_lines;
-use self::grid_viewport::{CellMetrics, GridFit, GridOffsets, GridViewport, GridViewportInput, grid_viewport};
+use self::grid_viewport::{
+    CellMetrics, FIXED_GRID_SCALE_FLOOR, GridFit, GridOffsets, GridViewport, GridViewportInput, grid_viewport,
+};
 use self::ime::{clear_terminal_ime_state, publish_terminal_ime_output};
 pub(crate) use self::input::SSH_RECONNECT_SHORTCUT;
 pub(crate) use self::input::TerminalSelectionDragState;
@@ -28,7 +31,7 @@ use self::input::{
     PointerSupport, handle_terminal_keyboard_input, handle_terminal_pointer_input, terminal_may_claim_tab,
 };
 pub(crate) use self::layout::terminal_viewport_size;
-use self::layout::{mirror_body_size, terminal_interaction, terminal_layout};
+use self::layout::{mirror_body_size, terminal_interaction, terminal_layout_with_horizontal_bar};
 #[cfg(test)]
 pub(crate) use self::open_target::put_home_file_click_for_test;
 pub(crate) use self::open_target::{is_file_url, open_terminal_target, take_home_file_click};
@@ -41,7 +44,8 @@ pub(crate) use self::pty_size::{
 pub(crate) use self::render::TerminalGridCache;
 use self::render::{render_cursor, render_grid, render_predictions};
 use self::resize_budget::resize_within_frame_budget;
-use self::scrollbar::render_scrollbar;
+pub(crate) use self::scroll_state::TerminalScrollState;
+use self::scrollbar::{render_horizontal_scrollbar, render_scrollbar};
 use super::primary_selection::PrimarySelection;
 
 pub(super) const FONT_SIZE: f32 = 13.0;
@@ -70,6 +74,7 @@ pub struct ConversationTerminalSync {
 pub struct TerminalView<'a> {
     panel: &'a mut Panel,
     grid_cache: Option<&'a mut TerminalGridCache>,
+    scroll_state: Option<&'a mut TerminalScrollState>,
     /// Canvas points at the bottom of the available area that the scrollbar
     /// leaves to the panel's corner resize grip.
     scrollbar_bottom_clearance: f32,
@@ -128,12 +133,18 @@ impl<'a> TerminalView<'a> {
         Self {
             panel,
             grid_cache,
+            scroll_state: None,
             scrollbar_bottom_clearance,
             resize_locked: false,
             predictive_echo: None,
             pointer_blocked: false,
             conversation_pty_policy: ConversationPtyPolicy::default(),
         }
+    }
+
+    pub(crate) fn with_scroll_state(mut self, scroll_state: Option<&'a mut TerminalScrollState>) -> Self {
+        self.scroll_state = scroll_state;
+        self
     }
 
     pub const fn with_conversation_pty_policy(mut self, policy: ConversationPtyPolicy) -> Self {
@@ -168,21 +179,29 @@ impl<'a> TerminalView<'a> {
     ) -> bool {
         clipboard_paste::keep_frames(ui.ctx());
         let available = ui.available_size();
-        let viewport = self.resolve_viewport(ui.ctx(), available);
-        let layout = terminal_layout(available, viewport.cell, self.scrollbar_bottom_clearance);
+        // 1. Resolve geometry; clamp stored offsets (no follow yet).
+        let mut viewport = self.resolve_viewport(ui.ctx(), available);
+        let layout = terminal_layout_with_horizontal_bar(
+            available,
+            viewport.cell,
+            self.scrollbar_bottom_clearance,
+            viewport.max_col0 > 0,
+        );
 
         let pointer_interactive = interactive && !self.pointer_blocked;
         let interaction = terminal_interaction(ui, layout, self.panel.id.0, pointer_interactive);
         if interactive && terminal_may_claim_tab(ui, &interaction, is_active_panel) {
             interaction.body.request_focus();
         }
+        // 2. Pointer input maps with pre-follow offsets and may scroll manually.
         if pointer_interactive {
             handle_terminal_pointer_input(
                 ui,
                 self.panel,
                 &interaction,
                 PointerSupport {
-                    viewport: &viewport,
+                    viewport: &mut viewport,
+                    scroll_state: self.scroll_state.as_deref_mut(),
                     primary_selection: keyboard.primary_selection,
                     selection_drag,
                     input_blocked: keyboard.input_blocked,
@@ -228,7 +247,12 @@ impl<'a> TerminalView<'a> {
         }
 
         let had_recent_output = self.panel.had_recent_output();
-        let drag_active = interaction.body.dragged() || interaction.scrollbar.dragged();
+        let drag_active = interaction.body.dragged()
+            || interaction.scrollbar.dragged()
+            || interaction
+                .horizontal_scrollbar
+                .as_ref()
+                .is_some_and(egui::Response::dragged);
         let predictive_echo = self
             .predictive_echo
             .filter(|_| interactive && has_terminal_focus && !keyboard.input_blocked);
@@ -244,18 +268,61 @@ impl<'a> TerminalView<'a> {
         }
         keyboard.predictive_echo_now = predictive_echo.map(|frame| frame.now);
 
+        // 3. Keyboard input (may arm follow when a key or paste writes to the PTY).
+        let mut wrote_pty_input = false;
         if interactive && has_terminal_focus {
-            let reconnect_requested =
-                handle_terminal_keyboard_input(ui, interaction.body.id, self.panel, &mut keyboard);
-            *keyboard.reconnect_requested |= reconnect_requested;
+            let kbd_outcome = handle_terminal_keyboard_input(ui, interaction.body.id, self.panel, &mut keyboard);
+            *keyboard.reconnect_requested |= kbd_outcome.reconnect_requested;
+            wrote_pty_input = kbd_outcome.wrote_pty_input;
+        }
+
+        // 4. Apply horizontal follow once before publishing IME and painting.
+        if let Some(scroll_state) = self.scroll_state.as_deref_mut() {
+            let external_arm = scroll_state.take_external_arm();
+            let armed_now = wrote_pty_input || external_arm;
+            if viewport.max_col0 > 0 || scroll_state.had_overflow() {
+                let generation = self
+                    .panel
+                    .terminal()
+                    .map_or(0, horizon_core::Terminal::content_generation);
+                let cursor_col = if scroll_state.needs_cursor_sample(viewport.max_col0, armed_now, generation) {
+                    self.panel.terminal().map_or(0, |terminal| {
+                        terminal.with_renderable_content(|content| {
+                            u16::try_from(content.cursor.point.column.0).unwrap_or(u16::MAX)
+                        })
+                    })
+                } else {
+                    0
+                };
+                let request_repaint = scroll_state.apply_horizontal_follow(
+                    viewport.visible.cols,
+                    viewport.max_col0,
+                    cursor_col,
+                    armed_now,
+                    generation,
+                );
+                viewport = viewport.with_col0(scroll_state.col0());
+                if request_repaint {
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
+
+        // 5. Publish IME rect using the post-follow viewport.
+        if interactive && has_terminal_focus {
             publish_terminal_ime_output(ui, self.panel, &interaction, &viewport);
         }
 
+        // 6. Paint grid, cursor, and scrollbars.
         if ui.is_rect_visible(interaction.layout.outer)
             && let Some(terminal) = self.panel.terminal_mut()
         {
             let history_size = terminal.history_size();
             let scrollbar_highlighted = interaction.scrollbar.hovered() || interaction.scrollbar.dragged();
+            let h_scrollbar_highlighted = interaction
+                .horizontal_scrollbar
+                .as_ref()
+                .is_some_and(|sb| sb.hovered() || sb.dragged());
             let mut grid_cache = self.grid_cache.take();
             terminal.with_renderable_content(|content| {
                 let mirror_revision = terminal.mirror_revision();
@@ -299,6 +366,16 @@ impl<'a> TerminalView<'a> {
                     viewport.vertical_scroll_limit(history_size),
                     scrollbar_highlighted,
                 );
+                if let Some(h_rect) = interaction.layout.horizontal_scrollbar {
+                    render_horizontal_scrollbar(
+                        ui,
+                        h_rect,
+                        viewport.first.col0,
+                        viewport.visible.cols,
+                        viewport.max_col0,
+                        h_scrollbar_highlighted,
+                    );
+                }
             });
             self.grid_cache = grid_cache;
             if let Some(frame) = predictive_echo
@@ -306,6 +383,11 @@ impl<'a> TerminalView<'a> {
             {
                 ui.ctx().request_repaint_after(delay);
             }
+        }
+
+        // 7. Save the resolved viewport for wheel routing and exhaustion checks.
+        if let Some(scroll_state) = self.scroll_state.as_deref_mut() {
+            scroll_state.set_last_viewport(viewport);
         }
 
         interaction.body.clicked()
@@ -325,7 +407,7 @@ impl<'a> TerminalView<'a> {
         mut keyboard: TerminalKeyboardContext<'_>,
     ) {
         clipboard_paste::keep_frames(ui.ctx());
-        let _ = self.resolve_viewport(ui.ctx(), available);
+        let _ = self.sync_pty_grid(ui.ctx(), available);
 
         let kbd_id = ui.make_persistent_id(("terminal", self.panel.id.0));
         let kbd_rect = egui::Rect::from_min_size(ui.min_rect().min, egui::Vec2::ZERO);
@@ -391,16 +473,16 @@ impl<'a> TerminalView<'a> {
                     predictive_echo_now: None,
                     pasted_path_out: keyboard.pasted_path_out,
                 };
-                let reconnect_requested = handle_terminal_keyboard_input(ui, kbd_id, self.panel, &mut filtered_kbd);
-                *filtered_kbd.reconnect_requested |= reconnect_requested;
+                let kbd_outcome = handle_terminal_keyboard_input(ui, kbd_id, self.panel, &mut filtered_kbd);
+                *filtered_kbd.reconnect_requested |= kbd_outcome.reconnect_requested;
             } else {
-                let reconnect_requested = handle_terminal_keyboard_input(ui, kbd_id, self.panel, &mut keyboard);
-                *keyboard.reconnect_requested |= reconnect_requested;
+                let kbd_outcome = handle_terminal_keyboard_input(ui, kbd_id, self.panel, &mut keyboard);
+                *keyboard.reconnect_requested |= kbd_outcome.reconnect_requested;
             }
         }
     }
 
-    fn resolve_viewport(&mut self, ctx: &Context, available: Vec2) -> GridViewport {
+    fn sync_pty_grid(&mut self, ctx: &Context, available: Vec2) -> (CellMetrics, TerminalGridSize, GridFit) {
         let base = grid_metrics(ctx);
         let pty_viewport = terminal_viewport_size(available, base.char_width, base.line_height);
         let action = resolve_panel_pty_grid(
@@ -412,6 +494,13 @@ impl<'a> TerminalView<'a> {
         let (grid, fit) = match action {
             PanelPtyGridAction::Mirrored(size) | PanelPtyGridAction::RemoteFitLease(size) => (size, GridFit::FitBoth),
             PanelPtyGridAction::Local(target) => {
+                let target_fit = if target.cols > pty_viewport.cols || target.rows > pty_viewport.rows {
+                    GridFit::FitWidthThenScroll {
+                        floor: FIXED_GRID_SCALE_FLOOR,
+                    }
+                } else {
+                    GridFit::Exact
+                };
                 let current = self.panel.terminal().map(|t| (t.rows(), t.cols()));
                 let grid_changes = current.is_some_and(|grid| grid != (target.rows, target.cols));
                 if !grid_changes {
@@ -423,7 +512,7 @@ impl<'a> TerminalView<'a> {
                         false,
                         PanelPtyResizeOrigin::Viewport,
                     );
-                    (target, GridFit::Exact)
+                    (target, target_fit)
                 } else if !resize_within_frame_budget(ctx, || {
                     let _ = apply_panel_pty_resize(
                         self.panel,
@@ -437,18 +526,33 @@ impl<'a> TerminalView<'a> {
                 {
                     (TerminalGridSize::new(rows, cols), GridFit::FitBoth)
                 } else {
-                    (target, GridFit::Exact)
+                    (target, target_fit)
                 }
             }
         };
+        (base, grid, fit)
+    }
+
+    fn resolve_viewport(&mut self, ctx: &Context, available: Vec2) -> GridViewport {
+        let (base, grid, fit) = self.sync_pty_grid(ctx, available);
+        let offsets = self
+            .scroll_state
+            .as_deref()
+            .map_or_else(GridOffsets::default, TerminalScrollState::offsets);
         let input = GridViewportInput {
             body: mirror_body_size(available),
             base,
             grid,
             fit,
-            offsets: GridOffsets::default(),
+            offsets,
         };
-        grid_viewport(&input, |font_size| measure_cell(ctx, font_size))
+        if let Some(scroll_state) = self.scroll_state.as_deref_mut() {
+            grid_viewport(&input, |font_size| {
+                scroll_state.measure_cell_cached(ctx, font_size, |size| measure_cell(ctx, size))
+            })
+        } else {
+            grid_viewport(&input, |font_size| measure_cell(ctx, font_size))
+        }
     }
 }
 
@@ -467,10 +571,20 @@ fn grid_metrics(ctx: &Context) -> CellMetrics {
     }
 }
 
-/// The cell size the terminal widget converts wheel deltas into lines with.
+/// The base cell size used as a fallback when a panel has not stored a
+/// rendered [`GridViewport`] yet.
 pub(crate) fn wheel_cell_size(ctx: &Context) -> Vec2 {
     let base = grid_metrics(ctx);
     Vec2::new(base.char_width, base.line_height)
+}
+
+/// Shared cell-size lookup for wheel-to-step conversion: prefers the panel's
+/// stored rendered viewport cell (matching the terminal widget for scaled and
+/// mirrored panels), falling back to `base_cell_size`.
+pub(crate) fn wheel_cell_size_for_state(base_cell_size: Vec2, scroll_state: Option<&TerminalScrollState>) -> Vec2 {
+    scroll_state
+        .and_then(TerminalScrollState::last_viewport_cell)
+        .unwrap_or(base_cell_size)
 }
 
 pub(crate) fn viewport_for_available_space(ctx: &Context, available: Vec2) -> layout::TerminalViewportSize {
@@ -488,10 +602,23 @@ pub(crate) fn initial_viewport_for_available_space(available: Vec2) -> layout::T
 #[cfg(test)]
 pub(crate) fn scrollbar_hit_rect(available: Vec2, scrollbar_bottom_clearance: f32) -> egui::Rect {
     let cell = Vec2::new(TERMINAL_CELL_WIDTH, FONT_SIZE * LINE_HEIGHT_FACTOR);
-    let layout = terminal_layout(available, cell, scrollbar_bottom_clearance);
+    let layout = terminal_layout_with_horizontal_bar(available, cell, scrollbar_bottom_clearance, false);
     layout.scrollbar.expand2(Vec2::splat(layout::SCROLLBAR_HIT_PADDING))
 }
 
-// The regression fixture uses a Unix shell and PTY.
+/// The horizontal scrollbar's hit rectangle, in the terminal's own coordinate
+/// space, when horizontal overflow is active.
+#[cfg(test)]
+pub(crate) fn horizontal_scrollbar_hit_rect(available: Vec2, scrollbar_bottom_clearance: f32) -> Option<egui::Rect> {
+    let cell = Vec2::new(TERMINAL_CELL_WIDTH * 0.5, FONT_SIZE * 0.5 * LINE_HEIGHT_FACTOR);
+    let layout = terminal_layout_with_horizontal_bar(available, cell, scrollbar_bottom_clearance, true);
+    layout
+        .horizontal_scrollbar
+        .map(|rect| rect.expand2(Vec2::splat(layout::SCROLLBAR_HIT_PADDING)))
+}
+
+// The regression fixtures use a Unix shell and PTY.
 #[cfg(all(test, unix))]
 mod cache_tests;
+#[cfg(all(test, unix))]
+mod scaled_view_tests;

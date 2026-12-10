@@ -44,16 +44,25 @@ pub(crate) fn set_test_stop_guard_now(ctx: &egui::Context, now: Option<std::time
 pub(crate) const SSH_RECONNECT_SHORTCUT: ShortcutBinding =
     ShortcutBinding::new(ShortcutModifiers::PRIMARY_SHIFT, ShortcutKey::Letter('R'));
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct KeyboardInputOutcome {
+    pub(crate) reconnect_requested: bool,
+    pub(crate) wrote_pty_input: bool,
+}
+
 pub(crate) fn handle_terminal_keyboard_input(
     ui: &egui::Ui,
     terminal_id: egui::Id,
     panel: &mut Panel,
     keyboard: &mut TerminalKeyboardContext<'_>,
-) -> bool {
+) -> KeyboardInputOutcome {
     if keyboard.local_ssh_reconnect_enabled
         && disconnected_ssh_reconnect_requested(panel.kind, panel.ssh_status(), keyboard.keyboard_events)
     {
-        return true;
+        return KeyboardInputOutcome {
+            reconnect_requested: true,
+            wrote_pty_input: false,
+        };
     }
 
     let panel_id = panel.id;
@@ -64,7 +73,7 @@ pub(crate) fn handle_terminal_keyboard_input(
         .decide_interrupt(InterruptPath::for_terminal_handler(card_or_overlay_open), now)
         != InterruptDecision::Swallow;
     let Some(terminal) = panel.terminal_mut() else {
-        return false;
+        return KeyboardInputOutcome::default();
     };
     let mode = terminal.mode();
     let ime_enabled = terminal_ime_enabled(ui, terminal_id);
@@ -78,6 +87,7 @@ pub(crate) fn handle_terminal_keyboard_input(
         ime_enabled,
         card_or_overlay_open,
         terminal_interrupt_allowed,
+        wrote_pty_input: false,
         keyboard,
     };
 
@@ -98,7 +108,7 @@ pub(crate) fn handle_terminal_keyboard_input(
         {
             record_predicted_bytes(dispatch.terminal, &emission.bytes, now);
         }
-        write_or_block(
+        dispatch.wrote_pty_input |= write_or_block(
             dispatch.terminal,
             &emission.bytes,
             dispatch.keyboard.input_blocked,
@@ -108,7 +118,10 @@ pub(crate) fn handle_terminal_keyboard_input(
 
     store_terminal_ime_enabled(ui, terminal_id, dispatch.ime_enabled);
 
-    false
+    KeyboardInputOutcome {
+        reconnect_requested: false,
+        wrote_pty_input: dispatch.wrote_pty_input,
+    }
 }
 
 struct KeyboardDispatch<'a, 'b> {
@@ -120,6 +133,7 @@ struct KeyboardDispatch<'a, 'b> {
     ime_enabled: bool,
     card_or_overlay_open: bool,
     terminal_interrupt_allowed: bool,
+    wrote_pty_input: bool,
     keyboard: &'a mut TerminalKeyboardContext<'b>,
 }
 
@@ -254,7 +268,10 @@ impl KeyboardDispatch<'_, '_> {
         self.terminal.clear_selection();
         self.terminal.reset_mirror_predictor();
         let bytes = input::paste_bytes(text, self.mode, true);
-        self.terminal.write_input(&bytes);
+        if !bytes.is_empty() {
+            self.terminal.write_input(&bytes);
+            self.wrote_pty_input = true;
+        }
         false
     }
 
@@ -298,7 +315,7 @@ impl KeyboardDispatch<'_, '_> {
     }
 
     fn write_or_block(&mut self, bytes: &[u8]) {
-        write_or_block(
+        self.wrote_pty_input |= write_or_block(
             self.terminal,
             bytes,
             self.keyboard.input_blocked,
@@ -323,14 +340,16 @@ fn write_or_block(
     bytes: &[u8],
     input_blocked: bool,
     input_blocked_triggered: &mut bool,
-) {
+) -> bool {
     if bytes.is_empty() {
-        return;
+        return false;
     }
     if input_blocked {
         *input_blocked_triggered = true;
+        false
     } else {
         terminal.write_input(bytes);
+        true
     }
 }
 

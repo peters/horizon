@@ -135,6 +135,7 @@ impl HorizonApp {
         if let Some(start) = start {
             if self.board.apply_panel_start(id, start) {
                 self.panel_render_caches.terminal_grid_cache.remove(&id);
+                self.panel_render_caches.terminal_scroll_state.remove(&id);
                 self.sync.invalidate_catalog();
             }
         } else {
@@ -144,6 +145,7 @@ impl HorizonApp {
             );
             if self.board.fail_panel_start(id, "Panel startup worker panicked") {
                 self.panel_render_caches.terminal_grid_cache.remove(&id);
+                self.panel_render_caches.terminal_scroll_state.remove(&id);
                 self.sync.invalidate_catalog();
             }
         }

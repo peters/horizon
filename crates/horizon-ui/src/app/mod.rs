@@ -117,7 +117,7 @@ use super::input;
 use super::primary_selection::PrimarySelection;
 use super::remote_hosts_overlay::RemoteHostsOverlay;
 use super::search_overlay::SearchOverlay;
-use super::terminal_widget::{TerminalGridCache, TerminalSelectionDragState};
+use super::terminal_widget::{TerminalGridCache, TerminalScrollState, TerminalSelectionDragState};
 use super::theme;
 
 const TOOLBAR_HEIGHT: f32 = 46.0;
@@ -231,6 +231,7 @@ pub struct PanelRenderCaches {
     pending_device_reveal: Option<device_requests::PendingDeviceReveal>,
     awaiting_device_reveals: Vec<device_reveal_wait::AwaitingDeviceReveal>,
     pub(crate) terminal_grid_cache: HashMap<PanelId, TerminalGridCache>,
+    pub(crate) terminal_scroll_state: HashMap<PanelId, TerminalScrollState>,
     pub(crate) conversation_views: HashMap<PanelId, crate::conversation_view::ConversationView>,
     pub(crate) conversation_composers: HashMap<PanelId, crate::conversation_composer::ComposerWidgetState>,
     pub(crate) conversation_image_caches: HashMap<PanelId, panels::PanelConversationImageCache>,

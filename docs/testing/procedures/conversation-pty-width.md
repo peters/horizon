@@ -1,7 +1,7 @@
 ---
 procedure: conversation-pty-width
 feature: fixed PTY width for Conversation view
-platforms: [linux]
+platforms: [linux, macos]
 cost: none
 destructive: no
 secrets: none
@@ -12,19 +12,21 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure proves the panel lifecycle wiring for
-`features.conversation_pty_width` (`CONV-45`, `CONV-46`, `CONV-53`, and
-`CONV-54`). It compares `SIGWINCH` counts and PTY dimensions between `fixed`
-and `follow_panel` across startup, drags, view switches, fullscreen, detached
-windows, and restart.
+This procedure proves the policy, lifecycle wiring, scaled Terminal view,
+horizontal scroll, and input-armed cursor follow for
+`features.conversation_pty_width` (`CONV-45`, `CONV-46`, `CONV-53` through
+`CONV-57`).
 
 ## 2. Applicability
 
 - Candidate: a source build of Horizon with `features.conversation_pty_width`
-  wired through `crates/horizon-ui/src/terminal_widget/pty_size.rs`.
-- Platforms: Linux with an isolated desktop (`Xvfb` and `openbox`).
-- This procedure does not test: scaled Terminal view, horizontal scroll, or the
-  **Settings > Agents** control. Those parts belong to pull request 3.
+  wired through `crates/horizon-ui/src/terminal_widget/pty_size.rs` and
+  `crates/horizon-ui/src/terminal_widget/grid_viewport.rs`.
+- Platforms: Linux with an isolated desktop (`Xvfb` and `openbox`) and macOS
+  unit/widget tests.
+- This procedure does not test: short-panel vertical viewport scroll (`CPW-09`,
+  part C) or the **Settings > Agents** control and default flip (`CPW-11`,
+  part D).
 
 ## 3. Safety
 
@@ -169,14 +171,172 @@ windows, and restart.
    Result: the test passes and shows that a store without the key loads as
    `follow_panel`.
 
+### 6.6 CPW-06: Scaled Terminal view widths in dark and light themes
+
+1. Run the geometry table, round-trip, and narrow-drag unit tests:
+
+   ```sh
+   RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-ui -- \
+     grid_viewport_fit_width_then_scroll_table \
+     pixel_cell_round_trip_fit_width_then_scroll \
+     horizontal_scrollbar_reserves_height_only_and_clears_resize_grip \
+     narrow_drag_in_terminal_view_sends_zero_pty_resizes \
+     shell_and_never_entered_agent_panels_stay_exact_without_horizontal_bar
+   ```
+
+   Result: all 5 tests pass with exit code `0`.
+
+2. On the isolated desktop with `fixed` set, open the agent panel in Terminal
+   view and drag its width through `120`, `80`, `62`, `60`, `50`, and `40`
+   columns in dark theme, then repeat in light theme.
+
+   Result: widths `120` through `60` show all 120 columns scaled without a
+   horizontal scrollbar; widths `50` and `40` stay at `6.5 pt` with a
+   horizontal scrollbar clear of the resize grip; PTY size stays `30x120` with
+   `0` `SIGWINCH` signals.
+
+### 6.7 CPW-07: Horizontal scroll, input-armed follow, and wheel table
+
+1. Run the horizontal follow, trace-replay, and wheel-table tests:
+
+   ```sh
+   RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-ui -- \
+     band_move_table \
+     trace_replay_typing_keeps_caret_in_window \
+     trace_replay_streaming_never_moves_without_input \
+     trace_replay_enter_returns_to_caret \
+     armed_transient_is_corrected_by_next_batch \
+     key_without_echo_moves_in_key_frame \
+     manual_scroll_disarms_and_key_rearms \
+     first_overflow_frame_arms_once \
+     mouse_report_and_local_scroll_do_not_arm \
+     horizontal_scrollbar_drag_wheel_and_typing_repaint_budget \
+     wheel_table_covers_mouse_and_alt_scroll_horizontal_overflow \
+     wheel_table_covers_plain_and_shift_horizontal_overflow \
+     horizontal_overflow_exhaustion_tracks_col0_limits_and_shift_wheel
+   ```
+
+   Result: all 13 tests pass with exit code `0`.
+
+2. Compare a `40`-column panel (`visible_cols = 74`, `max_col0 = 46`, `M = 4`)
+   against these expected values for Claude Code and Codex:
+
+   | State | Claude Code (hidden cursor at caret) | Codex (shown cursor, sync output) |
+   |---|---|---|
+   | Idle after start | caret col 2, `col0 = 0` | caret col 2, `col0 = 0` |
+   | Type 107-character line | `col0 = 0` through col 69, then `caret - 69` to `40` | same values |
+   | Line wrap to col 2 | `col0 = 0` on echo frame | same |
+   | Press Enter | `col0 = 0` on echo, disarms on first quiet frame | `col0 = 0` after cleared composer chunk, then disarms |
+   | Program output stream | disarmed: `col0` stays fixed | disarmed: `col0` stays fixed |
+   | Permission prompt | appears without input: `col0` stays fixed | same |
+   | Manual scroll right, then key | view returns to caret in the key frame | same |
+
+   Result: both programs match every row with zero sideways jumps on streaming
+   output.
+
+3. Note for macOS wheel input: on macOS, `Shift` plus a notched mouse wheel
+   arrives as a horizontal delta, so under mouse reporting it scrolls columns,
+   while `Shift` plus a vertical trackpad swipe scrolls local rows.
+
+4. Open a pager (`less`) and a hidden-cursor TUI (`htop`) inside a `40`-column
+   fixed agent panel, scroll right by hand, and observe output and key presses.
+
+   Result: program output alone never moves `col0`; a key in `less` returns
+   `col0` to `0` (bottom-left cursor); a key in `htop` moves only if the parked
+   cell sits outside the band.
+
+### 6.8 CPW-08: Mouse reports, selection, links, and IME when scrolled
+
+1. Run the scaled interaction unit tests:
+
+   ```sh
+   RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-ui -- \
+     mouse_report_names_cell_under_pointer_when_scrolled \
+     selection_spans_scrolled_out_columns \
+     link_and_ctrl_click_hit_scrolled_cell \
+     ime_rect_tracks_scaled_scrolled_cursor
+   ```
+
+   Result: all 4 tests pass with exit code `0`.
+
+2. In a `40`-column fixed agent panel on the isolated desktop, scroll right,
+   drag a selection past the right edge and copy, plain-click an OSC 8 link,
+   and `Ctrl`+click a file path in the scrolled region.
+
+   Result: copied text matches the grid slice across scrolled-out columns, and
+   both clicks hit the exact cell under the pointer.
+
+### 6.9 CPW-10: Board zoom and detached window
+
+1. Run the resize-grip clearance test across zoom factors:
+
+   ```sh
+   RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-ui -- \
+     the_horizontal_scrollbar_stays_clear_of_the_grip_at_each_zoom
+   ```
+
+   Result: the test passes with exit code `0`.
+
+2. On the isolated desktop, zoom the board to `50%` and `200%` on a `40`-column
+   fixed agent panel, then detach the workspace and resize the panel narrow in
+   the detached window.
+
+   Result: the horizontal scrollbar stays clear of the resize grip at each zoom
+   factor, and the detached window keeps `30x120` with `0` `SIGWINCH` signals.
+
+### 6.10 CPW-12: Real agent verification in fixed mode
+
+> **CAUTION:** DO NOT PRINT, LOG, OR COPY API KEYS. Pass each key only as an
+> environment variable of the agent process, scan produced files for key
+> prefixes, and delete every private home after the run.
+
+1. Start the isolated desktop with a private home (`0700`), a synthetic
+   repository, and `features.conversation_pty_width` set to `fixed`.
+
+   Result: the frozen candidate launches with a matching `/proc/<pid>/exe`
+   SHA-256.
+
+2. Launch real Claude Code (cheapest model) and real Codex (cheapest model) in
+   separate agent panels and test each item for both programs:
+   - At `60` columns wide, the full `120`-column grid scales with no horizontal
+     bar.
+   - At `40` columns wide, the horizontal bar appears; a long typed line follows
+     the caret, and streamed output causes zero sideways jumps.
+   - Switch between Conversation view and Terminal view `10` times and drag the
+     width `20` times: `0` `SIGWINCH` signals, and Conversation view shows the
+     same blocks as the transcript with zero duplicates or gaps.
+   - Click a file path and a link in the scaled, scrolled view.
+   - Select and copy text across the scaled, scrolled view.
+   - Answer a permission prompt in the scaled Terminal view.
+
+   Result: both programs pass every item, and a secret scan of logs finds `0`
+   matches.
+
+### 6.11 CPW-13: Profiling comparison against main
+
+1. Build `main` and the candidate with
+   `cargo build --profile profiling --features trace-profiling` and freeze both
+   executables.
+
+   Result: both frozen candidates build with recorded SHA-256 hashes.
+
+2. Run workload-matched traces (`HORIZON_TRACE_SPANS=1 RUST_LOG=info`) on the
+   isolated desktop for: idle scaled panels (plus one typed character to check
+   echo plus one quiet frame then stop), pointer move over a scaled terminal and
+   empty board, scroll, typing, streaming output at the floor, and a width drag
+   from `40` to `119` to `40` columns.
+
+   Result: normalized per-call `avg_us` for key UI spans shows no regression
+   above noise, idle scaled panels request zero extra repaints, and the width
+   drag keeps `0` PTY resizes and `0` glyph-atlas epoch resets.
+
 ## 7. Pass criteria
 
-- `CPW-01`, `CPW-02`, `CPW-03`, and `CPW-05` pass with exit code `0`.
-- In `CPW-04`, `fixed` records `0` `SIGWINCH` signals on startup, narrow root
-  drags, view switch, detach open, narrow detached drags, and restart restore,
-  and keeps `30x120` at every narrow step.
-- In `CPW-04`, `follow_panel` records nonzero `SIGWINCH` signals on every narrow
-  drag and resizes below `120` columns.
+- `CPW-01` through `CPW-03`, `CPW-05` through `CPW-08`, and `CPW-10` automated
+  checks pass with exit code `0` on Linux and macOS.
+- `CPW-04`, `CPW-12`, and `CPW-13` pass on the isolated desktop with recorded
+  candidate SHA-256, `SIGWINCH` counts, real-agent results, and span `avg_us`
+  comparisons.
 
 ## 8. Cleanup
 

@@ -282,6 +282,7 @@ impl HorizonApp {
             self.panel_screen_rects.remove(&panel_id);
             self.terminal_body_screen_rects.remove(&panel_id);
             self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
+            self.panel_render_caches.terminal_scroll_state.remove(&panel_id);
             self.panel_render_caches.conversation_views.remove(&panel_id);
             self.panel_render_caches.conversation_composers.remove(&panel_id);
             self.panel_render_caches.conversation_image_caches.remove(&panel_id);
