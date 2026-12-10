@@ -111,11 +111,37 @@ struct SubscriberMem {
     dismissed_ops: VecDeque<DismissedOp>,
 }
 
-struct SharedSub(SubPolicy, Mutex<SubscriberMem>, AtomicBool, Condvar, WsWakeSlot);
+struct SharedSub(
+    SubPolicy,
+    Mutex<SubscriberMem>,
+    AtomicBool,
+    Condvar,
+    WsWakeSlot,
+    AtomicBool,
+);
 
 impl SharedSub {
+    fn new(pol: SubPolicy, mem: SubscriberMem) -> Self {
+        Self(
+            pol,
+            Mutex::new(mem),
+            AtomicBool::new(false),
+            Condvar::new(),
+            WsWakeSlot::default(),
+            AtomicBool::new(false),
+        )
+    }
     fn lock(&self) -> MutexGuard<'_, SubscriberMem> {
         self.1.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    fn mark_input_pending(&self) {
+        self.5.store(true, Ordering::Release);
+    }
+    fn clear_input_pending(&self) {
+        self.5.store(false, Ordering::Release);
+    }
+    fn is_input_pending(&self) -> bool {
+        self.5.load(Ordering::Acquire)
     }
     fn wake(&self, guard: MutexGuard<'_, SubscriberMem>) {
         drop(guard);
@@ -146,13 +172,7 @@ impl SyncSubscriber {
         (m.dirty.1, (m.core.1, m.core.3, m.mirrors, (m.outbox.0, m.outbox.2))) = (true, cache.load_snapshot()?);
         m.dismissed = cache.load_dismissed_panels()?;
         let pol = (config.device_id.clone(), config.role, config.retention);
-        let shared = Arc::new(SharedSub(
-            pol,
-            Mutex::new(m),
-            AtomicBool::new(false),
-            Condvar::new(),
-            WsWakeSlot::default(),
-        ));
+        let shared = Arc::new(SharedSub::new(pol, m));
         let bg = Arc::clone(&shared);
         let video_rt = browser_video::BrowserVideoRuntime::for_subscriber(
             &shared,
@@ -529,6 +549,7 @@ fn enqueue_mem(sh: &SharedSub, dst: (&str, &str), payload: ClientInputPayload, t
     connection::record_queued_input(&mut m.input_latency, &clean, seq);
     m.outbox.2.push(record_from_input(&clean));
     m.outbox.1.push_back(clean);
+    sh.mark_input_pending();
     sh.wake(m);
     Ok(seq)
 }
@@ -565,6 +586,7 @@ fn enqueue_mem_raw_chunks(sh: &SharedSub, dst: (&str, &str), bytes: &[u8], ttl_m
         m.outbox.2.push(record_from_input(&clean));
         m.outbox.1.push_back(clean);
     }
+    sh.mark_input_pending();
     sh.wake(m);
     Ok(())
 }
@@ -572,6 +594,7 @@ fn enqueue_mem_raw_chunks(sh: &SharedSub, dst: (&str, &str), bytes: &[u8], ttl_m
 fn flush_staged(cache: &mut SyncSubscriberCache, sh: &SharedSub, force_exp: bool) -> Result<bool, ()> {
     let (batch, dis_ops): (Vec<_>, Vec<_>) = {
         let mut m = sh.lock();
+        sh.clear_input_pending();
         (m.outbox.1.drain(..).collect(), m.dismissed_ops.drain(..).collect())
     };
     if !dis_ops.is_empty() {
@@ -1056,13 +1079,7 @@ mod tests {
         let db = dir.path().join("sub-prune.sqlite");
         let mut cache = SyncSubscriberCache::open(&db, "dev-away", RetentionPolicy::default()).expect("open");
         let pol = ("dev-away".to_string(), DeviceRole::Full, RetentionPolicy::default());
-        let sh = SharedSub(
-            pol,
-            Mutex::new(SubscriberMem::default()),
-            AtomicBool::new(false),
-            Condvar::new(),
-            WsWakeSlot::default(),
-        );
+        let sh = SharedSub::new(pol, SubscriberMem::default());
         {
             let mut st = sh.lock();
             st.dismissed.insert(("home-a".into(), "live-p".into()));
@@ -1125,13 +1142,7 @@ mod tests {
         use horizon_sync_protocol::{BoardAction, BoardActionKind, ClosePanelAction, PromptAction};
 
         let pol = ("dev-away".to_string(), DeviceRole::Full, RetentionPolicy::default());
-        let sh = SharedSub(
-            pol,
-            Mutex::new(SubscriberMem::default()),
-            AtomicBool::new(false),
-            Condvar::new(),
-            WsWakeSlot::default(),
-        );
+        let sh = SharedSub::new(pol, SubscriberMem::default());
         let raw_ok = enqueue_mem(
             &sh,
             ("node-a", "panel-1"),
@@ -1180,13 +1191,7 @@ mod tests {
     #[test]
     fn enqueue_mem_raw_chunks_is_all_or_nothing_when_outbox_lacks_capacity() {
         let pol = ("dev-away".to_string(), DeviceRole::Full, RetentionPolicy::default());
-        let sh = SharedSub(
-            pol,
-            Mutex::new(SubscriberMem::default()),
-            AtomicBool::new(false),
-            Condvar::new(),
-            WsWakeSlot::default(),
-        );
+        let sh = SharedSub::new(pol, SubscriberMem::default());
         // 3 chunks (40 KiB) fit in an empty outbox and enqueue in order.
         let ok_paste = vec![b'a'; horizon_sync_protocol::MAX_RAW_INPUT_BYTES * 2 + 128];
         assert!(enqueue_mem_raw_chunks(&sh, ("node-a", "panel-1"), &ok_paste, DEFAULT_INPUT_TTL_MS).is_ok());

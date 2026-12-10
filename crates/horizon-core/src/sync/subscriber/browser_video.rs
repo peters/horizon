@@ -823,13 +823,9 @@ mod tests {
         library: Arc<DeviceVideoLibraryManager>,
         factory: Option<Arc<dyn DeviceH264DecoderFactory>>,
     ) -> crate::sync::PubResult<crate::sync::SyncSubscriber> {
-        use std::sync::atomic::AtomicBool;
-        use std::sync::{Condvar, Mutex};
-
         use super::super::{
             SharedSub, SubscriberMem, SyncSubscriber, SyncSubscriberCache, now_ms, run_subscriber_worker,
         };
-        use crate::sync::ws_poll::WsWakeSlot;
 
         config.validate()?;
         let mut cache = SyncSubscriberCache::open(&config.cache_path, &config.device_id, config.retention)?;
@@ -838,13 +834,7 @@ mod tests {
         (m.dirty.1, (m.core.1, m.core.3, m.mirrors, (m.outbox.0, m.outbox.2))) = (true, cache.load_snapshot()?);
         m.dismissed = cache.load_dismissed_panels()?;
         let pol = (config.device_id.clone(), config.role, config.retention);
-        let shared = Arc::new(SharedSub(
-            pol,
-            Mutex::new(m),
-            AtomicBool::new(false),
-            Condvar::new(),
-            WsWakeSlot::default(),
-        ));
+        let shared = Arc::new(SharedSub::new(pol, m));
         let bg = Arc::clone(&shared);
         let video_rt = Arc::new(BrowserVideoRuntime::with_test_factory(
             browser_video_enabled,

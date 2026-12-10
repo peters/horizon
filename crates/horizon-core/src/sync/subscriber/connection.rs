@@ -30,6 +30,7 @@ use crate::sync::{HubLatencyHistory, InputLatencySnapshot};
 const IDLE_POLL_CAP: Duration = Duration::from_secs(1);
 const OUTBOX_SWEEP_INTERVAL: Duration = Duration::from_millis(80);
 const FILE_TRANSFER_POLL_CAP: Duration = Duration::from_millis(100);
+const MAX_INBOUND_FRAMES_PER_PASS: usize = 16;
 
 impl SyncSubscriber {
     #[must_use]
@@ -175,6 +176,7 @@ pub(super) fn run_connected(
                 let handles = changed.then(|| {
                     (m.core.3, m.pages.1, m.outbox.0) = (None, VecDeque::new(), 1);
                     (m.mirrors, m.outbox.1, m.dismissed, m.dismissed_ops) = Default::default();
+                    shared.clear_input_pending();
                     m.attached.values_mut().flat_map(live_handles).collect::<Vec<_>>()
                 });
                 (handles, fl_wakes, rc_wakes)
@@ -493,7 +495,7 @@ fn next_sub_poll_timeout(
 
 fn read_inbound(ctx: &mut SubRun<'_>, video_rt: &BrowserVideoRuntime, rx: &mut Instant) -> (bool, bool) {
     WsPoll::prepare_read(ctx.0);
-    for _ in 0..16 {
+    for _ in 0..MAX_INBOUND_FRAMES_PER_PASS {
         match ctx.0.read() {
             Ok(Message::Binary(bytes)) => {
                 *rx = Instant::now();
@@ -542,6 +544,9 @@ fn read_inbound(ctx: &mut SubRun<'_>, video_rt: &BrowserVideoRuntime, rx: &mut I
                 if !ok {
                     return (false, false);
                 }
+                if ctx.2.is_input_pending() {
+                    return (true, false);
+                }
                 WsPoll::prepare_read(ctx.0);
             }
             Ok(Message::Ping(_)) => {
@@ -549,13 +554,23 @@ fn read_inbound(ctx: &mut SubRun<'_>, video_rt: &BrowserVideoRuntime, rx: &mut I
                 ctx.3.dead_link.record_inbound_frame();
                 WsPoll::restore_blocking(ctx.0);
                 let _ = ctx.0.flush();
+                if ctx.2.is_input_pending() {
+                    return (true, false);
+                }
                 WsPoll::prepare_read(ctx.0);
             }
             Ok(Message::Pong(_)) => {
                 *rx = Instant::now();
                 ctx.3.dead_link.record_inbound_frame();
+                if ctx.2.is_input_pending() {
+                    return (true, false);
+                }
             }
-            Ok(Message::Frame(_)) => {}
+            Ok(Message::Frame(_)) => {
+                if ctx.2.is_input_pending() {
+                    return (true, false);
+                }
+            }
             Err(WsErr::Io(ref e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                 return (true, true);
             }
@@ -593,19 +608,93 @@ pub(super) fn apply_status(ctx: &mut SubRun<'_>, status: &InputStatus) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::net::{TcpListener, TcpStream};
     use std::path::PathBuf;
-    use std::sync::{Condvar, Mutex};
+    use std::sync::{Arc, mpsc};
 
     use horizon_netsim::ProfileName;
     use horizon_sync_protocol::{
-        CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_V1, ConversationDelta, PanelRef, RetentionPolicy,
+        CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_V1, ConversationDelta, DEFAULT_INPUT_TTL_MS,
+        LineLogBatch, PROTOCOL_VERSION, PanelRef, RetentionPolicy, SyncEnvelope, encode_envelope,
     };
+    use tempfile::tempdir;
+    use tungstenite::WebSocket;
 
     use super::*;
     use crate::sync::subscriber::simulated_link::SimulatedLinkRequest;
-    use crate::sync::subscriber::{SharedSub, SubscriberMem};
-    use crate::sync::ws_poll::WsWakeSlot;
+    use crate::sync::subscriber::{SharedSub, SubscriberMem, enqueue_mem_raw_chunks};
     use crate::sync::{SyncSubscriberAuth, SyncSubscriberConfig};
+    use crate::{OutputWake, Terminal};
+
+    fn loopback_ws_pair() -> (WebSocket<TcpStream>, WebSocket<TcpStream>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback ws");
+        let addr = listener.local_addr().expect("local addr");
+        let server_handle = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept");
+            let _ = stream.set_nodelay(true);
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            tungstenite::accept(stream).expect("accept ws")
+        });
+        let stream = TcpStream::connect(addr).expect("connect tcp");
+        let _ = stream.set_nodelay(true);
+        let (client_ws, _) = tungstenite::client(format!("ws://{addr}/sync"), stream).expect("connect ws");
+        let server_ws = server_handle.join().expect("server accept");
+        (client_ws, server_ws)
+    }
+
+    fn single_line_batch(line_no: u64, text: &str) -> EnvelopePayload {
+        EnvelopePayload::LineLogBatch(LineLogBatch {
+            node_id: "home-a".into(),
+            panel_id: "p-1".into(),
+            epoch: 1,
+            base_line_no: 0,
+            start_line_no: line_no,
+            lines: vec![text.into()],
+        })
+    }
+
+    fn send_env(ws: &mut WebSocket<TcpStream>, payload: EnvelopePayload) {
+        let bytes = encode_envelope(&SyncEnvelope { payload: Some(payload) }).expect("encode");
+        ws.send(Message::Binary(bytes.into())).expect("send ws");
+    }
+
+    fn recv_env(ws: &mut WebSocket<TcpStream>) -> EnvelopePayload {
+        loop {
+            match ws.read().expect("read ws") {
+                Message::Binary(bytes) => {
+                    return decode_and_sanitize_envelope(&bytes)
+                        .expect("decode")
+                        .payload
+                        .expect("payload");
+                }
+                Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
+                other => panic!("unexpected ws message: {other:?}"),
+            }
+        }
+    }
+
+    fn test_sub_ctx(dir: &std::path::Path) -> (SyncSubscriberCache, Arc<SharedSub>, Arc<BrowserVideoRuntime>, Session) {
+        let cache = SyncSubscriberCache::open(&dir.join("sub.sqlite"), "dev-away", RetentionPolicy::default())
+            .expect("open cache");
+        let mut mem = SubscriberMem::default();
+        let mut seed = PanelMirrorState::new("home-a", "p-1");
+        let _ = seed.apply_screen_snapshot(&horizon_sync_protocol::ScreenSnapshot {
+            node_id: "home-a".into(),
+            panel_id: "p-1".into(),
+            epoch: 1,
+            screen_rev: 1,
+            rows: 6,
+            cols: 40,
+            lines: vec!["ready".into()],
+            ..Default::default()
+        });
+        mem.mirrors.insert(("home-a".into(), "p-1".into()), seed);
+        let pol = ("dev-away".to_string(), DeviceRole::Full, RetentionPolicy::default());
+        let shared = Arc::new(SharedSub::new(pol, mem));
+        let video_rt = BrowserVideoRuntime::for_subscriber(&shared, None, false);
+        let session = Session::default();
+        (cache, shared, video_rt, session)
+    }
 
     fn gap_delta(base_revision: u64, revision: u64) -> ConversationDelta {
         ConversationDelta {
@@ -625,13 +714,7 @@ mod tests {
     #[test]
     fn poll_timeout_fires_conversation_resync_and_simulated_link_timers_together() {
         let pol = ("dev-away".to_string(), DeviceRole::Full, RetentionPolicy::default());
-        let shared = SharedSub(
-            pol,
-            Mutex::new(SubscriberMem::default()),
-            std::sync::atomic::AtomicBool::new(false),
-            Condvar::new(),
-            WsWakeSlot::default(),
-        );
+        let shared = SharedSub::new(pol, SubscriberMem::default());
         let cfg = SyncSubscriberConfig::new(
             "ws://127.0.0.1:9/sync",
             SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef"),
@@ -701,5 +784,293 @@ mod tests {
         shared.lock().simulated_link.set(None, now);
         let sim_wake = next_sub_poll_timeout(&shared, &cfg, Some(now), now, now, now, &session);
         assert_eq!(sim_wake, Duration::ZERO);
+    }
+
+    #[test]
+    fn queued_key_is_sent_after_at_most_one_frame() {
+        // Bound: K = 1 inbound catch-up payload applied before a queued key is written to the socket,
+        // while all remaining N - 1 queued catch-up payloads stay in strict arrival order.
+        const QUEUED_PAYLOADS: u64 = 12;
+
+        let dir = tempdir().expect("tempdir");
+        let (mut client_ws, mut server_ws) = loopback_ws_pair();
+        let (mut cache, shared, video_rt, session) = test_sub_ctx(dir.path());
+
+        for idx in 0..QUEUED_PAYLOADS {
+            send_env(&mut server_ws, single_line_batch(idx, &format!("catchup-{idx:02}")));
+        }
+        assert!(enqueue_mem_raw_chunks(&shared, ("home-a", "p-1"), b"k", DEFAULT_INPUT_TTL_MS).is_ok());
+        assert!(shared.is_input_pending());
+
+        let (mut rx, mut last_sweep) = (Instant::now(), Instant::now());
+        let mut ctx = (&mut client_ws, &mut cache, shared.as_ref(), session);
+
+        // Even with 12 inbound catch-up payloads ready on the socket, read_inbound exits after K = 1 frame.
+        let (in_ok, hit_would_block) = read_inbound(&mut ctx, &video_rt, &mut rx);
+        assert!(in_ok);
+        assert!(!hit_would_block);
+        let tail_before_send = ctx
+            .2
+            .lock()
+            .mirrors
+            .get(&("home-a".into(), "p-1".into()))
+            .map_or(0, |m| m.tail_line_no());
+        assert_eq!(
+            tail_before_send, 1,
+            "at most K = 1 catch-up payload may apply before send"
+        );
+
+        // Next loop step writes the queued key to the socket before any further catch-up payload applies.
+        let (out_ok, sent_any) = flush_all_outbound(&mut ctx, &video_rt, &mut last_sweep);
+        assert!(out_ok && sent_any);
+        assert!(!ctx.2.is_input_pending());
+        match recv_env(&mut server_ws) {
+            EnvelopePayload::ClientInput(inp) => {
+                assert_eq!(inp.target_node_id, "home-a");
+                assert_eq!(inp.target_panel_id, "p-1");
+                assert_eq!(inp.payload, Some(ClientInputPayload::RawBytes(b"k".to_vec())));
+            }
+            other => panic!("expected queued ClientInput on socket, got {other:?}"),
+        }
+        let tail_after_send = ctx
+            .2
+            .lock()
+            .mirrors
+            .get(&("home-a".into(), "p-1".into()))
+            .map_or(0, |m| m.tail_line_no());
+        assert_eq!(tail_after_send, 1);
+
+        // Without further queued input, the remaining 11 catch-up payloads drain in exact arrival order.
+        let (in_ok, _) = read_inbound(&mut ctx, &video_rt, &mut rx);
+        assert!(in_ok);
+        let lines: Vec<String> = ctx
+            .2
+            .lock()
+            .mirrors
+            .get(&("home-a".into(), "p-1".into()))
+            .expect("mirror state")
+            .scrollback()
+            .iter()
+            .cloned()
+            .collect();
+        let expected: Vec<String> = (0..QUEUED_PAYLOADS).map(|i| format!("catchup-{i:02}")).collect();
+        assert_eq!(lines, expected);
+    }
+
+    #[test]
+    fn continuous_typing_never_starves_catchup_progress() {
+        // Starvation bound: even when a fresh key is queued before every read_inbound pass,
+        // every outbound flush cycle advances inbound catch-up by at least 1 payload (N payloads in <= N cycles).
+        const QUEUED_PAYLOADS: u64 = 20;
+
+        let dir = tempdir().expect("tempdir");
+        let (mut client_ws, mut server_ws) = loopback_ws_pair();
+        let (mut cache, shared, video_rt, session) = test_sub_ctx(dir.path());
+
+        for idx in 0..QUEUED_PAYLOADS {
+            send_env(&mut server_ws, single_line_batch(idx, &format!("stream-{idx:02}")));
+        }
+
+        let (mut rx, mut last_sweep) = (Instant::now(), Instant::now());
+        let mut ctx = (&mut client_ws, &mut cache, shared.as_ref(), session);
+
+        for idx in 0..QUEUED_PAYLOADS {
+            let key = b'a' + u8::try_from(idx).expect("u8");
+            assert!(enqueue_mem_raw_chunks(ctx.2, ("home-a", "p-1"), &[key], DEFAULT_INPUT_TTL_MS).is_ok());
+
+            let (in_ok, hit_would_block) = read_inbound(&mut ctx, &video_rt, &mut rx);
+            assert!(in_ok);
+            assert!(!hit_would_block || idx + 1 == QUEUED_PAYLOADS);
+
+            let tail = ctx
+                .2
+                .lock()
+                .mirrors
+                .get(&("home-a".into(), "p-1".into()))
+                .map_or(0, |m| m.tail_line_no());
+            assert_eq!(
+                tail,
+                idx + 1,
+                "catch-up must advance by 1 payload per cycle even while typing continuously"
+            );
+
+            let (out_ok, sent_any) = flush_all_outbound(&mut ctx, &video_rt, &mut last_sweep);
+            assert!(out_ok && sent_any);
+            match recv_env(&mut server_ws) {
+                EnvelopePayload::ClientInput(inp) => {
+                    assert_eq!(inp.input_seq, idx + 1);
+                    assert_eq!(inp.payload, Some(ClientInputPayload::RawBytes(vec![key])));
+                }
+                other => panic!("expected ClientInput #{idx}, got {other:?}"),
+            }
+        }
+
+        let lines: Vec<String> = ctx
+            .2
+            .lock()
+            .mirrors
+            .get(&("home-a".into(), "p-1".into()))
+            .expect("mirror state")
+            .scrollback()
+            .iter()
+            .cloned()
+            .collect();
+        let expected: Vec<String> = (0..QUEUED_PAYLOADS).map(|i| format!("stream-{i:02}")).collect();
+        assert_eq!(lines, expected);
+    }
+
+    #[test]
+    fn queued_key_preempts_catchup_batch_on_live_subscriber_thread() {
+        const QUEUED_PAYLOADS: u64 = 16;
+
+        let dir = tempdir().expect("tempdir");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock hub");
+        let addr = listener.local_addr().expect("mock hub addr");
+
+        let (all_sent_tx, all_sent_rx) = mpsc::channel();
+        let (key_recv_tx, key_recv_rx) = mpsc::channel();
+        let (stop_srv_tx, stop_srv_rx) = mpsc::channel();
+
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept sub");
+            let _ = stream.set_nodelay(true);
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            let mut ws = tungstenite::accept(stream).expect("ws accept");
+            let hello = recv_env(&mut ws);
+            assert!(
+                matches!(hello, EnvelopePayload::Hello(_)),
+                "expected Hello, got {hello:?}"
+            );
+            send_env(
+                &mut ws,
+                EnvelopePayload::Welcome(Welcome {
+                    protocol_version: PROTOCOL_VERSION,
+                    store_id: "store-r4".into(),
+                    role: DeviceRole::Full as i32,
+                    ..Default::default()
+                }),
+            );
+            loop {
+                match recv_env(&mut ws) {
+                    EnvelopePayload::SetSubscription(_) => break,
+                    EnvelopePayload::Ping(p) => send_env(
+                        &mut ws,
+                        EnvelopePayload::Pong(Pong {
+                            seq: p.seq,
+                            sent_at_ms: p.sent_at_ms,
+                        }),
+                    ),
+                    _ => {}
+                }
+            }
+            for idx in 0..QUEUED_PAYLOADS {
+                send_env(&mut ws, single_line_batch(idx, &format!("live-{idx:02}")));
+            }
+            all_sent_tx.send(()).expect("signal all sent");
+
+            loop {
+                match recv_env(&mut ws) {
+                    EnvelopePayload::ClientInput(inp) => {
+                        assert_eq!(inp.payload, Some(ClientInputPayload::RawBytes(b"Z".to_vec())));
+                        key_recv_tx.send(()).expect("signal key received");
+                        break;
+                    }
+                    EnvelopePayload::Ping(p) => send_env(
+                        &mut ws,
+                        EnvelopePayload::Pong(Pong {
+                            seq: p.seq,
+                            sent_at_ms: p.sent_at_ms,
+                        }),
+                    ),
+                    _ => {}
+                }
+            }
+            let _ = stop_srv_rx.recv_timeout(Duration::from_secs(5));
+        });
+
+        let mut cfg = SyncSubscriberConfig::new(
+            &format!("ws://{addr}/sync"),
+            SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef"),
+            dir.path().join("sub-live.sqlite"),
+            "dev-away",
+            "Away",
+            DeviceRole::Full,
+        );
+        cfg.poll_interval = Duration::from_millis(15);
+        cfg.reconnect_min = Duration::from_millis(40);
+        cfg.reconnect_max = Duration::from_millis(100);
+        let mut sub = SyncSubscriber::start(cfg).expect("start sub");
+
+        let (mirror_term, mirror_handle) = Terminal::spawn_synced_mirror(6, 40, 200);
+        let (frame1_tx, frame1_rx) = mpsc::channel();
+        let (resume_tx, resume_rx) = mpsc::channel();
+        let wake_sync = Arc::new(std::sync::Mutex::new(Some((frame1_tx, resume_rx))));
+        let wake_cb: OutputWake = Arc::new(move |_| {
+            if let Some((tx, rx)) = wake_sync.lock().expect("wake sync").take() {
+                let _ = tx.send(());
+                let _ = rx.recv_timeout(Duration::from_secs(5));
+            }
+        });
+        mirror_term.attach_output_wake(&wake_cb);
+        sub.attach_mirror("home-a", "p-1", &mirror_handle);
+        sub.set_visible_panels(vec![PanelRef {
+            node_id: "home-a".into(),
+            panel_id: "p-1".into(),
+        }]);
+
+        // Wait until all 16 catch-up payloads are written to the socket and frame 1 is paused at wake.
+        all_sent_rx.recv_timeout(Duration::from_secs(5)).expect("all sent");
+        frame1_rx.recv_timeout(Duration::from_secs(5)).expect("frame 1 wake");
+
+        // Hold the mirror terminal lock on a helper thread so frame 2 cannot finish applying until
+        // after the queued key reaches the server socket. Without R4, read_inbound would block on
+        // frame 2 and never write the key.
+        let (lock_held_tx, lock_held_rx) = mpsc::channel();
+        let (release_lock_tx, release_lock_rx) = mpsc::channel();
+        let term_thread = std::thread::spawn(move || {
+            mirror_term.with_term_lock(|_| {
+                mirror_term.write_input(b"Z");
+                lock_held_tx.send(()).expect("lock held");
+                let _ = release_lock_rx.recv_timeout(Duration::from_secs(5));
+            });
+            mirror_term
+        });
+
+        lock_held_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("term lock held");
+        resume_tx.send(()).expect("resume frame 1");
+
+        // Key must arrive on the server socket while the mirror lock still blocks frame 2 (K = 1).
+        key_recv_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("queued key must preempt remaining catch-up frames");
+        release_lock_tx.send(()).expect("release term lock");
+
+        let mirror_term = term_thread.join().expect("term thread");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if mirror_term.history_size() == usize::try_from(QUEUED_PAYLOADS).expect("usize") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            mirror_term.history_size(),
+            usize::try_from(QUEUED_PAYLOADS).expect("usize")
+        );
+        let expected: Vec<String> = (0..QUEUED_PAYLOADS).map(|i| format!("live-{i:02}")).collect();
+        let actual: Vec<String> = sub
+            .panel_mirror("home-a", "p-1")
+            .expect("mirror state")
+            .scrollback()
+            .iter()
+            .cloned()
+            .collect();
+        assert_eq!(actual, expected);
+
+        let _ = stop_srv_tx.send(());
+        assert!(sub.shutdown(Duration::from_secs(2)));
+        server.join().expect("server join");
     }
 }
