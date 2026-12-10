@@ -372,7 +372,7 @@ input.
 
 ## Panel file transfer
 
-File bytes, type declarations, lengths, sequences and paths from a peer are untrusted. The home checks the file setting and the local panel registration before file access. The worker selects the panel's folder and generates the name of each uploaded file. It publishes a complete file after checking its length and signature. The upload folder and files permit access only to the home user. A preview must name a file in that panel's working folder or a complete upload of that panel. Below the working folder, the refuse list of the fetch applies to the part of the path below the home folder. The home checks the path against retained panel output and opens an owned regular file under the permitted root. A refusal carries no path or file data. Local programs that run as the home user can read or change these files.
+File bytes, type declarations, lengths, sequences and paths from a peer are untrusted. The home checks the file setting and the local panel registration before file access. The worker selects the panel's folder and generates the name of each uploaded file. It publishes a complete file after checking its length and signature. The upload folder and files permit access only to the home user. A preview and a fetch share one root check (`resolve_panel_file_location` in `crates/horizon-core/src/sync/panel_file.rs`). A preview must name a file in the retained panel output that resolves (after symbolic links) to that panel's working folder, a complete upload of that panel, the home folder minus the refuse list of the fetch, or the user temporary folder. Relative paths resolve against that panel's working folder only, and `..` is refused on both paths. Another panel's uploads stay refused even when panels share a folder. The home opens the resolved path through `open_regular_file_confined` (`openat` with `O_NOFOLLOW` on every component) and checks that it is a user-owned regular file of an allowed type up to `20 MiB`. A refusal carries no path or file data on the wire; the reason stays in the home log only. This rule guarantees that a peer cannot read files outside those roots, in the refuse list, or in another panel's upload folder. It does not stop a paired **Full access** away device from reading any supported image or PDF file (up to `20 MiB`) below the home folder (minus the refuse list), the panel working folder, or the user temporary folder when the panel output names its path. Local programs that run as the home user can read or change these files.
 
 ### The upload folder
 
@@ -560,12 +560,13 @@ output and can hold secrets.
   permissions apply when a terminal starts.
 - **Wall-clock skew affects TTL checks.** `evaluate_node_input` compares
   `created_at_ms + ttl_ms` against local `current_unix_millis`.
-- **An agent that writes text to a panel can expose allowed files under the home or temporary folder.**
+- **An agent that writes text to a panel can expose allowed files under the home, working, or temporary folder.**
   When `allow_panel_file_fetch` is on, any program that prints an image or PDF
   path to a panel makes that file (up to `20 MiB`, outside the refuse list of
-  the home folder) fetchable by a paired `DeviceRole::Full` away device. This
-  includes a picture or a PDF file in a dot folder that the refuse list does
-  not name.
+  the home folder) fetchable and previewable by a paired `DeviceRole::Full`
+  away device. This includes a picture or a PDF file in a sibling folder below
+  the home folder, in the user temporary folder, or in a dot folder that the
+  refuse list does not name.
 - **In-place writes to the same open file can alter unread bytes.** Opening the
   file one time stops a path swap or symlink swap from serving another file, but
   a same-user process that modifies the same open file in place can still change
