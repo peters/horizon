@@ -1,4 +1,5 @@
 mod drops;
+mod focus_height;
 mod key_sequences;
 mod prompt_card;
 mod prompt_messages_and_combo;

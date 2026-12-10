@@ -287,7 +287,11 @@ fn clicking_stop_preserves_composer_focus_when_focused_and_does_not_steal_when_u
     state.release_focus(&ctx);
     let unfocused = run_frame(&ctx, RawInput::default(), &mut state, &props);
     assert!(!unfocused.has_focus, "composer must start unfocused");
-    let clicked = run_frame(&ctx, click_at(stop_pos), &mut state, &props);
+    let unfocused_stop_pos = unfocused
+        .primary_button_rect
+        .expect("unfocused stop button rect")
+        .center();
+    let clicked = run_frame(&ctx, click_at(unfocused_stop_pos), &mut state, &props);
     assert_eq!(clicked.actions, vec![ComposerAction::Interrupt]);
     assert!(
         !clicked.has_focus,
