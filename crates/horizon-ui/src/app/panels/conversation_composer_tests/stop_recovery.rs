@@ -5,13 +5,65 @@ use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers, PointerButton};
 use horizon_conversation::{AgentInputField, ComposerAction, ComposerError, PROMPT_SUBMIT_ENTER_DELAY};
-use horizon_core::{PanelAgentState, PanelKind, PanelView, STOP_CLEAR_BYTE, STOP_CLEAR_OBSERVE_STEP};
+use horizon_core::{PanelAgentState, PanelId, PanelKind, PanelView, STOP_CLEAR_BYTE, STOP_CLEAR_OBSERVE_STEP};
 
+use crate::app::HorizonApp;
 use crate::terminal_widget::set_test_stop_guard_now;
 
-use super::{add_capturing_panel, app_with_flag, frame, key_press, take_writes, wait_for_conversation, wait_for_doc};
+use super::{
+    CapturedWrites, add_capturing_panel, app_with_flag, frame, key_press, take_writes, wait_for_conversation,
+    wait_for_doc,
+};
 
-const CLAUDE_STOP_A_FIXTURE: &str =
+pub(super) struct TestClock<'a> {
+    ctx: &'a egui::Context,
+    now: Instant,
+}
+
+impl<'a> TestClock<'a> {
+    pub(super) fn new(ctx: &'a egui::Context) -> Self {
+        let now = Instant::now();
+        set_test_stop_guard_now(ctx, Some(now));
+        Self { ctx, now }
+    }
+
+    pub(super) const fn now(&self) -> Instant {
+        self.now
+    }
+
+    pub(super) fn set(&mut self, now: Instant) {
+        self.now = now;
+        set_test_stop_guard_now(self.ctx, Some(now));
+    }
+
+    pub(super) fn advance(&mut self, delta: Duration) -> Instant {
+        self.set(self.now + delta);
+        self.now
+    }
+}
+
+impl Drop for TestClock<'_> {
+    fn drop(&mut self) {
+        set_test_stop_guard_now(self.ctx, None);
+    }
+}
+
+pub(super) fn feed_screen(app: &HorizonApp, panel_id: PanelId, bytes: &[u8]) {
+    app.board
+        .panel(panel_id)
+        .expect("panel")
+        .terminal()
+        .expect("terminal")
+        .feed_static_bytes(bytes);
+}
+
+pub(super) fn restored_fixture_bytes(raw: &str) -> Vec<u8> {
+    let mut bytes = b"\x1b[2J\x1b[H".to_vec();
+    bytes.extend_from_slice(&decode_fixture(raw));
+    bytes
+}
+
+pub(super) const CLAUDE_STOP_A_FIXTURE: &str =
     include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/claude-stop-a-before-reply.txt");
 const CLAUDE_STOP_D_FIXTURE: &str =
     include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/claude-stop-d-queued.txt");
@@ -48,6 +100,7 @@ pub(super) fn working_claude_screen() -> &'static [u8] {
 #[test]
 fn desktop_stop_case_a_moves_restored_prompt_to_empty_composer_and_clears_terminal_field() {
     let (_tmp, ctx, mut app) = app_with_flag(true);
+    let mut clock = TestClock::new(&ctx);
     let (panel_id, writes) = add_capturing_panel(
         &mut app,
         PanelKind::Claude,
@@ -61,19 +114,14 @@ fn desktop_stop_case_a_moves_restored_prompt_to_empty_composer_and_clears_termin
     let prompt = "Write a 50-line essay about coastal kelp forests.";
     let _ = frame(&ctx, &mut app, vec![Event::Text(prompt.to_owned())]);
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
-    let t_send = Instant::now();
     let initial = take_writes(&writes);
     assert_eq!(initial, vec![format!("\x1b[200~{prompt}\x1b[201~").into_bytes()]);
-    app.poll_delayed_composer_writes_at(&ctx, t_send + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    let due = clock.advance(PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    app.poll_delayed_composer_writes_at(&ctx, due);
     assert_eq!(take_writes(&writes), vec![b"\r".to_vec()]);
 
     // Agent enters Working state before replying; person presses Esc (Stop).
-    app.board
-        .panel(panel_id)
-        .expect("panel")
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(working_claude_screen());
+    feed_screen(&app, panel_id, working_claude_screen());
     let _ = wait_for_conversation(&ctx, &mut app, panel_id, "working status", |conv| {
         conv.current()
             .and_then(|d| d.status.as_ref().map(horizon_conversation::StatusLine::is_active_work))
@@ -86,14 +134,8 @@ fn desktop_stop_case_a_moves_restored_prompt_to_empty_composer_and_clears_termin
     // The normal frame loop inside `wait_for_conversation` automatically
     // observes the restored prompt, moves it to the empty composer, and writes
     // the first bounded Ctrl-U batch.
-    let mut restored = b"\x1b[2J\x1b[H".to_vec();
-    restored.extend_from_slice(&decode_fixture(CLAUDE_STOP_A_FIXTURE));
-    app.board
-        .panel(panel_id)
-        .expect("panel")
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(&restored);
+    let t_obs = clock.advance(Duration::from_millis(40));
+    feed_screen(&app, panel_id, &restored_fixture_bytes(CLAUDE_STOP_A_FIXTURE));
     let _ = wait_for_conversation(&ctx, &mut app, panel_id, "restored input field", |conv| {
         conv.input_field().is_non_empty()
     });
@@ -110,23 +152,19 @@ fn desktop_stop_case_a_moves_restored_prompt_to_empty_composer_and_clears_termin
     assert!(composer.stashed_stopped_draft().is_none());
 
     // Screen confirms empty -> recovery completes without extra Ctrl-U writes.
-    let t_obs = Instant::now();
-    app.board
-        .panel(panel_id)
-        .expect("panel")
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(empty_claude_screen());
+    feed_screen(&app, panel_id, empty_claude_screen());
     let _ = wait_for_conversation(&ctx, &mut app, panel_id, "empty input field", |conv| {
         *conv.input_field() == AgentInputField::Empty
     });
-    app.poll_stop_recoveries_at(&ctx, t_obs + STOP_CLEAR_OBSERVE_STEP);
+    clock.set(t_obs + STOP_CLEAR_OBSERVE_STEP);
+    app.poll_stop_recoveries_at(&ctx, clock.now());
     assert!(take_writes(&writes).is_empty());
 }
 
 #[test]
 fn desktop_stop_case_d_preserves_next_draft_stashes_stopped_prompt_and_swaps_without_loss() {
     let (_tmp, ctx, mut app) = app_with_flag(true);
+    let mut clock = TestClock::new(&ctx);
     let (panel_id, writes) = add_capturing_panel(
         &mut app,
         PanelKind::Claude,
@@ -139,18 +177,13 @@ fn desktop_stop_case_d_preserves_next_draft_stashes_stopped_prompt_and_swaps_wit
     let prompt = "Write a 35-line rhyming poem about tide pools.";
     let _ = frame(&ctx, &mut app, vec![Event::Text(prompt.to_owned())]);
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
-    let t_send = Instant::now();
     let _ = take_writes(&writes);
-    app.poll_delayed_composer_writes_at(&ctx, t_send + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    let due = clock.advance(PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    app.poll_delayed_composer_writes_at(&ctx, due);
     let _ = take_writes(&writes);
 
     // Agent is working; person drafts next message and clicks Stop (Interrupt).
-    app.board
-        .panel(panel_id)
-        .expect("panel")
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(working_claude_screen());
+    feed_screen(&app, panel_id, working_claude_screen());
     let _ = wait_for_conversation(&ctx, &mut app, panel_id, "working status", |conv| {
         conv.current()
             .and_then(|d| d.status.as_ref().map(horizon_conversation::StatusLine::is_active_work))
@@ -166,14 +199,8 @@ fn desktop_stop_case_d_preserves_next_draft_stashes_stopped_prompt_and_swaps_wit
     assert_eq!(take_writes(&writes), vec![b"\x1b".to_vec()]);
 
     // Real Claude Code Case (d) recording: prompt restored into Claude's input box.
-    let mut restored = b"\x1b[2J\x1b[H".to_vec();
-    restored.extend_from_slice(&decode_fixture(CLAUDE_STOP_D_FIXTURE));
-    app.board
-        .panel(panel_id)
-        .expect("panel")
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(&restored);
+    let _ = clock.advance(Duration::from_millis(40));
+    feed_screen(&app, panel_id, &restored_fixture_bytes(CLAUDE_STOP_D_FIXTURE));
     let _ = wait_for_conversation(&ctx, &mut app, panel_id, "restored input field", |conv| {
         conv.input_field().is_non_empty()
     });
@@ -242,6 +269,7 @@ fn desktop_composer_refuses_send_when_terminal_input_field_holds_foreign_text() 
 #[test]
 fn desktop_stop_while_question_open_does_not_start_recovery() {
     let (_tmp, ctx, mut app) = app_with_flag(true);
+    let mut clock = TestClock::new(&ctx);
     let (panel_id, writes) = add_capturing_panel(
         &mut app,
         PanelKind::Claude,
@@ -255,20 +283,13 @@ fn desktop_stop_while_question_open_does_not_start_recovery() {
     let prompt = "Write a 50-line essay about coastal kelp forests.";
     let _ = frame(&ctx, &mut app, vec![Event::Text(prompt.to_owned())]);
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
-    let t_send = Instant::now();
     let _ = take_writes(&writes);
-    app.poll_delayed_composer_writes_at(&ctx, t_send + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    let due = clock.advance(PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    app.poll_delayed_composer_writes_at(&ctx, due);
     let _ = take_writes(&writes);
 
     // Agent opens a recorded multi-question form.
-    let mut mq_screen = b"\x1b[2J\x1b[H".to_vec();
-    mq_screen.extend_from_slice(&decode_fixture(CLAUDE_MQ_OPEN_FIXTURE));
-    app.board
-        .panel(panel_id)
-        .expect("panel")
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(&mq_screen);
+    feed_screen(&app, panel_id, &restored_fixture_bytes(CLAUDE_MQ_OPEN_FIXTURE));
     let _ = wait_for_conversation(&ctx, &mut app, panel_id, "multi-question open", |conv| {
         horizon_core::active_question(conv.current().as_deref()).is_some()
             && *conv.input_field() == AgentInputField::Unavailable
@@ -290,26 +311,20 @@ fn desktop_stop_while_question_open_does_not_start_recovery() {
     );
 
     // Even if the restored prompt later appears on screen, no Ctrl-U is sent.
-    let mut restored = b"\x1b[2J\x1b[H".to_vec();
-    restored.extend_from_slice(&decode_fixture(CLAUDE_STOP_A_FIXTURE));
-    app.board
-        .panel(panel_id)
-        .expect("panel")
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(&restored);
+    let _ = clock.advance(Duration::from_millis(40));
+    feed_screen(&app, panel_id, &restored_fixture_bytes(CLAUDE_STOP_A_FIXTURE));
     let _ = wait_for_conversation(&ctx, &mut app, panel_id, "restored input field", |conv| {
         conv.input_field().is_non_empty()
     });
-    app.poll_stop_recoveries_at(&ctx, Instant::now() + STOP_CLEAR_OBSERVE_STEP);
+    let after_step = clock.advance(STOP_CLEAR_OBSERVE_STEP);
+    app.poll_stop_recoveries_at(&ctx, after_step);
     assert!(take_writes(&writes).is_empty());
 }
 
 #[test]
 fn restored_stopped_prompt_stays_inert_in_desktop_composer_until_person_sends() {
     let (_tmp, ctx, mut app) = app_with_flag(true);
-    let t_guard = Instant::now();
-    set_test_stop_guard_now(&ctx, Some(t_guard));
+    let mut clock = TestClock::new(&ctx);
     let (panel_id, writes) = add_capturing_panel(
         &mut app,
         PanelKind::Claude,
@@ -322,56 +337,38 @@ fn restored_stopped_prompt_stays_inert_in_desktop_composer_until_person_sends() 
     let prompt = "Write a 50-line essay about coastal kelp forests.";
     let _ = frame(&ctx, &mut app, vec![Event::Text(prompt.to_owned())]);
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
-    let t_send = Instant::now();
     let _ = take_writes(&writes);
-    app.poll_delayed_composer_writes_at(&ctx, t_send + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    let due = clock.advance(PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    app.poll_delayed_composer_writes_at(&ctx, due);
     let _ = take_writes(&writes);
 
     // Enter Working, press Esc (Stop), and observe the restored prompt.
-    app.board
-        .panel(panel_id)
-        .expect("panel")
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(working_claude_screen());
+    feed_screen(&app, panel_id, working_claude_screen());
     let _ = wait_for_conversation(&ctx, &mut app, panel_id, "working status", |conv| {
         conv.current()
             .and_then(|d| d.status.as_ref().map(horizon_conversation::StatusLine::is_active_work))
             .unwrap_or(false)
     });
+    let t_stop = clock.now();
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
     assert_eq!(take_writes(&writes), vec![b"\x1b".to_vec()]);
 
-    let mut restored = b"\x1b[2J\x1b[H".to_vec();
-    restored.extend_from_slice(&decode_fixture(CLAUDE_STOP_A_FIXTURE));
-    app.board
-        .panel(panel_id)
-        .expect("panel")
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(&restored);
+    let _ = clock.advance(Duration::from_millis(40));
+    feed_screen(&app, panel_id, &restored_fixture_bytes(CLAUDE_STOP_A_FIXTURE));
     let _ = wait_for_conversation(&ctx, &mut app, panel_id, "restored input field", |conv| {
         conv.input_field().is_non_empty()
     });
     assert_eq!(take_writes(&writes), vec![vec![STOP_CLEAR_BYTE; 2]]);
 
     // Screen confirms empty; run several idle frames and delayed polls without user action.
-    app.board
-        .panel(panel_id)
-        .expect("panel")
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(empty_claude_screen());
+    feed_screen(&app, panel_id, empty_claude_screen());
     let _ = wait_for_conversation(&ctx, &mut app, panel_id, "empty input field", |conv| {
         *conv.input_field() == AgentInputField::Empty
     });
-    let t_idle = Instant::now();
-    for step in 1..=5 {
+    for _ in 1..=5 {
+        let now = clock.advance(Duration::from_millis(50));
         let _ = frame(&ctx, &mut app, Vec::new());
-        app.poll_delayed_composer_writes_at(
-            &ctx,
-            t_idle + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(step * 100),
-        );
+        app.poll_delayed_composer_writes_at(&ctx, now);
     }
     assert!(
         take_writes(&writes).is_empty(),
@@ -392,7 +389,7 @@ fn restored_stopped_prompt_stays_inert_in_desktop_composer_until_person_sends() 
         take_writes(&writes).is_empty(),
         "Enter inside the Stop window must not re-send a restored prompt"
     );
-    set_test_stop_guard_now(&ctx, Some(t_guard + horizon_core::STOP_POST_COOLDOWN));
+    clock.set(t_stop + horizon_core::STOP_POST_COOLDOWN);
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
     assert_eq!(
         take_writes(&writes),
@@ -400,24 +397,20 @@ fn restored_stopped_prompt_stays_inert_in_desktop_composer_until_person_sends() 
     );
 }
 
-fn submit_current_draft_and_enter_working(
+pub(super) fn submit_current_draft_and_enter_working(
     ctx: &egui::Context,
-    app: &mut crate::app::HorizonApp,
-    panel_id: horizon_core::PanelId,
-    writes: &std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+    app: &mut HorizonApp,
+    clock: &mut TestClock<'_>,
+    panel_id: PanelId,
+    writes: &CapturedWrites,
 ) {
     let _ = frame(ctx, app, vec![key_press(Key::Enter, Modifiers::NONE)]);
-    let t_send = Instant::now();
     let _ = take_writes(writes);
-    app.poll_delayed_composer_writes_at(ctx, t_send + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    let due = clock.advance(PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    app.poll_delayed_composer_writes_at(ctx, due);
     let _ = take_writes(writes);
 
-    app.board
-        .panel(panel_id)
-        .expect("panel")
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(working_claude_screen());
+    feed_screen(app, panel_id, working_claude_screen());
     let _ = wait_for_conversation(ctx, app, panel_id, "working status", |conv| {
         conv.current()
             .and_then(|d| d.status.as_ref().map(horizon_conversation::StatusLine::is_active_work))
@@ -428,6 +421,7 @@ fn submit_current_draft_and_enter_working(
 #[test]
 fn desktop_stop_swap_send_stop_and_dismiss_never_loses_unsent_draft() {
     let (_tmp, ctx, mut app) = app_with_flag(true);
+    let mut clock = TestClock::new(&ctx);
     let (panel_id, writes) = add_capturing_panel(
         &mut app,
         PanelKind::Claude,
@@ -441,7 +435,7 @@ fn desktop_stop_swap_send_stop_and_dismiss_never_loses_unsent_draft() {
     let prompt_a = "Write a 35-line rhyming poem about tide pools.";
     let draft_d = "Unsent draft D with notes.";
     let _ = frame(&ctx, &mut app, vec![Event::Text(prompt_a.to_owned())]);
-    submit_current_draft_and_enter_working(&ctx, &mut app, panel_id, &writes);
+    submit_current_draft_and_enter_working(&ctx, &mut app, &mut clock, panel_id, &writes);
     let _ = frame(&ctx, &mut app, vec![Event::Text(draft_d.to_owned())]);
     app.execute_composer_actions(
         &ctx,
@@ -449,20 +443,15 @@ fn desktop_stop_swap_send_stop_and_dismiss_never_loses_unsent_draft() {
         vec![ComposerAction::Interrupt],
         PanelAgentState::Working,
     );
-    let _ = take_writes(&writes);
+    assert_eq!(take_writes(&writes), vec![b"\x1b".to_vec()]);
 
-    let mut restored_d = b"\x1b[2J\x1b[H".to_vec();
-    restored_d.extend_from_slice(&decode_fixture(CLAUDE_STOP_D_FIXTURE));
-    app.board
-        .panel(panel_id)
-        .expect("panel")
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(&restored_d);
+    let restored_d = restored_fixture_bytes(CLAUDE_STOP_D_FIXTURE);
+    let _ = clock.advance(Duration::from_millis(40));
+    feed_screen(&app, panel_id, &restored_d);
     let _ = wait_for_conversation(&ctx, &mut app, panel_id, "restored prompt A", |conv| {
         conv.input_field().is_non_empty()
     });
-    let _ = take_writes(&writes);
+    assert_eq!(take_writes(&writes), vec![vec![STOP_CLEAR_BYTE; 2]]);
 
     // 2. Person clicks Swap into draft: draft becomes A, stash becomes SwappedDraft(D).
     let composer = app
@@ -477,31 +466,24 @@ fn desktop_stop_swap_send_stop_and_dismiss_never_loses_unsent_draft() {
     assert_eq!(composer.stashed_stopped_draft().map(|d| d.text.as_str()), Some(draft_d));
 
     // Confirm terminal field cleared.
-    app.board
-        .panel(panel_id)
-        .expect("panel")
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(empty_claude_screen());
+    feed_screen(&app, panel_id, empty_claude_screen());
     let _ = wait_for_conversation(&ctx, &mut app, panel_id, "empty field", |conv| {
         *conv.input_field() == AgentInputField::Empty
     });
+    assert!(take_writes(&writes).is_empty());
 
     // 3. Person sends A and presses Stop again before any reply (Case a recovery).
-    submit_current_draft_and_enter_working(&ctx, &mut app, panel_id, &writes);
+    let _ = clock.advance(horizon_core::STOP_POST_COOLDOWN);
+    submit_current_draft_and_enter_working(&ctx, &mut app, &mut clock, panel_id, &writes);
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
-    let _ = take_writes(&writes);
+    assert_eq!(take_writes(&writes), vec![b"\x1b".to_vec()]);
 
-    app.board
-        .panel(panel_id)
-        .expect("panel")
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(&restored_d);
+    let _ = clock.advance(Duration::from_millis(40));
+    feed_screen(&app, panel_id, &restored_d);
     let _ = wait_for_conversation(&ctx, &mut app, panel_id, "restored prompt A again", |conv| {
         conv.input_field().is_non_empty()
     });
-    let _ = take_writes(&writes);
+    assert_eq!(take_writes(&writes), vec![vec![STOP_CLEAR_BYTE; 2]]);
 
     // Draft A is back in the editor AND unsent draft D is still preserved in the stash.
     let composer = app
@@ -602,6 +584,7 @@ fn streaming_claude_footer_only_screen() -> &'static [u8] {
 #[test]
 fn desktop_stop_with_draft_during_streaming_footer_only_leads_to_recovery_banner() {
     let (_tmp, ctx, mut app) = app_with_flag(true);
+    let mut clock = TestClock::new(&ctx);
     let (panel_id, writes) = add_capturing_panel(
         &mut app,
         PanelKind::Claude,
@@ -615,19 +598,14 @@ fn desktop_stop_with_draft_during_streaming_footer_only_leads_to_recovery_banner
     let prompt = "Write a 35-line rhyming poem about tide pools.";
     let _ = frame(&ctx, &mut app, vec![Event::Text(prompt.to_owned())]);
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
-    let t_send = Instant::now();
     let _ = take_writes(&writes);
-    app.poll_delayed_composer_writes_at(&ctx, t_send + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    let due = clock.advance(PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    app.poll_delayed_composer_writes_at(&ctx, due);
     let _ = take_writes(&writes);
 
     // 2. Real Claude Code streaming prose screen: spinner row is gone while
     // the footer still shows `esc to interrupt`. State must remain Working.
-    app.board
-        .panel(panel_id)
-        .expect("panel")
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(streaming_claude_footer_only_screen());
+    feed_screen(&app, panel_id, streaming_claude_footer_only_screen());
     let _ = wait_for_conversation(&ctx, &mut app, panel_id, "streaming footer-only working", |conv| {
         conv.current()
             .and_then(|d| d.status.as_ref().map(horizon_conversation::StatusLine::is_active_work))
@@ -658,14 +636,8 @@ fn desktop_stop_with_draft_during_streaming_footer_only_leads_to_recovery_banner
 
     // 4. Claude restores the stopped prompt into its input box -> the composer
     // keeps the person's draft untouched and surfaces the recovery stash banner.
-    let mut restored = b"\x1b[2J\x1b[H".to_vec();
-    restored.extend_from_slice(&decode_fixture(CLAUDE_STOP_D_FIXTURE));
-    app.board
-        .panel(panel_id)
-        .expect("panel")
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(&restored);
+    let _ = clock.advance(Duration::from_millis(40));
+    feed_screen(&app, panel_id, &restored_fixture_bytes(CLAUDE_STOP_D_FIXTURE));
     let _ = wait_for_conversation(
         &ctx,
         &mut app,
@@ -873,12 +845,7 @@ fn desktop_stop_click_keeps_focus_and_blocks_esc_at_500_and_575_ms_across_all_pa
 
     // Agent returns to idle at +130 ms (before the trailing Esc presses).
     set_test_stop_guard_now(&ctx, Some(t0 + Duration::from_millis(130)));
-    app.board
-        .panel(panel_id)
-        .expect("panel")
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(empty_claude_screen());
+    feed_screen(&app, panel_id, empty_claude_screen());
     let _ = wait_for_conversation(&ctx, &mut app, panel_id, "claude idle after stop", |conv| {
         conv.current().is_some_and(|d| d.status.is_none())
     });
@@ -962,14 +929,7 @@ fn assert_post_stop_terminal_and_card_paths(
         .expect("panel")
         .set_view(PanelView::Conversation);
     app.sync_composer_focus_for_view(ctx, panel_id, PanelView::Conversation);
-    let mut question_bytes = b"\x1b[2J\x1b[H".to_vec();
-    question_bytes.extend_from_slice(&decode_fixture(CLAUDE_MQ_OPEN_FIXTURE));
-    app.board
-        .panel(panel_id)
-        .expect("panel")
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(&question_bytes);
+    feed_screen(app, panel_id, &restored_fixture_bytes(CLAUDE_MQ_OPEN_FIXTURE));
     let _ = wait_for_conversation(ctx, app, panel_id, "question open", |conv| {
         conv.has_active_card_or_overlay()
     });
