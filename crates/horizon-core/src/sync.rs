@@ -5,6 +5,7 @@ mod browser;
 mod cache;
 mod capabilities;
 mod catalog;
+mod client_info;
 mod conversation;
 mod device;
 pub mod device_video;
@@ -60,6 +61,7 @@ pub use self::browser::{
     browser_command_to_action, browser_video_codec_allows_h264, decode_browser_frame_rgb, match_local_browser_host_ref,
 };
 pub use self::cache::{SyncInputRecord, SyncSubscriberCache};
+pub use self::client_info::{PanelFileClientLookup, format_client_version, horizon_client_version};
 pub use self::conversation::{
     CONVERSATION_MIN_UPDATE_INTERVAL, DeltaApplyOutcome, MAX_CONVERSATION_REVISION_HISTORY,
     MAX_CONVERSATION_SUBSCRIBERS_PER_PANEL, MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER, RemoteConversationSnapshot,
@@ -187,18 +189,19 @@ pub use horizon_sync_protocol::{
     format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk, sanitize_label,
     validate_pairing_code_format, validate_sync_id, with_kitty_keyboard_flags,
 };
+pub use horizon_sync_protocol::{
+    CLIENT_INFO_INVALID, CLIENT_INFO_UNKNOWN, CLIENT_SOFTWARE_DESKTOP, CLIENT_SOFTWARE_HOME, MAX_COORDINATE_MAGNITUDE,
+    MAX_PENDING_INPUTS_PER_DEVICE,
+};
 use horizon_sync_protocol::{
     DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, InputStatus, MAX_FRAME_BYTES, PING_INTERVAL_MS,
     PROTOCOL_VERSION, ProtocolValidationError, SILENCE_TIMEOUT_MS, SyncEnvelope, Welcome, WireCodecError,
     decode_and_sanitize_envelope, encode_envelope, validate_token_format,
 };
-pub use horizon_sync_protocol::{MAX_COORDINATE_MAGNITUDE, MAX_PENDING_INPUTS_PER_DEVICE};
-use socket2::{SockRef, TcpKeepalive};
 use thiserror::Error;
 use tungstenite::client::{IntoClientRequest as _, client_with_config};
 use tungstenite::error::ProtocolError;
 use tungstenite::http::HeaderValue;
-use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error as WsErr, Message, WebSocket};
 use url::Url;
 use zeroize::Zeroizing;
@@ -319,6 +322,9 @@ pub struct SyncPublisherConfig {
     pub horizon_root: Option<PathBuf>,
     /// Advertise `conversation-v1` and stream agent conversations to subscribed away devices.
     pub enable_conversation_sync: bool,
+    pub client_software: String,
+    pub client_version: String,
+    pub panel_file_client_lookup: Option<PanelFileClientLookup>,
 }
 
 impl fmt::Debug for SyncPublisherConfig {
@@ -356,6 +362,9 @@ impl SyncPublisherConfig {
             device_mirror: DeviceMirrorConfig::default(),
             horizon_root: None,
             enable_conversation_sync: false,
+            client_software: CLIENT_SOFTWARE_DESKTOP.into(),
+            client_version: horizon_client_version(),
+            panel_file_client_lookup: None,
         }
     }
 
@@ -429,6 +438,8 @@ pub struct SyncSubscriberConfig {
     pub allow_browser_video_h264: bool,
     /// Advertise `conversation-v1` and subscribe to agent conversations when supported.
     pub enable_conversation_sync: bool,
+    pub client_software: String,
+    pub client_version: String,
 }
 
 impl fmt::Debug for SyncSubscriberConfig {
@@ -461,6 +472,8 @@ impl SyncSubscriberConfig {
             horizon_root: None,
             allow_browser_video_h264: browser::browser_video_codec_allows_h264(DeviceMirrorConfig::default()),
             enable_conversation_sync: false,
+            client_software: CLIENT_SOFTWARE_DESKTOP.into(),
+            client_version: horizon_client_version(),
         }
     }
 
@@ -821,23 +834,17 @@ pub(crate) fn connect_node_ws(
     let stream = addrs.iter().fold(init, |acc, a| {
         acc.or_else(|_| TcpStream::connect_timeout(a, cfg.hello_timeout))
     })?;
-    let _ = stream.set_nodelay(true);
-    let _ = stream.set_read_timeout(Some(cfg.hello_timeout));
-    let _ = stream.set_write_timeout(Some(cfg.hello_timeout));
-    let ka = TcpKeepalive::new().with_time(Duration::from_secs(15));
-    let _ = SockRef::from(&stream).set_tcp_keepalive(&ka.with_interval(Duration::from_secs(5)));
-
+    ws_poll::configure_sync_tcp(&stream, cfg.hello_timeout);
     let mut req = cfg.hub_url.as_str().into_client_request().map_err(Box::new)?;
-    let hdr = format!("Bearer {}", cfg.bearer_token.as_str());
-    let mut auth = HeaderValue::from_str(&hdr).map_err(|_| SyncPublisherError::Handshake("invalid auth".into()))?;
-    auth.set_sensitive(true);
-    req.headers_mut().insert("Authorization", auth);
+    set_ws_hdr(
+        &mut req,
+        "Authorization",
+        &format!("Bearer {}", cfg.bearer_token.as_str()),
+        true,
+    )?;
 
-    let cap = MAX_FRAME_BYTES.saturating_add(4_096);
-    let mut ws_cfg = WebSocketConfig::default();
-    (ws_cfg.max_message_size, ws_cfg.max_frame_size) = (Some(cap), Some(cap));
-    let (mut ws, _) =
-        client_with_config(req, stream, Some(ws_cfg)).map_err(|e| SyncPublisherError::Handshake(e.to_string()))?;
+    let (mut ws, _) = client_with_config(req, stream, Some(ws_poll::ws_client_config(MAX_FRAME_BYTES)))
+        .map_err(|e| SyncPublisherError::Handshake(e.to_string()))?;
 
     let clean = sanitize_label(&cfg.display_name, MAX_LABEL_CHARS);
     let mut hello = Hello::default();
@@ -845,6 +852,7 @@ pub(crate) fn connect_node_ws(
     (hello.device_id, hello.node_id, hello.known_store_id) = (cfg.device_id.clone(), cfg.node_id.clone(), known.into());
     hello.display_name = if clean.is_empty() { cfg.node_id.clone() } else { clean };
     hello.capabilities = node_hello_capabilities(video_caps, cfg.enable_conversation_sync);
+    (hello.client_software, hello.client_version) = (cfg.client_software.clone(), cfg.client_version.clone());
     send_payload(&mut ws, EnvelopePayload::Hello(hello))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, DeviceRole::Full)?;
 
@@ -864,11 +872,7 @@ pub(crate) fn connect_sub_ws(
 ) -> SubWsRes {
     let parsed = Url::parse(&cfg.hub_url).map_err(|e| SyncPublisherError::InvalidUrl(e.to_string()))?;
     let (stream, sim_proxy) = subscriber::open_sub_tcp_stream(&parsed, cfg.hello_timeout, opts.simulated_link)?;
-    let _ = stream.set_nodelay(true);
-    let _ = stream.set_read_timeout(Some(cfg.hello_timeout));
-    let _ = stream.set_write_timeout(Some(cfg.hello_timeout));
-    let ka = TcpKeepalive::new().with_time(Duration::from_secs(15));
-    let _ = SockRef::from(&stream).set_tcp_keepalive(&ka.with_interval(Duration::from_secs(5)));
+    ws_poll::configure_sync_tcp(&stream, cfg.hello_timeout);
     let mut req = cfg.hub_url.as_str().into_client_request().map_err(Box::new)?;
     let clean = sanitize_label(&cfg.display_name, MAX_LABEL_CHARS);
     let eff_name = if clean.is_empty() { cfg.device_id.clone() } else { clean };
@@ -883,10 +887,7 @@ pub(crate) fn connect_sub_ws(
             set_ws_hdr(&mut req, "X-Horizon-Node-Id", trimmed_node, false)?;
         }
     }
-    let cap = MAX_FRAME_BYTES.saturating_add(4_096);
-    let mut ws_cfg = WebSocketConfig::default();
-    (ws_cfg.max_message_size, ws_cfg.max_frame_size) = (Some(cap), Some(cap));
-    let res = client_with_config(req, stream, Some(ws_cfg));
+    let res = client_with_config(req, stream, Some(ws_poll::ws_client_config(MAX_FRAME_BYTES)));
     let (mut ws, resp) = res.map_err(map_ws_handshake_error)?;
     let th = resp.headers().get("X-Horizon-Device-Token");
     if let Some(raw_tok) = th.and_then(|v| v.to_str().ok()) {
@@ -907,6 +908,7 @@ pub(crate) fn connect_sub_ws(
     (h.protocol_version, h.role) = (PROTOCOL_VERSION, cfg.role as i32);
     (h.device_id, h.display_name, h.known_store_id) = (cfg.device_id.clone(), eff_name, opts.known.into());
     h.capabilities = capabilities::sub_hello_capabilities(opts.browser_video, cfg.enable_conversation_sync);
+    (h.client_software, h.client_version) = (cfg.client_software.clone(), cfg.client_version.clone());
     send_payload(&mut ws, EnvelopePayload::Hello(h))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, cfg.role)?;
     let (ms, sock) = (Duration::from_millis, ws.get_ref());

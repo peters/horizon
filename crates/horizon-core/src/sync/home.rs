@@ -100,6 +100,7 @@ pub struct SyncHomeConfig {
     pub network_proxy_half_close_idle_timeout: Duration,
     pub device_mirror: DeviceMirrorConfig,
     pub enable_conversation_sync: bool,
+    pub client_software: String,
 }
 
 impl SyncHomeConfig {
@@ -129,6 +130,7 @@ impl SyncHomeConfig {
             network_proxy_half_close_idle_timeout: HALF_CLOSE_IDLE_TIMEOUT,
             device_mirror: DeviceMirrorConfig::default(),
             enable_conversation_sync: false,
+            client_software: super::CLIENT_SOFTWARE_DESKTOP.to_string(),
         }
     }
 
@@ -155,6 +157,12 @@ impl SyncHomeConfig {
     #[must_use]
     pub const fn with_allow_panel_file_fetch(mut self, enabled: bool) -> Self {
         self.allow_panel_file_fetch = enabled;
+        self
+    }
+
+    #[must_use]
+    pub fn with_client_software(mut self, software: impl Into<String>) -> Self {
+        self.client_software = software.into();
         self
     }
 
@@ -266,6 +274,9 @@ impl SyncHomeService {
         pub_cfg.device_mirror = cfg.device_mirror;
         pub_cfg.horizon_root = Some(cfg.horizon_root.clone());
         pub_cfg.enable_conversation_sync = cfg.enable_conversation_sync;
+        pub_cfg.client_software = cfg.client_software;
+        let hub_lookup = Arc::clone(&hub);
+        pub_cfg.panel_file_client_lookup = Some(Arc::new(move |relay_id| hub_lookup.panel_file_relay_client(relay_id)));
         let publisher = SyncPublisher::start(pub_cfg)?;
         let network_proxy = NetworkProxy::start_with_half_close_idle_timeout(
             cfg.network_proxy_port,

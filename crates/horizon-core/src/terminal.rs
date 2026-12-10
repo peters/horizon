@@ -39,6 +39,9 @@ pub use self::events::{ClipboardTarget, ClipboardWrite};
 pub(crate) use self::mirror::WeakMirrorHandle;
 pub use self::mirror::{SyncMirrorHandle, SyncMirrorInputSink};
 use self::replay::{ReplayRestoreState, drain_replay_events};
+pub use self::resize::{
+    CONVERSATION_MIN_PTY_COLS, CONVERSATION_MIN_PTY_ROWS, PtySizePolicy, TerminalGridSize, resolve_pty_grid_size,
+};
 #[cfg(test)]
 use self::resize::{queue_debounced_pty_resize, should_debounce_pty_resize};
 #[cfg(test)]
@@ -241,6 +244,7 @@ pub struct Terminal {
     pending_clipboard: PendingClipboard,
     pending_pty_resize: Option<std::time::Instant>,
     pty_resized: bool,
+    pty_resize_count: u64,
     child_exited: bool,
     child_exit_status: Option<std::process::ExitStatus>,
     answered_query: bool,
@@ -251,6 +255,12 @@ impl Terminal {
     #[must_use]
     pub fn content_generation(&self) -> u64 {
         self.output_wake.generation()
+    }
+
+    /// Number of `Msg::Resize` updates dispatched to the underlying PTY.
+    #[must_use]
+    pub const fn pty_resize_count(&self) -> u64 {
+        self.pty_resize_count
     }
 
     pub(crate) fn with_term_lock<R>(&self, f: impl FnOnce(&Term<TerminalEventProxy>) -> R) -> R {

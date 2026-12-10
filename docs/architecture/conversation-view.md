@@ -7,6 +7,8 @@
   Device Sync.
 - **Contract:** [the conversation contract](conversation-contract.md) holds the
   requirements `CONV-01` and up, with their checks and statuses.
+- **PTY width policy:** [fixed PTY width for Conversation view](conversation-pty-width.md)
+  records the minimum PTY size policy behind `features.conversation_pty_width`.
 
 ## Context
 

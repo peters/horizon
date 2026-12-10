@@ -504,3 +504,68 @@ workspaces:
     assert_eq!(reloaded.workspaces[0].panels[0].view, Some(PanelView::Terminal));
     assert_eq!(reloaded.workspaces[0].panels[1].view, Some(PanelView::Conversation));
 }
+
+#[test]
+fn conversation_view_entry_latch_is_monotonic_and_independent_of_view_mutation_path() {
+    use crate::config::ConversationPtyWidthMode;
+    use crate::panel::{Panel, PanelContent, PanelId, PanelKind, PanelView};
+    use crate::terminal::{
+        CONVERSATION_MIN_PTY_COLS, CONVERSATION_MIN_PTY_ROWS, TerminalGridSize, resolve_pty_grid_size,
+    };
+    use crate::workspace::WorkspaceId;
+
+    let narrow = TerminalGridSize::new(15, 62);
+    let floor = TerminalGridSize::new(CONVERSATION_MIN_PTY_ROWS, CONVERSATION_MIN_PTY_COLS);
+
+    // 1. With the feature flag off, reading policy never sets the latch even when
+    //    view_override is None (default) or Some(Conversation).
+    let mut flag_off_panel = Panel::from_content(
+        PanelId(1),
+        WorkspaceId(1),
+        PanelKind::Claude,
+        PanelContent::Terminal(Terminal::new_static(24, 80, 100, false, b"", false)),
+    );
+    let _ = flag_off_panel.pty_size_policy(false, ConversationPtyWidthMode::Fixed, false);
+    assert!(!flag_off_panel.conversation_view_entered);
+    flag_off_panel.view_override = Some(PanelView::Conversation);
+    let _ = flag_off_panel.pty_size_policy(false, ConversationPtyWidthMode::Fixed, false);
+    assert!(!flag_off_panel.conversation_view_entered);
+
+    // 2. Reading pty_size_policy while effective_view is Conversation latches
+    //    conversation_view_entered directly on the panel, so even a direct
+    //    view_override mutation (bypassing set_view/toggle_view) keeps the floor.
+    let mut panel = Panel::from_content(
+        PanelId(2),
+        WorkspaceId(1),
+        PanelKind::Claude,
+        PanelContent::Terminal(Terminal::new_static(24, 80, 100, false, b"", false)),
+    );
+    assert!(!panel.conversation_view_entered);
+    assert!(panel.has_opened_conversation(true));
+    let policy_in_conv = panel.pty_size_policy(true, ConversationPtyWidthMode::Fixed, false);
+    assert!(panel.conversation_view_entered);
+    assert_eq!(resolve_pty_grid_size(narrow, policy_in_conv), floor);
+
+    panel.view_override = Some(PanelView::Terminal);
+    let policy_after_direct_mutation = panel.pty_size_policy(true, ConversationPtyWidthMode::Fixed, false);
+    assert!(panel.conversation_view_entered);
+    assert_eq!(policy_after_direct_mutation.view, PanelView::Terminal);
+    assert!(policy_after_direct_mutation.has_opened_conversation);
+    assert_eq!(resolve_pty_grid_size(narrow, policy_after_direct_mutation), floor);
+
+    // 3. Once latched, no subsequent policy read (flag off, FollowPanel, resize_locked)
+    //    or view switch ever clears conversation_view_entered back to false.
+    let policy_flag_off = panel.pty_size_policy(false, ConversationPtyWidthMode::Fixed, false);
+    assert_eq!(resolve_pty_grid_size(narrow, policy_flag_off), narrow);
+    assert!(panel.conversation_view_entered);
+
+    let policy_follow = panel.pty_size_policy(true, ConversationPtyWidthMode::FollowPanel, false);
+    assert_eq!(resolve_pty_grid_size(narrow, policy_follow), narrow);
+    assert!(panel.conversation_view_entered);
+
+    let _ = panel.toggle_view(true);
+    let _ = panel.set_view(PanelView::Terminal);
+    assert!(panel.conversation_view_entered);
+    let policy_restored_fixed = panel.pty_size_policy(true, ConversationPtyWidthMode::Fixed, false);
+    assert_eq!(resolve_pty_grid_size(narrow, policy_restored_fixed), floor);
+}
