@@ -359,8 +359,9 @@ the full document in each frame and has no block model.
   right-edge fade cue whenever a line exceeds the box width.
 - There is no continuous animation loop. The status line changes only when the
   terminal changes, and the picture loading placeholder shimmers on a bounded
-  32 ms cadence only while a visible picture is actively probing or decoding
-  (stopped when idle, settled, failed, off screen, or under reduced motion).
+  32 ms cadence only while a visible picture is queued, probing, decoding, or
+  awaiting upload (stopped when settled, failed, over texture budget, off
+  screen, or under reduced motion).
 
 #### Scroll anchor (`virtual_list` and `premeasure`)
 
@@ -724,13 +725,20 @@ sizes a picture from its original pixel dimensions (`original_width` x
   paint, and decoded picture paint so layout shift is 0 px whenever dimensions
   are known. Unknown-size pictures use a fixed `188.0` pt placeholder at 1x
   (`[-96, +260]` pt bounded shift; above-viewport growth preserves the anchor
-  through `CONV-61`). While an entry without an uploaded texture is actively
-  probing or decoding (`Probing` or `Decoding`, excluding `ReprobingMissing`),
-  `PlaceholderLoadingGate` shows a rounded-8 skeleton (`BORDER_SUBTLE` 1 px
+  through `CONV-61`). One total pure function (`visual_for` in
+  `image_cache/entry.rs`, with no wildcard arm) decides the painted visual for
+  every `(entry state, gate phase, dimensions, motion)` combination, and gate
+  scheduling derives from it. `AntiFlashDelay` is returned only while the gate
+  is `Pending` (at most `120 ms`) or for the single-frame upload handoff
+  (`HandoffFrame`). Visible pictures queued for probe (`QueuedForProbe`,
+  including unknown-size pictures when the probe budget is full), queued for
+  decode (`QueuedForDecode`), actively `Probing` or `Decoding`, or awaiting
+  upload (`HandoffFrame`, excluding `ReprobingMissing`) all run
+  `PlaceholderLoadingGate` to show the rounded-8 skeleton (`BORDER_SUBTLE` 1 px
   border, `blend(PANEL_BG_ALT, FG, 0.03..=0.09)` over a `1.4 s` shimmer wave,
   and `FG_SOFT` captions meeting 4.5:1 contrast in both Dark and Light themes)
-  only after `120 ms` and holds it for at least `250 ms`. Shimmer repaints
-  (`32 ms`) run only while loading and painted on screen and stop under reduced
+  after `120 ms` and hold it for at least `250 ms`. Shimmer repaints (`32 ms`)
+  run only while loading or queued and painted on screen and stop under reduced
   motion (`style.animation_time <= 0.0`).
 - **Standalone picture preview window (from #2382):** size the window body to
   the picture's own pixels at a scale of at most `2` screen pixels per file

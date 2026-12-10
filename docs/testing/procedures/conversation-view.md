@@ -597,13 +597,17 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   private home and two agent panels (one wide and one narrow) that run a
   stand-in script. The script prints a synthetic picture path whose file
   appears after 2 seconds and prints one text line directly below the picture.
-  Run this task in dark and light themes. Result: while the picture loads on
-  screen past the 120 ms anti-flash delay, a rounded-8 skeleton placeholder
-  with a subtle border and centered `Loading picture · <w> × <h>` text in
-  readable `FG_SOFT` color shimmers smoothly over a 1.4 s period; when the
-  decoded picture replaces the placeholder, the screen Y coordinate of the text
-  line below the picture shifts by 0 pixels in both wide and narrow panels and
-  in both themes. With reduced motion active (`style.animation_time <= 0.0`,
+  Run this task in dark and light themes. Also open a panel with 12 synthetic
+  pictures in view (more than `MAX_IN_FLIGHT_DECODES = 8`) and capture a
+  screenshot at about 300 ms after open. Result: while a picture loads or waits
+  in the probe or decode queue on screen past the 120 ms anti-flash delay, it
+  shows a rounded-8 skeleton placeholder with a subtle border and centered
+  `Loading picture · <w> × <h>` (or `Loading picture`) text in readable
+  `FG_SOFT` color that shimmers smoothly over a 1.4 s period, and no queued
+  picture paints an empty body after 120 ms plus one frame. When the decoded
+  picture replaces the placeholder, the screen Y coordinate of the text line
+  below the picture shifts by 0 pixels in both wide and narrow panels and in
+  both themes. With reduced motion active (`style.animation_time <= 0.0`,
   checked in `picture_placeholder_tests`), the placeholder shows a static
   skeleton fill and requests zero shimmer repaints.
 

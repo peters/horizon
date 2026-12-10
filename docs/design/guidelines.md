@@ -1098,10 +1098,10 @@ person's input. Examples in the current UI:
   reduced motion is active).
 - The conversation picture loading placeholder (rounded-8 skeleton fill blending
   `PANEL_BG_ALT` toward `FG` from `0.03` to `0.09` over a 1.4 s period, shown
-  after 120 ms for at least 250 ms, repainting every 32 ms only while loading
-  and visible on screen; static `0.05` blend with zero shimmer repaints when
-  reduced motion is active; captions use `FG_SOFT` for at least 4.5:1 contrast
-  in both themes).
+  after 120 ms for at least 250 ms, repainting every 32 ms only while queued or
+  loading and visible on screen; static `0.05` blend with zero shimmer repaints
+  when reduced motion is active; captions use `FG_SOFT` for at least 4.5:1
+  contrast in both themes).
 
 Motion is not decoration: a new animation needs a state to report and a redraw
 budget, and must stop repainting when that state ends.

@@ -5,6 +5,8 @@
 //! gating; stepped-clock 120 ms / 250 ms anti-flash gate; dual-theme rendering;
 //! and WCAG AA contrast.
 
+mod queued_and_audit;
+
 use std::collections::VecDeque;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};

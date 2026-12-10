@@ -26,22 +26,22 @@ use horizon_core::conversation_assets::{
 use horizon_core::picture::valid_picture_dims;
 
 #[cfg(test)]
-pub(crate) use super::embed::{ImageEmbedPaintState, PlaceholderVisual};
+pub(crate) use super::embed::ImageEmbedPaintState;
 #[cfg(not(test))]
-use super::embed::{ImageEmbedPaintState, PlaceholderVisual};
+use super::embed::ImageEmbedPaintState;
 use super::embed::{
-    embed_inner_width, measure_image_embed_height, measure_unknown_embed_height, paint_image_embed_with_visibility,
+    embed_inner_width, measure_image_embed_height, measure_unknown_embed_height, paint_image_embed_with_on_visible,
     paint_unknown_embed,
 };
 mod entry;
 mod schedule;
 
-use self::entry::{
-    EntryJobState, EntryPaint, FailureClass, FinalFailure, ImageEntry, UploadedTexture, classify_failure,
-};
+use self::entry::{EntryJobState, FailureClass, FinalFailure, ImageEntry, UploadedTexture, classify_failure};
 #[cfg(test)]
 pub(crate) use self::entry::{
-    LOADING_MIN_VISIBLE_SECS, LOADING_SHOW_DELAY_SECS, LoadingGateOutput, PlaceholderLoadingGate,
+    GateRepaintPolicy, LOADING_MIN_VISIBLE_SECS, LOADING_SHOW_DELAY_SECS, LoadingGateOutput, LoadingGateStage,
+    MotionMode, PictureDimensions, PictureVisual, PictureVisualState, PlaceholderLoadingGate, repaint_policy_for,
+    visual_for,
 };
 
 use super::image_budget::{MAX_IMAGE_TARGET_SIDE, MIN_IMAGE_TARGET_SIDE};
@@ -819,10 +819,12 @@ impl ConversationImageCache {
         // frame, unless the loading placeholder is still finishing its 250 ms
         // minimum dwell (in which case `sync_visible_loading_gates` schedules
         // the exact dwell-end wake).
-        let still_dwelling = self
-            .entries
-            .get(asset)
-            .is_some_and(|entry| entry.loading_gate.is_dwelling_at(self.frame_time_secs));
+        let still_dwelling = self.entries.get(asset).is_some_and(|entry| {
+            matches!(
+                entry.paint_state(None, self.frame_time_secs, self.reduced_motion),
+                ImageEmbedPaintState::Placeholder { .. }
+            )
+        });
         if !still_dwelling {
             self.stats.repaint_requests = self.stats.repaint_requests.saturating_add(1);
             ctx.request_repaint();
@@ -835,14 +837,10 @@ impl ConversationImageCache {
         self.paint_state_for(&embed.asset, embed)
     }
 
-    fn paint_state_for(&self, asset: &AssetRef, embed: &Embed) -> ImageEmbedPaintState {
+    pub(super) fn paint_state_for(&self, asset: &AssetRef, embed: &Embed) -> ImageEmbedPaintState {
         let hint_size = valid_picture_dims(embed.width, embed.height);
         let Some(entry) = self.entries.get(asset) else {
-            return ImageEmbedPaintState::Placeholder {
-                known_size: hint_size,
-                byte_len: None,
-                visual: PlaceholderVisual::AntiFlashDelay,
-            };
+            return entry::missing_paint_state(hint_size, self.reduced_motion);
         };
         entry.paint_state(hint_size, self.frame_time_secs, self.reduced_motion)
     }
@@ -932,7 +930,10 @@ impl EmbedPainter for ConversationImageCache {
                 }
 
                 let paint_state = self.paint_state_for(&embed.asset, embed);
-                let out = paint_image_embed_with_visibility(ui, block_id, embed, max_width, metrics, paint_state);
+                let out =
+                    paint_image_embed_with_on_visible(ui, block_id, embed, max_width, metrics, paint_state, || {
+                        self.prepare_visible_placeholder_visual(&embed.asset, embed)
+                    });
 
                 self.visible_this_frame
                     .entry(embed.asset.clone())

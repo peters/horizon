@@ -101,8 +101,9 @@ pub enum PlaceholderVisual {
     /// (for example over-budget or retry-wait entries).
     #[default]
     Static,
-    /// Quiet reserved box shown during the 120 ms anti-flash delay before the
-    /// loading skeleton appears.
+    /// Quiet reserved box shown only while the anti-flash gate is `Pending`
+    /// (at most the 120 ms delay) or for the single-frame handoff before
+    /// decoded pixels upload.
     AntiFlashDelay,
     /// Approved loading skeleton: rounded rectangle (radius 8), quiet skeleton
     /// fill, subtle border, and centred `'Loading picture'` caption in `FG_SOFT`.
@@ -112,7 +113,7 @@ pub enum PlaceholderVisual {
 }
 
 /// Render state supplied to [`paint_image_embed`] for an [`EmbedKind::Image`] block.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageEmbedPaintState {
     /// Pixels are not uploaded yet (or the loading skeleton is completing its
     /// minimum dwell); draw a placeholder box of the exact target height.
@@ -350,6 +351,25 @@ pub fn paint_image_embed_with_visibility(
     metrics: &ConversationMetrics,
     state: ImageEmbedPaintState,
 ) -> ImageEmbedPaintOutput {
+    let default_visual = match state {
+        ImageEmbedPaintState::Placeholder { visual, .. } => visual,
+        ImageEmbedPaintState::Ready { .. } | ImageEmbedPaintState::Failed(_) => PlaceholderVisual::Static,
+    };
+    paint_image_embed_with_on_visible(ui, block_id, embed, max_width, metrics, state, || default_visual)
+}
+
+/// Paint an [`EmbedKind::Image`] block, resolving the placeholder visual via
+/// `resolve_visible_visual` only when the placeholder body intersects the
+/// active clip rectangle on screen.
+pub fn paint_image_embed_with_on_visible(
+    ui: &mut Ui,
+    block_id: BlockId,
+    embed: &Embed,
+    max_width: f32,
+    metrics: &ConversationMetrics,
+    state: ImageEmbedPaintState,
+    resolve_visible_visual: impl FnOnce() -> PlaceholderVisual,
+) -> ImageEmbedPaintOutput {
     if let ImageEmbedPaintState::Failed(failure) = state {
         return ImageEmbedPaintOutput {
             action: paint_failed_embed(ui, block_id, embed, failure, max_width, metrics),
@@ -359,20 +379,19 @@ pub fn paint_image_embed_with_visibility(
 
     let mut action = None;
     let mut body_visible = false;
-    let (dims, byte_len, texture, placeholder_visual) = match state {
+    let mut resolve_visible_visual = Some(resolve_visible_visual);
+    let (dims, byte_len, texture) = match state {
         ImageEmbedPaintState::Placeholder {
-            known_size,
-            byte_len,
-            visual,
+            known_size, byte_len, ..
         } => {
             let d = known_size.or_else(|| valid_picture_dims(embed.width, embed.height));
-            (d, byte_len, None, visual)
+            (d, byte_len, None)
         }
         ImageEmbedPaintState::Ready {
             texture_id,
             file_size,
             byte_len,
-        } => (Some(file_size), byte_len, Some(texture_id), PlaceholderVisual::Static),
+        } => (Some(file_size), byte_len, Some(texture_id)),
         ImageEmbedPaintState::Failed(_) => unreachable!(),
     };
 
@@ -424,6 +443,9 @@ pub fn paint_image_embed_with_visibility(
             ui.painter()
                 .add(RectShape::filled(img_rect, top_radius, Color32::WHITE).with_texture(texture_id, uv));
         } else if body_visible {
+            let placeholder_visual = resolve_visible_visual
+                .take()
+                .map_or(PlaceholderVisual::Static, |resolve| resolve());
             paint_placeholder_body(
                 ui,
                 body_rect,

@@ -811,27 +811,36 @@ fn focused_composer_emits_zero_pty_focus_chatter_across_frames() {
     );
 }
 
-fn add_picture_fixture_panel(app: &mut HorizonApp, files_dir: &std::path::Path) -> PanelId {
+fn add_picture_batch_panel(
+    app: &mut HorizonApp,
+    files_dir: &std::path::Path,
+    png_names: &[String],
+    include_missing: bool,
+    panel_size: [f32; 2],
+) -> PanelId {
     use horizon_core::{Panel, PanelContent, Terminal};
 
-    let png_path = files_dir.join("harbour-gauge.png");
-    let file = std::fs::File::create(&png_path).expect("create png");
-    let mut encoder = png::Encoder::new(file, 320, 180);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header().expect("png header");
-    writer.write_image_data(&vec![90u8; 320 * 180 * 4]).expect("png pixels");
-
-    let transcript = concat!(
-        "\x1b[?2004h",
-        "\u{276f} Show the harbour gauge chart.\r\n\r\n",
-        "\u{23fa} Here is the chart:\r\n",
-        "  ![Harbour gauge](harbour-gauge.png)\r\n",
-        "  Missing chart:\r\n",
-        "  ![Missing chart](absent-gauge.png)\r\n\r\n",
-        "\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\r\n",
-        "\u{276f} \r\n",
-        "\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\r\n",
+    let mut transcript =
+        String::from("\x1b[?2004h\u{276f} Show the harbour gauge charts.\r\n\r\n\u{23fa} Here are the charts:\r\n");
+    for name in png_names {
+        let file = std::fs::File::create(files_dir.join(name)).expect("create png");
+        let mut encoder = png::Encoder::new(file, 32, 32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .expect("png header")
+            .write_image_data(&vec![90u8; 32 * 32 * 4])
+            .expect("png pixels");
+        let _ = write!(transcript, "  ![Harbour gauge]({name})\r\n");
+    }
+    if include_missing {
+        transcript.push_str("  Missing chart:\r\n  ![Missing chart](absent-gauge.png)\r\n");
+    }
+    transcript.push_str(
+        "\r\n\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\r\n\
+         \u{276f} \r\n\
+         \u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\r\n",
     );
     let ws = app
         .board
@@ -841,8 +850,8 @@ fn add_picture_fixture_panel(app: &mut HorizonApp, files_dir: &std::path::Path) 
     let panel_id = PanelId(app.board.panels.iter().map(|p| p.id.0).max().unwrap_or(0) + 1);
     let mut panel = Panel::from_content(panel_id, ws, PanelKind::Claude, PanelContent::Terminal(terminal));
     panel.launch_cwd = Some(files_dir.to_path_buf());
-    panel.layout.position = [40.0, 40.0];
-    panel.layout.size = [760.0, 640.0];
+    panel.layout.position = [40.0, 20.0];
+    panel.layout.size = panel_size;
     app.board.panels.push(panel);
     app.board.workspace_mut(ws).expect("workspace").add_panel(panel_id);
     app.board.focus(panel_id);
@@ -856,14 +865,9 @@ fn pump_panel_images_until(
     label: &str,
     mut done: impl FnMut(&HorizonApp) -> bool,
 ) {
-    use super::focus_height::run_idle_step;
-
     let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let _ = run_idle_step(ctx, app, clock, false);
-        if done(app) {
-            return;
-        }
+    while !done(app) {
+        let _ = super::focus_height::run_idle_step(ctx, app, clock, false);
         assert!(Instant::now() < deadline, "timed out waiting for {label}");
         std::thread::yield_now();
     }
@@ -878,35 +882,39 @@ fn picture_placeholder_settles_to_zero_idle_repaints_through_shared_settle_helpe
 
     let files_dir = tempfile::TempDir::new().expect("tempdir");
     let (_temp, ctx, mut app) = quiet_conversation_app();
-    let panel_id = add_picture_fixture_panel(&mut app, files_dir.path());
+    let panel_id = add_picture_batch_panel(
+        &mut app,
+        files_dir.path(),
+        &["harbour-gauge.png".to_owned()],
+        true,
+        [760.0, 640.0],
+    );
     wait_for_panels_settled(&ctx, &mut app, &[panel_id]);
 
     let doc = app
         .board
         .panel(panel_id)
-        .and_then(|panel| panel.conversation().current())
-        .expect("conversation document");
-    let has_embeds = app
-        .panel_render_caches
-        .conversation_views
-        .get_mut(&panel_id)
-        .is_some_and(|view| view.document_has_embeds(&doc));
-    assert!(has_embeds, "fixture transcript must parse picture embeds");
+        .and_then(|p| p.conversation().current())
+        .expect("doc");
+    assert!(
+        app.panel_render_caches
+            .conversation_views
+            .get_mut(&panel_id)
+            .is_some_and(|v| v.document_has_embeds(&doc))
+    );
 
-    let valid_asset = AssetRef::new("harbour-gauge.png");
-    let missing_asset = AssetRef::new("absent-gauge.png");
+    let (valid_asset, missing_asset) = (AssetRef::new("harbour-gauge.png"), AssetRef::new("absent-gauge.png"));
     let mut clock = ctx.input(|i| i.time) + 1.0;
     pump_panel_images_until(&ctx, &mut app, &mut clock, "panel images to settle", |app| {
         app.panel_render_caches
             .conversation_image_caches
             .get(&panel_id)
-            .is_some_and(|state| {
-                state.cache().has_uploaded_texture(&valid_asset)
-                    && state.cache().failure(&missing_asset).is_some()
-                    && state.cache().in_flight_count() == 0
+            .is_some_and(|s| {
+                s.cache().has_uploaded_texture(&valid_asset)
+                    && s.cache().failure(&missing_asset).is_some()
+                    && s.cache().in_flight_count() == 0
             })
     });
-
     let _ = run_idle_step(&ctx, &mut app, &mut clock, false);
     assert_idle_steps_quiet(
         &ctx,
@@ -927,7 +935,7 @@ fn picture_placeholder_settles_to_zero_idle_repaints_through_shared_settle_helpe
         app.panel_render_caches
             .conversation_image_caches
             .get(&panel_id)
-            .map_or(0, |state| state.cache().in_flight_count())
+            .map_or(0, |s| s.cache().in_flight_count())
             == 0
     });
     for _ in 0..3 {
@@ -941,5 +949,36 @@ fn picture_placeholder_settles_to_zero_idle_repaints_through_shared_settle_helpe
         30,
         Duration::from_millis(900),
         "narrow panel after picture resize",
+    );
+}
+
+#[test]
+fn twelve_queued_pictures_settle_to_zero_idle_repaints_through_shared_settle_helpers() {
+    use super::focus_height::{
+        assert_idle_steps_quiet, quiet_conversation_app, run_idle_step, wait_for_panels_settled,
+    };
+
+    let files_dir = tempfile::TempDir::new().expect("tempdir");
+    let (_temp, ctx, mut app) = quiet_conversation_app();
+    let names: Vec<String> = (0..12).map(|i| format!("harbour-{i:02}.png")).collect();
+    let panel_id = add_picture_batch_panel(&mut app, files_dir.path(), &names, false, [760.0, 1340.0]);
+    wait_for_panels_settled(&ctx, &mut app, &[panel_id]);
+
+    let mut clock = ctx.input(|i| i.time) + 1.0;
+    pump_panel_images_until(&ctx, &mut app, &mut clock, "12 queued pictures to settle", |app| {
+        app.panel_render_caches
+            .conversation_image_caches
+            .get(&panel_id)
+            .is_some_and(|s| s.cache().uploaded_texture_count() == 12 && s.cache().in_flight_count() == 0)
+    });
+    let _ = run_idle_step(&ctx, &mut app, &mut clock, false);
+    assert_idle_steps_quiet(
+        &ctx,
+        &mut app,
+        &mut clock,
+        false,
+        30,
+        Duration::from_millis(900),
+        "12 queued pictures settled idle window",
     );
 }
