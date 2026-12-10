@@ -168,7 +168,7 @@ fn run_view_frame(
 fn inline_code_uses_base_color_on_soft_tint_and_links_stay_accent_underlined() {
     for resolved in [ResolvedTheme::Dark, ResolvedTheme::Light] {
         let _guard = with_theme(resolved);
-        let metrics = ConversationMetrics::for_zoom(1.0, resolved);
+        let metrics = super::metrics_for_test(1.0, resolved);
         let base_color = theme::FG();
         let inlines = vec![
             plain("Run "),
@@ -557,7 +557,7 @@ fn table_is_frameless_with_strong_header_rule_and_left_aligned_first_column() {
 #[test]
 fn code_block_has_no_header_rule_upright_comments_and_muted_list_markers() {
     let _guard = with_theme(ResolvedTheme::Dark);
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = super::metrics_for_test(1.0, ResolvedTheme::Dark);
     let code = "// upright comment\nlet x = 1;";
     let tokens = vec![
         CodeToken {

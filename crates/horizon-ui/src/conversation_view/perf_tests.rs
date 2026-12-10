@@ -672,7 +672,7 @@ fn streaming_ordered_list_9_to_10_and_99_to_100_rewraps_without_overflow() {
 
     let measure_marker_col = |item_count: usize, col_w: f32| -> f32 {
         let mut measured = 0.0_f32;
-        let metrics = super::style::ConversationMetrics::for_zoom(options.zoom, crate::theme::current_theme());
+        let metrics = super::style::ConversationMetrics::for_view(size.x, options.zoom, crate::theme::current_theme());
         let _ = probe_ctx
             .run_ui(egui::RawInput::default(), |ui| {
                 measured = super::blocks::ordered_marker_col_width(ui, 1, item_count, col_w, &metrics);
@@ -730,11 +730,10 @@ fn streaming_ordered_list_9_to_10_and_99_to_100_rewraps_without_overflow() {
 
 #[test]
 fn virtual_list_sorted_merge_preserves_measured_heights_across_sliding_eviction() {
-    use super::style::ConversationMetrics;
     use super::virtual_list::VirtualListState;
     use crate::theme::ResolvedTheme;
 
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = super::metrics_for_test(1.0, ResolvedTheme::Dark);
     let inputs = baseline_layout_inputs();
     let mut vlist = VirtualListState::default();
 
@@ -768,11 +767,10 @@ fn virtual_list_sorted_merge_preserves_measured_heights_across_sliding_eviction(
 
 #[test]
 fn virtual_list_invalidates_measured_heights_when_any_layout_input_changes() {
-    use super::style::ConversationMetrics;
     use super::virtual_list::VirtualListState;
     use crate::theme::ResolvedTheme;
 
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = super::metrics_for_test(1.0, ResolvedTheme::Dark);
     let base = baseline_layout_inputs();
     let doc = ConversationDocument::from_parts(
         true,

@@ -516,13 +516,11 @@ fn verify_container_zoom_cell(case: &ContainerCase, zoom: f32, salt: u64, size: 
         ));
     }
 
-    let metrics = ConversationMetrics::for_zoom(zoom, ResolvedTheme::Dark);
-    let column_width = view.last_layout().column_rect.map_or(
-        (size.x - metrics.scroll_pad_x * 2.0)
-            .max(80.0)
-            .min(metrics.max_column_width),
-        |r| r.width(),
-    );
+    let metrics = ConversationMetrics::for_view(size.x, zoom, ResolvedTheme::Dark);
+    let column_width = view
+        .last_layout()
+        .column_rect
+        .map_or(metrics.column_width, |r| r.width());
     let probe_sum = probe_block_sum(&ctx, &mut clock, size, &doc.blocks[0].body, column_width, &metrics);
     let slot_embed_sum = view.virtual_list.slots()[0].embed_height_sum;
     check_embed_sums(

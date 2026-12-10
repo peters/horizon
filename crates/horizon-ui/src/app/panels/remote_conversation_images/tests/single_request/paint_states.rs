@@ -54,7 +54,7 @@ impl PaintRig {
             client,
             clock,
             ctx: egui::Context::default(),
-            metrics: ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark),
+            metrics: crate::conversation_view::metrics_for_test(1.0, ResolvedTheme::Dark),
             stream_epoch,
             revision: 1,
         }

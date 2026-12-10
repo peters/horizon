@@ -284,7 +284,7 @@ fn unstamped_embed_sends_exactly_one_wire_request_and_never_jumps_after_size_kno
         let (mut cache, _doc_map, _content_states, wakes) =
             make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc, 5, 64 * 1024 * 1024);
         let ctx = egui::Context::default();
-        let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+        let metrics = crate::conversation_view::metrics_for_test(1.0, ResolvedTheme::Dark);
 
         // Frame 1: reserves default placeholder height and sends ONE wire request.
         let h1 = paint_embeds_frame(&ctx, &mut cache, &metrics, std::slice::from_ref(&embed), 1, 600.0)[0];
@@ -343,7 +343,7 @@ fn n_unstamped_embeds_send_exactly_one_wire_request_each() {
     let (mut cache, _doc_map, _content_states, wakes) =
         make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc, 9, 64 * 1024 * 1024);
     let ctx = egui::Context::default();
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = crate::conversation_view::metrics_for_test(1.0, ResolvedTheme::Dark);
     let png = make_png(400, 200, [80, 160, 100, 255]);
 
     for _round in 0..10 {
@@ -384,7 +384,7 @@ fn neighbour_retry_after_transient_never_duplicates_while_in_flight() {
     let (mut cache, _doc_map, _content_states, wakes) =
         make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc, 3, 64 * 1024 * 1024);
     let ctx = egui::Context::default();
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = crate::conversation_view::metrics_for_test(1.0, ResolvedTheme::Dark);
 
     // Frame 1: request 1 is in flight. Calling wake_transient_retries while in flight must NOT duplicate.
     let _ = paint_embeds_frame(&ctx, &mut cache, &metrics, std::slice::from_ref(&embed), 1, 600.0);
@@ -449,7 +449,7 @@ fn neighbour_stamp_change_cancels_in_flight_before_refetch() {
     let (mut cache, doc_map, content_states, wakes) =
         make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc1, 4, 64 * 1024 * 1024);
     let ctx = egui::Context::default();
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = crate::conversation_view::metrics_for_test(1.0, ResolvedTheme::Dark);
 
     // Frame 1: rev 1 stamped (800x600) request in flight.
     let _ = paint_embeds_frame(&ctx, &mut cache, &metrics, std::slice::from_ref(&embed_v1), 1, 600.0);
@@ -512,7 +512,7 @@ fn neighbour_scroll_out_and_in_retains_uploaded_and_cancels_in_flight() {
     let (mut cache, _doc_map, _content_states, wakes) =
         make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc, 6, 64 * 1024 * 1024);
     let ctx = egui::Context::default();
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = crate::conversation_view::metrics_for_test(1.0, ResolvedTheme::Dark);
 
     // Scroll in -> request 1 in flight.
     let _ = paint_embeds_frame(&ctx, &mut cache, &metrics, std::slice::from_ref(&embed), 1, 600.0);
@@ -558,7 +558,7 @@ fn neighbour_two_panels_of_same_home_panel_send_one_each() {
     let (mut cache_b, _, _, wakes_b) =
         make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc, 8, 64 * 1024 * 1024);
     let ctx = egui::Context::default();
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = crate::conversation_view::metrics_for_test(1.0, ResolvedTheme::Dark);
 
     let _ = paint_embeds_frame(&ctx, &mut cache_a, &metrics, std::slice::from_ref(&embed), 1, 600.0);
     let _ = paint_embeds_frame(&ctx, &mut cache_b, &metrics, std::slice::from_ref(&embed), 1, 600.0);
@@ -598,7 +598,7 @@ fn neighbour_reconnect_retries_once_without_duplication() {
     let (mut cache, _doc_map, _content_states, wakes) =
         make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc, 11, 64 * 1024 * 1024);
     let ctx = egui::Context::default();
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = crate::conversation_view::metrics_for_test(1.0, ResolvedTheme::Dark);
 
     // Frame 1: request 1 in flight.
     let _ = paint_embeds_frame(&ctx, &mut cache, &metrics, std::slice::from_ref(&embed), 1, 600.0);
@@ -643,7 +643,7 @@ fn reviewer_unstamped_then_matching_stamp_sends_one_request_and_keeps_texture_wi
     let (mut cache, doc_map, content_states, wakes) =
         make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc_n, 21, 64 * 1024 * 1024);
     let ctx = egui::Context::default();
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = crate::conversation_view::metrics_for_test(1.0, ResolvedTheme::Dark);
 
     // Frame 1 (rev N, unstamped): paints Placeholder and sends 1 wire request.
     assert!(matches!(
@@ -734,7 +734,7 @@ fn reviewer_unstamped_then_matching_stamp_while_in_flight_keeps_single_transfer(
     let (mut cache, doc_map, content_states, wakes) =
         make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc_n, 22, 64 * 1024 * 1024);
     let ctx = egui::Context::default();
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = crate::conversation_view::metrics_for_test(1.0, ResolvedTheme::Dark);
 
     // Frame 1 (rev N, unstamped): sends 1 wire request.
     let _ = paint_embeds_frame(
@@ -819,7 +819,7 @@ fn stamp_disagreeing_with_delivered_size_after_delivery_keeps_stamp_box_and_refe
     let (mut cache, doc_map, content_states, wakes) =
         make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc_n, 23, 64 * 1024 * 1024);
     let ctx = egui::Context::default();
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = crate::conversation_view::metrics_for_test(1.0, ResolvedTheme::Dark);
 
     let _ = paint_embeds_frame(&ctx, &mut cache, &metrics, std::slice::from_ref(&embed_n), 1, 600.0);
     let req1 = client.in_flight_ids()[0];
@@ -884,7 +884,7 @@ fn stamp_disagreeing_with_delivered_size_while_in_flight_keeps_stamp_box_and_ref
         64 * 1024 * 1024,
     );
     let ctx = egui::Context::default();
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = crate::conversation_view::metrics_for_test(1.0, ResolvedTheme::Dark);
 
     let _ = paint_embeds_frame(
         &ctx,

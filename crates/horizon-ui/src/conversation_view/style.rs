@@ -32,12 +32,47 @@ const MAX_EMBED_IMAGE_HEIGHT: f32 = 420.0;
 /// Default height for an image embed whose intrinsic dimensions are unknown.
 const DEFAULT_EMBED_IMAGE_HEIGHT: f32 = 160.0;
 
+/// Layout geometry derived from a view width and text scale factor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextLayout {
+    /// Body text size in points.
+    pub body_size: f32,
+    /// `body_size / 14.0`: the factor of the `N * metrics.zoom` literals.
+    pub zoom: f32,
+    /// Horizontal scroll padding on each side.
+    pub side_pad: f32,
+    /// Reading column width in a wide view.
+    pub max_column_width: f32,
+    /// Reading column width in this view.
+    pub column_width: f32,
+}
+
+/// Compute the body size and reading column geometry for `view_width` and `text_factor`.
+#[must_use]
+pub fn text_layout(view_width: f32, text_factor: f32) -> TextLayout {
+    let zoom = clamp_zoom(text_factor);
+    let body_size = 14.0 * zoom;
+    let side_pad = 20.0 * zoom;
+    let max_column_width = MAX_COLUMN_WIDTH * zoom;
+    let finite_width = if view_width.is_finite() { view_width } else { 0.0 };
+    let column_width = (finite_width - 2.0 * side_pad).max(80.0).min(max_column_width);
+    TextLayout {
+        body_size,
+        zoom,
+        side_pad,
+        max_column_width,
+        column_width,
+    }
+}
+
 /// Zoom-scaled metrics and resolved colors for one frame of conversation rendering.
 #[derive(Clone, Copy, Debug)]
 pub struct ConversationMetrics {
     pub zoom: f32,
+    pub picture_scale: f32,
     pub theme: ResolvedTheme,
     pub max_column_width: f32,
+    pub column_width: f32,
     pub scroll_pad_top: f32,
     pub scroll_pad_x: f32,
     pub scroll_pad_bottom: f32,
@@ -76,17 +111,21 @@ pub struct ConversationMetrics {
 }
 
 impl ConversationMetrics {
-    /// Construct zoom-scaled metrics for `zoom` and the active theme.
+    /// Construct view-scaled metrics for `view_width`, `text_factor`, and the active theme.
     #[must_use]
-    pub fn for_zoom(zoom: f32, resolved_theme: ResolvedTheme) -> Self {
-        let z = clamp_zoom(zoom);
-        let body_size = 14.0 * z;
+    pub fn for_view(view_width: f32, text_factor: f32, resolved_theme: ResolvedTheme) -> Self {
+        let picture_scale = clamp_zoom(text_factor);
+        let layout = text_layout(view_width, picture_scale);
+        let z = layout.zoom;
+        let body_size = layout.body_size;
         Self {
             zoom: z,
+            picture_scale,
             theme: resolved_theme,
-            max_column_width: MAX_COLUMN_WIDTH * z,
+            max_column_width: layout.max_column_width,
+            column_width: layout.column_width,
             scroll_pad_top: 18.0 * z,
-            scroll_pad_x: 20.0 * z,
+            scroll_pad_x: layout.side_pad,
             scroll_pad_bottom: 10.0 * z,
             block_gap: 14.0 * z,
             node_gap: 10.0 * z,
@@ -214,12 +253,12 @@ impl ConversationMetrics {
     /// Compute `(box_height, fitted_image_size)` for an image embed inside `max_width`.
     ///
     /// Preserves exact aspect ratio, never upscales beyond 1:1 logical pixels, caps
-    /// height at `MAX_EMBED_IMAGE_HEIGHT * zoom`, and returns identical `box_height`
-    /// before and after pixels arrive when dimensions are known.
+    /// height at `MAX_EMBED_IMAGE_HEIGHT * picture_scale`, and returns identical
+    /// `box_height` before and after pixels arrive when dimensions are known.
     #[must_use]
     pub fn embed_image_box_size(&self, width: u32, height: u32, max_width: f32) -> (f32, egui::Vec2) {
-        let max_h = MAX_EMBED_IMAGE_HEIGHT * self.zoom;
-        let min_h = 64.0 * self.zoom;
+        let max_h = MAX_EMBED_IMAGE_HEIGHT * self.picture_scale;
+        let min_h = 64.0 * self.picture_scale;
         if width > 0 && height > 0 && max_width > 1.0 {
             let w = f64::from(width);
             let h = f64::from(height);
@@ -231,7 +270,7 @@ impl ConversationMetrics {
             let box_h = img_h.clamp(min_h, max_h);
             (box_h, egui::Vec2::new(img_w, img_h))
         } else {
-            let h = DEFAULT_EMBED_IMAGE_HEIGHT * self.zoom;
+            let h = DEFAULT_EMBED_IMAGE_HEIGHT * self.picture_scale;
             (h, egui::Vec2::new(max_width.max(1.0), h))
         }
     }
@@ -305,9 +344,56 @@ pub fn scale_i8(base: f32, zoom: f32) -> i8 {
 
 #[cfg(test)]
 mod tests {
-    use super::muted_text;
+    use super::{ConversationMetrics, MAX_COLUMN_WIDTH, muted_text, text_layout};
     use crate::test_egui::with_theme;
     use crate::theme::{self, ResolvedTheme};
+
+    #[test]
+    fn text_layout_matches_current_column_and_handles_non_finite_width() {
+        let narrow = text_layout(476.0, 1.0);
+        assert_eq!(narrow.body_size, 14.0);
+        assert_eq!(narrow.zoom, 1.0);
+        assert_eq!(narrow.side_pad, 20.0);
+        assert_eq!(narrow.max_column_width, MAX_COLUMN_WIDTH);
+        assert_eq!(narrow.column_width, 436.0);
+
+        let medium = text_layout(700.0, 1.0);
+        assert_eq!(medium.column_width, 660.0);
+
+        let wide = text_layout(1280.0, 1.0);
+        assert_eq!(wide.column_width, MAX_COLUMN_WIDTH);
+
+        let tiny = text_layout(60.0, 1.0);
+        assert_eq!(tiny.column_width, 80.0);
+
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let layout = text_layout(bad, 1.0);
+            assert_eq!(layout.column_width, 80.0);
+        }
+    }
+
+    #[test]
+    fn for_view_populates_column_width_and_picture_scale() {
+        let m = ConversationMetrics::for_view(476.0, 1.0, ResolvedTheme::Dark);
+        assert_eq!(m.column_width, 436.0);
+        assert_eq!(m.max_column_width, 720.0);
+        assert_eq!(m.scroll_pad_x, 20.0);
+        assert_eq!(m.picture_scale, 1.0);
+        assert_eq!(m.zoom, 1.0);
+
+        // embed_image_box_size scales by picture_scale, not zoom.
+        let mut diverged = m;
+        diverged.zoom = 2.0;
+        diverged.picture_scale = 1.0;
+        assert_eq!(
+            diverged.embed_image_box_size(2000, 1000, 720.0),
+            m.embed_image_box_size(2000, 1000, 720.0)
+        );
+        assert_eq!(
+            diverged.embed_image_box_size(0, 0, 720.0),
+            m.embed_image_box_size(0, 0, 720.0)
+        );
+    }
 
     #[test]
     fn muted_text_meets_wcag_aa_contrast_on_all_surfaces_in_both_themes() {
