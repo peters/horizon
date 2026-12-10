@@ -237,13 +237,23 @@ impl ConversationWorker {
 
     #[cfg(test)]
     pub(crate) fn new_stepped() -> SteppedWorkerHarness {
+        Self::new_stepped_inner(None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_stepped_with_builder(build_fn: BuildFn) -> SteppedWorkerHarness {
+        Self::new_stepped_inner(Some(build_fn))
+    }
+
+    #[cfg(test)]
+    fn new_stepped_inner(custom_build_fn: Option<BuildFn>) -> SteppedWorkerHarness {
         let worker = Self {
             shared: Arc::new(WorkerShared {
                 state: Mutex::new(WorkerState::default()),
                 changed: Condvar::new(),
                 queue_limit: CONVERSATION_WORKER_QUEUE_LIMIT,
                 manual_step: true,
-                custom_build_fn: None,
+                custom_build_fn,
                 op_hook: None,
                 page_hook: None,
             }),
@@ -951,5 +961,9 @@ impl SteppedWorkerHarness {
 
     pub(crate) fn drain_all(&mut self) {
         while self.step_one() {}
+    }
+
+    pub(crate) fn has_cached_why_summary(&self, panel_id: PanelId) -> bool {
+        self.caches.last_why_summaries.contains_key(&panel_id)
     }
 }

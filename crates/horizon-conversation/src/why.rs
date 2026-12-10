@@ -689,14 +689,15 @@ fn is_sentence_boundary(ch: char) -> bool {
 
 /// Given ordered slices of a non-empty line whose trailing non-whitespace
 /// character is expected to be `?`, extract the final question sentence from
-/// the previous sentence end (`.`, `!`, `?`, `:`) or line start, sanitised and
-/// bounded to [`WHY_QUESTION_MAX_CHARS`].
+/// the previous sentence end (`.`, `!`, `?`, `:` followed by whitespace) or
+/// line start, sanitised and bounded to [`WHY_QUESTION_MAX_CHARS`].
 fn extract_question_from_line_slices(slices: &[&str]) -> LastLineSearch {
     // Locate the end of the non-`?` body before trailing `?` characters and whitespace.
     let mut saw_trailing_q = false;
+    let mut saw_body = false;
+    let mut next_char_is_whitespace = false;
     let mut start_slice_idx = 0usize;
     let mut start_byte_offset = 0usize;
-    let mut found_boundary = false;
 
     'scan: for (s_idx, &slice) in slices.iter().enumerate().rev() {
         for (b_idx, ch) in slice.char_indices().rev() {
@@ -706,20 +707,23 @@ fn extract_question_from_line_slices(slices: &[&str]) -> LastLineSearch {
                 }
                 if ch == '?' {
                     saw_trailing_q = true;
+                    next_char_is_whitespace = false;
                     continue;
                 }
                 return LastLineSearch::FoundNonQuestion;
             }
-            if ch == '?' && !found_boundary {
+            if ch == '?' && !saw_body {
                 // Skip contiguous trailing `?` such as `Really??`.
+                next_char_is_whitespace = false;
                 continue;
             }
-            found_boundary = true;
-            if is_sentence_boundary(ch) {
+            saw_body = true;
+            if is_sentence_boundary(ch) && next_char_is_whitespace {
                 start_slice_idx = s_idx;
                 start_byte_offset = b_idx + ch.len_utf8();
                 break 'scan;
             }
+            next_char_is_whitespace = ch.is_whitespace();
         }
     }
 
@@ -1207,5 +1211,69 @@ mod tests {
         assert_eq!(sparse_summary.asks.len(), 1);
         assert_eq!(sparse_summary.asks[0].text, "Root session goal");
         assert!(sparse_summary.text_bytes() <= WHY_SUMMARY_MAX_TEXT_BYTES);
+    }
+
+    #[test]
+    fn sentence_boundary_requires_following_whitespace_across_paths_urls_versions_slices_and_multibyte() {
+        let single_line_cases = [
+            ("Should I edit src/main.rs?", "Should I edit src/main.rs?"),
+            ("Open https://example.com/x?", "Open https://example.com/x?"),
+            ("Done. Should I edit src/main.rs?", "Should I edit src/main.rs?"),
+            ("Step 1: run it?", "run it?"),
+            ("v1.2 ready?", "v1.2 ready?"),
+            (
+                "Ferdig på øya🌊. Skal jeg åpne src/main.rs?",
+                "Skal jeg åpne src/main.rs?",
+            ),
+            ("Åpne på øya🌊: kjør test?", "kjør test?"),
+            ("Venter på øya🌊? Hva med v1.2?", "Hva med v1.2?"),
+        ];
+
+        for (agent_line, expected_question) in single_line_cases {
+            let doc = doc_with_blocks(vec![person_block(1, "Check tide-pool"), agent_block(2, agent_line)]);
+            let summary = derive_why_summary(&doc, false);
+            assert_eq!(
+                summary.asked,
+                Some(WhyQuestion {
+                    text: expected_question.to_owned(),
+                    kind: WhyQuestionKind::AgentMessage,
+                }),
+                "unexpected question for line: {agent_line:?}"
+            );
+        }
+
+        // Boundary punctuation and its following whitespace split across inline slices.
+        let split_slice_cases: &[(&[&str], &str)] = &[
+            (&["Done.", " Should I edit src/main.rs?"], "Should I edit src/main.rs?"),
+            (&["Step 1:", " ", "run it?"], "run it?"),
+            (&["Ferdig på øya🌊.", "", " Skal vi åpne?"], "Skal vi åpne?"),
+        ];
+
+        for &(parts, expected_question) in split_slice_cases {
+            let inlines: Vec<Inline> = parts
+                .iter()
+                .map(|part| Inline {
+                    text: (*part).to_owned(),
+                    style: InlineStyle::NONE,
+                    link: None,
+                })
+                .collect();
+            let doc = doc_with_blocks(vec![
+                person_block(1, "Check tide-pool"),
+                Block {
+                    id: BlockId::new(2),
+                    body: BlockBody::Agent(vec![Node::Paragraph(inlines)]),
+                },
+            ]);
+            let summary = derive_why_summary(&doc, false);
+            assert_eq!(
+                summary.asked,
+                Some(WhyQuestion {
+                    text: expected_question.to_owned(),
+                    kind: WhyQuestionKind::AgentMessage,
+                }),
+                "unexpected question for split slices: {parts:?}"
+            );
+        }
     }
 }

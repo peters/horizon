@@ -303,12 +303,13 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   panel stays readable after each switch, with no wrong or missing glyphs.
 - **CV-66** Do the checks of the why summary. Run
   `cargo nextest run --locked -p horizon-conversation -- why` and
-  `cargo nextest run --locked -p horizon-core -- panel::conversation`.
+  `cargo nextest run --locked -p horizon-core -- panel::conversation::tests::why`.
   Result: all tests pass. The summary holds at most 9 person messages, newest
   first. A local slash command is not a message. A short answer carries the
   question that it answers. Each text has its limit and shows control
-  characters as visible escapes. The worker gives the summary for the same
-  revision as the document.
+  characters as visible escapes. The worker keeps the summary on the same
+  revision as the document, reuses it when unchanged, and clears it on
+  fallback, reset or cancel.
 
 - **CV-29** In the checkout, run
   `cargo nextest run -p horizon-conversation --test markdown --test highlight`.
