@@ -195,12 +195,14 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 - `background_work.rs` owns `BackgroundWork`, `WorkSource`, `WorkTicket`,
   `WorkSnapshot`, and `PeriodicGate`. New worker threads that `HorizonApp`
   owns start through this registry and end each job that wakes the UI with
-  `WorkTicket::finish`. The source-scan guard
-  `crates/horizon-ui/tests/background_work_guard.rs` forbids new raw thread
-  spawns in scanned UI paths, with a shrink-only allowlist for unmigrated
-  sites. The guard classifies every spawn in `horizon-core` and in the other
-  UI modules. It also requires `PeriodicGate` in front of time-gated ticket
-  starts.
+  `WorkTicket::finish`. The token-based source guard
+  `crates/horizon-ui/tests/background_work_guard.rs` forbids new raw
+  `std::thread`, `tokio`, `rayon`, or `crossbeam` spawns in guarded UI paths
+  with a shrink-only allowlist, classifies every spawn across `crates/*/src`,
+  and requires either `PeriodicGate` or an exact reasoned `G3_ALLOWLIST` entry
+  for every wall-clock gate in guarded UI and `horizon-core` `Ticketed` files.
+  See `docs/architecture/ui-thread.md` for the exact guard scope and stated
+  limits.
 - `config.rs` owns configuration loading, validation and aggregate settings.
   Preset models, panel-option conversion and existing default/migration helpers
   live in `config/presets.rs`, with stable public re-exports from the parent.

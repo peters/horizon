@@ -131,19 +131,64 @@ clauses define the rule.
 
 - **Census (R1).** Each unit of work that leaves the UI thread holds a
   `WorkTicket` from one `BackgroundWork` registry. Do not call raw
-  `std::thread::spawn`, `std::thread::Builder` or `std::thread::scope` in
-  `crates/horizon-ui/src/app/**` or the other scanned UI modules.
+  `std::thread`, `tokio::spawn`, `tokio::task::spawn_blocking`,
+  `tokio::runtime::Builder`, `rayon`, or `crossbeam::scope` in the guarded UI
+  modules.
 - **Order (R2).** A worker thread ends each job that wakes the UI with
   `WorkTicket::finish`. That method delivers the result, calls the wake
   callback, and then drops the ticket to decrease `in_flight`. A worker thread
   must not write this order by hand.
 - **Periodic gates (R3).** A time gate that starts ticketed work must use
-  `PeriodicGate` (`due`, `due_since` or `is_due`). Tests call
+  `PeriodicGate` (`due`, `due_since`, `is_due`, or `remaining`). Tests call
   `BackgroundWork::force_gates_due` so idle settle helpers cross each time gate
   without a sleep.
 
-The source-scan test `crates/horizon-ui/tests/background_work_guard.rs`
-enforces clauses R1 and R3.
+### What the source guard checks
+
+The source-scan test `crates/horizon-ui/tests/background_work_guard.rs` scans
+non-test Rust tokens across every `crates/*/src` crate in the workspace. It
+checks three exact rules.
+
+- **G1 (UI spawns).** In `crates/horizon-ui/src/app/**`, `dir_picker/**`,
+  `conversation_view/image_cache/**`, and `G1_EXTRA_FILES`, every raw
+  `std::thread`, `tokio`, `rayon`, or `crossbeam` spawn or import must match
+  `G1_ALLOWLIST` with an exact count. Stale entries fail the test.
+- **G2 (Workspace classification).** In every other `crates/*/src` file outside
+  `background_work.rs`, every raw spawn or runtime builder must appear in
+  `G2_CLASSIFIED` with its exact count and class (`Ticketed`, `PanelOutput`, or
+  `NotWindow`). Stale entries fail the test.
+- **G3 (Wall-clock gates).** In every G1 UI file, every `horizon-core` file
+  classified as `Ticketed`, every `horizon-core` file that uses
+  `BackgroundWork`, `G3_EXTRA_CORE_FILES`, and `background_work.rs` outside
+  `impl PeriodicGate`, any wall-clock elapsed check or wall-clock comparison is
+  a finding unless it has a reasoned entry in `G3_ALLOWLIST`. `G3_ALLOWLIST` is
+  exact in both directions: stale entries fail, and its size is asserted.
+
+### Stated limits of the source guard
+
+The source guard does not statically prove five cases. Runtime checks or Rust
+types cover them instead.
+
+- **R2 delivery order.** The token scan cannot trace whether an arbitrary
+  closure calls `request_repaint()` only inside `WorkTicket::finish`. Unit
+  tests and runtime `IdleWindow::close` check this order.
+- **Per-job tickets on service loops.** G1 and G2 check thread creation through
+  `BackgroundWork::spawn_service`, not every channel send into that loop.
+  Migrated job structs hold a required `WorkTicket` field so the compiler
+  enforces it.
+- **External dependency crates.** The scan reads workspace crates under
+  `crates/*/src` only. External engines (`alacritty_terminal`,
+  `browserctl-core`, `appctl-vnc`, `castctl-airplay`, `smithay-clipboard`,
+  `zbus-secret-service-keyring-store`, `wgpu`, `winit`) are outside the scan;
+  panel engines are `PanelOutput` by design and runtime idle tests inspect
+  `ctx.repaint_causes()`.
+- **Non-thread callbacks and `request_repaint_after` poll loops (G4).** The
+  scan does not flag OS wake callbacks or `request_repaint_after` calls that do
+  not compare wall-clock time, because animations, caret blink, toasts, and
+  idle backoff also use `request_repaint_after`. Runtime idle-repaint tests
+  catch sub-second repaints on an idle board.
+- **Macro expansion.** The token scan does not expand `macro_rules!` or
+  procedural macros. No workspace macro generates thread spawns or time gates.
 
 ### Register a new worker thread
 
@@ -163,10 +208,10 @@ enforces clauses R1 and R3.
    `in_flight` decreases.
 8. On the worker thread, end each quiet job with `ticket.finish_quiet()`.
 9. If a periodic check starts ticketed work, check the interval with
-   `PeriodicGate::due`, `due_since` or `is_due`.
+   `PeriodicGate::due`, `due_since`, `is_due`, or `remaining`.
 10. Run `cargo test -p horizon-ui --test background_work_guard`.
-    Result: The guard passes with zero unclassified spawns and zero unguarded
-    time gates.
+    Result: The guard passes with zero unclassified spawns, zero unguarded
+    wall-clock gates, and zero stale allowlist entries.
 
 ## Patterns
 

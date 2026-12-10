@@ -480,6 +480,20 @@ impl PeriodicGate {
         self.last = None;
     }
 
+    /// Remaining time until this gate opens naturally at `now`, or
+    /// `Duration::ZERO` when it is already due (including after
+    /// [`BackgroundWork::force_gates_due`]).
+    #[must_use]
+    pub fn remaining(&self, work: &BackgroundWork, now: Instant, every: Duration) -> Duration {
+        if self.is_due(work, now, every) {
+            Duration::ZERO
+        } else {
+            self.last.map_or(Duration::ZERO, |last| {
+                every.saturating_sub(now.saturating_duration_since(last))
+            })
+        }
+    }
+
     fn is_due_at(&self, current_epoch: u32, now: Instant, every: Duration) -> bool {
         self.epoch != current_epoch
             || self
@@ -617,6 +631,31 @@ mod tests {
         assert!(
             gate.due(&work, t0 + Duration::from_secs(16), every),
             "gate opens normally once the interval elapses"
+        );
+    }
+
+    #[test]
+    fn periodic_gate_remaining_reports_wait_and_zero_when_forced_due() {
+        let work = BackgroundWork::new();
+        let mut gate = PeriodicGate::new();
+        let t0 = Instant::now();
+        let every = Duration::from_secs(10);
+
+        assert_eq!(gate.remaining(&work, t0, every), Duration::ZERO);
+        assert!(gate.due(&work, t0, every));
+        assert_eq!(
+            gate.remaining(&work, t0 + Duration::from_secs(3), every),
+            Duration::from_secs(7)
+        );
+        assert_eq!(
+            gate.remaining(&work, t0 + Duration::from_secs(10), every),
+            Duration::ZERO
+        );
+
+        work.force_gates_due();
+        assert_eq!(
+            gate.remaining(&work, t0 + Duration::from_secs(3), every),
+            Duration::ZERO
         );
     }
 
