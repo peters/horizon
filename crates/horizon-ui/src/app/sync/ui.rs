@@ -464,11 +464,12 @@ impl HorizonApp {
             if drawn {
                 *fresh = false;
                 if let Some(panel) = self.board.panel(*id) {
-                    if let Some((t, m)) = panel.terminal().zip(sub.panel_mirror(nid, pid)) {
+                    if let Some((t, floor)) = panel
+                        .terminal()
+                        .and_then(|t| sub.panel_mirror_floor(nid, pid).map(|floor| (t, floor)))
+                    {
                         let sb = (t.scrollback(), t.history_size());
-                        if let Some(e) =
-                            Config::should_request_scrollback_page(sb, (m.epoch(), m.base_line_no()), *paged)
-                        {
+                        if let Some(e) = Config::should_request_scrollback_page(sb, floor, *paged) {
                             *paged = Some(e);
                             pages.push((nid.clone(), pid.clone(), e.0, e.1));
                         }

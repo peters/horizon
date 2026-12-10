@@ -130,14 +130,16 @@ impl VirtualListState {
         self.pending_scroll_to_bottom = false;
     }
 
-    /// Keep tail-follow anchored when the scroll viewport changes height (for
-    /// example when the composer grows or a question card opens below the list).
+    /// Keep tail-follow anchored (or pin the current scroll offset when scrolled
+    /// up) when the scroll viewport changes height (for example when the
+    /// composer grows or a question card opens below the list).
     pub fn sync_viewport_height(&mut self, viewport_height: f32) {
-        if self.last_viewport_height > 0.0
-            && (viewport_height - self.last_viewport_height).abs() > 0.5
-            && self.follow_tail
-        {
-            self.pending_scroll_to_bottom = true;
+        if self.last_viewport_height > 0.0 && (viewport_height - self.last_viewport_height).abs() > 0.5 {
+            if self.follow_tail {
+                self.pending_scroll_to_bottom = true;
+            } else if self.pending_scroll_offset.is_none() {
+                self.pending_scroll_offset = Some(self.scroll_offset_y);
+            }
         }
         self.last_viewport_height = viewport_height;
     }
@@ -320,9 +322,14 @@ impl VirtualListState {
         let sanitized = measured_height.max(1.0);
         let old_height = slot.height;
         let delta = sanitized - old_height;
+        let was_measured = slot.measured;
         slot.measured = true;
 
-        if delta.abs() <= 0.5 {
+        // Replace heuristic estimates with exact first-pass measurements so
+        // sub-0.5 pt per-block errors cannot accumulate across visible rows
+        // into a permanent scroll-target mismatch.
+        let deadband = if was_measured { 0.5 } else { 0.0 };
+        if delta.abs() <= deadband {
             return 0.0;
         }
 

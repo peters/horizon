@@ -25,7 +25,7 @@ pub use self::simulated_link::{
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::TcpStream;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -36,7 +36,7 @@ use horizon_sync_protocol::{
     DeviceWatchTarget, EnvelopePayload, MAX_BROWSER_FPS, MAX_BROWSER_QUALITY, MAX_BROWSER_VIEWPORT_HEIGHT,
     MAX_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_WATCH_TARGETS, MAX_PENDING_INPUTS_PER_DEVICE, MAX_SCROLLBACK_PAGE_LIMIT,
     MAX_SUBSCRIBED_PANELS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT,
-    MIN_BROWSER_VIEWPORT_WIDTH, PanelMirrorState, PanelRef, PanelSyncRequest, ProtocolValidationError, RetentionPolicy,
+    MIN_BROWSER_VIEWPORT_WIDTH, PanelMirrorState, PanelRef, ProtocolValidationError, RetentionPolicy,
     ScrollbackPageRequest, SetSubscription, validate_sync_id,
 };
 use tungstenite::WebSocket;
@@ -111,11 +111,45 @@ struct SubscriberMem {
     dismissed_ops: VecDeque<DismissedOp>,
 }
 
-struct SharedSub(SubPolicy, Mutex<SubscriberMem>, AtomicBool, Condvar, WsWakeSlot);
+struct SharedSub(
+    SubPolicy,
+    Mutex<SubscriberMem>,
+    AtomicBool,
+    Condvar,
+    WsWakeSlot,
+    AtomicBool,
+    AtomicU64,
+);
 
 impl SharedSub {
+    fn new(pol: SubPolicy, mem: SubscriberMem) -> Self {
+        Self(
+            pol,
+            Mutex::new(mem),
+            AtomicBool::new(false),
+            Condvar::new(),
+            WsWakeSlot::default(),
+            AtomicBool::new(false),
+            AtomicU64::new(0),
+        )
+    }
     fn lock(&self) -> MutexGuard<'_, SubscriberMem> {
         self.1.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    fn mark_input_pending(&self) {
+        self.5.store(true, Ordering::Release);
+    }
+    fn clear_input_pending(&self) {
+        self.5.store(false, Ordering::Release);
+    }
+    fn is_input_pending(&self) -> bool {
+        self.5.load(Ordering::Acquire)
+    }
+    fn record_full_mirror_clone(&self) {
+        self.6.fetch_add(1, Ordering::Relaxed);
+    }
+    fn full_mirror_clones(&self) -> u64 {
+        self.6.load(Ordering::Relaxed)
     }
     fn wake(&self, guard: MutexGuard<'_, SubscriberMem>) {
         drop(guard);
@@ -146,13 +180,7 @@ impl SyncSubscriber {
         (m.dirty.1, (m.core.1, m.core.3, m.mirrors, (m.outbox.0, m.outbox.2))) = (true, cache.load_snapshot()?);
         m.dismissed = cache.load_dismissed_panels()?;
         let pol = (config.device_id.clone(), config.role, config.retention);
-        let shared = Arc::new(SharedSub(
-            pol,
-            Mutex::new(m),
-            AtomicBool::new(false),
-            Condvar::new(),
-            WsWakeSlot::default(),
-        ));
+        let shared = Arc::new(SharedSub::new(pol, m));
         let bg = Arc::clone(&shared);
         let video_rt = browser_video::BrowserVideoRuntime::for_subscriber(
             &shared,
@@ -222,6 +250,22 @@ impl SyncSubscriber {
     #[must_use]
     pub fn panel_mirror(&self, node_id: &str, panel_id: &str) -> Option<PanelMirrorState> {
         self.0.lock().mirrors.get(&(node_id.into(), panel_id.into())).cloned()
+    }
+
+    #[must_use]
+    pub fn panel_mirror_floor(&self, node_id: &str, panel_id: &str) -> Option<(u64, u64)> {
+        self.0
+            .lock()
+            .mirrors
+            .get(&(node_id.into(), panel_id.into()))
+            .map(|m| (m.epoch(), m.base_line_no()))
+    }
+
+    /// Total full [`PanelMirrorState`] clones taken by `update_panel` fallback paths.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn full_mirror_clones(&self) -> u64 {
+        self.0.full_mirror_clones()
     }
 
     #[must_use]
@@ -520,6 +564,7 @@ fn enqueue_mem(sh: &SharedSub, dst: (&str, &str), payload: ClientInputPayload, t
     connection::record_queued_input(&mut m.input_latency, &clean, seq);
     m.outbox.2.push(record_from_input(&clean));
     m.outbox.1.push_back(clean);
+    sh.mark_input_pending();
     sh.wake(m);
     Ok(seq)
 }
@@ -556,6 +601,7 @@ fn enqueue_mem_raw_chunks(sh: &SharedSub, dst: (&str, &str), bytes: &[u8], ttl_m
         m.outbox.2.push(record_from_input(&clean));
         m.outbox.1.push_back(clean);
     }
+    sh.mark_input_pending();
     sh.wake(m);
     Ok(())
 }
@@ -563,6 +609,7 @@ fn enqueue_mem_raw_chunks(sh: &SharedSub, dst: (&str, &str), bytes: &[u8], ttl_m
 fn flush_staged(cache: &mut SyncSubscriberCache, sh: &SharedSub, force_exp: bool) -> Result<bool, ()> {
     let (batch, dis_ops): (Vec<_>, Vec<_>) = {
         let mut m = sh.lock();
+        sh.clear_input_pending();
         (m.outbox.1.drain(..).collect(), m.dismissed_ops.drain(..).collect())
     };
     if !dis_ops.is_empty() {
@@ -804,52 +851,6 @@ fn flush_outbound(
     (true, sent)
 }
 
-fn update_panel(ctx: &mut SubRun<'_>, p: &EnvelopePayload) -> bool {
-    let key = match p {
-        EnvelopePayload::LineLogBatch(b) => (b.node_id.clone(), b.panel_id.clone()),
-        EnvelopePayload::ScreenSnapshot(sc) => (sc.node_id.clone(), sc.panel_id.clone()),
-        EnvelopePayload::ScrollbackPageResponse(pg) => (pg.node_id.clone(), pg.panel_id.clone()),
-        _ => return true,
-    };
-    let ret = ctx.2.0.2;
-    let (next_state, handles, heal_cur, log_snap) = {
-        let mut m_lock = ctx.2.lock();
-        let mk = || PanelMirrorState::with_retention(&key.0, &key.1, ret);
-        let m = m_lock.mirrors.entry(key.clone()).or_insert_with(mk);
-        let changed = connection::apply_panel_payload(m, p);
-        let (next, cur) = (m.clone(), m.needs_catch_up());
-        let log_snap = changed
-            .then(|| m_lock.input_latency.record_terminal_mirror_change(&key, Instant::now()))
-            .flatten();
-        let hs = m_lock.attached.get_mut(&key).map_or_else(Vec::new, live_handles);
-        (next, hs, cur, log_snap)
-    };
-    if let Some(snap) = log_snap {
-        super::latency::log_latency_snapshot(&snap);
-    }
-    for h in handles {
-        let _ = h.apply_mirror_state(&next_state);
-    }
-    let _ = ctx
-        .1
-        .persist_panel_delta((&key.0, &key.1), &next_state)
-        .inspect_err(|e| tracing::warn!("{e}"));
-    let Some(mut cur) = heal_cur else {
-        ctx.3.catchup_requests.remove(&key);
-        return true;
-    };
-    if cur.epoch == 0 || cur.acked_line_no == 0 {
-        cur.max_catchup_lines = ctx.3.catchup_lines;
-    }
-    let mark = (cur.epoch, cur.acked_line_no);
-    ctx.3.catchup_requests.insert(key, mark) == Some(mark)
-        || send_payload(
-            ctx.0,
-            EnvelopePayload::PanelSyncRequest(PanelSyncRequest { cursors: vec![cur] }),
-        )
-        .is_ok()
-}
-
 fn build_subscription(m: &SubscriberMem, catchup_lines: u32) -> SetSubscription {
     let mut cursors = Vec::with_capacity(m.visible_panels.len());
     for r in &m.visible_panels {
@@ -1047,13 +1048,7 @@ mod tests {
         let db = dir.path().join("sub-prune.sqlite");
         let mut cache = SyncSubscriberCache::open(&db, "dev-away", RetentionPolicy::default()).expect("open");
         let pol = ("dev-away".to_string(), DeviceRole::Full, RetentionPolicy::default());
-        let sh = SharedSub(
-            pol,
-            Mutex::new(SubscriberMem::default()),
-            AtomicBool::new(false),
-            Condvar::new(),
-            WsWakeSlot::default(),
-        );
+        let sh = SharedSub::new(pol, SubscriberMem::default());
         {
             let mut st = sh.lock();
             st.dismissed.insert(("home-a".into(), "live-p".into()));
@@ -1116,13 +1111,7 @@ mod tests {
         use horizon_sync_protocol::{BoardAction, BoardActionKind, ClosePanelAction, PromptAction};
 
         let pol = ("dev-away".to_string(), DeviceRole::Full, RetentionPolicy::default());
-        let sh = SharedSub(
-            pol,
-            Mutex::new(SubscriberMem::default()),
-            AtomicBool::new(false),
-            Condvar::new(),
-            WsWakeSlot::default(),
-        );
+        let sh = SharedSub::new(pol, SubscriberMem::default());
         let raw_ok = enqueue_mem(
             &sh,
             ("node-a", "panel-1"),
@@ -1171,13 +1160,7 @@ mod tests {
     #[test]
     fn enqueue_mem_raw_chunks_is_all_or_nothing_when_outbox_lacks_capacity() {
         let pol = ("dev-away".to_string(), DeviceRole::Full, RetentionPolicy::default());
-        let sh = SharedSub(
-            pol,
-            Mutex::new(SubscriberMem::default()),
-            AtomicBool::new(false),
-            Condvar::new(),
-            WsWakeSlot::default(),
-        );
+        let sh = SharedSub::new(pol, SubscriberMem::default());
         // 3 chunks (40 KiB) fit in an empty outbox and enqueue in order.
         let ok_paste = vec![b'a'; horizon_sync_protocol::MAX_RAW_INPUT_BYTES * 2 + 128];
         assert!(enqueue_mem_raw_chunks(&sh, ("node-a", "panel-1"), &ok_paste, DEFAULT_INPUT_TTL_MS).is_ok());
@@ -1268,6 +1251,284 @@ mod tests {
         ));
 
         assert!(sub.shutdown(Duration::from_secs(2)));
+        drop(hub);
+    }
+
+    #[test]
+    fn panel_mirror_floor_matches_panel_mirror_and_handles_unattached_panel() {
+        use horizon_hub::{HubConfig, start_hub, unix_now_ms};
+        use horizon_sync_protocol::{LineLogBatch, ScreenSnapshot};
+
+        let dir = tempdir().expect("tempdir");
+        let hub_cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), dir.path().join("hub.sqlite"));
+        let hub = start_hub(&hub_cfg).expect("start hub");
+        let sub_tok = hub
+            .with_store(|st| st.issue_device("dev-away", "Away", DeviceRole::Full, "", unix_now_ms()))
+            .expect("issue sub")
+            .bearer_token;
+
+        let mut cfg = SyncSubscriberConfig::new(
+            &format!("ws://{}/sync", hub.local_addr()),
+            SyncSubscriberAuth::bearer(&sub_tok),
+            dir.path().join("sub.sqlite"),
+            "dev-away",
+            "Away",
+            DeviceRole::Full,
+        );
+        (cfg.poll_interval, cfg.reconnect_min, cfg.reconnect_max) = (
+            Duration::from_millis(15),
+            Duration::from_millis(40),
+            Duration::from_millis(100),
+        );
+
+        let mut sub = SyncSubscriber::start(cfg).expect("start subscriber");
+        assert_eq!(sub.panel_mirror_floor("home-a", "unattached-p"), None);
+        assert!(sub.panel_mirror("home-a", "unattached-p").is_none());
+
+        // Seed state in the subscriber's mirror map for a panel that has NO attached SyncMirrorHandle.
+        {
+            let mut st = sub.0.lock();
+            let mut mirror = PanelMirrorState::new("home-a", "unattached-p");
+            let _ = mirror.apply_line_log_batch(&LineLogBatch {
+                node_id: "home-a".into(),
+                panel_id: "unattached-p".into(),
+                epoch: 2,
+                base_line_no: 15,
+                start_line_no: 15,
+                lines: vec!["a".into(), "b".into(), "c".into()],
+            });
+            let _ = mirror.apply_screen_snapshot(&ScreenSnapshot {
+                node_id: "home-a".into(),
+                panel_id: "unattached-p".into(),
+                epoch: 2,
+                screen_rev: 1,
+                base_line_no: 17,
+                tail_line_no: 18,
+                rows: 4,
+                cols: 20,
+                lines: vec!["live".into()],
+                ..Default::default()
+            });
+            st.mirrors.insert(("home-a".into(), "unattached-p".into()), mirror);
+        }
+
+        let full = sub.panel_mirror("home-a", "unattached-p").expect("mirror state");
+        assert_eq!(
+            sub.panel_mirror_floor("home-a", "unattached-p"),
+            Some((full.epoch(), full.base_line_no()))
+        );
+        assert_eq!(sub.panel_mirror_floor("home-a", "unattached-p"), Some((2, 17)));
+        assert_eq!(sub.panel_mirror_floor("home-a", "missing"), None);
+
+        // Attaching a mirror later still hydrates from the unattached panel's accumulated state cleanly.
+        let (term, handle) = crate::Terminal::spawn_synced_mirror(4, 20, 64);
+        sub.attach_mirror("home-a", "unattached-p", &handle);
+        assert_eq!(term.history_size(), 1);
+        assert_eq!(term.viewport_text(), vec!["live"]);
+        assert_eq!(handle.replayed_scrollback_lines(), 1);
+
+        assert!(sub.shutdown(Duration::from_secs(2)));
+        drop(hub);
+    }
+
+    fn make_stream_state(epoch: u64, rev: u64, start: u64, lines: Vec<String>, screen_line: &str) -> PanelMirrorState {
+        use horizon_sync_protocol::{LineLogBatch, ScreenSnapshot};
+
+        let tail = start + lines.len() as u64;
+        let mut st = PanelMirrorState::new("home-a", "p-stream");
+        let _ = st.apply_line_log_batch(&LineLogBatch {
+            node_id: "home-a".into(),
+            panel_id: "p-stream".into(),
+            epoch,
+            base_line_no: 0,
+            start_line_no: start,
+            lines,
+        });
+        let _ = st.apply_screen_snapshot(&ScreenSnapshot {
+            node_id: "home-a".into(),
+            panel_id: "p-stream".into(),
+            epoch,
+            screen_rev: rev,
+            base_line_no: 0,
+            tail_line_no: tail,
+            rows: 4,
+            cols: 32,
+            lines: vec![screen_line.into()],
+            ..Default::default()
+        });
+        st
+    }
+
+    fn start_stream_pub_and_sub(
+        dir: &std::path::Path,
+        src: &crate::Terminal,
+    ) -> (horizon_hub::HubHandle, crate::sync::SyncPublisher, SyncSubscriber) {
+        use crate::sync::{
+            SyncNodeCatalog, SyncPanelKind, SyncPanelRegistration, SyncPublisher, SyncPublisherConfig,
+            SyncWorkspaceSummary,
+        };
+        use horizon_hub::{HubConfig, start_hub, unix_now_ms};
+
+        let hub_cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), dir.join("hub.sqlite"));
+        let hub = start_hub(&hub_cfg).expect("start hub");
+        let pub_tok = hub
+            .with_store(|st| st.issue_device("dev-pub", "Home", DeviceRole::Full, "home-a", unix_now_ms()))
+            .expect("issue pub")
+            .bearer_token;
+        let sub_tok = hub
+            .with_store(|st| st.issue_device("dev-away", "Away", DeviceRole::Full, "", unix_now_ms()))
+            .expect("issue sub")
+            .bearer_token;
+
+        let url = format!("ws://{}/sync", hub.local_addr());
+        let mut pub_cfg = SyncPublisherConfig::new(&url, &pub_tok, "dev-pub", "home-a", "Home");
+        (pub_cfg.poll_interval, pub_cfg.reconnect_min, pub_cfg.reconnect_max) = (
+            Duration::from_millis(15),
+            Duration::from_millis(40),
+            Duration::from_millis(100),
+        );
+        let publisher = SyncPublisher::start(pub_cfg).expect("start publisher");
+        let ws = SyncWorkspaceSummary {
+            workspace_id: "ws-1".into(),
+            name: "Main".into(),
+            cwd: "/home/demo".into(),
+            ..Default::default()
+        };
+        let panel = SyncPanelRegistration::new(
+            "p-stream",
+            "ws-1",
+            "Stream",
+            SyncPanelKind::Shell,
+            Some(src.sync_handle()),
+        );
+        publisher.set_catalog(SyncNodeCatalog {
+            workspaces: vec![ws],
+            panels: vec![panel],
+            ..Default::default()
+        });
+
+        let mut sub_cfg = SyncSubscriberConfig::new(
+            &url,
+            SyncSubscriberAuth::bearer(&sub_tok),
+            dir.join("sub.sqlite"),
+            "dev-away",
+            "Away",
+            DeviceRole::Full,
+        );
+        (
+            sub_cfg.poll_interval,
+            sub_cfg.reconnect_min,
+            sub_cfg.reconnect_max,
+            sub_cfg.initial_catchup_lines,
+        ) = (
+            Duration::from_millis(15),
+            Duration::from_millis(40),
+            Duration::from_millis(100),
+            64,
+        );
+        let sub = SyncSubscriber::start(sub_cfg).expect("start subscriber");
+        sub.set_visible_panels(vec![PanelRef {
+            node_id: "home-a".into(),
+            panel_id: "p-stream".into(),
+        }]);
+        (hub, publisher, sub)
+    }
+
+    #[test]
+    fn attach_during_stream_takes_full_then_append() {
+        use horizon_sync_protocol::{LineLogBatch, ScreenSnapshot};
+
+        let dir = tempdir().expect("tempdir");
+        let (src, src_mirror) = crate::Terminal::spawn_synced_mirror(4, 32, 200);
+        let mut src_state = make_stream_state(
+            1,
+            1,
+            0,
+            (0..20u64).map(|i| format!("seed-row-{i:03}")).collect(),
+            "screen-1",
+        );
+        assert!(src_mirror.apply_mirror_state(&src_state));
+
+        let (hub, mut publisher, mut sub) = start_stream_pub_and_sub(dir.path(), &src);
+
+        // Wait while the panel has NO attached mirror yet: subscriber updates state and reports floor.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if sub
+                .panel_mirror("home-a", "p-stream")
+                .is_some_and(|m| m.tail_line_no() >= 20 && m.screen().is_some())
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let pre_attach = sub
+            .panel_mirror("home-a", "p-stream")
+            .expect("seeded unattached mirror");
+        assert_eq!(pre_attach.tail_line_no(), 20);
+        assert_eq!(
+            sub.panel_mirror_floor("home-a", "p-stream"),
+            Some((pre_attach.epoch(), pre_attach.base_line_no()))
+        );
+
+        // Attach a mirror handle mid-stream: initial hydrate must take the full path (20 lines).
+        assert_eq!(
+            sub.full_mirror_clones(),
+            0,
+            "unattached panel updates must perform zero full mirror clones"
+        );
+        let (term, handle) = crate::Terminal::spawn_synced_mirror(4, 32, 200);
+        sub.attach_mirror("home-a", "p-stream", &handle);
+        assert_eq!(handle.replayed_scrollback_lines(), 20);
+        assert_eq!(term.history_size(), 20);
+        assert_eq!(term.viewport_text(), vec!["screen-1"]);
+        let clones_before_live = sub.full_mirror_clones();
+
+        // Push 3 more lines on the live home terminal; subscriber must stream them onto the append path.
+        let _ = src_state.apply_line_log_batch(&LineLogBatch {
+            node_id: "home-a".into(),
+            panel_id: "p-stream".into(),
+            epoch: 1,
+            base_line_no: 0,
+            start_line_no: 20,
+            lines: vec!["live-20".into(), "live-21".into(), "live-22".into()],
+        });
+        let _ = src_state.apply_screen_snapshot(&ScreenSnapshot {
+            node_id: "home-a".into(),
+            panel_id: "p-stream".into(),
+            epoch: 1,
+            screen_rev: 2,
+            base_line_no: 0,
+            tail_line_no: 23,
+            rows: 4,
+            cols: 32,
+            lines: vec!["screen-2".into()],
+            ..Default::default()
+        });
+        assert!(src_mirror.apply_mirror_state(&src_state));
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if term.history_size() == 23 && term.viewport_text() == vec!["screen-2"] {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(term.history_size(), 23);
+        assert_eq!(term.viewport_text(), vec!["screen-2"]);
+        assert_eq!(
+            handle.replayed_scrollback_lines(),
+            23,
+            "live stream after mid-stream attach must append only the 3 new lines"
+        );
+        assert_eq!(
+            sub.full_mirror_clones(),
+            clones_before_live,
+            "live stream after mid-stream attach must perform zero full mirror clones"
+        );
+
+        assert!(sub.shutdown(Duration::from_secs(2)));
+        assert!(publisher.shutdown(Duration::from_secs(2)));
         drop(hub);
     }
 }
