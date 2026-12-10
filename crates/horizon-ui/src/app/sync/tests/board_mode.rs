@@ -547,3 +547,136 @@ fn a_finished_home_clone_selects_the_workspace_that_the_home_made() {
     assert!(!app.select_remote_workspace_in_folder(&ctx, "rig-home", std::path::Path::new("/home/demo/other")));
     assert!(!app.select_remote_workspace_in_folder(&ctx, "other-home", folder));
 }
+
+#[test]
+fn creating_workspace_on_local_board_keeps_zoom_and_pans_into_view() {
+    use crate::test_egui::DiscardTextures;
+
+    let ctx = Context::default();
+    let _ = ctx
+        .run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::Vec2::new(600.0, 400.0),
+                )),
+                ..Default::default()
+            },
+            |_| {},
+        )
+        .discard_textures();
+    let (_tmp, mut app) = test_app();
+    for index in 0u16..20 {
+        let x = f32::from(index) * 640.0;
+        let _ = app.board.create_workspace_at(&format!("WS-{index:02}"), [x, 40.0]);
+    }
+    app.canvas_view.set_zoom(0.85);
+    let zoom_before = app.canvas_view.zoom;
+
+    let created = app.create_workspace_visible(&ctx, "Workspace 21");
+    assert!((app.canvas_view.zoom - zoom_before).abs() <= f32::EPSILON);
+    assert_eq!(app.board.active_workspace, Some(created));
+    if let Some(target) = app.pan_target.take() {
+        app.canvas_view.set_pan_offset([target.x, target.y]);
+    }
+    assert!(
+        app.workspace_intersects_viewport(&ctx, created),
+        "created local workspace must be visible in the viewport"
+    );
+
+    // Creating a workspace with a panel on a narrow viewport also preserves zoom.
+    app.execute_dir_picker_result(&ctx, None, crate::dir_picker::DirPickerPurpose::WorkspaceFolder);
+    assert!((app.canvas_view.zoom - zoom_before).abs() <= f32::EPSILON);
+    let second = app.board.active_workspace.expect("second workspace active");
+    if let Some(target) = app.pan_target.take() {
+        app.canvas_view.set_pan_offset([target.x, target.y]);
+    }
+    assert!(
+        app.workspace_intersects_viewport(&ctx, second),
+        "created folder workspace must be visible in the viewport"
+    );
+}
+
+#[test]
+fn creating_workspace_on_home_board_keeps_zoom_and_pans_when_home_echoes_back() {
+    use crate::test_egui::DiscardTextures;
+
+    let ctx = Context::default();
+    let _ = ctx
+        .run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::Vec2::new(1400.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |_| {},
+        )
+        .discard_textures();
+    let (tmp, mut app) = test_app();
+    attach_stub_subscriber(&mut app, &tmp, "home-create-zoom");
+    app.template_config
+        .sync
+        .set_device_role(horizon_core::sync::SyncDeviceRole::Full);
+
+    let mut workspaces = Vec::new();
+    let mut panels = Vec::new();
+    for index in 0u16..20 {
+        let x = f32::from(index) * 640.0;
+        let ws_id = format!("w-{index:02}");
+        workspaces.push(mk_ws(
+            "rig-home",
+            &ws_id,
+            &format!("HomeWS-{index:02}"),
+            u32::from(index),
+            [x, 40.0],
+            u32::from(index % 6),
+        ));
+        panels.push(mk_panel(
+            ("rig-home", &ws_id, &format!("p-{index:02}")),
+            &format!("sh-{index:02}"),
+            SyncPanelKind::Shell,
+            0,
+            ([x + 20.0, 60.0], [520.0, 340.0]),
+        ));
+    }
+    let sum1 = SyncBoardSummary {
+        store_id: "s1".into(),
+        board_rev: 1,
+        nodes: vec![mk_node("rig-home", "Home Studio", true)],
+        workspaces: workspaces.clone(),
+        panels: panels.clone(),
+        machines: Vec::new(),
+        agent_models: Vec::new(),
+    };
+    show_home_board(&mut app, &ctx, &sum1);
+    app.canvas_view.set_zoom(1.25);
+    let zoom_before = app.canvas_view.zoom;
+
+    app.create_workspace_on_home("rig-home", None);
+    assert!((app.canvas_view.zoom - zoom_before).abs() <= f32::EPSILON);
+
+    workspaces.push(mk_ws("rig-home", "w-20", "Workspace 21", 20, [12_800.0, 40.0], 2));
+    let sum2 = SyncBoardSummary {
+        store_id: "s1".into(),
+        board_rev: 2,
+        nodes: vec![mk_node("rig-home", "Home Studio", true)],
+        workspaces,
+        panels,
+        machines: Vec::new(),
+        agent_models: Vec::new(),
+    };
+    show_home_board(&mut app, &ctx, &sum2);
+
+    let created = app.sync.ws_map[&("rig-home".to_string(), "w-20".to_string())];
+    assert!((app.canvas_view.zoom - zoom_before).abs() <= f32::EPSILON);
+    assert_eq!(app.board.active_workspace, Some(created));
+    if let Some(target) = app.pan_target.take() {
+        app.canvas_view.set_pan_offset([target.x, target.y]);
+    }
+    assert!(
+        app.workspace_intersects_viewport(&ctx, created),
+        "new home workspace must be visible in the viewport after echo"
+    );
+}

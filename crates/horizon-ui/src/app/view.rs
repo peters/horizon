@@ -22,18 +22,18 @@ impl HorizonApp {
     }
 
     pub(super) fn create_workspace_visible(&mut self, ctx: &Context, name: &str) -> WorkspaceId {
-        let switched_to_local = self.switch_to_local_for_created_workspace(ctx);
-        let workspace_count_before = self.visible_board_workspace_count();
-        let workspace_id = self.board.create_workspace(name);
-        self.reveal_created_workspace(ctx, workspace_id, workspace_count_before, switched_to_local);
+        let _ = self.switch_to_local_for_created_workspace(ctx);
+        let scope = self.workspace_collision_scope(None);
+        let position = self.board.next_workspace_position_in_scope(&scope);
+        let workspace_id = self.board.create_workspace_at(name, position);
+        self.reveal_created_workspace(ctx, workspace_id);
         workspace_id
     }
 
     pub(super) fn create_workspace_at_visible(&mut self, ctx: &Context, name: &str, position: [f32; 2]) -> WorkspaceId {
-        let switched_to_local = self.switch_to_local_for_created_workspace(ctx);
-        let workspace_count_before = self.visible_board_workspace_count();
+        let _ = self.switch_to_local_for_created_workspace(ctx);
         let workspace_id = self.board.create_workspace_at(name, position);
-        self.reveal_created_workspace(ctx, workspace_id, workspace_count_before, switched_to_local);
+        self.reveal_created_workspace(ctx, workspace_id);
         workspace_id
     }
 
@@ -347,28 +347,27 @@ impl HorizonApp {
         true
     }
 
-    fn visible_board_workspace_count(&self) -> usize {
-        self.board
-            .workspaces
-            .iter()
-            .filter(|workspace| self.is_workspace_visible_in_board_mode(workspace.id))
-            .count()
+    /// Focus a newly created workspace and pan to it without changing zoom.
+    pub(super) fn reveal_created_workspace(&mut self, ctx: &Context, workspace_id: WorkspaceId) {
+        self.board.focus_workspace(workspace_id);
+        if let Some((pos, size)) = self.workspace_focus_frame(workspace_id) {
+            self.pan_to_canvas_pos_aligned(ctx, pos, size, true);
+        }
+        self.capture_current_board_mode_view();
     }
 
-    fn reveal_created_workspace(
-        &mut self,
-        ctx: &Context,
-        workspace_id: WorkspaceId,
-        workspace_count_before: usize,
-        switched_to_local: bool,
-    ) {
-        if switched_to_local || workspace_count_before == 0 {
-            self.board.focus_workspace(workspace_id);
-            if let Some((pos, size)) = self.workspace_focus_frame(workspace_id) {
-                self.pan_to_canvas_pos_aligned(ctx, pos, size, true);
-            }
-            self.capture_current_board_mode_view();
+    /// Focus the initial panel of a newly created workspace and pan to it
+    /// without changing zoom.
+    pub(super) fn reveal_new_workspace_panel(&mut self, ctx: &Context, workspace_id: WorkspaceId, panel_id: PanelId) {
+        if self.focus_workspace_window(ctx, workspace_id) {
+            self.board.focus(panel_id);
+            return;
         }
+        self.board.focus(panel_id);
+        if let Some((pos, size)) = self.workspace_focus_frame(workspace_id) {
+            self.pan_to_canvas_pos_aligned(ctx, pos, size, true);
+        }
+        self.capture_current_board_mode_view();
     }
 
     fn reveal_initial_workspace(&mut self, ctx: &Context, workspace_id: WorkspaceId, workspace_count_before: usize) {
@@ -463,14 +462,19 @@ fn reveal_pan_offset(canvas_rect: Rect, panel_pos: Pos2, panel_size: Vec2, works
 }
 
 fn fit_zoom_for_frame(canvas_size: Vec2, frame_size: Vec2, margin: Vec2) -> f32 {
-    if frame_size.x <= f32::EPSILON || frame_size.y <= f32::EPSILON {
+    if !canvas_size.x.is_finite()
+        || !canvas_size.y.is_finite()
+        || canvas_size.x <= margin.x * 2.0
+        || canvas_size.y <= margin.y * 2.0
+        || !frame_size.x.is_finite()
+        || !frame_size.y.is_finite()
+        || frame_size.x <= f32::EPSILON
+        || frame_size.y <= f32::EPSILON
+    {
         return horizon_core::DEFAULT_CANVAS_ZOOM;
     }
 
-    let available_size = Vec2::new(
-        (canvas_size.x - margin.x * 2.0).max(1.0),
-        (canvas_size.y - margin.y * 2.0).max(1.0),
-    );
+    let available_size = Vec2::new(canvas_size.x - margin.x * 2.0, canvas_size.y - margin.y * 2.0);
     horizon_core::clamp_canvas_zoom((available_size.x / frame_size.x).min(available_size.y / frame_size.y))
 }
 
@@ -653,5 +657,29 @@ mod tests {
         assert!((pan.x - 40.0).abs() < 0.001);
         // Panel screen span: 40 + 1000 * 0.8 .. 40 + 1400 * 0.8 = 840 .. 1160 (right margin).
         assert!((pan.y - 280.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn fit_zoom_for_frame_keeps_default_zoom_for_zero_tiny_or_non_finite_canvas() {
+        let frame = Vec2::new(552.0, 400.0);
+        let margin = Vec2::splat(40.0);
+
+        assert!(
+            (fit_zoom_for_frame(Vec2::ZERO, frame, margin) - horizon_core::DEFAULT_CANVAS_ZOOM).abs() <= f32::EPSILON
+        );
+        assert!(
+            (fit_zoom_for_frame(Vec2::new(60.0, 60.0), frame, margin) - horizon_core::DEFAULT_CANVAS_ZOOM).abs()
+                <= f32::EPSILON
+        );
+        assert!(
+            (fit_zoom_for_frame(Vec2::new(f32::NAN, 800.0), frame, margin) - horizon_core::DEFAULT_CANVAS_ZOOM).abs()
+                <= f32::EPSILON
+        );
+        assert!(
+            (fit_zoom_for_frame(Vec2::new(1200.0, 800.0), Vec2::new(f32::INFINITY, 400.0), margin)
+                - horizon_core::DEFAULT_CANVAS_ZOOM)
+                .abs()
+                <= f32::EPSILON
+        );
     }
 }
