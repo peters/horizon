@@ -34,6 +34,10 @@ pub struct HookEvent {
     /// never deserialized from untrusted hook stdin.
     #[serde(skip)]
     pub reviewed_by_agent: bool,
+    /// Whether this lifecycle event came from a sub-agent (`agent_id` present
+    /// and non-null). The identifier itself is not stored.
+    #[serde(default, rename = "agent_id", deserialize_with = "present_non_null")]
+    pub from_subagent: bool,
     /// The background work that the agent still runs when its turn ends. The
     /// count leaves out every teammate agent and tasks that are not running; an
     /// adapter that cannot count it sends nothing.
@@ -59,6 +63,11 @@ pub struct HookEvent {
 fn optional<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;
     Ok(T::deserialize(value).ok())
+}
+
+fn present_non_null<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(!value.is_null())
 }
 
 fn optional_pull_request<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
@@ -256,6 +265,11 @@ pub struct TurnLedger {
     #[serde(default)]
     pub(super) pending_kinds: Vec<(String, BlockedKind)>,
     pub(super) turn_closed: bool,
+    /// Whether the closed [`TurnState::Interrupted`] turn was interrupted while
+    /// at least one question or permission blocker was open. Preserves the
+    /// suspend-race veto in [`super::RestartEvidence::classify`].
+    #[serde(default)]
+    pub(super) interrupted_while_blocked: bool,
     /// The tool calls that `PreToolUse` announced in this turn and that have no
     /// `PostToolUse` yet, as `(tool_use_id, tool_name)`. Claude Code sends
     /// `PermissionRequest` without a `tool_use_id`; it is matched to a call here
@@ -448,17 +462,17 @@ impl TurnLedger {
             "Interrupt" => {
                 self.stop_review = StopReview::Vetoed;
                 if !self.turn_closed {
-                    self.close_turn(if self.pending_questions.is_empty() {
-                        TurnState::Interrupted
-                    } else {
-                        TurnState::Blocked
-                    });
+                    self.interrupted_while_blocked = !self.pending_questions.is_empty();
+                    self.close_turn(TurnState::Interrupted);
                 }
             }
             "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionRequest" | "Elicitation"
             | "ElicitationResult"
                 if self.state == TurnState::Finished =>
             {
+                if event.from_subagent {
+                    return;
+                }
                 // Another Stop hook may have continued the turn. Late events
                 // cannot prove that, so keep completion as an automatic veto.
                 if self.stop_review != StopReview::Vetoed {
@@ -515,6 +529,7 @@ impl TurnLedger {
         self.ended_at_millis = None;
         self.deliberate_exit = false;
         self.turn_closed = false;
+        self.interrupted_while_blocked = false;
         self.stop_review = StopReview::Clear;
         self.background_tasks = 0;
     }
@@ -670,6 +685,7 @@ impl TurnLedger {
         self.ended_at_millis = None;
         self.deliberate_exit = false;
         self.turn_closed = false;
+        self.interrupted_while_blocked = false;
         self.stop_review = StopReview::Clear;
         self.background_tasks = 0;
     }
@@ -678,8 +694,11 @@ impl TurnLedger {
         self.turn_closed = true;
         self.state = state;
         if state != TurnState::Blocked {
+            self.pending_questions.clear();
             self.pending_causes.clear();
             self.pending_kinds.clear();
+            self.open_tool_uses.clear();
+            self.open_tool_input_fingerprints.clear();
             self.blocked_cause = None;
             self.blocked_kind = None;
         }
@@ -719,6 +738,9 @@ impl TurnLedger {
         self.blocked_kind = self.unambiguous_pending_kind();
     }
 }
+
+#[cfg(test)]
+mod recorded_sequences;
 
 #[cfg(test)]
 mod tests {
@@ -930,7 +952,7 @@ mod tests {
     fn late_tool_events_cannot_reopen_a_closed_turn() {
         for (end, expected) in [
             ("Stop", TurnState::Finished),
-            ("Interrupt", TurnState::Blocked),
+            ("Interrupt", TurnState::Interrupted),
             ("StopFailure", TurnState::Failed),
         ] {
             let mut ledger = TurnLedger::default();
@@ -959,16 +981,20 @@ mod tests {
     }
 
     #[test]
-    fn interrupt_does_not_erase_a_question_that_raced_with_suspend() {
+    fn interrupt_closes_the_turn_and_remembers_the_open_question() {
         let mut ledger = TurnLedger::default();
         ledger.apply(&event("UserPromptSubmit", Some("p")), 1);
         let mut request = event("PermissionRequest", Some("p"));
         request.tool_use_id = Some("question".into());
         ledger.apply(&request, 2);
         ledger.apply(&event("Interrupt", Some("p")), 3);
+        assert_eq!(ledger.state, TurnState::Interrupted);
+        assert!(ledger.interrupted_while_blocked);
+        assert!(ledger.pending_questions.is_empty());
+        let after_interrupt = ledger.clone();
         request.hook_event_name = "PostToolUse".into();
         ledger.apply(&request, 4);
-        assert_eq!(ledger.state, TurnState::Blocked);
+        assert_eq!(ledger, after_interrupt);
     }
 
     #[test]

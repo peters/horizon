@@ -107,10 +107,18 @@ untrusted input.
   rejects dead or zombie processes, and checks Linux `/proc/<pid>/stat` start
   times. It walks at most `MAX_PROCESS_TREE_DEPTH` (`16`) parent hops to prove
   `<pid>` belongs to the panel PTY root and checks `folder_identity` on `cwd`.
-- **Codex input stands in for missing paths and skips subagents.**
+- **Codex input stands in for missing paths and skips subagents; Claude Code
+  sub-agent events after `Stop` do not change `stop_review`.**
   `codex_input` (`crates/horizon-ui/src/agent_work_hook.rs`) uses `cwd` as the
   transcript path when Codex gives none, and the hook applies no event that
   names an `agent_id`, so a subagent cannot change the turn of the panel.
+  For Claude Code, `HookEvent::from_subagent`
+  (`crates/horizon-core/src/agent_work/ledger.rs`) records only whether
+  `agent_id` is present and not null, and stores no ID. While a turn is open,
+  sub-agent events apply normally so a sub-agent permission prompt still
+  blocks the turn. After `Stop` closes the turn as `TurnState::Finished`,
+  `TurnLedger` ignores tool and elicitation events with `from_subagent` set,
+  so they do not change `stop_review`.
 - **The Agy input gives no turn ID.** `agy::translate` opens a turn at a
   `PreInvocation` only when the ledger of the panel has no open turn, gives
   the turn the prompt ID `agy-<time>`, and closes only the open turn at `Stop`.
@@ -137,9 +145,13 @@ untrusted input.
   automatic resume and closes the turn as `TurnState::Interrupted` only when no
   other unresolved question remains; otherwise it keeps `TurnState::Blocked`.
   When `is_interrupt` is `false` or absent, the turn stays open in
-  `TurnState::Working`. The separate `Interrupt` event keeps its suspend-race
-  rule: an `Interrupt` with a non-empty `pending_questions` list stays in
-  `TurnState::Blocked`.
+  `TurnState::Working`. The separate `Interrupt` event closes an open turn as
+  `TurnState::Interrupted`, vetoes `stop_review`, and clears
+  `pending_questions`, `open_tool_uses`, and `open_tool_input_fingerprints`
+  (as `close_turn` does for `Finished` and `Failed`). If `pending_questions`
+  was not empty, `TurnLedger` sets `interrupted_while_blocked` so
+  `RestartEvidence::classify` (`crates/horizon-core/src/agent_work/policy.rs`)
+  returns `Ask(WaitingForUser)` instead of `Resume`.
 - **Terminal-state reconciliation clears only on positive interrupt or prompt
   evidence, a non-spinning title, and a fresh ledger read.** Terminal text and
   terminal titles are agent-controlled output.
