@@ -92,7 +92,8 @@ impl BrowserCreateHostState {
 
 impl HorizonApp {
     pub(super) fn poll_browser_create_requests(&mut self, ctx: &egui::Context) -> bool {
-        let mut changed = self.apply_browser_host_io();
+        self.apply_browser_host_io();
+        let mut changed = self.browser_create_host.io.take_applied_news();
         changed |= self.finish_pending_browser_creates();
         if self
             .browser_create_host
@@ -504,5 +505,36 @@ mod tests {
     fn only_the_exact_horizon_actor_matches_a_panel() {
         assert!(actor_panel(&Board::new(), "horizon:missing").is_none());
         assert!(actor_panel(&Board::new(), "external").is_none());
+    }
+
+    #[test]
+    fn poll_browser_create_requests_ignores_quiet_then_if_wake_outcomes() {
+        let (_home, mut app) = super::super::test_support::test_app();
+        let ctx = egui::Context::default();
+        app.browser_create_host.last_request_poll = Some(Instant::now());
+
+        let wait_host_io_idle = |app: &HorizonApp| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while app.browser_create_host.io.busy() {
+                assert!(Instant::now() < deadline, "host I/O worker did not become idle");
+                std::thread::yield_now();
+            }
+        };
+
+        app.browser_create_host
+            .io
+            .then_if_wake(|| false, |changed| *changed, |_app, _outcome| {});
+        wait_host_io_idle(&app);
+        assert!(
+            !app.poll_browser_create_requests(&ctx),
+            "quiet then_if_wake outcomes must not reset idle backoff"
+        );
+
+        app.browser_create_host.io.then(|| 1_u8, |_app, _outcome| {});
+        wait_host_io_idle(&app);
+        assert!(
+            app.poll_browser_create_requests(&ctx),
+            "waking coordination jobs must still report activity"
+        );
     }
 }
