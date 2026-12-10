@@ -325,7 +325,7 @@ fn render_nodes(ui: &mut Ui, nodes: &[Node], layout: NodeLayoutCtx, ctx: &mut Bl
             }
             Node::Heading { level, text } => {
                 if idx > 0 {
-                    ui.add_space(6.0 * ctx.metrics.zoom);
+                    ui.add_space(ctx.metrics.heading_space_above(*level));
                 }
                 render_heading(ui, *level, text, layout, ctx);
             }
@@ -485,7 +485,7 @@ fn shape_heading(
     let font = ctx.metrics.heading_font(level);
     let color = ConversationMetrics::heading_color(level);
     let weight = if level <= 3 { Weight::Bold } else { Weight::Semibold };
-    let heading_lh = font.size * 1.3;
+    let heading_lh = ctx.metrics.heading_line_height(level);
     let pixels_per_point = ui.ctx().pixels_per_point();
     ctx.pool.next_or_layout_keyed(
         ui,

@@ -321,6 +321,19 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   the animation within 1 frame without snapping to the bottom; reduced motion
   (`style.animation_time <= 0.0`) jumps in 0 animation frames; and every
   automated test passes with zero idle repaint requests.
+- **CV-74** Open a Conversation panel and check view widths 476, 700, 740, 936
+  and 1,816 points in dark and light themes. Result: the body text size is 15,
+  16, 17, 18 and 18 points; the text column is 431, 640, 680, 720 and 720
+  points wide and centered; heading 1 is 27 points at 936 points; and the
+  composer frame matches the left and right edges of the text column within 1
+  point. Drag the panel edge slowly from 600 to 900 points while scrolled to
+  the middle of the document: the text changes size three times and the first
+  visible block stays the first visible block. Set canvas zoom to 50 % and
+  200 %: line breaks do not change.
+- **CV-75** Display a paragraph with an `https` link on the first row and an
+  `https` link on the second wrapped row at each automatic body size (15, 16,
+  17 and 18 points). Result: the underline sits 3 to 4.5 points below the text
+  baseline on both the first row and the second row.
 - **CV-26** Select text from one block into the next and copy it. Click
   **Copy** on a code block. Result: the clipboard has the selected text, then
   the code only.

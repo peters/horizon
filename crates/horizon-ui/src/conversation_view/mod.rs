@@ -107,7 +107,7 @@ pub const MAX_TOGGLED_TOOL_RUNS: usize = 256;
 /// Configuration passed into [`ConversationView::show`].
 #[derive(Clone, Copy, Debug)]
 pub struct ConversationViewOptions {
-    /// Canvas or panel zoom scale (`1.0` = 100 %).
+    /// Text scale factor for the panel (`1.0` = automatic body size).
     pub zoom: f32,
     /// Whether tool runs start expanded instead of collapsed to `"N tool calls"`.
     pub expand_tool_runs_by_default: bool,

@@ -350,8 +350,9 @@ fn assert_known_size_case(ctx: &Context, label: &str, dims: [u32; 2], viewport_w
 }
 
 fn assert_nested_container_heights(ctx: &Context) {
-    let metrics = super::metrics_for_test(1.0, ResolvedTheme::Dark);
-    let col_w = 420.0_f32;
+    let view_w = 476.0_f32;
+    let metrics = ConversationMetrics::for_view(view_w, 1.0, ResolvedTheme::Dark);
+    let col_w = metrics.column_width;
     let containers: [(&str, BlockBody); 4] = [
         (
             "person_bubble",
@@ -403,10 +404,7 @@ fn assert_nested_container_heights(ctx: &Context) {
         let _ = ctx
             .run_ui(
                 RawInput {
-                    screen_rect: Some(Rect::from_min_size(
-                        Pos2::ZERO,
-                        Vec2::new(col_w + metrics.scroll_pad_x * 2.0, 1200.0),
-                    )),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(view_w, 1200.0))),
                     time: Some(1.0),
                     ..RawInput::default()
                 },
@@ -527,13 +525,13 @@ fn unknown_size_picture_uses_fixed_placeholder_with_bounded_shift_and_zero_ancho
     view.set_scroll_offset_y(240.0);
     let y_before = find_text_y(
         &run_view_frame(&ctx, &mut view, &doc, &mut cache, vp, 1.0, 1.05).0,
-        "ANCHOR_ROW_08",
+        "ANCHOR_ROW_05",
     )
     .expect("anchor before");
     push_outcome(&script, "unknown-above.png", Ok(decoded_payload([1200, 800])));
     let y_after = find_text_y(
         &run_view_frame(&ctx, &mut view, &doc, &mut cache, vp, 1.0, 1.10).0,
-        "ANCHOR_ROW_08",
+        "ANCHOR_ROW_05",
     )
     .expect("anchor after");
     assert_eq!(

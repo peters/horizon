@@ -835,9 +835,9 @@ fn embed_file_names_keep_hyphens_and_reinforce_thin_glyphs_below_zoom_one() {
     let bars_zoom_1 = count_thin_glyph_bars(&out_zoom_1);
     assert_eq!(bars_zoom_1, 0, "zoom 1.0 must not emit thin-glyph reinforcement bars");
 
-    app.canvas_view.zoom = 0.80;
-    let out_zoom_80 = frame(&ctx, &mut app, Vec::new());
-    let texts_zoom_80: Vec<String> = collect_texts(&out_zoom_80).into_iter().map(|(t, _)| t).collect();
+    app.canvas_view.zoom = 0.60;
+    let out_zoom_60 = frame(&ctx, &mut app, Vec::new());
+    let texts_zoom_60: Vec<String> = collect_texts(&out_zoom_60).into_iter().map(|(t, _)| t).collect();
     for expected in [
         "tide-curve.png",
         "missing-chart.png",
@@ -845,14 +845,14 @@ fn embed_file_names_keep_hyphens_and_reinforce_thin_glyphs_below_zoom_one() {
         "harbour-notes.pdf",
     ] {
         assert!(
-            texts_zoom_80.iter().any(|t| t.contains(expected)),
-            "zoom 0.80 must paint exact file name '{expected}'"
+            texts_zoom_60.iter().any(|t| t.contains(expected)),
+            "zoom 0.60 must paint exact file name '{expected}'"
         );
     }
-    let bars_zoom_80 = count_thin_glyph_bars(&out_zoom_80);
+    let bars_zoom_60 = count_thin_glyph_bars(&out_zoom_60);
     assert!(
-        bars_zoom_80 >= 4,
-        "zoom 0.80 must reinforce all four hyphen glyphs (got {bars_zoom_80})"
+        bars_zoom_60 >= 4,
+        "zoom 0.60 must reinforce all four hyphen glyphs (got {bars_zoom_60})"
     );
 }
 

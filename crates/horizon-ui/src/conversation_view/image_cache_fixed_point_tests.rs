@@ -266,7 +266,7 @@ fn reviewers_example_4096_and_1024_at_zoom_3_scale_2_reaches_fixed_point_and_idl
     );
     let doc = build_image_doc(&[("huge-a.png", 4096, 4096), ("medium-b.png", 1024, 1024)], 1);
     let mut view = ConversationView::new(301);
-    let viewport = Vec2::new(2400.0, 3200.0);
+    let viewport = Vec2::new(2600.0, 3200.0);
 
     for _ in 0..8 {
         let _ = run_frame_scaled(&ctx, &mut view, &doc, &mut cache, viewport, 3.0, 2.0);

@@ -10,9 +10,11 @@ use horizon_conversation::{
 use crate::test_egui::{DiscardTextures as _, with_theme};
 use crate::theme::ResolvedTheme;
 
-use super::style::{ConversationMetrics, MAX_COLUMN_WIDTH};
+use super::style::{COLUMN_EM, ConversationMetrics, text_layout};
 use super::tests::{linked, plain, run_frame, test_ctx};
-use super::{ConversationAction, ConversationView, ConversationViewOptions, ConversationViewOutput, EmbedPainter};
+use super::{
+    BlockAlign, ConversationAction, ConversationView, ConversationViewOptions, ConversationViewOutput, EmbedPainter,
+};
 
 struct FrameResult {
     output: ConversationViewOutput,
@@ -147,7 +149,7 @@ fn find_text_rect(shapes: &[ClippedShape], needle: &str) -> Option<Rect> {
 }
 
 #[test]
-fn column_width_is_capped_at_720_and_centered_across_widths_and_zooms() {
+fn column_width_is_capped_at_40_em_and_720_at_auto_size_and_centered() {
     let _guard = with_theme(ResolvedTheme::Dark);
     let doc = ConversationDocument {
         has_conversation_form: true,
@@ -163,7 +165,7 @@ fn column_width_is_capped_at_720_and_centered_across_widths_and_zooms() {
         permission_prompt: None,
     };
 
-    for width in [600.0_f32, 1280.0, 1920.0, 2000.0, 2560.0] {
+    for width in [476.0_f32, 600.0, 700.0, 740.0, 936.0, 1280.0, 1920.0, 2000.0, 2560.0] {
         for zoom in [0.75_f32, 1.0, 1.5] {
             let ctx = test_ctx();
             let mut view = ConversationView::new(100);
@@ -171,25 +173,46 @@ fn column_width_is_capped_at_720_and_centered_across_widths_and_zooms() {
                 zoom,
                 ..ConversationViewOptions::default()
             };
-            let out = run_frame(&ctx, Vec2::new(width, 900.0), &mut view, &doc, options);
+            let mut out = ConversationViewOutput::default();
+            let _ = ctx
+                .run_ui(
+                    RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 900.0))),
+                        ..RawInput::default()
+                    },
+                    |ui| {
+                        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                            out = view.show(ui, &doc, options);
+                        });
+                    },
+                )
+                .discard_textures();
             assert!(out.visible_block_count > 0);
 
             let layout = view.last_layout();
             let col = layout.column_rect.expect("column rect measured");
-            let unscaled_width = col.width() / zoom;
+            let expected = text_layout(width, zoom);
             assert!(
-                unscaled_width <= MAX_COLUMN_WIDTH + 0.5,
-                "width={width}, zoom={zoom}: unscaled column width {unscaled_width} exceeded {MAX_COLUMN_WIDTH}"
+                col.width() <= COLUMN_EM * expected.body_size + 0.5,
+                "width={width}, factor={zoom}: column width {} exceeded 40 em ({})",
+                col.width(),
+                COLUMN_EM * expected.body_size
+            );
+            assert!(
+                (col.width() - expected.column_width).abs() <= 1.0,
+                "width={width}, factor={zoom}: column width {} differed from expected {}",
+                col.width(),
+                expected.column_width
             );
             if (zoom - 1.0).abs() < f32::EPSILON {
                 assert!(
-                    col.width() <= MAX_COLUMN_WIDTH + 0.5,
-                    "width={width}: column width {} exceeded {MAX_COLUMN_WIDTH}",
+                    col.width() <= 720.0 + 0.5,
+                    "width={width}: automatic column width {} exceeded 720",
                     col.width()
                 );
-                if width >= 1280.0 {
+                if width >= 774.0 {
                     assert!(
-                        (col.width() - MAX_COLUMN_WIDTH).abs() <= 1.0,
+                        (col.width() - 720.0).abs() <= 1.0,
                         "width={width}: wide panel should use 720 pt column, got {}",
                         col.width()
                     );
@@ -198,11 +221,195 @@ fn column_width_is_capped_at_720_and_centered_across_widths_and_zooms() {
             let center_delta = (col.center().x - layout.scroll_rect.center().x).abs();
             assert!(
                 center_delta <= 1.0,
-                "width={width}, zoom={zoom}: column center {} differed from panel center {} by {center_delta}",
+                "width={width}, factor={zoom}: column center {} differed from panel center {} by {center_delta}",
                 col.center().x,
                 layout.scroll_rect.center().x
             );
         }
+    }
+}
+
+#[test]
+fn auto_body_size_follows_view_width_steps_and_ignores_canvas_zoom() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let doc = ConversationDocument {
+        has_conversation_form: true,
+        blocks: vec![Block {
+            id: BlockId::new(1),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain("Automatic body size probe line.")])]),
+        }],
+        status: None,
+        revision: 1,
+        agent_sent_files: Vec::new(),
+        permission_prompt: None,
+    };
+
+    let find_probe_font_size = |shapes: &[ClippedShape]| -> f32 {
+        fn visit(shape: &Shape) -> Option<f32> {
+            match shape {
+                Shape::Text(text) if text.galley.job.text.contains("Automatic body size probe") => {
+                    Some(text.galley.job.sections[0].format.font_id.size)
+                }
+                Shape::Vec(children) => children.iter().find_map(visit),
+                _ => None,
+            }
+        }
+        shapes
+            .iter()
+            .find_map(|cs| visit(&cs.shape))
+            .expect("probe paragraph painted")
+    };
+
+    for (width, expected_body) in [
+        (476.0_f32, 15.0_f32),
+        (687.0, 15.0),
+        (688.0, 16.0),
+        (730.0, 16.0),
+        (731.0, 17.0),
+        (773.0, 17.0),
+        (774.0, 18.0),
+        (936.0, 18.0),
+        (1816.0, 18.0),
+    ] {
+        for ppp in [0.5_f32, 1.0, 2.0] {
+            let ctx = test_ctx();
+            let mut view = ConversationView::new(101);
+            let output = ctx
+                .run_ui(
+                    RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 400.0))),
+                        viewports: std::iter::once((
+                            egui::ViewportId::ROOT,
+                            egui::ViewportInfo {
+                                native_pixels_per_point: Some(ppp),
+                                ..Default::default()
+                            },
+                        ))
+                        .collect(),
+                        ..RawInput::default()
+                    },
+                    |ui| {
+                        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                            let _ = view.show(ui, &doc, ConversationViewOptions::default());
+                        });
+                    },
+                )
+                .discard_textures();
+            let painted_size = find_probe_font_size(&output.shapes);
+            assert!(
+                (painted_size - expected_body).abs() < 1e-4,
+                "width={width}, ppp={ppp}: expected body size {expected_body}, got {painted_size}"
+            );
+        }
+    }
+}
+
+#[test]
+fn panel_resize_from_600_to_900_keeps_first_visible_block() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let ctx = test_ctx();
+    let blocks: Vec<Block> = (1..=40_u64)
+        .map(|i| Block {
+            id: BlockId::new(i),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain(&format!(
+                "Block {i:02}: tide-pool panel resize anchor check across automatic body size steps."
+            ))])]),
+        })
+        .collect();
+    let doc = ConversationDocument {
+        has_conversation_form: true,
+        blocks,
+        status: None,
+        revision: 1,
+        agent_sent_files: Vec::new(),
+        permission_prompt: None,
+    };
+
+    let mut view = ConversationView::new(102);
+    let options = ConversationViewOptions::default();
+    let _ = run_frame(&ctx, Vec2::new(600.0, 500.0), &mut view, &doc, options);
+    let _ = view.scroll_to_block(BlockId::new(20), BlockAlign::Top);
+    let _ = run_frame(&ctx, Vec2::new(600.0, 500.0), &mut view, &doc, options);
+    let settled = run_frame(&ctx, Vec2::new(600.0, 500.0), &mut view, &doc, options);
+    let anchored = settled.first_visible_block.expect("first visible block settled");
+    assert_eq!(anchored, BlockId::new(20));
+
+    for width in [
+        620.0_f32, 687.0, 688.0, 710.0, 730.0, 731.0, 760.0, 773.0, 774.0, 820.0, 900.0,
+    ] {
+        let out = run_frame(&ctx, Vec2::new(width, 500.0), &mut view, &doc, options);
+        assert_eq!(
+            out.first_visible_block,
+            Some(anchored),
+            "width={width}: first visible block drifted from {anchored:?} to {:?}",
+            out.first_visible_block
+        );
+    }
+}
+
+#[test]
+fn resizing_wide_panel_above_774_does_zero_text_layout() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let ctx = test_ctx();
+    let doc = ConversationDocument {
+        has_conversation_form: true,
+        blocks: vec![
+            Block {
+                id: BlockId::new(1),
+                body: BlockBody::Person(vec![Node::Paragraph(vec![plain("Check wide panel resize cost.")])]),
+            },
+            Block {
+                id: BlockId::new(2),
+                body: BlockBody::Agent(vec![
+                    Node::Heading {
+                        level: 2,
+                        text: vec![plain("Wide resize check")],
+                    },
+                    Node::Paragraph(vec![plain(
+                        "A panel wider than 774 points keeps an 18 point body and a 720 point column.",
+                    )]),
+                ]),
+            },
+        ],
+        status: None,
+        revision: 1,
+        agent_sent_files: Vec::new(),
+        permission_prompt: None,
+    };
+
+    let mut view = ConversationView::new(103);
+    let options = ConversationViewOptions::default();
+    let run_borderless = |view: &mut ConversationView, width: f32| {
+        let _ = ctx
+            .run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 600.0))),
+                    ..RawInput::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                        let _ = view.show(ui, &doc, options);
+                    });
+                },
+            )
+            .discard_textures();
+    };
+    run_borderless(&mut view, 936.0);
+    run_borderless(&mut view, 936.0);
+    view.reset_layout_stats();
+
+    for width in [1000.0_f32, 1280.0, 1816.0, 800.0, 774.0] {
+        run_borderless(&mut view, width);
+        assert_eq!(
+            view.last_frame_shaped_galleys(),
+            0,
+            "width={width}: wide resize above 774 pt must shape zero galleys"
+        );
+        assert_eq!(
+            view.layout_stats().misses,
+            0,
+            "width={width}: wide resize above 774 pt must record zero cache misses"
+        );
     }
 }
 

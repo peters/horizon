@@ -41,15 +41,19 @@ impl ConversationView {
             .get(visible.start)
             .map_or(0.0, |slot| slot.y_start);
 
+        let actual_origin_y = ui.min_rect().min.y;
         let (combined_top, pad_bottom) =
             combined_vertical_padding(ui, scroll_rect_min_y, viewport.min.y, top_spacer, metrics);
+        let expected_end_y = f64::from(actual_origin_y)
+            + f64::from(combined_top)
+            + f64::from(total_height - top_spacer)
+            + f64::from(pad_bottom);
         if combined_top > 0.0 {
             ui.allocate_exact_size(Vec2::new(full_w, combined_top), Sense::hover());
         }
 
         let side_margin = ((full_w - column_width) * 0.5).max(metrics.scroll_pad_x);
         let mut rendered_any = false;
-        let mut rendered_slot_bottom = top_spacer;
         let mut any_height_changed = false;
         let mut first_column_rect: Option<Rect> = None;
 
@@ -66,7 +70,6 @@ impl ConversationView {
                 && idx + 1 == doc.blocks.len()
                 && matches!(block.body, horizon_conversation::BlockBody::Question(_))
             {
-                rendered_slot_bottom = slot.y_start;
                 continue;
             }
             if rendered_any {
@@ -130,17 +133,23 @@ impl ConversationView {
             let measured_h = block_resp.response.rect.height();
             any_height_changed |= self.virtual_list.record_slot_height(idx, measured_h);
             rendered_any = true;
-            rendered_slot_bottom = slot.y_start + slot.height;
         }
 
         self.cache.trim_to_budget(frame);
-
-        let remaining = (total_height - rendered_slot_bottom).max(0.0) + pad_bottom;
-        if remaining > 0.0 {
-            ui.allocate_exact_size(Vec2::new(full_w, remaining), Sense::hover());
-        }
+        allocate_bottom_spacer(ui, full_w, expected_end_y);
 
         (visible_count, any_height_changed, first_column_rect)
+    }
+}
+
+/// Allocate the trailing viewport spacer so `ScrollArea`'s content height matches
+/// `scroll_pad_top + total_height + scroll_pad_bottom` without 1/32 pt `block_gap`
+/// quantization drift clamping tail-follow offsets on the next frame.
+fn allocate_bottom_spacer(ui: &mut Ui, full_w: f32, expected_content_end_y: f64) {
+    #[allow(clippy::cast_possible_truncation)]
+    let remaining = (((expected_content_end_y - f64::from(ui.cursor().top())).max(0.0) * 32.0).ceil() / 32.0) as f32;
+    if remaining > 0.0 {
+        ui.allocate_exact_size(Vec2::new(full_w, remaining), Sense::hover());
     }
 }
 
