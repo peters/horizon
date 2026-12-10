@@ -80,6 +80,7 @@ fn roundtrip_handshake_and_search() {
         role: DeviceRole::Full as i32,
         capabilities: vec![CAPABILITY_REPO_CLONE_V1.into()],
         known_store_id: String::new(),
+        ..Default::default()
     };
     assert!(has_repo_clone_capability(&hello.capabilities));
     assert!(!has_repo_clone_capability(["folder-list-v1"]));

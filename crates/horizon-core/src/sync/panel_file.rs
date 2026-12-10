@@ -13,8 +13,8 @@ use super::panel_upload::{
 };
 use crate::terminal::{SyncTerminalHandle, SyncWakeFn};
 use horizon_sync_protocol::{
-    MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, PanelFileChunk, PanelFileChunkAck, PanelFileDiscard,
-    PanelFileDiscardReply, PanelFileOutcome, PanelFileRequest, PanelFileUploadReply,
+    CLIENT_INFO_UNKNOWN, MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, PanelFileChunk, PanelFileChunkAck,
+    PanelFileDiscard, PanelFileDiscardReply, PanelFileOutcome, PanelFileRequest, PanelFileUploadReply,
     detect_allowed_panel_file_media_type, panel_file_terminal_chunk, validate_panel_file_path,
 };
 use rustix::fs::{Mode, OFlags, openat};
@@ -83,11 +83,41 @@ impl PanelFilePolicy {
 }
 
 /// Open, validated file handle streaming chunks on demand for one active transfer.
+/// Sanitized self-declared client metadata carried for diagnostic logs only.
+///
+/// Never takes part in path validation, root selection, or refusal decisions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PanelFileClientMeta {
+    pub(crate) software: String,
+    pub(crate) version: String,
+}
+
+impl PanelFileClientMeta {
+    #[must_use]
+    pub(crate) fn unknown() -> Self {
+        Self {
+            software: CLIENT_INFO_UNKNOWN.to_string(),
+            version: CLIENT_INFO_UNKNOWN.to_string(),
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn from_pair(pair: Option<(String, String)>) -> Self {
+        pair.map_or_else(Self::unknown, |(software, version)| Self { software, version })
+    }
+}
+
+pub(super) const fn path_scope_label(scoped: bool) -> &'static str {
+    if scoped { "working_folder" } else { "home_wide" }
+}
+
 pub(crate) struct OpenPanelFile {
     file: File,
     node_id: String,
     panel_id: String,
     request_id: u64,
+    scoped: bool,
+    client: PanelFileClientMeta,
     media_type: &'static str,
     total_size: u64,
     bytes_sent: u64,
@@ -113,6 +143,9 @@ impl OpenPanelFile {
                 node_id = %self.node_id,
                 panel_id = %self.panel_id,
                 request_id = self.request_id,
+                path_scope = path_scope_label(self.scoped),
+                client_software = %self.client.software,
+                client_version = %self.client.version,
                 reason = "read_failed",
                 "refused panel file fetch"
             );
@@ -136,6 +169,15 @@ impl OpenPanelFile {
             detail: String::new(),
         })
     }
+}
+
+/// Inputs gathered on the publisher thread for one panel file fetch or preview open.
+pub(crate) struct PanelFileOpenContext {
+    pub(crate) allow_enabled: bool,
+    pub(crate) scoped: bool,
+    pub(crate) terminal: Option<SyncTerminalHandle>,
+    pub(crate) cwd: Option<PathBuf>,
+    pub(crate) client: PanelFileClientMeta,
 }
 
 /// Home-node manager for bounded, back-pressured panel file transfers.
@@ -188,31 +230,35 @@ impl PanelFileNodeService {
     pub(crate) fn submit_open(
         &mut self,
         req: PanelFileRequest,
-        allow_enabled: bool,
-        scoped: bool,
-        terminal: Option<SyncTerminalHandle>,
-        cwd: Option<PathBuf>,
+        ctx: PanelFileOpenContext,
         wake: SyncWakeFn,
     ) -> Option<PanelFileChunk> {
+        let PanelFileOpenContext {
+            allow_enabled,
+            scoped,
+            terminal,
+            cwd,
+            client,
+        } = ctx;
         self.sweep_expired(Instant::now());
         if !allow_enabled {
-            return Some(log_and_disabled(&req));
+            return Some(log_and_disabled(&req, scoped, &client));
         }
         if self.active.len() + self.pending_opens.len() >= MAX_NODE_ACTIVE_FILE_TRANSFERS {
-            return Some(log_and_refuse(&req, "too_many_transfers"));
+            return Some(log_and_refuse(&req, scoped, &client, "too_many_transfers"));
         }
         if self.active.contains_key(&req.request_id) || self.pending_opens.contains_request_id(req.request_id) {
-            return Some(log_and_refuse(&req, "duplicate_request_id"));
+            return Some(log_and_refuse(&req, scoped, &client, "duplicate_request_id"));
         }
         let Some(terminal) = terminal else {
-            return Some(log_and_refuse(&req, "path_not_in_panel_output"));
+            return Some(log_and_refuse(&req, scoped, &client, "path_not_in_panel_output"));
         };
         if scoped && cwd.is_none() {
-            return Some(log_and_refuse(&req, "path_not_in_panel_output"));
+            return Some(log_and_refuse(&req, scoped, &client, "path_not_in_panel_output"));
         }
         let scoped_cwd = scoped.then_some(cwd).flatten();
         self.pending_opens
-            .submit(self.policy.clone(), req, terminal, scoped_cwd, wake)
+            .submit(self.policy.clone(), req, terminal, scoped_cwd, client, wake)
     }
 
     /// Drain completed or timed-out off-thread panel-file open results and register any
@@ -297,24 +343,26 @@ impl PanelFileNodeService {
         panel_has_path: bool,
         cwd: Option<&Path>,
     ) -> PanelFileChunk {
+        let scoped = cwd.is_some();
+        let client = PanelFileClientMeta::unknown();
         self.sweep_expired(Instant::now());
         if !allow_enabled {
-            return log_and_disabled(req);
+            return log_and_disabled(req, scoped, &client);
         }
         if self.active.len() >= MAX_NODE_ACTIVE_FILE_TRANSFERS {
-            return log_and_refuse(req, "too_many_transfers");
+            return log_and_refuse(req, scoped, &client, "too_many_transfers");
         }
         if self.active.contains_key(&req.request_id) {
-            return log_and_refuse(req, "duplicate_request_id");
+            return log_and_refuse(req, scoped, &client, "duplicate_request_id");
         }
-        match open_validated_panel_file(&self.policy, req, panel_has_path, cwd) {
+        match open_validated_panel_file(&self.policy, req, panel_has_path, cwd, &client) {
             Ok((first_chunk, maybe_open)) => {
                 if let Some(open) = maybe_open {
                     self.active.insert(req.request_id, open);
                 }
                 first_chunk
             }
-            Err(reason) => log_and_refuse(req, reason),
+            Err(reason) => log_and_refuse(req, scoped, &client, reason),
         }
     }
 
@@ -338,6 +386,7 @@ pub(super) fn open_validated_panel_file(
     req: &PanelFileRequest,
     panel_has_path: bool,
     cwd: Option<&Path>,
+    client: &PanelFileClientMeta,
 ) -> Result<(PanelFileChunk, Option<OpenPanelFile>), &'static str> {
     if !panel_has_path {
         return Err("path_not_in_panel_output");
@@ -414,6 +463,8 @@ pub(super) fn open_validated_panel_file(
         node_id: req.node_id.clone(),
         panel_id: req.panel_id.clone(),
         request_id: req.request_id,
+        scoped: cwd.is_some(),
+        client: client.clone(),
         media_type,
         total_size,
         bytes_sent: first_chunk.data.len() as u64,
@@ -531,22 +582,33 @@ fn disabled_response(node_id: &str, panel_id: &str, request_id: u64) -> PanelFil
     panel_file_terminal_chunk(node_id, panel_id, request_id, PanelFileOutcome::Disabled, "")
 }
 
-pub(super) fn log_and_refuse(req: &PanelFileRequest, reason: &'static str) -> PanelFileChunk {
+pub(super) fn log_and_refuse(
+    req: &PanelFileRequest,
+    scoped: bool,
+    client: &PanelFileClientMeta,
+    reason: &'static str,
+) -> PanelFileChunk {
     tracing::info!(
         node_id = %req.node_id,
         panel_id = %req.panel_id,
         request_id = req.request_id,
+        path_scope = path_scope_label(scoped),
+        client_software = %client.software,
+        client_version = %client.version,
         reason = reason,
         "refused panel file fetch"
     );
     uniform_refusal(&req.node_id, &req.panel_id, req.request_id)
 }
 
-fn log_and_disabled(req: &PanelFileRequest) -> PanelFileChunk {
+fn log_and_disabled(req: &PanelFileRequest, scoped: bool, client: &PanelFileClientMeta) -> PanelFileChunk {
     tracing::info!(
         node_id = %req.node_id,
         panel_id = %req.panel_id,
         request_id = req.request_id,
+        path_scope = path_scope_label(scoped),
+        client_software = %client.software,
+        client_version = %client.version,
         reason = "disabled",
         "refused panel file fetch"
     );

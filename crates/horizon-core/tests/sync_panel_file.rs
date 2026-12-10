@@ -334,6 +334,7 @@ fn subscriber_receives_timeout_when_node_stalls() {
         role: DeviceRole::Full as i32,
         capabilities: vec![CAPABILITY_PANEL_FILE_FETCH_V1.into()],
         known_store_id: String::new(),
+        ..Default::default()
     };
     let hello_bytes = encode_envelope(&SyncEnvelope {
         payload: Some(EnvelopePayload::Hello(hello)),

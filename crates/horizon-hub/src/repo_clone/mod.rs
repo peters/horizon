@@ -8,18 +8,20 @@ use std::time::{Duration, Instant};
 use horizon_sync_protocol::{
     CAPABILITY_REPO_CLONE_V1, DeviceRole, EnvelopePayload, RepoCloneCancel, RepoCloneDestinationState, RepoCloneEvent,
     RepoCloneProbeOutcome, RepoCloneProbeReply, RepoCloneProbeRequest, RepoCloneRefusal, RepoCloneStart,
-    RepoSearchReply, RepoSearchRequest, RepoSearchStatus, repo_clone_probe_error_reply, repo_clone_refused_event,
-    repo_search_error_reply,
+    RepoCloneState, RepoSearchReply, RepoSearchRequest, RepoSearchStatus, repo_clone_probe_error_reply,
+    repo_clone_refused_event, repo_search_error_reply,
 };
 
 pub(crate) use self::outbound::RepoCloneSlotOutbound;
 use self::outbound::is_terminal_clone_state;
 use crate::server::HubState;
+use crate::session::SessionClientInfo;
 use crate::{MAX_REGISTERED_DEVICES, MAX_REPO_CLONES_PER_NODE};
 
 struct ActiveRequestRelay {
     client_conn_id: u64,
     client_device_id: String,
+    client_info: SessionClientInfo,
     client_request_id: u64,
     node_id: String,
     started_at: Instant,
@@ -28,6 +30,7 @@ struct ActiveRequestRelay {
 struct ActiveCloneRelay {
     client_conn: Option<u64>,
     client_device_id: String,
+    client_info: SessionClientInfo,
     client_request_id: u64,
     node_id: String,
 }
@@ -184,7 +187,11 @@ impl RepoCloneRelayState {
 }
 
 enum Admission {
-    Allowed { dev_id: String, owner_cid: u64 },
+    Allowed {
+        dev_id: String,
+        client_info: SessionClientInfo,
+        owner_cid: u64,
+    },
     RoleDenied,
     Unavailable,
     PolicyViolation,
@@ -205,6 +212,7 @@ fn admit_away_request(st: &mut HubState, cid: u64, node_id: &str, now: Instant) 
         return Admission::Unavailable;
     }
     let dev_id = peer.device_id.clone();
+    let client_info = peer.client.clone();
     if !st.repo_clones.check_and_record_rate(
         &dev_id,
         now,
@@ -216,7 +224,11 @@ fn admit_away_request(st: &mut HubState, cid: u64, node_id: &str, now: Instant) 
     let Some(owner_cid) = ready_node_conn(st, node_id) else {
         return Admission::Unavailable;
     };
-    Admission::Allowed { dev_id, owner_cid }
+    Admission::Allowed {
+        dev_id,
+        client_info,
+        owner_cid,
+    }
 }
 
 pub(crate) fn dispatch_repo_clone_payload(
@@ -255,8 +267,12 @@ fn ready_node_conn(st: &HubState, node_id: &str) -> Option<u64> {
 }
 
 fn handle_search_request(st: &mut HubState, cid: u64, mut req: RepoSearchRequest, now: Instant) -> bool {
-    let (dev_id, owner_cid) = match admit_away_request(st, cid, &req.node_id, now) {
-        Admission::Allowed { dev_id, owner_cid } => (dev_id, owner_cid),
+    let (dev_id, client_info, owner_cid) = match admit_away_request(st, cid, &req.node_id, now) {
+        Admission::Allowed {
+            dev_id,
+            client_info,
+            owner_cid,
+        } => (dev_id, client_info, owner_cid),
         Admission::RoleDenied => {
             push_search_error(st, cid, &req.node_id, req.request_id, RepoSearchStatus::RoleDenied);
             return true;
@@ -275,6 +291,7 @@ fn handle_search_request(st: &mut HubState, cid: u64, mut req: RepoSearchRequest
         ActiveRequestRelay {
             client_conn_id: cid,
             client_device_id: dev_id,
+            client_info,
             client_request_id,
             node_id: node_id.clone(),
             started_at: now,
@@ -306,18 +323,33 @@ fn handle_search_reply(st: &mut HubState, owned: Option<&str>, mut reply: RepoSe
     if !matches_node {
         return true;
     }
-    if let Some(relay) = st.repo_clones.searches.remove(relay_id)
-        && let Some(slot) = st.sessions.get_mut(&relay.client_conn_id)
-    {
-        reply.request_id = relay.client_request_id;
-        slot.push_control(EnvelopePayload::RepoSearchReply(reply));
+    if let Some(relay) = st.repo_clones.searches.remove(relay_id) {
+        let status = RepoSearchStatus::try_from(reply.status).unwrap_or(RepoSearchStatus::Unspecified);
+        if status != RepoSearchStatus::Ok {
+            log_repo_clone_failure(
+                &relay.client_device_id,
+                &relay.client_info,
+                &reply.node_id,
+                relay.client_request_id,
+                "repo_search",
+                status,
+            );
+        }
+        if let Some(slot) = st.sessions.get_mut(&relay.client_conn_id) {
+            reply.request_id = relay.client_request_id;
+            slot.push_control(EnvelopePayload::RepoSearchReply(reply));
+        }
     }
     true
 }
 
 fn handle_probe_request(st: &mut HubState, cid: u64, mut req: RepoCloneProbeRequest, now: Instant) -> bool {
-    let (dev_id, owner_cid) = match admit_away_request(st, cid, &req.node_id, now) {
-        Admission::Allowed { dev_id, owner_cid } => (dev_id, owner_cid),
+    let (dev_id, client_info, owner_cid) = match admit_away_request(st, cid, &req.node_id, now) {
+        Admission::Allowed {
+            dev_id,
+            client_info,
+            owner_cid,
+        } => (dev_id, client_info, owner_cid),
         Admission::RoleDenied => {
             push_probe_error(st, cid, &req.node_id, req.request_id, RepoCloneProbeOutcome::RoleDenied);
             return true;
@@ -342,6 +374,7 @@ fn handle_probe_request(st: &mut HubState, cid: u64, mut req: RepoCloneProbeRequ
         ActiveRequestRelay {
             client_conn_id: cid,
             client_device_id: dev_id,
+            client_info,
             client_request_id,
             node_id: node_id.clone(),
             started_at: now,
@@ -373,18 +406,33 @@ fn handle_probe_reply(st: &mut HubState, owned: Option<&str>, mut reply: RepoClo
     if !matches_node {
         return true;
     }
-    if let Some(relay) = st.repo_clones.probes.remove(relay_id)
-        && let Some(slot) = st.sessions.get_mut(&relay.client_conn_id)
-    {
-        reply.request_id = relay.client_request_id;
-        slot.push_control(EnvelopePayload::RepoCloneProbeReply(reply));
+    if let Some(relay) = st.repo_clones.probes.remove(relay_id) {
+        let outcome = RepoCloneProbeOutcome::try_from(reply.outcome).unwrap_or(RepoCloneProbeOutcome::Unspecified);
+        if outcome != RepoCloneProbeOutcome::Ok {
+            log_repo_clone_failure(
+                &relay.client_device_id,
+                &relay.client_info,
+                &reply.node_id,
+                relay.client_request_id,
+                "repo_probe",
+                outcome,
+            );
+        }
+        if let Some(slot) = st.sessions.get_mut(&relay.client_conn_id) {
+            reply.request_id = relay.client_request_id;
+            slot.push_control(EnvelopePayload::RepoCloneProbeReply(reply));
+        }
     }
     true
 }
 
 fn handle_clone_start(st: &mut HubState, cid: u64, mut req: RepoCloneStart, now: Instant) -> bool {
-    let (dev_id, owner_cid) = match admit_away_request(st, cid, &req.node_id, now) {
-        Admission::Allowed { dev_id, owner_cid } => (dev_id, owner_cid),
+    let (dev_id, client_info, owner_cid) = match admit_away_request(st, cid, &req.node_id, now) {
+        Admission::Allowed {
+            dev_id,
+            client_info,
+            owner_cid,
+        } => (dev_id, client_info, owner_cid),
         Admission::RoleDenied => {
             push_clone_refused(
                 st,
@@ -425,6 +473,7 @@ fn handle_clone_start(st: &mut HubState, cid: u64, mut req: RepoCloneStart, now:
         ActiveCloneRelay {
             client_conn: Some(cid),
             client_device_id: dev_id,
+            client_info,
             client_request_id,
             node_id: node_id.clone(),
         },
@@ -466,6 +515,17 @@ fn handle_clone_event(st: &mut HubState, owned: Option<&str>, mut ev: RepoCloneE
         let Some(relay) = st.repo_clones.remove_clone(relay_id) else {
             return true;
         };
+        let state = RepoCloneState::try_from(ev.state).unwrap_or(RepoCloneState::Unspecified);
+        if matches!(state, RepoCloneState::Refused | RepoCloneState::Failed) {
+            log_repo_clone_failure(
+                &relay.client_device_id,
+                &relay.client_info,
+                &ev.node_id,
+                relay.client_request_id,
+                "repo_clone",
+                state,
+            );
+        }
         (relay.client_conn, relay.client_request_id)
     } else {
         let Some(relay) = st.repo_clones.clones_by_relay_id.get(&relay_id) else {
@@ -663,6 +723,14 @@ pub(crate) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
 
 fn push_search_error(st: &mut HubState, client_cid: u64, node_id: &str, request_id: u64, status: RepoSearchStatus) {
     if let Some(slot) = st.sessions.get_mut(&client_cid) {
+        log_repo_clone_failure(
+            &slot.device_id,
+            &slot.client,
+            node_id,
+            request_id,
+            "repo_search",
+            status,
+        );
         slot.push_control(EnvelopePayload::RepoSearchReply(repo_search_error_reply(
             node_id, request_id, status,
         )));
@@ -677,6 +745,14 @@ fn push_probe_error(
     outcome: RepoCloneProbeOutcome,
 ) {
     if let Some(slot) = st.sessions.get_mut(&client_cid) {
+        log_repo_clone_failure(
+            &slot.device_id,
+            &slot.client,
+            node_id,
+            request_id,
+            "repo_probe",
+            outcome,
+        );
         slot.push_control(EnvelopePayload::RepoCloneProbeReply(repo_clone_probe_error_reply(
             node_id, request_id, outcome,
         )));
@@ -692,11 +768,39 @@ fn push_clone_refused(
     guaranteed: bool,
 ) {
     if let Some(slot) = st.sessions.get_mut(&client_cid) {
+        log_repo_clone_failure(
+            &slot.device_id,
+            &slot.client,
+            node_id,
+            request_id,
+            "repo_clone",
+            refusal,
+        );
         let ev = repo_clone_refused_event(node_id, request_id, refusal, RepoCloneDestinationState::Unspecified, "");
         let control_full = slot.is_control_queue_full();
         slot.repo_clone.enqueue_event(ev, control_full, guaranteed);
         slot.wake();
     }
+}
+
+fn log_repo_clone_failure(
+    device_id: &str,
+    client: &SessionClientInfo,
+    node_id: &str,
+    request_id: u64,
+    operation: &'static str,
+    outcome: impl std::fmt::Debug,
+) {
+    tracing::info!(
+        device_id = %device_id,
+        client_software = %client.software,
+        client_version = %client.version,
+        node_id = %node_id,
+        request_id,
+        operation,
+        outcome = ?outcome,
+        "repository clone request failed"
+    );
 }
 
 #[cfg(test)]
@@ -740,6 +844,7 @@ mod tests {
             ActiveRequestRelay {
                 client_conn_id: 1,
                 client_device_id: "away".into(),
+                client_info: SessionClientInfo::unknown(),
                 client_request_id: 1,
                 node_id: "node".into(),
                 started_at: Instant::now(),
@@ -750,6 +855,7 @@ mod tests {
             ActiveRequestRelay {
                 client_conn_id: 1,
                 client_device_id: "away".into(),
+                client_info: SessionClientInfo::unknown(),
                 client_request_id: 2,
                 node_id: "node".into(),
                 started_at: Instant::now(),
@@ -760,6 +866,7 @@ mod tests {
             ActiveCloneRelay {
                 client_conn: Some(1),
                 client_device_id: "away".into(),
+                client_info: SessionClientInfo::unknown(),
                 client_request_id: 3,
                 node_id: "node".into(),
             },

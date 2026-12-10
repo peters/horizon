@@ -18,12 +18,23 @@ use self::discard::{
 pub(crate) use self::discard::{handle_discard, handle_discard_reply};
 use crate::MAX_REGISTERED_DEVICES;
 use crate::server::HubState;
+use crate::session::SessionClientInfo;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FileOperation {
     Fetch,
     Preview,
     Upload,
+}
+
+impl FileOperation {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Fetch => "fetch",
+            Self::Preview => "preview",
+            Self::Upload => "upload",
+        }
+    }
 }
 
 struct PendingUploadCancel {
@@ -37,6 +48,7 @@ struct ActivePanelFileRelay {
     relay_request_id: u64,
     client_conn_id: u64,
     client_device_id: String,
+    client_info: SessionClientInfo,
     client_request_id: u64,
     node_id: String,
     panel_id: String,
@@ -68,6 +80,7 @@ impl ActivePanelFileRelay {
 struct ActivePanelFileDiscard {
     client_conn_id: Option<u64>,
     client_device_id: String,
+    client_info: SessionClientInfo,
     client_request_id: u64,
     node_id: String,
     panel_id: String,
@@ -101,6 +114,10 @@ impl Default for PanelFileRelayState {
 }
 
 impl PanelFileRelayState {
+    pub(crate) fn relay_client(&self, relay_id: u64) -> Option<(String, String)> {
+        self.by_relay_id.get(&relay_id).map(|r| r.client_info.as_pair())
+    }
+
     pub(crate) fn permits_queued(&self, payload: Option<&EnvelopePayload>) -> bool {
         match payload {
             Some(EnvelopePayload::PanelFileUpload(c)) => self.by_relay_id.get(&c.request_id).is_some_and(|r| {
@@ -182,6 +199,7 @@ fn begin_transfer(
     };
     let client_has_window =
         operation == FileOperation::Upload && peer.capabilities.contains(CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1);
+    let client_info = peer.client.clone();
     let dev_id = peer.device_id.as_str();
     if st.panel_files.by_device.contains_key(dev_id)
         || !PanelFileRelayState::check_and_record_rate(
@@ -214,6 +232,7 @@ fn begin_transfer(
         relay_request_id: relay_id,
         client_conn_id: cid,
         client_device_id: dev_id.to_string(),
+        client_info,
         client_request_id: req.request_id,
         node_id: req.node_id.clone(),
         panel_id: req.panel_id.clone(),
@@ -254,7 +273,18 @@ pub(crate) fn handle_panel_file_request(
                 });
             }
         }
-        Err(outcome) => push_terminal_to_client(st, cid, &req.node_id, &req.panel_id, req.request_id, outcome),
+        Err(outcome) => {
+            log_session_panel_file_failure(
+                st,
+                cid,
+                &req.node_id,
+                &req.panel_id,
+                req.request_id,
+                operation.label(),
+                outcome,
+            );
+            push_terminal_to_client(st, cid, &req.node_id, &req.panel_id, req.request_id, outcome);
+        }
     }
     true
 }
@@ -321,6 +351,15 @@ pub(crate) fn handle_upload(
         }
         Ok((_, None)) => {}
         Err(outcome) => {
+            log_session_panel_file_failure(
+                st,
+                cid,
+                &chunk.node_id,
+                &chunk.panel_id,
+                chunk.request_id,
+                FileOperation::Upload.label(),
+                outcome,
+            );
             if let Some(slot) = st.sessions.get_mut(&cid) {
                 slot.push_control(EnvelopePayload::PanelFileUploadReply(upload_reply(
                     &chunk,
@@ -361,6 +400,18 @@ pub(crate) fn handle_upload_reply(st: &mut HubState, cid: u64, mut reply: PanelF
     relay.upload_in_flight_to_node = relay.upload_in_flight_to_node.saturating_sub(1);
     relay.last_activity = now;
     let done = complete || reply.outcome != PanelFileOutcome::Ok as i32;
+    if reply.outcome != PanelFileOutcome::Ok as i32 {
+        let outcome = PanelFileOutcome::try_from(reply.outcome).unwrap_or(PanelFileOutcome::Unspecified);
+        log_panel_file_failure(
+            &relay.client_device_id,
+            &relay.client_info,
+            &reply.node_id,
+            &reply.panel_id,
+            reply.request_id,
+            FileOperation::Upload.label(),
+            outcome,
+        );
+    }
     if relay.pending_cancel.is_some() {
         if done && let Some(relay) = st.panel_files.remove_relay(id) {
             resolve_pending_upload_cancel(st, cid, relay, &reply);
@@ -428,7 +479,18 @@ pub(crate) fn handle_panel_file_chunk(
             && *declared_media == chunk.media_type
             && (chunk.seq != 0 || detect_allowed_panel_file_media_type(&chunk.data) == Some(chunk.media_type.as_str()));
         if !valid_seq || !size_ok || !media_ok {
-            let _ = st.panel_files.remove_relay(relay_id);
+            let removed = st.panel_files.remove_relay(relay_id);
+            if let Some(ref r) = removed {
+                log_panel_file_failure(
+                    &r.client_device_id,
+                    &r.client_info,
+                    &chunk.node_id,
+                    &chunk.panel_id,
+                    client_req_id,
+                    r.operation.label(),
+                    PanelFileOutcome::Unavailable,
+                );
+            }
             push_terminal_to_client(
                 st,
                 client_cid,
@@ -443,9 +505,20 @@ pub(crate) fn handle_panel_file_chunk(
         relay.expected_seq = relay.expected_seq.saturating_add(1);
         relay.awaiting_ack = !chunk.last;
         relay.last_activity = now;
-    } else if relay.awaiting_ack {
-        // Node aborted while client had not yet acknowledged prior chunk; still forward terminal refusal.
-        relay.awaiting_ack = false;
+    } else {
+        log_panel_file_failure(
+            &relay.client_device_id,
+            &relay.client_info,
+            &chunk.node_id,
+            &chunk.panel_id,
+            client_req_id,
+            relay.operation.label(),
+            outcome,
+        );
+        if relay.awaiting_ack {
+            // Node aborted while client had not yet acknowledged prior chunk; still forward terminal refusal.
+            relay.awaiting_ack = false;
+        }
     }
 
     let finished = !is_ok || chunk.last;
@@ -660,6 +733,15 @@ pub(crate) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
 }
 
 fn finish_interrupted(st: &mut HubState, relay: ActivePanelFileRelay, outcome: PanelFileOutcome) {
+    log_panel_file_failure(
+        &relay.client_device_id,
+        &relay.client_info,
+        &relay.node_id,
+        &relay.panel_id,
+        relay.client_request_id,
+        relay.operation.label(),
+        outcome,
+    );
     if relay.operation == FileOperation::Upload {
         if let Some(slot) = st.sessions.get_mut(&relay.client_conn_id) {
             slot.push_control(EnvelopePayload::PanelFileUploadReply(PanelFileUploadReply {
@@ -681,6 +763,50 @@ fn finish_interrupted(st: &mut HubState, relay: ActivePanelFileRelay, outcome: P
             outcome,
         );
     }
+}
+
+fn log_session_panel_file_failure(
+    st: &HubState,
+    client_cid: u64,
+    node_id: &str,
+    panel_id: &str,
+    request_id: u64,
+    operation: &'static str,
+    outcome: PanelFileOutcome,
+) {
+    if let Some(slot) = st.sessions.get(&client_cid) {
+        log_panel_file_failure(
+            &slot.device_id,
+            &slot.client,
+            node_id,
+            panel_id,
+            request_id,
+            operation,
+            outcome,
+        );
+    }
+}
+
+fn log_panel_file_failure(
+    device_id: &str,
+    client: &SessionClientInfo,
+    node_id: &str,
+    panel_id: &str,
+    request_id: u64,
+    operation: &'static str,
+    outcome: PanelFileOutcome,
+) {
+    tracing::info!(
+        device_id = %device_id,
+        client_software = %client.software,
+        client_version = %client.version,
+        node_id = %node_id,
+        panel_id = %panel_id,
+        request_id,
+        operation,
+        outcome = ?outcome,
+        "panel file request failed"
+    );
 }
 
 fn push_terminal_to_client(
@@ -726,6 +852,7 @@ mod tests {
             relay_request_id: 7,
             client_conn_id: 1,
             client_device_id: "away".into(),
+            client_info: SessionClientInfo::unknown(),
             client_request_id: 2,
             node_id: "node".into(),
             panel_id: "panel".into(),

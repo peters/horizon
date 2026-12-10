@@ -108,6 +108,20 @@ cache (`sync-cache-<device_id>-<home_id>.sqlite`). Before a person chooses a
 role or configures a hub URL, Horizon spawns zero sync threads and writes zero
 sync files (`SYNC-40`).
 
+Each peer `Hello` frame also carries two additive optional string fields under
+protocol version `2` (`SYNC-149`): `client_software` (field `9`, max `32` bytes;
+`"horizon-desktop"` for the desktop client and `"horizon-home"` for a headless
+home) and `client_version` (field `10`, max `64` bytes; workspace version plus
+short commit when known at build time). Boundary validation restricts both
+fields to ASCII `[A-Za-z0-9._+-]`, maps omitted values to `"unknown"`, and
+replaces invalid values with `"invalid"` before they reach logs. The home keeps
+both values with the session and logs them on connect and on refused or failed
+panel file, upload, discard, folder list, and repository clone requests, plus
+`path_scope` (`"working_folder"` or `"home_wide"`) on panel file fetch and
+preview refusals without logging private file paths. Both fields are
+self-declared and for diagnosis only: they never affect access control,
+capability negotiation, or protocol branching.
+
 An authenticated away device can also revoke its own pairing with
 `DeviceSelfRevoke` (field `70`) when `Welcome.capabilities` includes
 `device-self-revoke-v1` (`SYNC-95`). The request holds no device ID. The hub
