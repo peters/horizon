@@ -20,6 +20,15 @@ const STATE_WIDTH: f32 = 120.0;
 const STATE_GAP: f32 = 6.0;
 const STATE_SIZE: f32 = 9.5;
 const STATE_SHARE: f32 = 0.5;
+const UPDATE_PILL_TEXT: &str = "Update";
+const UPDATE_PILL_HEIGHT: f32 = 14.0;
+const UPDATE_PILL_PAD_X: f32 = 5.0;
+const UPDATE_PILL_RADIUS: u8 = 4;
+const UPDATE_PILL_GAP: f32 = 6.0;
+/// The `Update` pill never narrows the title below this width.
+const MIN_TITLE_WIDTH: f32 = 44.0;
+/// Next to the `Update` pill, a shorter state text room is left out.
+const MIN_STATE_WIDTH: f32 = 28.0;
 
 /// The close button of a panel row, at the right of its card.
 pub(super) fn close_rect(row: Rect) -> Rect {
@@ -45,6 +54,25 @@ fn title_and_state(right: f32, title_left: f32, state_width: f32) -> Option<(f32
     let width = state_width.min(room * STATE_SHARE);
     let state_left = right - width;
     Some(((state_left - STATE_GAP).max(title_left), state_left, width))
+}
+
+/// Places the `Update` pill at the right end of the text room, before the
+/// state text, and returns `(pill_left, room_right)`: the new right end of the
+/// title and state text. `None` when the pill would leave the title less than
+/// `MIN_TITLE_WIDTH`.
+fn update_pill_slot(right: f32, title_left: f32, pill_width: f32) -> Option<(f32, f32)> {
+    let pill_left = right - pill_width;
+    let room_right = pill_left - UPDATE_PILL_GAP;
+    (pill_width > 0.0 && room_right - title_left >= MIN_TITLE_WIDTH).then_some((pill_left, room_right))
+}
+
+/// The state text room left of `right` when the title keeps at least
+/// `MIN_TITLE_WIDTH`; `None` when less than `MIN_STATE_WIDTH` is left.
+fn state_room_beside_pill(right: f32, title_left: f32, state_width: f32) -> Option<(f32, f32, f32)> {
+    let room = title_and_state(right, title_left, state_width)?;
+    let state_left = room.1.max(title_left + MIN_TITLE_WIDTH + STATE_GAP);
+    let width = right - state_left;
+    (width >= MIN_STATE_WIDTH).then_some(((state_left - STATE_GAP).max(title_left), state_left, width))
 }
 
 /// Secondary text shown on the sidebar panel row: `"Needs you"` while waiting,
@@ -104,6 +132,9 @@ pub(super) fn panel_row_tooltip(panel: &SidebarPanelEntry, show_full_title: bool
     if panel.attention.word().is_some() {
         parts.push(panel.attention.sentence().to_owned());
     }
+    if let Some(wait) = panel.update_wait {
+        parts.push(format!("Agent update waits: {}", wait.tooltip_reason()));
+    }
     if let Some(brief) = panel.brief.as_ref().and_then(format_brief_tooltip) {
         parts.push(brief);
     }
@@ -159,11 +190,44 @@ pub(super) fn paint_panel_row(
             .x
     });
     let right_limit = card.max.x - 26.0;
-    let state_room = title_and_state(right_limit, title_left, state_width);
-    let title_right = state_room.map_or(right_limit, |room| room.0);
+    let update_pill = panel.update_wait.and_then(|_| {
+        let galley = text::line(
+            ui,
+            UPDATE_PILL_TEXT,
+            STATE_SIZE,
+            text::REGULAR,
+            theme::FG_DIM(),
+            STATE_WIDTH,
+        );
+        let pill_width = galley.size().x + UPDATE_PILL_PAD_X * 2.0;
+        let (pill_left, room_right) = update_pill_slot(right_limit, title_left, pill_width)?;
+        Some((galley, pill_left, pill_width, room_right))
+    });
+    let state_room = match &update_pill {
+        Some(pill) => state_room_beside_pill(pill.3, title_left, state_width),
+        None => title_and_state(right_limit, title_left, state_width),
+    };
+    let text_right = update_pill.as_ref().map_or(right_limit, |pill| pill.3);
+    let title_right = state_room.map_or(text_right, |room| room.0);
     let title = text::line(ui, label, 12.5, text::MEDIUM, color, title_right - title_left);
     let title_elided = title.elided;
     painter.galley(pos2(title_left, center_y - title.size().y / 2.0), title, color);
+
+    if let Some((galley, pill_left, pill_width, _)) = update_pill {
+        let pill_rect = Rect::from_min_size(
+            pos2(pill_left, center_y - UPDATE_PILL_HEIGHT * 0.5),
+            Vec2::new(pill_width, UPDATE_PILL_HEIGHT),
+        );
+        painter.rect_filled(pill_rect, UPDATE_PILL_RADIUS, theme::alpha(theme::BORDER_STRONG(), 120));
+        painter.galley(
+            pos2(
+                pill_rect.center().x - galley.size().x * 0.5,
+                pill_rect.center().y - galley.size().y * 0.5,
+            ),
+            galley,
+            theme::FG_DIM(),
+        );
+    }
 
     if let (Some(text_word), Some((_, state_left, room))) = (word, state_room) {
         let galley = text::line(ui, text_word, STATE_SIZE, text::REGULAR, word_color, room);
@@ -209,6 +273,7 @@ mod tests {
             is_focused: false,
             attention,
             brief,
+            update_wait: None,
         }
     }
 
@@ -292,5 +357,126 @@ mod tests {
         assert!(tip.contains("Goal: Add brief"));
         assert!(tip.contains("Now: Edit catalog.rs"));
         assert!(!tip.contains("Result:"));
+        assert!(!tip.contains("Agent update waits:"));
+    }
+
+    #[test]
+    fn tooltip_includes_agent_update_wait_reason_for_every_variant() {
+        use crate::app::agent_updates::UpdateWait;
+
+        let cases = [
+            (UpdateWait::Working, "Agent update waits: the agent works"),
+            (
+                UpdateWait::NeedsYou,
+                "Agent update waits: the agent waits for an answer",
+            ),
+            (
+                UpdateWait::BackgroundWork,
+                "Agent update waits: the agent still has background work",
+            ),
+            (
+                UpdateWait::IdleTooShort,
+                "Agent update waits: the restart comes after two idle minutes",
+            ),
+            (UpdateWait::Focused, "Agent update waits: the panel has the focus"),
+        ];
+        for (wait, expected) in cases {
+            let mut row = entry(Attention::Idle, None);
+            row.update_wait = Some(wait);
+            let tip = panel_row_tooltip(&row, false).expect("tooltip");
+            assert_eq!(tip, expected);
+        }
+
+        let idle_without_wait = entry(Attention::Idle, None);
+        assert_eq!(panel_row_tooltip(&idle_without_wait, false), None);
+    }
+
+    #[test]
+    fn paint_panel_row_draws_update_pill_only_when_wait_is_some() {
+        use egui::{Color32, Pos2, Rect, Shape, Vec2};
+        use horizon_core::{WorkspaceId, WorkspacePlace};
+
+        use super::{PANEL_ROW_HEIGHT, PanelRowState, paint_panel_row, state_room_beside_pill, update_pill_slot};
+        use crate::app::agent_updates::UpdateWait;
+        use crate::app::sidebar::WorkspaceSidebarEntry;
+        use crate::app::sidebar::list::WorkspaceRow;
+        use crate::app::workspace::WorkspaceLayoutCapabilities;
+        use crate::test_egui::DiscardTextures;
+
+        assert_eq!(update_pill_slot(200.0, 50.0, 40.0), Some((160.0, 154.0)));
+        assert_eq!(
+            update_pill_slot(80.0, 50.0, 40.0),
+            None,
+            "the title keeps its minimum width"
+        );
+        assert_eq!(
+            state_room_beside_pill(132.0, 70.0, 53.0),
+            None,
+            "a narrow sidebar drops the state text before the pill"
+        );
+        assert_eq!(state_room_beside_pill(300.0, 70.0, 53.0), Some((241.0, 247.0, 53.0)));
+
+        let workspace = WorkspaceSidebarEntry {
+            id: WorkspaceId(1),
+            local_id: "ws-1".into(),
+            name: "Work".into(),
+            place: WorkspacePlace::Local,
+            color: Color32::from_rgb(80, 140, 220),
+            is_active: true,
+            detached: false,
+            capabilities: WorkspaceLayoutCapabilities {
+                can_arrange: true,
+                can_detach: false,
+                can_remove_empty: false,
+            },
+            panels: Vec::new(),
+            row: WorkspaceRow::default(),
+        };
+
+        let painted_texts = |update_wait: Option<UpdateWait>| {
+            let ctx = egui::Context::default();
+            let mut panel = entry(Attention::Working, None);
+            panel.update_wait = update_wait;
+            let mut texts = Vec::new();
+            let output = ctx
+                .run_ui(egui::RawInput::default(), |ui| {
+                    let row_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(260.0, PANEL_ROW_HEIGHT));
+                    paint_panel_row(
+                        ui,
+                        row_rect,
+                        &workspace,
+                        &panel,
+                        "Claude",
+                        PanelRowState {
+                            hovered: false,
+                            close: None,
+                            last: true,
+                        },
+                    );
+                })
+                .discard_textures();
+            for clipped in output.shapes {
+                if let Shape::Text(text_shape) = clipped.shape {
+                    texts.push(text_shape.galley.text().to_owned());
+                }
+            }
+            texts
+        };
+
+        let without = painted_texts(None);
+        assert!(
+            !without.iter().any(|text| text == "Update"),
+            "no Update mark when update_wait is None: {without:?}"
+        );
+
+        let with = painted_texts(Some(UpdateWait::Working));
+        assert!(
+            with.iter().any(|text| text == "Update"),
+            "expected Update mark when update_wait is Some: {with:?}"
+        );
+        assert!(
+            with.iter().any(|text| text == "Claude"),
+            "the pill keeps the title whole: {with:?}"
+        );
     }
 }

@@ -41,6 +41,7 @@ use horizon_core::{
 use crate::theme;
 
 use self::list::WorkspaceRow;
+use super::agent_updates::UpdateWait;
 use super::util;
 use super::workspace::WorkspaceLayoutCapabilities;
 use super::{HorizonApp, SIDEBAR_WIDTH, TOOLBAR_HEIGHT};
@@ -71,6 +72,7 @@ struct SidebarPanelEntry {
     is_focused: bool,
     attention: Attention,
     brief: Option<AgentBrief>,
+    update_wait: Option<UpdateWait>,
 }
 
 #[derive(Default)]
@@ -245,13 +247,14 @@ impl HorizonApp {
 
     /// The sidebar entry of `panel`, with its row label when the row `shows`.
     fn sidebar_panel_entry(&self, panel: &horizon_core::Panel, shows: bool) -> SidebarPanelEntry {
-        let (title, label, brief) = if shows {
+        let (title, label, brief, update_wait) = if shows {
             let title = panel.display_title().into_owned();
             let label = self.sidebar_panel_label(panel, &title);
             let brief = self.panel_brief(panel).cloned();
-            (title, label, brief)
+            let update_wait = self.agent_update_wait(panel.id);
+            (title, label, brief, update_wait)
         } else {
-            (String::new(), String::new(), None)
+            (String::new(), String::new(), None, None)
         };
         SidebarPanelEntry {
             id: panel.id,
@@ -261,6 +264,7 @@ impl HorizonApp {
             is_focused: self.board.focused == Some(panel.id),
             attention: self.panel_attention_of(panel),
             brief,
+            update_wait,
         }
     }
 

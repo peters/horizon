@@ -190,6 +190,40 @@ fn a_panel_that_a_person_can_use_now_waits() {
 }
 
 #[test]
+fn a_panel_that_the_check_skips_loses_its_wait() {
+    let (temp, mut app) = test_app();
+    let panel_id = standin_claude(&mut app, temp.path());
+    let ctx = egui::Context::default();
+
+    working(&mut app, panel_id);
+    app.restart_outdated_agents(vec![outdated(&app, panel_id, "/old/claude")]);
+    assert_eq!(app.agent_updates.wait_for(panel_id), Some(UpdateWait::Working));
+
+    app.panels_to_restart.push(panel_id);
+    app.poll_agent_updates(&ctx, UpdateHost::Window);
+    assert_eq!(
+        app.agent_updates.wait_for(panel_id),
+        None,
+        "a panel that restarts has no wait"
+    );
+
+    app.panels_to_restart.clear();
+    app.agent_updates.next_check = None;
+    app.restart_outdated_agents(vec![outdated(&app, panel_id, "/old/claude")]);
+    assert_eq!(app.agent_updates.wait_for(panel_id), Some(UpdateWait::Working));
+    let check = outdated(&app, panel_id, "/old/claude");
+    app.panels_to_restart.push(panel_id);
+    app.restart_outdated_agents(vec![check]);
+    assert_eq!(
+        app.agent_updates.wait_for(panel_id),
+        None,
+        "a skipped panel in a check has no wait"
+    );
+    app.panels_to_restart.clear();
+    end_board_programs(&mut app);
+}
+
+#[test]
 fn a_check_reads_the_programs_off_the_ui_thread_and_finds_a_current_one() {
     let (temp, mut app) = test_app();
     let panel_id = standin_claude(&mut app, temp.path());

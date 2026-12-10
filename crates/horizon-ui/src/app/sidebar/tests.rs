@@ -51,6 +51,7 @@ fn sidebar_entry(id: horizon_core::PanelId, is_focused: bool) -> SidebarPanelEnt
         is_focused,
         attention: horizon_core::Attention::Idle,
         brief: None,
+        update_wait: None,
     }
 }
 

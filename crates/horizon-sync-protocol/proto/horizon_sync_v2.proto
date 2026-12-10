@@ -254,6 +254,16 @@ message DevicePanelMeta {
   bool view_only = 5;
 }
 
+// Why a panel whose agent program was updated on the home still runs the older program.
+enum AgentUpdateWait {
+  AGENT_UPDATE_WAIT_NONE = 0; // no update waits, or the home does not report it
+  AGENT_UPDATE_WAIT_WORKING = 1;
+  AGENT_UPDATE_WAIT_NEEDS_YOU = 2;
+  AGENT_UPDATE_WAIT_BACKGROUND_WORK = 3;
+  AGENT_UPDATE_WAIT_IDLE_TOO_SHORT = 4;
+  AGENT_UPDATE_WAIT_FOCUSED = 5;
+}
+
 // Compact panel metadata owned by `node_id`.
 message PanelSummary {
   string node_id = 1;
@@ -295,6 +305,9 @@ message PanelSummary {
   // Home-side newest activity of this panel in Unix epoch milliseconds, rounded up to a full minute (0 when unknown).
   // Display and sort hint only; away devices must clamp future times.
   uint64 last_activity_at_ms = 35;
+  // Why a panel whose agent program was updated on the home still runs the older program.
+  // Display hint only; 0 when no update waits or the home does not report it.
+  AgentUpdateWait agent_update_wait = 36;
 }
 
 // Compact summary of a live tmux session watched on a registered machine.
