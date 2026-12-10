@@ -7,7 +7,7 @@ use horizon_core::sync::PredictedChar;
 
 use crate::theme;
 
-use super::layout::{GridMetrics, usize_to_f32};
+use super::grid_viewport::GridViewport;
 
 struct TextRun {
     line: usize,
@@ -31,24 +31,32 @@ struct GridCacheKey {
     rect_min_y_bits: u32,
     rect_width_bits: u32,
     rect_height_bits: u32,
-    char_width_bits: u32,
-    line_height_bits: u32,
+    cell_x_bits: u32,
+    cell_y_bits: u32,
     font_size_bits: u32,
+    row0: u16,
+    col0: u16,
+    visible_rows: u16,
+    visible_cols: u16,
     display_offset: usize,
     mirror_revision: u64,
     atlas_epoch: u64,
 }
 
 impl GridCacheKey {
-    fn new(rect: Rect, display_offset: usize, metrics: &GridMetrics, mirror_revision: u64, atlas_epoch: u64) -> Self {
+    fn new(rect: Rect, display_offset: usize, viewport: &GridViewport, mirror_revision: u64, atlas_epoch: u64) -> Self {
         Self {
             rect_min_x_bits: rect.min.x.to_bits(),
             rect_min_y_bits: rect.min.y.to_bits(),
             rect_width_bits: rect.width().to_bits(),
             rect_height_bits: rect.height().to_bits(),
-            char_width_bits: metrics.char_width.to_bits(),
-            line_height_bits: metrics.line_height.to_bits(),
-            font_size_bits: metrics.font_id.size.to_bits(),
+            cell_x_bits: viewport.cell.x.to_bits(),
+            cell_y_bits: viewport.cell.y.to_bits(),
+            font_size_bits: viewport.font_size.to_bits(),
+            row0: viewport.first.row0,
+            col0: viewport.first.col0,
+            visible_rows: viewport.visible.rows,
+            visible_cols: viewport.visible.cols,
             display_offset,
             mirror_revision,
             atlas_epoch,
@@ -76,14 +84,14 @@ pub(super) fn render_grid(
     ui: &egui::Ui,
     rect: Rect,
     content: RenderableContent<'_>,
-    metrics: &GridMetrics,
+    viewport: &GridViewport,
     mirror_revision: u64,
     grid_cache: Option<&mut TerminalGridCache>,
     allow_grid_cache: bool,
 ) {
     let painter = ui.painter_at(rect);
     let atlas_epoch = crate::typeface::font_atlas_epoch(ui.ctx());
-    let key = GridCacheKey::new(rect, content.display_offset, metrics, mirror_revision, atlas_epoch);
+    let key = GridCacheKey::new(rect, content.display_offset, viewport, mirror_revision, atlas_epoch);
     let has_selection = content.selection.is_some();
 
     if let Some(grid_cache) = grid_cache {
@@ -96,7 +104,7 @@ pub(super) fn render_grid(
         {
             grid_cache.rebuilds += 1;
         }
-        let shapes = build_grid_shapes(ui, rect, content, metrics);
+        let shapes = build_grid_shapes(ui, rect, content, viewport);
         if has_selection {
             // Copy/cut clear the model selection outside this render pass, and
             // the cache key tracks only geometry and scroll offset. Retaining
@@ -113,15 +121,16 @@ pub(super) fn render_grid(
         return;
     }
 
-    painter.extend(build_grid_shapes(ui, rect, content, metrics));
+    painter.extend(build_grid_shapes(ui, rect, content, viewport));
 }
 
 #[profiling::function]
-fn build_grid_shapes(ui: &egui::Ui, rect: Rect, content: RenderableContent<'_>, metrics: &GridMetrics) -> Vec<Shape> {
+fn build_grid_shapes(ui: &egui::Ui, rect: Rect, content: RenderableContent<'_>, viewport: &GridViewport) -> Vec<Shape> {
     // Text runs can legitimately span cells whose background changes later in the line.
     // Keep backgrounds in a separate layer so those later fills never paint over glyphs.
     let mut background_shapes = Vec::new();
     let mut foreground_shapes = Vec::new();
+    let font_id = viewport.font_id();
 
     ui.fonts_mut(|fonts| {
         let mut text_run: Option<TextRun> = None;
@@ -131,14 +140,18 @@ fn build_grid_shapes(ui: &egui::Ui, rect: Rect, content: RenderableContent<'_>, 
             let Some(point) = point_to_viewport(content.display_offset, indexed.point) else {
                 continue;
             };
-            let x = rect.min.x + usize_to_f32(point.column.0) * metrics.char_width;
-            let y = rect.min.y + usize_to_f32(point.line) * metrics.line_height;
-            let width = if indexed.cell.flags.contains(Flags::WIDE_CHAR) {
-                metrics.char_width * 2.0
+            let width_cells = if indexed.cell.flags.contains(Flags::WIDE_CHAR) {
+                2
             } else {
-                metrics.char_width
+                1
             };
-            let cell_rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(width, metrics.line_height));
+            let Some(cell_rect) = viewport.cell_span_rect(rect, point.line, point.column.0, width_cells) else {
+                flush_text_run(fonts, &mut foreground_shapes, &font_id, &mut text_run);
+                flush_background_run(&mut background_shapes, &mut background_run);
+                continue;
+            };
+            let x = cell_rect.min.x;
+            let y = cell_rect.min.y;
             let selected = content
                 .selection
                 .is_some_and(|selection| selection.contains_cell(&indexed, content.cursor.point, content.cursor.shape));
@@ -172,7 +185,7 @@ fn build_grid_shapes(ui: &egui::Ui, rect: Rect, content: RenderableContent<'_>, 
                     continue;
                 }
 
-                flush_text_run(fonts, &mut foreground_shapes, metrics, &mut text_run);
+                flush_text_run(fonts, &mut foreground_shapes, &font_id, &mut text_run);
                 if ch != ' ' {
                     let mut text = String::with_capacity(64);
                     text.push(ch);
@@ -188,7 +201,7 @@ fn build_grid_shapes(ui: &egui::Ui, rect: Rect, content: RenderableContent<'_>, 
                 continue;
             }
 
-            flush_text_run(fonts, &mut foreground_shapes, metrics, &mut text_run);
+            flush_text_run(fonts, &mut foreground_shapes, &font_id, &mut text_run);
 
             if let Some(text) = cell_text(indexed.cell)
                 && !text.is_empty()
@@ -198,7 +211,7 @@ fn build_grid_shapes(ui: &egui::Ui, rect: Rect, content: RenderableContent<'_>, 
                     Pos2::new(x, y),
                     egui::Align2::LEFT_TOP,
                     text,
-                    metrics.font_id.clone(),
+                    font_id.clone(),
                     fg,
                 ));
             }
@@ -206,7 +219,7 @@ fn build_grid_shapes(ui: &egui::Ui, rect: Rect, content: RenderableContent<'_>, 
             append_cell_decoration(&mut foreground_shapes, cell_rect, indexed.cell, content.colors, fg);
         }
 
-        flush_text_run(fonts, &mut foreground_shapes, metrics, &mut text_run);
+        flush_text_run(fonts, &mut foreground_shapes, &font_id, &mut text_run);
         flush_background_run(&mut background_shapes, &mut background_run);
     });
 
@@ -219,36 +232,26 @@ pub(super) fn render_predictions(
     rect: Rect,
     predictions: &[PredictedChar],
     display_offset: usize,
-    visible_rows: usize,
-    visible_cols: usize,
-    metrics: &GridMetrics,
+    viewport: &GridViewport,
 ) -> Option<(usize, usize)> {
-    if predictions.is_empty() || display_offset > 0 || visible_rows == 0 || visible_cols == 0 {
+    if predictions.is_empty() || display_offset > 0 || viewport.visible.rows == 0 || viewport.visible.cols == 0 {
         return None;
     }
     let painter = ui.painter_at(rect);
     let fg = theme::FG();
     let bg = theme::PANEL_BG();
+    let font_id = viewport.font_id();
     let underline_stroke = egui::Stroke::new(1.5, theme::ACCENT());
     let mut last_drawn: Option<(usize, usize)> = None;
     let mut utf8 = [0u8; 4];
 
     for pred in predictions {
-        if pred.row >= visible_rows || pred.col >= visible_cols {
+        let Some(cell_rect) = viewport.cell_rect(rect, pred.row, pred.col) else {
             continue;
-        }
-        let x = rect.min.x + usize_to_f32(pred.col) * metrics.char_width;
-        let y = rect.min.y + usize_to_f32(pred.row) * metrics.line_height;
-        let cell_rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(metrics.char_width, metrics.line_height));
+        };
         painter.rect_filled(cell_rect, CornerRadius::ZERO, bg);
         let text = pred.ch.encode_utf8(&mut utf8);
-        painter.text(
-            Pos2::new(x, y),
-            egui::Align2::LEFT_TOP,
-            text,
-            metrics.font_id.clone(),
-            fg,
-        );
+        painter.text(cell_rect.min, egui::Align2::LEFT_TOP, text, font_id.clone(), fg);
         let underline_y = cell_rect.max.y - 1.5;
         painter.line_segment(
             [
@@ -260,7 +263,8 @@ pub(super) fn render_predictions(
         last_drawn = Some((pred.row, pred.col));
     }
 
-    last_drawn.map(|(row, col)| (row, (col + 1).min(visible_cols.saturating_sub(1))))
+    let max_col = viewport.last_visible_cell().1;
+    last_drawn.map(|(row, col)| (row, (col + 1).min(max_col)))
 }
 
 #[profiling::function]
@@ -269,7 +273,7 @@ pub(super) fn render_cursor(
     rect: Rect,
     cursor: RenderableCursor,
     display_offset: usize,
-    metrics: &GridMetrics,
+    viewport: &GridViewport,
     has_focus: bool,
 ) {
     if cursor.shape == CursorShape::Hidden {
@@ -279,11 +283,11 @@ pub(super) fn render_cursor(
     let Some(point) = point_to_viewport(display_offset, cursor.point) else {
         return;
     };
-    let x = rect.min.x + usize_to_f32(point.column.0) * metrics.char_width;
-    let y = rect.min.y + usize_to_f32(point.line) * metrics.line_height;
-    let cursor_rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(metrics.char_width, metrics.line_height));
+    let Some(cursor_rect) = viewport.cell_rect(rect, point.line, point.column.0) else {
+        return;
+    };
     let painter = ui.painter_at(rect);
-    let stroke_width = (metrics.char_width * 0.35).clamp(0.5, 1.2);
+    let stroke_width = (viewport.cell.x * 0.35).clamp(0.5, 1.2);
     let stroke = egui::Stroke::new(stroke_width, theme::CURSOR().gamma_multiply(0.82));
 
     if !has_focus {
@@ -410,7 +414,7 @@ fn cell_is_spacer(cell: &Cell) -> bool {
 fn flush_text_run(
     fonts: &mut egui::epaint::text::FontsView<'_>,
     shapes: &mut Vec<Shape>,
-    metrics: &GridMetrics,
+    font_id: &egui::FontId,
     run: &mut Option<TextRun>,
 ) {
     let Some(run) = run.take() else {
@@ -425,7 +429,7 @@ fn flush_text_run(
         Pos2::new(run.x, run.y),
         egui::Align2::LEFT_TOP,
         run.text,
-        metrics.font_id.clone(),
+        font_id.clone(),
         run.fg,
     ));
 }
@@ -522,7 +526,10 @@ fn append_cell_decoration(
 
 #[cfg(test)]
 mod tests {
-    use super::{GridMetrics, TerminalGridCache, cell_colors, merge_shape_layers, render_grid};
+    use super::{GridViewport, TerminalGridCache, cell_colors, merge_shape_layers, render_grid};
+    use crate::terminal_widget::grid_viewport::{
+        CellMetrics, GridCell, GridFit, GridOffsets, GridViewportInput, grid_viewport,
+    };
     use crate::test_egui::DiscardTextures;
     use crate::theme;
     use alacritty_terminal::event::{Event as PtyEvent, EventListener};
@@ -533,7 +540,8 @@ mod tests {
     use alacritty_terminal::term::color::Colors;
     use alacritty_terminal::term::{Config as TermConfig, Term};
     use alacritty_terminal::vte::ansi::{self, Color as TerminalColor, CursorShape, NamedColor};
-    use egui::{Color32, FontId, Pos2, Rect, Shape, Vec2};
+    use egui::{Color32, Pos2, Rect, Shape, Vec2};
+    use horizon_core::TerminalGridSize;
 
     /// Restores the global theme on drop so a panicking assertion cannot leak
     /// a test theme into the other tests running in parallel threads.
@@ -585,10 +593,27 @@ mod tests {
         term
     }
 
+    fn test_viewport(font_size: f32) -> GridViewport {
+        grid_viewport(
+            &GridViewportInput {
+                body: Vec2::new(96.0, 64.0),
+                base: CellMetrics {
+                    font_size,
+                    char_width: 8.0,
+                    line_height: 16.0,
+                },
+                grid: TerminalGridSize::new(4, 12),
+                fit: GridFit::Exact,
+                offsets: GridOffsets::default(),
+            },
+            |size| Vec2::new(size * 0.6, size * 1.3),
+        )
+    }
+
     fn render_grid_pass_with_revision(
         ctx: &egui::Context,
         term: &mut Term<NoopProxy>,
-        metrics: &GridMetrics,
+        viewport: &GridViewport,
         mirror_revision: u64,
         cache: &mut TerminalGridCache,
         allow_grid_cache: bool,
@@ -601,7 +626,7 @@ mod tests {
                         ui,
                         rect,
                         term.renderable_content(),
-                        metrics,
+                        viewport,
                         mirror_revision,
                         Some(cache),
                         allow_grid_cache,
@@ -614,25 +639,21 @@ mod tests {
     fn render_grid_pass(
         ctx: &egui::Context,
         term: &mut Term<NoopProxy>,
-        metrics: &GridMetrics,
+        viewport: &GridViewport,
         cache: &mut TerminalGridCache,
         allow_grid_cache: bool,
     ) {
-        render_grid_pass_with_revision(ctx, term, metrics, 0, cache, allow_grid_cache);
+        render_grid_pass_with_revision(ctx, term, viewport, 0, cache, allow_grid_cache);
     }
 
     #[test]
     fn selection_render_invalidates_grid_cache_instead_of_storing_highlight() {
         let ctx = egui::Context::default();
         let mut term = test_term_with_text("hello world");
-        let metrics = GridMetrics {
-            char_width: 8.0,
-            line_height: 16.0,
-            font_id: FontId::monospace(13.0),
-        };
+        let viewport = test_viewport(13.0);
         let mut cache = TerminalGridCache::default();
 
-        render_grid_pass(&ctx, &mut term, &metrics, &mut cache, true);
+        render_grid_pass(&ctx, &mut term, &viewport, &mut cache, true);
         let clean_key = cache.key;
         let clean_shape_count = cache.shapes.len();
         assert!(clean_key.is_some());
@@ -641,14 +662,14 @@ mod tests {
         let mut selection = Selection::new(SelectionType::Simple, Point::new(Line(0), Column(0)), Side::Left);
         selection.update(Point::new(Line(0), Column(4)), Side::Right);
         term.selection = Some(selection);
-        render_grid_pass(&ctx, &mut term, &metrics, &mut cache, false);
+        render_grid_pass(&ctx, &mut term, &viewport, &mut cache, false);
         // The selection is cleared outside the render pass by copy/cut, so a
         // cache primed here would replay the highlight on the next quiet frame.
         assert_eq!(cache.key, None);
         assert!(cache.shapes.is_empty());
 
         term.selection = None;
-        render_grid_pass(&ctx, &mut term, &metrics, &mut cache, true);
+        render_grid_pass(&ctx, &mut term, &viewport, &mut cache, true);
         assert_eq!(cache.key, clean_key);
         assert_eq!(cache.shapes.len(), clean_shape_count);
     }
@@ -714,32 +735,39 @@ mod tests {
     fn grid_cache_invalidates_when_mirror_revision_or_font_size_changes() {
         let ctx = egui::Context::default();
         let mut term = test_term_with_text("tick 00001");
-        let metrics = GridMetrics {
-            char_width: 8.0,
-            line_height: 16.0,
-            font_id: FontId::monospace(13.0),
-        };
+        let viewport = test_viewport(13.0);
         let mut cache = TerminalGridCache::default();
 
-        render_grid_pass_with_revision(&ctx, &mut term, &metrics, 1, &mut cache, true);
+        render_grid_pass_with_revision(&ctx, &mut term, &viewport, 1, &mut cache, true);
         assert_eq!(cache.rebuilds, 1);
 
         // Same mirror revision reuses cached shapes.
-        render_grid_pass_with_revision(&ctx, &mut term, &metrics, 1, &mut cache, true);
+        render_grid_pass_with_revision(&ctx, &mut term, &viewport, 1, &mut cache, true);
         assert_eq!(cache.rebuilds, 1);
 
         // New mirror revision forces rebuild even when allow_grid_cache is true.
-        render_grid_pass_with_revision(&ctx, &mut term, &metrics, 2, &mut cache, true);
+        render_grid_pass_with_revision(&ctx, &mut term, &viewport, 2, &mut cache, true);
         assert_eq!(cache.rebuilds, 2);
 
         // Scaled font size forces rebuild.
-        let scaled = GridMetrics {
-            char_width: 8.0,
-            line_height: 16.0,
-            font_id: FontId::monospace(6.5),
-        };
+        let scaled = test_viewport(6.5);
         render_grid_pass_with_revision(&ctx, &mut term, &scaled, 2, &mut cache, true);
         assert_eq!(cache.rebuilds, 3);
+
+        // Shifted viewport offset or visible range forces rebuild.
+        let shifted = GridViewport {
+            first: GridCell { row0: 1, col0: 2 },
+            ..scaled
+        };
+        render_grid_pass_with_revision(&ctx, &mut term, &shifted, 2, &mut cache, true);
+        assert_eq!(cache.rebuilds, 4);
+
+        let narrowed = GridViewport {
+            visible: TerminalGridSize::new(3, 10),
+            ..shifted
+        };
+        render_grid_pass_with_revision(&ctx, &mut term, &narrowed, 2, &mut cache, true);
+        assert_eq!(cache.rebuilds, 5);
     }
 
     fn first_cached_galley(cache: &TerminalGridCache) -> std::sync::Arc<egui::Galley> {
@@ -759,22 +787,18 @@ mod tests {
         ctx.set_fonts(crate::app::bootstrap::configure_fonts());
         ctx.set_theme(egui::Theme::Dark);
         let mut term = test_term_with_text("cargo test");
-        let metrics = GridMetrics {
-            char_width: 8.0,
-            line_height: 16.0,
-            font_id: FontId::monospace(13.0),
-        };
+        let viewport = test_viewport(13.0);
         let mut cache = TerminalGridCache::default();
 
         // Frame 1: dark theme populates the cache.
         {
             let _dark = ThemeGuard::set(theme::ResolvedTheme::Dark);
-            render_grid_pass(&ctx, &mut term, &metrics, &mut cache, true);
+            render_grid_pass(&ctx, &mut term, &viewport, &mut cache, true);
             assert_eq!(cache.rebuilds, 1);
             let dark_galley = first_cached_galley(&cache);
 
             // Frame 2: steady dark frame reuses the cached shapes.
-            render_grid_pass(&ctx, &mut term, &metrics, &mut cache, true);
+            render_grid_pass(&ctx, &mut term, &viewport, &mut cache, true);
             assert_eq!(cache.rebuilds, 1);
             assert!(std::sync::Arc::ptr_eq(&dark_galley, &first_cached_galley(&cache)));
         }
@@ -790,7 +814,15 @@ mod tests {
                     cache.invalidate();
                     egui::CentralPanel::default().show(ui, |ui| {
                         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(96.0, 64.0));
-                        render_grid(ui, rect, term.renderable_content(), &metrics, 0, Some(&mut cache), true);
+                        render_grid(
+                            ui,
+                            rect,
+                            term.renderable_content(),
+                            &viewport,
+                            0,
+                            Some(&mut cache),
+                            true,
+                        );
                     });
                 })
                 .discard_textures();
@@ -802,7 +834,7 @@ mod tests {
         // cache must miss and rebuild against the new atlas instead of replaying
         // the stale transition-frame shapes.
         let _light = ThemeGuard::set(theme::ResolvedTheme::Light);
-        render_grid_pass(&ctx, &mut term, &metrics, &mut cache, true);
+        render_grid_pass(&ctx, &mut term, &viewport, &mut cache, true);
         assert_eq!(cache.rebuilds, 3);
         let light_after_reset = first_cached_galley(&cache);
         assert!(
@@ -811,7 +843,7 @@ mod tests {
         );
 
         // Frame 5: steady light frame reuses the freshly built shapes.
-        render_grid_pass(&ctx, &mut term, &metrics, &mut cache, true);
+        render_grid_pass(&ctx, &mut term, &viewport, &mut cache, true);
         assert_eq!(cache.rebuilds, 3);
         assert!(std::sync::Arc::ptr_eq(&light_after_reset, &first_cached_galley(&cache)));
     }
@@ -821,23 +853,19 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app::bootstrap::configure_fonts());
         let mut term = test_term_with_text("git status");
-        let metrics = GridMetrics {
-            char_width: 8.0,
-            line_height: 16.0,
-            font_id: FontId::monospace(13.0),
-        };
+        let viewport = test_viewport(13.0);
         let mut cache = TerminalGridCache::default();
 
-        render_grid_pass(&ctx, &mut term, &metrics, &mut cache, true);
+        render_grid_pass(&ctx, &mut term, &viewport, &mut cache, true);
         assert_eq!(cache.rebuilds, 1);
         let before = first_cached_galley(&cache);
 
-        render_grid_pass(&ctx, &mut term, &metrics, &mut cache, true);
+        render_grid_pass(&ctx, &mut term, &viewport, &mut cache, true);
         assert_eq!(cache.rebuilds, 1);
         assert!(std::sync::Arc::ptr_eq(&before, &first_cached_galley(&cache)));
 
         ctx.set_fonts(egui::FontDefinitions::default());
-        render_grid_pass(&ctx, &mut term, &metrics, &mut cache, true);
+        render_grid_pass(&ctx, &mut term, &viewport, &mut cache, true);
         assert_eq!(cache.rebuilds, 2);
         let after = first_cached_galley(&cache);
         assert!(
@@ -845,7 +873,7 @@ mod tests {
             "replacing font definitions must rebuild cached terminal shapes"
         );
 
-        render_grid_pass(&ctx, &mut term, &metrics, &mut cache, true);
+        render_grid_pass(&ctx, &mut term, &viewport, &mut cache, true);
         assert_eq!(cache.rebuilds, 2);
         assert!(std::sync::Arc::ptr_eq(&after, &first_cached_galley(&cache)));
     }
