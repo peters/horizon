@@ -314,13 +314,22 @@ fn view_centered_on(center: [f32; 2], zoom: f32, viewport_size: [f32; 2]) -> Can
 }
 
 fn fit_view(min: [f32; 2], max: [f32; 2], viewport_size: [f32; 2]) -> CanvasViewState {
-    let size = [(max[0] - min[0]).max(1.0), (max[1] - min[1]).max(1.0)];
-    let available = [
-        (viewport_size[0] - 2.0 * FIT_MARGIN).max(1.0),
-        (viewport_size[1] - 2.0 * FIT_MARGIN).max(1.0),
-    ];
+    let width = max[0] - min[0];
+    let height = max[1] - min[1];
+    let available_w = viewport_size[0] - 2.0 * FIT_MARGIN;
+    let available_h = viewport_size[1] - 2.0 * FIT_MARGIN;
     // A fallback never zooms in past the default: a small workspace stays readable in context.
-    let zoom = clamp_canvas_zoom((available[0] / size[0]).min(available[1] / size[1])).min(crate::DEFAULT_CANVAS_ZOOM);
+    // An empty, zero, or non-finite frame or an unusable viewport keeps the default zoom.
+    let zoom = if frame_is_finite(min, max)
+        && width > f32::EPSILON
+        && height > f32::EPSILON
+        && available_w > f32::EPSILON
+        && available_h > f32::EPSILON
+    {
+        clamp_canvas_zoom((available_w / width).min(available_h / height)).min(crate::DEFAULT_CANVAS_ZOOM)
+    } else {
+        crate::DEFAULT_CANVAS_ZOOM
+    };
     view_centered_on(
         [f32::midpoint(min[0], max[0]), f32::midpoint(min[1], max[1])],
         zoom,

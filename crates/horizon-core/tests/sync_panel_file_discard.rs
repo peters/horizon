@@ -195,6 +195,7 @@ fn png_chunk(node_id: &str, request_id: u64, data: &[u8], total_size: u64, last:
         media_type: "image/png".into(),
         outcome: PanelFileOutcome::Ok as i32,
         detail: String::new(),
+        file_name: String::new(),
     }
 }
 
@@ -424,6 +425,7 @@ fn png_chunk_seq(node_id: &str, request_id: u64, seq: u32, data: &[u8], total_si
         last,
         outcome: PanelFileOutcome::Ok as i32,
         detail: String::new(),
+        file_name: String::new(),
     }
 }
 

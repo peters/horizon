@@ -1,7 +1,8 @@
 //! Board view mode (`Local` vs synced `RemoteNode`), restart viewport continuity,
 //! and dismissed-mirror reopen actions.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use egui::{Context, Rect};
 use horizon_core::sync::SyncBoardSummary;
@@ -33,9 +34,32 @@ pub(super) struct LocalViewSnapshot {
     pub camera: CanvasViewState,
 }
 
+#[derive(Clone, Debug)]
+pub(super) enum PendingRemoteWorkspaceSelect {
+    ById {
+        node_id: String,
+        remote_ws_id: String,
+        deadline: Instant,
+    },
+    NewOnNode {
+        node_id: String,
+        existing_remote_ids: HashSet<String>,
+        deadline: Instant,
+    },
+}
+
+impl PendingRemoteWorkspaceSelect {
+    fn deadline(&self) -> Instant {
+        match self {
+            Self::ById { deadline, .. } | Self::NewOnNode { deadline, .. } => *deadline,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct BoardModeState {
     pub mode: BoardViewMode,
+    pub awaiting_home: Option<String>,
     pub user_chose_local: bool,
     pub local_view: Option<LocalViewSnapshot>,
     pub remote_views: HashMap<String, RemoteViewSnapshot>,
@@ -45,7 +69,7 @@ pub(super) struct BoardModeState {
 
 impl BoardModeState {
     pub(super) fn is_local(&self) -> bool {
-        matches!(self.mode, BoardViewMode::Local)
+        matches!(self.mode, BoardViewMode::Local) && self.awaiting_home.is_none()
     }
 
     pub(super) fn active_remote_node(&self) -> Option<&str> {
@@ -57,6 +81,15 @@ impl BoardModeState {
 
     pub(super) fn reset_to_local(&mut self) {
         self.mode = BoardViewMode::Local;
+        self.awaiting_home = None;
+        self.user_chose_local = false;
+        self.last_remote_node = None;
+        self.pending_remote_restore = None;
+    }
+
+    pub(super) fn await_home(&mut self, home_id: String) {
+        self.mode = BoardViewMode::Local;
+        self.awaiting_home = Some(home_id);
         self.user_chose_local = false;
         self.last_remote_node = None;
         self.pending_remote_restore = None;
@@ -157,7 +190,15 @@ impl HorizonApp {
         &self.sync.board_mode.mode
     }
 
+    /// Whether a switch to a saved home waits for that home's first summary.
+    pub(in crate::app) fn is_awaiting_home(&self) -> bool {
+        self.sync.board_mode.awaiting_home.is_some()
+    }
+
     pub(in crate::app) fn is_workspace_visible_in_board_mode(&self, workspace_id: WorkspaceId) -> bool {
+        if self.sync.board_mode.awaiting_home.is_some() {
+            return false;
+        }
         match &self.sync.board_mode.mode {
             BoardViewMode::Local => self.sync.workspace_owner(workspace_id).is_none(),
             BoardViewMode::RemoteNode(node_id) => self
@@ -187,6 +228,9 @@ impl HorizonApp {
     }
 
     pub(in crate::app) fn capture_current_board_mode_view(&mut self) {
+        if self.sync.board_mode.awaiting_home.is_some() {
+            return;
+        }
         match self.sync.board_mode.mode.clone() {
             BoardViewMode::Local => {
                 let active_workspace = self
@@ -246,8 +290,27 @@ impl HorizonApp {
         }
     }
 
+    pub(in crate::app::sync) fn enter_awaiting_home(&mut self, ctx: &Context, home_id: String) {
+        self.dir_picker = None;
+        self.pending_preset_pick = None;
+        self.sync.board_mode.await_home(home_id);
+        self.board.active_workspace = None;
+        self.board.focused = None;
+        if self
+            .fullscreen_panel
+            .is_some_and(|panel_id| !self.is_panel_visible_in_board_mode(panel_id))
+        {
+            self.fullscreen_panel = None;
+        }
+        self.pan_target = None;
+        if let Some(overlay) = &mut self.search_overlay {
+            overlay.mark_dirty();
+        }
+        ctx.request_repaint();
+    }
+
     pub(in crate::app) fn switch_board_view_mode(&mut self, ctx: &Context, next: BoardViewMode) {
-        if self.sync.board_mode.mode == next {
+        if self.sync.board_mode.mode == next && self.sync.board_mode.awaiting_home.is_none() {
             return;
         }
         self.dir_picker = None;
@@ -258,6 +321,7 @@ impl HorizonApp {
             BoardViewMode::Local => None,
             BoardViewMode::RemoteNode(node_id) => Some(node_id.clone()),
         };
+        self.sync.board_mode.awaiting_home = None;
         self.sync.board_mode.user_chose_local = remote_target.is_none();
         if let Some(ref node_id) = remote_target {
             self.sync.board_mode.last_remote_node = Some(node_id.clone());
@@ -437,6 +501,9 @@ impl HorizonApp {
         self.board.active_workspace = Some(ws_id);
         self.board.focused = self.board.workspace(ws_id).and_then(|ws| ws.panels.first().copied());
         self.sync.pending_remote_workspace_select = None;
+        if let Some((pos, size)) = self.workspace_focus_frame(ws_id) {
+            self.pan_to_canvas_pos_aligned(ctx, pos, size, true);
+        }
         self.capture_current_board_mode_view();
         ctx.request_repaint();
         true
@@ -458,18 +525,80 @@ impl HorizonApp {
             self.board.active_workspace = Some(ws_id);
             self.board.focused = self.board.workspace(ws_id).and_then(|ws| ws.panels.first().copied());
             self.sync.pending_remote_workspace_select = None;
+            if let Some((pos, size)) = self.workspace_focus_frame(ws_id) {
+                self.pan_to_canvas_pos_aligned(ctx, pos, size, true);
+            }
             self.capture_current_board_mode_view();
             ctx.request_repaint();
             return;
         }
-        self.sync.pending_remote_workspace_select = Some((
-            node_id.to_owned(),
-            remote_ws_id.to_owned(),
-            std::time::Instant::now() + std::time::Duration::from_secs(15),
-        ));
+        self.sync.pending_remote_workspace_select = Some(PendingRemoteWorkspaceSelect::ById {
+            node_id: node_id.to_owned(),
+            remote_ws_id: remote_ws_id.to_owned(),
+            deadline: Instant::now() + Duration::from_secs(15),
+        });
+    }
+
+    pub(in crate::app) fn queue_new_remote_workspace_reveal(&mut self, node_id: &str) {
+        let existing_remote_ids = self
+            .sync
+            .ws_map
+            .keys()
+            .filter(|(owner, _)| owner == node_id)
+            .map(|(_, remote_id)| remote_id.clone())
+            .collect();
+        self.sync.pending_remote_workspace_select = Some(PendingRemoteWorkspaceSelect::NewOnNode {
+            node_id: node_id.to_owned(),
+            existing_remote_ids,
+            deadline: Instant::now() + Duration::from_secs(15),
+        });
+    }
+
+    fn resolve_awaiting_home_node(&self, local_nid: &str, sum: &SyncBoardSummary, awaiting_id: &str) -> Option<String> {
+        let online_remotes: Vec<_> = sum
+            .nodes
+            .iter()
+            .filter(|n| n.node_id != local_nid && n.online)
+            .collect();
+        match online_remotes.as_slice() {
+            [] => None,
+            [only] => Some(only.node_id.clone()),
+            many => {
+                let saved_name = self
+                    .template_config
+                    .sync
+                    .homes
+                    .iter()
+                    .find(|h| h.id == awaiting_id)
+                    .map(|h| h.name.trim())
+                    .filter(|name| !name.is_empty());
+                if let Some(target_name) = saved_name
+                    && let Some(matched) = many.iter().find(|n| {
+                        let label =
+                            horizon_core::sync::sanitize_label(&n.display_name, horizon_core::sync::MAX_LABEL_CHARS);
+                        label == target_name || n.display_name.trim() == target_name
+                    })
+                {
+                    return Some(matched.node_id.clone());
+                }
+                self.sync
+                    .primary_remote_node(local_nid, sum)
+                    .filter(|nid| many.iter().any(|n| n.node_id == *nid))
+                    .or_else(|| Some(many[0].node_id.clone()))
+            }
+        }
     }
 
     pub(super) fn sync_board_mode_after_reconcile(&mut self, ctx: &Context, local_nid: &str, sum: &SyncBoardSummary) {
+        // Before the early returns: a home start must find its workspace also
+        // when the user left the home board while it waited.
+        self.advance_pending_home_start(ctx, std::time::Instant::now(), Some(sum));
+        if let Some(awaiting_id) = self.sync.board_mode.awaiting_home.clone() {
+            if let Some(target_node) = self.resolve_awaiting_home_node(local_nid, sum, &awaiting_id) {
+                self.switch_board_view_mode(ctx, BoardViewMode::RemoteNode(target_node));
+            }
+            return;
+        }
         if self.sync.board_mode.is_local() {
             if !self.sync.board_mode.user_chose_local
                 && let Some(primary) = self.sync.primary_remote_node(local_nid, sum)
@@ -513,16 +642,47 @@ impl HorizonApp {
                 .workspace(active_ws)
                 .and_then(|ws| ws.panels.first().copied());
         }
-        if let Some((target_node, target_ws, deadline)) = self.sync.pending_remote_workspace_select.clone() {
-            if std::time::Instant::now() > deadline {
+        if let Some(pending) = self.sync.pending_remote_workspace_select.clone() {
+            if Instant::now() > pending.deadline() {
                 self.sync.pending_remote_workspace_select = None;
-            } else if target_node == node_id
-                && let Some(&ws_id) = self.sync.ws_map.get(&(target_node, target_ws))
-                && self.board.workspace(ws_id).is_some()
-            {
-                self.board.active_workspace = Some(ws_id);
-                self.board.focused = self.board.workspace(ws_id).and_then(|ws| ws.panels.first().copied());
-                self.sync.pending_remote_workspace_select = None;
+            } else {
+                let matched_ws = match pending {
+                    PendingRemoteWorkspaceSelect::ById {
+                        node_id: target_node,
+                        remote_ws_id: target_ws,
+                        ..
+                    } if target_node == node_id => self
+                        .sync
+                        .ws_map
+                        .get(&(target_node, target_ws))
+                        .copied()
+                        .filter(|ws_id| self.board.workspace(*ws_id).is_some()),
+                    PendingRemoteWorkspaceSelect::NewOnNode {
+                        node_id: target_node,
+                        existing_remote_ids,
+                        ..
+                    } if target_node == node_id => sum
+                        .workspaces
+                        .iter()
+                        .rev()
+                        .find(|ws| ws.node_id == node_id && !existing_remote_ids.contains(&ws.workspace_id))
+                        .and_then(|ws| {
+                            self.sync
+                                .ws_map
+                                .get(&(node_id.clone(), ws.workspace_id.clone()))
+                                .copied()
+                        })
+                        .filter(|ws_id| self.board.workspace(*ws_id).is_some()),
+                    _ => None,
+                };
+                if let Some(ws_id) = matched_ws {
+                    self.board.active_workspace = Some(ws_id);
+                    self.board.focused = self.board.workspace(ws_id).and_then(|ws| ws.panels.first().copied());
+                    self.sync.pending_remote_workspace_select = None;
+                    if let Some((pos, size)) = self.workspace_focus_frame(ws_id) {
+                        self.pan_to_canvas_pos_aligned(ctx, pos, size, true);
+                    }
+                }
             }
         }
         self.capture_current_board_mode_view();
@@ -564,5 +724,23 @@ impl HorizonApp {
         let _ = self.sync.reconcile(&cfg, &sum, &mut self.board, &self.output_wake);
         let (local_nid, _, _) = cfg.sync.effective_identity();
         self.sync_board_mode_after_reconcile(ctx, &local_nid, &sum);
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn sync_notice_text_for_test(&self) -> Option<&str> {
+        self.sync.notice.as_ref().map(|(text, _)| text.as_str())
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn reconcile_summary_for_test(
+        &mut self,
+        ctx: &Context,
+        local_nid: &str,
+        sum: &SyncBoardSummary,
+    ) {
+        let cfg = self.template_config.clone();
+        let _ = self.sync.reconcile(&cfg, sum, &mut self.board, &self.output_wake);
+        self.sync.cached_summary = Some(sum.clone());
+        self.sync_board_mode_after_reconcile(ctx, local_nid, sum);
     }
 }

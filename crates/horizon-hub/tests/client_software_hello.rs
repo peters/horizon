@@ -186,6 +186,7 @@ fn run_panel_file_requests(ws: &mut Ws) -> (i32, i32, i32) {
             media_type: "image/png".into(),
             outcome: PanelFileOutcome::Ok as i32,
             detail: String::new(),
+            file_name: String::new(),
         }),
     );
     let upload_outcome = recv_matching(ws, |p| match p {

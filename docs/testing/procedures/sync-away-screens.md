@@ -274,9 +274,50 @@ home**, per-home `0600` token isolation, **Unpair**, and relaunch persistence.
    Result: Horizon connects again with the saved token and shows the home board
    with no new pairing code.
 
+### 6.7 AWAY-SWITCH: Switch between saved homes without a Local board flash
+
+1. Pair the isolated away desktop with two synthetic homes (`alpha-home` with one
+   workspace and a terminal, and `beta-home` with zero workspaces). Keep one
+   local workspace on the away desktop. Open **Device Sync** (`A3`) while
+   `alpha-home` shows on the canvas.
+
+   Result: The toolbar control shows `alpha-home` and a round-trip time. The
+   `alpha-home` row is selected in **SHOW IN THIS WINDOW**.
+
+2. Click `beta-home` in **SHOW IN THIS WINDOW**.
+
+   Result: The old mirrors of `alpha-home` go away. While the connection runs,
+   the toolbar control shows `beta-home` with `Connecting…` and never shows
+   `Local`. The `beta-home` row stays selected with `Connecting…`, and the
+   **Local** row is not selected. The canvas shows no local workspace and shows
+   one centered line `Connecting to beta-home…`. When the first live board
+   summary arrives, the window shows the empty board of `beta-home` and the
+   toolbar control shows `beta-home` with a round-trip time.
+
+3. Open **Device Sync** (`A3`) and click `alpha-home` in **SHOW IN THIS WINDOW**.
+
+   Result: The toolbar control shows `alpha-home` with `Connecting…` and never
+   shows `Local`. The canvas shows `Connecting to alpha-home…` and no local
+   workspace until the first live board summary arrives, then shows the
+   workspace and terminal of `alpha-home`.
+
+4. Stop `beta-home`, open **Device Sync** (`A3`), and click `beta-home`.
+
+   Result: The toolbar control shows `beta-home` with `Connecting…`, then the
+   error or offline status for `beta-home`. The window does not fall back to
+   **Local**, the `beta-home` row stays selected, and the canvas shows the
+   status text for `beta-home` (such as `Cannot reach beta-home` or
+   `beta-home is offline`).
+
+5. Start a switch to `beta-home` while it is offline or connecting, then click
+   **Local** in **SHOW IN THIS WINDOW** before a live board summary arrives.
+
+   Result: The window switches to the **Local** board at once, clears the
+   waiting state, and shows the local workspace.
+
 ## 7. Pass criteria
 
-- Tasks `6.1` through `6.6` pass with zero errors, zero visual regressions, and
+- Tasks `6.1` through `6.7` pass with zero errors, zero visual regressions, and
   zero legacy `sync-bearer-token` writes during away pairing, switching,
   unpairing, or relaunch.
 - Blocking and strict Clippy tiers pass on the candidate commit.

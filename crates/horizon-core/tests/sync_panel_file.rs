@@ -525,6 +525,7 @@ fn send_upload_chunk(
         media_type: "application/pdf".into(),
         outcome: PanelFileOutcome::Ok as i32,
         detail: String::new(),
+        file_name: String::new(),
     };
     let EnvelopePayload::PanelFileUploadReply(reply) = exchange(socket, EnvelopePayload::PanelFileUpload(upload))
     else {
@@ -601,7 +602,7 @@ fn sync_subscriber_uploads_a_multichunk_file_and_reports_each_refusal() {
     assert!(wait_until(Duration::from_secs(3), || {
         full.supports_panel_file_upload() && view.supports_panel_file_upload()
     }));
-    let file = || PanelUploadFile::read(&local).expect("checked file");
+    let file = || PanelUploadFile::open(&local, true).expect("checked file");
     let wait = Duration::from_secs(5);
 
     assert_eq!(

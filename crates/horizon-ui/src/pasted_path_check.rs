@@ -12,7 +12,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::time::{Duration, Instant};
 
 use egui::{Context, ViewportId};
-use horizon_core::sync::{MAX_PANEL_FILE_BYTES, PanelUploadFile};
+use horizon_core::sync::PanelUploadFile;
 use horizon_core::{PanelId, PastedPathCandidate, user_home_dir};
 
 /// Maximum time the UI waits for the local `stat` worker before falling back to
@@ -40,6 +40,7 @@ pub(crate) struct PastedPathSubmission {
     pub(crate) kind: PastedTextKind,
     pub(crate) original_text: String,
     pub(crate) candidates: Vec<PastedPathCandidate>,
+    pub(crate) allow_any: bool,
 }
 
 /// Completed check ready for the frame loop to deliver to its panel.
@@ -58,6 +59,7 @@ struct CheckRequest {
     id: u64,
     candidates: Vec<PastedPathCandidate>,
     home_dir: Option<PathBuf>,
+    allow_any: bool,
     repaint_ctx: Context,
 }
 
@@ -120,6 +122,7 @@ impl PastedPathChecker {
             id,
             candidates: submission.candidates,
             home_dir,
+            allow_any: submission.allow_any,
             repaint_ctx: ctx.clone(),
         };
         let send_result = self.worker_tx.as_ref().map(|tx| tx.try_send(request));
@@ -244,17 +247,21 @@ impl PastedPathChecker {
 
 fn run_worker(req_rx: &Receiver<CheckRequest>, res_tx: &mpsc::Sender<CheckResult>) {
     while let Ok(request) = req_rx.recv() {
-        let files = check_all_regular_files(&request.candidates, request.home_dir.as_deref());
+        let files = check_all_regular_files(&request.candidates, request.home_dir.as_deref(), request.allow_any);
         let _ = res_tx.send(CheckResult { id: request.id, files });
         request.repaint_ctx.request_repaint();
     }
 }
 
-fn check_all_regular_files(candidates: &[PastedPathCandidate], home_dir: Option<&Path>) -> Option<Vec<PathBuf>> {
+fn check_all_regular_files(
+    candidates: &[PastedPathCandidate],
+    home_dir: Option<&Path>,
+    allow_any: bool,
+) -> Option<Vec<PathBuf>> {
     let mut resolved = Vec::with_capacity(candidates.len());
     for candidate in candidates {
         let path = candidate.resolve(home_dir)?;
-        if !is_regular_local_file(&path) || !home_would_accept(&path) {
+        if !is_regular_local_file(&path) || !home_would_accept(&path, allow_any) {
             return None;
         }
         resolved.push(path);
@@ -263,9 +270,9 @@ fn check_all_regular_files(candidates: &[PastedPathCandidate], home_dir: Option<
 }
 
 /// The same type, size and empty-file checks that the upload makes before its first send. A file that the home
-/// refuses can never be sent, so its path stays pasted text (for example `~/.bashrc` after `vim `).
-fn home_would_accept(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|meta| meta.len() <= MAX_PANEL_FILE_BYTES) && PanelUploadFile::probe(path).is_ok()
+/// refuses can never be sent, so its path stays pasted text (for example a missing file or a file over the limit).
+fn home_would_accept(path: &Path, allow_any: bool) -> bool {
+    PanelUploadFile::probe(path, allow_any).is_ok()
 }
 
 fn is_regular_local_file(path: &Path) -> bool {
@@ -307,20 +314,40 @@ mod tests {
     fn worker_refuses_files_that_the_home_would_not_accept() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let text = tmp.path().join("notes.txt");
+        let mp4 = tmp.path().join("clip.mp4");
         let empty = tmp.path().join("empty.png");
         let image = tmp.path().join("shot.png");
         std::fs::write(&text, "plain text").expect("write text");
+        std::fs::write(&mp4, b"\x00\x00\x00\x18ftypmp42").expect("write mp4");
         std::fs::write(&empty, b"").expect("write empty");
         std::fs::write(&image, PNG).expect("write image");
 
-        assert!(super::home_would_accept(&image));
-        assert!(!super::home_would_accept(&text));
-        assert!(!super::home_would_accept(&empty));
+        // Older home (allow_any = false): images/PDF only.
+        assert!(super::home_would_accept(&image, false));
+        assert!(!super::home_would_accept(&text, false));
+        assert!(!super::home_would_accept(&mp4, false));
+        assert!(!super::home_would_accept(&empty, false));
         let mixed = [
-            PastedPathCandidate::Absolute(image),
-            PastedPathCandidate::Absolute(text),
+            PastedPathCandidate::Absolute(image.clone()),
+            PastedPathCandidate::Absolute(text.clone()),
         ];
-        assert_eq!(super::check_all_regular_files(&mixed, None), None);
+        assert_eq!(super::check_all_regular_files(&mixed, None, false), None);
+
+        // Capable home (allow_any = true): any regular non-empty file up to 2 GiB.
+        assert!(super::home_would_accept(&image, true));
+        assert!(super::home_would_accept(&text, true));
+        assert!(super::home_would_accept(&mp4, true));
+        assert!(!super::home_would_accept(&empty, true));
+        assert_eq!(
+            super::check_all_regular_files(&mixed, None, true),
+            Some(vec![image, text])
+        );
+
+        let over_2g = tmp.path().join("huge.bin");
+        let f = std::fs::File::create(&over_2g).expect("create huge");
+        f.set_len(horizon_core::sync::MAX_PANEL_UPLOAD_BYTES + 1)
+            .expect("set_len");
+        assert!(!super::home_would_accept(&over_2g, true));
     }
 
     #[test]
@@ -347,6 +374,7 @@ mod tests {
                         PastedPathCandidate::Absolute(file_a.clone()),
                         PastedPathCandidate::HomeRelative(PathBuf::from("doc.pdf")),
                     ],
+                    allow_any: true,
                 },
                 Some(tmp.path().to_path_buf()),
                 Instant::now(),
@@ -372,6 +400,7 @@ mod tests {
                         kind: PastedTextKind::NativeText,
                         original_text: link.display().to_string(),
                         candidates: vec![PastedPathCandidate::Absolute(link.clone())],
+                        allow_any: true,
                     },
                     None,
                     Instant::now(),
@@ -421,6 +450,7 @@ mod tests {
                         kind: PastedTextKind::PrimarySelection,
                         original_text: name.to_owned(),
                         candidates,
+                        allow_any: true,
                     },
                     None,
                     Instant::now(),

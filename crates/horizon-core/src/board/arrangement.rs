@@ -1,5 +1,5 @@
 use crate::layout::{
-    TILE_GAP, WS_COLLISION_GAP, WS_INNER_PAD, ceil_sqrt_usize, tiled_panel_position, usize_to_f32, workspace_slot_width,
+    TILE_GAP, WORKSPACE_GAP, WS_COLLISION_GAP, WS_INNER_PAD, ceil_sqrt_usize, tiled_panel_position, usize_to_f32,
 };
 use crate::panel::{DEFAULT_PANEL_SIZE, PanelId};
 use crate::workspace::{Workspace, WorkspaceId};
@@ -17,6 +17,9 @@ pub use alignment::WorkspaceAlignment;
 pub(crate) use slots::Slot;
 pub use tidy::WorkspaceTidy;
 pub use tidy_plan::{WorkspaceTidyGeometry, WorkspaceTidyPlacement, plan_workspace_tidy_row};
+
+/// Default canvas origin for the first workspace on an empty board.
+pub(crate) const DEFAULT_WORKSPACE_POSITION: [f32; 2] = [0.0, 40.0];
 
 impl Board {
     /// After the workspace `source` was moved, push every overlapping
@@ -300,15 +303,48 @@ impl Board {
         self.panel(id).is_some_and(|panel| panel.visible)
     }
 
-    /// Compute the canvas position for the next workspace so it doesn't
-    /// overlap with existing ones. Uses fixed-width slots so workspaces
-    /// never collide even when fully populated (3 columns).
-    pub(super) fn next_workspace_position(&self) -> [f32; 2] {
-        let mut right_edge: f32 = 0.0;
-        for ws in &self.workspaces {
-            right_edge = right_edge.max(ws.position[0] + workspace_slot_width());
+    /// Compute the canvas position for the next workspace right after the
+    /// rightmost visual workspace frame in `workspace_ids`, separated by
+    /// [`WORKSPACE_GAP`], on the same row (`position[1]`) as that rightmost
+    /// workspace. Using visual frames prevents a stale workspace origin
+    /// (for example after panels moved) from placing a new workspace far to the
+    /// right. Empty workspaces reserve at least one default panel's width so
+    /// spawning their first panel does not collide with the next workspace.
+    /// Returns [`DEFAULT_WORKSPACE_POSITION`] when `workspace_ids` has no
+    /// workspace with a finite frame.
+    #[must_use]
+    pub fn next_workspace_position_in_scope(&self, workspace_ids: &[WorkspaceId]) -> [f32; 2] {
+        let min_empty_width =
+            WS_INNER_PAD + DEFAULT_PANEL_SIZE[0] + 2.0 * super::PANEL_CHROME_PAD + crate::layout::WS_FRAME_PAD;
+        let mut rightmost: Option<[f32; 2]> = None;
+        for &workspace_id in workspace_ids {
+            let Some(workspace) = self.workspace(workspace_id) else {
+                continue;
+            };
+            let Some(frame) = self.workspace_frame_rect(workspace_id) else {
+                continue;
+            };
+            let visual_right = if self.workspace_bounds(workspace_id).is_some() {
+                frame[2]
+            } else {
+                frame[2].max(frame[0] + min_empty_width)
+            };
+            let candidate_x = visual_right + WORKSPACE_GAP;
+            let candidate_y = if workspace.position[1].is_finite() {
+                workspace.position[1]
+            } else {
+                DEFAULT_WORKSPACE_POSITION[1]
+            };
+            if candidate_x.is_finite() && rightmost.is_none_or(|best| candidate_x > best[0]) {
+                rightmost = Some([candidate_x, candidate_y]);
+            }
         }
-        [right_edge, 40.0]
+        rightmost.unwrap_or(DEFAULT_WORKSPACE_POSITION)
+    }
+
+    pub(super) fn next_workspace_position(&self) -> [f32; 2] {
+        let workspace_ids: Vec<_> = self.workspaces.iter().map(|ws| ws.id).collect();
+        self.next_workspace_position_in_scope(&workspace_ids)
     }
 
     pub(super) fn default_panel_position(&self, workspace: WorkspaceId) -> [f32; 2] {

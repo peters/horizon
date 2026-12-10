@@ -175,6 +175,7 @@ fn make_png_chunk(node_id: &str, request_id: u64, seq: u32, data: &[u8], total: 
         media_type: "image/png".into(),
         outcome: PanelFileOutcome::Ok as i32,
         detail: String::new(),
+        file_name: String::new(),
     }
 }
 
@@ -317,7 +318,7 @@ fn sync_upload_latency_measurement() {
     for mib in [4u32, 16u32] {
         let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
         png.resize(usize::try_from(mib).expect("mib") * 1024 * 1024, 0xAB);
-        let file = PanelUploadFile::from_bytes(png).expect("png");
+        let file = PanelUploadFile::from_bytes(png, true).expect("png");
         let start = Instant::now();
         let handle = sub.upload_panel_file("node-home", "panel-1", file).expect("start");
         let saved = handle.recv_timeout(Duration::from_secs(30)).expect("saved");

@@ -840,6 +840,7 @@ message PanelFileChunk {
   string media_type = 8;
   PanelFileOutcome outcome = 9;
   string detail = 10;
+  string file_name = 11;
 }
 
 // Subscriber-to-hub-to-node 1-in-flight pacing acknowledgement for `PanelFileChunk`.

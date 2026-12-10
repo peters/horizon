@@ -358,7 +358,10 @@ impl HorizonApp {
             next.sync.set_device_role(active.role.to_device_role());
         }
         self.ensure_sync_root();
-        self.reset_away_session_state();
+        self.capture_current_board_mode_view();
+        self.remember_shown_board_view(ctx);
+        self.clear_away_session_state();
+        self.enter_awaiting_home(ctx, home_id.to_string());
         self.sync.away.confirm_start_local_home = false;
         (self.sync.away.last_saved_probe_at, self.template_config) = (None, next.clone());
         self.settings_io.save_config(self.config_path.clone(), next.clone());
@@ -393,7 +396,7 @@ impl HorizonApp {
         }
     }
 
-    fn reset_away_session_state(&mut self) {
+    fn clear_away_session_state(&mut self) {
         self.sync.away.confirm_start_local_home = false;
         (
             self.sync.away.pending_pair,
@@ -404,6 +407,10 @@ impl HorizonApp {
         self.sync.dismissed.clear();
         self.sync.dismissed_hydrated = false;
         self.sync.had_live_remote_session = false;
+    }
+
+    fn reset_away_session_state(&mut self) {
+        self.clear_away_session_state();
         self.sync.board_mode.reset_to_local();
     }
 
