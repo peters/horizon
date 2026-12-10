@@ -12,7 +12,7 @@
   and `crates/horizon-ui/src/app/headless/grid_fit.rs`.
 - **Related:** [Conversation view of an agent panel](conversation-view.md),
   [Conversation contract](conversation-contract.md) (`CONV-45` to `CONV-47`,
-  `CONV-53` to `CONV-57`, `CONV-59`),
+  `CONV-53` to `CONV-57`, `CONV-60`),
   [Fixed PTY width test procedure](../testing/procedures/conversation-pty-width.md).
 
 ## Problem
@@ -236,7 +236,7 @@ The work lands in serial pull requests:
    autoscroll (`CONV-56`, `CONV-57`). Default stays `follow_panel`.
 5. **Scaled Terminal view part C (this pull request):** adds short-panel
    vertical viewport scroll, combined scrollback plus `row0` navigation,
-   vertical cursor follow, and search row jumps (`CONV-59`; `CONV-47` moves to
+   vertical cursor follow, and search row jumps (`CONV-60`; `CONV-47` moves to
    `Pass`). Default stays `follow_panel`.
 6. **Settings control and default flip (last):** adds the **Settings > Agents**
    control (hidden when `features.conversation_view` is off), changes the

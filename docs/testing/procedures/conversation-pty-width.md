@@ -15,7 +15,7 @@ owner: peters
 This procedure proves the policy, lifecycle wiring, scaled Terminal view,
 horizontal and short-panel vertical scroll, and cursor follow for
 `features.conversation_pty_width` (`CONV-45` through `CONV-47`, `CONV-53`
-through `CONV-57`, `CONV-59`).
+through `CONV-57`, `CONV-60`).
 
 ## 2. Applicability
 
