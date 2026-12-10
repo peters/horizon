@@ -282,10 +282,8 @@ fn measure_direct_painted_height(
 
 fn assert_known_size_case(ctx: &Context, label: &str, dims: [u32; 2], viewport_w: f32, zoom: f32) {
     let [w, h] = dims;
-    let metrics = ConversationMetrics::for_zoom(zoom, ResolvedTheme::Dark);
-    let col_w = (viewport_w - metrics.scroll_pad_x * 2.0)
-        .max(80.0)
-        .min(metrics.max_column_width);
+    let metrics = ConversationMetrics::for_view(viewport_w, zoom, ResolvedTheme::Dark);
+    let col_w = metrics.column_width;
     let embed = image_embed("tide-chart.png", w, h);
     let doc = doc_with_picture_and_below(embed.clone(), 1);
 
@@ -352,7 +350,7 @@ fn assert_known_size_case(ctx: &Context, label: &str, dims: [u32; 2], viewport_w
 }
 
 fn assert_nested_container_heights(ctx: &Context) {
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = super::metrics_for_test(1.0, ResolvedTheme::Dark);
     let col_w = 420.0_f32;
     let containers: [(&str, BlockBody); 4] = [
         (
@@ -470,13 +468,13 @@ fn cache_known_size_feeds_estimate_after_header_probe_and_panel_resize() {
     let _ = run_view_frame(&ctx, &mut view, &doc, &mut cache, Vec2::new(900.0, 1000.0), 1.0, 1.05);
     assert_eq!(cache.known_size(&AssetRef::new("probed.png")), Some([1200, 800]));
 
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = ConversationMetrics::for_view(384.0, 1.0, ResolvedTheme::Dark);
     let mut vlist = VirtualListState::default();
-    let inputs = block_layout_cache_key(BlockId::new(0), 0, 344.0, 1.0, false, &metrics).inputs;
+    let inputs = block_layout_cache_key(BlockId::new(0), 0, metrics.column_width, 1.0, false, &metrics).inputs;
     vlist.sync_document_with_embed_sizes(&doc, inputs, false, &metrics, |asset| cache.known_size(asset));
     assert_eq!(
         vlist.slots()[0].height,
-        image_embed_total_height(Some([1200, 800]), 344.0, &metrics)
+        image_embed_total_height(Some([1200, 800]), metrics.column_width, &metrics)
     );
 
     let narrow_vp = Vec2::new(384.0, 1000.0);
@@ -499,9 +497,9 @@ fn cache_known_size_feeds_estimate_after_header_probe_and_panel_resize() {
 fn unknown_size_picture_uses_fixed_placeholder_with_bounded_shift_and_zero_anchor_drift() {
     let _guard = with_theme(ResolvedTheme::Dark);
     let ctx = Context::default();
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
-    let fixed_h = 160.0 + IMAGE_CAPTION_HEIGHT + EMBED_FRAME_BORDER_WIDTH * 2.0;
-    assert_eq!(fixed_h, 188.0);
+    let metrics = super::metrics_for_test(1.0, ResolvedTheme::Dark);
+    let fixed_h =
+        160.0 * metrics.picture_scale + (IMAGE_CAPTION_HEIGHT * metrics.zoom).round() + EMBED_FRAME_BORDER_WIDTH * 2.0;
 
     for (col_w, dims) in [(720.0, [1200, 800]), (344.0, [1200, 800]), (720.0, [32, 24])] {
         assert_eq!(image_embed_total_height(None, col_w, &metrics), fixed_h);
@@ -745,7 +743,7 @@ fn placeholder_renders_approved_design_in_both_themes_with_wcag_aa_contrast() {
 
     for resolved in [ResolvedTheme::Dark, ResolvedTheme::Light] {
         let _guard = with_theme(resolved);
-        let metrics = ConversationMetrics::for_zoom(1.0, resolved);
+        let metrics = super::metrics_for_test(1.0, resolved);
         let (fg_soft, fg_dim) = (theme::FG_SOFT(), theme::FG_DIM());
 
         for (name, bg) in [
@@ -806,8 +804,7 @@ fn placeholder_renders_approved_design_in_both_themes_with_wcag_aa_contrast() {
         );
 
         let rects = collect_rects(&full.shapes);
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let r8 = EMBED_CARD_RADIUS as u8;
+        let r8 = super::style::scale_u8(EMBED_CARD_RADIUS, metrics.zoom);
         assert!(rects.iter().any(|(_, r, f, s)| *r == CornerRadius::same(r8)
             && *f == theme::BG_ELEVATED()
             && s.color == theme::BORDER_SUBTLE()));

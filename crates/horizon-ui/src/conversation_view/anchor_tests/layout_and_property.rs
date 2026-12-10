@@ -44,7 +44,7 @@ fn anchor_restores_by_within_fraction_in_same_frame_on_width_and_zoom_change() {
 
     let _ = capture_default(&ctx, &mut clock, wide, &mut view, &doc, options);
     // First jump to block 18 so it is measured at `wide`, then position halfway into it.
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = ConversationMetrics::for_view(wide.x, options.zoom, ResolvedTheme::Dark);
     assert_eq!(
         view.scroll_to_block(BlockId::new(18), BlockAlign::Top),
         ScrollToBlock::Scheduled
@@ -68,9 +68,10 @@ fn anchor_restores_by_within_fraction_in_same_frame_on_width_and_zoom_change() {
     // Narrow panel (layout-context change via LayoutInputs): frame N settles by `within_fraction`
     // in the SAME frame, so frame N+1 has exact 0.0 px shift against frame N.
     let f_n = capture_default(&ctx, &mut clock, narrow, &mut view, &doc, options);
+    let narrow_metrics = ConversationMetrics::for_view(narrow.x, options.zoom, ResolvedTheme::Dark);
     let anchor_n = view
         .virtual_list
-        .capture_anchor(metrics.scroll_pad_top)
+        .capture_anchor(narrow_metrics.scroll_pad_top)
         .expect("anchor after narrow");
     assert_eq!(anchor_n.block_id, BlockId::new(18));
     assert!(
@@ -88,7 +89,7 @@ fn anchor_restores_by_within_fraction_in_same_frame_on_width_and_zoom_change() {
     // Zoom change (1.0 -> 1.5, also a LayoutInputs context change): settles in frame N == frame N+1.
     let zoomed = ConversationViewOptions { zoom: 1.5, ..options };
     let zoom_frame_n = capture_default(&ctx, &mut clock, narrow, &mut view, &doc, zoomed);
-    let z_metrics = ConversationMetrics::for_zoom(1.5, ResolvedTheme::Dark);
+    let z_metrics = ConversationMetrics::for_view(narrow.x, 1.5, ResolvedTheme::Dark);
     let z_anchor = view
         .virtual_list
         .capture_anchor(z_metrics.scroll_pad_top)
@@ -184,7 +185,7 @@ fn follow_tail_stays_at_bottom_in_same_frame_across_every_cause() {
         assert!(view.is_following_tail(), "{label}: view must follow tail");
         let rect_n = find_text_rect(&f_n.shapes, &last_tag).expect("last block must be painted in frame N");
         let scroll_rect = view.last_layout().scroll_rect;
-        let metrics = ConversationMetrics::for_zoom(options.zoom, ResolvedTheme::Dark);
+        let metrics = ConversationMetrics::for_view(size.x, options.zoom, ResolvedTheme::Dark);
         assert!(
             rect_n.max.y <= scroll_rect.max.y + 1.0
                 && rect_n.max.y >= scroll_rect.max.y - metrics.scroll_pad_bottom - 6.0,
@@ -587,7 +588,7 @@ fn anchor_precision_at_24000_lines_and_high_zoom() {
     // U10: 24,000 lines (= 12,000 two-line blocks) at 4x zoom (~4.5M px total height).
     // f64 prefix-sum accumulation keeps anchor restore error well below 0.5 px.
     let zoom = 4.0_f32;
-    let metrics = ConversationMetrics::for_zoom(zoom, ResolvedTheme::Dark);
+    let metrics = crate::conversation_view::metrics_for_test(zoom, ResolvedTheme::Dark);
     let inputs = block_layout_cache_key(BlockId(0), 0, 720.0, 2.0, false, &metrics).inputs;
     let blocks: Vec<Block> = (0..12_000u64)
         .map(|i| Block {

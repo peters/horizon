@@ -21,7 +21,6 @@ use super::image_cache::{
     MAX_UPLOADED_TEXTURES,
 };
 use super::inline::build_inlines_job;
-use super::style::ConversationMetrics;
 use super::{ConversationView, ConversationViewOptions};
 use crate::test_egui::DiscardTextures as _;
 use crate::theme::{self, ResolvedTheme};
@@ -287,7 +286,7 @@ fn missing_image_reprobes_on_bounded_schedule_and_refused_never_reprobes() {
 #[test]
 fn ordered_list_marker_column_keeps_clear_gap_for_multi_digit_numbers() {
     let ctx = test_ctx();
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = super::metrics_for_test(1.0, ResolvedTheme::Dark);
     let mut single_col = 0.0_f32;
     let mut two_digit_col = 0.0_f32;
     let mut three_digit_col = 0.0_f32;
@@ -337,7 +336,7 @@ fn ordered_list_marker_column_keeps_clear_gap_for_multi_digit_numbers() {
 
 #[test]
 fn parenthesized_link_underlines_only_link_text_never_brackets() {
-    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let metrics = super::metrics_for_test(1.0, ResolvedTheme::Dark);
     let url = "https://example.com/tides".to_owned();
     let inlines = vec![
         plain("tracks its depth ("),

@@ -327,12 +327,13 @@ fn status_line_is_single_line_fixed_height_pinned_below_scroll_with_ellipsis() {
         permission_prompt: None,
     };
 
+    let metrics = ConversationMetrics::for_view(size.x, options.zoom, ResolvedTheme::Dark);
     let _ = run_frame_with_events(&ctx, size, Vec::new(), &mut view, &doc, options);
     let short_layout = view.last_layout();
     let short_status = short_layout.status_rect.expect("status line painted");
     assert!((short_status.min.y - short_layout.scroll_rect.max.y).abs() <= 0.5);
     assert!((short_status.max.y - short_layout.full_rect.max.y).abs() <= 0.5);
-    assert!((short_status.height() - 28.0).abs() <= 0.5);
+    assert!((short_status.height() - metrics.status_height).abs() <= 0.5);
     assert_eq!(short_layout.status_rows, 1);
     assert!(!short_layout.status_elided);
 
