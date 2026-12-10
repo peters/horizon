@@ -29,7 +29,7 @@ use horizon_core::picture::valid_picture_dims;
 pub(crate) use super::embed::ImageEmbedPaintState;
 #[cfg(not(test))]
 use super::embed::ImageEmbedPaintState;
-use super::embed::{paint_image_embed, paint_unknown_embed};
+use super::embed::{measure_image_embed_height, measure_unknown_embed_height, paint_image_embed, paint_unknown_embed};
 mod entry;
 mod schedule;
 
@@ -861,6 +861,23 @@ impl EmbedPainter for ConversationImageCache {
 
     fn set_document_revision(&mut self, revision: u64) {
         self.doc_revision = revision;
+    }
+
+    fn measure_embed_height(
+        &self,
+        ui: &mut Ui,
+        embed: &Embed,
+        max_width: f32,
+        metrics: &ConversationMetrics,
+    ) -> Option<f32> {
+        let height = match &embed.kind {
+            EmbedKind::Other(kind_name) => measure_unknown_embed_height(ui, embed, kind_name, max_width, metrics),
+            EmbedKind::Image => {
+                let paint_state = self.paint_state_for(&embed.asset, embed);
+                measure_image_embed_height(ui, embed, max_width, metrics, paint_state)
+            }
+        };
+        Some(height)
     }
 
     fn paint_embed(

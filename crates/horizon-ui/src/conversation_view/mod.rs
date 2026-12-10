@@ -1,9 +1,16 @@
 //! Virtualized egui renderer for [`horizon_conversation::ConversationDocument`].
 //!
 //! Renders structured conversation blocks in a centered 720 pt reading column
-//! with per-block layout caching, follow-the-tail scrolling, scroll stability,
-//! text selection, and pure-data interaction outputs (the widget never mutates
-//! domain state).
+//! with per-block layout caching, follow-the-tail scrolling, same-frame scroll
+//! anchoring, text selection, and pure-data interaction outputs (the widget
+//! never mutates domain state).
+//!
+//! # Scroll invariant
+//!
+//! While the view does not follow the tail, the anchor block stays at the same
+//! screen pixel across any document or layout change in the same frame; while
+//! it follows the tail, the bottom stays at the bottom. Every cause uses the
+//! single [`ScrollAnchor`] capture/restore rule in [`virtual_list`].
 
 mod blocks;
 mod cache;
@@ -14,6 +21,7 @@ mod frame;
 pub mod image_budget;
 pub mod image_cache;
 mod inline;
+mod premeasure;
 mod question;
 pub mod style;
 mod table;
@@ -21,6 +29,8 @@ mod tool_run;
 mod viewport;
 mod virtual_list;
 
+#[cfg(test)]
+mod anchor_tests;
 #[cfg(test)]
 mod chunk_key_tests;
 #[cfg(test)]
@@ -59,16 +69,18 @@ use cache::{BlockLayoutCache, LayoutInputs};
 use chrome::JUMP_TO_LIVE_LABEL;
 #[cfg(test)]
 pub(super) use chrome::lookup_or_layout_status_galley;
-use embed::paint_default_embed_placeholder;
+use embed::{measure_default_embed_placeholder_height, paint_default_embed_placeholder};
 #[cfg(test)]
 use frame::FrameChromeState;
 use style::ConversationMetrics;
 #[cfg(test)]
 use viewport::block_layout_cache_key;
 use viewport::build_vertical_scroll_area;
-use virtual_list::VirtualListState;
+use virtual_list::{ScrollAnchor, VirtualListState};
 
 pub use cache::{DEFAULT_CACHE_CAPACITY, DEFAULT_CACHE_MAX_BYTES, LayoutCacheStats};
+#[allow(unused_imports)]
+pub use virtual_list::{BlockAlign, ScrollToBlock};
 
 /// Maximum number of per-panel tool-run toggle overrides kept in memory.
 pub const MAX_TOGGLED_TOOL_RUNS: usize = 256;
@@ -130,6 +142,9 @@ pub struct ConversationViewOutput {
     /// Total virtualized content height in logical points.
     #[allow(dead_code)]
     pub total_height: f32,
+    /// First block whose bottom edge extends below the top of the scroll viewport.
+    #[allow(dead_code)]
+    pub first_visible_block: Option<BlockId>,
 }
 
 /// Extension point for painting [`Embed`] blocks (for example decoded images).
@@ -141,6 +156,22 @@ pub trait EmbedPainter {
     /// missing-file failures can be re-probed off the UI thread when the
     /// document advances.
     fn set_document_revision(&mut self, _revision: u64) {}
+
+    /// Pure read-only measurement of `embed`'s rendered height in logical points.
+    ///
+    /// Returning `Some(height)` lets [`ConversationView`] pre-measure blocks
+    /// with embeds before painting the viewport without recording visibility or
+    /// scheduling work. Returning `None` skips offscreen pre-measurement for
+    /// custom embed painters and falls back to the same-frame discard safety net.
+    fn measure_embed_height(
+        &self,
+        _ui: &mut Ui,
+        _embed: &Embed,
+        _max_width: f32,
+        _metrics: &ConversationMetrics,
+    ) -> Option<f32> {
+        None
+    }
 
     /// Paint `embed` inside `ui` with at most `max_width` logical points.
     fn paint_embed(
@@ -161,6 +192,16 @@ pub trait EmbedPainter {
 pub struct PlaceholderEmbedPainter;
 
 impl EmbedPainter for PlaceholderEmbedPainter {
+    fn measure_embed_height(
+        &self,
+        ui: &mut Ui,
+        embed: &Embed,
+        max_width: f32,
+        metrics: &ConversationMetrics,
+    ) -> Option<f32> {
+        Some(measure_default_embed_placeholder_height(ui, embed, max_width, metrics))
+    }
+
     fn paint_embed(
         &mut self,
         ui: &mut Ui,
@@ -230,6 +271,16 @@ impl Default for ConversationView {
     fn default() -> Self {
         Self::new(0)
     }
+}
+
+struct ScrollViewportPassOutput {
+    visible_block_count: usize,
+    any_height_changed: bool,
+    first_column_rect: Option<Rect>,
+    painted_y: f32,
+    pre_viewport_anchor: Option<ScrollAnchor>,
+    actual_scroll_y: f32,
+    actual_content_height: f32,
 }
 
 impl ConversationView {
@@ -388,6 +439,12 @@ impl ConversationView {
         self.virtual_list.set_scroll_offset_y(offset);
     }
 
+    /// Pin the scroll position to `block_id` aligned at `align` inside the viewport.
+    #[allow(dead_code)]
+    pub fn scroll_to_block(&mut self, block_id: BlockId, align: BlockAlign) -> ScrollToBlock {
+        self.virtual_list.scroll_to_block(block_id, align)
+    }
+
     /// Return whether a tool run block is currently expanded.
     #[must_use]
     pub fn is_tool_run_expanded(&self, block_id: BlockId, default_expanded: bool) -> bool {
@@ -413,16 +470,21 @@ impl ConversationView {
         options: ConversationViewOptions,
         embed_painter: &mut dyn EmbedPainter,
     ) -> ConversationViewOutput {
-        self.frame_counter = self.frame_counter.saturating_add(1);
-        #[cfg(test)]
-        {
-            self.last_frame_shaped_galleys = 0;
+        let pass_index = ui.ctx().current_pass_index();
+        if pass_index == 0 {
+            self.frame_counter = self.frame_counter.saturating_add(1);
+            #[cfg(test)]
+            {
+                self.last_frame_shaped_galleys = 0;
+            }
         }
         let frame = self.frame_counter;
         let atlas_epoch = crate::typeface::font_atlas_epoch(ui.ctx());
-        self.cache.sync_atlas_epoch(atlas_epoch);
         let resolved_theme = theme::current_theme();
         let metrics = ConversationMetrics::for_zoom(options.zoom, resolved_theme);
+        if self.cache.sync_atlas_epoch(atlas_epoch) {
+            self.virtual_list.invalidate_all_measured(metrics.scroll_pad_top);
+        }
         let full_rect = ui.available_rect_before_wrap();
 
         let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
@@ -431,56 +493,53 @@ impl ConversationView {
         let column_width = rects.column_width;
 
         let mut actions = Vec::new();
-        let mut visible_block_count = 0usize;
-        let mut above_height_delta = 0.0_f32;
-        let mut first_column_rect: Option<Rect> = None;
         let viewport_height = scroll_rect.height().max(1.0);
-        self.virtual_list.sync_viewport_height(viewport_height);
-        let scroll_override = self.virtual_list.take_scroll_override(viewport_height, content_pad_y);
+        self.virtual_list
+            .sync_viewport_height(viewport_height, metrics.scroll_pad_top);
 
         embed_painter.begin_frame(ui.ctx());
         embed_painter.set_document_revision(doc.revision);
-        let scroll_out = ui.scope_builder(
-            egui::UiBuilder::new()
-                .max_rect(scroll_rect)
-                .layout(Layout::top_down(Align::Min)),
-            |ui| {
-                ui.set_clip_rect(ui.clip_rect().intersect(scroll_rect));
-                let scroll = build_vertical_scroll_area(ui, self.id_salt, options.pointer_interactive, scroll_override);
-                scroll.show_viewport(ui, |ui, viewport| {
-                    let (count, delta, col_rect) = self.render_visible_viewport(
-                        ui,
-                        viewport,
-                        scroll_rect.width().max(column_width),
-                        column_width,
-                        frame,
-                        doc,
-                        options,
-                        &metrics,
-                        embed_painter,
-                        &mut actions,
-                    );
-                    visible_block_count = count;
-                    above_height_delta = delta;
-                    first_column_rect = col_rect;
-                    self.reconcile_post_viewport_scroll_intent(ui, &rects);
-                })
-            },
+        let pass_out = self.run_scroll_viewport_pass(
+            ui,
+            &rects,
+            column_width,
+            frame,
+            doc,
+            options,
+            &metrics,
+            embed_painter,
+            content_pad_y,
+            &mut actions,
         );
         embed_painter.end_frame();
 
         if options.pointer_interactive {
             self.apply_tool_run_toggles(&actions, doc);
+            for action in &actions {
+                if let ConversationAction::ToolRunToggled { block_id, .. } = action {
+                    self.virtual_list
+                        .invalidate_block_height(*block_id, metrics.scroll_pad_top);
+                }
+            }
         }
         self.virtual_list.flush_offsets(metrics.block_gap);
+        let user_scroll_delta = pass_out.actual_scroll_y - pass_out.painted_y;
         self.virtual_list.finish_scroll_frame(
-            scroll_out.inner.state.clamped_offset().y,
-            scroll_out.inner.content_size.y,
+            pass_out.actual_scroll_y,
+            pass_out.actual_content_height,
             viewport_height,
             content_pad_y,
-            above_height_delta,
             metrics.tail_threshold,
         );
+        let needs_same_frame_discard = pass_out.any_height_changed
+            && self.reconcile_post_viewport_anchor(
+                pass_out.painted_y,
+                user_scroll_delta,
+                pass_out.pre_viewport_anchor,
+                viewport_height,
+                content_pad_y,
+                metrics.scroll_pad_top,
+            );
 
         let chrome = self.paint_frame_chrome(
             ui,
@@ -491,19 +550,104 @@ impl ConversationView {
             options,
             &metrics,
         );
-        if self.virtual_list.has_pending_scroll() {
+        if needs_same_frame_discard && pass_index == 0 {
+            ui.ctx().request_discard("conversation scroll anchor");
+        } else if self.virtual_list.has_pending_scroll() {
             ui.ctx().request_repaint();
         }
         #[cfg(test)]
-        self.record_test_layout(full_rect, scroll_rect, first_column_rect, chrome);
+        self.record_test_layout(full_rect, scroll_rect, pass_out.first_column_rect, chrome);
         #[cfg(not(test))]
-        let _ = (first_column_rect, chrome);
+        let _ = (pass_out.first_column_rect, chrome);
 
         ConversationViewOutput {
             actions,
             is_at_bottom: self.virtual_list.is_following_tail(),
-            visible_block_count,
+            visible_block_count: pass_out.visible_block_count,
             total_height: self.virtual_list.total_height(),
+            first_visible_block: self.virtual_list.first_visible_block(metrics.scroll_pad_top),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_scroll_viewport_pass(
+        &mut self,
+        ui: &mut Ui,
+        rects: &frame::FrameRects,
+        column_width: f32,
+        frame: u64,
+        doc: &ConversationDocument,
+        options: ConversationViewOptions,
+        metrics: &ConversationMetrics,
+        embed_painter: &mut dyn EmbedPainter,
+        content_pad_y: f32,
+        actions: &mut Vec<ConversationAction>,
+    ) -> ScrollViewportPassOutput {
+        let scroll_rect = rects.scroll_rect;
+        let viewport_height = scroll_rect.height().max(1.0);
+        let full_w = scroll_rect.width().max(column_width);
+        let mut visible_block_count = 0usize;
+        let mut any_height_changed = false;
+        let mut first_column_rect: Option<Rect> = None;
+        let mut painted_y = 0.0_f32;
+        let mut pre_viewport_anchor: Option<ScrollAnchor> = None;
+
+        let scroll_out = ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(scroll_rect)
+                .layout(Layout::top_down(Align::Min)),
+            |ui| {
+                ui.set_clip_rect(ui.clip_rect().intersect(scroll_rect));
+                let converged_y = self.converge_visible_heights_before_paint(
+                    ui,
+                    viewport_height,
+                    full_w,
+                    column_width,
+                    frame,
+                    doc,
+                    options,
+                    metrics,
+                    embed_painter,
+                    content_pad_y,
+                );
+                let scroll_override =
+                    self.virtual_list
+                        .take_scroll_override(viewport_height, content_pad_y, metrics.scroll_pad_top);
+                painted_y = scroll_override.unwrap_or(converged_y);
+                if !self.virtual_list.is_following_tail() && !self.virtual_list.has_active_pin() {
+                    pre_viewport_anchor = self.virtual_list.capture_anchor_at(painted_y, metrics.scroll_pad_top);
+                }
+                let scroll = build_vertical_scroll_area(ui, self.id_salt, options.pointer_interactive, scroll_override);
+                scroll.show_viewport(ui, |ui, viewport| {
+                    let (count, changed, col_rect) = self.render_visible_viewport(
+                        ui,
+                        viewport,
+                        scroll_rect.min.y,
+                        full_w,
+                        column_width,
+                        frame,
+                        doc,
+                        options,
+                        metrics,
+                        embed_painter,
+                        actions,
+                    );
+                    visible_block_count = count;
+                    any_height_changed = changed;
+                    first_column_rect = col_rect;
+                    self.reconcile_post_viewport_scroll_intent(ui, rects);
+                })
+            },
+        );
+
+        ScrollViewportPassOutput {
+            visible_block_count,
+            any_height_changed,
+            first_column_rect,
+            painted_y,
+            pre_viewport_anchor,
+            actual_scroll_y: scroll_out.inner.state.clamped_offset().y,
+            actual_content_height: scroll_out.inner.content_size.y,
         }
     }
 

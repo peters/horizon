@@ -253,7 +253,14 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
   out-of-bounds, inverted or mid-character token ranges, clamps heading levels
   and limits nesting depth and table columns.
 - **Bounded work per frame.** The virtual list lays out and draws only the
-  blocks in view and an overscan band. The block layout cache has two bounds:
+  blocks in view and an overscan band. Slot prefix sums accumulate in `f64`
+  without allocating per frame. Before paint, `premeasure.rs` measures only
+  unmeasured or embed-changed slots in the visible and overscan window,
+  capped at `MAX_PREMEASURE_PASSES` (4) off-screen passes using a read-only
+  `EmbedPainter::measure_embed_height` probe with no file, network, or texture
+  side effects. If a painted height still shifts during pass 0, the frame calls
+  `ctx.request_discard` at most once (on pass 0 only) and never requests
+  continuous idle repaints. The block layout cache has two bounds:
   an entry limit (`DEFAULT_CACHE_CAPACITY`, 256 entries) and a byte budget
   (`DEFAULT_CACHE_MAX_BYTES`, 8 MiB). It evicts the least recently used
   entries above either bound. It does not evict an entry that the current

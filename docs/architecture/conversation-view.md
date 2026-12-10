@@ -308,6 +308,49 @@ the full document in each frame and has no block model.
 - There is no animation loop. The status line changes only when the terminal
   changes.
 
+#### Scroll anchor (`virtual_list` and `premeasure`)
+
+One scroll-anchor rule governs every document and layout change in the desktop
+conversation renderer:
+
+- **Invariant.** While the view does not follow the tail, the anchor block
+  stays at the same screen pixel in the same frame across any document or
+  layout change. While the view follows the tail, the bottom stays at the
+  bottom in the same frame.
+- **One type and one pin.** `ScrollAnchor { block_id, within_px, within_fraction }`
+  with `capture_anchor` and `restore_anchor` in
+  `crates/horizon-ui/src/conversation_view/virtual_list/` handles every cause:
+  a new revision, blocks added above (prepend), blocks removed above
+  (eviction), a height change above the viewport (first measurement, picture
+  header probe or failure, streaming growth, tool-run toggle), a layout-context
+  change (width, zoom, font, or theme change identified solely by
+  `LayoutInputs`, restored by `within_fraction`), and a viewport height change
+  (composer focus growth per `CONV-51` and panel resize).
+- **Same-frame convergence.** Before the `ScrollArea` paints,
+  `premeasure::converge_visible_heights_before_paint` measures any unmeasured
+  or embed-changed visible and overscan blocks off-screen in bounded passes
+  (at most `MAX_PREMEASURE_PASSES = 4`) and resolves the active pin. On a
+  steady frame where all visible and overscan slots are already measured and no
+  embed height changed, the pre-measure step returns at once. If a visible or
+  overscan block still changes height during paint, pass 0 records the exact
+  height, restores the anchor, and calls `ctx.request_discard` once so the
+  same frame settles before presentation.
+- **Sub-pixel and long-transcript precision.** Slot prefix sums accumulate in
+  `f64` (`recompute_offsets`) so a 24,000-line transcript at high zoom avoids
+  `f32` accumulation drift. `viewport.rs` combines `scroll_pad_top`, the
+  `ScrollArea` pixel-rounding residual, and `top_spacer` in `f64` into one top
+  spacer allocation so painted block positions match the anchor to exact zero
+  pixels.
+- **Hooks for paged history.** `VirtualListState::scroll_to_block` (and
+  `ConversationView::scroll_to_block`) accepts `(BlockId, BlockAlign)` and
+  returns `ScrollToBlock::Scheduled` or `ScrollToBlock::NotLoaded` on the same
+  pin without renumbering `BlockId`. `ConversationViewOutput::first_visible_block`
+  reports the first visible `BlockId` for each frame.
+- **Stated limits.** If the anchored block itself is evicted from the loaded
+  document, `restore_anchor` resets the view to the top (`0.0`). On a live
+  width drag, `LayoutInputs` restores the anchor by `within_fraction` within
+  the same block rather than clamping pixel offsets.
+
 ### 5. An away device gets the same blocks
 
 Device Sync gets a new capability, `conversation-v1`. A home workstation that
