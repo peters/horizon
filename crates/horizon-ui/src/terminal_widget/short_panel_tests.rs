@@ -839,6 +839,66 @@ fn shell_never_entered_and_follow_panel_stay_exact_when_short() {
 }
 
 #[test]
+fn manual_scroll_keeps_vertical_follow_when_view_does_not_move_or_stays_in_cursor_band() {
+    let mut harness = ShortPanelHarness::new_snapshot(PanelKind::Claude, true, FIXED_POLICY);
+    let mut buf = String::new();
+    for i in 0..55 {
+        let _ = write!(buf, "ROW-{i:03}\r\n");
+    }
+    // Park the cursor on grid row 23 (zero-based), as a permission prompt does.
+    buf.push_str("\x1b[24;1H");
+    harness
+        .panel
+        .terminal()
+        .expect("term")
+        .feed_static_bytes(buf.as_bytes());
+
+    let size = Vec2::new(
+        panel_width_for_cols(&harness.ctx, 120),
+        panel_height_for_rows(12, FONT_SIZE, false),
+    );
+    let (body, vp0, _) = harness.frame(size, Vec::new());
+    assert_eq!(vp0.max_row0, 18);
+    // The cursor band of a 12-row view is rows [row0 + 4, row0 + 7]: row 23 gives row0 = 16.
+    assert_eq!(vp0.first.row0, 16);
+    assert!(harness.scroll.v_follow());
+    let wheel = |lines: f32| wheel_events(body.center(), Vec2::new(0.0, lines), Modifiers::NONE);
+
+    // Two lines down land on the bottom; row 23 is inside the band [22, 25]: follow stays on.
+    let (_, vp_bottom, _) = harness.frame(size, wheel(-2.0));
+    assert_eq!(vp_bottom.first.row0, 18);
+    assert!(
+        harness.scroll.v_follow(),
+        "a scroll that lands in the cursor band keeps follow"
+    );
+
+    // One more line down does not move the view: follow stays on.
+    let (_, vp_still, _) = harness.frame(size, wheel(-1.0));
+    assert_eq!(vp_still.first.row0, 18);
+    assert_eq!(harness.scrollback(), 0);
+    assert!(harness.scroll.v_follow(), "a write that does not move keeps follow");
+
+    // One line up: band [21, 24] still holds row 23: follow stays on.
+    let (_, vp_up1, _) = harness.frame(size, wheel(1.0));
+    assert_eq!(vp_up1.first.row0, 17);
+    assert!(harness.scroll.v_follow());
+
+    // Two more lines up: band [19, 22] no longer holds row 23: follow turns off.
+    let (_, vp_out, _) = harness.frame(size, wheel(2.0));
+    assert_eq!(vp_out.first.row0, 15);
+    assert!(
+        !harness.scroll.v_follow(),
+        "a scroll that leaves the cursor band turns follow off"
+    );
+
+    // Back into the band without a key: follow returns.
+    let (_, vp_back, _) = harness.frame(size, wheel(-1.0));
+    assert_eq!(vp_back.first.row0, 16);
+    assert!(harness.scroll.v_follow());
+    harness.panel.request_shutdown();
+}
+
+#[test]
 fn narrow_and_short_panel_interplay_bars_diagonal_wheel_and_scrollbar_drag() {
     let mut harness = ShortPanelHarness::new_snapshot(PanelKind::Claude, true, FIXED_POLICY);
     let mut payload = String::new();

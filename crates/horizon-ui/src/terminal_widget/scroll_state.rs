@@ -638,6 +638,7 @@ fn set_rows_raw(
     let (next_offset, next_row0) = combined_to_vertical(target_v, history, max_row0);
     terminal.set_scrollback(next_offset);
     let actual_offset = terminal.scrollback();
+    let moved = actual_offset != before_offset || next_row0 != before_row0;
 
     let updated_row0 = if let Some(state) = scroll_state {
         let was_following = state.vertical.v_follow;
@@ -647,18 +648,17 @@ fn set_rows_raw(
             state.vertical.had_overflow = false;
         } else {
             state.vertical.had_overflow = true;
-            let should_check_target = actual_offset == 0
-                && match reattach {
-                    VerticalReattach::Never => false,
-                    VerticalReattach::IfLandedOnTarget => !was_following,
-                    VerticalReattach::OnBottomCommand => true,
-                };
-            state.vertical.v_follow = if should_check_target {
+            // Follow turns off only when the view goes into scrollback or leaves
+            // the cursor band. A write that does not move the view keeps it.
+            let landed_in_band = actual_offset == 0 && {
                 let cursor_row = terminal
                     .with_renderable_content(|content| u16::try_from(content.cursor.point.line.0.max(0)).unwrap_or(0));
                 band_move(next_row0, visible_rows, max_row0, cursor_row) == next_row0
-            } else {
-                false
+            };
+            state.vertical.v_follow = match reattach {
+                VerticalReattach::Never => false,
+                VerticalReattach::IfLandedOnTarget => landed_in_band || (!moved && was_following),
+                VerticalReattach::OnBottomCommand => landed_in_band,
             };
         }
         Some(state.vertical.row0)
@@ -667,7 +667,7 @@ fn set_rows_raw(
     };
 
     VerticalWriteOutcome {
-        moved: actual_offset != before_offset || next_row0 != before_row0,
+        moved,
         next_row0: updated_row0,
     }
 }
