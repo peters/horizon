@@ -307,23 +307,36 @@ untrusted input.
   and `horizon_core::conversation_assets::resolve_asset` reject every URL scheme
   (`http://`, `https://`, `file://`, `data:`, and other `scheme:` prefixes) and
   network/UNC paths (`//`, `\\`) before touching the filesystem.
-- **Root confinement, agent-sent files, symlink safety, and no existence
-  oracle.** `resolve_asset` and `open_resolved_asset` accept a file only when it
-  matches one of the panel's allowed sources:
+- **Root confinement, own panel uploads, agent-sent files, symlink safety, and
+  no existence oracle.** `resolve_asset` and `open_resolved_asset` accept a
+  file only when it matches one of the panel's allowed sources:
   1. `panel_cwd`, explicit `attached_files`, or `agent_output_dirs` (confined
      within the canonical directory root or, for an attached file, its canonical
      parent directory).
-  2. `agent_sent_files` (files the agent sent in this conversation): a path is
+  2. `panel_upload` (`PanelUploadScope`, in
+     `crates/horizon-core/src/conversation_assets/upload.rs`): complete Device
+     Sync uploads (`is_upload_name`) directly inside this panel's own private
+     upload folder below `horizon/panel-files/node-<digest>/panel-<digest>/` in
+     the user cache folder or legacy `.horizon-panel-files/panel-<digest>/`.
+     The path must be absolute or start with `~/`, must contain no `..`
+     component, must open through `O_DIRECTORY | O_NOFOLLOW` private directories
+     owned by the process user, and must open as a user-owned regular file with
+     `O_NOFOLLOW | O_NONBLOCK` and `fstat` device, inode, owner, and size
+     checks. Every other path inside either private upload tree (another panel's
+     upload folder, unfinished `.part` files, non-upload names, subdirectories,
+     and symlinks) is refused even when `panel_cwd` or `agent_sent_files` would
+     otherwise cover it.
+  3. `agent_sent_files` (files the agent sent in this conversation): a path is
      allowed only when it appeared in an explicit sent-file marker in a
      non-code, non-quote AGENT block of this panel's own conversation (never
      from a PERSON block, tool output, or quoted output), contains no `..`
      segments, expands `~/` only to the home directory of the user that runs
-     the panel (never `~otheruser/`), and passes every other check (regular
-     file, no symlink escape from its own canonical parent directory, size cap,
-     no device or FIFO, no URL). This source is used only to show a downscaled
-     picture in that panel and for **Open**; it never sends the file anywhere,
-     and no other file kind is read (only its metadata for the Unknown kind
-     row).
+     the panel (never `~otheruser/`), stays outside other panels' private upload
+     folders, and passes every other check (regular file, no symlink escape from
+     its own canonical parent directory, size cap, no device or FIFO, no URL).
+     This source is used only to show a downscaled picture in that panel and for
+     **Open**; it never sends the file anywhere, and no other file kind is read
+     (only its metadata for the Unknown kind row).
   Every allowed source resolves the path component by component starting from
   the canonical allowed directory using relative `openat`/`statat`/`readlinkat`
   calls with `O_NOFOLLOW` on Unix (and equivalent component-by-component
@@ -401,16 +414,20 @@ untrusted input.
   anywhere, never reads non-image file contents (only metadata for the Unknown
   kind row), and never grants access from PERSON blocks, tool output, or quoted
   output.
-- **Panel sources and non-blocking resolver-gated Open.** One function in
-  `horizon-core::conversation_assets` (`panel_conversation_asset_roots`) builds
-  a panel's `ConversationAssetRoots` from real panel data:
+- **Panel sources and non-blocking resolver-gated Open.** One shared source in
+  `horizon-core::conversation_assets` (`PanelConversationAssetSource`, reached
+  through `panel_conversation_asset_roots_for_node` on desktop and
+  `SyncPanelRegistration::conversation_assets` on the home publisher) builds a
+  panel's `ConversationAssetRoots` from real panel data:
   1. `panel.launch_cwd` (agent panels keep their original launch directory even
      if the agent changes directory),
   2. `panel.attached_files()` (local file paths dropped, picked, or pasted into
-     that panel via `app/file_drop.rs` or submitted through the conversation
+     that panel through `app/file_drop.rs` or submitted through the conversation
      composer in `app/conversation_composer.rs`, deduplicated and bounded at
-     `MAX_PANEL_ATTACHED_FILES = 128`), and
-  3. `doc.agent_sent_files` (explicit sent-file markers recorded by
+     `MAX_PANEL_ATTACHED_FILES = 128`),
+  3. `panel_upload` (`PanelUploadScope` for `(local_node_id, panel.local_id)`
+     only, always `None` for transient and synced-mirror panels), and
+  4. `doc.agent_sent_files` (explicit sent-file markers recorded by
      `horizon_conversation::document::build` from non-code, non-quote AGENT
      blocks only).
   Each agent panel in Conversation view constructs its `ConversationImageCache`

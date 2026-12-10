@@ -15,6 +15,7 @@ use std::path::{Component, Path, PathBuf};
 
 use horizon_conversation::{AssetRef, DocumentLimits, is_forbidden_asset_char, is_network_or_url_ref};
 
+use super::upload::{UploadResolution, is_inside_private_upload_tree, try_open_upload_asset};
 use super::{AssetResolveError, ConversationAssetRoots, OpenedAsset, ResolvedAsset};
 
 /// Maximum number of relative symlink hops followed inside one allowed root.
@@ -115,6 +116,15 @@ fn open_resolved_asset_with_home(
     }
 
     let trailing_sep = raw.ends_with('/') || raw.ends_with('\\');
+
+    // 0. Private Device Sync upload trees: allow complete uploads of THIS panel only,
+    // and refuse every other path inside either upload tree across all root branches.
+    match try_open_upload_asset(raw, trailing_sep, roots, home_dir, before_final_open) {
+        UploadResolution::Matched(result) => return result,
+        UploadResolution::RefusedPrivateTree => return Err(AssetResolveError::OutsideAllowedRoots),
+        UploadResolution::Outside => {}
+    }
+
     let candidate = build_candidate_path(raw, roots, home_dir)?;
     let mut best_err: Option<AssetResolveError> = None;
 
@@ -128,7 +138,7 @@ fn open_resolved_asset_with_home(
         if let Some(rel) = rel {
             if let Ok(canon_cwd) = std::fs::canonicalize(cwd) {
                 match walk_confined_in_dir(&canon_cwd, rel, trailing_sep, roots.max_bytes, before_final_open) {
-                    Ok(opened) => return Ok(opened),
+                    Ok(opened) => return reject_if_private_upload_tree(opened, roots, home_dir),
                     Err(err) => merge_error(&mut best_err, err),
                 }
             }
@@ -136,7 +146,7 @@ fn open_resolved_asset_with_home(
             && let Some(rel) = strip_dir_prefix_without_io(&candidate.path, &canon_cwd)
         {
             match walk_confined_in_dir(&canon_cwd, rel, trailing_sep, roots.max_bytes, before_final_open) {
-                Ok(opened) => return Ok(opened),
+                Ok(opened) => return reject_if_private_upload_tree(opened, roots, home_dir),
                 Err(err) => merge_error(&mut best_err, err),
             }
         }
@@ -153,7 +163,7 @@ fn open_resolved_asset_with_home(
             continue;
         };
         match walk_confined_in_dir(&canon_dir, rel, trailing_sep, roots.max_bytes, before_final_open) {
-            Ok(opened) => return Ok(opened),
+            Ok(opened) => return reject_if_private_upload_tree(opened, roots, home_dir),
             Err(err) => merge_error(&mut best_err, err),
         }
     }
@@ -178,7 +188,7 @@ fn open_resolved_asset_with_home(
                     roots.max_bytes,
                     before_final_open,
                 ) {
-                    Ok(opened) => return Ok(opened),
+                    Ok(opened) => return reject_if_private_upload_tree(opened, roots, home_dir),
                     Err(err) => merge_error(&mut best_err, err),
                 }
             }
@@ -198,7 +208,7 @@ fn open_resolved_asset_with_home(
                     roots.max_bytes,
                     before_final_open,
                 ) {
-                    Ok(opened) => return Ok(opened),
+                    Ok(opened) => return reject_if_private_upload_tree(opened, roots, home_dir),
                     Err(err) => merge_error(&mut best_err, err),
                 }
             }
@@ -207,6 +217,17 @@ fn open_resolved_asset_with_home(
     }
 
     Err(best_err.unwrap_or(AssetResolveError::OutsideAllowedRoots))
+}
+
+fn reject_if_private_upload_tree(
+    opened: OpenedAsset,
+    roots: &ConversationAssetRoots,
+    home_dir: Option<&Path>,
+) -> Result<OpenedAsset, AssetResolveError> {
+    if is_inside_private_upload_tree(&opened.resolved.canonical_path, roots, home_dir) {
+        return Err(AssetResolveError::OutsideAllowedRoots);
+    }
+    Ok(opened)
 }
 
 fn error_priority(err: AssetResolveError) -> u8 {

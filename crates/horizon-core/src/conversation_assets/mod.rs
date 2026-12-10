@@ -5,7 +5,8 @@
 //!   and UNC/network paths are rejected before touching the filesystem).
 //! - Rejects control and bidi/invisible formatting characters.
 //! - Resolves paths component by component from the canonical allowed root
-//!   (`panel_cwd`, `attached_files`, `agent_output_dirs`, or `agent_sent_files`
+//!   (`panel_cwd`, `attached_files`, `agent_output_dirs`, `panel_upload` for
+//!   this panel's own private Device Sync upload folder, or `agent_sent_files`
 //!   from explicit sent-file markers in an AGENT block of this panel's
 //!   conversation) without following symlinks out of the allowed source or
 //!   touching any path outside it.
@@ -16,6 +17,7 @@
 //!   during header probe and decode.
 
 mod resolve;
+mod upload;
 mod worker;
 
 #[cfg(test)]
@@ -30,6 +32,7 @@ use thiserror::Error;
 use crate::picture::{MAX_PICTURE_FILE_BYTES, PreviewPicture};
 
 pub use resolve::{MAX_SYMLINK_HOPS, open_resolved_asset, resolve_asset, resolve_asset_for_open};
+pub use upload::PanelUploadScope;
 pub use worker::{ConversationImageClient, ConversationImageWorker};
 
 /// Maximum file size in bytes accepted for a conversation image asset (20 MiB).
@@ -47,6 +50,9 @@ pub struct ConversationAssetRoots {
     pub attached_files: Vec<PathBuf>,
     /// Additional known output directories for the agent (for example its image cache).
     pub agent_output_dirs: Vec<PathBuf>,
+    /// Panel-scoped Device Sync upload policy granting read access only to
+    /// complete uploads in this panel's own private upload folder.
+    pub panel_upload: Option<PanelUploadScope>,
     /// Files the agent explicitly sent via sent-file markers in an AGENT block
     /// of this panel's own conversation (populated via
     /// [`horizon_conversation::collect_agent_sent_files`]).
@@ -63,6 +69,7 @@ impl Default for ConversationAssetRoots {
             panel_cwd: None,
             attached_files: Vec::new(),
             agent_output_dirs: Vec::new(),
+            panel_upload: None,
             agent_sent_files: Vec::new(),
             max_bytes: MAX_CONVERSATION_ASSET_BYTES,
         }
@@ -96,6 +103,8 @@ pub struct PanelConversationAssetSource {
     pub launch_cwd: Option<PathBuf>,
     /// Files explicitly attached by the person in this panel.
     pub attached_files: Vec<PathBuf>,
+    /// Panel-scoped Device Sync upload policy for this panel's own private upload folder.
+    pub panel_upload: Option<PanelUploadScope>,
 }
 
 impl PanelConversationAssetSource {
@@ -106,6 +115,7 @@ impl PanelConversationAssetSource {
             allow_local_resolution: false,
             launch_cwd: None,
             attached_files: Vec::new(),
+            panel_upload: None,
         }
     }
 
@@ -116,21 +126,53 @@ impl PanelConversationAssetSource {
             allow_local_resolution: true,
             launch_cwd,
             attached_files,
+            panel_upload: None,
         }
+    }
+
+    /// Attach a [`PanelUploadScope`] to a local panel source.
+    ///
+    /// Has no effect on a [`Self::disallowed`] source so transient and synced-mirror
+    /// panels never gain access to local upload folders.
+    #[must_use]
+    pub fn with_panel_upload(mut self, panel_upload: Option<PanelUploadScope>) -> Self {
+        if self.allow_local_resolution {
+            self.panel_upload = panel_upload;
+        }
+        self
     }
 
     /// Capture the panel-owned asset inputs for one [`crate::Panel`].
     #[must_use]
     pub fn from_panel(panel: &crate::Panel) -> Self {
+        Self::from_panel_with_upload(panel, None)
+    }
+
+    /// Capture the panel-owned asset inputs for one [`crate::Panel`] along with
+    /// its private Device Sync upload folder derived from `(node_id, panel.local_id)`.
+    #[must_use]
+    pub fn from_panel_for_node(panel: &crate::Panel, node_id: &str) -> Self {
         if panel.transient || panel.terminal().is_some_and(crate::Terminal::is_synced_mirror) {
             return Self::disallowed();
         }
-        Self::local(panel.launch_cwd.clone(), panel.attached_files().to_vec())
+        Self::from_panel_with_upload(panel, PanelUploadScope::from_env(node_id, &panel.local_id))
+    }
+
+    /// Capture the panel-owned asset inputs for one [`crate::Panel`] with an
+    /// explicit [`PanelUploadScope`].
+    ///
+    /// Transient and synced-mirror panels always produce [`Self::disallowed`].
+    #[must_use]
+    pub fn from_panel_with_upload(panel: &crate::Panel, panel_upload: Option<PanelUploadScope>) -> Self {
+        if panel.transient || panel.terminal().is_some_and(crate::Terminal::is_synced_mirror) {
+            return Self::disallowed();
+        }
+        Self::local(panel.launch_cwd.clone(), panel.attached_files().to_vec()).with_panel_upload(panel_upload)
     }
 
     /// Build [`ConversationAssetRoots`] for `doc` from this panel source.
     ///
-    /// Both the desktop conversation view (via [`panel_conversation_asset_roots`])
+    /// Both the desktop conversation view (via [`panel_conversation_asset_roots_for_node`])
     /// and the home picture server call this single function so their allowed
     /// roots are identical by construction.
     #[must_use]
@@ -142,6 +184,7 @@ impl PanelConversationAssetSource {
             panel_cwd: self.launch_cwd.clone(),
             attached_files: self.attached_files.clone(),
             agent_output_dirs: Vec::new(),
+            panel_upload: self.panel_upload.clone(),
             agent_sent_files: doc.agent_sent_files.clone(),
             max_bytes: MAX_CONVERSATION_ASSET_BYTES,
         }
@@ -164,6 +207,28 @@ pub fn panel_conversation_asset_roots(
     doc: &horizon_conversation::ConversationDocument,
 ) -> ConversationAssetRoots {
     PanelConversationAssetSource::from_panel(panel).roots_for_document(doc)
+}
+
+/// Build [`ConversationAssetRoots`] for one [`crate::Panel`], including its own
+/// private Device Sync upload folder for `(node_id, panel.local_id)`.
+#[must_use]
+pub fn panel_conversation_asset_roots_for_node(
+    panel: &crate::Panel,
+    doc: &horizon_conversation::ConversationDocument,
+    node_id: &str,
+) -> ConversationAssetRoots {
+    PanelConversationAssetSource::from_panel_for_node(panel, node_id).roots_for_document(doc)
+}
+
+/// Build [`ConversationAssetRoots`] for one [`crate::Panel`] with an explicit
+/// [`PanelUploadScope`].
+#[must_use]
+pub fn panel_conversation_asset_roots_with_upload(
+    panel: &crate::Panel,
+    doc: &horizon_conversation::ConversationDocument,
+    panel_upload: Option<PanelUploadScope>,
+) -> ConversationAssetRoots {
+    PanelConversationAssetSource::from_panel_with_upload(panel, panel_upload).roots_for_document(doc)
 }
 
 /// Typed refusal returned by [`resolve_asset`] and [`open_resolved_asset`].

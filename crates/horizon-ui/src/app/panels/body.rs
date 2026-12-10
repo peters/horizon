@@ -70,6 +70,7 @@ pub(super) struct ConversationBodyContext<'a> {
     pub(super) view: &'a mut ConversationView,
     pub(super) composer: &'a mut ComposerWidgetState,
     pub(super) file_drop_hovered: bool,
+    pub(super) local_node_id: Option<String>,
     pub(super) model_catalog: Option<SyncAgentModelCatalog>,
     pub(super) model_in_use: Option<AgentModelInUse>,
     pub(super) model_change: Option<ModelChangeState>,
@@ -159,6 +160,7 @@ pub(super) fn show_panel_body_contents(
                     conv.view,
                     conv.composer,
                     conv.file_drop_hovered,
+                    conv.local_node_id.as_deref(),
                     conv.model_catalog.as_ref(),
                     conv.model_in_use.as_ref(),
                     conv.model_change.as_ref(),
@@ -395,6 +397,7 @@ impl HorizonApp {
                             let conversation = conversation_repaint.as_ref().and_then(|repaint_hook| {
                                 (panel.effective_view(true) == PanelView::Conversation).then(|| {
                                     let is_local = remote_sync_key.is_none();
+                                    let local_node_id = is_local.then(|| self.template_config.sync.effective_node_id());
                                     let model_catalog = is_local
                                         .then(|| self.sync.agent_model_catalog(Config::to_sync_panel_kind(panel.kind)))
                                         .flatten();
@@ -420,6 +423,7 @@ impl HorizonApp {
                                             .entry(panel_id)
                                             .or_default(),
                                         file_drop_hovered,
+                                        local_node_id,
                                         model_catalog,
                                         model_in_use,
                                         model_change,

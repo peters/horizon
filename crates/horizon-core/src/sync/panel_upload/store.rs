@@ -22,7 +22,7 @@ use uuid::Uuid;
 use super::{DIRECTORY, open_directory};
 
 /// The upload folder of earlier versions, below the home folder. The home writes no new file there.
-pub(in crate::sync) const OLD_UPLOADS: &str = ".horizon-panel-files";
+pub(crate) const OLD_UPLOADS: &str = ".horizon-panel-files";
 const CACHE_FOLDERS: [&str; 2] = ["horizon", "panel-files"];
 const FOLDER_PREFIX: &str = "panel-";
 const NODE_PREFIX: &str = "node-";
@@ -75,7 +75,7 @@ fn user_cache_dir(home: &Path, xdg_cache_home: Option<PathBuf>) -> PathBuf {
 }
 
 /// The folder that holds one folder for each panel with uploads.
-pub(in crate::sync) fn upload_root(home: &Path, xdg_cache_home: Option<PathBuf>) -> PathBuf {
+pub(crate) fn upload_root(home: &Path, xdg_cache_home: Option<PathBuf>) -> PathBuf {
     CACHE_FOLDERS
         .iter()
         .fold(user_cache_dir(home, xdg_cache_home), |p, s| p.join(s))
@@ -83,7 +83,7 @@ pub(in crate::sync) fn upload_root(home: &Path, xdg_cache_home: Option<PathBuf>)
 
 /// The folder name of one panel. The digest keeps case-sensitive wire identities distinct on case-insensitive
 /// filesystems.
-pub(in crate::sync) fn panel_folder(node: &str, panel: &str) -> Result<String, PanelFileOutcome> {
+pub(crate) fn panel_folder(node: &str, panel: &str) -> Result<String, PanelFileOutcome> {
     validate_sync_id(node, "node")
         .and_then(|()| validate_sync_id(panel, "panel"))
         .map_err(|_| PanelFileOutcome::Refused)?;
@@ -96,7 +96,7 @@ pub(in crate::sync) fn panel_folder(node: &str, panel: &str) -> Result<String, P
 
 /// The folder name of one node. Two homes of the same user, for example a desktop and a test home, share the
 /// cache folder, and each home removes panel folders only below its own node folder.
-pub(in crate::sync) fn node_folder(node: &str) -> Result<String, PanelFileOutcome> {
+pub(crate) fn node_folder(node: &str) -> Result<String, PanelFileOutcome> {
     validate_sync_id(node, "node").map_err(|_| PanelFileOutcome::Refused)?;
     let mut folder = String::from(NODE_PREFIX);
     for byte in &Sha256::digest(node)[..16] {
@@ -116,7 +116,7 @@ fn is_panel_folder(name: &str) -> bool {
 }
 
 /// `true` for the name of a complete upload: a generated UUID, with an optional 1..=10 ASCII alphanumeric suffix.
-pub(in crate::sync) fn is_upload_name(name: &str) -> bool {
+pub(crate) fn is_upload_name(name: &str) -> bool {
     match name.split_once('.') {
         None => name.len() == 36 && Uuid::try_parse(name).is_ok(),
         Some((id, ext)) => {
@@ -139,9 +139,13 @@ pub(super) fn part_name(id: Uuid) -> String {
 }
 
 fn owned_directory(dir: &OwnedFd, private: bool) -> Result<(), Errno> {
+    owned_directory_for_uid(dir, private, getuid().as_raw())
+}
+
+fn owned_directory_for_uid(dir: &OwnedFd, private: bool, expected_uid: u32) -> Result<(), Errno> {
     let stat = fstat(dir)?;
     let open_to_others = if private { 0o077 } else { 0o022 };
-    if stat.st_uid != getuid().as_raw() || stat.st_mode & open_to_others != 0 {
+    if stat.st_uid != expected_uid || stat.st_mode & open_to_others != 0 {
         return Err(Errno::ACCESS);
     }
     Ok(())
@@ -173,10 +177,15 @@ fn open_existing_root(root: &Path) -> Option<OwnedFd> {
     Some(dir)
 }
 
-/// Open an existing panel folder below `root` without following any link below the user cache folder.
-pub(super) fn open_existing_panel_folder(root: &Path, folders: [&str; 2]) -> Result<OwnedFd, Errno> {
+/// Open an existing panel folder below `root` without following any link below the user cache folder,
+/// checking ownership against `expected_uid`. Returns the folder handle and its real path.
+pub(crate) fn open_existing_panel_folder_for_uid(
+    root: &Path,
+    folders: [&str; 2],
+    expected_uid: u32,
+) -> Result<(OwnedFd, PathBuf), Errno> {
     let cache = cache_dir_of(root).ok_or(Errno::INVAL)?;
-    let path = cache.canonicalize().map_err(|_| Errno::NOENT)?;
+    let mut path = cache.canonicalize().map_err(|_| Errno::NOENT)?;
     let mut dir = open_directory(&path)?;
     let [node, panel] = folders;
     for (name, private) in [
@@ -186,33 +195,50 @@ pub(super) fn open_existing_panel_folder(root: &Path, folders: [&str; 2]) -> Res
         (panel, true),
     ] {
         dir = openat(&dir, name, DIRECTORY, Mode::empty())?;
-        owned_directory(&dir, private)?;
+        owned_directory_for_uid(&dir, private, expected_uid)?;
+        path.push(name);
     }
-    Ok(dir)
+    Ok((dir, path))
+}
+
+/// Open an existing panel folder below `root` without following any link below the user cache folder.
+pub(super) fn open_existing_panel_folder(root: &Path, folders: [&str; 2]) -> Result<OwnedFd, Errno> {
+    open_existing_panel_folder_for_uid(root, folders, getuid().as_raw()).map(|(dir, _)| dir)
+}
+
+/// The expected real path of `root` (`<canon_cache>/horizon/panel-files`), even before `root` exists.
+pub(crate) fn expected_upload_root(root: &Path) -> Option<PathBuf> {
+    let cache = cache_dir_of(root)?;
+    let base = cache.canonicalize().unwrap_or_else(|_| cache.to_path_buf());
+    Some(base.join(CACHE_FOLDERS[0]).join(CACHE_FOLDERS[1]))
 }
 
 /// The expected path of a panel folder below `root` when `root` has not been created yet.
-pub(super) fn expected_panel_folder(root: &Path, folders: [&str; 2]) -> Option<PathBuf> {
-    let cache = cache_dir_of(root)?;
-    let base = cache.canonicalize().unwrap_or_else(|_| cache.to_path_buf());
+pub(crate) fn expected_panel_folder(root: &Path, folders: [&str; 2]) -> Option<PathBuf> {
     let [node, panel] = folders;
-    Some(
-        base.join(CACHE_FOLDERS[0])
-            .join(CACHE_FOLDERS[1])
-            .join(node)
-            .join(panel),
-    )
+    Some(expected_upload_root(root)?.join(node).join(panel))
+}
+
+/// Open an existing panel folder of earlier versions below `home` without following links inside `home`,
+/// checking ownership against `expected_uid`. Returns the folder handle and its real path.
+pub(crate) fn open_existing_old_panel_folder_for_uid(
+    home: &Path,
+    panel: &str,
+    expected_uid: u32,
+) -> Result<(OwnedFd, PathBuf), Errno> {
+    let mut path = home.canonicalize().map_err(|_| Errno::NOENT)?;
+    let mut dir = open_directory(&path)?;
+    for name in [OLD_UPLOADS, panel] {
+        dir = openat(&dir, name, DIRECTORY, Mode::empty())?;
+        owned_directory_for_uid(&dir, true, expected_uid)?;
+        path.push(name);
+    }
+    Ok((dir, path))
 }
 
 /// Open an existing panel folder of earlier versions below `home` without following links inside `home`.
 pub(super) fn open_existing_old_panel_folder(home: &Path, panel: &str) -> Result<OwnedFd, Errno> {
-    let path = home.canonicalize().map_err(|_| Errno::NOENT)?;
-    let mut dir = open_directory(&path)?;
-    for name in [OLD_UPLOADS, panel] {
-        dir = openat(&dir, name, DIRECTORY, Mode::empty())?;
-        owned_directory(&dir, true)?;
-    }
-    Ok(dir)
+    open_existing_old_panel_folder_for_uid(home, panel, getuid().as_raw()).map(|(dir, _)| dir)
 }
 
 /// Remove one regular upload file of the home user inside an open panel folder handle.

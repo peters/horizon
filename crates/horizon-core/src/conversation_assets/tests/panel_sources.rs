@@ -229,3 +229,63 @@ fn lazy_shared_worker_starts_only_on_first_job_routes_per_client_and_gates_open_
     assert_eq!(open_count.load(Ordering::SeqCst), 1, "only the allowed path may open");
     assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
 }
+
+#[cfg(unix)]
+#[test]
+fn own_upload_symlinked_folder_and_toctou_swap_are_refused() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use crate::conversation_assets::resolve::open_resolved_asset_with_hook;
+    use crate::conversation_assets::{ConversationAssetRoots, PanelUploadScope};
+    use crate::sync::panel_upload::{node_folder, panel_folder, upload_root};
+
+    let temp = TempDir::new().expect("tempdir");
+    let home = temp.path().join("home");
+    let outside = temp.path().join("outside");
+    fs::create_dir_all(&home).expect("mkdir home");
+    fs::create_dir_all(&outside).expect("mkdir outside");
+    let secret = outside.join("secret.png");
+    fs::write(&secret, make_png(8, 8)).expect("write secret");
+
+    let root = upload_root(&home, None);
+    let node_dir = node_folder("node-1").expect("node folder");
+    let panel_dir = panel_folder("node-1", "p1").expect("panel folder");
+    fs::create_dir_all(root.parent().expect("horizon dir")).expect("mkdir horizon");
+    for private_dir in [&root, &root.join(&node_dir)] {
+        fs::create_dir_all(private_dir).expect("mkdir private");
+        fs::set_permissions(private_dir, fs::Permissions::from_mode(0o700)).expect("chmod 0700");
+    }
+
+    let own_panel_path = root.join(&node_dir).join(&panel_dir);
+    let scope = PanelUploadScope::new(Some(root), Some(home.clone()), "node-1", "p1").expect("scope");
+    let mut roots = ConversationAssetRoots::for_panel(None);
+    roots.panel_upload = Some(scope);
+
+    // Replacing the panel upload folder itself with a symlink must be refused.
+    std::os::unix::fs::symlink(&outside, &own_panel_path).expect("symlink panel dir");
+    let fake_in_symlink_dir = own_panel_path.join("11111111-1111-4111-8111-111111111111.png");
+    assert_eq!(
+        resolve_asset(&AssetRef::new(fake_in_symlink_dir.display().to_string()), &roots),
+        Err(AssetResolveError::OutsideAllowedRoots)
+    );
+    fs::remove_file(&own_panel_path).expect("remove symlink panel dir");
+
+    // Create a real private panel upload folder and test TOCTOU swap between statat and openat.
+    fs::create_dir_all(&own_panel_path).expect("mkdir own panel");
+    fs::set_permissions(&own_panel_path, fs::Permissions::from_mode(0o700)).expect("chmod own 0700");
+    let target = own_panel_path.join("22222222-2222-4222-8222-222222222222.png");
+    fs::write(&target, make_png(12, 12)).expect("write target");
+
+    let swap_target = target.clone();
+    let swap_secret = secret.clone();
+    let swapped_to_symlink = open_resolved_asset_with_hook(
+        &AssetRef::new(target.display().to_string()),
+        &roots,
+        Some(&home),
+        &move || {
+            let _ = fs::remove_file(&swap_target);
+            let _ = std::os::unix::fs::symlink(&swap_secret, &swap_target);
+        },
+    );
+    assert_eq!(swapped_to_symlink.err(), Some(AssetResolveError::OutsideAllowedRoots));
+}

@@ -241,6 +241,7 @@ impl HorizonApp {
 
         let mut planned = Vec::with_capacity(b.workspaces.len());
         let mut h = DefaultHasher::new();
+        self.template_config.sync.effective_node_id().hash(&mut h);
         self.attention.version().hash(&mut h);
         self.machine_watch.snapshot.version.hash(&mut h);
         hash_sync_machines(machines, &mut h);
@@ -465,6 +466,7 @@ impl HorizonApp {
                 Some((oid, local_id))
             })
             .collect();
+        let local_node_id = self.template_config.sync.effective_node_id();
         let now_ms = u64::try_from(horizon_core::current_unix_millis()).unwrap_or(0);
         let mut next_published_owners: HashMap<PanelId, (String, u64)> = HashMap::new();
         let mut next_published_briefs: HashMap<String, (AgentBrief, Instant)> = HashMap::new();
@@ -523,6 +525,7 @@ impl HorizonApp {
                     sort_order,
                     att_info,
                     SyncPanelMetaInputs {
+                        local_node_id: &local_node_id,
                         owner,
                         device_ui,
                         brief: brief.as_ref(),
@@ -563,6 +566,7 @@ fn record_throttled_publish<T: Clone + PartialEq>(
 
 #[derive(Clone, Copy)]
 struct SyncPanelMetaInputs<'a> {
+    local_node_id: &'a str,
     owner: Option<(&'a str, u64)>,
     device_ui: Option<&'a crate::device_widget::DeviceUiState>,
     brief: Option<&'a AgentBrief>,
@@ -603,7 +607,7 @@ fn build_sync_panel_registration(
         let kind = Config::to_sync_panel_kind(p.kind);
         let th = p.terminal().map(horizon_core::Terminal::sync_handle);
         let mut reg = SyncPanelRegistration::new(&p.local_id, ws_id, &title, kind, th);
-        reg.conversation_assets = PanelConversationAssetSource::from_panel(p);
+        reg.conversation_assets = PanelConversationAssetSource::from_panel_for_node(p, inputs.local_node_id);
         if let Some(term) = p.terminal() {
             if p.kind != PanelKind::Ssh && p.remote_workspace().is_none() && p.machine().is_none() && !exited {
                 reg.file_working_dir = Some(p.launch_cwd.clone().unwrap_or_else(|| std::path::PathBuf::from(".")));
@@ -649,5 +653,54 @@ impl super::SyncController {
     /// after an async panel start or restart swaps in a new `Terminal` handle).
     pub(in crate::app) fn invalidate_catalog(&mut self) {
         self.cursors.1 = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use horizon_core::{PanelKind, PanelOptions};
+
+    use crate::app::test_support::test_app;
+
+    #[test]
+    fn catalog_conversation_assets_scope_own_upload_and_republish_on_node_id_change() {
+        let (_tmp, mut app) = test_app();
+        app.template_config.sync.node_id = "tide-home-a".into();
+        let ws = app.board.create_workspace("Work");
+        let pid = app
+            .board
+            .create_panel(
+                PanelOptions {
+                    name: Some("Agent".into()),
+                    kind: PanelKind::Claude,
+                    ..PanelOptions::default()
+                },
+                ws,
+            )
+            .expect("create panel");
+        let panel_local_id = app.board.panel(pid).expect("panel").local_id.clone();
+
+        let cat1 = app.next_sync_catalog().expect("initial catalog");
+        let reg1 = cat1.panels.iter().find(|p| p.summary.name == "Agent").expect("agent");
+        let scope1 = reg1
+            .conversation_assets
+            .panel_upload
+            .as_ref()
+            .expect("panel upload scope populated");
+        assert_eq!(scope1.node_id(), "tide-home-a");
+        assert_eq!(scope1.panel_id(), panel_local_id);
+
+        app.template_config.sync.node_id = "tide-home-b".into();
+        let cat2 = app
+            .next_sync_catalog()
+            .expect("republish catalog when local node_id changes");
+        let reg2 = cat2.panels.iter().find(|p| p.summary.name == "Agent").expect("agent");
+        let scope2 = reg2
+            .conversation_assets
+            .panel_upload
+            .as_ref()
+            .expect("updated panel upload scope");
+        assert_eq!(scope2.node_id(), "tide-home-b");
+        assert_eq!(scope2.panel_id(), panel_local_id);
     }
 }

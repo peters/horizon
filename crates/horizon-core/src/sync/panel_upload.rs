@@ -16,11 +16,15 @@ use rustix::fs::{AtFlags, CWD, Mode, OFlags, linkat, openat, unlinkat};
 use rustix::io::Errno;
 use uuid::Uuid;
 
-use self::store::{
-    OLD_UPLOADS, expected_panel_folder, is_upload_name, make_room, open_existing_old_panel_folder,
-    open_existing_panel_folder, open_panel_folder, part_name, remove_upload_file,
+pub(crate) use self::store::{
+    OLD_UPLOADS, expected_panel_folder, expected_upload_root, is_upload_name, node_folder,
+    open_existing_old_panel_folder_for_uid, open_existing_panel_folder_for_uid, panel_folder, upload_root,
 };
-pub(super) use self::store::{UploadKeeper, UploadLimits, node_folder, panel_folder, upload_root};
+pub(super) use self::store::{UploadKeeper, UploadLimits};
+use self::store::{
+    make_room, open_existing_old_panel_folder, open_existing_panel_folder, open_panel_folder, part_name,
+    remove_upload_file,
+};
 
 const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
