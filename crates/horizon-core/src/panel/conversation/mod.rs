@@ -209,6 +209,15 @@ impl Panel {
         }
     }
 
+    /// Request the next older scrollback page above the currently loaded
+    /// conversation history window, if this panel owns a live terminal.
+    pub fn request_older_conversation_page(&mut self, worker: &ConversationWorker) -> PageRequestStatus {
+        let Some(terminal) = self.content.terminal() else {
+            return PageRequestStatus::NoMoreHistory;
+        };
+        self.conversation.request_older_page(terminal, worker)
+    }
+
     /// Whether this panel's conversation view has built and applied the latest
     /// terminal generation with no throttled or in-flight worker rebuilds.
     #[must_use]

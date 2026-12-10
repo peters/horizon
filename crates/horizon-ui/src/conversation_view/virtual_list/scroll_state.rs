@@ -96,7 +96,6 @@ impl VirtualListState {
     /// Built on the same internal scroll pin as anchor restoration so unmeasured
     /// blocks above and at `block_id` settle in the same frame. Returns
     /// [`ScrollToBlock::NotLoaded`] when `block_id` is absent from the loaded slots.
-    #[allow(dead_code)]
     pub fn scroll_to_block(&mut self, block_id: BlockId, align: BlockAlign) -> ScrollToBlock {
         if self.find_slot(block_id).is_none() {
             return ScrollToBlock::NotLoaded;
@@ -108,6 +107,79 @@ impl VirtualListState {
         self.user_scrolled_up_this_frame = false;
         self.active_pin = Some(ScrollPin::Block { block_id, align });
         ScrollToBlock::Scheduled
+    }
+
+    /// Pin the scroll position to the first loaded block at the top of the
+    /// viewport through [`Self::scroll_to_block`].
+    pub fn scroll_to_loaded_top(&mut self) -> ScrollToBlock {
+        let Some(first_id) = self
+            .slots
+            .iter()
+            .find(|slot| slot.height > 0.0)
+            .or_else(|| self.slots.first())
+            .map(|slot| slot.id)
+        else {
+            return ScrollToBlock::NotLoaded;
+        };
+        self.scroll_to_block(first_id, BlockAlign::Top)
+    }
+
+    /// Step the scroll position vertically by `delta_y` strictly through the
+    /// S3 [`ScrollAnchor`] pin (or [`Self::jump_to_latest`] when paging down
+    /// reaches the live bottom), with zero direct offset writes.
+    pub fn scroll_by_page_anchor(
+        &mut self,
+        delta_y: f32,
+        viewport_height: f32,
+        base_viewport_height: f32,
+        content_pad_y: f32,
+        scroll_pad_top: f32,
+        tail_threshold: f32,
+    ) -> bool {
+        if !delta_y.is_finite() || delta_y.abs() <= f32::EPSILON || self.slots.is_empty() {
+            return false;
+        }
+        let max_scroll = (self.total_height + content_pad_y - viewport_height).max(0.0);
+        let base_max_scroll = (self.total_height + content_pad_y - base_viewport_height).max(0.0);
+        if max_scroll <= 1.0 {
+            return false;
+        }
+        let base_y = if let Some(pin_y) = self.resolve_active_pin(viewport_height, content_pad_y, scroll_pad_top) {
+            pin_y
+        } else if self.pending_scroll_to_bottom {
+            base_max_scroll
+        } else if let Some(pending) = self.pending_scroll_offset {
+            pending.clamp(0.0, max_scroll)
+        } else if self.follow_tail && self.last_viewport_height <= 0.0 {
+            base_max_scroll
+        } else {
+            self.scroll_offset_y.clamp(0.0, max_scroll)
+        };
+        let target_y = (base_y + delta_y).clamp(0.0, max_scroll);
+
+        if delta_y > 0.0 && target_y + tail_threshold >= base_max_scroll {
+            if self.follow_tail && base_y + 0.5 >= base_max_scroll {
+                return false;
+            }
+            self.jump_to_latest();
+            return true;
+        }
+        if delta_y < 0.0 && !self.follow_tail && base_y <= 0.5 {
+            return false;
+        }
+        let Some(anchor) = self.capture_anchor_at(target_y, scroll_pad_top) else {
+            return false;
+        };
+        self.follow_tail = false;
+        self.pending_scroll_to_bottom = false;
+        self.pending_explicit_jump = false;
+        self.pending_scroll_offset = None;
+        self.user_scrolled_up_this_frame = false;
+        self.active_pin = Some(ScrollPin::Anchor {
+            anchor,
+            mode: AnchorRestoreMode::ExactPx,
+        });
+        true
     }
 
     /// Resolve an active scroll pin to a clamped vertical scroll offset.

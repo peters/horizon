@@ -276,6 +276,15 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
 - **No file or network access.** The widget opens no file, starts no process
   and makes no network request. It never mutates domain state or writes to a
   terminal.
+- **Navigation-key isolation in Conversation view.** `conversation_view::nav_keys`
+  assigns one owner per frame to `PageUp`, `PageDown`, `Home`, `End`, and their
+  `Ctrl` (or `Cmd` on macOS) variants without `Alt` or `Shift`, and
+  `app/panels/conversation_body.rs` filters those eight chords (including press,
+  repeat, release, and standalone keypad functional events) before forwarding
+  keyboard events to `TerminalView::sync_for_conversation_view`. Zero nav-key
+  bytes reach the PTY in Conversation view even when a card is open or the
+  composer is unfocused, while `Escape` and `Ctrl+C` remain under `StopGuard`
+  and Terminal view keeps its direct PTY forwarding unchanged.
 - **Embeds go through EmbedPainter.** The widget draws embeds only through the
   `EmbedPainter` trait that the application supplies. The default placeholder
   paints fallback text and emits `ConversationAction::EmbedOpenRequested` only
