@@ -169,7 +169,7 @@ fn render_code_header(
                 || {
                     (
                         LayoutJob::single_section(
-                            lang.to_ascii_uppercase(),
+                            lang.to_owned(),
                             typeface::format(&lang_font, lang_color, Weight::Medium),
                         ),
                         Vec::new(),

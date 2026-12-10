@@ -629,7 +629,7 @@ fn code_block_has_no_header_rule_upright_comments_and_muted_list_markers() {
     let lang_label = shapes
         .iter()
         .find_map(|s| match s {
-            Shape::Text(t) if t.galley.job.text == "RUST" => Some(t),
+            Shape::Text(t) if t.galley.job.text == "rust" => Some(t),
             _ => None,
         })
         .expect("language label");
