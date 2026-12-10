@@ -7,7 +7,7 @@ use super::chrome::{
 };
 use super::style::ConversationMetrics;
 use super::viewport::block_layout_cache_key;
-use super::{ConversationView, ConversationViewOptions};
+use super::{ConversationView, ConversationViewOptions, EmbedPainter};
 
 pub(super) struct FrameRects {
     pub(super) scroll_rect: Rect,
@@ -52,6 +52,7 @@ impl ConversationView {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_frame_rects(
         &mut self,
         ui: &Ui,
@@ -59,6 +60,7 @@ impl ConversationView {
         doc: &ConversationDocument,
         options: ConversationViewOptions,
         metrics: &ConversationMetrics,
+        embed_painter: &dyn EmbedPainter,
         content_pad_y: f32,
     ) -> FrameRects {
         let status_height = if options.show_status_line && doc.status.is_some() {
@@ -88,8 +90,13 @@ impl ConversationView {
         let viewport_inputs =
             block_layout_cache_key(BlockId(0), 0, column_width, ui.ctx().pixels_per_point(), false, metrics).inputs;
 
-        self.virtual_list
-            .sync_document(doc, viewport_inputs, options.hide_trailing_question, metrics);
+        self.virtual_list.sync_document_with_embed_sizes(
+            doc,
+            viewport_inputs,
+            options.hide_trailing_question,
+            metrics,
+            |asset| embed_painter.known_image_size(asset),
+        );
         self.virtual_list.sync_expand_tool_runs_by_default(
             doc,
             options.expand_tool_runs_by_default,
