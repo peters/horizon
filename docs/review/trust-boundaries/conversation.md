@@ -267,9 +267,9 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
   blocks in view and an overscan band. Slot prefix sums accumulate in `f64`
   without allocating per frame. Before paint, `premeasure.rs` measures only
   unmeasured or embed-changed slots in the visible and overscan window,
-  capped at `MAX_PREMEASURE_PASSES` (4) off-screen passes using a read-only
-  `EmbedPainter::measure_embed_height` probe with no file, network, or texture
-  side effects. If a painted height still shifts during pass 0, the frame calls
+  capped at `MAX_PREMEASURE_PASSES` (4) off-screen passes using read-only
+  `EmbedPainter::known_image_size` and `EmbedPainter::measure_embed_height`
+  probes with no file, network, or texture side effects. If a painted height still shifts during pass 0, the frame calls
   `ctx.request_discard` at most once (on pass 0 only) and never requests
   continuous idle repaints. The block layout cache has two bounds:
   an entry limit (`DEFAULT_CACHE_CAPACITY`, 256 entries) and a byte budget
@@ -429,7 +429,22 @@ untrusted input.
   factor (`BUDGET_SCALE_STEPS` on `TARGET_SIDE_STEPS` with
   `REDECODE_HYSTERESIS_RATIO = 1.35`) to reach a fixed point; any request that
   still cannot fit waits as a placeholder without requesting idle repaints until
-  room appears. The UI shows the same unavailable label (`"Image unavailable"`)
+  room appears. One total pure function (`visual_for` in
+  `image_cache/entry.rs`, with no wildcard arm) decides the painted visual for
+  every `(entry state, gate phase, dimensions, motion)` combination, and
+  `sync_visible_loading_gates` derives its loading check directly from it.
+  Visible on-screen pictures queued for probe (`QueuedForProbe`, including
+  unknown-size pictures when the probe budget is full), queued for decode
+  (`QueuedForDecode`), `Probing`, `Decoding`, or awaiting upload
+  (`HandoffFrame`, excluding `ReprobingMissing`) run `PlaceholderLoadingGate`
+  so no picture paints an empty `AntiFlashDelay` body for longer than `120 ms`
+  plus one frame, and `sync_visible_loading_gates` schedules at most one
+  bounded `request_repaint_after` per frame (`120 ms` anti-flash delay, `32 ms`
+  shimmer cadence while queued or loading and visible, or one-shot `250 ms`
+  minimum dwell completion), requesting zero gate repaints when missing,
+  settled, failed, `WaitingForBudget`, `RetryWait`, off screen,
+  overscan-clipped, or under reduced motion.
+  The UI shows the same unavailable label (`"Image unavailable"`)
   without **Open** for both `Missing` and `Refused` paths, and strips control
   and bidi/invisible characters while bounding displayed embed file names and
   fallback text to `MAX_EMBED_DISPLAY_TEXT_CHARS` (120) characters.

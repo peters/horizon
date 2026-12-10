@@ -29,12 +29,19 @@ use horizon_core::picture::valid_picture_dims;
 pub(crate) use super::embed::ImageEmbedPaintState;
 #[cfg(not(test))]
 use super::embed::ImageEmbedPaintState;
-use super::embed::{measure_image_embed_height, measure_unknown_embed_height, paint_image_embed, paint_unknown_embed};
+use super::embed::{
+    embed_inner_width, measure_image_embed_height, measure_unknown_embed_height, paint_image_embed_with_on_visible,
+    paint_unknown_embed,
+};
 mod entry;
 mod schedule;
 
-use self::entry::{
-    EntryJobState, EntryPaint, FailureClass, FinalFailure, ImageEntry, UploadedTexture, classify_failure,
+use self::entry::{EntryJobState, FailureClass, FinalFailure, ImageEntry, UploadedTexture, classify_failure};
+#[cfg(test)]
+pub(crate) use self::entry::{
+    GateRepaintPolicy, LOADING_MIN_VISIBLE_SECS, LOADING_SHOW_DELAY_SECS, LoadingGateOutput, LoadingGateStage,
+    MotionMode, PictureDimensions, PictureVisual, PictureVisualState, PlaceholderLoadingGate, repaint_policy_for,
+    visual_for,
 };
 
 use super::image_budget::{MAX_IMAGE_TARGET_SIDE, MIN_IMAGE_TARGET_SIDE};
@@ -155,6 +162,7 @@ pub struct ImageCacheStats {
 struct VisibleRequest {
     hint_size: Option<[u32; 2]>,
     drawn_physical_max_side: u32,
+    painted_on_screen: bool,
 }
 
 /// Stateful, budget-bounded image embed painter for one conversation panel.
@@ -163,6 +171,8 @@ pub struct ConversationImageCache {
     backend: Box<dyn ImageDecodeBackend + Send>,
     clock: Box<dyn Fn() -> Instant + Send>,
     frame_ctx: Option<Context>,
+    frame_time_secs: f64,
+    reduced_motion: bool,
     entries: HashMap<AssetRef, ImageEntry>,
     visible_this_frame: HashMap<AssetRef, VisibleRequest>,
     visible_order: Vec<AssetRef>,
@@ -286,6 +296,8 @@ impl ConversationImageCache {
             backend,
             clock,
             frame_ctx: None,
+            frame_time_secs: 0.0,
+            reduced_motion: false,
             entries: HashMap::new(),
             visible_this_frame: HashMap::new(),
             visible_order: Vec::new(),
@@ -345,6 +357,7 @@ impl ConversationImageCache {
         entry.known_size = Some(size);
         entry.byte_len = None;
         entry.job = EntryJobState::Idle;
+        entry.loading_gate.reset();
         entry.reset_request_rate();
         if cancelled {
             self.stats.cancellations = self.stats.cancellations.saturating_add(1);
@@ -442,6 +455,7 @@ impl ConversationImageCache {
             if !entry.is_failure_phase() {
                 entry.job = EntryJobState::Idle;
             }
+            entry.loading_gate.reset();
         }
         self.texture_bytes_used = 0;
         self.uploaded_texture_count = 0;
@@ -678,10 +692,12 @@ impl ConversationImageCache {
                     failed_at_revision: doc_revision,
                     missing_retries,
                 };
+                entry.loading_gate.reset();
                 entry.uploaded.take()
             }
             FailureClass::Final(failure) => {
                 entry.job = EntryJobState::Failed(failure);
+                entry.loading_gate.reset();
                 entry.uploaded.take()
             }
         }
@@ -799,9 +815,20 @@ impl ConversationImageCache {
         if texture_bytes < old_bytes {
             self.wake_waiting_for_budget();
         }
-        // Request one repaint so the newly uploaded texture paints on the next frame.
-        self.stats.repaint_requests = self.stats.repaint_requests.saturating_add(1);
-        ctx.request_repaint();
+        // Request one repaint so the newly uploaded texture paints on the next
+        // frame, unless the loading placeholder is still finishing its 250 ms
+        // minimum dwell (in which case `sync_visible_loading_gates` schedules
+        // the exact dwell-end wake).
+        let still_dwelling = self.entries.get(asset).is_some_and(|entry| {
+            matches!(
+                entry.paint_state(None, self.frame_time_secs, self.reduced_motion),
+                ImageEmbedPaintState::Placeholder { .. }
+            )
+        });
+        if !still_dwelling {
+            self.stats.repaint_requests = self.stats.repaint_requests.saturating_add(1);
+            ctx.request_repaint();
+        }
         true
     }
 
@@ -810,27 +837,12 @@ impl ConversationImageCache {
         self.paint_state_for(&embed.asset, embed)
     }
 
-    fn paint_state_for(&self, asset: &AssetRef, embed: &Embed) -> ImageEmbedPaintState {
+    pub(super) fn paint_state_for(&self, asset: &AssetRef, embed: &Embed) -> ImageEmbedPaintState {
         let hint_size = valid_picture_dims(embed.width, embed.height);
         let Some(entry) = self.entries.get(asset) else {
-            return ImageEmbedPaintState::Placeholder {
-                known_size: hint_size,
-                byte_len: None,
-            };
+            return entry::missing_paint_state(hint_size, self.reduced_motion);
         };
-        let box_size = entry.known_size.or(hint_size);
-        match entry.paint() {
-            EntryPaint::FailureTile(failure) => ImageEmbedPaintState::Failed(failure),
-            EntryPaint::Picture(texture_id) => ImageEmbedPaintState::Ready {
-                texture_id,
-                file_size: box_size.unwrap_or([1, 1]),
-                byte_len: entry.byte_len,
-            },
-            EntryPaint::Placeholder => ImageEmbedPaintState::Placeholder {
-                known_size: box_size,
-                byte_len: entry.byte_len,
-            },
-        }
+        entry.paint_state(hint_size, self.frame_time_secs, self.reduced_motion)
     }
 }
 
@@ -845,6 +857,8 @@ impl EmbedPainter for ConversationImageCache {
         self.frame_counter = self.frame_counter.saturating_add(1);
         self.uploads_this_frame = 0;
         self.decode_requests_this_frame = 0;
+        self.frame_time_secs = ctx.input(|i| i.time);
+        self.reduced_motion = ctx.global_style().animation_time <= 0.0;
         self.frame_ctx = Some(ctx.clone());
         let ctx_max = u32::try_from(ctx.input(|i| i.max_texture_side)).unwrap_or(MAX_IMAGE_TARGET_SIDE);
         let backend_cap = self
@@ -861,6 +875,10 @@ impl EmbedPainter for ConversationImageCache {
 
     fn set_document_revision(&mut self, revision: u64) {
         self.doc_revision = revision;
+    }
+
+    fn known_image_size(&self, asset: &AssetRef) -> Option<[u32; 2]> {
+        self.entries.get(asset).and_then(|e| e.known_size)
     }
 
     fn measure_embed_height(
@@ -891,7 +909,7 @@ impl EmbedPainter for ConversationImageCache {
         match &embed.kind {
             EmbedKind::Other(kind_name) => paint_unknown_embed(ui, block_id, embed, kind_name, max_width, metrics),
             EmbedKind::Image => {
-                let inner_width = (max_width - 2.0).max(40.0);
+                let inner_width = embed_inner_width(max_width);
                 let ppp = ui.ctx().pixels_per_point().clamp(1.0, 4.0);
                 let hint_size = valid_picture_dims(embed.width, embed.height);
                 let dims = self.entries.get(&embed.asset).and_then(|e| e.known_size).or(hint_size);
@@ -907,6 +925,16 @@ impl EmbedPainter for ConversationImageCache {
                     }
                 };
 
+                if let Some(entry) = self.entries.get_mut(&embed.asset) {
+                    entry.last_used_frame = self.frame_counter;
+                }
+
+                let paint_state = self.paint_state_for(&embed.asset, embed);
+                let out =
+                    paint_image_embed_with_on_visible(ui, block_id, embed, max_width, metrics, paint_state, || {
+                        self.prepare_visible_placeholder_visual(&embed.asset, embed)
+                    });
+
                 self.visible_this_frame
                     .entry(embed.asset.clone())
                     .and_modify(|existing| {
@@ -915,21 +943,18 @@ impl EmbedPainter for ConversationImageCache {
                         if existing.hint_size.is_none() {
                             existing.hint_size = hint_size;
                         }
+                        existing.painted_on_screen |= out.body_visible;
                     })
                     .or_insert_with(|| {
                         self.visible_order.push(embed.asset.clone());
                         VisibleRequest {
                             hint_size,
                             drawn_physical_max_side,
+                            painted_on_screen: out.body_visible,
                         }
                     });
 
-                if let Some(entry) = self.entries.get_mut(&embed.asset) {
-                    entry.last_used_frame = self.frame_counter;
-                }
-
-                let paint_state = self.paint_state_for(&embed.asset, embed);
-                paint_image_embed(ui, block_id, embed, max_width, metrics, paint_state)
+                out.action
             }
         }
     }
@@ -940,6 +965,7 @@ impl EmbedPainter for ConversationImageCache {
         let mut in_flight = self.in_flight_count();
         self.ensure_visible_entries_and_probes(&mut in_flight);
         self.schedule_visible_decodes(&mut in_flight);
+        self.sync_visible_loading_gates();
     }
 }
 

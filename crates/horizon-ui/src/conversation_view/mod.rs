@@ -49,6 +49,8 @@ mod image_cache_tests;
 #[cfg(test)]
 mod perf_tests;
 #[cfg(test)]
+mod picture_placeholder_tests;
+#[cfg(test)]
 mod quiet_blocks_tests;
 #[cfg(test)]
 mod scroll_input_tests;
@@ -163,6 +165,13 @@ pub trait EmbedPainter {
     /// missing-file failures can be re-probed off the UI thread when the
     /// document advances.
     fn set_document_revision(&mut self, _revision: u64) {}
+
+    /// Pure read-only lookup of the known intrinsic `[width, height]` of
+    /// `asset` from the embed cache (if probed or decoded), without mutating
+    /// cache state or scheduling work.
+    fn known_image_size(&self, _asset: &AssetRef) -> Option<[u32; 2]> {
+        None
+    }
 
     /// Pure read-only measurement of `embed`'s rendered height in logical points.
     ///
@@ -550,8 +559,11 @@ impl ConversationView {
         }
         let full_rect = ui.available_rect_before_wrap();
 
+        embed_painter.begin_frame(ui.ctx());
+        embed_painter.set_document_revision(doc.revision);
+
         let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
-        let rects = self.prepare_frame_rects(ui, full_rect, doc, options, &metrics, content_pad_y);
+        let rects = self.prepare_frame_rects(ui, full_rect, doc, options, &metrics, embed_painter, content_pad_y);
         let scroll_rect = rects.scroll_rect;
         let column_width = rects.column_width;
 
@@ -559,9 +571,6 @@ impl ConversationView {
         let viewport_height = scroll_rect.height().max(1.0);
         self.virtual_list
             .sync_viewport_height(viewport_height, metrics.scroll_pad_top);
-
-        embed_painter.begin_frame(ui.ctx());
-        embed_painter.set_document_revision(doc.revision);
         let pass_out = self.run_scroll_viewport_pass(
             ui,
             &rects,
