@@ -31,13 +31,13 @@ fn options() -> TerminalSpawnOptions {
 fn attach(home: &HorizonHome, local_id: &str) -> Terminal {
     let deadline = Instant::now() + TEST_BOUND;
     loop {
-        if let Ok(Some(link)) = crate::panel_holder::linked(home, local_id) {
-            match Terminal::spawn_attached(options(), link.socket, link.hello, link.replay) {
+        match crate::panel_holder::linked(home, local_id) {
+            Ok(Some(link)) => match Terminal::spawn_attached(options(), link.socket, link.hello, link.replay) {
                 Ok(terminal) => return terminal,
                 Err(error) => assert!(Instant::now() < deadline, "a terminal attaches: {error}"),
-            }
-        } else {
-            assert!(Instant::now() < deadline, "a holder answers for {local_id}");
+            },
+            Ok(None) => assert!(Instant::now() < deadline, "a holder answers for {local_id}"),
+            Err(error) => assert!(Instant::now() < deadline, "a holder answers for {local_id}: {error}"),
         }
         thread::sleep(Duration::from_millis(10));
     }
