@@ -144,10 +144,45 @@ Enable `sync.allow_panel_file_fetch` in the home settings and restart the test h
 
    Result: All tests pass. A **Full access** device deletes a saved upload in that panel's private upload folder below `horizon/panel-files/node-<digest>/` in the user cache folder (or the legacy `~/.horizon-panel-files/panel-<digest>/` folder of the same panel) and receives `Deleted`; a second discard returns `NotFound`. Symlinks, `..`, other panels' folders, directories, outside paths, `.part` files, and non-upload filenames return `Refused`. A **View & approve** device receives `Refused`. A home with `sync.allow_panel_file_fetch` off returns `Disabled`. Discarding an in-progress upload cancels it and frees the transfer slot (including with several chunks in flight in the upload window or buffered for an older home). If a cancel or device disconnect races the final chunk after it is forwarded, the hub keeps the relay cancel-pending, swallows upload replies, deletes the saved file on the home when the final reply returns `saved_path`, and replies `Deleted` (or the mapped non-OK outcome / `TimedOut` / `Unavailable`). Disconnecting mid-upload causes the hub to notify a capable home node to drop the partial upload. A home without `panel-file-discard-v1` receives no `PanelFileDiscard` frame and the hub returns `Unavailable`.
 
+### 5.10 `PFILE-10`: Handshake client metadata and refusal diagnostics
+
+1. Run the protocol validation, hub decision-invariance, and refusal log tests:
+
+   ```bash
+   cargo nextest run -p horizon-sync-protocol -- client_info
+   cargo nextest run -p horizon-hub --test client_software_hello
+   cargo nextest run -p horizon-core --lib client_info sync_refusal_logs_distinguish_preview_and_fetch_path_scope_and_client_metadata
+   ```
+
+   Result: All tests pass. `Hello.client_software` (field `9`, max `32` bytes) and
+   `Hello.client_version` (field `10`, max `64` bytes) accept ASCII
+   `[A-Za-z0-9._+-]`, map empty values to `"unknown"`, and replace invalid values
+   with `"invalid"`. Old `Hello` bytes decode cleanly on a new home, and new
+   `Hello` bytes decode cleanly on an old home. Build-commit resolution reports
+   the updated commit after a new commit in a normal checkout, a Git worktree, a
+   detached `HEAD`, or a packed-refs branch, accepts only short hex in
+   `HORIZON_BUILD_COMMIT`, and reports `<version>` only without `.git` or `git`.
+   Sessions that differ only in these fields receive identical access and
+   capability decisions. Panel file refusal logs record `path_scope="working_folder"`
+   for `PanelFilePreview` and `path_scope="home_wide"` for `PanelFileRequest`,
+   with `client_software` and `client_version` and no file path.
+
+2. Start a test home with `horizon home run` and connect an away client. Send a
+   panel file preview request that the home refuses (for example, a path outside
+   the allowed roots or on the refuse list). Read the home log output.
+
+   Result: The connect log line and the refusal log line include
+   `client_software` and `client_version` (`"unknown"` for an older client that
+   omits them). The panel file refusal log line includes `path_scope="working_folder"`
+   for `PanelFilePreview` (or `path_scope="home_wide"` for `PanelFileRequest`)
+   and `reason`, and does not contain the requested file path. Both request paths
+   allow the same roots through `resolve_panel_file_location`; `path_scope` tells
+   which request the client sent.
+
 ## 6. Pass criteria
 
 - Every command in Section 5 exits with status `0`.
-- Requirements `SYNC-54`, `SYNC-56`, `SYNC-57`, `SYNC-59`, `SYNC-60`, `SYNC-99`, `SYNC-102` and `SYNC-105` pass.
+- Requirements `SYNC-54`, `SYNC-56`, `SYNC-57`, `SYNC-59`, `SYNC-60`, `SYNC-99`, `SYNC-102`, `SYNC-105`, and `SYNC-149` pass.
 
 ## 7. Cleanup
 

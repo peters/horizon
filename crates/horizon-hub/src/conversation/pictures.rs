@@ -751,6 +751,7 @@ mod tests {
             device_id.into(),
             node_id.map(str::to_owned),
             caps,
+            crate::session::SessionClientInfo::unknown(),
             Arc::new(AtomicBool::new(false)),
             waker,
         );

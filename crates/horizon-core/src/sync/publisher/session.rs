@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     ConversationPictureRequest, ConversationSubscribe, EnvelopePayload, LineLogBatch, MAX_COORDINATE_MAGNITUDE,
-    MAX_LABEL_CHARS, Ping, RepoCloneCancel, RepoCloneProbeRequest, RepoCloneStart, RepoSearchRequest, ScreenSnapshot,
-    sanitize_label,
+    MAX_LABEL_CHARS, PanelFileRequest, Ping, RepoCloneCancel, RepoCloneProbeRequest, RepoCloneStart, RepoSearchRequest,
+    ScreenSnapshot, sanitize_label,
 };
 
 use super::super::device_video::{VideoCapabilities, video_capabilities_are_stale};
@@ -231,6 +231,33 @@ pub(super) fn handle_repo_probe(ctx: &mut SessionCtx<'_>, req: RepoCloneProbeReq
     }
     if let Some(reply) = ctx.rt.repo_clones.submit_probe(req, Instant::now()) {
         return send_payload(ctx.ws, EnvelopePayload::RepoCloneProbeReply(reply)).is_ok();
+    }
+    true
+}
+
+pub(super) fn handle_panel_file_request(ctx: &mut SessionCtx<'_>, req: PanelFileRequest, scoped: bool) -> bool {
+    if req.node_id != ctx.cfg.node_id {
+        return true;
+    }
+    let allow_enabled = ctx.slot.allow_panel_file_fetch();
+    let registration = allow_enabled.then(|| ctx.file_panel(&req.panel_id)).flatten();
+    let terminal = registration.as_ref().and_then(|p| p.terminal.clone());
+    let cwd = registration.and_then(|p| p.file_working_dir);
+    let client = super::super::panel_file::PanelFileClientMeta::from_pair(
+        ctx.cfg
+            .panel_file_client_lookup
+            .as_ref()
+            .and_then(|f| f(req.request_id)),
+    );
+    let open_ctx = super::super::panel_file::PanelFileOpenContext {
+        allow_enabled,
+        scoped,
+        terminal,
+        cwd,
+        client,
+    };
+    if let Some(chunk) = ctx.rt.panel_files.submit_open(req, open_ctx, Arc::clone(ctx.sync_wake)) {
+        return send_payload(ctx.ws, EnvelopePayload::PanelFileChunk(chunk)).is_ok();
     }
     true
 }

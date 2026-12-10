@@ -1,0 +1,116 @@
+//! Self-declared `Hello` client metadata carried on a hub session for diagnostic logs only.
+//!
+//! These fields are untrusted peer-supplied strings sanitized at the protocol boundary.
+//! They must never take part in access control, capability negotiation, or protocol branching.
+
+use std::collections::HashSet;
+
+use horizon_sync_protocol::{
+    CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
+    CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_CONVERSATION_EPOCH_V1,
+    CAPABILITY_CONVERSATION_PICTURES_V1, CAPABILITY_CONVERSATION_V1, CAPABILITY_DEVICE_FRAMES_V1,
+    CAPABILITY_DEVICE_SELF_REVOKE_V1, CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1,
+    CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_NETWORK_SHARE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
+    CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
+    CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PANEL_RESTART_V1, CAPABILITY_REPO_CLONE_V1, CLIENT_INFO_UNKNOWN,
+    DeviceRole, Hello, MAX_CLIENT_SOFTWARE_BYTES, MAX_CLIENT_VERSION_BYTES, sanitize_client_info_for_log,
+};
+
+use super::SessionSlot;
+use crate::DeviceInfo;
+
+/// Negotiate `Welcome` and peer capability sets from `Hello`.
+///
+/// Deliberately ignores `hello.client_software` and `hello.client_version`.
+pub(super) fn negotiate_capabilities(
+    dev: &DeviceInfo,
+    hello: &Hello,
+    store_id: &str,
+    node_opt: Option<&str>,
+    #[cfg(any(test, feature = "test-support"))] welcome_override: Option<&[String]>,
+) -> (Vec<String>, HashSet<String>) {
+    let mut caps = vec![
+        "line_log_v2".into(),
+        "paged_scrollback_v2".into(),
+        CAPABILITY_BOARD_ACTIONS_V1.into(),
+        CAPABILITY_BROWSER_ENGINE_V1.into(),
+        CAPABILITY_BROWSER_FRAMES_V1.into(),
+        CAPABILITY_BROWSER_HOST_REF_V1.into(),
+        CAPABILITY_BROWSER_VIDEO_V1.into(),
+        CAPABILITY_CONVERSATION_V1.into(),
+        CAPABILITY_CONVERSATION_EPOCH_V1.into(),
+        CAPABILITY_CONVERSATION_PICTURES_V1.into(),
+        CAPABILITY_DEVICE_FRAMES_V1.into(),
+        CAPABILITY_DEVICE_SELF_REVOKE_V1.into(),
+        CAPABILITY_DEVICE_VIDEO_V1.into(),
+        CAPABILITY_FOLDER_LIST_V1.into(),
+        CAPABILITY_NETWORK_SHARE_V1.into(),
+        CAPABILITY_PANEL_FILE_FETCH_V1.into(),
+        CAPABILITY_PANEL_RESTART_V1.into(),
+        CAPABILITY_REPO_CLONE_V1.into(),
+    ];
+    if dev.role == DeviceRole::Full && !dev.node_id.is_empty() {
+        caps.push(CAPABILITY_NODE_PUBLISH_GRANT_V1.into());
+    }
+    let mut peer_caps: HashSet<String> = hello.capabilities.iter().cloned().collect();
+    if node_opt.is_some() || hello.known_store_id != store_id {
+        peer_caps.remove(CAPABILITY_INPUT_STATUS_RECONCILE_V1);
+    } else if peer_caps.contains(CAPABILITY_INPUT_STATUS_RECONCILE_V1) {
+        caps.push(CAPABILITY_INPUT_STATUS_RECONCILE_V1.into());
+    }
+    if peer_caps.contains(CAPABILITY_PANEL_FILE_TRANSFER_V1) {
+        caps.push(CAPABILITY_PANEL_FILE_TRANSFER_V1.into());
+        if peer_caps.contains(CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1) {
+            caps.push(CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1.into());
+        }
+    }
+    if peer_caps.contains(CAPABILITY_PANEL_FILE_DISCARD_V1) {
+        caps.push(CAPABILITY_PANEL_FILE_DISCARD_V1.into());
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(override_caps) = welcome_override {
+        caps = override_caps.to_vec();
+    }
+    (caps, peer_caps)
+}
+
+/// Sanitized client software name and version kept on a [`SessionSlot`] for logs only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SessionClientInfo {
+    pub(crate) software: String,
+    pub(crate) version: String,
+}
+
+impl SessionClientInfo {
+    #[must_use]
+    pub(crate) fn from_hello(hello: &Hello) -> Self {
+        Self {
+            software: sanitize_client_info_for_log(&hello.client_software, MAX_CLIENT_SOFTWARE_BYTES).to_string(),
+            version: sanitize_client_info_for_log(&hello.client_version, MAX_CLIENT_VERSION_BYTES).to_string(),
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn unknown() -> Self {
+        Self {
+            software: CLIENT_INFO_UNKNOWN.to_string(),
+            version: CLIENT_INFO_UNKNOWN.to_string(),
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn as_pair(&self) -> (String, String) {
+        (self.software.clone(), self.version.clone())
+    }
+}
+
+pub(crate) fn log_connected(slot: &SessionSlot) {
+    tracing::info!(
+        device_id = %slot.device_id,
+        role = ?slot.role,
+        node_id = slot.node_id.as_deref().unwrap_or(""),
+        client_software = %slot.client.software,
+        client_version = %slot.client.version,
+        "sync session connected"
+    );
+}

@@ -145,7 +145,13 @@ candidate, and WebSocket frame from a network peer is untrusted input.
 ## Untrusted: multi-node publications, terminal logs, inputs, database paths, and deployment CLI inputs
 
 - **Each node owns only its granted `node_id`.** `Hello` must match the exact
-  `device_id` and `role` of the authenticated device record. A
+  `device_id` and `role` of the authenticated device record. `SessionSlot` keeps
+  the boundary-validated `client_software` and `client_version` from `Hello`
+  (`"unknown"` when omitted, `"invalid"` when invalid, `SYNC-149`) for diagnostic
+  logs only: the hub logs them on session connect and on refused or failed panel
+  file, upload, discard, folder list, and repository clone requests without
+  logging private paths, and never uses them for access control, capability
+  negotiation, or protocol branching. A
   `DeviceRole::Full` device with a non-empty `dev.node_id` may open both a
   publisher session (`hello.node_id == dev.node_id`) and a subscriber session
   (`hello.node_id.is_empty()`) with the same `device_id` and bearer token; any

@@ -179,6 +179,7 @@ fn mk_hello(device_id: &str, node_id: &str, role: DeviceRole) -> Hello {
             CAPABILITY_BROWSER_HOST_REF_V1.into(),
         ],
         known_store_id: String::new(),
+        ..Default::default()
     }
 }
 

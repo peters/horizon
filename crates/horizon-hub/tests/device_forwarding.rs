@@ -177,6 +177,7 @@ fn mk_hello(device_id: &str, node_id: &str, role: DeviceRole) -> Hello {
         role: role as i32,
         capabilities: vec![CAPABILITY_DEVICE_FRAMES_V1.into()],
         known_store_id: String::new(),
+        ..Default::default()
     }
 }
 
