@@ -83,6 +83,7 @@ pub(super) struct SyncController {
     pending_identity_persist: Option<(String, String)>,
     worker: (Option<Sender<CtrlMsg>>, Option<Receiver<CtrlEvent>>),
     home_service: Option<Arc<Mutex<SyncHomeService>>>,
+    home_agent_models: Option<horizon_core::sync::AgentModelReader>,
     pub(in crate::app::sync) home: HomeUiState,
     pub_sub: OldPair,
     cursors: (u64, Option<u64>, Option<Instant>, Option<String>),
@@ -152,7 +153,7 @@ impl SyncController {
     /// home mode is not active.
     pub(in crate::app) fn ensure_local_agent_models(&mut self) {
         #[cfg(not(test))]
-        if self.home_service.is_none() && self.local_agent_models.is_none() {
+        if self.home_service.is_none() && !self.home.is_starting() && self.local_agent_models.is_none() {
             self.local_agent_models = Some(horizon_core::sync::AgentModelCache::start());
         }
         #[cfg(test)]
@@ -160,6 +161,11 @@ impl SyncController {
     }
 
     /// The model catalog of one agent kind that this home publishes.
+    ///
+    /// In Device Sync home mode, reads directly from the home publisher's
+    /// lock-isolated [`horizon_core::sync::AgentModelReader`] outside
+    /// `Mutex<SyncHomeService>`, so a contended home-service lock is never
+    /// misread as an absent catalog.
     pub(in crate::app) fn agent_model_catalog(
         &self,
         kind: horizon_core::sync::SyncPanelKind,
@@ -168,9 +174,13 @@ impl SyncController {
         if let Some(catalog) = self.test_agent_catalogs.iter().find(|c| c.kind == kind as i32) {
             return Some(catalog.clone());
         }
-        self.home_service
+        if self.home_service.is_some() {
+            return self.home_agent_models.as_ref().and_then(|reader| reader.catalog(kind));
+        }
+        self.pub_sub
+            .0
             .as_ref()
-            .and_then(|home| home.try_lock().ok()?.agent_model_catalog(kind))
+            .and_then(|publisher| publisher.agent_model_catalog(kind))
             .or_else(|| self.local_agent_models.as_ref()?.catalog(kind))
     }
 
@@ -422,7 +432,7 @@ impl SyncController {
     pub(super) fn shutdown_bounded(&mut self, board: &mut Board, timeout: Duration) {
         self.clear_mirrors(board);
         let old = (self.pub_sub.0.take(), self.pub_sub.1.take());
-        let old_home = self.home_service.take();
+        let old_home = self.take_home_service();
         if let Some(tx) = self.worker.0.take() {
             let (ack_tx, ack_rx) = sync_channel(1);
             if tx.send((None, CtrlOp::Shutdown(old, old_home, ack_tx))).is_ok() {
@@ -608,7 +618,7 @@ impl Drop for SyncController {
     fn drop(&mut self) {
         actions::release_away_fit_leases_with_sub(self.pub_sub.1.as_ref(), &mut self.away_fitted_panels);
         let old = (self.pub_sub.0.take(), self.pub_sub.1.take());
-        let old_home = self.home_service.take();
+        let old_home = self.take_home_service();
         if let Some(tx) = self.worker.0.take() {
             let _ = tx.send((None, CtrlOp::Shutdown(old, old_home, sync_channel(1).0)));
         }

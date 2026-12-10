@@ -433,7 +433,10 @@ change with an update.
   command at a time in its own pseudo-terminal, so the interactive shell never
   takes the terminal of `horizon home run`. The command writes to a private
   temporary file. The worker stops the command after 20 seconds and drops
-  output above 4 MiB. The publisher reads only the newest snapshot.
+  output above 4 MiB. The publisher and its lock-isolated `AgentModelReader`
+  handles read only the newest in-memory snapshot outside
+  `Mutex<SyncHomeService>`, and return `None` once the publisher or home
+  service stops.
 - **The parsers drop what they do not know.** The Codex parser reads the first
   JSON value and keeps only listed models. The Agy parser reads only lines with
   a tab. Each model ID and effort must pass `is_valid_agent_model_id` and

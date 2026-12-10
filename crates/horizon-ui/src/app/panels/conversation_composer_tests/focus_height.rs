@@ -54,12 +54,12 @@ pub(super) fn pointer_step(pos: Pos2, pressed: bool) -> Vec<Event> {
 }
 
 #[cfg(target_os = "linux")]
-fn casting_settled(app: &HorizonApp) -> bool {
+pub(super) fn casting_settled(app: &HorizonApp) -> bool {
     !app.casting.pairing_loading() && !app.casting.claims_outstanding()
 }
 
 #[cfg(not(target_os = "linux"))]
-const fn casting_settled(_app: &HorizonApp) -> bool {
+pub(super) const fn casting_settled(_app: &HorizonApp) -> bool {
     true
 }
 
@@ -536,6 +536,62 @@ fn assert_only_background_host_poll(ctx: &egui::Context, step: usize, delay: Dur
         only_host_poll,
         "{label}: unexpected idle repaint on step {step} (delay={delay:?}, causes={causes:?})"
     );
+}
+
+pub(super) fn assert_home_repaint_causes_quiet(
+    causes: &[egui::RepaintCause],
+    step: usize,
+    delay: Duration,
+    label: &str,
+) {
+    let only_bg = causes.iter().all(|cause| {
+        let loc = format!("{cause:?}").replace('\\', "/");
+        loc.contains("app/lifecycle.rs")
+            || loc.contains("app/sync/home_ctrl.rs")
+            || loc.contains("app/mod.rs")
+            || is_casting_poll_source(&loc)
+    });
+    assert!(
+        only_bg,
+        "{label}: unexpected repaint cause on step {step} (delay={delay:?}, causes={causes:?})"
+    );
+    if delay < Duration::from_millis(200) {
+        let has_casting_poll = causes.iter().any(|cause| {
+            let loc = format!("{cause:?}").replace('\\', "/");
+            is_casting_poll_source(&loc)
+        });
+        assert!(
+            has_casting_poll,
+            "{label}: short repaint on step {step} without casting poll (delay={delay:?}, causes={causes:?})"
+        );
+    }
+}
+
+pub(super) fn assert_home_mode_idle_steps_quiet(
+    ctx: &egui::Context,
+    app: &mut HorizonApp,
+    clock: &mut f64,
+    viewport_focused: bool,
+    steps: usize,
+    label: &str,
+) {
+    let mut prev: Option<(usize, Duration)> = None;
+    for step in 0..steps {
+        let delay = run_idle_step(ctx, app, clock, viewport_focused);
+        if let Some((prev_step, prev_delay)) = prev.take() {
+            assert_home_repaint_causes_quiet(&ctx.repaint_causes(), prev_step, prev_delay, label);
+        }
+        assert!(
+            !delay.is_zero(),
+            "{label}: immediate repaint on idle step {step} (prev_causes={:?})",
+            ctx.repaint_causes()
+        );
+        prev = Some((step, delay));
+    }
+    if let Some((prev_step, prev_delay)) = prev {
+        let _ = run_idle_step(ctx, app, clock, viewport_focused);
+        assert_home_repaint_causes_quiet(&ctx.repaint_causes(), prev_step, prev_delay, label);
+    }
 }
 
 fn assert_matrix_cell_idle(

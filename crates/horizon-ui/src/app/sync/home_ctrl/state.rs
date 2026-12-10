@@ -8,9 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use horizon_core::sync::{
-    DEFAULT_HUB_PORT, DEFAULT_PAIRING_TTL_MS, HomePairedDevice, HomePairingCode, HomeTailnetDiscovery,
-    HomeTailscaleStatus, PairingQrMatrix, SHORT_PAIRING_CODE_CHARS, SyncDeviceRole, SyncHomeService, SyncInputOutcome,
-    SyncNodeCatalog, TailscaleRecoveryAction, TailscaleRecoveryOutcome, format_pairing_link, normalize_pairing_code,
+    AgentModelReader, DEFAULT_HUB_PORT, DEFAULT_PAIRING_TTL_MS, HomePairedDevice, HomePairingCode,
+    HomeTailnetDiscovery, HomeTailscaleStatus, PairingQrMatrix, SHORT_PAIRING_CODE_CHARS, SyncDeviceRole,
+    SyncHomeService, SyncInputOutcome, SyncNodeCatalog, TailscaleRecoveryAction, TailscaleRecoveryOutcome,
+    format_pairing_link, normalize_pairing_code,
 };
 use horizon_core::{Config, SyncMode};
 use zeroize::Zeroizing;
@@ -426,8 +427,12 @@ pub(in crate::app::sync) enum HomeWorkerOp {
     },
 }
 
-pub(in crate::app::sync) type HomeStartedPayload =
-    (Arc<Mutex<SyncHomeService>>, HomeStatusView, Option<ActiveHomeCode>);
+pub(in crate::app::sync) struct HomeStartedPayload {
+    pub service: Arc<Mutex<SyncHomeService>>,
+    pub model_reader: Option<AgentModelReader>,
+    pub status: HomeStatusView,
+    pub initial_code: Option<ActiveHomeCode>,
+}
 
 pub(in crate::app::sync) enum HomeWorkerEvent {
     Started {

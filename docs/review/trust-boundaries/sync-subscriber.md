@@ -814,7 +814,10 @@ and the panel ID are untrusted.
   (`crates/horizon-core/src/panel/conversation/model_picker.rs`) and write
   through `HorizonApp::write_composer_pty_bytes`. The home looks up the model
   and the effort in the catalog that it published for the agent kind of the
-  panel. Before any key goes to the panel, the home returns `TargetMissing` for
+  panel (reading through the publisher's lock-isolated `AgentModelReader` in
+  home mode so home-service lock contention never causes a spurious refusal,
+  and clearing the reader on home stop). Before any key goes to the panel, the
+  home returns `TargetMissing` for
   a missing panel, and `Refused` with a detail for an unsupported agent kind, a
   value outside the catalog, a working agent, an open permission prompt or
   unrecognized prompt, an open agent menu, an open question, a stopped agent, an

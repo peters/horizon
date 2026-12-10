@@ -631,10 +631,13 @@ until validated.
   `AgentModelInUse` (`horizon_core::agent_work`) used only as a fallback when
   the screen has no model or lacks an effort level for the same catalog model.
   The anchored model picker popup reads only the home-driven
-  `AgentModelCache` (`crates/horizon-core/src/sync/agent_models.rs`, which
-  validates model and effort identifiers with `is_valid_agent_model_id` and
-  `is_valid_agent_effort`, sanitizes and bounds labels on UTF-8 character
-  boundaries, and bounds entry counts). Every model or effort selection for
+  `AgentModelCache` (`crates/horizon-core/src/sync/agent_models.rs`, read in
+  Device Sync home mode through its lock-isolated `AgentModelReader` outside
+  `Mutex<SyncHomeService>` so a busy home lock never reads as absent data and
+  stopping the home clears the reader; the cache validates model and effort
+  identifiers with `is_valid_agent_model_id` and `is_valid_agent_effort`,
+  sanitizes and bounds labels on UTF-8 character boundaries, and bounds entry
+  counts). Every model or effort selection for
   both the local picker and remote `SetAgentModel` actions
   (`crates/horizon-ui/src/app/sync/actions/model_switch.rs`, see
   `docs/review/trust-boundaries/sync-subscriber.md`) passes through the pure

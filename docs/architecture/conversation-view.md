@@ -331,7 +331,10 @@ The conversation view has a text field below the conversation.
   the chip stays neutral. When a local panel has a home-driven model catalog
   (`AgentModelCache` in `horizon-core::sync::agent_models`: Claude Code's
   `cache/model-catalog/*-cc.json` with a CLI-version fallback, `codex debug
-  models`, or `agy models`), clicking the chip opens an anchored model picker
+  models`, or `agy models`; read in Device Sync home mode through the home
+  publisher's lock-isolated `AgentModelReader` outside `Mutex<SyncHomeService>`
+  so home-service lock contention never looks like an absent catalog), clicking
+  the chip opens an anchored model picker
   popup in `Order::Tooltip` above the focused panel, aligned to the chip,
   clearing the composer field and caret line when there is room above, and
   clamped inside the enclosing panel or viewport bounds, with main models, an

@@ -683,7 +683,11 @@ the lists when the home starts and then every six hours, or after ten minutes
 when a command failed. It reads the Claude Code file again within a minute
 after Claude Code writes a new one. A command that fails, runs for more than 20 seconds or
 writes more than 4 MiB gives no catalog for that kind. The worker never blocks
-the publisher or the UI thread.
+the publisher or the UI thread. In Device Sync home mode, the UI and remote
+`SetAgentModel` paths read the home publisher's `AgentModelCache` through its
+lock-isolated `AgentModelReader` handle outside `Mutex<SyncHomeService>`, so a
+contended home-service lock is never read as an absent catalog and stopping the
+home service clears the reader at once.
 
 `NodePublish.agent_models` (field `6`) carries the catalogs of the home. The
 hub keeps one row for each node and agent kind and adds the catalogs to

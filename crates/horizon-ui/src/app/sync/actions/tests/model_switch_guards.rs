@@ -1,13 +1,14 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use horizon_conversation::AgentInputField;
 use horizon_core::sync::{
-    AgentSettingsFile, SyncAgentModelCatalog, SyncAgentModelOption, SyncInputOutcome, SyncMirrorHandle, SyncPanelKind,
+    AgentSettingsFile, SyncAgentModelCatalog, SyncAgentModelOption, SyncHomeConfig, SyncHomeService, SyncInputOutcome,
+    SyncMirrorHandle, SyncPanelKind,
 };
 use horizon_core::{
     AgentStatus, MAX_CATALOG_LABEL_CHARS, ModelSwitchRefusal, Panel, PanelContent, PanelId, PanelKind,
-    StopPromptRecovery, Terminal,
+    StopPromptRecovery, SyncMode, Terminal,
 };
 
 use super::super::model_switch::ModelSwitchJob;
@@ -670,4 +671,98 @@ fn sync_remote_model_switch_allowed_idle_panel_switches_and_confirms() {
         vec![("away-1".to_owned(), 42, SyncInputOutcome::Delivered, String::new())]
     );
     assert!(app.sync.model_switches.is_empty());
+}
+
+#[test]
+fn sync_remote_model_switch_succeeds_while_home_service_lock_is_contended() {
+    let (tmp, mut app) = test_app();
+    let home_dir = tmp.path().join("sync-home");
+    std::fs::create_dir_all(&home_dir).expect("create sync home dir");
+    let home_cfg = SyncHomeConfig::new(home_dir, "node-remote-model-lock", "Home")
+        .with_port(0)
+        .with_tailnet_ips(Vec::new())
+        .with_static_agent_models(vec![codex_catalog()]);
+    let home = Arc::new(Mutex::new(
+        SyncHomeService::start(home_cfg).expect("start loopback home service"),
+    ));
+    app.template_config.sync.enabled = true;
+    app.template_config.sync.mode = SyncMode::Home;
+    app.sync.disable_home_tailscale_probe_for_test();
+    app.attach_sync_home_service(Arc::clone(&home));
+    assert!(app.sync.test_agent_catalogs.is_empty());
+
+    let codex_idle = decode_codex_idle();
+    let (codex_id, codex_local, writes, _) = add_capturing_home_panel(&mut app, PanelKind::Codex, &codex_idle);
+    wait_for_panel_conversation(&mut app, codex_id, "idle codex", |c| c.current().is_some());
+
+    let (claude_id, claude_local, claude_writes, _) =
+        add_capturing_home_panel(&mut app, PanelKind::Claude, IDLE_CLAUDE_SCREEN);
+    wait_for_panel_conversation(&mut app, claude_id, "idle claude", |c| c.current().is_some());
+
+    let (acquired_tx, acquired_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let holder_home = Arc::clone(&home);
+    let holder = std::thread::spawn(move || {
+        let _guard = holder_home.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = acquired_tx.send(());
+        let _ = release_rx.recv_timeout(Duration::from_secs(10));
+    });
+    acquired_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("holder thread acquired home mutex");
+
+    let started = Instant::now();
+    let contended = home.try_lock().is_err();
+    let codex_result = app.start_model_switch("away-1", 55, &action(&codex_local, "gpt-test", "high"));
+    // Only the Codex catalog was seeded; Claude must not inherit Codex's catalog.
+    let claude_result = app.start_model_switch("away-1", 56, &action(&claude_local, "gpt-test", "high"));
+    let elapsed = started.elapsed();
+
+    let _ = release_tx.send(());
+    holder.join().expect("holder thread joined");
+
+    assert!(
+        contended,
+        "home service mutex must be contended during start_model_switch"
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "remote SetAgentModel start must not block on home service mutex ({elapsed:?})"
+    );
+    assert!(
+        codex_result.is_none(),
+        "remote SetAgentModel must not be refused during home-lock contention: {codex_result:?}"
+    );
+    assert_eq!(
+        claude_result,
+        Some((
+            SyncInputOutcome::Refused,
+            ModelSwitchRefusal::UnknownModel.message().to_owned()
+        )),
+        "home catalog reader must never serve a catalog for the wrong agent kind"
+    );
+    assert!(take_writes(&claude_writes).is_empty());
+
+    let t0 = Instant::now();
+    assert!(app.step_model_switches(t0).is_empty());
+    assert_eq!(take_writes(&writes), b"\x15/model gpt-test --reasoning=high");
+
+    assert!(app.step_model_switches(t0 + Duration::from_millis(1_100)).is_empty());
+    assert_eq!(take_writes(&writes), b"\r");
+
+    app.board
+        .panel(codex_id)
+        .expect("panel")
+        .terminal()
+        .expect("terminal")
+        .feed_static_bytes(b"Model changed to gpt-test high for this session only\r\n");
+    let finished = app.step_model_switches(t0 + Duration::from_millis(1_200));
+    assert_eq!(
+        finished,
+        vec![("away-1".to_owned(), 55, SyncInputOutcome::Delivered, String::new())]
+    );
+    assert!(app.sync.model_switches.is_empty());
+
+    app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
+    assert_eq!(app.sync.agent_model_catalog(SyncPanelKind::Codex), None);
 }

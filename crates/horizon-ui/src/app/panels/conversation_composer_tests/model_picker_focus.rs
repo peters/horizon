@@ -5,22 +5,26 @@
 //! panel clamping; zero height flicker across open/close; and zero idle
 //! repaints with the picker closed or open.
 
-use std::time::Duration;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 use egui::{Key, Modifiers, Rect};
-use horizon_core::sync::{SyncAgentEffortOption, SyncAgentModelCatalog, SyncAgentModelOption, SyncPanelKind};
-use horizon_core::{MAX_CATALOG_LABEL_CHARS, ModelSwitchRefusal, PanelId, PanelKind};
+use horizon_core::sync::{
+    SyncAgentEffortOption, SyncAgentModelCatalog, SyncAgentModelOption, SyncHomeConfig, SyncHomeService, SyncPanelKind,
+};
+use horizon_core::{MAX_CATALOG_LABEL_CHARS, ModelChangeState, ModelSwitchRefusal, PanelId, PanelKind, SyncMode};
 
 use super::focus_height::{
-    FOCUSED_MIN_HEIGHT, REST_HEIGHT, assert_idle_steps_quiet, assert_list_above_composer,
-    assert_list_flush_above_composer, pointer_step, run_idle_step, wait_for_panels_settled,
+    FOCUSED_MIN_HEIGHT, REST_HEIGHT, assert_home_mode_idle_steps_quiet, assert_home_repaint_causes_quiet,
+    assert_idle_steps_quiet, assert_list_above_composer, assert_list_flush_above_composer, pointer_step,
+    quiet_conversation_app, run_idle_step, wait_for_panels_settled,
 };
 use super::{
-    HorizonApp, QUESTION_SINGLE_FIXTURE, VIEWPORT, WORKING_CLAUDE_TRANSCRIPT, add_capturing_panel, app_with_flag,
-    find_text_rect, frame, key_press, raw_input, run_app_frame_with_input,
+    CapturedWrites, HorizonApp, QUESTION_SINGLE_FIXTURE, VIEWPORT, WORKING_CLAUDE_TRANSCRIPT, add_capturing_panel,
+    find_text_rect, frame, key_press, raw_input, run_app_frame_with_input, take_writes,
 };
-use crate::app::attention::AttentionState;
 use crate::app::frame_stats::FrameStats;
+use crate::terminal_widget::set_test_stop_guard_now;
 
 fn long_chip_claude_catalog() -> SyncAgentModelCatalog {
     let long_model: String = "日本語モデル名 Opus "
@@ -153,6 +157,11 @@ fn assert_picker_panel_cell(
     );
 
     // Zero idle repaints while picker is open and nothing moves (both viewport unfocused and focused).
+    assert!(
+        app.conversation_worker.wait_until_idle(Duration::from_secs(5)),
+        "{}: conversation worker did not finish repaint hooks",
+        spec.label
+    );
     for vp_focused in [false, true] {
         for _ in 0..2 {
             let _ = run_idle_step(ctx, app, clock, vp_focused);
@@ -305,10 +314,7 @@ fn verify_idle_long_chip_heights(ctx: &egui::Context, app: &mut HorizonApp, cloc
 
 #[test]
 fn focus_height_matrix_with_model_picker_blocked_notice_and_longest_chip_agrees_same_frame_and_idles() {
-    let (_temp, ctx, mut app) = app_with_flag(true);
-    app.root_viewport_stabilizer = None;
-    app.minimap_visible = false;
-    app.attention = AttentionState::default();
+    let (_temp, ctx, mut app) = quiet_conversation_app();
     app.sync.test_agent_catalogs = vec![long_chip_claude_catalog()];
 
     let long_idle_transcript = b"\x1b[?2004h\xe2\x9d\xaf /model opus\r\n  \xe2\x8e\xbf  Set model to claude-opus-5-5\r\n\xe2\x9d\xaf /effort deep\r\n  \xe2\x8e\xbf  Set effort level to deep\r\n\xe2\x9d\xaf Check tide\r\n\r\n\xe2\x8f\xba Ready.\r\n\xe2\x9d\xaf \r\n";
@@ -361,10 +367,7 @@ fn focus_height_matrix_with_model_picker_blocked_notice_and_longest_chip_agrees_
 
 #[test]
 fn narrow_question_card_picker_clamps_inside_panel_and_idles() {
-    let (_temp, ctx, mut app) = app_with_flag(true);
-    app.root_viewport_stabilizer = None;
-    app.minimap_visible = false;
-    app.attention = AttentionState::default();
+    let (_temp, ctx, mut app) = quiet_conversation_app();
     app.sync.test_agent_catalogs = vec![long_chip_claude_catalog()];
 
     let q_bytes = QUESTION_SINGLE_FIXTURE.replace('\n', "\r\n");
@@ -398,4 +401,359 @@ fn narrow_question_card_picker_clamps_inside_panel_and_idles() {
             label: "narrow question card picker blocked notice",
         },
     );
+}
+
+fn home_codex_catalog() -> SyncAgentModelCatalog {
+    SyncAgentModelCatalog {
+        node_id: String::new(),
+        kind: SyncPanelKind::Codex as i32,
+        fetched_at_ms: 1,
+        models: vec![
+            SyncAgentModelOption {
+                id: "gpt-5.4".into(),
+                label: "GPT-5.4".into(),
+                description: "Balanced reasoning model".into(),
+                efforts: vec!["low".into(), "medium".into(), "high".into()],
+                default_effort: "medium".into(),
+                more: false,
+                badge: String::new(),
+                badge_warning: false,
+                notice: String::new(),
+                effort_options: vec![SyncAgentEffortOption {
+                    id: "medium".into(),
+                    label: "Balanced".into(),
+                    badge: String::new(),
+                    badge_warning: false,
+                }],
+                effort_description: String::new(),
+            },
+            SyncAgentModelOption {
+                id: "gpt-5.4-mini".into(),
+                label: "GPT-5.4 Mini".into(),
+                description: "Fast everyday coding".into(),
+                efforts: vec!["low".into(), "medium".into(), "high".into()],
+                default_effort: "medium".into(),
+                more: false,
+                badge: String::new(),
+                badge_warning: false,
+                notice: String::new(),
+                effort_options: vec![SyncAgentEffortOption {
+                    id: "medium".into(),
+                    label: "Balanced".into(),
+                    badge: String::new(),
+                    badge_warning: false,
+                }],
+                effort_description: String::new(),
+            },
+        ],
+    }
+}
+
+fn home_codex_idle_transcript() -> Vec<u8> {
+    let raw = include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/c18-codex.txt");
+    let idle = raw.replace("• Working (4s • esc to interrupt)\n", "").replace(
+        "  ? for shortcuts · 84% context left",
+        "  gpt-5.4 medium · Context 84% left · /home/demo/tide-pool ·",
+    );
+    let mut bytes = b"\x1b[?2004h\x1b[2J\x1b[H".to_vec();
+    bytes.extend_from_slice(
+        idle.replace("\\x1b", "\x1b")
+            .replace("\\x20", " ")
+            .replace('\n', "\r\n")
+            .as_bytes(),
+    );
+    bytes
+}
+
+struct HomePickerHarness {
+    _temp: tempfile::TempDir,
+    ctx: egui::Context,
+    app: HorizonApp,
+    home: Arc<Mutex<SyncHomeService>>,
+    panel_id: PanelId,
+    writes: CapturedWrites,
+    t0: Instant,
+    clock: f64,
+}
+
+fn setup_home_mode_model_picker_app() -> HomePickerHarness {
+    let (temp, ctx, mut app) = quiet_conversation_app();
+    let home_dir = temp.path().join("sync-home");
+    std::fs::create_dir_all(&home_dir).expect("create sync home dir");
+    let home_cfg = SyncHomeConfig::new(home_dir, "node-home-picker", "Home")
+        .with_port(0)
+        .with_tailnet_ips(Vec::new())
+        .with_static_agent_models(vec![home_codex_catalog()]);
+    let home = Arc::new(Mutex::new(
+        SyncHomeService::start(home_cfg).expect("start loopback home service"),
+    ));
+    app.template_config.sync.enabled = true;
+    app.template_config.sync.mode = SyncMode::Home;
+    app.sync.disable_home_tailscale_probe_for_test();
+    app.attach_sync_home_service(Arc::clone(&home));
+    assert!(
+        app.sync.test_agent_catalogs.is_empty(),
+        "test must read catalog from the live SyncHomeService publisher"
+    );
+
+    let t0 = Instant::now();
+    set_test_stop_guard_now(&ctx, Some(t0));
+    let transcript = home_codex_idle_transcript();
+    let (panel_id, writes) = add_capturing_panel(&mut app, PanelKind::Codex, &transcript, [20.0, 20.0], [680.0, 640.0]);
+    wait_for_panels_settled(&ctx, &mut app, &[panel_id]);
+    app.panel_render_caches
+        .conversation_composers
+        .get_mut(&panel_id)
+        .expect("composer")
+        .draft
+        .set_text("Check harbour tide")
+        .expect("valid draft");
+
+    let refresh_deadline = Instant::now() + Duration::from_secs(5);
+    while !app.sync.has_home_snapshot() {
+        assert!(Instant::now() < refresh_deadline, "home snapshot never arrived");
+        let _ = frame(&ctx, &mut app, Vec::new());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let mut clock = ctx.input(|i| i.time) + 1.0;
+    for _ in 0..3 {
+        let _ = run_idle_step(&ctx, &mut app, &mut clock, false);
+    }
+
+    HomePickerHarness {
+        _temp: temp,
+        ctx,
+        app,
+        home,
+        panel_id,
+        writes,
+        t0,
+        clock,
+    }
+}
+
+fn assert_home_picker_uncontended_idle(harness: &mut HomePickerHarness) {
+    click_model_chip(&harness.ctx, &mut harness.app, harness.panel_id);
+    assert!(
+        harness.app.panel_render_caches.conversation_composers[&harness.panel_id].model_picker_open(),
+        "picker must open in home mode"
+    );
+    let baseline_open = frame(&harness.ctx, &mut harness.app, Vec::new());
+    assert!(
+        find_text_rect(&baseline_open, "GPT-5.4  Balanced").is_some(),
+        "uncontended home-mode chip must resolve catalog label 'GPT-5.4  Balanced'"
+    );
+    assert!(
+        harness.app.conversation_worker.wait_until_idle(Duration::from_secs(5)),
+        "conversation worker must finish repaint hooks"
+    );
+    for vp_focused in [false, true] {
+        for _ in 0..2 {
+            let _ = run_idle_step(&harness.ctx, &mut harness.app, &mut harness.clock, vp_focused);
+        }
+        harness.app.last_panel_output_at = None;
+        harness.app.frame_stats = FrameStats::default();
+        assert_home_mode_idle_steps_quiet(
+            &harness.ctx,
+            &mut harness.app,
+            &mut harness.clock,
+            vp_focused,
+            8,
+            &format!("home mode picker open uncontended vp_focused={vp_focused}"),
+        );
+    }
+}
+
+fn assert_home_picker_contended_frames_and_select(harness: &mut HomePickerHarness) {
+    let (acquired_tx, acquired_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let holder_home = Arc::clone(&harness.home);
+    let holder = std::thread::spawn(move || {
+        let _guard = holder_home.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = acquired_tx.send(());
+        let _ = release_rx.recv_timeout(Duration::from_secs(10));
+    });
+    acquired_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("holder thread acquired home mutex");
+
+    let contended_start = Instant::now();
+    let contended_before = harness.home.try_lock().is_err();
+    let mut frame_results = Vec::new();
+    let mut step_causes: Vec<Vec<egui::RepaintCause>> = Vec::new();
+    for step in 0..=10 {
+        harness.clock += 0.25;
+        let vp_focused = step % 2 == 1;
+        let mut input = raw_input(VIEWPORT, None);
+        input.time = Some(harness.clock);
+        input.focused = vp_focused;
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().focused = Some(vp_focused);
+        let out = run_app_frame_with_input(&harness.ctx, &mut harness.app, input);
+        if step > 0 {
+            step_causes.push(harness.ctx.repaint_causes());
+        }
+        if step < 10 {
+            let delay = out
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map_or(Duration::MAX, |vp| vp.repaint_delay);
+            let open = harness.app.panel_render_caches.conversation_composers[&harness.panel_id].model_picker_open();
+            let has_resolved_label = find_text_rect(&out, "GPT-5.4  Balanced").is_some();
+            let change_state = harness.app.sync.local_model_changes.get(&harness.panel_id).cloned();
+            frame_results.push((step, delay, open, has_resolved_label, change_state));
+        }
+    }
+
+    let _ = frame(
+        &harness.ctx,
+        &mut harness.app,
+        vec![key_press(Key::ArrowDown, Modifiers::NONE)],
+    );
+    let contended_at_enter = harness.home.try_lock().is_err();
+    let _ = frame(
+        &harness.ctx,
+        &mut harness.app,
+        vec![key_press(Key::Enter, Modifiers::NONE)],
+    );
+    let contended_after_enter = harness.home.try_lock().is_err();
+    let contended_elapsed = contended_start.elapsed();
+
+    let _ = release_tx.send(());
+    holder.join().expect("holder thread joined");
+
+    assert!(contended_before, "home service lock must be held across frames");
+    assert!(contended_at_enter, "home service lock must be held before Enter");
+    assert!(
+        contended_after_enter,
+        "home service lock must still be held after Enter"
+    );
+    assert!(
+        contended_elapsed < Duration::from_secs(2),
+        "UI frames under home-lock contention must never block ({contended_elapsed:?})"
+    );
+    for ((step, delay, open, has_resolved_label, change_state), causes) in frame_results.into_iter().zip(step_causes) {
+        assert!(open, "contended frame {step}: picker must stay open");
+        assert!(
+            has_resolved_label,
+            "contended frame {step}: chip label must remain 'GPT-5.4  Balanced' without flicker"
+        );
+        assert!(
+            change_state.is_none(),
+            "contended frame {step}: chip state must not change under contention, got {change_state:?}"
+        );
+        assert!(
+            !delay.is_zero(),
+            "contended frame {step}: must not spin immediate repaint (causes={causes:?})"
+        );
+        assert_home_repaint_causes_quiet(&causes, step, delay, "contended home mode");
+    }
+
+    assert_contended_selection_state(harness);
+}
+
+fn assert_contended_selection_state(harness: &HomePickerHarness) {
+    let comp = &harness.app.panel_render_caches.conversation_composers[&harness.panel_id];
+    assert!(!comp.model_picker_open(), "Enter selection must close picker");
+    assert!(
+        comp.submit_error().is_none(),
+        "selection during home-lock contention must never be refused: {:?}",
+        comp.submit_error()
+    );
+    assert_eq!(comp.draft.text, "Check harbour tide", "draft must stay intact");
+    assert_eq!(
+        harness.app.sync.local_model_changes.get(&harness.panel_id),
+        Some(&ModelChangeState::Pending {
+            model_id: "gpt-5.4-mini".into(),
+            effort: "medium".into(),
+        }),
+        "selection during home-lock contention must transition to Pending, never Failed"
+    );
+    assert!(harness.app.sync.has_active_model_switch(harness.panel_id));
+    assert_eq!(
+        take_writes(&harness.writes),
+        vec![b"\x15".to_vec(), b"/model gpt-5.4-mini --reasoning=medium".to_vec()],
+        "selection in a contended frame must execute once immediately"
+    );
+}
+
+fn assert_home_model_switch_completes_and_stops(harness: &mut HomePickerHarness) {
+    set_test_stop_guard_now(&harness.ctx, Some(harness.t0 + Duration::from_millis(1_100)));
+    let _ = frame(&harness.ctx, &mut harness.app, Vec::new());
+    assert_eq!(
+        take_writes(&harness.writes),
+        vec![b"\r".to_vec()],
+        "follow-up CR must be written exactly once"
+    );
+
+    harness
+        .app
+        .board
+        .panel(harness.panel_id)
+        .expect("panel")
+        .terminal()
+        .expect("terminal")
+        .feed_static_bytes(b"Model changed to gpt-5.4-mini medium for this session only\r\n");
+    set_test_stop_guard_now(&harness.ctx, Some(harness.t0 + Duration::from_millis(1_200)));
+
+    // `feed_static_bytes` wakes the live `SyncPublisher` thread to refresh its
+    // grid tracker under `term.lock()`. If `poll_confirm`'s non-blocking
+    // `try_last_lines_text` hits that transient `Screen::Busy` on the first
+    // frame under load, it must stay `Pending` with zero extra writes and
+    // transition to `Done` on the next frame once the grid lock releases.
+    let expected_pending = ModelChangeState::Pending {
+        model_id: "gpt-5.4-mini".into(),
+        effort: "medium".into(),
+    };
+    let confirm_deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let _ = frame(&harness.ctx, &mut harness.app, Vec::new());
+        assert!(
+            take_writes(&harness.writes).is_empty(),
+            "no duplicate bytes while awaiting or after confirmation"
+        );
+        if !harness.app.sync.has_active_model_switch(harness.panel_id) {
+            break;
+        }
+        assert_eq!(
+            harness.app.sync.local_model_changes.get(&harness.panel_id),
+            Some(&expected_pending),
+            "transient Screen::Busy during confirmation must keep Pending without failing"
+        );
+        assert!(
+            Instant::now() < confirm_deadline,
+            "model switch confirmation did not complete: {:?}",
+            harness.app.sync.local_model_changes.get(&harness.panel_id)
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    let final_state = harness.app.sync.local_model_changes.get(&harness.panel_id);
+    assert!(
+        matches!(
+            final_state,
+            Some(ModelChangeState::Done { model_id, effort, .. })
+                if model_id == "gpt-5.4-mini" && effort == "medium"
+        ),
+        "expected Done for gpt-5.4-mini/medium, got {final_state:?}"
+    );
+
+    harness
+        .app
+        .sync
+        .shutdown_bounded(&mut harness.app.board, Duration::from_secs(2));
+    assert_eq!(
+        harness.app.sync.agent_model_catalog(SyncPanelKind::Codex),
+        None,
+        "stopped home service must not serve a stale catalog"
+    );
+    set_test_stop_guard_now(&harness.ctx, None);
+}
+
+#[test]
+fn sync_home_mode_contended_lock_keeps_model_picker_open_executes_selection_and_idles() {
+    let mut harness = setup_home_mode_model_picker_app();
+    assert_home_picker_uncontended_idle(&mut harness);
+    assert_home_picker_contended_frames_and_select(&mut harness);
+    assert_home_model_switch_completes_and_stops(&mut harness);
 }
