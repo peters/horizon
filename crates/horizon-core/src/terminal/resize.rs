@@ -210,8 +210,11 @@ mod tests {
         CONVERSATION_MIN_PTY_COLS, CONVERSATION_MIN_PTY_ROWS, PtySizePolicy, Terminal, TerminalGridSize,
         resolve_pty_grid_size,
     };
-    use crate::config::ConversationPtyWidthMode;
-    use crate::panel::{Panel, PanelContent, PanelId, PanelKind, PanelView};
+    use crate::board::Board;
+    use crate::config::{ConversationPtyWidthMode, WindowConfig};
+    use crate::panel::{Panel, PanelContent, PanelId, PanelKind, PanelOptions, PanelView};
+    use crate::runtime_state::{PanelState, RuntimeState, WorkspaceState};
+    use crate::view::CanvasViewState;
     use crate::workspace::WorkspaceId;
 
     fn local_policy(
@@ -409,30 +412,185 @@ mod tests {
         );
     }
 
-    #[test]
-    fn panel_pty_size_policy_tracks_conversation_entry_and_precedence() {
-        // Agent panel starting in Terminal view never gets floor until it enters Conversation.
-        let mut agent = Panel::from_content(
+    fn waiting_panel(kind: PanelKind, view: Option<PanelView>) -> Panel {
+        Panel::spawn_waiting(
             PanelId(1),
             WorkspaceId(1),
-            PanelKind::Claude,
-            PanelContent::Terminal(Terminal::new_static(24, 80, 100, false, b"", false)),
-        );
-        assert!(!agent.has_opened_conversation());
-        assert!(agent.set_view(PanelView::Terminal));
-        assert!(!agent.has_opened_conversation());
+            PanelOptions {
+                kind,
+                view,
+                rows: 24,
+                cols: 80,
+                ..PanelOptions::default()
+            },
+        )
+        .expect("spawn waiting panel")
+    }
+
+    fn restore_panel_from_snapshot(kind: PanelKind, view: Option<PanelView>) -> Panel {
+        let state = RuntimeState {
+            workspaces: vec![WorkspaceState {
+                local_id: "ws-1".to_string(),
+                name: "tide-pool".to_string(),
+                panels: vec![PanelState {
+                    local_id: "p-restore".to_string(),
+                    name: "Agent".to_string(),
+                    kind,
+                    view,
+                    rows: 24,
+                    cols: 80,
+                    ..PanelState::default()
+                }],
+                ..WorkspaceState::default()
+            }],
+            ..RuntimeState::default()
+        };
+        let yaml = state.to_yaml().expect("serialize runtime state");
+        let reloaded = RuntimeState::from_yaml(&yaml).expect("deserialize runtime state");
+        let mut board = Board::from_runtime_state_waiting(&reloaded, None).expect("restore waiting board");
+        board.panels.pop().expect("restored panel")
+    }
+
+    fn restore_panel_after_conversation_then_terminal() -> Panel {
+        let mut board = Board::new();
+        let ws = board.create_workspace("tide-pool");
+        let panel_id = board
+            .create_panel_waiting(
+                PanelOptions {
+                    kind: PanelKind::Claude,
+                    rows: 24,
+                    cols: 80,
+                    ..PanelOptions::default()
+                },
+                ws,
+            )
+            .expect("create waiting agent panel");
+        {
+            let panel = board.panel_mut(panel_id).expect("panel");
+            let _ = panel.pty_size_policy(true, ConversationPtyWidthMode::Fixed, false);
+            assert_eq!(panel.toggle_view(true), Some(PanelView::Terminal));
+            assert!(panel.has_opened_conversation(true));
+        }
+        let saved = RuntimeState::from_board(&board, WindowConfig::default(), CanvasViewState::default());
+        assert_eq!(saved.workspaces[0].panels[0].view, Some(PanelView::Terminal));
+        let yaml = saved.to_yaml().expect("serialize saved board");
+        let reloaded = RuntimeState::from_yaml(&yaml).expect("deserialize saved board");
+        let mut restored_board = Board::from_runtime_state_waiting(&reloaded, None).expect("restore board");
+        restored_board.panels.pop().expect("restored terminal-view panel")
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum PanelOrigin {
+        DefaultAgent,
+        StartedInTerminal,
+        ToggledFromTerminal,
+        SetViewFromTerminal,
+        RestoredLegacyDefault,
+        RestoredAsConversation,
+        RestoredAsTerminalAfterConversation,
+        MirroredAwayAgent,
+        FlagOffDefaultAgent,
+        FlagOffRestoredConversation,
+        ShellPanel,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum NextAction {
+        Stay,
+        SwitchToTerminal,
+        ToggleOnce,
+        ToggleTwice,
+        ReadPolicyThenSwitchToTerminal,
+    }
+
+    fn build_panel_for_origin(origin: PanelOrigin) -> (Panel, bool) {
+        match origin {
+            PanelOrigin::DefaultAgent => (waiting_panel(PanelKind::Claude, None), true),
+            PanelOrigin::StartedInTerminal => (waiting_panel(PanelKind::Claude, Some(PanelView::Terminal)), true),
+            PanelOrigin::ToggledFromTerminal => {
+                let mut panel = waiting_panel(PanelKind::Claude, Some(PanelView::Terminal));
+                assert_eq!(panel.toggle_view(true), Some(PanelView::Conversation));
+                (panel, true)
+            }
+            PanelOrigin::SetViewFromTerminal => {
+                let mut panel = waiting_panel(PanelKind::Claude, Some(PanelView::Terminal));
+                assert!(panel.set_view(PanelView::Conversation));
+                (panel, true)
+            }
+            PanelOrigin::RestoredLegacyDefault => (restore_panel_from_snapshot(PanelKind::Claude, None), true),
+            PanelOrigin::RestoredAsConversation => (
+                restore_panel_from_snapshot(PanelKind::Claude, Some(PanelView::Conversation)),
+                true,
+            ),
+            PanelOrigin::RestoredAsTerminalAfterConversation => {
+                (restore_panel_after_conversation_then_terminal(), true)
+            }
+            PanelOrigin::MirroredAwayAgent => {
+                let (mirror_term, _handle) = Terminal::spawn_synced_mirror(28, 96, 100);
+                let panel = Panel::from_content(
+                    PanelId(3),
+                    WorkspaceId(1),
+                    PanelKind::Claude,
+                    PanelContent::Terminal(mirror_term),
+                );
+                (panel, true)
+            }
+            PanelOrigin::FlagOffDefaultAgent => (waiting_panel(PanelKind::Claude, None), false),
+            PanelOrigin::FlagOffRestoredConversation => (
+                restore_panel_from_snapshot(PanelKind::Claude, Some(PanelView::Conversation)),
+                false,
+            ),
+            PanelOrigin::ShellPanel => (waiting_panel(PanelKind::Shell, None), true),
+        }
+    }
+
+    fn apply_next_action(panel: &mut Panel, flag_enabled: bool, action: NextAction) {
+        match action {
+            NextAction::Stay => {}
+            NextAction::SwitchToTerminal => {
+                if flag_enabled {
+                    let _ = panel.set_view(PanelView::Terminal);
+                } else {
+                    assert_eq!(panel.toggle_view(false), None);
+                }
+            }
+            NextAction::ToggleOnce => {
+                let _ = panel.toggle_view(flag_enabled);
+            }
+            NextAction::ToggleTwice => {
+                let _ = panel.toggle_view(flag_enabled);
+                let _ = panel.toggle_view(flag_enabled);
+            }
+            NextAction::ReadPolicyThenSwitchToTerminal => {
+                let _ = panel.pty_size_policy(flag_enabled, ConversationPtyWidthMode::Fixed, false);
+                if flag_enabled {
+                    let _ = panel.set_view(PanelView::Terminal);
+                } else {
+                    assert_eq!(panel.toggle_view(false), None);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn panel_pty_size_policy_tracks_conversation_entry_and_precedence() {
+        // Agent panel starting in Terminal view (e.g. remembered preference) never gets floor
+        // until it enters Conversation.
+        let mut agent = waiting_panel(PanelKind::Claude, Some(PanelView::Terminal));
+        assert!(!agent.has_opened_conversation(true));
 
         let policy_before_entry = agent.pty_size_policy(true, ConversationPtyWidthMode::Fixed, false);
+        assert!(!policy_before_entry.has_opened_conversation);
         assert_eq!(
             resolve_pty_grid_size(TerminalGridSize::new(15, 62), policy_before_entry),
             TerminalGridSize::new(15, 62)
         );
 
-        // Entering Conversation marks conversation_view_entered; switching back to Terminal keeps floor.
+        // Entering Conversation latches conversation_view_entered; switching back to Terminal keeps floor.
         assert_eq!(agent.toggle_view(true), Some(PanelView::Conversation));
-        assert!(agent.has_opened_conversation());
+        assert!(agent.has_opened_conversation(true));
         assert_eq!(agent.toggle_view(true), Some(PanelView::Terminal));
-        assert!(agent.has_opened_conversation());
+        assert!(agent.has_opened_conversation(true));
         let policy_after_entry = agent.pty_size_policy(true, ConversationPtyWidthMode::Fixed, false);
         assert_eq!(
             resolve_pty_grid_size(TerminalGridSize::new(15, 62), policy_after_entry),
@@ -446,15 +604,11 @@ mod tests {
             TerminalGridSize::new(24, 80)
         );
 
-        // Shell panel ignores mark_conversation_view_entered and never gets floor.
-        let mut shell = Panel::from_content(
-            PanelId(2),
-            WorkspaceId(1),
-            PanelKind::Shell,
-            PanelContent::Terminal(Terminal::new_static(24, 80, 100, false, b"", false)),
-        );
-        shell.mark_conversation_view_entered();
-        assert!(!shell.has_opened_conversation());
+        // Shell panel ignores view requests and never latches or gets floor.
+        let mut shell = waiting_panel(PanelKind::Shell, None);
+        assert!(!shell.set_view(PanelView::Conversation));
+        assert_eq!(shell.toggle_view(true), None);
+        assert!(!shell.has_opened_conversation(true));
         let shell_policy = shell.pty_size_policy(true, ConversationPtyWidthMode::Fixed, false);
         assert_eq!(
             resolve_pty_grid_size(TerminalGridSize::new(15, 62), shell_policy),
@@ -469,12 +623,178 @@ mod tests {
             PanelKind::Claude,
             PanelContent::Terminal(mirror_term),
         );
-        mirrored.mark_conversation_view_entered();
         let mirror_policy = mirrored.pty_size_policy(true, ConversationPtyWidthMode::Fixed, true);
+        assert!(mirror_policy.has_opened_conversation);
         assert_eq!(
             resolve_pty_grid_size(TerminalGridSize::new(15, 40), mirror_policy),
             TerminalGridSize::new(28, 96)
         );
+    }
+
+    #[test]
+    fn default_conversation_view_keeps_pty_floor_after_toggle_to_terminal() {
+        let narrow = TerminalGridSize::new(15, 62);
+        let floor = TerminalGridSize::new(CONVERSATION_MIN_PTY_ROWS, CONVERSATION_MIN_PTY_COLS);
+        let agent_kinds = [
+            PanelKind::Claude,
+            PanelKind::Codex,
+            PanelKind::OpenCode,
+            PanelKind::Agy,
+            PanelKind::KiloCode,
+            PanelKind::Pi,
+            PanelKind::Grok,
+        ];
+
+        for kind in agent_kinds {
+            // Reviewer repro: default view_override = None, read policy in Conversation, then toggle_view(true).
+            let mut panel = Panel::from_content(
+                PanelId(10),
+                WorkspaceId(1),
+                kind,
+                PanelContent::Terminal(Terminal::new_static(24, 80, 100, false, b"", false)),
+            );
+            assert_eq!(panel.view_override(), None);
+            assert_eq!(panel.effective_view(true), PanelView::Conversation);
+            let policy_conv = panel.pty_size_policy(true, ConversationPtyWidthMode::Fixed, false);
+            assert_eq!(resolve_pty_grid_size(narrow, policy_conv), floor, "kind={kind:?}");
+
+            assert_eq!(panel.toggle_view(true), Some(PanelView::Terminal));
+            assert!(panel.has_opened_conversation(true), "kind={kind:?}");
+            let policy_term = panel.pty_size_policy(true, ConversationPtyWidthMode::Fixed, false);
+            assert_eq!(resolve_pty_grid_size(narrow, policy_term), floor, "kind={kind:?}");
+
+            // Immediate toggle_view(true) before any policy read also latches from the view being left.
+            let mut immediate_toggle = waiting_panel(kind, None);
+            assert_eq!(immediate_toggle.toggle_view(true), Some(PanelView::Terminal));
+            assert!(immediate_toggle.has_opened_conversation(true), "kind={kind:?}");
+            let policy = immediate_toggle.pty_size_policy(true, ConversationPtyWidthMode::Fixed, false);
+            assert_eq!(resolve_pty_grid_size(narrow, policy), floor, "kind={kind:?}");
+
+            // Immediate set_view(Terminal) before any policy read also latches from the view being left.
+            let mut immediate_set = waiting_panel(kind, None);
+            assert!(immediate_set.set_view(PanelView::Terminal));
+            assert!(immediate_set.has_opened_conversation(true), "kind={kind:?}");
+            let policy = immediate_set.pty_size_policy(true, ConversationPtyWidthMode::Fixed, false);
+            assert_eq!(resolve_pty_grid_size(narrow, policy), floor, "kind={kind:?}");
+        }
+    }
+
+    #[test]
+    fn snapshot_restored_conversation_view_keeps_pty_floor_after_switch_to_terminal() {
+        let narrow = TerminalGridSize::new(15, 62);
+        let floor = TerminalGridSize::new(CONVERSATION_MIN_PTY_ROWS, CONVERSATION_MIN_PTY_COLS);
+
+        // 1. Restored as Conversation, immediate toggle_view(true) without prior policy read.
+        let mut toggled = restore_panel_from_snapshot(PanelKind::Claude, Some(PanelView::Conversation));
+        assert_eq!(toggled.view_override(), Some(PanelView::Conversation));
+        assert_eq!(toggled.toggle_view(true), Some(PanelView::Terminal));
+        assert!(toggled.has_opened_conversation(true));
+        let policy = toggled.pty_size_policy(true, ConversationPtyWidthMode::Fixed, false);
+        assert_eq!(resolve_pty_grid_size(narrow, policy), floor);
+
+        // 2. Restored as Conversation, immediate set_view(Terminal) without prior policy read.
+        let mut set_term = restore_panel_from_snapshot(PanelKind::Claude, Some(PanelView::Conversation));
+        assert!(set_term.set_view(PanelView::Terminal));
+        assert!(set_term.has_opened_conversation(true));
+        let policy = set_term.pty_size_policy(true, ConversationPtyWidthMode::Fixed, false);
+        assert_eq!(resolve_pty_grid_size(narrow, policy), floor);
+
+        // 3. Restored as Conversation, policy read first, then switch to Terminal and back.
+        let mut read_then_switch = restore_panel_from_snapshot(PanelKind::Claude, Some(PanelView::Conversation));
+        let p_conv = read_then_switch.pty_size_policy(true, ConversationPtyWidthMode::Fixed, false);
+        assert_eq!(resolve_pty_grid_size(narrow, p_conv), floor);
+        assert_eq!(read_then_switch.toggle_view(true), Some(PanelView::Terminal));
+        let p_term = read_then_switch.pty_size_policy(true, ConversationPtyWidthMode::Fixed, false);
+        assert_eq!(resolve_pty_grid_size(narrow, p_term), floor);
+        assert_eq!(read_then_switch.toggle_view(true), Some(PanelView::Conversation));
+        let p_back = read_then_switch.pty_size_policy(true, ConversationPtyWidthMode::Fixed, false);
+        assert_eq!(resolve_pty_grid_size(narrow, p_back), floor);
+    }
+
+    #[test]
+    fn panel_pty_size_policy_entry_latch_matrix() {
+        let narrow = TerminalGridSize::new(15, 62);
+        let floor = TerminalGridSize::new(CONVERSATION_MIN_PTY_ROWS, CONVERSATION_MIN_PTY_COLS);
+        let mirror = TerminalGridSize::new(28, 96);
+
+        // Table: (origin, [Stay, SwitchToTerminal, ToggleOnce, ToggleTwice, ReadPolicyThenSwitchToTerminal])
+        // Each outcome is (expected_view, expected_has_opened_conversation, expected_grid_size).
+        let actions = [
+            NextAction::Stay,
+            NextAction::SwitchToTerminal,
+            NextAction::ToggleOnce,
+            NextAction::ToggleTwice,
+            NextAction::ReadPolicyThenSwitchToTerminal,
+        ];
+        let conv_latched_outcomes = [
+            (PanelView::Conversation, true, floor),
+            (PanelView::Terminal, true, floor),
+            (PanelView::Terminal, true, floor),
+            (PanelView::Conversation, true, floor),
+            (PanelView::Terminal, true, floor),
+        ];
+        let term_unlatched_outcomes = [
+            (PanelView::Terminal, false, narrow),
+            (PanelView::Terminal, false, narrow),
+            (PanelView::Conversation, true, floor),
+            (PanelView::Terminal, true, floor),
+            (PanelView::Terminal, false, narrow),
+        ];
+        let mirror_outcomes = [
+            (PanelView::Conversation, true, mirror),
+            (PanelView::Terminal, true, mirror),
+            (PanelView::Terminal, true, mirror),
+            (PanelView::Conversation, true, mirror),
+            (PanelView::Terminal, true, mirror),
+        ];
+        let always_narrow_outcomes = [
+            (PanelView::Terminal, false, narrow),
+            (PanelView::Terminal, false, narrow),
+            (PanelView::Terminal, false, narrow),
+            (PanelView::Terminal, false, narrow),
+            (PanelView::Terminal, false, narrow),
+        ];
+
+        let table = [
+            (PanelOrigin::DefaultAgent, conv_latched_outcomes),
+            (PanelOrigin::StartedInTerminal, term_unlatched_outcomes),
+            (PanelOrigin::ToggledFromTerminal, conv_latched_outcomes),
+            (PanelOrigin::SetViewFromTerminal, conv_latched_outcomes),
+            (PanelOrigin::RestoredLegacyDefault, conv_latched_outcomes),
+            (PanelOrigin::RestoredAsConversation, conv_latched_outcomes),
+            (
+                PanelOrigin::RestoredAsTerminalAfterConversation,
+                term_unlatched_outcomes,
+            ),
+            (PanelOrigin::MirroredAwayAgent, mirror_outcomes),
+            (PanelOrigin::FlagOffDefaultAgent, always_narrow_outcomes),
+            (PanelOrigin::FlagOffRestoredConversation, always_narrow_outcomes),
+            (PanelOrigin::ShellPanel, always_narrow_outcomes),
+        ];
+
+        for (origin, expected_outcomes) in table {
+            for (action, (expected_view, expected_opened, expected_grid)) in actions.into_iter().zip(expected_outcomes)
+            {
+                let (mut panel, flag_enabled) = build_panel_for_origin(origin);
+                apply_next_action(&mut panel, flag_enabled, action);
+                let policy = panel.pty_size_policy(flag_enabled, ConversationPtyWidthMode::Fixed, false);
+                assert_eq!(policy.view, expected_view, "origin={origin:?} action={action:?}");
+                assert_eq!(
+                    policy.has_opened_conversation, expected_opened,
+                    "origin={origin:?} action={action:?}"
+                );
+                assert_eq!(
+                    panel.has_opened_conversation(flag_enabled),
+                    expected_opened,
+                    "origin={origin:?} action={action:?}"
+                );
+                assert_eq!(
+                    resolve_pty_grid_size(narrow, policy),
+                    expected_grid,
+                    "origin={origin:?} action={action:?}"
+                );
+            }
+        }
     }
 
     #[test]

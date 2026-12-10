@@ -73,14 +73,18 @@ impl Panel {
     ///
     /// Returns `true` if the panel's active view changed. Non-agent panels and
     /// no-op requests that match the panel's current view return `false`.
+    /// Latches Conversation view entry for both the view being left and the
+    /// view being entered.
     pub fn set_view(&mut self, view: PanelView) -> bool {
-        if self.kind.conversation_agent_kind().is_none() || self.effective_view(true) == view {
+        if self.kind.conversation_agent_kind().is_none() {
+            return false;
+        }
+        let _ = self.latch_conversation_view_entry(true);
+        if self.effective_view(true) == view {
             return false;
         }
         self.view_override = Some(view);
-        if view == PanelView::Conversation {
-            self.conversation_view_entered = true;
-        }
+        let _ = self.latch_conversation_view_entry(true);
         true
     }
 
@@ -92,31 +96,37 @@ impl Panel {
         if !conversation_view_enabled || self.kind.conversation_agent_kind().is_none() {
             return None;
         }
-        let next = match self.effective_view(true) {
+        let next = match self.effective_view(conversation_view_enabled) {
             PanelView::Conversation => PanelView::Terminal,
             PanelView::Terminal => PanelView::Conversation,
         };
-        self.view_override = Some(next);
-        if next == PanelView::Conversation {
-            self.conversation_view_entered = true;
-        }
+        let _ = self.set_view(next);
         Some(next)
     }
 
-    /// Record that this panel has entered Conversation view in this session.
-    pub const fn mark_conversation_view_entered(&mut self) {
-        if self.kind.conversation_agent_kind().is_some() {
+    /// Latch `conversation_view_entered` whenever this panel's effective view
+    /// is [`PanelView::Conversation`].
+    ///
+    /// This is the sole writer of `conversation_view_entered`. Once latched,
+    /// the flag never resets to `false` for the life of the panel.
+    const fn latch_conversation_view_entry(&mut self, conversation_view_enabled: bool) -> bool {
+        if matches!(self.effective_view(conversation_view_enabled), PanelView::Conversation) {
             self.conversation_view_entered = true;
         }
+        self.has_opened_conversation(conversation_view_enabled)
     }
 
-    /// Whether this panel has opened Conversation view in this session.
+    /// Whether this panel is in or has entered Conversation view during this
+    /// session, given whether `features.conversation_view` is enabled.
     #[must_use]
-    pub const fn has_opened_conversation(&self) -> bool {
-        self.conversation_view_entered
+    pub const fn has_opened_conversation(&self, conversation_view_enabled: bool) -> bool {
+        self.kind.conversation_agent_kind().is_some()
+            && (self.conversation_view_entered
+                || matches!(self.effective_view(conversation_view_enabled), PanelView::Conversation))
     }
 
-    /// Build the PTY size policy inputs for this panel.
+    /// Build the PTY size policy inputs for this panel, latching Conversation
+    /// view entry whenever the panel's effective view is Conversation.
     ///
     /// Populates `mirror_dimensions` for synced away panels and
     /// `locked_dimensions` when `resize_locked` is active (remote
@@ -124,11 +134,12 @@ impl Panel {
     /// applies the full precedence order in one place.
     #[must_use]
     pub fn pty_size_policy(
-        &self,
+        &mut self,
         conversation_view_enabled: bool,
         pty_width_mode: crate::config::ConversationPtyWidthMode,
         resize_locked: bool,
     ) -> crate::terminal::PtySizePolicy {
+        let has_opened_conversation = self.latch_conversation_view_entry(conversation_view_enabled);
         let mirror_dimensions = self
             .terminal()
             .and_then(crate::terminal::Terminal::mirror_dimensions)
@@ -144,7 +155,7 @@ impl Panel {
             conversation_view_enabled,
             pty_width_mode,
             has_conversation_reader: self.kind.conversation_agent_kind().is_some(),
-            has_opened_conversation: self.conversation_view_entered,
+            has_opened_conversation,
             mirror_dimensions,
             locked_dimensions,
         }

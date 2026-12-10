@@ -392,7 +392,8 @@ pub struct Panel {
     conversation: conversation::ConversationSource,
     /// Explicit view override chosen by the user for this panel, if any.
     pub(super) view_override: Option<PanelView>,
-    /// True once this panel has entered Conversation view during this session.
+    /// Monotonic latch set to `true` once this panel's effective view is
+    /// Conversation during this session (not persisted across restarts).
     pub(super) conversation_view_entered: bool,
 }
 
