@@ -15,6 +15,7 @@ mod idle_and_layout;
 mod model_picker;
 mod model_picker_focus;
 mod permission_card;
+mod scroll_anchor_idle;
 mod stop_guard_matrix;
 mod stop_recovery;
 mod stop_recovery_timing;

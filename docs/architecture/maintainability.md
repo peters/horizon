@@ -651,12 +651,15 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   top-level view state and pure-data `ConversationAction` output without
   mutating domain state; `frame.rs` splits frame rects, reconciles scroll
   intent, and paints the jump-to-live strip and status line; `viewport.rs`
-  builds the vertical `ScrollArea` and runs the visible-block viewport pass.
+  builds the vertical `ScrollArea` and runs the visible-block viewport pass;
+  `premeasure.rs` owns the bounded off-screen pre-measure loop and
+  post-viewport anchor reconciliation pass.
   `style.rs` holds the zoom-scaled typography, spacing, radii, and syntax token
   palette mapping. `cache.rs` owns the bounded per-block `BlockLayoutCache` and
   FNV-1a content hashing. `virtual_list/` (`mod.rs`, `slots.rs`,
-  `scroll_state.rs`, and `estimate.rs`) owns prefix-sum offsets, visible-range
-  binary search, height estimates, scroll-stability compensation, and
+  `scroll_state.rs`, and `estimate.rs`) owns `f64` prefix-sum offsets,
+  visible-range binary search, height estimates, the unified `ScrollAnchor`
+  pin (`capture_anchor`, `restore_anchor`, `scroll_to_block`), and
   follow-the-tail state. `inline.rs`,
   `code.rs`, `table.rs`, `blocks.rs`, `tool_run.rs`, `question.rs`, and
   `embed.rs`, `image_budget.rs`, and `image_cache/` (`mod.rs`, `entry.rs`, `schedule.rs`)

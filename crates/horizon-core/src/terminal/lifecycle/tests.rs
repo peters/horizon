@@ -190,3 +190,31 @@ fn holder_hello_accepts_bounded_multi_chunk_replay() {
     assert_eq!(hello.pid, 42);
     assert_eq!(replay, b"helloworld");
 }
+
+#[test]
+fn holder_hello_reads_buffered_hello_and_replay_after_peer_closes() {
+    use std::os::unix::net::UnixStream;
+
+    use horizon_pty_tap::frames::{self, Frame, Hello};
+
+    let (mut client, mut peer) = UnixStream::pair().expect("socket pair");
+    frames::write(
+        &mut peer,
+        &Frame::Hello(Hello {
+            pid: 42,
+            start_time: None,
+            ring_len: 9,
+        }),
+    )
+    .expect("write hello");
+    frames::write(&mut peer, &Frame::Replay(b"last text".to_vec())).expect("write replay");
+    // Close the peer synchronously before `holder_hello` configures SO_RCVTIMEO.
+    // On macOS/BSD, setsockopt(SO_RCVTIMEO) returns EINVAL on a peer-closed
+    // AF_UNIX stream even while buffered Hello and Replay bytes remain readable.
+    drop(peer);
+
+    let (hello, replay) =
+        super::holder_hello(&mut client).expect("buffered hello and replay must still be read after peer closes");
+    assert_eq!(hello.pid, 42);
+    assert_eq!(replay, b"last text");
+}

@@ -201,10 +201,15 @@ cargo run -p horizon-ui --example conversation_gallery -- --theme dark --width 1
 Use `--theme light` for the light theme and `--width 1920` for a wide window.
 Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 
-- **CV-20** Put the window beside the design page, in the dark theme and in
-  the light theme. Result: the person bubble, prose, headings, lists, quotes,
-  code colors, tables and links agree with the design. List each difference in
-  the report.
+- **CV-20** Put the window beside the design, in the dark theme and in the
+  light theme. Result: the person bubble has no border, shrinks to short text,
+  caps at 85 % of the column, and aligns its right edge to the column edge.
+  Tables have no outer frame and no header fill, show a strong rule under the
+  header and subtle rules between body rows (none under the last row), and
+  align the first column to the left column edge. Code blocks keep their frame
+  and fill with no line under the header and upright comments. List markers use
+  `muted_text`. Prose, headings, lists, quotes, code colors, tables and links
+  agree with the design. List each difference in the report.
 - **CV-20a** Display an ordered list with items `1.` to `9.` and an ordered
   list with items `1.` to `35.` in dark and light themes. Result: the 1-digit
   list keeps the default indent. The 35-item list aligns all periods cleanly
@@ -213,8 +218,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   points wide and in the center.
 - **CV-22** Set the canvas zoom to 50 %, 100 %, 150 % and 200 %. Result: text
   is sharp at each zoom.
-- **CV-23** Click a row `N tool calls`. Result: the list opens. A second click
-  closes it. With **Show tool calls** on, each call is a row.
+- **CV-23** Check a closed tool run row `N tool calls`. Result: the row has no
+  box, shows the chevron at the left column edge and a subtle rule to the right
+  column edge, highlights by text and chevron color on hover, and ignores a
+  click on the right-hand rule. Click the count label: the list opens. A second
+  click closes it. With **Show tool calls** on, each call is a row.
 - **CV-24** Watch the status line during a long turn. Result: the line stays
   in one place and the conversation does not move when its text changes.
 - **CV-25** Scroll up during a turn. Result: the view stays. **Jump to live**
@@ -241,6 +249,32 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-25e** Scroll up so **Jump to live** appears, then click **Jump to
   live**. Result: **Jump to live** sits in its own strip below the transcript
   with no text behind it, and clicking it returns to the bottom.
+- **CV-64** Start a real agent in Conversation view with
+  `features.conversation_pty_width: fixed` and ask for a 400-line reply with
+  code blocks and Markdown tables. While the agent streams, scroll up into the
+  middle of the reply and record 10 seconds at 60 frames per second. Click the
+  composer to grow it, shrink the panel height, narrow the panel width, and
+  then click **Jump to live**. Result: while scrolled up during streaming, the
+  visible line stays at the same screen pixel (zero pixels of drift across all
+  frames). Composer growth and panel height resize keep the visible line fixed
+  at zero pixels of shift. Narrowing keeps the anchored block in view with zero
+  post-layout drift. Clicking **Jump to live** returns to the live bottom with
+  nothing covered.
+- **CV-65** In the checkout, run
+  `cargo test --locked -p horizon-ui conversation_view::anchor_tests` and
+  `cargo test --locked -p horizon-ui scroll_anchor_idle`. Result: all tests
+  pass. Every layout-snapshot test asserts exact zero-pixel screen-Y equality
+  across new revision, prepend, eviction, first measurement, streaming growth,
+  picture probe or failure, tool-run expand or collapse, width and zoom
+  `within_fraction` restore, and viewport or composer height change. The
+  table-driven embed-convergence test proves zero frame-2 off-screen
+  re-measures, probe-to-paint height agreement within `OFFSET_EPSILON`, and
+  zero idle repaint requests across every container kind, depth cutoff, and
+  zoom (`1.0`, `1.5`, and `3.0`). The
+  randomized property test passes across mixed document and layout sequences,
+  tail-follow stays at the bottom across every cause, `scroll_to_block` returns
+  `Scheduled` or `NotLoaded` on the same pin, 24,000 lines at high zoom stay
+  within 0.5 points, and idle transitions request zero repaints.
 - **CV-26** Select text from one block into the next and copy it. Click
   **Copy** on a code block. Result: the clipboard has the selected text, then
   the code only.
@@ -249,9 +283,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-27a** Display a colored OSC 8 `https` link inside parentheses, for
   example `(tide guide (https://example.com/tides)).`, next to an unlinked
   colored inline code token such as `water_depth` in dark and light themes.
-  Result: the colored OSC 8 link uses proportional underlined link text (not a
-  monospace code box), the parentheses stay plain and unlinked, and the
-  unlinked colored token keeps inline code style.
+  Result: the link stays blue (`ACCENT`) with an underline (not a monospace code
+  box), the parentheses stay plain and unlinked, and the inline code token uses
+  the base text color on a soft tint (not blue).
 - **CV-28** Open agent panels in the dark theme with text in the Conversation
   view so panels stay visible beside **Settings**. Open **Settings**, click
   **Light** under **Theme**, click **Save**, and close **Settings**. Switch

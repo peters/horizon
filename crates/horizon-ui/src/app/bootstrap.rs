@@ -40,6 +40,7 @@ struct AppBootstrap {
     output_wake: horizon_core::OutputWake,
     undrawn: super::undrawn::Undrawn,
     named_secrets: NamedSecretWorkbench,
+    settings_io: super::settings_io::SettingsIo,
 }
 
 impl HorizonApp {
@@ -112,6 +113,7 @@ impl HorizonApp {
         let output_wake = undrawn.wake(egui_ctx);
         board.attach_output_wake(&output_wake);
         let named_secrets = spawn_named_secrets(config, session_store.home(), egui_ctx);
+        let settings_io = super::settings_io::SettingsIo::with_context(egui_ctx);
 
         let bootstrap = AppBootstrap {
             config_path,
@@ -125,6 +127,7 @@ impl HorizonApp {
             output_wake,
             undrawn,
             named_secrets,
+            settings_io,
         };
         let mut app = Self::initial_state(config, bootstrap);
         app.restart_seed_wake = super::restart_wake::SeedWake::armed(restart_seed_panels);
@@ -154,6 +157,7 @@ impl HorizonApp {
             output_wake,
             undrawn,
             named_secrets,
+            settings_io,
         }: AppBootstrap,
     ) -> Self {
         let attention = super::attention::AttentionState::new(session_store.home().root());
@@ -216,7 +220,7 @@ impl HorizonApp {
             machine_watch: super::machine_watch::MachineWatchController::default(), sync: super::sync::SyncController::default(),
             device_mirror_status: super::device_mirror_status::DeviceMirrorSnapshot::default(), reconnects: super::reconnect::ReconnectWaits::default(), panel_restarts: super::panel_restarts::PanelRestarts::default(), panel_starts: super::panel_starts::PanelStarts::default(),
             last_panel_output_at: Some(Instant::now()), browser_create_host: BrowserCreateHostState::default(),
-            settings: None, settings_io: super::settings_io::SettingsIo::new(), pending_reload_request: None,
+            settings: None, settings_io, pending_reload_request: None,
             remote_browser_credentials: spawn_remote_browser_credentials(config),
             named_secrets,
             session_manager: None,

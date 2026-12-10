@@ -13,7 +13,7 @@ use super::cache::{
     weight_style_bits,
 };
 use super::inline::GalleyPool;
-use super::style::ConversationMetrics;
+use super::style::{ConversationMetrics, muted_text};
 use super::{ConversationAction, exact_clicked, exact_hovered};
 use crate::mono_text::reinforce_thin_mono_glyphs;
 
@@ -126,13 +126,6 @@ fn render_code_header(
     actions: &mut Vec<ConversationAction>,
 ) {
     let (header_rect, _) = ui.allocate_exact_size(Vec2::new(inner_width, metrics.code_header_height), Sense::hover());
-    ui.painter().line_segment(
-        [
-            pos2(header_rect.min.x, header_rect.max.y),
-            pos2(header_rect.max.x, header_rect.max.y),
-        ],
-        Stroke::new(1.0, theme::BORDER_SUBTLE()),
-    );
 
     let lang_trimmed = language.map(str::trim).filter(|s| !s.is_empty());
     let pad_left = 12.0 * metrics.zoom;
@@ -151,8 +144,8 @@ fn render_code_header(
             .layout(Layout::left_to_right(Align::Center)),
     );
     if let Some(lang) = lang_trimmed {
-        let lang_font = egui::FontId::monospace(10.5 * metrics.zoom);
-        let lang_color = theme::FG_DIM();
+        let lang_font = egui::FontId::proportional(0.72 * metrics.body_size);
+        let lang_color = muted_text(metrics.theme);
         let lang_galley = pool
             .next_or_layout_keyed(
                 &header_ui,
@@ -170,14 +163,14 @@ fn render_code_header(
                         pixels_per_point,
                         indent,
                         marker_width,
-                        style_flags: weight_style_bits(Weight::Regular),
+                        style_flags: weight_style_bits(Weight::Medium),
                     })
                 },
                 || {
                     (
                         LayoutJob::single_section(
-                            lang.to_ascii_uppercase(),
-                            TextFormat::simple(lang_font.clone(), lang_color),
+                            lang.to_owned(),
+                            typeface::format(&lang_font, lang_color, Weight::Medium),
                         ),
                         Vec::new(),
                     )
@@ -234,7 +227,7 @@ fn copy_button(
     metrics: &ConversationMetrics,
     pool: &mut GalleyPool<'_>,
 ) -> bool {
-    let font = egui::FontId::proportional(11.0 * metrics.zoom);
+    let font = egui::FontId::proportional(0.72 * metrics.body_size);
     let text_color = theme::FG_SOFT();
     let pixels_per_point = ui.ctx().pixels_per_point();
     let text_galley = pool
@@ -322,7 +315,7 @@ pub fn build_code_job(text: &str, tokens: &[CodeToken], metrics: &ConversationMe
     job.wrap.max_width = f32::INFINITY;
 
     let base_font = metrics.code_font();
-    let default_fmt = code_format(&base_font, theme::FG(), false, metrics.code_line_height);
+    let default_fmt = code_format(&base_font, theme::FG(), metrics.code_line_height);
 
     if text.is_empty() {
         job.append("", 0.0, default_fmt);
@@ -352,11 +345,10 @@ pub fn build_code_job(text: &str, tokens: &[CodeToken], metrics: &ConversationMe
             job.append(&text[cursor..start], 0.0, default_fmt.clone());
         }
         let color = ConversationMetrics::token_color(class, metrics.theme);
-        let italics = class == TokenClass::Comment;
         job.append(
             &text[start..end],
             0.0,
-            code_format(&base_font, color, italics, metrics.code_line_height),
+            code_format(&base_font, color, metrics.code_line_height),
         );
         cursor = end;
     }
@@ -368,9 +360,8 @@ pub fn build_code_job(text: &str, tokens: &[CodeToken], metrics: &ConversationMe
     job
 }
 
-fn code_format(font: &egui::FontId, color: egui::Color32, italics: bool, line_height: f32) -> TextFormat {
+fn code_format(font: &egui::FontId, color: egui::Color32, line_height: f32) -> TextFormat {
     let mut fmt = typeface::format(font, color, Weight::Regular);
     fmt.line_height = Some(line_height);
-    fmt.italics = italics;
     fmt
 }

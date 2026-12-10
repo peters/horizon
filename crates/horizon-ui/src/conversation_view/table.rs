@@ -1,7 +1,7 @@
 //! Conversation table renderer with header styling, computed column widths, and horizontal scroll.
 
 use egui::scroll_area::ScrollSource;
-use egui::{Frame, Margin, Rect, ScrollArea, Sense, Stroke, Ui, Vec2, pos2};
+use egui::{Rect, ScrollArea, Sense, Stroke, Ui, Vec2, pos2};
 use horizon_conversation::{BlockId, Inline};
 
 use crate::theme;
@@ -9,7 +9,7 @@ use crate::typeface::Weight;
 
 use super::ConversationAction;
 use super::inline::{GalleyPool, build_inlines_job, paint_selectable_galley};
-use super::style::{ConversationMetrics, MAX_RENDER_TABLE_COLUMNS};
+use super::style::{ConversationMetrics, MAX_RENDER_TABLE_COLUMNS, muted_text};
 
 const MIN_COLUMN_WIDTH: f32 = 56.0;
 const MAX_COLUMN_WIDTH: f32 = 320.0;
@@ -36,6 +36,8 @@ pub fn render_table(
         return;
     }
 
+    let head_font = egui::FontId::proportional(0.72 * metrics.body_size);
+    let head_line_height = head_font.size * 1.4;
     let font = metrics.table_font();
     let line_height = metrics.table_text_size * 1.4;
     let pad_x = metrics.table_cell_pad_x;
@@ -48,6 +50,8 @@ pub fn render_table(
         head,
         rows,
         col_count,
+        &head_font,
+        head_line_height,
         &font,
         line_height,
         max_col - pad_x * 2.0,
@@ -66,14 +70,8 @@ pub fn render_table(
     );
     let table_width: f32 = col_widths.iter().sum();
 
-    let frame = Frame::new()
-        .fill(theme::PANEL_BG())
-        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
-        .corner_radius(metrics.block_corner_radius())
-        .inner_margin(Margin::ZERO);
-
-    let inner_width = (available_width - 2.0).max(min_col);
-    frame.show(ui, |ui| {
+    let inner_width = available_width.max(min_col);
+    ui.vertical(|ui| {
         ui.set_width(inner_width);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         ScrollArea::horizontal()
@@ -83,19 +81,8 @@ pub fn render_table(
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
 
                 if !head.is_empty() {
-                    let head_height = row_height(&head_galleys, pad_y, line_height);
+                    let head_height = row_height(&head_galleys, pad_y, head_line_height);
                     let (row_rect, _) = ui.allocate_exact_size(Vec2::new(table_width, head_height), Sense::hover());
-                    let top_r = metrics.block_radius.saturating_sub(1);
-                    ui.painter().rect_filled(
-                        row_rect,
-                        egui::CornerRadius {
-                            nw: top_r,
-                            ne: top_r,
-                            sw: 0,
-                            se: 0,
-                        },
-                        theme::PANEL_BG_ALT(),
-                    );
                     paint_table_row(ui, row_rect, &col_widths, &head_galleys, pad_x, pad_y, actions);
                 }
 
@@ -103,12 +90,17 @@ pub fn render_table(
                     let height = row_height(row_cells, pad_y, line_height);
                     let (row_rect, _) = ui.allocate_exact_size(Vec2::new(table_width, height), Sense::hover());
                     if !head.is_empty() || row_idx > 0 {
+                        let rule_color = if row_idx == 0 && !head.is_empty() {
+                            theme::BORDER_STRONG()
+                        } else {
+                            theme::BORDER_SUBTLE()
+                        };
                         ui.painter().line_segment(
                             [
                                 pos2(row_rect.min.x, row_rect.min.y),
                                 pos2(row_rect.max.x, row_rect.min.y),
                             ],
-                            Stroke::new(1.0, theme::BORDER_SUBTLE()),
+                            Stroke::new(1.0, rule_color),
                         );
                     }
                     paint_table_row(ui, row_rect, &col_widths, row_cells, pad_x, pad_y, actions);
@@ -123,6 +115,8 @@ fn shape_table_galleys(
     head: &[Vec<Inline>],
     rows: &[Vec<Vec<Inline>>],
     col_count: usize,
+    head_font: &egui::FontId,
+    head_line_height: f32,
     font: &egui::FontId,
     line_height: f32,
     cell_max_w: f32,
@@ -132,11 +126,20 @@ fn shape_table_galleys(
     Vec<super::cache::CachedTextGalley>,
     Vec<Vec<super::cache::CachedTextGalley>>,
 ) {
+    let head_color = muted_text(metrics.theme);
     let mut head_galleys = Vec::with_capacity(col_count);
     for col in 0..col_count {
         let cell = head.get(col).map_or(&[][..], Vec::as_slice);
         let cached = pool.next_or_layout(ui, || {
-            build_inlines_job(cell, font, theme::FG(), Weight::Bold, line_height, cell_max_w, metrics)
+            build_inlines_job(
+                cell,
+                head_font,
+                head_color,
+                Weight::Semibold,
+                head_line_height,
+                cell_max_w,
+                metrics,
+            )
         });
         head_galleys.push(cached);
     }
@@ -146,16 +149,13 @@ fn shape_table_galleys(
         let mut row_galleys = Vec::with_capacity(col_count);
         for col in 0..col_count {
             let cell = row.get(col).map_or(&[][..], Vec::as_slice);
+            let (cell_color, cell_weight) = if col == 0 {
+                (theme::FG(), Weight::Medium)
+            } else {
+                (theme::FG_SOFT(), Weight::Regular)
+            };
             let cached = pool.next_or_layout(ui, || {
-                build_inlines_job(
-                    cell,
-                    font,
-                    theme::FG(),
-                    Weight::Regular,
-                    line_height,
-                    cell_max_w,
-                    metrics,
-                )
+                build_inlines_job(cell, font, cell_color, cell_weight, line_height, cell_max_w, metrics)
             });
             row_galleys.push(cached);
         }
@@ -186,7 +186,7 @@ fn compute_column_widths(
         }
     }
 
-    let inner_available = (available_width - 2.0).max(min_col);
+    let inner_available = available_width.max(min_col);
     let natural_total: f32 = col_widths.iter().sum();
     if natural_total > 0.0 && natural_total < inner_available {
         let scale = inner_available / natural_total;
@@ -215,10 +215,7 @@ fn paint_table_row(
     for (width, cell) in col_widths.iter().zip(cells.iter()) {
         let cell_h = (row_rect.height() - pad_y * 2.0).max(1.0);
         let top_y = row_rect.min.y + ((row_rect.height() - cell.galley.size().y) * 0.5).max(pad_y * 0.5);
-        let cell_rect = Rect::from_min_size(
-            pos2(x + pad_x, top_y),
-            Vec2::new((*width - pad_x * 2.0).max(1.0), cell_h),
-        );
+        let cell_rect = Rect::from_min_size(pos2(x, top_y), Vec2::new((*width - pad_x * 2.0).max(1.0), cell_h));
         let mut cell_ui = ui.new_child(egui::UiBuilder::new().max_rect(cell_rect));
         let (_, clicked) = paint_selectable_galley(&mut cell_ui, cell);
         if let Some(url) = clicked {

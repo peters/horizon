@@ -47,6 +47,7 @@ struct GalleryConfig {
     scroll_bottom: bool,
     scroll_y: Option<f32>,
     images_demo: bool,
+    quiet_blocks: bool,
     bench_4096: bool,
     bench_images_20: bool,
     bench_images_30: bool,
@@ -63,6 +64,7 @@ impl Default for GalleryConfig {
             scroll_bottom: false,
             scroll_y: None,
             images_demo: false,
+            quiet_blocks: false,
             bench_4096: false,
             bench_images_20: false,
             bench_images_30: false,
@@ -88,7 +90,7 @@ fn parse_args() -> GalleryConfig {
                     && let Ok(parsed) = val.parse::<f32>()
                     && parsed.is_finite()
                 {
-                    cfg.width = parsed.clamp(480.0, 3840.0);
+                    cfg.width = parsed.clamp(360.0, 3840.0);
                 }
             }
             "--height" => {
@@ -118,6 +120,7 @@ fn parse_args() -> GalleryConfig {
                 }
             }
             "--images-demo" => cfg.images_demo = true,
+            "--quiet-blocks" => cfg.quiet_blocks = true,
             "--bench-4096" => cfg.bench_4096 = true,
             "--bench-images-20" => cfg.bench_images_20 = true,
             "--bench-images-30" => cfg.bench_images_30 = true,
@@ -432,6 +435,183 @@ fn build_gallery_document() -> ConversationDocument {
 
     let _ = builder.push_block(gallery_images_showcase_block());
     let _ = builder.push_block(gallery_ten_images_block());
+
+    builder.build()
+}
+
+fn quiet_blocks_code_node() -> Node {
+    let rust_code = concat!(
+        "fn block_id(line: &LogicalLine) -> BlockId {\n",
+        "    // Hash the joined text, never the rows.\n",
+        "    let mut hasher = StableHasher::new();\n",
+        "    hasher.write(line.text.as_bytes());\n",
+        "    BlockId(hasher.finish())\n",
+        "}",
+    );
+    let mut rust_tokens = Vec::new();
+    let mut push_tok = |needle: &str, after: usize, class: TokenClass| -> usize {
+        if let Some(rel) = rust_code[after..].find(needle) {
+            let start = after + rel;
+            let end = start + needle.len();
+            if let (Ok(s), Ok(e)) = (u32::try_from(start), u32::try_from(end)) {
+                rust_tokens.push(CodeToken { range: s..e, class });
+            }
+            end
+        } else {
+            after
+        }
+    };
+    let pos = push_tok("fn", 0, TokenClass::Keyword);
+    let pos = push_tok("block_id", pos, TokenClass::Function);
+    let pos = push_tok("LogicalLine", pos, TokenClass::Type);
+    let pos = push_tok("BlockId", pos, TokenClass::Type);
+    let pos = push_tok("// Hash the joined text, never the rows.", pos, TokenClass::Comment);
+    let pos = push_tok("let mut", pos, TokenClass::Keyword);
+    let pos = push_tok("StableHasher", pos, TokenClass::Type);
+    let pos = push_tok("new", pos, TokenClass::Function);
+    let pos = push_tok("write", pos, TokenClass::Function);
+    let pos = push_tok("as_bytes", pos, TokenClass::Function);
+    let pos = push_tok("BlockId", pos, TokenClass::Type);
+    let _ = push_tok("finish", pos, TokenClass::Function);
+
+    Node::Code {
+        language: Some("rust".to_owned()),
+        text: rust_code.to_owned(),
+        tokens: rust_tokens,
+    }
+}
+
+fn quiet_blocks_agent_block() -> Block {
+    Block {
+        id: BlockId::new(3003),
+        body: BlockBody::Agent(vec![
+            Node::Paragraph(vec![
+                plain("Found it. "),
+                styled("reflow()", InlineStyle::CODE),
+                plain(" hashed each "),
+                styled("visual row", InlineStyle::BOLD),
+                plain(", so a paragraph that wrapped differently after a resize got new block IDs. Details are in "),
+                linked("the test report", "https://example.com/report"),
+                plain("."),
+            ]),
+            Node::Heading {
+                level: 3,
+                text: vec![plain("What changed")],
+            },
+            Node::List {
+                ordered: false,
+                start: 1,
+                items: vec![
+                    ListItem {
+                        task: None,
+                        nodes: vec![Node::Paragraph(vec![
+                            plain("Soft-wrapped rows are joined into one logical line before hashing ("),
+                            styled("join_soft_wraps", InlineStyle::CODE),
+                            plain(")."),
+                        ])],
+                    },
+                    ListItem {
+                        task: None,
+                        nodes: vec![Node::Paragraph(vec![plain(
+                            "Block IDs come from the content, not from the column count.",
+                        )])],
+                    },
+                    ListItem {
+                        task: None,
+                        nodes: vec![Node::Paragraph(vec![plain(
+                            "Scrollback stays bounded at 24,000 lines.",
+                        )])],
+                    },
+                ],
+            },
+            quiet_blocks_code_node(),
+        ]),
+    }
+}
+
+fn build_quiet_blocks_document() -> ConversationDocument {
+    let mut builder = ConversationDocumentBuilder::new(1).has_conversation_form(true);
+
+    let _ = builder.push_block(Block {
+        id: BlockId::new(3001),
+        body: BlockBody::Person(vec![Node::Paragraph(vec![plain("Fix it now")])]),
+    });
+
+    let _ = builder.push_block(Block {
+        id: BlockId::new(3002),
+        body: BlockBody::Person(vec![Node::Paragraph(vec![plain(
+            "Why does the tide-pool parser drop wrapped lines when I resize the panel? Fix the hashing so reflow keeps every block ID stable across widths, and show me the exact timing numbers for 200, 120, and 60 columns.",
+        )])]),
+    });
+
+    let _ = builder.push_block(quiet_blocks_agent_block());
+
+    let _ = builder.push_block(Block {
+        id: BlockId::new(3004),
+        body: BlockBody::ToolRun(vec![
+            ToolCall {
+                name: "Read".to_owned(),
+                argument: "crates/tide-pool/src/reflow.rs".to_owned(),
+                preview: vec!["Read 148 lines".to_owned()],
+            },
+            ToolCall {
+                name: "Edit".to_owned(),
+                argument: "crates/tide-pool/src/reflow.rs".to_owned(),
+                preview: vec!["Updated 12 lines".to_owned()],
+            },
+            ToolCall {
+                name: "Bash".to_owned(),
+                argument: "cargo test -p tide-pool reflow".to_owned(),
+                preview: vec!["test result: ok. 14 passed; 0 failed".to_owned()],
+            },
+        ]),
+    });
+
+    let _ = builder.push_block(Block {
+        id: BlockId::new(3005),
+        body: BlockBody::ToolRun(vec![
+            ToolCall {
+                name: "Read".to_owned(),
+                argument: "crates/tide-pool/src/hash.rs".to_owned(),
+                preview: vec!["Read 64 lines".to_owned()],
+            },
+            ToolCall {
+                name: "Bash".to_owned(),
+                argument: "cargo test -p tide-pool bench_reflow".to_owned(),
+                preview: vec!["200 cols: 3.1 ms · 120 cols: 3.4 ms · 60 cols: 4.0 ms".to_owned()],
+            },
+        ]),
+    });
+
+    let _ = builder.push_block(Block {
+        id: BlockId::new(3006),
+        body: BlockBody::Agent(vec![
+            Node::Heading {
+                level: 3,
+                text: vec![plain("Result")],
+            },
+            Node::Table {
+                head: vec![vec![plain("Width")], vec![plain("Blocks kept")], vec![plain("Reflow")]],
+                rows: vec![
+                    vec![
+                        vec![plain("200 columns")],
+                        vec![plain("1,204 of 1,204")],
+                        vec![plain("3.1 ms")],
+                    ],
+                    vec![
+                        vec![plain("120 columns")],
+                        vec![plain("1,204 of 1,204")],
+                        vec![plain("3.4 ms")],
+                    ],
+                    vec![
+                        vec![plain("60 columns")],
+                        vec![plain("1,204 of 1,204")],
+                        vec![plain("4.0 ms")],
+                    ],
+                ],
+            },
+        ]),
+    });
 
     builder.build()
 }
@@ -800,6 +980,8 @@ impl GalleryApp {
         }
         let (doc, sent_files) = if cfg.images_demo {
             build_images_demo_document(sent_dir.as_deref())
+        } else if cfg.quiet_blocks {
+            (build_quiet_blocks_document(), Vec::new())
         } else {
             (build_gallery_document(), Vec::new())
         };

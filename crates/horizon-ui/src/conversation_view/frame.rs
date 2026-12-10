@@ -90,6 +90,11 @@ impl ConversationView {
 
         self.virtual_list
             .sync_document(doc, viewport_inputs, options.hide_trailing_question, metrics);
+        self.virtual_list.sync_expand_tool_runs_by_default(
+            doc,
+            options.expand_tool_runs_by_default,
+            metrics.scroll_pad_top,
+        );
 
         let can_scroll_base = self.virtual_list.total_height() + content_pad_y
             > base_scroll_rect.height().max(1.0) + metrics.tail_threshold;

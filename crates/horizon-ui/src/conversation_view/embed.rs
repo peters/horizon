@@ -76,6 +76,102 @@ pub enum ImageEmbedPaintState {
     Failed(ImageLoadFailure),
 }
 
+/// Pure read-only measurement of an [`Embed`] block's default placeholder height,
+/// matching [`paint_default_embed_placeholder`] without side effects.
+#[must_use]
+pub fn measure_default_embed_placeholder_height(
+    ui: &mut Ui,
+    embed: &Embed,
+    max_width: f32,
+    metrics: &ConversationMetrics,
+) -> f32 {
+    match &embed.kind {
+        EmbedKind::Image => {
+            let known_size = valid_picture_dims(embed.width, embed.height);
+            measure_image_embed_height(
+                ui,
+                embed,
+                max_width,
+                metrics,
+                ImageEmbedPaintState::Placeholder {
+                    known_size,
+                    byte_len: None,
+                },
+            )
+        }
+        EmbedKind::Other(kind_name) => measure_unknown_embed_height(ui, embed, kind_name, max_width, metrics),
+    }
+}
+
+/// Pure read-only measurement of an [`EmbedKind::Image`] block's rendered height
+/// for `state`, matching [`paint_image_embed`] without mutating any embed cache.
+#[must_use]
+pub fn measure_image_embed_height(
+    ui: &mut Ui,
+    embed: &Embed,
+    max_width: f32,
+    metrics: &ConversationMetrics,
+    state: ImageEmbedPaintState,
+) -> f32 {
+    match state {
+        ImageEmbedPaintState::Placeholder { known_size, .. } => {
+            let inner_width = (max_width - 2.0).max(40.0);
+            let dims = known_size.or_else(|| valid_picture_dims(embed.width, embed.height));
+            let (w, h) = dims.map_or((0, 0), |[w, h]| (w, h));
+            let (body_h, _) = metrics.embed_image_box_size(w, h, inner_width);
+            // Frame stroke width is 1.0 on top and bottom (+2.0 total).
+            body_h + 26.0 * metrics.zoom + 2.0
+        }
+        ImageEmbedPaintState::Ready { file_size, .. } => {
+            let inner_width = (max_width - 2.0).max(40.0);
+            let (body_h, _) = metrics.embed_image_box_size(file_size[0], file_size[1], inner_width);
+            body_h + 26.0 * metrics.zoom + 2.0
+        }
+        ImageEmbedPaintState::Failed(failure) => {
+            let mut child = Ui::new(
+                ui.ctx().clone(),
+                egui::Id::unique(("conv_embed_measure_fail", embed.asset.as_str())),
+                egui::UiBuilder::new()
+                    .layer_id(ui.layer_id())
+                    .style(std::sync::Arc::clone(ui.style()))
+                    .max_rect(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(max_width, 1000.0)))
+                    .layout(Layout::top_down(Align::Min))
+                    .sizing_pass()
+                    .invisible(),
+            );
+            child.set_clip_rect(Rect::NOTHING);
+            let _ = paint_failed_embed(&mut child, BlockId(0), embed, failure, max_width, metrics);
+            child.min_rect().height()
+        }
+    }
+}
+
+/// Pure read-only measurement of an [`EmbedKind::Other`] block's rendered height,
+/// matching [`paint_unknown_embed`] without mutating any embed cache.
+#[must_use]
+pub fn measure_unknown_embed_height(
+    ui: &mut Ui,
+    embed: &Embed,
+    kind_name: &str,
+    max_width: f32,
+    metrics: &ConversationMetrics,
+) -> f32 {
+    let mut child = Ui::new(
+        ui.ctx().clone(),
+        egui::Id::unique(("conv_embed_measure_other", embed.asset.as_str())),
+        egui::UiBuilder::new()
+            .layer_id(ui.layer_id())
+            .style(std::sync::Arc::clone(ui.style()))
+            .max_rect(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(max_width, 1000.0)))
+            .layout(Layout::top_down(Align::Min))
+            .sizing_pass()
+            .invisible(),
+    );
+    child.set_clip_rect(Rect::NOTHING);
+    let _ = paint_unknown_embed(&mut child, BlockId(0), embed, kind_name, max_width, metrics);
+    child.min_rect().height()
+}
+
 /// Default placeholder painter for [`Embed`] blocks when no image cache is attached.
 pub fn paint_default_embed_placeholder(
     ui: &mut Ui,

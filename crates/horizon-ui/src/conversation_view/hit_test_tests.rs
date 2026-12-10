@@ -464,7 +464,7 @@ fn code_copy_button_hit_test_respects_edges() {
 
     let frame = h.frame(Vec::new());
     let copy_rect = find_text_rect(&frame.shapes, "Copy").expect("Copy button text rect");
-    let lang_rect = find_text_rect(&frame.shapes, "RUST").expect("language label rect");
+    let lang_rect = find_text_rect(&frame.shapes, "rust").expect("language label rect");
     let code_rect = find_text_rect(&frame.shapes, "fn tide()").expect("code body rect");
 
     assert!(h.click(lang_rect.center()).output.actions.is_empty());

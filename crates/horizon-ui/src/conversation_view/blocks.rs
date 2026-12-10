@@ -17,10 +17,104 @@ use super::inline::{
     split_inlines_into_line_chunks,
 };
 use super::question::render_question_card;
-use super::style::{ConversationMetrics, MAX_RENDER_DEPTH};
+use super::style::{ConversationMetrics, MAX_RENDER_DEPTH, muted_text};
 use super::table::render_table;
 use super::tool_run::render_tool_run;
 use super::{ConversationAction, EmbedPainter};
+
+/// Minimum content wrap width (logical points) shared across person bubbles,
+/// quotes, and list item bodies.
+const MIN_CONTAINER_WRAP_WIDTH: f32 = 40.0;
+
+/// Whether nodes at `depth` are rendered (`depth <= MAX_RENDER_DEPTH`).
+#[must_use]
+pub(super) const fn can_render_nodes(depth: usize) -> bool {
+    depth <= MAX_RENDER_DEPTH
+}
+
+/// Whether a container (`Node::List` or `Node::Quote`) at `depth` descends into
+/// its children (`depth < MAX_RENDER_DEPTH`).
+#[must_use]
+pub(super) const fn can_descend_container(depth: usize) -> bool {
+    depth < MAX_RENDER_DEPTH
+}
+
+/// Compute `(pad_x, inner_max_width)` for a [`BlockBody::Person`] bubble inside
+/// `column_width`.
+#[must_use]
+pub(super) fn person_bubble_horizontal_metrics(column_width: f32, metrics: &ConversationMetrics) -> (f32, f32) {
+    let max_bubble_width = (column_width * metrics.person_max_width_ratio)
+        .max(80.0)
+        .min(column_width);
+    let pad_x = f32::from(metrics.bubble_pad_x) * 2.0;
+    let inner_max_width = (max_bubble_width - pad_x).max(MIN_CONTAINER_WRAP_WIDTH);
+    (pad_x, inner_max_width)
+}
+
+/// Root `(nodes, wrap_width)` for any [`BlockBody`] that can hold [`Node`]s.
+#[must_use]
+pub(super) fn block_node_root<'a>(
+    body: &'a BlockBody,
+    column_width: f32,
+    metrics: &ConversationMetrics,
+) -> Option<(&'a [Node], f32)> {
+    match body {
+        BlockBody::Person(nodes) => Some((
+            nodes.as_slice(),
+            person_bubble_horizontal_metrics(column_width, metrics).1,
+        )),
+        BlockBody::Agent(nodes) => Some((nodes.as_slice(), column_width)),
+        BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) => None,
+    }
+}
+
+/// Compute `(indent, inner_width)` for a [`Node::Quote`] inside `wrap_width`.
+#[must_use]
+pub(super) fn quote_horizontal_metrics(wrap_width: f32, metrics: &ConversationMetrics) -> (f32, f32) {
+    let indent = metrics.quote_bar_width + metrics.quote_pad_left;
+    let inner_width = (wrap_width - indent).max(MIN_CONTAINER_WRAP_WIDTH);
+    (indent, inner_width)
+}
+
+/// Marker column width for a task list item (`[ ]` or `[x]`).
+#[must_use]
+pub(super) fn task_item_marker_col_width(metrics: &ConversationMetrics) -> f32 {
+    metrics.task_checkbox_size + metrics.task_gap + 2.0 * metrics.zoom
+}
+
+/// Marker column width for one [`ListItem`] given whether the enclosing list is
+/// `ordered` and its precomputed `ordered_marker_col` width.
+#[must_use]
+pub(super) fn list_item_marker_col_width(
+    item: &ListItem,
+    ordered: bool,
+    ordered_marker_col: f32,
+    metrics: &ConversationMetrics,
+) -> f32 {
+    if item.task.is_some() {
+        task_item_marker_col_width(metrics)
+    } else if ordered {
+        ordered_marker_col
+    } else {
+        metrics.list_indent
+    }
+}
+
+/// Content wrap width for a [`ListItem`] body after reserving `marker_col`.
+#[must_use]
+pub(super) fn list_item_wrap_width(wrap_width: f32, marker_col: f32) -> f32 {
+    (wrap_width - marker_col).max(MIN_CONTAINER_WRAP_WIDTH)
+}
+
+/// Geometry and numbering inputs for computing a [`Node::List`]'s marker column width.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ListMarkerInputs {
+    pub ordered: bool,
+    pub start: u64,
+    pub item_count: usize,
+    pub wrap_width: f32,
+    pub indent: f32,
+}
 
 /// Context passed into per-block rendering.
 pub struct BlockRenderCtx<'a, 'b> {
@@ -90,38 +184,103 @@ fn render_divider(ui: &mut Ui, label: &str, ctx: &mut BlockRenderCtx<'_, '_>) {
 }
 
 fn render_person_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_, '_>) {
-    let max_bubble_width = (ctx.column_width * ctx.metrics.person_max_width_ratio).max(80.0);
-    let pad_x = f32::from(ctx.metrics.bubble_pad_x) * 2.0;
-    let inner_max_width = (max_bubble_width - pad_x - 2.0).max(40.0);
+    let (pad_x, inner_max_width) = person_bubble_horizontal_metrics(ctx.column_width, ctx.metrics);
+    let node_layout = NodeLayoutCtx {
+        wrap_width: inner_max_width,
+        text_color: theme::FG(),
+        line_height: ctx.metrics.person_line_height,
+        indent: 0.0,
+        marker_width: 0.0,
+        depth: 0,
+    };
 
-    ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-        ui.set_max_width(ctx.column_width);
-        let frame = Frame::new()
-            .fill(ConversationMetrics::person_bubble_fill())
-            .stroke(ConversationMetrics::person_bubble_border())
-            .corner_radius(ctx.metrics.bubble_corner_radius())
-            .inner_margin(ctx.metrics.person_bubble_margin());
+    let only_text_nodes = nodes
+        .iter()
+        .all(|node| matches!(node, Node::Paragraph(_) | Node::Heading { .. }));
 
+    let frame = Frame::new()
+        .fill(ConversationMetrics::person_bubble_fill())
+        .corner_radius(ctx.metrics.bubble_corner_radius())
+        .inner_margin(ctx.metrics.person_bubble_margin());
+
+    if only_text_nodes {
+        if let Some(hit_width) = ctx.pool.hit_remaining_max_width() {
+            let content_width = hit_width.min(inner_max_width);
+            paint_person_bubble_frame(ui, frame, pad_x, content_width, nodes, node_layout, ctx);
+        } else {
+            let start_idx = ctx.pool.miss_len();
+            preshape_person_text_nodes(ui, nodes, node_layout, ctx);
+            let shaped = ctx.pool.miss_slice_from(start_idx).unwrap_or(&[]);
+            let content_width = shaped
+                .iter()
+                .map(|entry| entry.galley.size().x)
+                .fold(0.0_f32, f32::max)
+                .min(inner_max_width);
+            let mut hit_pool = GalleyPool::hit(shaped);
+            let mut replay_ctx = BlockRenderCtx {
+                block_id: ctx.block_id,
+                column_width: ctx.column_width,
+                metrics: ctx.metrics,
+                tool_expanded: ctx.tool_expanded,
+                pool: &mut hit_pool,
+                embed_painter: ctx.embed_painter,
+                actions: ctx.actions,
+            };
+            paint_person_bubble_frame(ui, frame, pad_x, content_width, nodes, node_layout, &mut replay_ctx);
+        }
+    } else {
+        paint_person_bubble_frame(ui, frame, pad_x, inner_max_width, nodes, node_layout, ctx);
+    }
+}
+
+fn paint_person_bubble_frame(
+    ui: &mut Ui,
+    frame: Frame,
+    pad_x: f32,
+    content_width: f32,
+    nodes: &[Node],
+    node_layout: NodeLayoutCtx,
+    ctx: &mut BlockRenderCtx<'_, '_>,
+) {
+    let bubble_width = (content_width + pad_x).min(ctx.column_width);
+    let left_space = (ctx.column_width - bubble_width).max(0.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        if left_space > 0.0 {
+            ui.add_space(left_space);
+        }
         frame.show(ui, |ui| {
-            ui.set_max_width(inner_max_width);
+            ui.set_width(content_width);
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(0.0, ctx.metrics.node_gap);
-                render_nodes(
-                    ui,
-                    nodes,
-                    NodeLayoutCtx {
-                        wrap_width: inner_max_width,
-                        text_color: theme::FG(),
-                        line_height: ctx.metrics.person_line_height,
-                        indent: 0.0,
-                        marker_width: 0.0,
-                        depth: 0,
-                    },
-                    ctx,
-                );
+                render_nodes(ui, nodes, node_layout, ctx);
             });
         });
     });
+}
+
+fn preshape_person_text_nodes(ui: &Ui, nodes: &[Node], layout: NodeLayoutCtx, ctx: &mut BlockRenderCtx<'_, '_>) {
+    let body_font = ctx.metrics.body_font();
+    for node in nodes {
+        match node {
+            Node::Paragraph(inlines) => {
+                if count_inline_newlines(inlines) > PARAGRAPH_CHUNK_LINES {
+                    let chunks = split_inlines_into_line_chunks(inlines, PARAGRAPH_CHUNK_LINES);
+                    let start_idx = ctx.pool.miss_len();
+                    for chunk in &chunks {
+                        let _ = shape_paragraph_chunk(ui, chunk, &body_font, layout, ctx);
+                    }
+                    ctx.pool.set_chunk_count_at(start_idx, chunks.len());
+                } else {
+                    let _ = shape_paragraph_chunk(ui, inlines, &body_font, layout, ctx);
+                }
+            }
+            Node::Heading { level, text } => {
+                let _ = shape_heading(ui, *level, text, layout, ctx);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn render_agent_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_, '_>) {
@@ -155,7 +314,7 @@ struct NodeLayoutCtx {
 }
 
 fn render_nodes(ui: &mut Ui, nodes: &[Node], layout: NodeLayoutCtx, ctx: &mut BlockRenderCtx<'_, '_>) {
-    if layout.depth > MAX_RENDER_DEPTH {
+    if !can_render_nodes(layout.depth) {
         return;
     }
 
@@ -261,15 +420,15 @@ fn render_paragraph(
     }
 }
 
-fn render_paragraph_chunk(
-    ui: &mut Ui,
+fn shape_paragraph_chunk(
+    ui: &Ui,
     inlines: &[horizon_conversation::Inline],
     font: &egui::FontId,
     layout: NodeLayoutCtx,
     ctx: &mut BlockRenderCtx<'_, '_>,
-) {
+) -> super::cache::CachedTextGalley {
     let pixels_per_point = ui.ctx().pixels_per_point();
-    let cached = ctx.pool.next_or_layout_keyed(
+    ctx.pool.next_or_layout_keyed(
         ui,
         || {
             LayoutInputs::from_params(LayoutKeyParams {
@@ -299,26 +458,36 @@ fn render_paragraph_chunk(
                 ctx.metrics,
             )
         },
-    );
+    )
+}
+
+fn render_paragraph_chunk(
+    ui: &mut Ui,
+    inlines: &[horizon_conversation::Inline],
+    font: &egui::FontId,
+    layout: NodeLayoutCtx,
+    ctx: &mut BlockRenderCtx<'_, '_>,
+) {
+    let cached = shape_paragraph_chunk(ui, inlines, font, layout, ctx);
     let (_, clicked) = paint_selectable_galley(ui, &cached);
     if let Some(url) = clicked {
         ctx.actions.push(ConversationAction::LinkClicked(url));
     }
 }
 
-fn render_heading(
-    ui: &mut Ui,
+fn shape_heading(
+    ui: &Ui,
     level: u8,
     text: &[horizon_conversation::Inline],
     layout: NodeLayoutCtx,
     ctx: &mut BlockRenderCtx<'_, '_>,
-) {
+) -> super::cache::CachedTextGalley {
     let font = ctx.metrics.heading_font(level);
     let color = ConversationMetrics::heading_color(level);
     let weight = if level <= 3 { Weight::Bold } else { Weight::Semibold };
     let heading_lh = font.size * 1.3;
     let pixels_per_point = ui.ctx().pixels_per_point();
-    let cached = ctx.pool.next_or_layout_keyed(
+    ctx.pool.next_or_layout_keyed(
         ui,
         || {
             LayoutInputs::from_params(LayoutKeyParams {
@@ -338,7 +507,17 @@ fn render_heading(
             })
         },
         || build_inlines_job(text, &font, color, weight, heading_lh, layout.wrap_width, ctx.metrics),
-    );
+    )
+}
+
+fn render_heading(
+    ui: &mut Ui,
+    level: u8,
+    text: &[horizon_conversation::Inline],
+    layout: NodeLayoutCtx,
+    ctx: &mut BlockRenderCtx<'_, '_>,
+) {
+    let cached = shape_heading(ui, level, text, layout, ctx);
     let (_, clicked) = paint_selectable_galley(ui, &cached);
     if let Some(url) = clicked {
         ctx.actions.push(ConversationAction::LinkClicked(url));
@@ -352,35 +531,28 @@ fn render_list(
     layout: NodeLayoutCtx,
     ctx: &mut BlockRenderCtx<'_, '_>,
 ) {
-    if layout.depth >= MAX_RENDER_DEPTH {
+    if !can_descend_container(layout.depth) {
         return;
     }
 
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(0.0, ctx.metrics.list_item_gap);
-        let ordered_marker_col = if ordered {
-            ordered_marker_col_width_cached(
-                ui,
+        let ordered_marker_col = list_ordered_marker_col_width(
+            ui,
+            ListMarkerInputs {
+                ordered,
                 start,
-                items.len(),
-                layout.wrap_width,
-                layout.indent,
-                ctx.metrics,
-                ctx.pool,
-            )
-        } else {
-            ctx.metrics.list_indent
-        };
+                item_count: items.len(),
+                wrap_width: layout.wrap_width,
+                indent: layout.indent,
+            },
+            ctx.metrics,
+            Some(ctx.pool),
+        );
         let marker_gap = ORDERED_MARKER_GAP * ctx.metrics.zoom;
         for (i, item) in items.iter().enumerate() {
-            let marker_col = if item.task.is_some() {
-                ctx.metrics.task_checkbox_size + ctx.metrics.task_gap + 2.0 * ctx.metrics.zoom
-            } else if ordered {
-                ordered_marker_col
-            } else {
-                ctx.metrics.list_indent
-            };
-            let item_wrap = (layout.wrap_width - marker_col).max(40.0);
+            let marker_col = list_item_marker_col_width(item, ordered, ordered_marker_col, ctx.metrics);
+            let item_wrap = list_item_wrap_width(layout.wrap_width, marker_col);
 
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
@@ -444,7 +616,7 @@ fn paint_list_marker(
     ctx: &mut BlockRenderCtx<'_, '_>,
 ) {
     let font = ctx.metrics.body_font();
-    let marker_color = theme::FG_SOFT();
+    let marker_color = muted_text(ctx.metrics.theme);
     let pixels_per_point = ui.ctx().pixels_per_point();
     let cached_marker = ctx.pool.next_or_layout_keyed(
         ui,
@@ -519,18 +691,32 @@ const fn decimal_digits(mut value: u64) -> usize {
     digits
 }
 
-fn ordered_marker_col_width_cached(
+#[must_use]
+const fn ordered_marker_max_num(start: u64, item_count: usize) -> u64 {
+    start.saturating_add(item_count.saturating_sub(1) as u64)
+}
+
+fn ordered_marker_job(text: String, font: egui::FontId, color: egui::Color32) -> egui::text::LayoutJob {
+    egui::text::LayoutJob::single_section(text, egui::TextFormat::simple(font, color))
+}
+
+#[must_use]
+fn clamp_ordered_marker_col_width(max_glyph_width: f32, wrap_width: f32, metrics: &ConversationMetrics) -> f32 {
+    let needed = max_glyph_width + ORDERED_MARKER_GAP * metrics.zoom;
+    let cap = (wrap_width * 0.4).max(metrics.list_indent);
+    needed.max(metrics.list_indent).min(cap)
+}
+
+fn measure_ordered_marker_glyph_width_cached(
     ui: &Ui,
-    start: u64,
-    item_count: usize,
-    wrap_width: f32,
+    max_num: u64,
+    digits: usize,
     indent: f32,
     metrics: &ConversationMetrics,
     pool: &mut GalleyPool<'_>,
 ) -> f32 {
-    let max_num = start.saturating_add(item_count.saturating_sub(1) as u64);
     let font = metrics.body_font();
-    let marker_color = theme::FG_SOFT();
+    let marker_color = muted_text(metrics.theme);
     let pixels_per_point = ui.ctx().pixels_per_point();
     let max_g = pool.next_or_layout_keyed(
         ui,
@@ -552,14 +738,12 @@ fn ordered_marker_col_width_cached(
             })
         },
         || {
-            let max_label = format!("{max_num}.");
             (
-                egui::text::LayoutJob::single_section(max_label, egui::TextFormat::simple(font.clone(), marker_color)),
+                ordered_marker_job(format!("{max_num}."), font.clone(), marker_color),
                 Vec::new(),
             )
         },
     );
-    let digits = decimal_digits(max_num);
     let zero_g = pool.next_or_layout_keyed(
         ui,
         || {
@@ -580,20 +764,45 @@ fn ordered_marker_col_width_cached(
             })
         },
         || {
-            let zero_sample = format!("{}.", "0".repeat(digits));
             (
-                egui::text::LayoutJob::single_section(
-                    zero_sample,
-                    egui::TextFormat::simple(font.clone(), marker_color),
-                ),
+                ordered_marker_job(format!("{}.", "0".repeat(digits)), font.clone(), marker_color),
                 Vec::new(),
             )
         },
     );
-    let max_width = max_g.galley.size().x.max(zero_g.galley.size().x);
-    let needed = max_width + ORDERED_MARKER_GAP * metrics.zoom;
-    let cap = (wrap_width * 0.4).max(metrics.list_indent);
-    needed.max(metrics.list_indent).min(cap)
+    max_g.galley.size().x.max(zero_g.galley.size().x)
+}
+
+/// Compute a uniform marker column width for a [`Node::List`], using `pool`
+/// when painting to reuse or populate cached marker galleys, or shaping the
+/// same marker jobs directly when probing without a galley pool.
+pub(super) fn list_ordered_marker_col_width(
+    ui: &Ui,
+    inputs: ListMarkerInputs,
+    metrics: &ConversationMetrics,
+    pool: Option<&mut GalleyPool<'_>>,
+) -> f32 {
+    if !inputs.ordered {
+        return metrics.list_indent;
+    }
+    let max_num = ordered_marker_max_num(inputs.start, inputs.item_count);
+    let digits = decimal_digits(max_num);
+    let max_width = if let Some(pool) = pool {
+        measure_ordered_marker_glyph_width_cached(ui, max_num, digits, inputs.indent, metrics, pool)
+    } else {
+        let font = metrics.body_font();
+        let marker_color = muted_text(metrics.theme);
+        let max_g = ui
+            .painter()
+            .layout_job(ordered_marker_job(format!("{max_num}."), font.clone(), marker_color));
+        let zero_g = ui.painter().layout_job(ordered_marker_job(
+            format!("{}.", "0".repeat(digits)),
+            font,
+            marker_color,
+        ));
+        max_g.size().x.max(zero_g.size().x)
+    };
+    clamp_ordered_marker_col_width(max_width, inputs.wrap_width, metrics)
 }
 
 /// Compute a uniform marker column width for an ordered list so multi-digit
@@ -607,25 +816,18 @@ pub(super) fn ordered_marker_col_width(
     wrap_width: f32,
     metrics: &ConversationMetrics,
 ) -> f32 {
-    let max_num = start.saturating_add(item_count.saturating_sub(1) as u64);
-    let max_label = format!("{max_num}.");
-    let digits = max_label.len().saturating_sub(1);
-    let zero_sample = format!("{}.", "0".repeat(digits));
-    let font = metrics.body_font();
-    let max_width = ui
-        .painter()
-        .layout_no_wrap(max_label, font.clone(), theme::FG_SOFT())
-        .size()
-        .x
-        .max(
-            ui.painter()
-                .layout_no_wrap(zero_sample, font, theme::FG_SOFT())
-                .size()
-                .x,
-        );
-    let needed = max_width + ORDERED_MARKER_GAP * metrics.zoom;
-    let cap = (wrap_width * 0.4).max(metrics.list_indent);
-    needed.max(metrics.list_indent).min(cap)
+    list_ordered_marker_col_width(
+        ui,
+        ListMarkerInputs {
+            ordered: true,
+            start,
+            item_count,
+            wrap_width,
+            indent: 0.0,
+        },
+        metrics,
+        None,
+    )
 }
 
 /// Paint a rounded task/multi-select checkbox inside `box_rect`.
@@ -651,11 +853,10 @@ pub(super) fn paint_task_checkbox(ui: &Ui, box_rect: Rect, checked: bool, metric
 }
 
 fn render_quote(ui: &mut Ui, children: &[Node], layout: NodeLayoutCtx, ctx: &mut BlockRenderCtx<'_, '_>) {
-    if layout.depth >= MAX_RENDER_DEPTH {
+    if !can_descend_container(layout.depth) {
         return;
     }
-    let indent = ctx.metrics.quote_bar_width + ctx.metrics.quote_pad_left;
-    let inner_width = (layout.wrap_width - indent).max(40.0);
+    let (indent, inner_width) = quote_horizontal_metrics(layout.wrap_width, ctx.metrics);
 
     let response = ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
