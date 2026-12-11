@@ -226,33 +226,14 @@ pub(super) fn show_composer_frame(
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = SECTION_GAP;
 
-        let tray = show_attachment_tiles(
+        show_attachment_tray(
             ui,
-            &state.draft.attachments,
+            state,
             props.attachment_thumbs,
             frame_layout.attachment_tray.columns,
             enabled,
-            &mut output.actions,
+            output,
         );
-        if let Some(preview_index) = tray.preview_index {
-            output.preview_attachment = state.draft.attachments.get(preview_index).cloned();
-        }
-        #[cfg(test)]
-        {
-            let to_global = ui.ctx().layer_transform_to_global(ui.layer_id());
-            state.last_attachment_tile_screen_rects = tray
-                .tile_rects
-                .iter()
-                .map(|rect| to_global.map_or(*rect, |transform| transform * *rect))
-                .collect();
-            state.last_attachment_remove_screen_rects = tray
-                .remove_rects
-                .iter()
-                .map(|rect| rect.map(|r| to_global.map_or(r, |transform| transform * r)))
-                .collect();
-            output.attachment_tile_rects = tray.tile_rects;
-            output.attachment_remove_rects = tray.remove_rects;
-        }
 
         if state.recovery_stash.is_some() {
             match show_stopped_draft_banner(ui, enabled, state.recovery_stash.is_swapped_draft()) {
@@ -330,6 +311,43 @@ pub(super) fn show_composer_frame(
         }
     });
     frame_resp.response.rect
+}
+
+fn show_attachment_tray(
+    ui: &mut Ui,
+    state: &mut ComposerWidgetState,
+    thumbs: &[super::AttachmentTileCacheState],
+    columns: usize,
+    enabled: bool,
+    output: &mut ComposerOutput,
+) {
+    let tray = show_attachment_tiles(
+        ui,
+        &state.draft.attachments,
+        thumbs,
+        columns,
+        enabled,
+        &mut output.actions,
+    );
+    if let Some(preview_index) = tray.preview_index {
+        output.preview_attachment = state.draft.attachments.get(preview_index).cloned();
+    }
+    #[cfg(test)]
+    {
+        let to_global = ui.ctx().layer_transform_to_global(ui.layer_id());
+        state.last_attachment_tile_screen_rects = tray
+            .tile_rects
+            .iter()
+            .map(|rect| to_global.map_or(*rect, |transform| transform * *rect))
+            .collect();
+        state.last_attachment_remove_screen_rects = tray
+            .remove_rects
+            .iter()
+            .map(|rect| rect.map(|r| to_global.map_or(r, |transform| transform * r)))
+            .collect();
+        output.attachment_tile_rects = tray.tile_rects;
+        output.attachment_remove_rects = tray.remove_rects;
+    }
 }
 
 fn record_action_row_geometry(

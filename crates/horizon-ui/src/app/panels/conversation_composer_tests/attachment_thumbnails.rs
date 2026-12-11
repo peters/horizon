@@ -165,26 +165,17 @@ fn wait_for_preview_ready(ctx: &egui::Context, app: &mut HorizonApp) {
     }
 }
 
-#[test]
-fn composer_attachment_thumbnails_decode_off_ui_thread_idle_at_rest_and_preview_keeps_draft_and_focus() {
+fn setup_local_composer_app() -> (TempDir, TempDir, egui::Context, HorizonApp, PanelId) {
     let dir = TempDir::new().expect("tempdir");
-    let small_png = dir.path().join("small-chart.png");
-    let large_png = dir.path().join("large-chart.png");
-    let pdf_path = dir.path().join("notes.pdf");
-    fs::write(&small_png, make_png(96, 64, [40, 120, 210, 255])).expect("write small png");
-    fs::write(&large_png, make_png(1200, 900, [210, 90, 60, 255])).expect("write large png");
-    fs::write(&pdf_path, b"%PDF-1.4\n").expect("write pdf");
-
     let mut config = fixture_config();
     config.features.conversation_view = true;
-    let (_temp, ctx, mut app) = test_app_with_config_and_startup(
+    let (app_temp, ctx, mut app) = test_app_with_config_and_startup(
         &config,
         StartupDecision::Ephemeral {
             runtime_state: Box::new(RuntimeState::default()),
         },
     );
     isolate_startup_background_workers(&mut app);
-
     let panel_id = add_panel(&mut app, false);
     wait_for_conversation(&ctx, &mut app, panel_id, "conversation doc", |conv| {
         conv.current().is_some()
@@ -192,6 +183,18 @@ fn composer_attachment_thumbnails_decode_off_ui_thread_idle_at_rest_and_preview_
     settle_startup_background_work(&mut app, &[panel_id], |app| {
         let _ = frame_at(&ctx, app, Vec::new(), None);
     });
+    (dir, app_temp, ctx, app, panel_id)
+}
+
+#[test]
+fn composer_attachment_thumbnails_decode_off_ui_thread_idle_at_rest_and_preview_keeps_draft_and_focus() {
+    let (dir, _temp, ctx, mut app, panel_id) = setup_local_composer_app();
+    let small_png = dir.path().join("small-chart.png");
+    let large_png = dir.path().join("large-chart.png");
+    let pdf_path = dir.path().join("notes.pdf");
+    fs::write(&small_png, make_png(96, 64, [40, 120, 210, 255])).expect("write small png");
+    fs::write(&large_png, make_png(1200, 900, [210, 90, 60, 255])).expect("write large png");
+    fs::write(&pdf_path, b"%PDF-1.4\n").expect("write pdf");
 
     assert!(
         !app.conversation_image_worker.is_running(),
@@ -246,82 +249,33 @@ fn composer_attachment_thumbnails_decode_off_ui_thread_idle_at_rest_and_preview_
         "tile geometry must not shift when thumbnails finish decoding"
     );
 
-    // Idle frames at rest must emit zero thumbnail-driven repaint requests.
-    let state_before = app
-        .panel_render_caches
-        .composer_attachment_image_caches
-        .get(&panel_id)
-        .expect("composer thumb cache");
-    let uploads_before = state_before.cache().stats().uploads;
-    let repaints_before = state_before.total_repaint_requests();
-    for _ in 0..6 {
-        let _ = frame_at(&ctx, &mut app, Vec::new(), None);
-    }
-    let state_after = app
-        .panel_render_caches
-        .composer_attachment_image_caches
-        .get(&panel_id)
-        .expect("composer thumb cache");
-    assert_eq!(state_after.cache().stats().uploads, uploads_before);
-    assert_eq!(
-        state_after.total_repaint_requests(),
-        repaints_before,
-        "idle composer thumbnails must request zero repaints"
+    assert_composer_thumbs_idle(&ctx, &mut app, panel_id);
+
+    let tile0_body = pos2(tile_rects_after[0].left() + 14.0, tile_rects_after[0].bottom() - 14.0);
+    assert_preview_round_trip(
+        &ctx,
+        &mut app,
+        panel_id,
+        tile0_body,
+        |c, a| press_key(c, a, Key::Escape),
+        "escape",
     );
-    assert_eq!(state_after.cache().in_flight_count(), 0);
+    assert_preview_round_trip(
+        &ctx,
+        &mut app,
+        panel_id,
+        tile0_body,
+        |c, a| click_at(c, a, pos2(4.0, 4.0)),
+        "outside",
+    );
 
-    // Clicking tile 0 body opens the existing image preview modal.
-    let tile0 = tile_rects_after[0];
-    let tile0_body = pos2(tile0.left() + 14.0, tile0.bottom() - 14.0);
-    click_at(&ctx, &mut app, tile0_body);
-    assert!(app.home_file_preview_open(), "clicking image tile must open preview");
-    assert!(app.host_dialog_open(), "preview modal blocks board interaction");
-    wait_for_preview_ready(&ctx, &mut app);
-
-    // Pressing Escape closes the preview, restores composer focus, and keeps draft & attachments.
-    press_key(&ctx, &mut app, Key::Escape);
-    let _ = frame_at(&ctx, &mut app, Vec::new(), None);
-    let _ = frame_at(&ctx, &mut app, Vec::new(), None);
-    assert!(!app.home_file_preview_open(), "Escape must close the preview");
-    let composer = app
+    let rm0 = app
         .panel_render_caches
         .conversation_composers
         .get(&panel_id)
-        .expect("composer");
-    assert!(
-        composer.has_focus(&ctx),
-        "focus must return to the composer text field after Escape closes preview \
-         (focused={:?}, wants_focus={}, board_focused={:?}, host_dialog={})",
-        ctx.memory(egui::Memory::focused),
-        composer.wants_focus(),
-        app.board.focused,
-        app.host_dialog_open(),
-    );
-    assert_eq!(composer.draft.text, "Compare these two charts");
-    assert_eq!(composer.draft.attachments.len(), 3);
-
-    // Re-open preview and close by clicking outside the modal.
-    click_at(&ctx, &mut app, tile0_body);
-    assert!(app.home_file_preview_open());
-    wait_for_preview_ready(&ctx, &mut app);
-    click_at(&ctx, &mut app, pos2(4.0, 4.0));
-    let _ = frame_at(&ctx, &mut app, Vec::new(), None);
-    let _ = frame_at(&ctx, &mut app, Vec::new(), None);
-    assert!(!app.home_file_preview_open(), "clicking outside must close preview");
-    let composer = app
-        .panel_render_caches
-        .conversation_composers
-        .get(&panel_id)
-        .expect("composer");
-    assert!(
-        composer.has_focus(&ctx),
-        "focus must return to composer after outside click closes preview"
-    );
-    assert_eq!(composer.draft.text, "Compare these two charts");
-    assert_eq!(composer.draft.attachments.len(), 3);
-
-    // Clicking the remove button removes tile 0 without opening preview.
-    let rm0 = composer.last_attachment_remove_screen_rects()[0].expect("remove rect");
+        .expect("composer")
+        .last_attachment_remove_screen_rects()[0]
+        .expect("remove rect");
     click_at(&ctx, &mut app, rm0.center());
     let _ = frame_at(&ctx, &mut app, Vec::new(), None);
     assert!(!app.home_file_preview_open(), "remove click must not open preview");
@@ -335,6 +289,61 @@ fn composer_attachment_thumbnails_decode_off_ui_thread_idle_at_rest_and_preview_
             .len(),
         2
     );
+}
+
+fn assert_composer_thumbs_idle(ctx: &egui::Context, app: &mut HorizonApp, panel_id: PanelId) {
+    let state_before = app
+        .panel_render_caches
+        .composer_attachment_image_caches
+        .get(&panel_id)
+        .expect("composer thumb cache");
+    let uploads_before = state_before.cache().stats().uploads;
+    let repaints_before = state_before.total_repaint_requests();
+    for _ in 0..6 {
+        let _ = frame_at(ctx, app, Vec::new(), None);
+    }
+    let state_after = app
+        .panel_render_caches
+        .composer_attachment_image_caches
+        .get(&panel_id)
+        .expect("composer thumb cache");
+    assert_eq!(state_after.cache().stats().uploads, uploads_before);
+    assert_eq!(
+        state_after.total_repaint_requests(),
+        repaints_before,
+        "idle composer thumbnails must request zero repaints"
+    );
+    assert_eq!(state_after.cache().in_flight_count(), 0);
+}
+
+fn assert_preview_round_trip(
+    ctx: &egui::Context,
+    app: &mut HorizonApp,
+    panel_id: PanelId,
+    tile_body: Pos2,
+    close_action: impl FnOnce(&egui::Context, &mut HorizonApp),
+    label: &str,
+) {
+    click_at(ctx, app, tile_body);
+    assert!(app.home_file_preview_open(), "{label}: clicking image tile must open preview");
+    assert!(app.host_dialog_open(), "{label}: preview modal blocks board interaction");
+    wait_for_preview_ready(ctx, app);
+
+    close_action(ctx, app);
+    let _ = frame_at(ctx, app, Vec::new(), None);
+    let _ = frame_at(ctx, app, Vec::new(), None);
+    assert!(!app.home_file_preview_open(), "{label}: preview must close");
+    let composer = app
+        .panel_render_caches
+        .conversation_composers
+        .get(&panel_id)
+        .expect("composer");
+    assert!(
+        composer.has_focus(ctx),
+        "{label}: focus must return to the composer text field"
+    );
+    assert_eq!(composer.draft.text, "Compare these two charts");
+    assert_eq!(composer.draft.attachments.len(), 3);
 }
 
 #[test]
