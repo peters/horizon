@@ -560,8 +560,12 @@ fields on `ConversationFull` and `ConversationDelta` (`has_more_above`,
   (`MAX_CONVERSATION_MESSAGE_BYTES`), non-ascending block IDs, blocks at or
   above `before_line`, non-empty blocks on non-`Ok` outcomes, and limit
   violations under `DocumentLimits`. Row counts clamp to
-  `CONVERSATION_HISTORY_MAX_ROWS`. `ConversationHistoryPageReassembler` bounds
-  accumulated bytes and blocks and clears partial state on any error. Older
-  peers that do not know the new optional extent fields ignore them on
-  `ConversationFull` and `ConversationDelta` under proto3 rules.
+  `CONVERSATION_HISTORY_MAX_ROWS`. `ConversationHistoryPageReassembler` enforces
+  the same whole-document limits as `ConversationFullReassembler` across all
+  chunks of one page (chunk bounds and order, header equality, cumulative
+  encoded bytes, `DocumentLimits::MAX_BLOCKS`,
+  `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT`, and cross-chunk ascending block
+  IDs) and clears partial state on any error. Older peers that do not know the
+  new optional extent fields ignore them on `ConversationFull` and
+  `ConversationDelta` under proto3 rules.
 - **Limits.** History row counts are estimates reported by the home workstation.

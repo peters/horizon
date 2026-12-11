@@ -1818,3 +1818,390 @@ fn conversation_history_envelope_roundtrip_and_rejects_malformed_or_out_of_order
     assert_eq!(ok.blocks, blocks);
     assert_eq!(ok.outcome, ConversationHistoryOutcome::Ok);
 }
+
+fn wire_embed_block(id: u64, embed_count: usize) -> ConversationBlock {
+    ConversationBlock {
+        id,
+        kind: ConversationBlockKind::Agent as i32,
+        nodes: (0..embed_count)
+            .map(|_| ConversationNode {
+                kind: ConversationNodeKind::Embed as i32,
+                embed: Some(ConversationEmbed {
+                    is_image: true,
+                    other_kind: String::new(),
+                    asset: "out/a.png".into(),
+                    width: 10,
+                    height: 10,
+                    fallback: "a".into(),
+                }),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    }
+}
+
+fn model_embed_block(id: u64, embed_count: usize) -> Block {
+    Block {
+        id: BlockId::new(id),
+        body: BlockBody::Agent(
+            (0..embed_count)
+                .map(|_| {
+                    Node::Embed(Embed {
+                        kind: EmbedKind::Image,
+                        asset: AssetRef::new("out/a.png"),
+                        width: 10,
+                        height: 10,
+                        fallback: "a".into(),
+                    })
+                })
+                .collect(),
+        ),
+    }
+}
+
+fn history_ok_chunk(
+    chunk_index: u32,
+    chunk_count: u32,
+    before_line: u64,
+    blocks: Vec<ConversationBlock>,
+) -> horizon_sync_protocol::ConversationHistoryPage {
+    horizon_sync_protocol::ConversationHistoryPage {
+        node_id: "node-1".into(),
+        panel_id: "panel-1".into(),
+        subscriber_id: 9,
+        request_id: 7,
+        stream_epoch: 42,
+        before_line,
+        outcome: horizon_sync_protocol::ConversationHistoryOutcome::Ok as i32,
+        chunk_index,
+        chunk_count,
+        blocks,
+        has_more_above: true,
+        unloaded_older_rows: 100,
+        page_rows: 50,
+    }
+}
+
+fn assert_history_reassembler_clean(reassembler: &horizon_sync_protocol::ConversationHistoryPageReassembler) {
+    assert!(reassembler.is_empty());
+    assert_eq!(reassembler.buffered_chunks(), 0);
+    assert_eq!(reassembler.buffered_bytes(), 0);
+    assert_eq!(reassembler.buffered_blocks(), 0);
+    assert_eq!(reassembler.buffered_embeds(), 0);
+}
+
+#[test]
+fn conversation_history_page_reassembler_rejects_multi_chunk_embed_overflow_and_clears_state() {
+    use horizon_sync_protocol::{ConversationHistoryPageReassembler, conversation_history_page_chunks_from_blocks};
+
+    // 32 blocks x 16 embeds = 512 embeds in chunk 0 (at per-chunk limit),
+    // plus 1 block x 1 embed in chunk 1 = 513 embeds across the whole page.
+    let blocks_per_full_embed_chunk = DocumentLimits::MAX_EMBEDS_PER_DOCUMENT / DocumentLimits::MAX_EMBEDS_PER_BLOCK;
+    assert_eq!(
+        blocks_per_full_embed_chunk * DocumentLimits::MAX_EMBEDS_PER_BLOCK,
+        DocumentLimits::MAX_EMBEDS_PER_DOCUMENT
+    );
+    let c0_blocks: Vec<ConversationBlock> = (1..=blocks_per_full_embed_chunk as u64)
+        .map(|id| wire_embed_block(id, DocumentLimits::MAX_EMBEDS_PER_BLOCK))
+        .collect();
+    let c1_blocks = vec![wire_embed_block(blocks_per_full_embed_chunk as u64 + 1, 1)];
+    let before_line = blocks_per_full_embed_chunk as u64 + 100;
+
+    let c0 = history_ok_chunk(0, 2, before_line, c0_blocks);
+    let c1 = history_ok_chunk(1, 2, before_line, c1_blocks);
+
+    let mut reassembler = ConversationHistoryPageReassembler::new();
+    assert!(reassembler.push(c0).expect("chunk 0 fits per-chunk limit").is_none());
+    assert!(!reassembler.is_empty());
+    assert_eq!(reassembler.buffered_chunks(), 1);
+    assert_eq!(reassembler.buffered_embeds(), DocumentLimits::MAX_EMBEDS_PER_DOCUMENT);
+
+    assert_eq!(
+        reassembler.push(c1),
+        Err(ProtocolValidationError::CountExceeded(
+            "conversation_history_page.embeds",
+            DocumentLimits::MAX_EMBEDS_PER_DOCUMENT + 1,
+            DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
+        ))
+    );
+    assert_history_reassembler_clean(&reassembler);
+
+    // Encoder also refuses a whole page that exceeds MAX_EMBEDS_PER_DOCUMENT.
+    let mut over_embed_model_blocks: Vec<Block> = (1..=blocks_per_full_embed_chunk as u64)
+        .map(|id| model_embed_block(id, DocumentLimits::MAX_EMBEDS_PER_BLOCK))
+        .collect();
+    over_embed_model_blocks.push(model_embed_block(blocks_per_full_embed_chunk as u64 + 1, 1));
+    assert_eq!(
+        conversation_history_page_chunks_from_blocks(
+            "node-1",
+            "panel-1",
+            9,
+            7,
+            42,
+            before_line,
+            &over_embed_model_blocks,
+            true,
+            100,
+            50,
+        ),
+        Err(ProtocolValidationError::CountExceeded(
+            "conversation_history_page.embeds",
+            DocumentLimits::MAX_EMBEDS_PER_DOCUMENT + 1,
+            DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
+        ))
+    );
+
+    // Same shared budget rejects multi-chunk embed overflow in ConversationFullReassembler too.
+    let mut full_reassembler = ConversationFullReassembler::new();
+    let mut f0 = base_full();
+    f0.chunk_count = 2;
+    f0.chunk_index = 0;
+    f0.blocks = (1..=blocks_per_full_embed_chunk as u64)
+        .map(|id| wire_embed_block(id, DocumentLimits::MAX_EMBEDS_PER_BLOCK))
+        .collect();
+    let mut f1 = base_full();
+    f1.chunk_count = 2;
+    f1.chunk_index = 1;
+    f1.blocks = vec![wire_embed_block(blocks_per_full_embed_chunk as u64 + 1, 1)];
+    assert!(full_reassembler.push(f0).expect("full chunk 0").is_none());
+    assert_eq!(
+        full_reassembler.buffered_embeds(),
+        DocumentLimits::MAX_EMBEDS_PER_DOCUMENT
+    );
+    assert_eq!(
+        full_reassembler.push(f1),
+        Err(ProtocolValidationError::CountExceeded(
+            "conversation.embeds_per_document",
+            DocumentLimits::MAX_EMBEDS_PER_DOCUMENT + 1,
+            DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
+        ))
+    );
+    assert_eq!(
+        full_reassembler.buffered_embeds(),
+        DocumentLimits::MAX_EMBEDS_PER_DOCUMENT
+    );
+
+    // Reassembler accepts a fresh valid page after clearing on error.
+    let valid = history_ok_chunk(0, 1, 100, vec![wire_embed_block(1, 1)]);
+    let assembled = reassembler
+        .push(valid)
+        .expect("fresh page after error")
+        .expect("complete");
+    assert_eq!(assembled.blocks.len(), 1);
+    assert_history_reassembler_clean(&reassembler);
+}
+
+#[test]
+fn conversation_history_page_reassembler_rejects_multi_chunk_block_overflow_and_clears_state() {
+    use horizon_sync_protocol::{ConversationHistoryPageReassembler, conversation_history_page_chunks_from_blocks};
+
+    let c0_blocks: Vec<ConversationBlock> = (1..=DocumentLimits::MAX_BLOCKS as u64)
+        .map(|id| ConversationBlock {
+            id,
+            kind: ConversationBlockKind::Agent as i32,
+            ..Default::default()
+        })
+        .collect();
+    let c1_blocks = vec![ConversationBlock {
+        id: DocumentLimits::MAX_BLOCKS as u64 + 1,
+        kind: ConversationBlockKind::Agent as i32,
+        ..Default::default()
+    }];
+    let before_line = DocumentLimits::MAX_BLOCKS as u64 + 10;
+
+    let mut reassembler = ConversationHistoryPageReassembler::new();
+    assert!(
+        reassembler
+            .push(history_ok_chunk(0, 2, before_line, c0_blocks))
+            .expect("chunk 0 fits per-chunk block limit")
+            .is_none()
+    );
+    assert_eq!(reassembler.buffered_blocks(), DocumentLimits::MAX_BLOCKS);
+
+    assert_eq!(
+        reassembler.push(history_ok_chunk(1, 2, before_line, c1_blocks)),
+        Err(ProtocolValidationError::CountExceeded(
+            "conversation_history_page.blocks",
+            DocumentLimits::MAX_BLOCKS + 1,
+            DocumentLimits::MAX_BLOCKS,
+        ))
+    );
+    assert_history_reassembler_clean(&reassembler);
+
+    let too_many_model_blocks: Vec<Block> = (1..=(DocumentLimits::MAX_BLOCKS as u64 + 1))
+        .map(|id| Block {
+            id: BlockId::new(id),
+            body: BlockBody::Agent(Vec::new()),
+        })
+        .collect();
+    assert_eq!(
+        conversation_history_page_chunks_from_blocks(
+            "node-1",
+            "panel-1",
+            9,
+            7,
+            42,
+            before_line,
+            &too_many_model_blocks,
+            true,
+            100,
+            50,
+        ),
+        Err(ProtocolValidationError::CountExceeded(
+            "conversation_history_page.blocks",
+            DocumentLimits::MAX_BLOCKS + 1,
+            DocumentLimits::MAX_BLOCKS,
+        ))
+    );
+}
+
+#[test]
+fn conversation_history_page_reassembler_rejects_multi_chunk_total_bytes_and_chunk_count_and_clears_state() {
+    use horizon_sync_protocol::{ConversationHistoryPageReassembler, conversation_history_page_chunks_from_blocks};
+
+    let pad = "h".repeat(180_000);
+    let blocks: Vec<Block> = (1..=6u64)
+        .map(|id| Block {
+            id: BlockId::new(id),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain_inline(&pad)])]),
+        })
+        .collect();
+    let chunks =
+        conversation_history_page_chunks_from_blocks("node-1", "panel-1", 9, 7, 42, 100, &blocks, true, 500, 128)
+            .expect("pack 3-chunk history page");
+    assert_eq!(chunks.len(), 3);
+
+    // Chunk-count cap enforced before accepting chunk 0.
+    let mut tight_chunks = ConversationHistoryPageReassembler::with_limits(2, MAX_CONVERSATION_FULL_BYTES);
+    assert_eq!(
+        tight_chunks.push(chunks[0].clone()),
+        Err(ProtocolValidationError::InvalidPayload(
+            "conversation_history_page.chunk_count"
+        ))
+    );
+    assert_history_reassembler_clean(&tight_chunks);
+
+    // Cumulative byte cap enforced across chunks and state cleared on refusal.
+    let tight_cap = chunks[0].encoded_len() + 10;
+    let mut tight_bytes = ConversationHistoryPageReassembler::with_limits(MAX_CONVERSATION_FULL_CHUNKS, tight_cap);
+    assert!(tight_bytes.push(chunks[0].clone()).expect("chunk 0 fits cap").is_none());
+    assert_eq!(tight_bytes.buffered_bytes(), chunks[0].encoded_len());
+    assert_eq!(
+        tight_bytes.push(chunks[1].clone()),
+        Err(ProtocolValidationError::FieldTooLong(
+            "conversation_history_page.total_bytes",
+            tight_cap,
+        ))
+    );
+    assert_history_reassembler_clean(&tight_bytes);
+
+    // Full multi-chunk roundtrip succeeds and leaves reassembler clean.
+    let mut full = ConversationHistoryPageReassembler::new();
+    assert!(full.push(chunks[0].clone()).expect("chunk 0").is_none());
+    assert!(full.push(chunks[1].clone()).expect("chunk 1").is_none());
+    let done = full.push(chunks[2].clone()).expect("chunk 2").expect("complete");
+    assert_eq!(done.blocks, blocks);
+    assert_history_reassembler_clean(&full);
+}
+
+#[test]
+fn conversation_history_page_reassembler_rejects_cross_chunk_header_order_and_block_id_violations_and_clears_state() {
+    use horizon_sync_protocol::{
+        CONVERSATION_HISTORY_MAX_ROWS, ConversationHistoryPage, ConversationHistoryPageReassembler,
+    };
+
+    let chunk_with_id = |idx: u32, id: u64| {
+        history_ok_chunk(
+            idx,
+            3,
+            100,
+            vec![ConversationBlock {
+                id,
+                kind: ConversationBlockKind::Agent as i32,
+                ..Default::default()
+            }],
+        )
+    };
+    let c0 = chunk_with_id(0, 10);
+    let c1 = chunk_with_id(1, 20);
+    let mut c2 = chunk_with_id(2, 30);
+    c2.unloaded_older_rows = CONVERSATION_HISTORY_MAX_ROWS + 99;
+    c2.page_rows = CONVERSATION_HISTORY_MAX_ROWS + 42;
+
+    // 1. Header mismatches on node_id, panel_id, request_id, stream_epoch, before_line, chunk_count.
+    let header_mutations: [fn(&mut ConversationHistoryPage); 6] = [
+        |m| m.node_id = "node-other".into(),
+        |m| m.panel_id = "panel-other".into(),
+        |m| m.request_id += 1,
+        |m| m.stream_epoch += 1,
+        |m| m.before_line += 1,
+        |m| m.chunk_count = 2,
+    ];
+    for mutate in header_mutations {
+        let mut r = ConversationHistoryPageReassembler::new();
+        assert!(r.push(c0.clone()).expect("chunk 0").is_none());
+        let mut bad = c1.clone();
+        mutate(&mut bad);
+        assert_eq!(
+            r.push(bad),
+            Err(ProtocolValidationError::IdentityConflict(
+                "conversation_history_page.chunk_header"
+            ))
+        );
+        assert_history_reassembler_clean(&r);
+    }
+
+    // 2. Duplicate chunk 0 of same request and skipped chunk 2 are rejected and clear state.
+    for bad in [c0.clone(), c2.clone()] {
+        let mut r = ConversationHistoryPageReassembler::new();
+        assert!(r.push(c0.clone()).expect("chunk 0").is_none());
+        assert_eq!(
+            r.push(bad),
+            Err(ProtocolValidationError::InvalidPayload(
+                "conversation_history_page.chunk_order"
+            ))
+        );
+        assert_history_reassembler_clean(&r);
+    }
+
+    // 3. Cross-chunk duplicate or descending block ID is rejected and clears state.
+    for bad_id in [10u64, 5u64] {
+        let mut r = ConversationHistoryPageReassembler::new();
+        assert!(r.push(c0.clone()).expect("chunk 0").is_none());
+        let mut bad = c1.clone();
+        bad.blocks[0].id = bad_id;
+        assert_eq!(
+            r.push(bad),
+            Err(ProtocolValidationError::InvalidPayload(
+                "conversation_history_page.blocks"
+            ))
+        );
+        assert_history_reassembler_clean(&r);
+    }
+
+    // 4. Per-chunk DocumentLimits failure on chunk 1 clears buffered chunk 0 state.
+    let mut r = ConversationHistoryPageReassembler::new();
+    assert!(r.push(c0.clone()).expect("chunk 0").is_none());
+    let mut bad_text = c1.clone();
+    bad_text.blocks[0].nodes = vec![ConversationNode {
+        kind: ConversationNodeKind::Paragraph as i32,
+        inlines: vec![ConversationInline {
+            text: "x".repeat(DocumentLimits::MAX_TEXT_BYTES + 1),
+            style_bits: 0,
+            link: None,
+        }],
+        ..Default::default()
+    }];
+    assert!(r.push(bad_text).is_err());
+    assert_history_reassembler_clean(&r);
+
+    // 5. Valid 3-chunk page completes with row counts clamped to CONVERSATION_HISTORY_MAX_ROWS.
+    assert!(r.push(c0).expect("chunk 0").is_none());
+    assert!(r.push(c1).expect("chunk 1").is_none());
+    let done = r.push(c2).expect("chunk 2").expect("complete");
+    assert_eq!(done.blocks.len(), 3);
+    assert_eq!(done.unloaded_older_rows, CONVERSATION_HISTORY_MAX_ROWS);
+    assert_eq!(done.page_rows, CONVERSATION_HISTORY_MAX_ROWS);
+    assert_history_reassembler_clean(&r);
+}

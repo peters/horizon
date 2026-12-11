@@ -7,12 +7,19 @@ use prost::Message as _;
 use crate::{
     CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_HISTORY_V1, CAPABILITY_CONVERSATION_V1,
     ConversationBlock, ConversationHistoryOutcome, ConversationHistoryPage, ConversationHistoryRequest,
-    MAX_CONVERSATION_FULL_BYTES, MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES, ProtocolValidationError,
-    validate_sync_id,
+    MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES, ProtocolValidationError, validate_sync_id,
 };
 
 use super::convert::{conversation_block_from_model, conversation_block_into_model};
-use super::validate::sanitize_block;
+use super::validate::{ChunkedDocumentBudget, WholeDocumentLimitFields, check_count, sanitize_block};
+
+const HISTORY_PAGE_LIMIT_FIELDS: WholeDocumentLimitFields = WholeDocumentLimitFields {
+    chunk_count: "conversation_history_page.chunk_count",
+    chunk_index: "conversation_history_page.chunk_index",
+    total_bytes: "conversation_history_page.total_bytes",
+    blocks: "conversation_history_page.blocks",
+    embeds: "conversation_history_page.embeds",
+};
 
 /// Upper bound on physical row counts reported in `ConversationFull`,
 /// `ConversationDelta`, and `ConversationHistoryPage` history extent fields.
@@ -84,7 +91,13 @@ pub fn sanitize_conversation_history_request(msg: ConversationHistoryRequest) ->
 /// # Errors
 ///
 /// Returns [`ProtocolValidationError`] when identifiers, outcome, chunk bounds, or blocks are invalid.
-pub fn sanitize_conversation_history_page(mut msg: ConversationHistoryPage) -> VResult<ConversationHistoryPage> {
+pub fn sanitize_conversation_history_page(msg: ConversationHistoryPage) -> VResult<ConversationHistoryPage> {
+    sanitize_conversation_history_page_with_stats(msg).map(|(clean, _, _)| clean)
+}
+
+fn sanitize_conversation_history_page_with_stats(
+    mut msg: ConversationHistoryPage,
+) -> VResult<(ConversationHistoryPage, usize, usize)> {
     validate_sync_id(&msg.node_id, "conversation_history_page.node_id")?;
     validate_sync_id(&msg.panel_id, "conversation_history_page.panel_id")?;
     if msg.request_id == 0 {
@@ -94,7 +107,7 @@ pub fn sanitize_conversation_history_page(mut msg: ConversationHistoryPage) -> V
     }
     let outcome = ConversationHistoryOutcome::try_from(msg.outcome)
         .map_err(|_| ProtocolValidationError::InvalidPayload("conversation_history_page.outcome"))?;
-    if outcome == ConversationHistoryOutcome::Ok {
+    let (encoded_len, total_embeds) = if outcome == ConversationHistoryOutcome::Ok {
         if msg.stream_epoch == 0 {
             return Err(ProtocolValidationError::InvalidPayload(
                 "conversation_history_page.stream_epoch",
@@ -112,19 +125,18 @@ pub fn sanitize_conversation_history_page(mut msg: ConversationHistoryPage) -> V
                 "conversation_history_page.chunk_index",
             ));
         }
-        if msg.encoded_len() > MAX_CONVERSATION_MESSAGE_BYTES {
+        let encoded_len = msg.encoded_len();
+        if encoded_len > MAX_CONVERSATION_MESSAGE_BYTES {
             return Err(ProtocolValidationError::FieldTooLong(
                 "conversation_history_page",
                 MAX_CONVERSATION_MESSAGE_BYTES,
             ));
         }
-        if msg.blocks.len() > DocumentLimits::MAX_BLOCKS {
-            return Err(ProtocolValidationError::CountExceeded(
-                "conversation_history_page.blocks",
-                msg.blocks.len(),
-                DocumentLimits::MAX_BLOCKS,
-            ));
-        }
+        check_count(
+            msg.blocks.len(),
+            DocumentLimits::MAX_BLOCKS,
+            "conversation_history_page.blocks",
+        )?;
         let mut prev_id: Option<u64> = None;
         let mut total_embeds = 0usize;
         for block in &mut msg.blocks {
@@ -140,14 +152,13 @@ pub fn sanitize_conversation_history_page(mut msg: ConversationHistoryPage) -> V
             }
             prev_id = Some(block.id);
             total_embeds = total_embeds.saturating_add(sanitize_block(block)?);
-            if total_embeds > DocumentLimits::MAX_EMBEDS_PER_DOCUMENT {
-                return Err(ProtocolValidationError::CountExceeded(
-                    "conversation_history_page.embeds",
-                    total_embeds,
-                    DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
-                ));
-            }
+            check_count(
+                total_embeds,
+                DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
+                "conversation_history_page.embeds",
+            )?;
         }
+        (encoded_len, total_embeds)
     } else {
         if !msg.blocks.is_empty() {
             return Err(ProtocolValidationError::InvalidPayload(
@@ -159,10 +170,11 @@ pub fn sanitize_conversation_history_page(mut msg: ConversationHistoryPage) -> V
         msg.has_more_above = false;
         msg.unloaded_older_rows = 0;
         msg.page_rows = 0;
-    }
+        (0, 0)
+    };
     msg.unloaded_older_rows = msg.unloaded_older_rows.min(CONVERSATION_HISTORY_MAX_ROWS);
     msg.page_rows = msg.page_rows.min(CONVERSATION_HISTORY_MAX_ROWS);
-    Ok(msg)
+    Ok((msg, encoded_len, total_embeds))
 }
 
 /// Build a single terminal non-Ok [`ConversationHistoryPage`] reply.
@@ -191,6 +203,39 @@ pub fn conversation_history_error_page(
         unloaded_older_rows: 0,
         page_rows: 0,
     }
+}
+
+fn validate_history_blocks_for_encoding(blocks: &[Block], before_line: u64) -> VResult<Vec<ConversationBlock>> {
+    check_count(
+        blocks.len(),
+        DocumentLimits::MAX_BLOCKS,
+        "conversation_history_page.blocks",
+    )?;
+    let mut wire_blocks = Vec::with_capacity(blocks.len());
+    let mut prev_id: Option<u64> = None;
+    let mut total_embeds = 0usize;
+    for model_block in blocks {
+        let mut block = conversation_block_from_model(model_block);
+        if prev_id.is_some_and(|prev| block.id <= prev) {
+            return Err(ProtocolValidationError::InvalidPayload(
+                "conversation_history_page.blocks",
+            ));
+        }
+        if block.id >= before_line && before_line > 0 {
+            return Err(ProtocolValidationError::InvalidPayload(
+                "conversation_history_page.blocks",
+            ));
+        }
+        prev_id = Some(block.id);
+        total_embeds = total_embeds.saturating_add(sanitize_block(&mut block)?);
+        check_count(
+            total_embeds,
+            DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
+            "conversation_history_page.embeds",
+        )?;
+        wire_blocks.push(block);
+    }
+    Ok(wire_blocks)
 }
 
 /// Split an older history page's blocks into ordered [`ConversationHistoryPage`] chunks
@@ -225,7 +270,7 @@ pub fn conversation_history_page_chunks_from_blocks(
         ));
     }
 
-    let wire_blocks: Vec<ConversationBlock> = blocks.iter().map(conversation_block_from_model).collect();
+    let wire_blocks = validate_history_blocks_for_encoding(blocks, before_line)?;
     let header_overhead = ConversationHistoryPage {
         node_id: node_id.to_owned(),
         panel_id: panel_id.to_owned(),
@@ -313,42 +358,159 @@ pub struct AssembledConversationHistoryPage {
 }
 
 /// Bounded reassembler for ordered multi-chunk [`ConversationHistoryPage`] frames.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct ConversationHistoryPageReassembler {
+    budget: ChunkedDocumentBudget,
+    node_id: String,
+    panel_id: String,
     request_id: u64,
     stream_epoch: u64,
     before_line: u64,
     chunk_count: u32,
     next_index: u32,
-    accumulated_bytes: usize,
     blocks: Vec<Block>,
     last_block_id: Option<u64>,
 }
 
+impl Default for ConversationHistoryPageReassembler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ConversationHistoryPageReassembler {
+    /// Create a reassembler using the protocol ceilings ([`MAX_CONVERSATION_FULL_CHUNKS`] and
+    /// [`super::MAX_CONVERSATION_FULL_BYTES`]).
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            budget: ChunkedDocumentBudget::new(),
+            node_id: String::new(),
+            panel_id: String::new(),
+            request_id: 0,
+            stream_epoch: 0,
+            before_line: 0,
+            chunk_count: 0,
+            next_index: 0,
+            blocks: Vec::new(),
+            last_block_id: None,
+        }
+    }
+
+    /// Create a reassembler with tighter chunk and cumulative byte ceilings.
+    ///
+    /// Values above the protocol ceilings are clamped to [`MAX_CONVERSATION_FULL_CHUNKS`] and
+    /// [`super::MAX_CONVERSATION_FULL_BYTES`].
+    #[must_use]
+    pub fn with_limits(max_chunks: u32, max_total_bytes: usize) -> Self {
+        Self {
+            budget: ChunkedDocumentBudget::with_limits(max_chunks, max_total_bytes),
+            ..Self::new()
+        }
     }
 
     pub fn clear(&mut self) {
+        self.budget.reset();
+        self.node_id.clear();
+        self.panel_id.clear();
         self.request_id = 0;
         self.stream_epoch = 0;
         self.before_line = 0;
         self.chunk_count = 0;
         self.next_index = 0;
-        self.accumulated_bytes = 0;
         self.blocks.clear();
         self.last_block_id = None;
     }
 
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.chunk_count == 0
+    }
+
+    #[must_use]
+    pub fn buffered_chunks(&self) -> u32 {
+        self.next_index
+    }
+
+    #[must_use]
+    pub fn buffered_bytes(&self) -> usize {
+        self.budget.total_bytes()
+    }
+
+    #[must_use]
+    pub fn buffered_blocks(&self) -> usize {
+        self.budget.total_blocks()
+    }
+
+    #[must_use]
+    pub fn buffered_embeds(&self) -> usize {
+        self.budget.total_embeds()
+    }
+
     /// Push one validated chunk; returns `Ok(Some(page))` when the page completes.
+    ///
+    /// Any error clears all buffered partial state.
     ///
     /// # Errors
     ///
-    /// Returns [`ProtocolValidationError`] when the chunk is invalid, out of order, or exceeds byte/block limits.
+    /// Returns [`ProtocolValidationError`] when the chunk is invalid, out of order,
+    /// mismatched, or exceeds whole-page byte, block, or embed limits.
     pub fn push(&mut self, msg: ConversationHistoryPage) -> VResult<Option<AssembledConversationHistoryPage>> {
-        let msg = sanitize_conversation_history_page(msg)?;
+        let result = self.push_inner(msg);
+        if result.is_err() {
+            self.clear();
+        }
+        result
+    }
+
+    fn validate_or_start_chunk_header(&mut self, msg: &ConversationHistoryPage) -> VResult {
+        if msg.chunk_index == 0 {
+            if self.chunk_count > 0
+                && msg.node_id == self.node_id
+                && msg.panel_id == self.panel_id
+                && msg.request_id == self.request_id
+                && msg.stream_epoch == self.stream_epoch
+            {
+                return Err(ProtocolValidationError::InvalidPayload(
+                    "conversation_history_page.chunk_order",
+                ));
+            }
+            self.clear();
+            self.node_id.clone_from(&msg.node_id);
+            self.panel_id.clone_from(&msg.panel_id);
+            self.request_id = msg.request_id;
+            self.stream_epoch = msg.stream_epoch;
+            self.before_line = msg.before_line;
+            self.chunk_count = msg.chunk_count;
+            self.next_index = 0;
+            return Ok(());
+        }
+        if self.chunk_count == 0 {
+            return Err(ProtocolValidationError::InvalidPayload(
+                "conversation_history_page.chunk_order",
+            ));
+        }
+        let header_matches = msg.node_id == self.node_id
+            && msg.panel_id == self.panel_id
+            && msg.request_id == self.request_id
+            && msg.stream_epoch == self.stream_epoch
+            && msg.before_line == self.before_line
+            && msg.chunk_count == self.chunk_count;
+        if !header_matches {
+            return Err(ProtocolValidationError::IdentityConflict(
+                "conversation_history_page.chunk_header",
+            ));
+        }
+        if msg.chunk_index != self.next_index {
+            return Err(ProtocolValidationError::InvalidPayload(
+                "conversation_history_page.chunk_order",
+            ));
+        }
+        Ok(())
+    }
+
+    fn push_inner(&mut self, msg: ConversationHistoryPage) -> VResult<Option<AssembledConversationHistoryPage>> {
+        let (msg, chunk_bytes, chunk_embeds) = sanitize_conversation_history_page_with_stats(msg)?;
         let outcome = ConversationHistoryOutcome::try_from(msg.outcome)
             .map_err(|_| ProtocolValidationError::InvalidPayload("conversation_history_page.outcome"))?;
         if outcome != ConversationHistoryOutcome::Ok {
@@ -365,47 +527,16 @@ impl ConversationHistoryPageReassembler {
             }));
         }
 
-        let chunk_bytes = msg.encoded_len();
-        if msg.chunk_index == 0 {
-            self.clear();
-            self.request_id = msg.request_id;
-            self.stream_epoch = msg.stream_epoch;
-            self.before_line = msg.before_line;
-            self.chunk_count = msg.chunk_count;
-            self.next_index = 0;
-        } else if self.chunk_count == 0
-            || msg.request_id != self.request_id
-            || msg.stream_epoch != self.stream_epoch
-            || msg.before_line != self.before_line
-            || msg.chunk_count != self.chunk_count
-            || msg.chunk_index != self.next_index
-        {
-            self.clear();
-            return Err(ProtocolValidationError::InvalidPayload(
-                "conversation_history_page.chunk_index",
-            ));
-        }
+        self.budget
+            .validate_chunk_bounds(msg.chunk_index, msg.chunk_count, &HISTORY_PAGE_LIMIT_FIELDS)?;
+        self.validate_or_start_chunk_header(&msg)?;
 
-        self.accumulated_bytes = self.accumulated_bytes.saturating_add(chunk_bytes);
-        if self.accumulated_bytes > MAX_CONVERSATION_FULL_BYTES {
-            self.clear();
-            return Err(ProtocolValidationError::FieldTooLong(
-                "conversation_history_page",
-                MAX_CONVERSATION_FULL_BYTES,
-            ));
-        }
-        if self.blocks.len().saturating_add(msg.blocks.len()) > DocumentLimits::MAX_BLOCKS {
-            self.clear();
-            return Err(ProtocolValidationError::CountExceeded(
-                "conversation_history_page.blocks",
-                self.blocks.len().saturating_add(msg.blocks.len()),
-                DocumentLimits::MAX_BLOCKS,
-            ));
-        }
+        let next_totals =
+            self.budget
+                .check_next_chunk(chunk_bytes, msg.blocks.len(), chunk_embeds, &HISTORY_PAGE_LIMIT_FIELDS)?;
 
         for wire_block in msg.blocks {
             if self.last_block_id.is_some_and(|prev| wire_block.id <= prev) {
-                self.clear();
                 return Err(ProtocolValidationError::InvalidPayload(
                     "conversation_history_page.blocks",
                 ));
@@ -415,6 +546,7 @@ impl ConversationHistoryPageReassembler {
             self.blocks.push(block);
         }
 
+        self.budget.commit(next_totals);
         self.next_index = self.next_index.saturating_add(1);
         if self.next_index < self.chunk_count {
             return Ok(None);

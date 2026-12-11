@@ -8,10 +8,10 @@ use super::convert::{
     conversation_status_into_model,
 };
 use super::validate::{
-    check_bytes, check_count, ensure, sanitize_block, sanitize_conversation_full_with_stats, validate_agent_sent_files,
-    validate_panel_ids,
+    ChunkedDocumentBudget, WholeDocumentLimitFields, check_bytes, check_count, ensure, sanitize_block,
+    sanitize_conversation_full_with_stats, validate_agent_sent_files, validate_panel_ids,
 };
-use super::{MAX_CONVERSATION_FULL_BYTES, MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES};
+use super::{MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES};
 use crate::{
     ConversationAgentSentFiles, ConversationBlock, ConversationDelta, ConversationFull, ProtocolValidationError,
 };
@@ -374,6 +374,14 @@ pub fn conversation_delta_from_diff(
     Ok(Some(msg))
 }
 
+const FULL_LIMIT_FIELDS: WholeDocumentLimitFields = WholeDocumentLimitFields {
+    chunk_count: "conversation_full.chunk_count",
+    chunk_index: "conversation_full.chunk_index",
+    total_bytes: "conversation_full.total_bytes",
+    blocks: "conversation_full.blocks",
+    embeds: "conversation.embeds_per_document",
+};
+
 #[derive(Debug)]
 struct InProgressFull {
     node_id: String,
@@ -385,8 +393,6 @@ struct InProgressFull {
     has_conversation_form: bool,
     blocks: Vec<Block>,
     seen_block_ids: HashSet<u64>,
-    total_embeds: usize,
-    total_bytes: usize,
 }
 
 /// Bounded, in-order reassembler for chunked [`ConversationFull`] messages.
@@ -396,8 +402,7 @@ struct InProgressFull {
 /// mismatched chunks are refused without allocating or modifying buffered state.
 #[derive(Debug)]
 pub struct ConversationFullReassembler {
-    max_chunks: u32,
-    max_total_bytes: usize,
+    budget: ChunkedDocumentBudget,
     active: Option<InProgressFull>,
 }
 
@@ -409,12 +414,11 @@ impl Default for ConversationFullReassembler {
 
 impl ConversationFullReassembler {
     /// Create a reassembler using the protocol ceilings ([`MAX_CONVERSATION_FULL_CHUNKS`] and
-    /// [`MAX_CONVERSATION_FULL_BYTES`]).
+    /// [`super::MAX_CONVERSATION_FULL_BYTES`]).
     #[must_use]
     pub fn new() -> Self {
         Self {
-            max_chunks: MAX_CONVERSATION_FULL_CHUNKS,
-            max_total_bytes: MAX_CONVERSATION_FULL_BYTES,
+            budget: ChunkedDocumentBudget::new(),
             active: None,
         }
     }
@@ -422,12 +426,11 @@ impl ConversationFullReassembler {
     /// Create a reassembler with tighter chunk and cumulative byte ceilings.
     ///
     /// Values above the protocol ceilings are clamped to [`MAX_CONVERSATION_FULL_CHUNKS`] and
-    /// [`MAX_CONVERSATION_FULL_BYTES`].
+    /// [`super::MAX_CONVERSATION_FULL_BYTES`].
     #[must_use]
     pub fn with_limits(max_chunks: u32, max_total_bytes: usize) -> Self {
         Self {
-            max_chunks: max_chunks.clamp(1, MAX_CONVERSATION_FULL_CHUNKS),
-            max_total_bytes: max_total_bytes.min(MAX_CONVERSATION_FULL_BYTES),
+            budget: ChunkedDocumentBudget::with_limits(max_chunks, max_total_bytes),
             active: None,
         }
     }
@@ -435,6 +438,7 @@ impl ConversationFullReassembler {
     /// Discard any in-progress multi-chunk state.
     pub fn reset(&mut self) {
         self.active = None;
+        self.budget.reset();
     }
 
     #[must_use]
@@ -449,12 +453,17 @@ impl ConversationFullReassembler {
 
     #[must_use]
     pub fn buffered_bytes(&self) -> usize {
-        self.active.as_ref().map_or(0, |s| s.total_bytes)
+        self.budget.total_bytes()
     }
 
     #[must_use]
     pub fn buffered_blocks(&self) -> usize {
-        self.active.as_ref().map_or(0, |s| s.blocks.len())
+        self.budget.total_blocks()
+    }
+
+    #[must_use]
+    pub fn buffered_embeds(&self) -> usize {
+        self.budget.total_embeds()
     }
 
     fn validate_incoming_chunk_header(&self, chunk: &ConversationFull) -> Result<(), ProtocolValidationError> {
@@ -462,14 +471,8 @@ impl ConversationFullReassembler {
             chunk.stream_epoch > 0,
             VErr::InvalidPayload("conversation_full.stream_epoch"),
         )?;
-        ensure(
-            (1..=self.max_chunks).contains(&chunk.chunk_count),
-            VErr::InvalidPayload("conversation_full.chunk_count"),
-        )?;
-        ensure(
-            chunk.chunk_index < chunk.chunk_count,
-            VErr::InvalidPayload("conversation_full.chunk_index"),
-        )?;
+        self.budget
+            .validate_chunk_bounds(chunk.chunk_index, chunk.chunk_count, &FULL_LIMIT_FIELDS)?;
 
         if let Some(state) = &self.active {
             let header_matches = chunk.node_id == state.node_id
@@ -484,7 +487,7 @@ impl ConversationFullReassembler {
                 VErr::InvalidPayload("conversation_full.chunk_order"),
             )?;
             let total_blocks = state.blocks.len().saturating_add(chunk.blocks.len());
-            check_count(total_blocks, DocumentLimits::MAX_BLOCKS, "conversation_full.blocks")?;
+            check_count(total_blocks, DocumentLimits::MAX_BLOCKS, FULL_LIMIT_FIELDS.blocks)?;
         } else {
             ensure(
                 chunk.chunk_index == 0,
@@ -507,20 +510,11 @@ impl ConversationFullReassembler {
         self.validate_incoming_chunk_header(&chunk)?;
 
         let (chunk, chunk_bytes, chunk_embeds) = sanitize_conversation_full_with_stats(chunk)?;
-        let prev_bytes = self.active.as_ref().map_or(0, |s| s.total_bytes);
-        let next_bytes = prev_bytes.saturating_add(chunk_bytes);
-        ensure(
-            next_bytes <= self.max_total_bytes,
-            VErr::FieldTooLong("conversation_full.total_bytes", self.max_total_bytes),
-        )?;
+        let next_totals =
+            self.budget
+                .check_next_chunk(chunk_bytes, chunk.blocks.len(), chunk_embeds, &FULL_LIMIT_FIELDS)?;
 
         if let Some(state) = &self.active {
-            let next_embeds = state.total_embeds.saturating_add(chunk_embeds);
-            check_count(
-                next_embeds,
-                DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
-                "conversation.embeds_per_document",
-            )?;
             for block in &chunk.blocks {
                 ensure(
                     !state.seen_block_ids.contains(&block.id),
@@ -557,20 +551,18 @@ impl ConversationFullReassembler {
             has_conversation_form: chunk.has_conversation_form,
             blocks: Vec::with_capacity(converted_blocks.len()),
             seen_block_ids: HashSet::with_capacity(converted_blocks.len()),
-            total_embeds: 0,
-            total_bytes: 0,
         });
         for block in &converted_blocks {
             state.seen_block_ids.insert(block.id.line());
         }
         state.blocks.extend(converted_blocks);
-        state.total_embeds = state.total_embeds.saturating_add(chunk_embeds);
-        state.total_bytes = next_bytes;
+        self.budget.commit(next_totals);
         state.next_chunk_index += 1;
 
         if state.next_chunk_index == state.chunk_count {
             let status = conversation_status_into_model(chunk.status)?;
             let agent_sent_files = chunk.agent_sent_files.into_iter().map(AssetRef::new).collect();
+            self.budget.reset();
             if let Some(done) = self.active.take() {
                 return Ok(Some(ConversationDocument::from_parts(
                     done.has_conversation_form,
