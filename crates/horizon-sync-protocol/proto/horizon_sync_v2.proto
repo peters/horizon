@@ -1286,6 +1286,64 @@ message ConversationPictureCancel {
   uint64 subscriber_id = 4;
 }
 
+// Delivery outcome carried on `ConversationFileChunk`.
+enum ConversationFileOutcome {
+  CONVERSATION_FILE_OUTCOME_UNSPECIFIED = 0;
+  CONVERSATION_FILE_OUTCOME_OK = 1;
+  CONVERSATION_FILE_OUTCOME_NOT_ALLOWED = 2;
+  CONVERSATION_FILE_OUTCOME_NOT_FOUND = 3;
+  CONVERSATION_FILE_OUTCOME_NOT_A_SENT_FILE = 4;
+  CONVERSATION_FILE_OUTCOME_REFUSED = 5;
+  CONVERSATION_FILE_OUTCOME_TOO_LARGE = 6;
+  CONVERSATION_FILE_OUTCOME_UNAVAILABLE = 7;
+  CONVERSATION_FILE_OUTCOME_RATE_LIMITED = 8;
+  CONVERSATION_FILE_OUTCOME_TIMED_OUT = 9;
+}
+
+// Away-device request for an agent-sent file identified strictly by document identity (never a path).
+message ConversationFileRequest {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 request_id = 3;
+  uint64 subscriber_id = 4;
+  uint64 stream_epoch = 5;
+  uint64 revision = 6;
+  uint64 block_id = 7;
+  uint32 embed_index = 8;
+  uint64 max_bytes = 9;
+}
+
+// Ordered chunk of agent-sent file bytes (or terminal error) sent from home to away.
+// An empty file is one `OK` chunk: `seq = 0`, `last = true`, no `data`, `total_size = 0`.
+message ConversationFileChunk {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 request_id = 3;
+  uint64 subscriber_id = 4;
+  uint32 seq = 5;
+  bytes data = 6;
+  bool last = 7;
+  uint64 total_size = 8;
+  ConversationFileOutcome outcome = 9;
+}
+
+// Away-device acknowledgement of one received `ConversationFileChunk` (stop-and-wait pacing).
+message ConversationFileChunkAck {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 request_id = 3;
+  uint64 subscriber_id = 4;
+  uint32 seq = 5;
+}
+
+// Away-device (or hub on disconnect/unsubscribe/revoke) cancellation of an in-flight sent-file transfer.
+message ConversationFileCancel {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 request_id = 3;
+  uint64 subscriber_id = 4;
+}
+
 // Delivery status carried on `RepoSearchReply`.
 enum RepoSearchStatus {
   REPO_SEARCH_STATUS_UNSPECIFIED = 0;
@@ -1514,5 +1572,10 @@ message SyncEnvelope {
     RepoCloneStart repo_clone_start = 104;
     RepoCloneEvent repo_clone_event = 105;
     RepoCloneCancel repo_clone_cancel = 106;
+
+    ConversationFileRequest conversation_file_request = 107;
+    ConversationFileChunk conversation_file_chunk = 108;
+    ConversationFileChunkAck conversation_file_chunk_ack = 109;
+    ConversationFileCancel conversation_file_cancel = 110;
   }
 }
