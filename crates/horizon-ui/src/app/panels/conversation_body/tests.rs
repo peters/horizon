@@ -533,6 +533,8 @@ fn away_unavailable_and_disabled_open_render_typed_reasons_with_zero_idle_repain
                     frame_idx,
                     None,
                     0,
+                    None,
+                    None,
                 );
             });
         });

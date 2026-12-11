@@ -24,7 +24,8 @@ use crate::conversation_view::find::{FindPaint, ScrollbarFindMarks};
 use crate::conversation_view::image_cache::ConversationImageCache;
 use crate::conversation_view::image_cache::thumbnails::ThumbnailCacheState;
 use crate::conversation_view::{
-    ConversationView, ConversationViewOptions, ConversationViewOutput, EmbedOpenPolicy, UnavailableEmbedPainter,
+    ConversationView, ConversationViewOptions, ConversationViewOutput, EmbedOpenPolicy, PlaceholderEmbedPainter,
+    UnavailableEmbedPainter,
 };
 
 /// Shared callback that opens a resolver-approved local file path with the OS viewer.
