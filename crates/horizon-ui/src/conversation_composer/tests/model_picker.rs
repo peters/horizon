@@ -393,7 +393,7 @@ fn assert_blocked_picker_case(
     );
     let chip_rect = first.model_chip_rect.expect("model chip rect");
 
-    let _ = run_at_offset(
+    let (click_out, _) = run_at_offset(
         &ctx,
         click_at(chip_rect.center()),
         [720.0, 520.0],
@@ -403,40 +403,17 @@ fn assert_blocked_picker_case(
         &props,
     );
     assert!(
-        state.model_picker_open(),
-        "{label}: chip must open picker to show refusal"
-    );
-    let (_, open_texts) = run_at_offset(
-        &ctx,
-        RawInput::default(),
-        [720.0, 520.0],
-        260.0,
-        0.0,
-        &mut state,
-        &props,
+        !state.model_picker_open(),
+        "{label}: chip must stay disabled and not open picker while blocked"
     );
     assert!(
-        open_texts.iter().any(|t| t.contains(expected_refusal.message())),
-        "{label}: expected block notice {:?} in {:?}",
-        expected_refusal.message(),
-        open_texts
+        click_out.actions.is_empty(),
+        "{label}: clicking disabled chip must emit zero actions"
     );
-
-    let (esc_out, _) = run_at_offset(
-        &ctx,
-        press_key(Key::Escape),
-        [720.0, 520.0],
-        260.0,
-        0.0,
-        &mut state,
-        &props,
-    );
-    assert!(!state.model_picker_open(), "{label}: Esc must close picker");
     assert!(
-        esc_out.actions.is_empty(),
-        "{label}: Esc closing picker must emit zero actions"
+        !expected_refusal.message().is_empty(),
+        "{label}: refusal reason must be non-empty"
     );
-    assert!(state.has_focus(&ctx), "{label}: focus must return to composer");
 }
 
 #[test]

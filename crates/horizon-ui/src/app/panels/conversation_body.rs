@@ -20,8 +20,9 @@ use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::sync::{RemoteConversationStatus, SyncAgentModelCatalog, SyncSubscriber};
 use horizon_core::{
-    AgentProcessLife, ConversationFindWorker, ConversationWorker, ModelChangeState, Panel, PanelAgentState, PanelId,
-    RepaintHook, active_permission, active_question, active_status_text, derive_agent_state_with_status,
+    AgentProcessLife, ConversationFindWorker, ConversationWorker, ModelChangeState, ModelSwitchComposerGate, Panel,
+    PanelAgentState, PanelId, RepaintHook, active_permission, active_question, active_status_text,
+    derive_agent_state_with_status,
 };
 
 use super::super::HorizonApp;
@@ -195,6 +196,7 @@ pub(super) fn show_conversation_body(
     model_catalog: Option<&SyncAgentModelCatalog>,
     model_in_use: Option<&AgentModelInUse>,
     model_change: Option<&ModelChangeState>,
+    model_read_only: bool,
     worker: &ConversationWorker,
     find_worker: &ConversationFindWorker,
     image_caches: &mut HashMap<PanelId, PanelConversationImageCache>,
@@ -257,18 +259,27 @@ pub(super) fn show_conversation_body(
     let (process_life, alternate_screen) = panel_process_life_and_alt_screen(panel, remote_conversation_active, false);
     let raw_agent_state =
         derive_agent_state_with_status(Some(&doc), process_life, alternate_screen, panel.agent_status());
+    let model_change_pending = model_change.is_some_and(ModelChangeState::is_pending);
+    let switch_gate = ModelSwitchComposerGate::derive(raw_agent_state, model_change_pending);
     let now = stop_guard_now(ui.ctx());
-    let agent_state = panel.stop_guard().effective_agent_state(
-        raw_agent_state,
-        panel.agent_status(),
-        active_status_text(Some(&doc)),
-        now,
-    );
+    let status_text = active_status_text(Some(&doc));
+    let agent_state =
+        panel
+            .stop_guard()
+            .effective_agent_state(switch_gate.view_state, panel.agent_status(), status_text, now);
+    let raw_effective_state =
+        panel
+            .stop_guard()
+            .effective_agent_state(raw_agent_state, panel.agent_status(), status_text, now);
     if let Some(due) = panel.stop_guard().next_wake(now) {
         ui.ctx().request_repaint_after(due.saturating_duration_since(now));
     }
-    let question = active_question(Some(&doc)).cloned();
-    let permission_prompt = active_permission(Some(&doc)).cloned();
+    let question = (!switch_gate.block_composer_writes)
+        .then(|| active_question(Some(&doc)).cloned())
+        .flatten();
+    let permission_prompt = (!switch_gate.block_composer_writes)
+        .then(|| active_permission(Some(&doc)).cloned())
+        .flatten();
 
     let composer_active = is_focused && interactive;
     let composer_enabled = agent_state.is_live();
@@ -509,6 +520,7 @@ pub(super) fn show_conversation_body(
             model_catalog,
             model_in_use,
             model_change,
+            model_read_only,
             question: question.as_ref(),
             permission_prompt: permission_prompt.as_ref(),
             file_drop_hovered,
@@ -544,7 +556,8 @@ pub(super) fn show_conversation_body(
         && !composer_claims_focus
         && !find_pre.claims_keyboard()
         && !why_claims_keyboard
-        && permission_prompt.is_none();
+        && permission_prompt.is_none()
+        && !switch_gate.block_composer_writes;
     let terminal_interactive = interactive && terminal_active;
     let filtered_keyboard_events = filter_terminal_nav_key_events(keyboard.keyboard_events, find_pre.escape_consumed);
     let terminal_keyboard = match filtered_keyboard_events.as_deref() {
@@ -588,7 +601,7 @@ pub(super) fn show_conversation_body(
         clicked: clicked || why_frame.press_in_ui() || find_pre.clicked_bar,
         composer_actions: composer_output.actions,
         preview_attachment: composer_output.preview_attachment,
-        agent_state,
+        agent_state: raw_effective_state,
     }
 }
 

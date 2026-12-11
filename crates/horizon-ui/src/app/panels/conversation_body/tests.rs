@@ -263,6 +263,7 @@ fn render_away_conversation_frame(
             None,
             None,
             None,
+            false,
             &worker,
             &find_worker,
             &mut image_caches,

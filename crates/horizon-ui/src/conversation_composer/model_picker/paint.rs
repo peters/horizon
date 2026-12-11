@@ -136,6 +136,7 @@ pub(in crate::conversation_composer) struct ModelChipPaintOptions<'a> {
     pub(in crate::conversation_composer) clickable: bool,
     pub(in crate::conversation_composer) enabled: bool,
     pub(in crate::conversation_composer) muted: bool,
+    pub(in crate::conversation_composer) disabled_reason: Option<&'a str>,
     pub(in crate::conversation_composer) reserve_two_right_buttons: bool,
 }
 
@@ -193,7 +194,11 @@ pub(in crate::conversation_composer) fn paint_model_chip(
         }
     }
     let clicked = interactive && response.clicked();
-    let tooltip = if clickable {
+    let tooltip = if interactive {
+        "Choose model and effort"
+    } else if let Some(reason) = opts.disabled_reason {
+        reason
+    } else if clickable {
         "Choose model and effort"
     } else {
         "Current model (use Terminal view to change)"

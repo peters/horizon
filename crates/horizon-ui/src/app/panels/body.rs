@@ -79,6 +79,7 @@ pub(super) struct ConversationBodyContext<'a> {
     pub(super) model_catalog: Option<SyncAgentModelCatalog>,
     pub(super) model_in_use: Option<AgentModelInUse>,
     pub(super) model_change: Option<ModelChangeState>,
+    pub(super) model_read_only: bool,
     pub(super) worker: &'a ConversationWorker,
     pub(super) find_worker: &'a ConversationFindWorker,
     pub(super) image_caches: &'a mut HashMap<PanelId, PanelConversationImageCache>,
@@ -175,6 +176,7 @@ pub(super) fn show_panel_body_contents(
                     conv.model_catalog.as_ref(),
                     conv.model_in_use.as_ref(),
                     conv.model_change.as_ref(),
+                    conv.model_read_only,
                     conv.worker,
                     conv.find_worker,
                     conv.image_caches,
@@ -415,19 +417,23 @@ impl HorizonApp {
                                 (panel.effective_view(true) == PanelView::Conversation).then(|| {
                                     let is_local = remote_sync_key.is_none();
                                     let local_node_id = is_local.then(|| self.template_config.sync.effective_node_id());
-                                    let model_catalog = is_local
-                                        .then(|| self.sync.agent_model_catalog(Config::to_sync_panel_kind(panel.kind)))
-                                        .flatten();
-                                    let model_in_use = is_local
-                                        .then(|| {
-                                            self.attention
-                                                .git_facts(&panel.local_id)
-                                                .and_then(|facts| facts.model_in_use.clone())
-                                        })
-                                        .flatten();
-                                    let model_change = is_local
-                                        .then(|| self.sync.local_model_changes.get(&panel_id).cloned())
-                                        .flatten();
+                                    let sync_kind = Config::to_sync_panel_kind(panel.kind);
+                                    let model_catalog = if let Some((node_id, _)) = remote_sync_key.as_ref() {
+                                        self.sync.remote_agent_model_catalog(node_id, sync_kind)
+                                    } else {
+                                        self.sync.agent_model_catalog(sync_kind)
+                                    };
+                                    let model_in_use = if is_local {
+                                        self.attention
+                                            .git_facts(&panel.local_id)
+                                            .and_then(|facts| facts.model_in_use.clone())
+                                    } else {
+                                        self.sync.remote_model_in_use(panel_id)
+                                    };
+                                    let model_change = self.sync.local_model_changes.get(&panel_id).cloned();
+                                    let model_read_only = remote_sync_key
+                                        .as_ref()
+                                        .is_some_and(|(node_id, _)| self.sync.is_remote_model_read_only(node_id));
                                     ConversationBodyContext {
                                         view: self
                                             .panel_render_caches
@@ -449,6 +455,7 @@ impl HorizonApp {
                                         model_catalog,
                                         model_in_use,
                                         model_change,
+                                        model_read_only,
                                         worker: &self.conversation_worker,
                                         find_worker: &self.conversation_find_worker,
                                         image_caches: conversation_image_caches,

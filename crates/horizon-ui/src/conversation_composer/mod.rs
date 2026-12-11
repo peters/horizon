@@ -97,6 +97,9 @@ pub struct ComposerWidgetState {
     /// Panel state observed on the previous composer frame, used to clear
     /// stale refusals whenever the panel transitions to another state.
     last_panel_state: Option<PanelAgentState>,
+    /// Whether a Horizon-started model switch was pending on the previous
+    /// composer frame, used to clear stale send refusals when the switch ends.
+    last_model_change_pending: bool,
     /// Snapshot of the most recently taken submit draft so the host can
     /// restore both text and attachments if immediate or delayed execution
     /// aborts before the agent receives the complete sequence.
@@ -146,6 +149,7 @@ impl ComposerWidgetState {
             history: PromptHistory::new(),
             submit_error: None,
             last_panel_state: None,
+            last_model_change_pending: false,
             last_submitted_draft: None,
             recovery_stash: RecoveryStash::Empty,
             ime_composing: false,
@@ -244,7 +248,17 @@ impl ComposerWidgetState {
         self.submit_error = None;
     }
 
-    fn sync_panel_state_transition(&mut self, panel_state: PanelAgentState) {
+    fn sync_panel_state_transition(&mut self, panel_state: PanelAgentState, model_change_pending: bool) {
+        if self.last_model_change_pending
+            && !model_change_pending
+            && self
+                .submit_error
+                .as_ref()
+                .is_some_and(|err| err.kind == ComposerLastSendResult::RefusedSend)
+        {
+            self.submit_error = None;
+        }
+        self.last_model_change_pending = model_change_pending;
         if let Some(err) = self.submit_error.as_mut() {
             let empty_send_refusal =
                 err.kind == ComposerLastSendResult::RefusedSend && self.draft.is_empty_or_whitespace();
@@ -379,6 +393,13 @@ impl ComposerWidgetState {
     #[must_use]
     pub const fn last_model_chip_rect(&self) -> Option<Rect> {
         self.last_model_chip_rect
+    }
+
+    /// Last rendered action row rectangle in viewport-local egui points, or
+    /// `None` before the first frame.
+    #[must_use]
+    pub const fn last_action_row_rect(&self) -> Option<Rect> {
+        self.last_action_row_rect
     }
 
     #[cfg(test)]
@@ -534,6 +555,8 @@ pub struct ComposerProps<'a> {
     pub model_selection: Option<&'a ModelSelection>,
     /// Whether a model change is currently in flight for this panel.
     pub model_change_pending: bool,
+    /// Whether this panel is a read-only away mirror that cannot change models.
+    pub model_read_only: bool,
     /// Active question card shown above the composer when [`Self::agent_state`] is [`AgentState::Asking`].
     pub question: Option<&'a Question>,
     /// Active permission or approval prompt shown above the composer when present.
@@ -587,6 +610,7 @@ impl<'a> ComposerProps<'a> {
             model_catalog: None,
             model_selection: None,
             model_change_pending: false,
+            model_read_only: false,
             question: None,
             permission_prompt: None,
             pasted_image: None,
@@ -674,7 +698,7 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
     let question_open = props.agent_state == AgentState::Asking && props.question.is_some();
     let card_open = props.permission_prompt.is_some() || question_open;
     let block_notice = model_switch_state_refusal(panel_state, card_open).map(ModelSwitchRefusal::message);
-    state.sync_panel_state_transition(panel_state);
+    state.sync_panel_state_transition(panel_state, props.model_change_pending);
     let default_selection = ModelSelection::default();
     let effective_selection = props.model_selection.unwrap_or(&default_selection);
     let picker_was_open = process_open_model_picker_keys(
@@ -686,7 +710,10 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
         effective_selection,
         &mut output.actions,
     );
-    let slash_blocked = !props.slash_popup_allowed || !panel_state.allows_slash_popup() || state.model_picker.is_open();
+    let slash_blocked = !props.slash_popup_allowed
+        || !panel_state.allows_slash_popup()
+        || props.model_change_pending
+        || state.model_picker.is_open();
     state
         .slash
         .sync_commands(props.agent_kind, &state.draft.text, slash_blocked);

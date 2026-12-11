@@ -730,16 +730,18 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: The picker closes, the draft stays, and the agent receives zero bytes.
   6. Click the model chip and select a different model or effort level.
      Result: The agent switches model in its own status line and next reply, the chip updates, the draft stays, keyboard focus returns to the composer, and Claude Code keeps its saved default in `settings.json`.
-  7. Start a turn so the agent works, and click the model chip.
-     Result: The picker opens with a refusal reason. `Esc` closes the picker with zero bytes sent and does not stop the turn. A model choice refuses with zero bytes sent.
-  8. Open a permission or question card, click the model chip, and select a model.
-     Result: The picker shows a refusal reason, sends zero bytes, and leaves the card open.
+  7. Start a turn so the agent works, hover and click the model chip.
+     Result: The chip is drawn disabled with a plain reason on hover, clicking it does nothing, and the agent gets zero bytes.
+  8. Open a permission or question card, hover and click the model chip.
+     Result: The chip is drawn disabled with a plain reason on hover, clicking it does nothing, the card stays open, and the agent gets zero bytes.
   9. Select a model that the agent refuses.
      Result: The composer shows the refusal error, the chip recovers to the active model, the draft stays, and saved defaults stay unchanged.
   10. Resize the panel narrow, pan it near the window edge, click the model chip, and open and close the picker ten times quickly.
       Result: The picker paints on top of the panel inside the panel and window bounds, sends zero bytes, and keeps focus and draft in the composer.
   11. Remove focus from an empty composer so the field is 1 line tall, and click the model chip. Close the picker, type 8 lines with `Shift+Enter`, and click the model chip again.
       Result: The field height stays steady with no jump when the picker opens, navigates, and closes. The picker anchors to the chip above the composer field without covering the caret line, clamps inside the panel, and runs zero idle repaints while open.
+  12. Repeat steps 1, 2, and 6 on an away panel of a paired home (Claude Code and Codex).
+      Result: The chip shows the home model name (never bare `Model` when known), clicking opens Horizon's picker with zero bytes sent, choosing another model sends `SetAgentModelAction` while Conversation view stays in place, and the chip updates to the new model.
 - **CV-36** During a long turn, streaming reply, or tool run in Claude Code and
   in Codex, check the composer with an empty field and with a multi-line draft.
   Result: when empty, the red **Stop** button (with the `Stop (Esc)` tooltip)
@@ -856,11 +858,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      next `Enter`. Press `Enter` again. Result: the byte log records the exact
      bracketed paste and delayed `\r`.
   3. Click the model control chip in the composer row. Result: the chip shows
-     the current model and effort when known (never the word unknown on the
-     chip), and the anchored model picker opens above the chip. Select another
-     model from the picker (or trigger the fallback model command when no
-     catalog is loaded). Result: the byte log records the model switch command
-     and delayed `\r`, and when the agent prints a recorded confirmation line
+     the current model and effort when known (never bare `Model` once known),
+     and opens Horizon's anchored model picker when a catalog is loaded (or
+     stays disabled with a reason and writes zero bytes when no catalog is
+     loaded). Select another model from the picker. Result: the byte log
+     records the model switch command and delayed `\r` while Conversation view
+     stays in place, and when the agent prints a recorded confirmation line
      (for example `Set model to Sonnet 5.5 and saved as your default`), banner,
      or live status line, the chip updates to match.
   4. Press `Escape` while the command list is open. Result: the list closes,
@@ -929,6 +932,24 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      (`ConversationFallbackReason::AgentExited`) so only that away panel leaves
      the live Conversation state, while the other synced panel stays in
      Conversation view with `Message the agent`.
+- **CV-87** Verify composer write refusal while a Horizon-started model switch
+  is pending (`CONV-83`) on both a local panel and an away panel:
+  1. Open an idle agent panel in Conversation view with a loaded model catalog
+     and start a model switch from Horizon's model picker.
+  2. While the switch is pending (for example with a 3-second slow stand-in
+     agent or a real Claude Code session), confirm Conversation view stays in
+     place and the **Send** button is disabled.
+  3. Type text in the composer and press `Enter`, click **Send**, try a slash
+     command, try a paste, press forwarded keys (`Esc`, `Shift+Tab`), and press
+     a permission-card key (`1`). Result: zero bytes from the composer reach the
+     agent PTY (or away sync stream), the draft stays in the field unchanged,
+     the inline refusal reads `A model change for this agent is already running.`,
+     and the model switch still completes.
+  4. When a real permission prompt opens while a switch is pending, confirm the
+     prompt gets zero composer keystrokes during the switch and appears as a
+     permission card in the same frame when the switch ends (success, refusal,
+     or timeout). After the panel returns to idle, confirm submitting the draft
+     succeeds normally.
 
 ### 6.5 Images and embeds
 
