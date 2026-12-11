@@ -266,6 +266,7 @@ fn gallery_fonts() -> FontDefinitions {
         .entry(FontFamily::Monospace)
         .or_default()
         .insert(0, "jetbrains-mono".to_owned());
+    typeface::register_italic_face(&mut fonts);
     fonts
 }
 

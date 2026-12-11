@@ -435,7 +435,7 @@ bars, outlines and tints, and put label text in `FG` or `FG_SOFT`.
 
 | Family | Font | Fallbacks |
 |---|---|---|
-| Proportional (UI) | Inter (variable, bundled) | Noto Sans CJK SC, Noto Sans Symbols 2 |
+| Proportional (UI) | Inter (variable upright and italic, bundled) | Noto Sans CJK SC, Noto Sans Symbols 2 |
 | Monospace (terminal, code, keys, numbers) | JetBrains Mono Regular (bundled) | Noto Sans CJK SC, Noto Sans Symbols 2 |
 
 JetBrains Mono is the metrics source for the terminal grid; the CJK and symbol

@@ -391,3 +391,69 @@ fn parenthesized_link_underlines_only_link_text_never_brackets() {
         );
     }
 }
+
+#[test]
+fn emphasised_paragraph_uses_italic_face_with_matching_row_height_and_y() {
+    let ctx = super::tests::test_ctx();
+    let size = Vec2::new(936.0, 400.0);
+    let options = ConversationViewOptions::default();
+
+    let render_para = |inlines: Vec<Inline>| {
+        let doc = ConversationDocument::from_parts(
+            true,
+            vec![Block {
+                id: BlockId(1),
+                body: BlockBody::Agent(vec![Node::Paragraph(inlines)]),
+            }],
+            None,
+            1,
+            Vec::new(),
+        );
+        let mut view = ConversationView::new(73);
+        let output = ctx
+            .run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    ..RawInput::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let _ = view.show(ui, &doc, options);
+                    });
+                },
+            )
+            .discard_textures();
+        super::tests::find_painted_galley(&output.shapes, "Plain ").expect("painted galley")
+    };
+
+    let plain_galley = render_para(vec![plain("Plain emphasised text.")]);
+    let italic_galley = render_para(vec![
+        plain("Plain "),
+        Inline {
+            text: "emphasised".to_owned(),
+            style: InlineStyle::ITALIC,
+            link: None,
+        },
+        plain(" text."),
+    ]);
+
+    assert_eq!(
+        italic_galley.job.sections[1].format.font_id.family,
+        crate::typeface::italic_family()
+    );
+    assert!(!italic_galley.job.sections[1].format.italics);
+    assert_eq!(italic_galley.rows.len(), 1);
+    assert_eq!(plain_galley.rows.len(), 1);
+    assert!(
+        (italic_galley.rows[0].rect().height() - plain_galley.rows[0].rect().height()).abs() < 1e-3,
+        "row height must match upright paragraph: {} vs {}",
+        italic_galley.rows[0].rect().height(),
+        plain_galley.rows[0].rect().height()
+    );
+    assert!(
+        (italic_galley.rows[0].rect().min.y - plain_galley.rows[0].rect().min.y).abs() < 1e-3,
+        "row y position must match upright paragraph: {} vs {}",
+        italic_galley.rows[0].rect().min.y,
+        plain_galley.rows[0].rect().min.y
+    );
+}

@@ -386,6 +386,10 @@ the full document in each frame and has no block model.
   `100.`) with a fixed clear gap after the period while 1-digit lists keep the
   default indent. Colored OSC 8 hyperlinks stay proportional prose links
   instead of inline code boxes, and surrounding punctuation stays unlinked.
+  Emphasised prose runs in conversation blocks and composer plan cards use the
+  bundled italic UI face (`InterVariable-Italic.ttf`, registered as its own
+  family with the proportional fallback chain behind it), while monospace runs
+  and contexts without that family keep `TextFormat::italics`.
 - A code block without a fence language omits the left language label and keeps
   only the **Copy** control in its header. Every horizontally scrollable code
   block or permission command box shows a visible horizontal scrollbar and a

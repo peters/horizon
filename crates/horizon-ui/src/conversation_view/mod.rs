@@ -549,7 +549,8 @@ impl ConversationView {
         let atlas_epoch = crate::typeface::font_atlas_epoch(ui.ctx());
         let resolved_theme = theme::current_theme();
         let full_rect = ui.available_rect_before_wrap();
-        let metrics = ConversationMetrics::for_view(full_rect.width(), options.zoom, resolved_theme);
+        let metrics = ConversationMetrics::for_view(full_rect.width(), options.zoom, resolved_theme)
+            .with_italic_face(crate::typeface::has_italic_face(ui.ctx()));
         if self.cache.sync_atlas_epoch(atlas_epoch) {
             self.virtual_list.invalidate_all_measured(metrics.scroll_pad_top);
         }
