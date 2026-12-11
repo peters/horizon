@@ -455,7 +455,16 @@ fn visible_block_height_change_keeps_anchor_and_scrollbar_thumb_stable_over_two_
     let mut clock = SteppedClock::new();
     let mut view = ConversationView::new(907);
     let size = Vec2::new(760.0, 320.0);
-    let opts = ConversationViewOptions::default();
+    let opts = ConversationViewOptions {
+        history: super::super::HistoryExtentInput {
+            history_generation: 0,
+            loaded_rows: 120,
+            unloaded_older_rows: 800,
+            has_more_above: true,
+            loading_older: false,
+        },
+        ..ConversationViewOptions::default()
+    };
 
     let mut blocks: Vec<Block> = (0..30).map(|i| make_block(i, 1)).collect();
     blocks[14] = Block {
@@ -492,9 +501,11 @@ fn visible_block_height_change_keeps_anchor_and_scrollbar_thumb_stable_over_two_
 
     let mut painter = LiveEmbedPainter { height: 60.0 };
     let _ = capture_frame(&ctx, &mut clock, size, &mut view, &doc, opts, &mut painter);
-    // Scroll to block 12 so there is a non-zero top spacer and block 14 is visible below the anchor.
+    let top_reserve = view.top_reserve_height();
+    assert!(top_reserve > 500.0, "expected non-zero top reserve, got {top_reserve}");
+    // Scroll to block 12 inside the loaded region below the non-zero top reserve so block 14 is visible below it.
     let anchor_y_start = view.virtual_list.slots()[12].y_start;
-    view.set_scroll_offset_y(anchor_y_start);
+    view.set_scroll_offset_y(top_reserve + anchor_y_start);
     for _ in 0..3 {
         let _ = capture_frame(&ctx, &mut clock, size, &mut view, &doc, opts, &mut painter);
     }

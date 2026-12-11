@@ -277,11 +277,18 @@ impl PanelPagedState {
         let oldest_loaded_line = loaded_ranges.first().map(|r| r.start_line);
         let oldest_loaded_hrow = loaded_start_hrows.first().copied();
 
+        let loaded_history_rows = if self.last_tail_doc.is_some() {
+            self.loaded_history_rows_with_tail(tail_start_hrow)
+        } else {
+            0
+        };
+
         PagingStatusSnapshot {
             loaded_ranges,
             loaded_start_hrows,
             older_end_hrows,
             older_page_count: self.older_store.len(),
+            loaded_history_rows,
             has_merged_tail_prefix: !self.merged_tail_prefix.is_empty(),
             oldest_loaded_line,
             oldest_loaded_hrow,
@@ -320,11 +327,17 @@ impl PanelPagedState {
                 .and_then(find_clear_divider_line)
                 .is_some_and(|line| line >= floor)
         });
+        let loaded_history_rows = if self.last_tail_doc.is_some() {
+            self.tail_only_history_rows(tail_start_hrow)
+        } else {
+            0
+        };
         PagingStatusSnapshot {
             loaded_ranges,
             loaded_start_hrows,
             older_end_hrows: Vec::new(),
             older_page_count: 0,
+            loaded_history_rows,
             has_merged_tail_prefix: false,
             oldest_loaded_line,
             oldest_loaded_hrow,
@@ -334,6 +347,22 @@ impl PanelPagedState {
             clear_divider_loaded,
             reached_grid_top,
         }
+    }
+
+    fn loaded_history_rows_with_tail(&self, tail_start_hrow: u64) -> usize {
+        let older_hrows: u64 = self
+            .older_store
+            .iter()
+            .map(|entry| entry.end_hrow.saturating_sub(entry.start_hrow()))
+            .sum();
+        let tail_rows = self.tail_only_history_rows(tail_start_hrow) as u64;
+        usize::try_from(older_hrows.saturating_add(tail_rows)).unwrap_or(usize::MAX)
+    }
+
+    fn tail_only_history_rows(&self, tail_start_hrow: u64) -> usize {
+        let tail_hist_hrows = self.total_hist_rows_pushed.saturating_sub(tail_start_hrow);
+        let screen_rows = self.raw_tail_hrows.iter().filter(|h| h.is_none()).count() as u64;
+        usize::try_from(tail_hist_hrows.saturating_add(screen_rows)).unwrap_or(usize::MAX)
     }
 
     fn hrow_for_tail_line(&self, line: u64) -> u64 {

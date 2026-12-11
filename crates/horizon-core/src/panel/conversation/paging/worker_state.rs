@@ -84,7 +84,7 @@ pub(crate) struct PanelPagedState {
     pub(super) merged_tail_prefix_base: u64,
     recent_slid_lines: VecDeque<(u64, TerminalLine, u64)>,
     pub(super) min_surviving_hrow: u64,
-    total_hist_rows_pushed: u64,
+    pub(super) total_hist_rows_pushed: u64,
     pub(super) reached_grid_top: bool,
     tail_revision: u64,
     pub(super) last_tail_doc: Option<Arc<ConversationDocument>>,

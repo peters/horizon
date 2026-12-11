@@ -344,6 +344,40 @@ impl ConversationSource {
         self.paging.older_page_count()
     }
 
+    /// Whether any older history beyond the raw live tail is currently loaded
+    /// (either resident older pages or a merged tail prefix).
+    #[must_use]
+    pub fn has_older_history_loaded(&self) -> bool {
+        self.fallback_reason().is_none() && self.paging.has_older_history_loaded()
+    }
+
+    /// Physical scrollback and live-screen rows covered by the currently loaded
+    /// history view, in the same row units as [`Self::unloaded_older_rows`].
+    #[must_use]
+    pub fn loaded_history_rows(&self) -> usize {
+        if self.fallback_reason().is_some() {
+            return 0;
+        }
+        self.paging.loaded_history_rows()
+    }
+
+    /// Physical scrollback rows remaining unloaded above the oldest loaded
+    /// page (`0` when the top of scrollback or a `/clear` boundary is loaded).
+    #[must_use]
+    pub fn unloaded_older_rows(&self) -> usize {
+        if self.fallback_reason().is_some() {
+            return 0;
+        }
+        self.paging.unloaded_older_rows()
+    }
+
+    /// Whether the source is waiting for the post-reflow or post-reset tail
+    /// document from the worker before new page requests can be scheduled.
+    #[must_use]
+    pub const fn is_awaiting_post_reset_tail(&self) -> bool {
+        self.paging.is_awaiting_post_reset_tail()
+    }
+
     /// Starting absolute logical line of the oldest loaded page (or tail).
     #[must_use]
     pub const fn oldest_loaded_line(&self) -> Option<u64> {

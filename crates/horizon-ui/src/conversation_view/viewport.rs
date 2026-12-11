@@ -1,16 +1,42 @@
 use egui::scroll_area::ScrollSource;
-use egui::{Rect, ScrollArea, Sense, Ui, Vec2};
+use egui::{FontId, Rect, ScrollArea, Sense, Ui, Vec2, pos2};
 use horizon_conversation::{BlockId, ConversationDocument};
 
 use crate::theme;
+use crate::typeface::Weight;
 
 use super::blocks::{BlockRenderCtx, render_block};
 use super::cache::{
-    CachedBlockLayout, LayoutCacheKey, LayoutInputs, LayoutKeyParams, STYLE_FLAG_EXPANDED, TAG_BLOCK_LAYOUT,
+    CachedBlockLayout, LayoutCacheKey, LayoutInputs, LayoutKeyParams, STYLE_FLAG_EXPANDED,
+    STYLE_FLAG_SINGLE_LINE_ELIDE, TAG_BLOCK_LAYOUT, TAG_LOADING_ROW, hash_tagged_str, weight_style_bits,
 };
+use super::chrome::lookup_or_layout_status_galley;
 use super::inline::GalleyPool;
-use super::style::ConversationMetrics;
-use super::{ConversationAction, ConversationView, ConversationViewOptions, EmbedPainter};
+use super::style::{ConversationMetrics, muted_text};
+use super::{CachedStatusGalley, ConversationAction, ConversationView, ConversationViewOptions, EmbedPainter};
+
+/// Plain static loading indicator painted inside the unloaded top reserve.
+pub(super) const LOADING_EARLIER_LABEL: &str = "Loading earlier messages…";
+
+pub(super) struct ViewportRenderOutcome {
+    pub(super) visible_count: usize,
+    pub(super) any_height_changed: bool,
+    pub(super) first_column_rect: Option<Rect>,
+    #[cfg(test)]
+    pub(super) loading_row_rect: Option<Rect>,
+}
+
+#[derive(Clone, Copy)]
+struct LoadingRowLayout {
+    column_min_x: f32,
+    column_width: f32,
+    content_origin_y: f32,
+    subpixel_residual: f64,
+    scroll_rect_min_y: f32,
+    viewport_height: f32,
+    top_reserve: f32,
+    atlas_epoch: u64,
+}
 
 impl ConversationView {
     #[allow(clippy::too_many_arguments)]
@@ -22,49 +48,70 @@ impl ConversationView {
         full_w: f32,
         column_width: f32,
         frame: u64,
+        atlas_epoch: u64,
         doc: &ConversationDocument,
         options: ConversationViewOptions,
         metrics: &ConversationMetrics,
         embed_painter: &mut dyn EmbedPainter,
         actions: &mut Vec<ConversationAction>,
-    ) -> (usize, bool, Option<Rect>) {
+    ) -> ViewportRenderOutcome {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
-        let total_height = self.virtual_list.total_height();
-        let adj_min_y = (viewport.min.y - metrics.scroll_pad_top).max(0.0);
-        let adj_max_y = (viewport.max.y - metrics.scroll_pad_top).max(adj_min_y);
+        let top_reserve = self.virtual_list.top_reserve_height();
+        let loaded_height = self.virtual_list.loaded_height();
+        let loaded_origin = self.virtual_list.loaded_origin_y(metrics.scroll_pad_top);
+        #[allow(clippy::cast_possible_truncation)]
+        let adj_min_y = (f64::from(viewport.min.y) - loaded_origin) as f32;
+        #[allow(clippy::cast_possible_truncation)]
+        let adj_max_y = (f64::from(viewport.max.y) - loaded_origin) as f32;
         let visible = self.virtual_list.visible_range(adj_min_y, adj_max_y, metrics.overscan);
         let visible_count = visible.len();
 
-        let top_spacer = self
+        let side_margin = ((full_w - column_width) * 0.5).max(metrics.scroll_pad_x);
+        let origin_pos = ui.min_rect().min;
+        let subpixel_residual = viewport_subpixel_residual(ui, scroll_rect_min_y, viewport.min.y, metrics);
+        let loading_layout = LoadingRowLayout {
+            column_min_x: origin_pos.x + side_margin,
+            column_width,
+            content_origin_y: origin_pos.y,
+            subpixel_residual,
+            scroll_rect_min_y,
+            viewport_height: viewport.height(),
+            top_reserve,
+            atlas_epoch,
+        };
+
+        if visible.is_empty() {
+            return self.render_empty_visible_viewport(ui, full_w, loaded_height, frame, loading_layout, metrics);
+        }
+
+        let slot_top_spacer = self
             .virtual_list
             .slots()
             .get(visible.start)
             .map_or(0.0, |slot| slot.y_start);
+        let top_spacer_f64 = f64::from(top_reserve) + f64::from(slot_top_spacer);
 
-        let actual_origin_y = ui.min_rect().min.y;
-        let (combined_top, pad_bottom) =
-            combined_vertical_padding(ui, scroll_rect_min_y, viewport.min.y, top_spacer, metrics);
-        let expected_end_y = f64::from(actual_origin_y)
+        let (combined_top, pad_bottom) = combined_vertical_padding(subpixel_residual, top_spacer_f64, metrics);
+        let expected_end_y = f64::from(origin_pos.y)
             + f64::from(combined_top)
-            + f64::from(total_height - top_spacer)
+            + (f64::from(loaded_height) - f64::from(slot_top_spacer))
             + f64::from(pad_bottom);
         if combined_top > 0.0 {
             ui.allocate_exact_size(Vec2::new(full_w, combined_top), Sense::hover());
         }
+        let loading_row_rect =
+            paint_static_loading_row_if_visible(ui, loading_layout, metrics, &mut self.cached_loading_row);
+        #[cfg(not(test))]
+        let _ = loading_row_rect;
 
-        let side_margin = ((full_w - column_width) * 0.5).max(metrics.scroll_pad_x);
         let mut rendered_any = false;
         let mut any_height_changed = false;
         let mut rendered_height_delta = 0.0_f64;
         let mut first_column_rect: Option<Rect> = None;
-
         let pixels_per_point = ui.ctx().pixels_per_point();
 
         for idx in visible {
-            let Some(block) = doc.blocks.get(idx) else {
-                continue;
-            };
-            let Some(slot) = self.virtual_list.slots().get(idx).copied() else {
+            let (Some(block), Some(slot)) = (doc.blocks.get(idx), self.virtual_list.slots().get(idx).copied()) else {
                 continue;
             };
             if options.hide_trailing_question
@@ -76,67 +123,24 @@ impl ConversationView {
             if rendered_any {
                 ui.allocate_exact_size(Vec2::new(full_w, metrics.block_gap), Sense::hover());
             }
-
-            let expanded = self.is_tool_run_expanded(block.id, options.expand_tool_runs_by_default);
-            let cache_key = block_layout_cache_key(
-                block.id,
+            let (col_rect, measured_h) = self.render_visible_block_slot(
+                ui,
+                block,
                 slot.content_hash,
+                side_margin,
                 column_width,
                 pixels_per_point,
-                expanded,
+                frame,
+                options.expand_tool_runs_by_default,
                 metrics,
+                embed_painter,
+                actions,
             );
-
-            let cached_hit = self.cache.get(&cache_key, frame);
-            let streaming_prev = if cached_hit.is_none() {
-                self.cache.get_for_streaming_reuse(&cache_key)
-            } else {
-                None
-            };
-            let mut pool = match (&cached_hit, &streaming_prev) {
-                (Some(cached), _) => GalleyPool::hit(&cached.galleys),
-                (None, Some(prev)) => GalleyPool::miss_with_reuse(&prev.galleys),
-                (None, None) => GalleyPool::miss(),
-            };
-
-            let mut block_col_rect = None;
-            let block_resp = ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::ZERO;
-                ui.add_space(side_margin);
-                let col_resp = ui.vertical(|ui| {
-                    ui.set_width(column_width);
-                    ui.spacing_mut().item_spacing = Vec2::ZERO;
-                    let mut render_ctx = BlockRenderCtx {
-                        block_id: block.id,
-                        column_width,
-                        metrics,
-                        tool_expanded: expanded,
-                        pool: &mut pool,
-                        embed_painter,
-                        actions,
-                    };
-                    render_block(ui, block, &mut render_ctx);
-                });
-                block_col_rect = Some(col_resp.response.rect);
-            });
-            if first_column_rect.is_none() {
-                first_column_rect = block_col_rect;
-            }
-
-            #[cfg(test)]
-            {
-                self.last_frame_shaped_galleys = self.last_frame_shaped_galleys.saturating_add(pool.shaped_count());
-            }
-            if let Some(galleys) = pool.into_galleys() {
-                self.cache.insert(cache_key, CachedBlockLayout { galleys }, frame);
-            }
-
-            let prev_h = slot.height;
-            let measured_h = block_resp.response.rect.height();
+            first_column_rect = first_column_rect.or(col_rect);
             let height_changed = self.virtual_list.record_slot_height(idx, measured_h);
             any_height_changed |= height_changed;
             if height_changed {
-                rendered_height_delta += f64::from(measured_h.max(1.0)) - f64::from(prev_h);
+                rendered_height_delta += f64::from(measured_h.max(1.0)) - f64::from(slot.height);
             }
             rendered_any = true;
         }
@@ -144,8 +148,199 @@ impl ConversationView {
         self.cache.trim_to_budget(frame);
         allocate_bottom_spacer(ui, full_w, expected_end_y + rendered_height_delta);
 
-        (visible_count, any_height_changed, first_column_rect)
+        ViewportRenderOutcome {
+            visible_count,
+            any_height_changed,
+            first_column_rect,
+            #[cfg(test)]
+            loading_row_rect,
+        }
     }
+
+    fn render_empty_visible_viewport(
+        &mut self,
+        ui: &mut Ui,
+        full_w: f32,
+        loaded_height: f32,
+        frame: u64,
+        loading_layout: LoadingRowLayout,
+        metrics: &ConversationMetrics,
+    ) -> ViewportRenderOutcome {
+        #[allow(clippy::cast_possible_truncation)]
+        let full_content_h = (f64::from(metrics.scroll_pad_top)
+            + f64::from(loading_layout.top_reserve)
+            + f64::from(loaded_height)
+            + f64::from(metrics.scroll_pad_bottom))
+        .max(0.0) as f32;
+        if full_content_h > 0.0 {
+            ui.allocate_exact_size(Vec2::new(full_w, full_content_h), Sense::hover());
+        }
+        let loading_row_rect =
+            paint_static_loading_row_if_visible(ui, loading_layout, metrics, &mut self.cached_loading_row);
+        #[cfg(not(test))]
+        let _ = loading_row_rect;
+        self.cache.trim_to_budget(frame);
+        ViewportRenderOutcome {
+            visible_count: 0,
+            any_height_changed: false,
+            first_column_rect: None,
+            #[cfg(test)]
+            loading_row_rect,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_visible_block_slot(
+        &mut self,
+        ui: &mut Ui,
+        block: &horizon_conversation::Block,
+        content_hash: u64,
+        side_margin: f32,
+        column_width: f32,
+        pixels_per_point: f32,
+        frame: u64,
+        expand_tool_runs_by_default: bool,
+        metrics: &ConversationMetrics,
+        embed_painter: &mut dyn EmbedPainter,
+        actions: &mut Vec<ConversationAction>,
+    ) -> (Option<Rect>, f32) {
+        let expanded = self.is_tool_run_expanded(block.id, expand_tool_runs_by_default);
+        let cache_key = block_layout_cache_key(
+            block.id,
+            content_hash,
+            column_width,
+            pixels_per_point,
+            expanded,
+            metrics,
+        );
+        let cached_hit = self.cache.get(&cache_key, frame);
+        let streaming_prev = if cached_hit.is_none() {
+            self.cache.get_for_streaming_reuse(&cache_key)
+        } else {
+            None
+        };
+        let mut pool = match (&cached_hit, &streaming_prev) {
+            (Some(cached), _) => GalleyPool::hit(&cached.galleys),
+            (None, Some(prev)) => GalleyPool::miss_with_reuse(&prev.galleys),
+            (None, None) => GalleyPool::miss(),
+        };
+
+        let mut block_col_rect = None;
+        let block_resp = ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            ui.add_space(side_margin);
+            let col_resp = ui.vertical(|ui| {
+                ui.set_width(column_width);
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                let mut render_ctx = BlockRenderCtx {
+                    block_id: block.id,
+                    column_width,
+                    metrics,
+                    tool_expanded: expanded,
+                    pool: &mut pool,
+                    embed_painter,
+                    actions,
+                };
+                render_block(ui, block, &mut render_ctx);
+            });
+            block_col_rect = Some(col_resp.response.rect);
+        });
+        #[cfg(test)]
+        {
+            self.last_frame_shaped_galleys = self.last_frame_shaped_galleys.saturating_add(pool.shaped_count());
+        }
+        if let Some(galleys) = pool.into_galleys() {
+            self.cache.insert(cache_key, CachedBlockLayout { galleys }, frame);
+        }
+        (block_col_rect, block_resp.response.rect.height())
+    }
+}
+
+/// Paint the plain static loading indicator inside the visible slice of the
+/// top reserve without adding layout height, requesting repaints, or shaping
+/// text on steady frames.
+fn paint_static_loading_row_if_visible(
+    ui: &Ui,
+    layout: LoadingRowLayout,
+    metrics: &ConversationMetrics,
+    cached_loading_row: &mut Option<CachedStatusGalley>,
+) -> Option<Rect> {
+    if layout.top_reserve <= 0.0 || layout.column_width <= 8.0 {
+        return None;
+    }
+    let reserve_screen_min_y =
+        f64::from(layout.content_origin_y) + f64::from(metrics.scroll_pad_top) + layout.subpixel_residual;
+    let reserve_screen_max_y = reserve_screen_min_y + f64::from(layout.top_reserve);
+    let vis_min_y = reserve_screen_min_y.max(f64::from(layout.scroll_rect_min_y));
+    let vis_max_y = reserve_screen_max_y.min(f64::from(layout.scroll_rect_min_y) + f64::from(layout.viewport_height));
+    if vis_max_y - vis_min_y < 1.0 {
+        return None;
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    let vis_reserve_rect = Rect::from_min_max(
+        pos2(layout.column_min_x, vis_min_y as f32),
+        pos2(layout.column_min_x + layout.column_width, vis_max_y as f32),
+    );
+    let font = FontId::proportional(12.5 * metrics.zoom);
+    let color = muted_text(metrics.theme);
+    let context = LayoutInputs::from_params(LayoutKeyParams {
+        tag: TAG_LOADING_ROW,
+        content_hash: 0,
+        wrap_width: layout.column_width,
+        font: &font,
+        line_height: 0.0,
+        text_color: color,
+        bg_color: egui::Color32::TRANSPARENT,
+        theme: metrics.theme,
+        zoom: metrics.zoom,
+        pixels_per_point: ui.ctx().pixels_per_point(),
+        indent: 0.0,
+        marker_width: 0.0,
+        style_flags: weight_style_bits(Weight::Regular) | STYLE_FLAG_SINGLE_LINE_ELIDE,
+    });
+    let galley = if let Some(cached) = cached_loading_row.as_ref()
+        && cached.inputs.same_layout_context(&context)
+        && cached.atlas_epoch == layout.atlas_epoch
+        && cached.text == LOADING_EARLIER_LABEL
+    {
+        std::sync::Arc::clone(&cached.galley)
+    } else {
+        let mut inputs = context;
+        inputs.content_hash = hash_tagged_str(TAG_LOADING_ROW, LOADING_EARLIER_LABEL);
+        lookup_or_layout_status_galley(
+            ui,
+            LOADING_EARLIER_LABEL,
+            layout.column_width,
+            &font,
+            color,
+            inputs,
+            layout.atlas_epoch,
+            cached_loading_row,
+        )
+        .0
+    };
+    let text_size = galley.size();
+    let text_x = layout.column_min_x + ((layout.column_width - text_size.x) * 0.5).max(0.0);
+    let text_y = vis_reserve_rect.center().y - text_size.y * 0.5;
+    let text_pos = pos2(text_x, text_y);
+    let text_rect = Rect::from_min_size(text_pos, text_size).intersect(vis_reserve_rect);
+    ui.painter()
+        .with_clip_rect(ui.clip_rect().intersect(vis_reserve_rect))
+        .galley(text_pos, galley, color);
+    Some(text_rect)
+}
+
+fn viewport_subpixel_residual(
+    ui: &Ui,
+    scroll_rect_min_y: f32,
+    viewport_min_y: f32,
+    metrics: &ConversationMetrics,
+) -> f64 {
+    let actual_origin_y = ui.min_rect().min.y;
+    let max_residual = f64::from((1.0 / ui.ctx().pixels_per_point().max(1.0)).min(metrics.scroll_pad_top * 0.5));
+    (f64::from(scroll_rect_min_y) - f64::from(viewport_min_y) - f64::from(actual_origin_y))
+        .clamp(-max_residual, max_residual)
 }
 
 /// Allocate the trailing viewport spacer so `ScrollArea`'s content height matches
@@ -161,22 +356,12 @@ fn allocate_bottom_spacer(ui: &mut Ui, full_w: f32, expected_content_end_y: f64)
 
 /// `ScrollArea::begin` rounds `scroll_rect.min.y - state.offset.y` to physical
 /// pixels, and `allocate_exact_size` quantizes each call to `GUI_ROUNDING`
-/// (1/32 pt). Combine top padding, the sub-pixel residual, and `top_spacer`
-/// in `f64` into one allocation so fractional height changes above the
-/// viewport cancel out before rounding and total content height stays exact.
-fn combined_vertical_padding(
-    ui: &Ui,
-    scroll_rect_min_y: f32,
-    viewport_min_y: f32,
-    top_spacer: f32,
-    metrics: &ConversationMetrics,
-) -> (f32, f32) {
-    let actual_origin_y = ui.min_rect().min.y;
-    let max_residual = f64::from((1.0 / ui.ctx().pixels_per_point().max(1.0)).min(metrics.scroll_pad_top * 0.5));
-    let subpixel_residual = (f64::from(scroll_rect_min_y) - f64::from(viewport_min_y) - f64::from(actual_origin_y))
-        .clamp(-max_residual, max_residual);
+/// (1/32 pt). Combine top padding, the sub-pixel residual, top reserve, and
+/// `slot_top_spacer` in `f64` into one allocation so fractional height changes
+/// above the viewport cancel out before rounding and total content height stays exact.
+fn combined_vertical_padding(subpixel_residual: f64, top_spacer_f64: f64, metrics: &ConversationMetrics) -> (f32, f32) {
     #[allow(clippy::cast_possible_truncation)]
-    let combined_top = (f64::from(metrics.scroll_pad_top) + subpixel_residual + f64::from(top_spacer)).max(0.0) as f32;
+    let combined_top = (f64::from(metrics.scroll_pad_top) + subpixel_residual + top_spacer_f64).max(0.0) as f32;
     #[allow(clippy::cast_possible_truncation)]
     let pad_bottom = (f64::from(metrics.scroll_pad_bottom) - subpixel_residual).max(0.0) as f32;
     (combined_top, pad_bottom)

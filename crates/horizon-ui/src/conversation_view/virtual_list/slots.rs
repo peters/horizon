@@ -14,9 +14,10 @@ use super::{AnchorRestoreMode, BlockSlot, ScrollPin, VirtualListState};
 const MEASURED_HEIGHT_EPSILON: f32 = 0.01;
 
 impl VirtualListState {
-    /// Synchronize slot metadata with `doc`, reusing existing hashes and measured
-    /// heights whenever `(revision, block_count, layout_inputs, hide_trailing_question)`
-    /// are unchanged.
+    /// Synchronize slot metadata with `doc` and the staged paged-history extent,
+    /// reusing existing hashes and measured heights whenever `(revision,
+    /// history_generation, block_count, layout_inputs, hide_trailing_question,
+    /// history_extent)` are unchanged.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn sync_document(
         &mut self,
@@ -28,9 +29,10 @@ impl VirtualListState {
         self.sync_document_with_embed_sizes(doc, layout_inputs, hide_trailing_question, metrics, |_| None);
     }
 
-    /// Synchronize slot metadata with `doc`, consulting `known_image_size` for
-    /// cached picture dimensions so unmeasured image slots estimate to the exact
-    /// painted height at the actual column width from `layout_inputs`.
+    /// Synchronize slot metadata with `doc` and the staged paged-history extent,
+    /// consulting `known_image_size` for cached picture dimensions so unmeasured
+    /// image slots estimate to the exact painted height at the actual column
+    /// width from `layout_inputs`.
     pub fn sync_document_with_embed_sizes(
         &mut self,
         doc: &ConversationDocument,
@@ -39,22 +41,27 @@ impl VirtualListState {
         metrics: &ConversationMetrics,
         known_image_size: impl Fn(&AssetRef) -> Option<[u32; 2]>,
     ) {
+        let staged = self.staged_history;
         let geometry_changed = self
             .last_layout_inputs
             .is_none_or(|prev| !prev.same_layout_context(&layout_inputs));
         let hide_changed = self.last_hide_trailing_question != hide_trailing_question;
-        if !geometry_changed
-            && !hide_changed
-            && self.synced_revision == Some(doc.revision)
-            && self.slots.len() == doc.blocks.len()
-        {
+        let doc_changed = self.synced_revision != Some(doc.revision)
+            || self.synced_history_generation != Some(staged.history_generation)
+            || self.slots.len() != doc.blocks.len();
+        let history_extent_changed = self.synced_history.loaded_rows != staged.loaded_rows
+            || self.synced_history.effective_unloaded_rows() != staged.effective_unloaded_rows()
+            || !self.scrollbar_estimate.matches_layout(layout_inputs);
+
+        if !geometry_changed && !hide_changed && !doc_changed && !history_extent_changed {
+            self.synced_history = staged;
             if self.offsets_dirty {
                 self.recompute_offsets(metrics.block_gap);
             }
             return;
         }
 
-        let prev_total = self.total_height;
+        let prev_total = self.total_height();
         let prev_len = self.slots.len();
         let prev_scroll_pad_top = if self.last_layout_inputs.is_some() {
             self.last_scroll_pad_top
@@ -93,26 +100,43 @@ impl VirtualListState {
         } else {
             metrics.max_column_width
         };
-        let tail_changed = self.rebuild_slots(
-            doc,
-            column_width,
-            geometry_changed,
-            hide_changed,
-            hide_trailing_question,
-            metrics,
-            &known_image_size,
+        let tail_changed = if geometry_changed || hide_changed || doc_changed {
+            let changed = self.rebuild_slots(
+                doc,
+                column_width,
+                geometry_changed,
+                hide_changed,
+                hide_trailing_question,
+                metrics,
+                &known_image_size,
+            );
+            self.recompute_offsets(metrics.block_gap);
+            changed
+        } else {
+            if self.offsets_dirty {
+                self.recompute_offsets(metrics.block_gap);
+            }
+            false
+        };
+
+        self.scrollbar_estimate.update(
+            layout_inputs,
+            self.loaded_height,
+            staged.loaded_rows,
+            staged.effective_unloaded_rows(),
         );
         self.synced_revision = Some(doc.revision);
+        self.synced_history_generation = Some(staged.history_generation);
+        self.synced_history = staged;
         self.last_layout_inputs = Some(layout_inputs);
         self.last_scroll_pad_top = metrics.scroll_pad_top;
         self.last_hide_trailing_question = hide_trailing_question;
-        self.recompute_offsets(metrics.block_gap);
 
         if geometry_changed && self.scroll_anim.is_running() {
             self.scroll_anim.on_layout_context_changed();
         }
         let changed_extent =
-            self.slots.len() != prev_len || (self.total_height - prev_total).abs() > MEASURED_HEIGHT_EPSILON;
+            self.slots.len() != prev_len || (self.total_height() - prev_total).abs() > MEASURED_HEIGHT_EPSILON;
         if self.follow_tail {
             if changed_extent || tail_changed || geometry_changed || hide_changed {
                 self.pending_scroll_to_bottom = true;
@@ -123,6 +147,14 @@ impl VirtualListState {
     }
 
     fn apply_pin_after_sync(&mut self, pin: ScrollPin, geometry_changed: bool, scroll_pad_top: f32) {
+        let fallback_top = if self.top_reserve_height() > 0.0 {
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                self.loaded_origin_y(scroll_pad_top) as f32
+            }
+        } else {
+            0.0
+        };
         match pin {
             ScrollPin::Block { block_id, align } => {
                 if self.find_slot(block_id).is_some() {
@@ -130,8 +162,8 @@ impl VirtualListState {
                 } else {
                     self.active_pin = None;
                     if !self.slots.is_empty() {
-                        self.scroll_offset_y = 0.0;
-                        self.pending_scroll_offset = Some(0.0);
+                        self.scroll_offset_y = fallback_top;
+                        self.pending_scroll_offset = Some(fallback_top);
                     }
                 }
             }
@@ -144,11 +176,11 @@ impl VirtualListState {
                         self.pending_scroll_offset = Some(target);
                     }
                 } else {
-                    // Anchored block was evicted from the top of the sliding parse window.
+                    // Anchored block was evicted from the loaded window.
                     self.active_pin = None;
                     if !self.slots.is_empty() {
-                        self.scroll_offset_y = 0.0;
-                        self.pending_scroll_offset = Some(0.0);
+                        self.scroll_offset_y = fallback_top;
+                        self.pending_scroll_offset = Some(fallback_top);
                     }
                 }
             }
@@ -333,7 +365,7 @@ impl VirtualListState {
     /// Compute the half-open index range of blocks intersecting `[min_y - overscan, max_y + overscan]`.
     #[must_use]
     pub fn visible_range(&self, viewport_min_y: f32, viewport_max_y: f32, overscan: f32) -> Range<usize> {
-        if self.slots.is_empty() {
+        if self.slots.is_empty() || viewport_max_y + overscan < 0.0 {
             return 0..0;
         }
         let search_min = (viewport_min_y - overscan).max(0.0);
@@ -405,9 +437,9 @@ impl VirtualListState {
     /// Recompute cumulative `y_start` offsets if any block height changed.
     pub fn flush_offsets(&mut self, block_gap: f32) {
         if self.offsets_dirty {
-            let prev_total = self.total_height;
+            let prev_loaded = self.loaded_height;
             self.recompute_offsets(block_gap);
-            if self.follow_tail && (self.total_height - prev_total).abs() > MEASURED_HEIGHT_EPSILON {
+            if self.follow_tail && (self.loaded_height - prev_loaded).abs() > MEASURED_HEIGHT_EPSILON {
                 self.pending_scroll_to_bottom = true;
             }
         }
@@ -439,7 +471,7 @@ impl VirtualListState {
         }
         #[allow(clippy::cast_possible_truncation)]
         {
-            self.total_height = y as f32;
+            self.loaded_height = y as f32;
         }
         self.offsets_dirty = false;
     }
