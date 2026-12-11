@@ -370,3 +370,102 @@ fn clicking_stop_preserves_composer_focus_when_focused_and_does_not_steal_when_u
         "clicking Stop when composer was unfocused must not steal focus"
     );
 }
+
+#[test]
+fn starting_live_rest_and_ended_keep_exact_row_geometry_and_neutral_color() {
+    use crate::conversation_composer::FieldText;
+    use crate::conversation_view::style::text_layout;
+    use crate::theme::{self, ResolvedTheme};
+
+    for theme_mode in [ResolvedTheme::Dark, ResolvedTheme::Light] {
+        let _guard = crate::test_egui::with_theme(theme_mode);
+        let expected_dim = theme::FG_DIM();
+        let error_red = theme::PALETTE_RED();
+
+        for panel_width in [476.0_f32, 936.0_f32] {
+            let layout = text_layout(panel_width, 1.0);
+            let field_text = FieldText::for_body_size(layout.body_size, 1.0);
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(layout.column_width, 400.0))),
+                ..RawInput::default()
+            };
+
+            let render_state = |life: horizon_core::AgentProcessLife| {
+                let ctx = egui::Context::default();
+                ctx.set_visuals(theme::visuals_of(theme_mode));
+                let mut state = ComposerWidgetState::new();
+                state.release_focus(&ctx);
+                let mut props = ComposerProps::new("panel-geometry-check");
+                props.agent_kind = Some(AgentKind::Claude);
+                props.process_life = life;
+                props.active = false;
+                props.model_label = Some("Opus 5.5 · high");
+                props.panel_height = Some(400.0);
+                props.field_text = field_text;
+                let mut out = None;
+                let mut full = ctx.run_ui(input.clone(), |ui| {
+                    out = Some(crate::conversation_composer::show(ui, &mut state, &props));
+                });
+                full.textures_delta.clear();
+                (out.expect("composer output"), full)
+            };
+
+            let (starting_out, starting_full) = render_state(horizon_core::AgentProcessLife::NotStarted);
+            let (live_out, live_full) = render_state(horizon_core::AgentProcessLife::Alive);
+            let (ended_out, _) = render_state(horizon_core::AgentProcessLife::Ended);
+
+            // Exact row geometry parity across Starting, Live empty (at rest), and Ended.
+            assert_eq!(starting_out.field_height, field_text.line_height);
+            assert_eq!(starting_out.field_height, live_out.field_height);
+            assert_eq!(starting_out.field_height, ended_out.field_height);
+            assert_eq!(starting_out.drop_rect, live_out.drop_rect);
+            assert_eq!(starting_out.drop_rect, ended_out.drop_rect);
+            assert_eq!(starting_out.slash_button_rect, live_out.slash_button_rect);
+            assert_eq!(starting_out.slash_button_rect, ended_out.slash_button_rect);
+            assert_eq!(starting_out.model_chip_rect, live_out.model_chip_rect);
+            assert_eq!(starting_out.model_chip_rect, ended_out.model_chip_rect);
+            assert_eq!(starting_out.primary_button_rect, live_out.primary_button_rect);
+            assert_eq!(starting_out.primary_button_rect, ended_out.primary_button_rect);
+
+            let live_placeholder_color = live_full.shapes.iter().find_map(|clipped| {
+                if let egui::Shape::Text(text) = &clipped.shape
+                    && text.galley.text() == "Message the agent"
+                {
+                    Some(text.galley.job.sections[0].format.color)
+                } else {
+                    None
+                }
+            });
+            let live_placeholder_color = live_placeholder_color.expect("live placeholder shape");
+
+            // Starting placeholder uses neutral hint color at FieldText size (matching live hint),
+            // and the disabled model chip uses neutral FG_DIM, never PALETTE_RED.
+            let mut found_starting = false;
+            let mut found_chip = false;
+            for clipped in &starting_full.shapes {
+                if let egui::Shape::Text(text) = &clipped.shape {
+                    if text.galley.text() == "Starting the agent" {
+                        found_starting = true;
+                        let section = &text.galley.job.sections[0];
+                        assert_eq!(section.format.font_id.size, field_text.size);
+                        assert_eq!(section.format.color, live_placeholder_color);
+                        assert_ne!(section.format.color, error_red);
+                    } else if text.galley.text().starts_with("Opus 5.5") {
+                        found_chip = true;
+                        let section = &text.galley.job.sections[0];
+                        assert_eq!(section.format.color, expected_dim);
+                        assert_ne!(section.format.color, error_red);
+                    }
+                }
+            }
+            assert!(
+                found_starting,
+                "expected 'Starting the agent' placeholder at {panel_width} pt in {theme_mode:?}"
+            );
+            assert!(
+                found_chip,
+                "expected disabled model chip at {panel_width} pt in {theme_mode:?}"
+            );
+        }
+    }
+}
