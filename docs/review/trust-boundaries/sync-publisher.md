@@ -914,8 +914,8 @@ did not get its stamp (`UNSTAMPED_RETRY_OFFSETS`).
 `crates/horizon-core/src/sync/conversation/files/` (`mod.rs` and `open.rs`) and
 `crates/horizon-core/src/sync/conversation/publisher/files.rs` validate, open,
 and stream agent-sent files from the home workstation off the UI thread with
-stop-and-wait chunking. Hub relay and away client support are not built yet and
-belong to a later change; no hub relays these messages yet.
+stop-and-wait chunking. `horizon-hub` relays these messages between capable
+`DeviceRole::Full` away devices and capable homes (`docs/review/trust-boundaries/sync-hub.md`).
 
 - **Untrusted input.** Every field of `ConversationFileRequest`,
   `ConversationFileChunkAck`, and `ConversationFileCancel` from a paired device
@@ -967,8 +967,9 @@ belong to a later change; no hub relays these messages yet.
   handles.
 - **Role enforcement and no home toggle.** The home does not receive the
   subscriber's `DeviceRole` (it sees only the hub-assigned `subscriber_id`).
-  Just as for `panel-file-fetch-v1`, the hub enforces `DeviceRole::Full` (a
-  later change). The home declares `conversation-files-v1` whenever
+  Just as for `panel-file-fetch-v1`, the hub enforces `DeviceRole::Full` in
+  `crates/horizon-hub/src/conversation/files.rs`. The home declares
+  `conversation-files-v1` whenever
   `conversation-v1` is enabled, with no separate home toggle, because a
   `DeviceRole::Full` away device can already type into the home's terminals.
 - **Not guaranteed.** The home does not scan or filter file contents for

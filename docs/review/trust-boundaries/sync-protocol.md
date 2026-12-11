@@ -481,8 +481,9 @@ validation, limits, and error constructors for `ConversationFileRequest` (field
 `107`), `ConversationFileChunk` (field `108`), `ConversationFileChunkAck` (field
 `109`), and `ConversationFileCancel` (field `110`) under protocol version `2`
 capability `conversation-files-v1` (which requires `conversation-v1` and
-`conversation-epoch-v1`). Hub relay and away client support are not built yet
-and belong to a later change.
+`conversation-epoch-v1`). See `sync-publisher.md` and `sync-hub.md` for the
+home and hub relay boundaries. Away client support is not built yet and belongs
+to a later change.
 
 - **Untrusted input.** Every field of all four messages and every payload byte
   is untrusted.
