@@ -459,6 +459,27 @@ pub(super) fn panel_agent_state(props: &ComposerProps<'_>) -> PanelAgentState {
     }
 }
 
+pub(super) const fn send_button_tooltip(
+    active: bool,
+    enabled: bool,
+    process_life: horizon_core::AgentProcessLife,
+    agent_working: bool,
+) -> &'static str {
+    if active {
+        "Send"
+    } else if !enabled {
+        match process_life {
+            horizon_core::AgentProcessLife::NotStarted => "Starting the agent",
+            horizon_core::AgentProcessLife::Ended => "This agent ended",
+            horizon_core::AgentProcessLife::Alive => "Send",
+        }
+    } else if agent_working {
+        "Agent is working; press Stop or wait to send"
+    } else {
+        "Type a message or attach a file to send"
+    }
+}
+
 pub(super) fn resolve_placeholder<'a>(props: &'a ComposerProps<'a>, default_placeholder: &'a str) -> &'a str {
     if props.process_life != horizon_core::AgentProcessLife::Alive {
         return default_placeholder;
