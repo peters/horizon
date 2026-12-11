@@ -1283,9 +1283,23 @@ files on failure, cancel, or drop, and removes stale regular part files older
 than one day (at most 64 entries) on start. `ConversationFileAutoSaveState`
 decides `SaveAutomatically`, `OfferDownload`, or `NoSupport` with no I/O,
 enforcing per-epoch `(asset, size)` deduplication and per-panel run limits of
-20 files and 256 MiB across at most 256 tracked panels. Nothing in `horizon-ui`
-calls the save engine yet; Conversation UI rows and the setting are a later
-change.
+20 files and 256 MiB across at most 256 tracked panels.
+
+In `horizon-ui`, `crates/horizon-ui/src/conversation_view/embed_download.rs`
+renders the downloadable sent-file row and
+`crates/horizon-ui/src/app/sync/file_download/` owns the away-side row state
+map keyed by `(panel_id, stream_epoch, asset_text, size_text)` (bounded to 64
+rows per panel and 512 total, dropping the oldest non-running row when full;
+panel close, stream epoch change, and unsubscribe cancel running saves and drop
+the panel's rows). A non-picture sent-file row shows **Download** only on a
+mirrored panel when the home declares `conversation-files-v1` and the away
+device holds `DeviceRole::Full`; older homes, lower roles, and local panels
+render the base row unchanged. Clicking **Download** requests up to
+`MAX_CONVERSATION_FILE_BYTES` (`256 MiB`) and saves into `Downloads/Horizon`.
+Row state lives in memory for the current run of the app and resets to Ready
+after a restart. Clicking **Open** or **Show in folder** checks existence and
+invokes `horizon_core::open_url` on a worker thread off the UI thread.
+Automatic save and its setting are a later change.
 
 ## Consequences
 

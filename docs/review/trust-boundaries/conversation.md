@@ -602,13 +602,20 @@ and opaque identifiers only: the away side must never open them as local files
 `panel_conversation_asset_roots` returns empty `ConversationAssetRoots` for
 transient and synced-mirror panels). A home can serve an `agent_sent_files`
 entry by document identity over `conversation-files-v1` through `horizon-hub`
-to a subscribed `DeviceRole::Full` away device.
-`crates/horizon-ui/src/conversation_view/embed_download.rs` adds the pure
-sent-file download row painter: both the displayed file name and the size text
-come from untrusted transcript input and pass through
-`sanitize_embed_display_text`. No painter of the app answers
-`EmbedPainter::sent_file_row_state` yet, so no conversation row requests a file
-yet. See
+to a subscribed `DeviceRole::Full` away device. On a mirrored panel where the home declares `conversation-files-v1` and the
+device holds `DeviceRole::Full`,
+`crates/horizon-ui/src/conversation_view/embed_download.rs` and
+`crates/horizon-ui/src/app/sync/file_download/` draw non-picture sent-file
+rows with a **Download** button. Both the file name and the size text come
+from untrusted transcript input and pass through
+`sanitize_embed_display_text`. This change guarantees that nothing is saved
+without a click on **Download**, nothing is opened without a click on
+**Open**, the file name on disk comes only from the save engine
+(`sanitize_conversation_file_name`), the saved file has mode `0600` and no
+execute bit, and **Open** checks off the UI thread that the path is a regular
+file before calling `horizon_core::open_url`. This change does not guarantee
+what the default program of the system does with the content of the file, and
+the saved file has no quarantine mark. See
 `docs/review/trust-boundaries/sync-protocol.md`, `sync-hub.md`,
 `sync-publisher.md`, and `sync-subscriber.md`.
 

@@ -244,6 +244,7 @@ fn render_away_conversation_frame(
     let clipboard_images = crate::clipboard_image::ClipboardImages::new();
     let mut find_state = super::super::ConversationFindState::default();
     let find_worker = horizon_core::ConversationFindWorker::new();
+    let sent_file_downloads = crate::app::sync::file_download::ConversationFileDownloads::default();
     let mut outcome = None;
     let mut full = ctx.run_ui(raw_input([900.0, 640.0], None), |ui| {
         let mut input_blocked_triggered = false;
@@ -281,6 +282,7 @@ fn render_away_conversation_frame(
             },
             None,
             Some((&sub, "home-node", "remote-claude-1")),
+            &sent_file_downloads,
             0.0,
             false,
             crate::terminal_widget::ConversationPtyPolicy::default(),
@@ -514,6 +516,7 @@ fn away_unavailable_and_disabled_open_render_typed_reasons_with_zero_idle_repain
     let mut image_caches = std::collections::HashMap::new();
     let image_worker = ConversationImageWorker::new();
     let repaint_hook: RepaintHook = std::sync::Arc::new(|| {});
+    let sent_file_downloads = crate::app::sync::file_download::ConversationFileDownloads::default();
 
     let mut full = None;
     for frame_idx in 1..=3u64 {
@@ -533,6 +536,7 @@ fn away_unavailable_and_disabled_open_render_typed_reasons_with_zero_idle_repain
                     frame_idx,
                     None,
                     0,
+                    &sent_file_downloads,
                     None,
                     None,
                 );

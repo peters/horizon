@@ -1078,9 +1078,11 @@ away-side streaming client engine for `conversation-files-v1` when
 `conversation-v1`, `conversation-epoch-v1`, and `conversation-files-v1`. The
 away desktop declares `conversation-files-v1` in `Hello` alongside
 `conversation-v1`. The away-side save engine and automatic-save decision state
-live in `crates/horizon-core/src/sync/conversation_file_save/`. Nothing in
-`horizon-ui` calls the save engine yet; Conversation UI rows and the setting
-are a later change.
+live in `crates/horizon-core/src/sync/conversation_file_save/`. Clicking
+**Download** on a non-picture sent-file row in a mirrored panel
+(`crates/horizon-ui/src/app/sync/file_download/`) calls
+`request_conversation_file` and `start_conversation_file_save`. Automatic save
+and its setting are not wired yet.
 
 - **Untrusted input.** Every field of every inbound `ConversationFileChunk` and
   all received file bytes from the hub or home are untrusted.
@@ -1118,7 +1120,10 @@ are a later change.
 
 `crates/horizon-core/src/sync/conversation_file_save/` writes a received
 `conversation-files-v1` stream to disk on a `sync-file-save` worker thread and
-decides when an embed saves automatically. Nothing calls this module yet.
+decides when an embed saves automatically. Clicking **Download** on a mirrored
+sent-file row (`crates/horizon-ui/src/app/sync/file_download/`) calls
+`start_conversation_file_save`; nothing calls `ConversationFileAutoSaveState`
+yet.
 
 - **Untrusted input.** Every chunk field, all file bytes, and the embed asset
   text that gives the file name are untrusted.

@@ -27,6 +27,7 @@ use horizon_core::{
 
 use super::super::HorizonApp;
 use super::super::sync::SyncController;
+use super::super::sync::file_download::{ConversationFileDownloads, PendingSentFileAction};
 use super::conversation_find::{self, ConversationFindState, FindPaintSummary, FindPreShowInput};
 use super::conversation_why::{PreparedConversationDoc, WhyFrameInput, WhyGoalFrame, show_why_strip_row};
 use crate::conversation_composer::{self, ComposerLayoutInput, ComposerWidgetState, FieldText};
@@ -172,6 +173,7 @@ pub(super) enum ConversationBodyOutcome {
     Rendered {
         clicked: bool,
         composer_actions: Vec<ComposerAction>,
+        sent_file_actions: Vec<PendingSentFileAction>,
         preview_attachment: Option<ComposerAttachment>,
         agent_state: PanelAgentState,
     },
@@ -208,6 +210,7 @@ pub(super) fn show_conversation_body(
     why_goal: WhyGoalFrame,
     started_with: Option<&str>,
     remote_sync: Option<(&SyncSubscriber, &str, &str)>,
+    sent_file_downloads: &ConversationFileDownloads,
     terminal_scrollbar_bottom_clearance: f32,
     terminal_resize_locked: bool,
     conversation_pty_policy: ConversationPtyPolicy,
@@ -464,6 +467,7 @@ pub(super) fn show_conversation_body(
                     frame_index,
                     remote_sync,
                     remote_stream_epoch,
+                    sent_file_downloads,
                     find_paint.as_mut(),
                     find_marks,
                 )
@@ -485,19 +489,22 @@ pub(super) fn show_conversation_body(
     );
     let why_claims_keyboard = why_frame.show_sheet_and_apply_jump(ui, conversation_view);
 
-    if pointer_interactive {
+    let sent_file_actions = if pointer_interactive {
         handle_conversation_actions(
             ui,
             panel,
             conv_output.actions,
             is_remote,
+            remote_stream_epoch,
             &render_doc,
             local_node_id,
             image_caches,
             image_worker,
             embed_opener,
-        );
-    }
+        )
+    } else {
+        Vec::new()
+    };
 
     let attachment_thumbs = resolve_composer_attachment_thumbs(
         ui,
@@ -602,6 +609,7 @@ pub(super) fn show_conversation_body(
     ConversationBodyOutcome::Rendered {
         clicked: clicked || why_frame.press_in_ui() || find_pre.clicked_bar,
         composer_actions: composer_output.actions,
+        sent_file_actions,
         preview_attachment: composer_output.preview_attachment,
         agent_state: raw_effective_state,
     }

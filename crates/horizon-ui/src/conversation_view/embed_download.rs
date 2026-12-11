@@ -25,13 +25,6 @@ const MIB: u64 = 1024 * 1024;
 pub const BUSY_DOWNLOAD_HOVER_TEXT: &str = "Too many downloads are waiting";
 
 /// User-facing failure reason for a sent-file download that can be retried.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "constructed by the mirrored panel painter in the follow-up commit"
-    )
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SentFileFailure {
     NoLongerThere,
@@ -56,13 +49,6 @@ impl SentFileFailure {
 /// Pure display state for one downloadable non-picture sent-file row.
 ///
 /// Carries no handles and no local filesystem paths.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "constructed by the mirrored panel painter in the follow-up commit"
-    )
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SentFileRowState {
     /// Ready to download on click. `busy` is `true` when the engine queue was full on the last click.

@@ -101,6 +101,8 @@ use virtual_list::{ScrollFrameFinish, VirtualListState};
 pub use cache::{DEFAULT_CACHE_CAPACITY, DEFAULT_CACHE_MAX_BYTES, LayoutCacheStats};
 #[allow(unused_imports)]
 pub use embed::{EmbedOpenPolicy, PlaceholderEmbedPainter, UnavailableEmbedPainter, embed_open_disabled_reason};
+#[cfg(test)]
+pub use embed_download::sent_file_row_label;
 #[allow(unused_imports)]
 pub use embed_download::{
     BUSY_DOWNLOAD_HOVER_TEXT, SentFileFailure, SentFileRowState, measure_sent_file_row_height, paint_sent_file_row,
