@@ -79,6 +79,7 @@ impl ConversationView {
         &mut self,
         ui: &mut Ui,
         rects: &frame::FrameRects,
+        viewport_height: f32,
         column_width: f32,
         frame: u64,
         atlas_epoch: u64,
@@ -90,7 +91,6 @@ impl ConversationView {
         actions: &mut Vec<ConversationAction>,
     ) -> ScrollViewportPassOutput {
         let scroll_rect = rects.scroll_rect;
-        let viewport_height = scroll_rect.height().max(1.0);
         let full_w = scroll_rect.width().max(column_width);
         let mut visible_block_count = 0usize;
         let mut any_height_changed = false;
@@ -129,7 +129,13 @@ impl ConversationView {
                         metrics.scroll_pad_top,
                     );
                 }
-                let scroll = build_vertical_scroll_area(ui, self.id_salt, options.pointer_interactive, scroll_override);
+                let scroll = build_vertical_scroll_area(
+                    ui,
+                    self.id_salt,
+                    viewport_height,
+                    options.pointer_interactive,
+                    scroll_override,
+                );
                 scroll.show_viewport(ui, |ui, viewport| {
                     let vp = self.render_visible_viewport(
                         ui,
@@ -551,9 +557,22 @@ pub(super) fn block_layout_cache_key(
     }
 }
 
+/// Single source of truth for the vertical scroll viewport height shared by
+/// `ScrollArea` and `VirtualListState` at every height (including below egui's
+/// 64 pt default `min_scrolled_height` and at zero).
+#[must_use]
+pub(super) fn scroll_viewport_height(scroll_rect: Rect) -> f32 {
+    if scroll_rect.height().is_finite() {
+        scroll_rect.height().max(0.0)
+    } else {
+        0.0
+    }
+}
+
 pub(super) fn build_vertical_scroll_area(
     ui: &mut Ui,
     id_salt: u64,
+    viewport_height: f32,
     pointer_interactive: bool,
     scroll_override: Option<f32>,
 ) -> ScrollArea {
@@ -567,6 +586,8 @@ pub(super) fn build_vertical_scroll_area(
         .id_salt(("horizon_conversation_scroll", id_salt))
         .auto_shrink([false, false])
         .animated(false)
+        .min_scrolled_height(viewport_height)
+        .max_height(viewport_height)
         .scroll_source(scroll_source);
     if let Some(offset) = scroll_override {
         scroll = scroll.vertical_scroll_offset(offset);

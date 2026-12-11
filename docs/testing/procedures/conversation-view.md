@@ -345,8 +345,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   post-layout drift. Clicking **Jump to live** returns to the live bottom with
   nothing covered.
 - **CV-65** In the checkout, run
-  `cargo test --locked -p horizon-ui conversation_view::anchor_tests` and
-  `cargo test --locked -p horizon-ui scroll_anchor_idle`. Result: all tests
+  `cargo test --locked -p horizon-ui conversation_view::anchor_tests`,
+  `cargo test --locked -p horizon-ui conversation_view::short_viewport_tests`,
+  and `cargo test --locked -p horizon-ui scroll_anchor_idle`. Result: all tests
   pass. Every layout-snapshot test asserts exact zero-pixel screen-Y equality
   across new revision, prepend, eviction, first measurement, streaming growth,
   picture probe or failure, tool-run expand or collapse, width and zoom
@@ -358,7 +359,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   randomized property test passes across mixed document and layout sequences,
   tail-follow stays at the bottom across every cause, `scroll_to_block` returns
   `Scheduled` or `NotLoaded` on the same pin, 24,000 lines at high zoom stay
-  within 0.5 points, and idle transitions request zero repaints.
+  within 0.5 points, and idle transitions request zero repaints. At list area
+  heights of 0, 1, 32, 63, 64, and 65 points, a pending scroll settles in a
+  bounded number of frames at the reachable offset, and steady frames make zero
+  repaint requests. An unreachable target stops at the reachable offset when no
+  row height changes, and normal heights keep follow-live, **Jump to live**,
+  `End`, and `Home` behavior.
 - **CV-67** Start a real agent (Claude Code or Codex) in Conversation view with
   a PTY byte recorder and produce a multi-viewport reply. While the agent is
   actively streaming (working) and again when it is idle, press `PageUp`,
