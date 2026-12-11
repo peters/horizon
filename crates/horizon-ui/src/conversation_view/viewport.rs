@@ -11,6 +11,7 @@ use super::cache::{
     STYLE_FLAG_SINGLE_LINE_ELIDE, TAG_BLOCK_LAYOUT, TAG_LOADING_ROW, hash_tagged_str, weight_style_bits,
 };
 use super::chrome::lookup_or_layout_status_galley;
+use super::find::{FindPaint, ScrollbarFindMarks, paint_scrollbar_find_marks};
 use super::frame;
 use super::inline::GalleyPool;
 use super::style::{ConversationMetrics, muted_text};
@@ -74,6 +75,23 @@ impl ConversationView {
         );
     }
 
+    fn paint_find_marks(
+        &self,
+        ui: &Ui,
+        scroll_rect: Rect,
+        find_marks: Option<ScrollbarFindMarks<'_>>,
+        scroll_pad_top: f32,
+        content_height: f32,
+    ) {
+        let Some(marks) = find_marks else {
+            return;
+        };
+        let loaded_origin_y = self.virtual_list.loaded_origin_y(scroll_pad_top);
+        paint_scrollbar_find_marks(ui, scroll_rect, marks, loaded_origin_y, content_height, |block_id| {
+            self.virtual_list.slot_y_start(block_id)
+        });
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn run_scroll_viewport_pass(
         &mut self,
@@ -89,6 +107,8 @@ impl ConversationView {
         embed_painter: &mut dyn EmbedPainter,
         content_pad_y: f32,
         actions: &mut Vec<ConversationAction>,
+        mut find_paint: Option<&mut FindPaint<'_>>,
+        find_marks: Option<ScrollbarFindMarks<'_>>,
     ) -> ScrollViewportPassOutput {
         let scroll_rect = rects.scroll_rect;
         let full_w = scroll_rect.width().max(column_width);
@@ -136,6 +156,7 @@ impl ConversationView {
                     options.pointer_interactive,
                     scroll_override,
                 );
+                prime_find_paint(find_paint.as_deref_mut(), scroll_rect, metrics.body_size);
                 scroll.show_viewport(ui, |ui, viewport| {
                     let vp = self.render_visible_viewport(
                         ui,
@@ -150,6 +171,7 @@ impl ConversationView {
                         metrics,
                         embed_painter,
                         actions,
+                        find_paint,
                     );
                     visible_block_count = vp.visible_count;
                     any_height_changed = vp.any_height_changed;
@@ -165,6 +187,14 @@ impl ConversationView {
 
         let scroll_area_id = scroll_out.inner.id;
         self.last_scroll_area_id = Some(scroll_area_id);
+        let actual_content_height = scroll_out.inner.content_size.y;
+        self.paint_find_marks(
+            ui,
+            scroll_rect,
+            find_marks,
+            metrics.scroll_pad_top,
+            actual_content_height,
+        );
         let scrollbar_interacted = options.pointer_interactive
             && (self.virtual_list.is_animating() || self.virtual_list.applied_scroll_to_bottom_this_frame())
             && vertical_scrollbar_interacted(ui, scroll_area_id);
@@ -178,7 +208,7 @@ impl ConversationView {
             painted_y,
             pre_viewport_anchor,
             actual_scroll_y: scroll_out.inner.state.clamped_offset().y,
-            actual_content_height: scroll_out.inner.content_size.y,
+            actual_content_height,
             scrollbar_interacted,
         }
     }
@@ -198,6 +228,7 @@ impl ConversationView {
         metrics: &ConversationMetrics,
         embed_painter: &mut dyn EmbedPainter,
         actions: &mut Vec<ConversationAction>,
+        mut find_paint: Option<&mut FindPaint<'_>>,
     ) -> ViewportRenderOutcome {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let top_reserve = self.virtual_list.top_reserve_height();
@@ -286,6 +317,7 @@ impl ConversationView {
                 metrics,
                 embed_painter,
                 actions,
+                find_paint.as_deref_mut(),
             );
             first_column_rect = first_column_rect.or(col_rect);
             let height_changed = self.virtual_list.record_slot_height(idx, measured_h);
@@ -354,6 +386,7 @@ impl ConversationView {
         metrics: &ConversationMetrics,
         embed_painter: &mut dyn EmbedPainter,
         actions: &mut Vec<ConversationAction>,
+        mut find_paint: Option<&mut FindPaint<'_>>,
     ) -> (Option<Rect>, f32) {
         let expanded = self.is_tool_run_expanded(block.id, options.expand_tool_runs_by_default);
         let cache_key = block_layout_cache_key(
@@ -384,6 +417,10 @@ impl ConversationView {
             let col_resp = ui.vertical(|ui| {
                 ui.set_width(column_width);
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
+                let block_top_y = ui.cursor().top();
+                if let Some(fp) = find_paint.as_deref_mut() {
+                    fp.begin_block(block.id, block_top_y);
+                }
                 let mut render_ctx = BlockRenderCtx {
                     block_id: block.id,
                     column_width,
@@ -393,8 +430,12 @@ impl ConversationView {
                     pool: &mut pool,
                     embed_painter,
                     actions,
+                    find: find_paint.as_deref_mut(),
                 };
                 render_block(ui, block, &mut render_ctx);
+                if let Some(fp) = find_paint {
+                    fp.finish_block();
+                }
             });
             block_col_rect = Some(col_resp.response.rect);
         });
@@ -604,4 +645,11 @@ fn vertical_scrollbar_interacted(ui: &Ui, scroll_area_id: egui::Id) -> bool {
             .ctx()
             .read_response(v_bar_id)
             .is_some_and(|resp| resp.is_pointer_button_down_on() || resp.dragged() || resp.clicked())
+}
+
+fn prime_find_paint(find_paint: Option<&mut FindPaint<'_>>, list_viewport_rect: Rect, em_px: f32) {
+    if let Some(fp) = find_paint {
+        fp.list_viewport_rect = list_viewport_rect;
+        fp.em_px = em_px;
+    }
 }

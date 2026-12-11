@@ -12,7 +12,7 @@ use super::style::ConversationMetrics;
 use super::{ConversationAction, exact_clicked, exact_hovered};
 
 /// Render an interactive question card with title, optional prompt, and selectable options.
-pub fn render_question_card(ui: &mut Ui, question: &Question, ctx: &mut BlockRenderCtx<'_, '_>) {
+pub fn render_question_card(ui: &mut Ui, question: &Question, ctx: &mut BlockRenderCtx<'_, '_, '_>) {
     let pad = super::style::scale_i8(12.0, ctx.metrics.zoom);
     let frame = Frame::new()
         .fill(theme::BG_ELEVATED())
@@ -92,7 +92,13 @@ pub fn render_question_card(ui: &mut Ui, question: &Question, ctx: &mut BlockRen
     });
 }
 
-fn render_question_tabs(ui: &mut Ui, question: &Question, inner_w: f32, gap: f32, ctx: &mut BlockRenderCtx<'_, '_>) {
+fn render_question_tabs(
+    ui: &mut Ui,
+    question: &Question,
+    inner_w: f32,
+    gap: f32,
+    ctx: &mut BlockRenderCtx<'_, '_, '_>,
+) {
     let tab_font = FontId::proportional(11.5 * ctx.metrics.zoom);
     let tab_cached = ctx.pool.next_or_layout(ui, || {
         let mut job = egui::text::LayoutJob::default();
@@ -136,7 +142,13 @@ fn render_question_tabs(ui: &mut Ui, question: &Question, inner_w: f32, gap: f32
     ui.add_space(gap);
 }
 
-fn render_question_hint(ui: &mut Ui, question: &Question, inner_w: f32, gap: f32, ctx: &mut BlockRenderCtx<'_, '_>) {
+fn render_question_hint(
+    ui: &mut Ui,
+    question: &Question,
+    inner_w: f32,
+    gap: f32,
+    ctx: &mut BlockRenderCtx<'_, '_, '_>,
+) {
     ui.add_space(gap);
     let has_tabs = question.tabs.len() > 1;
     let has_cursor = question.multi_select || question.options.iter().filter(|o| o.selected).count() == 1;

@@ -261,7 +261,17 @@ untrusted input.
   (`16_777_216` bytes) and `MAX_JSONL_LINE_BYTES` (`65_536` bytes). Each brief
   field is sanitized to one line with ANSI escape sequences and control
   characters removed, whitespace collapsed, and length capped at 140 characters
-  (cut at a word with `…`). Tool calls record only `<ToolName> <short target>`
+  (cut at a word with `…`). A user message that starts with a tag is harness
+  wrapper text and gives no `goal`. The one exception is the tag pair that
+  Claude Code puts around pasted text (`<pasted_content id="…">` and a closing
+  tag with the same id): `person_text`
+  (`crates/horizon-core/src/agent_work/person_text.rs`) removes the pair and
+  keeps the text between the tags as text of the person. It examines at most 8
+  open tags in one message, each with one pass over the message, and an id of
+  at most 32 ASCII letters, digits, `-` and `_`. The kept text gets the same
+  sanitization and the same caps as other brief text. This rule does not prove
+  that the person pasted the text: a transcript that an agent writes can
+  contain the same tags. Tool calls record only `<ToolName> <short target>`
   (a file basename or the first 40 characters of a command), never full tool
   inputs or file contents. Horizon draws brief fields in egui only and never
   passes them to a shell or child command. In the same bounded transcript scan,

@@ -19,7 +19,7 @@ use super::blocks::BlockRenderCtx;
 use super::cache::{
     LayoutInputs, LayoutKeyParams, STYLE_FLAG_LANE_ROWS, TAG_LANE_ROW, hash_inline_slice, weight_style_bits,
 };
-use super::inline::{build_inlines_job, paint_selectable_galley};
+use super::inline::{build_inlines_job, paint_selectable_galley_with_find};
 use super::style::{ConversationMetrics, muted_text};
 
 /// Em scale of the state word and detail text relative to `metrics.body_size`.
@@ -117,7 +117,7 @@ pub(super) fn render_lane_row_candidate(
     idx: usize,
     inlines: &[Inline],
     wrap_width: f32,
-    ctx: &mut BlockRenderCtx<'_, '_>,
+    ctx: &mut BlockRenderCtx<'_, '_, '_>,
 ) {
     let body_font = ctx.metrics.body_font();
     let pixels_per_point = ui.ctx().pixels_per_point();
@@ -157,7 +157,8 @@ pub(super) fn render_lane_row_candidate(
             }
         },
     );
-    let (_, clicked) = paint_selectable_galley(ui, &cached);
+    let (_, clicked) =
+        paint_selectable_galley_with_find(ui, &cached, horizon_core::FindRole::Agent, ctx.find.as_deref_mut());
     if let Some(url) = clicked {
         ctx.actions.push(ConversationAction::LinkClicked(url));
     }

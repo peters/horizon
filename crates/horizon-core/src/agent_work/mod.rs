@@ -8,6 +8,7 @@ mod discovery;
 mod ledger;
 mod lifecycle;
 mod model_in_use;
+mod person_text;
 mod policy;
 mod prompt_detail;
 mod prompt_harmless;

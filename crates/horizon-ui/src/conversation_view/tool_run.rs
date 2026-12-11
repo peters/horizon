@@ -22,7 +22,7 @@ use crate::mono_text::reinforce_thin_mono_glyphs_on_painter;
 fn cached_tool_summary_galleys(
     ui: &Ui,
     calls: &[ToolCall],
-    ctx: &mut BlockRenderCtx<'_, '_>,
+    ctx: &mut BlockRenderCtx<'_, '_, '_>,
 ) -> (std::sync::Arc<egui::Galley>, Option<std::sync::Arc<egui::Galley>>) {
     let body = ctx.metrics.body_size;
     let count_font = FontId::proportional(0.83 * body);
@@ -95,7 +95,7 @@ fn cached_tool_summary_galleys(
 /// A standalone background command or task completion notice is drawn as a quiet
 /// one-line row with the look of the tool group row (the label and its result,
 /// with failure in [`theme::PALETTE_RED`]).
-pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx<'_, '_>) {
+pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx<'_, '_, '_>) {
     if calls.len() == 1 && is_background_notice_tool_call(&calls[0]) {
         render_background_notice_row(ui, &calls[0], ctx);
         return;
@@ -181,7 +181,7 @@ pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx
     });
 }
 
-fn render_expanded_tool_list(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx<'_, '_>) {
+fn render_expanded_tool_list(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx<'_, '_, '_>) {
     let inner_width = (ctx.column_width - 2.0).max(40.0);
     let list_frame = Frame::new()
         .fill(theme::PANEL_BG())
@@ -205,7 +205,7 @@ fn render_expanded_tool_list(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRen
     });
 }
 
-fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'_, '_>) {
+fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'_, '_, '_>) {
     let pad_x = super::style::scale_i8(12.0, ctx.metrics.zoom);
     let pad_y = super::style::scale_i8(6.0, ctx.metrics.zoom);
     Frame::new()
@@ -304,7 +304,7 @@ fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'
 fn cached_background_notice_galleys(
     ui: &Ui,
     call: &ToolCall,
-    ctx: &mut BlockRenderCtx<'_, '_>,
+    ctx: &mut BlockRenderCtx<'_, '_, '_>,
     result_color: egui::Color32,
 ) -> (std::sync::Arc<egui::Galley>, std::sync::Arc<egui::Galley>) {
     let body = ctx.metrics.body_size;
@@ -344,7 +344,7 @@ fn cached_background_notice_galleys(
     (label_galley, result_galley)
 }
 
-fn render_background_notice_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'_, '_>) {
+fn render_background_notice_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'_, '_, '_>) {
     ui.vertical(|ui| {
         ui.set_max_width(ctx.column_width);
         ui.spacing_mut().item_spacing = Vec2::ZERO;

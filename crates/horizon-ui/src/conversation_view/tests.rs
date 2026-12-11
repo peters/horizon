@@ -678,42 +678,38 @@ fn all_framed_blocks_match_column_width_exactly() {
     let metrics = ConversationMetrics::for_view(1280.0, 1.0, ResolvedTheme::Dark);
     let column_width = metrics.column_width;
 
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 900.0))),
+        ..RawInput::default()
+    };
     for (label, block) in framed_block_samples() {
         let mut measured_w = 0.0_f32;
         let _ = ctx
-            .run_ui(
-                RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 900.0))),
-                    ..RawInput::default()
-                },
-                |ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        let mut pool = super::inline::GalleyPool::miss();
-                        let mut embed_painter = super::PlaceholderEmbedPainter;
-                        let mut actions = Vec::new();
-                        let resp = ui.vertical(|ui| {
-                            ui.set_width(column_width);
-                            let mut render_ctx = super::blocks::BlockRenderCtx {
-                                block_id: block.id,
-                                column_width,
-                                metrics: &metrics,
-                                tool_expanded: true,
-                                lane_rows: true,
-                                pool: &mut pool,
-                                embed_painter: &mut embed_painter,
-                                actions: &mut actions,
-                            };
-                            super::blocks::render_block(ui, &block, &mut render_ctx);
-                        });
-                        measured_w = resp.response.rect.width();
+            .run_ui(input.clone(), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut pool = super::inline::GalleyPool::miss();
+                    let mut embed_painter = super::PlaceholderEmbedPainter;
+                    let mut actions = Vec::new();
+                    let resp = ui.vertical(|ui| {
+                        ui.set_width(column_width);
+                        let mut render_ctx = super::blocks::BlockRenderCtx {
+                            block_id: block.id,
+                            column_width,
+                            metrics: &metrics,
+                            tool_expanded: true,
+                            lane_rows: true,
+                            pool: &mut pool,
+                            embed_painter: &mut embed_painter,
+                            actions: &mut actions,
+                            find: None,
+                        };
+                        super::blocks::render_block(ui, &block, &mut render_ctx);
                     });
-                },
-            )
+                    measured_w = resp.response.rect.width();
+                });
+            })
             .discard_textures();
-        assert!(
-            (measured_w - column_width).abs() <= 0.5,
-            "block '{label}' rendered at width {measured_w}, expected {column_width}"
-        );
+        assert!((measured_w - column_width).abs() <= 0.5, "{label}: {measured_w}");
     }
 }
 

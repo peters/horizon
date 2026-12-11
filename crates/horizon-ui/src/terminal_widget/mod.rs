@@ -67,7 +67,7 @@ pub struct PredictiveEchoFrame {
 #[allow(clippy::struct_excessive_bools)]
 pub struct ConversationTerminalSync {
     pub is_active_panel: bool,
-    pub composer_has_panel_focus: bool,
+    pub panel_input_has_focus: bool,
     pub interactive: bool,
     pub preserve_copy_for_selection: bool,
 }
@@ -400,7 +400,7 @@ impl<'a> TerminalView<'a> {
         // while the conversation composer of this focused panel holds focus, the person
         // is typing to this agent, so the agent stays focused without toggling focus-out
         // and focus-in on every frame.
-        let panel_has_focus = window_focused && (has_terminal_focus || sync.composer_has_panel_focus);
+        let panel_has_focus = window_focused && (has_terminal_focus || sync.panel_input_has_focus);
         self.panel.set_focused(panel_has_focus);
 
         if sync.interactive && has_terminal_focus {

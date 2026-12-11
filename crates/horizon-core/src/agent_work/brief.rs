@@ -1,6 +1,7 @@
 //! Bounded in-memory agent brief (`Goal`, `Now`, `Result`) extracted from
 //! Claude Code, Codex, and Pi `.jsonl` session transcripts off the UI thread.
 
+use std::borrow::Cow;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -8,6 +9,7 @@ use std::path::Path;
 use horizon_sync_protocol::sanitize_brief_field;
 use serde_json::Value;
 
+use super::person_text::person_text;
 use super::prompt_detail::{
     OversizedLineAction, PendingPromptCalls, PromptDetail, extract_prompt_detail_from_local_shell,
     extract_prompt_detail_from_tool_call, inspect_oversized_jsonl_prefix,
@@ -239,7 +241,7 @@ fn extract_goal_from_value(val: &Value) -> Option<String> {
                 return None;
             }
             let text = extract_claude_user_text(val)?;
-            clean_real_user_goal(&text)
+            goal_line(&text)
         }
         "message" => {
             let msg = val.get("message")?;
@@ -247,7 +249,7 @@ fn extract_goal_from_value(val: &Value) -> Option<String> {
                 return None;
             }
             let text = extract_content_text(msg.get("content")?)?;
-            clean_real_user_goal(&text)
+            goal_line(&text)
         }
         "response_item" => {
             let payload = val.get("payload")?;
@@ -257,7 +259,7 @@ fn extract_goal_from_value(val: &Value) -> Option<String> {
                 return None;
             }
             let text = extract_user_content_text(payload.get("content")?, &["input_text", "text"])?;
-            clean_real_user_goal(&text)
+            goal_line(&text)
         }
         "event_msg" => {
             let payload = val.get("payload")?;
@@ -279,7 +281,7 @@ fn apply_claude_user(state: &mut JsonlBriefState, val: &Value) {
     let Some(text) = extract_claude_user_text(val) else {
         return;
     };
-    let Some(goal) = clean_real_user_goal(&text) else {
+    let Some(goal) = goal_line(&text) else {
         return;
     };
     if state.goal.is_empty() && !state.head_scanned {
@@ -318,7 +320,7 @@ fn apply_pi_message(state: &mut JsonlBriefState, val: &Value) {
         Some("user") => {
             apply_tool_result_blocks(state, message.get("content"));
             if let Some(text) = message.get("content").and_then(extract_content_text)
-                && let Some(goal) = clean_real_user_goal(&text)
+                && let Some(goal) = goal_line(&text)
             {
                 if state.goal.is_empty() && !state.head_scanned {
                     state.goal = goal;
@@ -418,7 +420,7 @@ fn apply_codex_response_item(state: &mut JsonlBriefState, val: &Value) {
                 if let Some(text) = payload
                     .get("content")
                     .and_then(|c| extract_user_content_text(c, &["input_text", "text"]))
-                    && let Some(goal) = clean_real_user_goal(&text)
+                    && let Some(goal) = goal_line(&text)
                 {
                     if state.goal.is_empty() && !state.head_scanned {
                         state.goal = goal;
@@ -575,18 +577,18 @@ fn extract_content_text(content: &Value) -> Option<String> {
     extract_user_content_text(content, &["text"])
 }
 
+/// Returns the first person text of a user message: wrapper text is skipped
+/// and the tag pair around pasted text is removed.
 fn extract_user_content_text(content: &Value, block_types: &[&str]) -> Option<String> {
     match content {
-        Value::String(s) => (!is_wrapper_text(s)).then(|| s.clone()),
+        Value::String(s) => person_text(s).map(Cow::into_owned),
         Value::Array(blocks) => blocks.iter().find_map(|block| {
             let btype = block.get("type").and_then(Value::as_str)?;
-            if block_types.contains(&btype) {
-                let text = block.get("text").and_then(Value::as_str)?;
-                if !is_wrapper_text(text) {
-                    return Some(text.to_owned());
-                }
+            if !block_types.contains(&btype) {
+                return None;
             }
-            None
+            let text = block.get("text").and_then(Value::as_str)?;
+            person_text(text).map(Cow::into_owned)
         }),
         _ => None,
     }
@@ -620,16 +622,14 @@ fn apply_codex_assistant_content(state: &mut JsonlBriefState, content: Option<&V
     }
 }
 
-fn is_wrapper_text(raw: &str) -> bool {
-    let trimmed = raw.trim_start();
-    trimmed.is_empty() || trimmed.starts_with('<') || trimmed.starts_with("# AGENTS.md")
+/// Sanitizes raw user text to a goal line, or `None` for wrapper text.
+fn clean_real_user_goal(raw: &str) -> Option<String> {
+    goal_line(&person_text(raw)?)
 }
 
-fn clean_real_user_goal(raw: &str) -> Option<String> {
-    if is_wrapper_text(raw) {
-        return None;
-    }
-    let cleaned = sanitize_brief_field(raw);
+/// Sanitizes text that [`person_text`] already accepted to a goal line.
+fn goal_line(text: &str) -> Option<String> {
+    let cleaned = sanitize_brief_field(text);
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
@@ -762,6 +762,59 @@ mod tests {
         assert!(brief.result.len() <= MAX_BRIEF_BYTES);
         assert!(!brief.result.contains('\x1b'));
         assert!(!brief.result.contains("Second line"));
+    }
+
+    const PASTED_TIDE_TABLE: &str = "<pasted_content id=\"e73b\">\nTide tables for North Cove station:\nhigh water at 05:15 with 2.3 meters\nlow water at 11:40 with 0.4 meters\n</pasted_content id=\"e73b\">\n";
+    const PASTED_TIDE_GOAL: &str =
+        "Tide tables for North Cove station: high water at 05:15 with 2.3 meters low water at 11:40 with 0.4 meters";
+
+    #[test]
+    fn claude_pasted_first_message_is_the_goal() {
+        for content in [
+            serde_json::json!(PASTED_TIDE_TABLE),
+            serde_json::json!([{ "type": "text", "text": PASTED_TIDE_TABLE }]),
+        ] {
+            let mut file = NamedTempFile::new().expect("temp file");
+            writeln!(file, r#"{{"type":"permission-mode","permissionMode":"default"}}"#).expect("write mode");
+            let pasted = serde_json::json!({ "type": "user", "message": { "role": "user", "content": content } });
+            writeln!(file, "{pasted}").expect("write pasted");
+            writeln!(
+                file,
+                r#"{{"type":"user","message":{{"role":"user","content":"Say the word cove. Then stop."}}}}"#
+            )
+            .expect("write second");
+            file.flush().expect("flush");
+
+            let mut state = JsonlGitScanState::default();
+            let (_, brief) = scan_jsonl_facts_and_brief(file.path(), &mut state).expect("scan");
+            assert_eq!(brief.goal, PASTED_TIDE_GOAL);
+        }
+    }
+
+    #[test]
+    fn claude_pasted_message_starts_a_new_turn() {
+        let mut file = NamedTempFile::new().expect("temp file");
+        let lines = [
+            r#"{"type":"user","message":{"role":"user","content":"Read the buoy log"}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Buoy log read"}],"stop_reason":"end_turn"}}"#,
+        ];
+        for line in lines {
+            writeln!(file, "{line}").expect("write");
+        }
+        file.flush().expect("flush");
+
+        let mut state = JsonlGitScanState::default();
+        let (_, brief) = scan_jsonl_facts_and_brief(file.path(), &mut state).expect("scan 1");
+        assert_eq!(brief.goal, "Read the buoy log");
+        assert_eq!(brief.result, "Buoy log read");
+
+        let pasted = serde_json::json!({ "type": "user", "message": { "role": "user", "content": PASTED_TIDE_TABLE } });
+        writeln!(file, "{pasted}").expect("write pasted");
+        file.flush().expect("flush");
+
+        let (_, brief) = scan_jsonl_facts_and_brief(file.path(), &mut state).expect("scan 2");
+        assert_eq!(brief.goal, "Read the buoy log");
+        assert_eq!(brief.result, "", "a pasted message starts a new turn");
     }
 
     #[test]

@@ -1,0 +1,88 @@
+---
+procedure: sync-conversation-files
+feature: Device Sync conversation sent files (conversation-files-v1)
+platforms: [linux, macos]
+cost: none
+destructive: no
+secrets: none
+owner: peters
+---
+
+# Device Sync conversation sent files test procedure
+
+## 1. Purpose
+
+This procedure proves that the wire messages of `conversation-files-v1` obey
+their limits. `conversation-files-v1` is the transfer of a file that an agent
+sent in a conversation, from a home to an away device.
+
+## 2. Applicability
+
+- Candidate: any build that changes the `conversation-files-v1` wire types or
+  their sanitizers.
+- Platforms: Linux and macOS. The tasks are automated checks.
+- This procedure does not test: the home file checks, the hub relay, the away
+  device, or a transfer between two computers. No build handles these
+  messages yet. The change that adds each part adds its tasks to this
+  procedure.
+
+## 3. Equipment and preconditions
+
+- A checkout of the candidate with the Rust toolchain of the repository.
+- `cargo nextest` (`cargo install cargo-nextest --locked`).
+
+## 4. Setup
+
+1. Open a shell in the root of the candidate checkout.
+
+   Result: `git rev-parse HEAD` shows the candidate commit.
+
+## 5. Tasks
+
+### 5.1 CONVO-FILE-01: Protocol wire checks
+
+1. Run the protocol unit tests of the sent-file messages:
+
+   ```bash
+   cargo nextest run --locked -p horizon-sync-protocol -- conversation_file
+   ```
+
+   Result: Six tests run and all pass. The names start with
+   `conversation_file_` or `conversation_files_`.
+
+2. Read the names of the tests in the output.
+
+   Result: The output shows a test for the envelope round trip of the four
+   messages, for the bounds of the request, for the edges of an OK chunk, for
+   the shape of an error chunk, for the bounds of the ack and the cancel, and
+   for the capability rule.
+
+### 5.2 CONVO-FILE-02: Other transfers do not change
+
+1. Run the protocol unit tests of the picture transfer and of the envelope
+   sanitizer:
+
+   ```bash
+   cargo nextest run --locked -p horizon-sync-protocol -- conversation_picture
+   cargo nextest run --locked -p horizon-sync-protocol -- sanitize
+   ```
+
+   Result: All tests pass.
+
+## 6. Pass criteria
+
+- Each test of task 5.1 and task 5.2 passes.
+- The six tests of task 5.1 are in the output of step 1.
+
+## 7. Cleanup
+
+1. No cleanup is necessary. The tasks do not start Horizon and do not write
+   outside the build folder.
+
+   Result: The checkout has no new files outside `target/`.
+
+## 8. Record of results
+
+If the run must be kept, write a report in `docs/testing/reports/` with
+[the report template](../reports/TEMPLATE.md). If not, put the results in the
+pull request. Keep private evidence out of the repository.

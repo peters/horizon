@@ -31,6 +31,8 @@ impl HorizonApp {
         self.machine_forwards.begin_stop();
         self.machine_watch.begin_stop();
         self.conversation_worker.shutdown();
+        self.conversation_find_worker.shutdown();
+        self.panel_render_caches.conversation_finds.clear();
         self.conversation_image_worker.shutdown();
         self.panel_render_caches.conversation_image_caches.clear();
         self.panel_starts.clear();
