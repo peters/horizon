@@ -7,8 +7,9 @@
 //! the composer and cleared with screen-confirmed emptiness.
 
 use crate::model::{AgentKind, PermissionPromptKind};
+use crate::reader::agent_common::codex::locate_codex_composer_span;
 use crate::reader::agent_common::{drop_agent_tail, is_agent_empty_prompt, is_agent_footer_hint, is_dim_placeholder};
-use crate::reader::claude::{extract_trailing_question_present, input_box_span};
+use crate::reader::claude::input_box_span;
 use crate::reader::common::{is_border, strip_left, trim_right, trim_spaces};
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
 use crate::reader::permission::extract_trailing_permission;
@@ -83,14 +84,6 @@ pub fn extract_agent_input_field(kind: AgentKind, input: &TerminalLines) -> Agen
 }
 
 fn extract_claude_input_field(terminal_slice: &[TerminalLine], plain_slice: &[String]) -> AgentInputField {
-    if extract_trailing_question_present(terminal_slice, plain_slice) {
-        return AgentInputField::Unavailable;
-    }
-    if let Some((_, prompt)) = extract_trailing_permission(AgentKind::Claude, terminal_slice, plain_slice)
-        && prompt.kind != PermissionPromptKind::Unknown
-    {
-        return AgentInputField::Unavailable;
-    }
     let Some((upper, lower)) = input_box_span(plain_slice, terminal_slice) else {
         return AgentInputField::Unavailable;
     };
@@ -107,34 +100,17 @@ fn extract_claude_input_field(terminal_slice: &[TerminalLine], plain_slice: &[St
 }
 
 fn extract_codex_input_field(terminal_slice: &[TerminalLine], plain_slice: &[String]) -> AgentInputField {
-    if let Some((_, prompt)) = extract_trailing_permission(AgentKind::Codex, terminal_slice, plain_slice)
-        && prompt.kind != PermissionPromptKind::Unknown
-    {
-        return AgentInputField::Unavailable;
-    }
-    let body_end = drop_agent_tail(terminal_slice, plain_slice, AgentKind::Codex);
-    let tail_plain = &plain_slice[body_end..];
-    let tail_term = &terminal_slice[body_end..];
-    let Some(prompt_rel) = tail_plain.iter().position(|line| {
-        let trimmed = trim_spaces(line);
-        is_agent_empty_prompt(line) || trimmed.starts_with("› ") || trimmed.starts_with("›\u{00A0}")
-    }) else {
+    let Some(span) = locate_codex_composer_span(terminal_slice, plain_slice) else {
         return AgentInputField::Unavailable;
     };
-    let first_plain = &tail_plain[prompt_rel];
-    if is_agent_empty_prompt(first_plain) || is_dim_placeholder(&tail_term[prompt_rel]) {
+    let first_plain = &plain_slice[span.prompt_idx];
+    let first_term = &terminal_slice[span.prompt_idx];
+    let has_continuations = span.content_end > span.prompt_idx + 1;
+    if !has_continuations && (is_agent_empty_prompt(first_plain) || is_dim_placeholder(first_term)) {
         return AgentInputField::Empty;
     }
     let first_body = strip_prompt_lead(trim_spaces(first_plain), '›');
-    let mut cont_end = prompt_rel + 1;
-    while cont_end < tail_plain.len() {
-        let line = &tail_plain[cont_end];
-        if line.is_empty() || !line.starts_with("  ") || is_agent_footer_hint(line, AgentKind::Codex) {
-            break;
-        }
-        cont_end += 1;
-    }
-    collect_field_lines(first_body, &tail_plain[(prompt_rel + 1)..cont_end], 2)
+    collect_field_lines(first_body, &plain_slice[(span.prompt_idx + 1)..span.content_end], 2)
 }
 
 fn extract_line_agent_input_field(

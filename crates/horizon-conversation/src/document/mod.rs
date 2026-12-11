@@ -27,7 +27,10 @@ use crate::model::{
     Embed, Node, PermissionPrompt, StatusLine, ToolCall,
 };
 use crate::reader::layout::CODE_MARK;
-use crate::reader::{RawBlockContent, RawDocument, ReaderStability, TerminalLines, read, read_with_stability};
+use crate::reader::{
+    RawBlockContent, RawDocument, ReaderStability, TerminalLines, read, read_with_stability,
+    read_with_stability_for_older_page,
+};
 
 pub(crate) type SentFilesByBlock = Vec<(BlockId, Vec<AssetRef>)>;
 
@@ -62,6 +65,17 @@ pub(crate) fn build_with_stability_and_sent_files(
 ) -> (ConversationDocument, ReaderStability, SentFilesByBlock) {
     let (raw, stability) = read_with_stability(kind, input);
     let (doc, sent_files_by_block) = build_from_raw_with_kind(kind, &raw, previous);
+    (doc, stability, sent_files_by_block)
+}
+
+#[must_use]
+pub(crate) fn build_older_page_with_stability_and_sent_files(
+    kind: AgentKind,
+    input: &TerminalLines,
+    has_trailing_sentinel: bool,
+) -> (ConversationDocument, ReaderStability, SentFilesByBlock) {
+    let (raw, stability) = read_with_stability_for_older_page(kind, input, has_trailing_sentinel);
+    let (doc, sent_files_by_block) = build_from_raw_with_kind(kind, &raw, None);
     (doc, stability, sent_files_by_block)
 }
 

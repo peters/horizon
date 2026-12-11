@@ -11,7 +11,9 @@ use crate::model::{
     AgentKind, DocumentLimits, PermissionPrompt, PermissionPromptCode, PermissionPromptField, PermissionPromptKind,
     PermissionPromptOption,
 };
+use crate::reader::agent_common::codex::{has_live_codex_composer, is_proved_codex_person_line};
 use crate::reader::claude::history::ClaudeLinePositions;
+use crate::reader::claude::input_box_span;
 use crate::reader::common::{STATUS_GLYPHS, is_border, is_hint_line, trim_spaces};
 use crate::reader::input::{ReaderLimits, TerminalLine, clamp_utf8};
 
@@ -57,6 +59,11 @@ pub(crate) fn extract_trailing_permission_with_claude_positions(
     let last_idx = plain_slice
         .iter()
         .rposition(|l| !l.trim().is_empty() && !is_border(l))?;
+    if (kind == AgentKind::Codex && has_live_codex_composer(terminal_slice, plain_slice))
+        || (kind == AgentKind::Claude && input_box_span(plain_slice, terminal_slice).is_some())
+    {
+        return None;
+    }
     let lower_last = plain_slice[last_idx].to_lowercase();
     if lower_last.contains("? for shortcuts") || lower_last.contains("ctrl+p commands") {
         return None;
@@ -155,10 +162,37 @@ pub(crate) fn is_prompt_option_line_in_list(lines: &[String], idx: usize, body_e
 /// Returns the earliest `menu_start` index of any prompt menu near the tail
 /// that was NOT stripped only because no later content had appeared yet.
 pub(crate) fn strip_embedded_prompt_menus(plain_slice: &mut [String], body_end: usize) -> Option<usize> {
+    strip_embedded_prompt_menus_impl(None, plain_slice, body_end)
+}
+
+/// Same as [`strip_embedded_prompt_menus`], preserving proved styled Codex
+/// submitted person turns whose first line happens to start with `1. `.
+pub(crate) fn strip_embedded_prompt_menus_for_kind(
+    kind: AgentKind,
+    terminal_slice: &[TerminalLine],
+    plain_slice: &mut [String],
+    body_end: usize,
+) -> Option<usize> {
+    let codex_terminal = (kind == AgentKind::Codex).then_some(terminal_slice);
+    strip_embedded_prompt_menus_impl(codex_terminal, plain_slice, body_end)
+}
+
+fn strip_embedded_prompt_menus_impl(
+    codex_terminal: Option<&[TerminalLine]>,
+    plain_slice: &mut [String],
+    body_end: usize,
+) -> Option<usize> {
     const ALL_CURSORS: &[char] = &['❯', '›', '>'];
     let mut unstripped_tail_menu: Option<usize> = None;
     let mut idx = 0usize;
     while idx < body_end {
+        if let Some(term_slice) = codex_terminal
+            && term_slice[idx].has_ansi()
+            && is_proved_codex_person_line(&plain_slice[idx], &term_slice[idx])
+        {
+            idx += 1;
+            continue;
+        }
         let Some(first) = parse_numbered_option(&plain_slice[idx], ALL_CURSORS) else {
             idx += 1;
             continue;
@@ -647,10 +681,10 @@ fn parse_codex_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPrompt
     }
 
     let last_opt_idx = options.last()?.line_idx;
-    if tail[last_opt_idx + 1..last_idx]
-        .iter()
-        .any(|l| !trim_spaces(l).is_empty() && !is_border(l))
-    {
+    if tail[last_opt_idx + 1..last_idx].iter().any(|l| {
+        let trimmed = trim_spaces(l);
+        !trimmed.is_empty() && !is_border(l) && !matches!(trimmed, "↓" | "↑")
+    }) {
         return None;
     }
 

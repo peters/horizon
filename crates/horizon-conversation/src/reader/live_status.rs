@@ -53,6 +53,7 @@ use std::ops::Range;
 
 use crate::model::AgentKind;
 use crate::reader::agent_common::MAX_RAIL_INDENT;
+use crate::reader::agent_common::codex::codex_footer_start;
 use crate::reader::claude::input_box_span;
 use crate::reader::common::{has_ellipsis_word, is_border, parse_status, trim_spaces};
 use crate::reader::input::{ReaderLimits, TerminalLine, clamp_utf8};
@@ -347,24 +348,18 @@ pub(crate) fn line_format_live_status_index(
     parse_line_format_live_status(kind, &plain_slice[last_non_empty]).map(|_| last_non_empty)
 }
 
-/// Return `true` when Codex's footer below the input box carries a live
-/// `esc to interrupt` segment and no idle `? for shortcuts` segment.
+/// Return `true` when Codex's footer strictly below the input box carries a
+/// live `esc to interrupt` segment and no idle `? for shortcuts` segment.
 #[must_use]
-pub(crate) fn has_codex_interrupt_footer(tail: &[String]) -> bool {
-    let scan_start = tail
-        .iter()
-        .rposition(|line| {
-            let t = trim_spaces(line);
-            t == "›" || t.starts_with("› ") || t.starts_with("›\u{00A0}") || t == ">" || t.starts_with("> ")
-        })
-        .map_or(0, |prompt_idx| {
-            tail[prompt_idx + 1..]
-                .iter()
-                .position(|line| trim_spaces(line).is_empty() || is_border(line))
-                .map_or(tail.len(), |sep| prompt_idx + 1 + sep + 1)
-        });
-
-    let footer_lines = &tail[scan_start..];
+pub(crate) fn has_codex_interrupt_footer(
+    terminal_slice: &[TerminalLine],
+    plain_slice: &[String],
+    body_end: usize,
+) -> bool {
+    let Some(footer_start) = codex_footer_start(terminal_slice, plain_slice) else {
+        return false;
+    };
+    let footer_lines = &plain_slice[footer_start.max(body_end)..];
     if footer_lines
         .iter()
         .any(|line| is_footer_segment(line, "? for shortcuts"))

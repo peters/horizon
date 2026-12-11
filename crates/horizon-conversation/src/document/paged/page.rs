@@ -7,7 +7,9 @@ use crate::model::{AgentKind, AssetRef, Block, BlockBody, BlockId, ConversationD
 use crate::reader::{ReaderLimits, ReaderStability, TerminalLine, TerminalLines};
 
 use super::{CONVERSATION_CLEARED_LABEL, LineRange, MAX_HISTORY_PAGE_LINES, PageWindowEntry};
-use crate::document::{SentFilesByBlock, build_with_stability_and_sent_files};
+use crate::document::{
+    SentFilesByBlock, build_older_page_with_stability_and_sent_files, build_with_stability_and_sent_files,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PageRole {
@@ -251,7 +253,8 @@ pub fn parse_older_history_page(
         base_line: page_base,
         lines: combined_lines,
     };
-    let (mut doc, stability, mut sent_files_by_block) = build_with_stability_and_sent_files(kind, &input, None);
+    let (mut doc, stability, mut sent_files_by_block) =
+        build_older_page_with_stability_and_sent_files(kind, &input, trailing_sentinel.is_some());
 
     let sentinel_matched_person = trailing_sentinel.is_some()
         && doc
