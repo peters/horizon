@@ -510,6 +510,7 @@ fn not_loaded_block_shows_no_link_and_does_nothing_on_click() {
             text: "Still waiting?".to_owned(),
             kind: WhyQuestionKind::AgentMessage,
         }),
+        lane: None,
     });
 
     let mut h = StripHarness::new(vec2(760.0, 480.0));

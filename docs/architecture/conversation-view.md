@@ -578,6 +578,69 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   part of this step, and older messages outside the loaded document may be
   `NotLoaded`.
 
+#### Lane line (`horizon-conversation::lane`)
+
+A lane line is one line of plain text that an agent writes last in a message to
+state its task, its plan, and its progress. Horizon reads it from the
+conversation, the same text that the terminal shows. Horizon does not ask the
+agent for it and does not write it. A person adds the format to the instructions
+of the agent.
+
+Format:
+
+```text
+[lane <slug>] <state> | title: ... | plan: step; step; step | next: ... | waits: ... | 2 done | 3 waits: ...
+```
+
+- `<slug>`: 1 to 48 ASCII characters from letters, digits, `-`, `_`, and `.`.
+- `<state>`: one of `working`, `needs_you`, `waits`, `parked`, or `done`.
+- After the state: end of text, or one or more fields separated by `|` with at
+  least one ASCII space on each side. Each field is trimmed.
+- Fields: `title: text`, `plan: step; step; ...` (steps split on `;`, trimmed,
+  empty steps dropped), `next: text`, `waits: text`, and step marks `<N> <mark>`
+  or `<N> <mark>: note` (`<N>` is a decimal step number from 1; `<mark>` is
+  `done`, `working`, or `waits`). Field names and marks are lower case ASCII and
+  exact.
+- An unknown field (for example `why: ...`) is ignored and the line stays valid.
+  Only `<slug>` and `<state>` are necessary.
+
+Rules in `crates/horizon-conversation/src/lane.rs` (`CONV-71`):
+
+- **Single parser (`parse_lane_line`).** One public function defines a valid
+  lane line in one forward pass with no regex crate. Input above
+  `LANE_LINE_MAX_BYTES` (4,096 bytes) gives `None`, and no heap allocation
+  occurs before the prefix, slug, state, and separator checks pass.
+- **Document position (`lane_line_in_block`).** Only a `BlockBody::Agent` block
+  whose last node is `Node::Paragraph` can give a lane line, and only that
+  paragraph is examined. A zero-allocation gate checks that some inline has
+  `[lane`. The function flattens the last window and tries at most the last
+  three `[lane ` starts (at text start or after `\n` or an ASCII space), last
+  first, with `\n` replaced by one ASCII space. A lane line in a list, quote,
+  code block, table, heading, embed, person block, tool run, question, or
+  divider never counts.
+- **Session fold (`derive_lane_summary`).** The walk reads lane lines only
+  through `lane_line_in_block`. It scans blocks newest to oldest up to
+  `LANE_MAX_SCAN_BLOCKS` (4,096 blocks) or a `Conversation cleared` divider (a
+  `Conversation compacted` divider does not stop it). It collects only the
+  newest slug until a line has a `plan:` field, then folds oldest to newest:
+  newest `title` wins, `plan:` replaces the steps and clears marks, out-of-range
+  marks are ignored, and `state`, `next`, and `waits` come from the newest line
+  only. `fresh` is `true` when no non-command person message follows the newest
+  lane block.
+- **Bounds and summary field.** Every stored string passes through
+  `why::sanitize_and_bound` with character caps: slug 48, title 120, at most
+  `LANE_MAX_STEPS` (10) steps of 120, note 200, `next` and `waits` 240, and at
+  most `LANE_MAX_MARKS` (10) marks per line. Empty text after sanitisation
+  becomes `None`. `derive_why_summary` fills `WhySummary::lane` when
+  `WhySummary` is non-empty, and `WhySummary::text_bytes` includes lane bytes
+  within `WHY_SUMMARY_MAX_TEXT_BYTES`.
+- **Stated limits.** (1) If terminal wrap starts a continuation row with `|` or
+  a list marker such as `- `, the reader splits the message into a paragraph and
+  a table or list, so that message gives no lane line. (2) Literal backticks and
+  `**` inside a field lose their delimiter characters when the reader parses
+  inline styles. (3) `[lane` split across two styled inlines gives no lane line.
+  (4) In this step, no UI reads `WhySummary::lane` yet.
+
 ### 5. An away device gets the same blocks
 
 Device Sync gets a new capability, `conversation-v1`. A home workstation that

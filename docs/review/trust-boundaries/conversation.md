@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-core/src/sync/agent_model_switch.rs,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/conversation_paging.rs,crates/horizon-ui/src/app/panels/conversation_paging_tests.rs,crates/horizon-ui/src/app/panels/conversation_why.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/sync/actions/model_switch.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-ui/src/terminal_widget/input/keyboard.rs,crates/horizon-core/src/sync/conversation/**"
+applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-core/src/sync/agent_model_switch.rs,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/conversation_body/**,crates/horizon-ui/src/app/panels/conversation_paging.rs,crates/horizon-ui/src/app/panels/conversation_paging_tests.rs,crates/horizon-ui/src/app/panels/conversation_why.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/sync/actions/model_switch.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-ui/src/terminal_widget/input/keyboard.rs,crates/horizon-core/src/sync/conversation/**"
 ---
 
 # Trust boundary of the conversation reader and renderer
@@ -290,7 +290,7 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
 - **Navigation-key isolation in Conversation view.** `conversation_view::nav_keys`
   assigns one owner per frame to `PageUp`, `PageDown`, `Home`, `End`, and their
   `Ctrl` (or `Cmd` on macOS) variants without `Alt` or `Shift`, and
-  `app/panels/conversation_body.rs` filters those eight chords (including press,
+  `app/panels/conversation_body/input.rs` filters those eight chords (including press,
   repeat, release, and standalone keypad functional events) before forwarding
   keyboard events to `TerminalView::sync_for_conversation_view`. Zero nav-key
   bytes reach the PTY in Conversation view even when a card is open or the
@@ -1040,3 +1040,45 @@ and overlay sheet comes from untrusted terminal input.
   conversation blocks.
 - It does not load evicted or unloaded history pages when a jump target returns
   `ScrollToBlock::NotLoaded`.
+
+## Untrusted: terminal text in lane lines
+
+`crates/horizon-conversation/src/lane.rs` (`parse_lane_line`,
+`lane_line_in_block`, and `derive_lane_summary`) reads plain-text lane lines
+from `BlockBody::Agent` blocks of a `ConversationDocument` and stores the folded
+`LaneSummary` on `WhySummary::lane`. Every byte of a lane line comes from
+untrusted terminal output.
+
+## What lane-line derivation guarantees
+
+- **Fixed input, scan, and output bounds.** `parse_lane_line` rejects input
+  above `LANE_LINE_MAX_BYTES` (4,096 bytes) in one forward pass with no regex
+  crate and allocates nothing before the prefix, slug, state, and separator
+  checks pass. `lane_line_in_block` inspects only the last node when it is a
+  `Node::Paragraph`, gates on `[lane` in an inline without allocation, and tries
+  at most three candidate starts. `derive_lane_summary` scans at most
+  `LANE_MAX_SCAN_BLOCKS` (4,096 blocks) and stops at `Conversation cleared` or
+  the newest `plan:` line for the active slug. Every stored field has a fixed
+  cap (slug 48 ASCII characters, title 120, at most 10 steps of 120, at most 10
+  marks per line with 200-character notes, `next` and `waits` 240), and
+  `LANE_SUMMARY_MAX_TEXT_BYTES` is included in `WHY_SUMMARY_MAX_TEXT_BYTES`.
+- **Shared deceptive-character sanitisation.** Every stored text field passes
+  through `why::sanitize_and_bound` so control, bidirectional, and invisible
+  format characters become visible escapes and whitespace runs collapse to one
+  ASCII space. Empty text after sanitisation becomes `None`.
+- **Display-only data with no side effects.** Horizon never executes a lane
+  line, never opens a file or URL that a lane line names, and never fetches
+  content from a network because of it. The module performs no I/O, starts no
+  threads, and writes nothing to a terminal.
+
+## What lane-line derivation does not guarantee
+
+- A wrong or hostile lane line in an agent message can change the plan, state,
+  or status text that the strip shows. The effect is display text only, and the
+  Terminal view stays the source of truth.
+- If terminal wrap starts a continuation row with `|` or a list marker such as
+  `- `, the reader splits the message into a paragraph and a table or list, so
+  that message gives no lane line.
+- Literal backticks and `**` inside a field lose their delimiter characters when
+  the reader parses inline styles, and `[lane` split across two styled inlines
+  gives no lane line.

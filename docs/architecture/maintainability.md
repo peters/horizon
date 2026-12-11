@@ -535,14 +535,16 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     pointer-hit checking before body rendering, overlay painting over the body,
     and outcome application (with headless `HorizonApp` tests in
     `panels/details_tests.rs`).
-    `panels/conversation_body.rs` feeds the shared conversation worker for
-    visible agent panels in Conversation view, renders `ConversationView`,
-    lazily attaches a per-panel `PanelConversationImageCache` backed by the
-    shared lazy `ConversationImageWorker` only when the document holds embeds,
-    reconciles off-screen, Terminal-view, and flag-off image cache lifecycles,
-    keeps PTY sizing and keyboard forwarding active, and routes link, code copy,
-    and resolver-gated embed-open actions (with focused UI integration tests in
-    `panels/conversation_tests.rs` and `panels/conversation_image_tests.rs`).
+    `panels/conversation_body.rs` orchestrates the conversation body frame,
+    feeds the shared conversation worker for visible agent panels in
+    Conversation view, reconciles per-panel view caches, dispatches navigation
+    keys, and keeps PTY sizing and keyboard forwarding active. Focused leaves
+    under `panels/conversation_body/` split picture and embed cache wiring and
+    reconciliation (`images.rs`), composer layout reservation and rendering
+    (`composer.rs`), click, action, and navigation key helpers (`input.rs`),
+    and the local upload-scope unit test (`tests.rs`), alongside focused UI
+    integration tests in `panels/conversation_tests.rs` and
+    `panels/conversation_image_tests.rs`.
     `panels/conversation_paging.rs` (tested in
     `panels/conversation_paging_tests.rs`) isolates local paged-history document
     selection (`history_view()` vs live tail), `HistoryExtentInput` collection,
@@ -703,7 +705,7 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   overlay sheet above the list through `app/panels/conversation_why.rs`
   (tested in `conversation_why_tests.rs` and called from
   `conversation_body.rs`), using the summary produced by
-  `horizon_conversation::why`.
+  `horizon_conversation::why` and `horizon_conversation::lane`.
   `horizon-core::conversation_assets` (`conversation_assets/mod.rs`, `dir_identity.rs`,
   `resolve.rs`, `upload.rs`, `worker.rs`, and `tests/`) and `horizon-core::picture` own component-by-component
   root-confined asset resolution, header-only dimension probing, bounded decoding,
