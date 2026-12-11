@@ -82,34 +82,6 @@ fn is_agent_active_spinner(ch: char) -> bool {
     AGENT_ACTIVE_SPINNERS.contains(&ch) || is_braille_spinner(ch)
 }
 
-/// Return `true` when `token` has the shape of a completed-turn duration such
-/// as `2s`, `42s`, `14m`, `1h`, or `5.3s`.
-#[must_use]
-pub(crate) fn is_duration_token(token: &str) -> bool {
-    let Some(unit) = token.as_bytes().last().copied() else {
-        return false;
-    };
-    if !matches!(unit, b's' | b'm' | b'h') {
-        return false;
-    }
-    let num = &token[..token.len() - 1];
-    if num.is_empty() {
-        return false;
-    }
-    let mut saw_digit = false;
-    let mut saw_dot = false;
-    for byte in num.bytes() {
-        if byte.is_ascii_digit() {
-            saw_digit = true;
-        } else if byte == b'.' && !saw_dot {
-            saw_dot = true;
-        } else {
-            return false;
-        }
-    }
-    saw_digit
-}
-
 /// Return `true` when `text` has the completed-turn summary structure
 /// (`<Verb> for <duration>`, for example `Cooked for 14m 0s · done 6:49 AM ·
 /// 1 shell still running` or `Worked for 42s`, without an ellipsis word in
@@ -542,6 +514,7 @@ mod tests {
             "Baked for 5.3s · done 8:15 AM",
             "Crunched for 1h 2m · done 11:00 PM · 3 shells still running",
             "Worked for 8s • 6:14 AM",
+            "Worked for <1s • 7:27 AM",
         ];
         for text in completed_forms {
             assert!(is_completed_summary_text(text), "expected completed summary: {text:?}");
