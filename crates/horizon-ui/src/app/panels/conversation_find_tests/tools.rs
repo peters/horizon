@@ -837,3 +837,109 @@ fn user_opened_tool_run_stays_open_after_current_match_leaves() {
         "user-opened tool run must stay expanded after find moves past it"
     );
 }
+
+#[test]
+fn find_field_keys_and_close_space_leave_composer_draft_height_and_pty_unchanged() {
+    let replay = tool_run_transcript();
+    let (_temp, ctx, mut app, panel_id, writes, mut clock) = setup_find_app(&replay, [936.0, 680.0]);
+    let _ = take_writes(&writes);
+
+    let before_out = step_frame(&ctx, &mut app, &mut clock, Vec::new());
+    let before_comp = &app.panel_render_caches.conversation_composers[&panel_id];
+    let before_height = before_comp.last_rendered_field_height();
+    assert!(before_comp.draft.text.is_empty());
+    assert!(before_comp.has_focus(&ctx));
+    assert!(
+        before_out
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Message the agent")),
+        "focused empty composer must show placeholder before find"
+    );
+
+    // Open find bar, type query, step with Enter and Shift+Enter, close with Escape.
+    let _ = step_frame(&ctx, &mut app, &mut clock, vec![key_press(Key::F, linux_ctrl())]);
+    let _ = step_frame(&ctx, &mut app, &mut clock, Vec::new());
+    for ch in ["h", "a", "s", "h"] {
+        let _ = step_frame(&ctx, &mut app, &mut clock, vec![Event::Text(ch.to_owned())]);
+    }
+    settle_find_worker(&ctx, &mut app, &mut clock);
+    for _ in 0..6 {
+        let _ = step_frame(&ctx, &mut app, &mut clock, vec![key_press(Key::Enter, Modifiers::NONE)]);
+        let _ = step_frame(&ctx, &mut app, &mut clock, Vec::new());
+    }
+    let _ = step_frame(
+        &ctx,
+        &mut app,
+        &mut clock,
+        vec![key_press(Key::Enter, Modifiers::SHIFT)],
+    );
+    let _ = step_frame(&ctx, &mut app, &mut clock, Vec::new());
+    let _ = step_frame(
+        &ctx,
+        &mut app,
+        &mut clock,
+        vec![key_press(Key::Escape, Modifiers::NONE)],
+    );
+    let after_esc_out = step_frame(&ctx, &mut app, &mut clock, Vec::new());
+
+    assert!(!app.panel_render_caches.conversation_finds[&panel_id].is_open());
+    let esc_comp = &app.panel_render_caches.conversation_composers[&panel_id];
+    assert_eq!(
+        esc_comp.draft.text, "",
+        "Enter/Shift+Enter/Escape must not write to composer draft"
+    );
+    assert_eq!(
+        esc_comp.last_rendered_field_height(),
+        before_height,
+        "focused empty composer height must be unchanged after Escape"
+    );
+    assert!(
+        after_esc_out
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Message the agent")),
+        "focused empty composer must still show placeholder after Escape"
+    );
+    assert!(
+        take_writes(&writes).is_empty(),
+        "find field keys and Escape must write 0 bytes to the PTY"
+    );
+
+    // Re-open find bar, focus Close button, activate with Space (Key::Space + Event::Text(" ")).
+    let _ = step_frame(&ctx, &mut app, &mut clock, vec![key_press(Key::F, linux_ctrl())]);
+    let _ = step_frame(&ctx, &mut app, &mut clock, Vec::new());
+    let close_id = FindBarIds::for_panel(panel_id.0).close;
+    ctx.memory_mut(|m| m.request_focus(close_id));
+    let _ = step_frame(&ctx, &mut app, &mut clock, Vec::new());
+    let _ = step_frame(
+        &ctx,
+        &mut app,
+        &mut clock,
+        vec![key_press(Key::Space, Modifiers::NONE), Event::Text(" ".to_owned())],
+    );
+    let after_close_out = step_frame(&ctx, &mut app, &mut clock, Vec::new());
+
+    assert!(!app.panel_render_caches.conversation_finds[&panel_id].is_open());
+    let close_comp = &app.panel_render_caches.conversation_composers[&panel_id];
+    assert_eq!(
+        close_comp.draft.text, "",
+        "Space on the find Close button must not leak a space into the composer draft"
+    );
+    assert_eq!(
+        close_comp.last_rendered_field_height(),
+        before_height,
+        "composer height must be unchanged after closing find with Space"
+    );
+    assert!(
+        after_close_out
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Message the agent")),
+        "focused empty composer must still show placeholder after closing find with Space"
+    );
+    assert!(
+        take_writes(&writes).is_empty(),
+        "closing find with Space must write 0 bytes to the PTY"
+    );
+}
