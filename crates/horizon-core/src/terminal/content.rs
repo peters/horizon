@@ -234,6 +234,13 @@ impl Terminal {
         self.child_exited
     }
 
+    /// Whether this terminal is a waiting placeholder created while its
+    /// background start or restart is still in progress.
+    #[must_use]
+    pub const fn is_starting_placeholder(&self) -> bool {
+        self.pending_start_input.is_some()
+    }
+
     /// Returns the exit status of the child process if it has exited *and* a
     /// status was reported. `None` while the child is still running, or after
     /// an `Event::Exit` that didn't carry a status (e.g. internal teardown).

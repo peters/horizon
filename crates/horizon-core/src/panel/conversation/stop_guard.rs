@@ -80,9 +80,10 @@ impl InterruptPath {
             PanelAgentState::PermissionOpen(_) | PanelAgentState::QuestionOpen(_) | PanelAgentState::OverlayOpen => {
                 Self::CardOrOverlay
             }
-            PanelAgentState::WaitingForInput | PanelAgentState::Exited | PanelAgentState::AlternateScreen => {
-                Self::ComposerWhileIdle
-            }
+            PanelAgentState::WaitingForInput
+            | PanelAgentState::Starting
+            | PanelAgentState::Exited
+            | PanelAgentState::AlternateScreen => Self::ComposerWhileIdle,
         }
     }
 

@@ -131,17 +131,89 @@ fn derive_agent_state_with_status_upgrades_idle_doc_when_panel_is_working() {
         agent_sent_files: Vec::new(),
     };
     assert_eq!(
-        derive_agent_state_with_status(Some(&doc), true, false, AgentStatus::Working),
+        derive_agent_state_with_status(
+            Some(&doc),
+            horizon_core::AgentProcessLife::Alive,
+            false,
+            AgentStatus::Working
+        ),
         PanelAgentState::Working
     );
     assert_eq!(
-        derive_agent_state_with_status(Some(&doc), true, false, AgentStatus::Idle),
+        derive_agent_state_with_status(
+            Some(&doc),
+            horizon_core::AgentProcessLife::Alive,
+            false,
+            AgentStatus::Idle
+        ),
         PanelAgentState::WaitingForInput
     );
     assert_eq!(
-        derive_agent_state_with_status(Some(&doc), false, false, AgentStatus::Working),
+        derive_agent_state_with_status(
+            Some(&doc),
+            horizon_core::AgentProcessLife::NotStarted,
+            false,
+            AgentStatus::Working
+        ),
+        PanelAgentState::Starting
+    );
+    assert_eq!(
+        derive_agent_state_with_status(
+            Some(&doc),
+            horizon_core::AgentProcessLife::Ended,
+            false,
+            AgentStatus::Working
+        ),
         PanelAgentState::Exited
     );
+}
+
+#[test]
+fn starting_composer_shows_neutral_hint_refuses_send_and_requests_zero_idle_repaints() {
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    state.draft.set_text("hello while starting").expect("valid draft");
+
+    let mut props = ComposerProps::new("panel-starting-idle");
+    props.agent_kind = Some(AgentKind::Claude);
+    props.process_life = horizon_core::AgentProcessLife::NotStarted;
+    props.active = true;
+
+    // Attempting to submit with Enter in NotStarted emits zero actions and keeps the draft.
+    let submit_out = run_frame(
+        &ctx,
+        RawInput {
+            events: vec![key_event(Key::Enter, Modifiers::NONE)],
+            ..RawInput::default()
+        },
+        &mut state,
+        &props,
+    );
+    assert!(submit_out.actions.is_empty(), "NotStarted must refuse send");
+    assert!(!submit_out.has_focus, "NotStarted composer must not take focus");
+    assert_eq!(
+        state.draft.text, "hello while starting",
+        "NotStarted refusal must not mutate draft"
+    );
+
+    // Steady idle frames in NotStarted request zero repaints.
+    state.draft.text.clear();
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    for idx in 0..10 {
+        let mut full = ctx.run_ui(RawInput::default(), |ui| {
+            let _ = crate::conversation_composer::show(ui, &mut state, &props);
+        });
+        full.textures_delta.clear();
+        let repaint_delay = full
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map_or(std::time::Duration::MAX, |vo| vo.repaint_delay);
+        assert_eq!(
+            repaint_delay,
+            std::time::Duration::MAX,
+            "NotStarted steady frame {idx} must request zero repaints"
+        );
+    }
 }
 
 #[test]

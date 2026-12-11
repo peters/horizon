@@ -690,7 +690,11 @@ impl HorizonApp {
                 continue;
             };
             let observation = TerminalStateObservation {
-                panel_state: derive_agent_state(Some(&doc), true, panel.conversation().is_alternate_screen()),
+                panel_state: derive_agent_state(
+                    Some(&doc),
+                    horizon_core::AgentProcessLife::Alive,
+                    panel.conversation().is_alternate_screen(),
+                ),
                 settled: panel.conversation_is_settled(),
                 terminal_working: panel.agent_status() == horizon_core::AgentStatus::Working,
                 title_working,

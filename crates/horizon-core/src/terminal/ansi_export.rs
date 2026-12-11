@@ -123,6 +123,7 @@ pub struct SyncTerminalHandle {
     pub(crate) output_wake: Arc<OutputWakeState>,
     sender: Option<Arc<Mutex<EventLoopSender>>>,
     shutdown_complete: Arc<AtomicBool>,
+    starting_placeholder: bool,
     work_owner: Option<Arc<crate::agent_work::WorkOwner>>,
     scrollback_limit: usize,
     input_observer: Option<SyncInputObserver>,
@@ -147,6 +148,16 @@ impl SyncTerminalHandle {
 
     pub(crate) fn is_live(&self) -> bool {
         !self.shutdown_complete.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn process_life(&self) -> crate::AgentProcessLife {
+        if self.starting_placeholder {
+            crate::AgentProcessLife::NotStarted
+        } else if self.is_live() {
+            crate::AgentProcessLife::Alive
+        } else {
+            crate::AgentProcessLife::Ended
+        }
     }
 
     pub(crate) fn write_input(&self, bytes: &[u8]) -> bool {
@@ -284,6 +295,7 @@ impl Terminal {
             output_wake: Arc::clone(&self.output_wake),
             sender: self.event_sender.clone().map(|s| Arc::new(Mutex::new(s))),
             shutdown_complete: Arc::clone(&self.shutdown_complete),
+            starting_placeholder: self.is_starting_placeholder(),
             work_owner: self.work_owner.clone(),
             scrollback_limit: self.scrollback_limit,
             input_observer: None,

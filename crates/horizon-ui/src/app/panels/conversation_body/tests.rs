@@ -115,3 +115,171 @@ fn desktop_conversation_image_cache_tracks_local_node_id_upload_scope() {
     assert_eq!(updated_scope_a.node_id(), "tide-home-2");
     assert_eq!(updated_scope_a.panel_id(), local_id_a);
 }
+
+#[test]
+fn away_panel_with_remote_conversation_document_is_live_not_ended() {
+    use horizon_core::sync::{
+        SyncDeviceRole, SyncHomeConfig, SyncHomeService, SyncNodeCatalog, SyncPanelKind, SyncPanelRegistration,
+        SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
+    };
+    use horizon_core::{AgentProcessLife, PanelAgentState};
+
+    let tmp = TempDir::new().expect("tmp");
+    let mut home_cfg = SyncHomeConfig::new(tmp.path().join("home"), "home-node", "Home").with_port(0);
+    (home_cfg.poll_interval, home_cfg.reconnect_min) = (Duration::from_millis(15), Duration::from_millis(40));
+    home_cfg.enable_conversation_sync = true;
+    let home = SyncHomeService::start(home_cfg).expect("start home");
+
+    // Register a live Claude panel on the home with a real conversation transcript.
+    let replay = b"\x1b[?2004h\xe2\x9d\xaf Check tide-pool\r\n\r\n\xe2\x8f\xba All checks pass.\r\n";
+    let home_term = Terminal::spawn(horizon_core::TerminalSpawnOptions {
+        program: "/bin/sh".to_owned(),
+        args: vec!["-c".to_owned(), "sleep 30".to_owned()],
+        cwd: Some(std::env::temp_dir()),
+        rows: 30,
+        cols: 120,
+        cell_width: 8,
+        cell_height: 17,
+        scrollback_limit: 1000,
+        window_id: 1,
+        replay_bytes: replay.to_vec(),
+        env: std::collections::HashMap::new(),
+        kitty_keyboard: false,
+    })
+    .expect("spawn home terminal");
+    let reg = SyncPanelRegistration::new(
+        "remote-claude-1",
+        "ws-1",
+        "Agent 1",
+        SyncPanelKind::Claude,
+        Some(home_term.sync_handle()),
+    );
+    home.set_catalog(SyncNodeCatalog {
+        workspaces: vec![SyncWorkspaceSummary {
+            node_id: "home-node".into(),
+            workspace_id: "ws-1".into(),
+            name: "tide-pool".into(),
+            color_idx: 0,
+            position_x: 0.0,
+            position_y: 40.0,
+            layout: 0,
+            sort_order: 0,
+            cwd: String::new(),
+            origin_label: String::new(),
+        }],
+        panels: vec![reg],
+        ..SyncNodeCatalog::default()
+    });
+
+    let code = home.create_code(SyncDeviceRole::Full).expect("code");
+    let mut s_cfg = SyncSubscriberConfig::new(
+        &home.loopback_ws_url(),
+        SyncSubscriberAuth::pairing_code(code.code()),
+        tmp.path().join("away.db"),
+        "dev-away",
+        "Away",
+        SyncDeviceRole::Full,
+    );
+    (s_cfg.poll_interval, s_cfg.reconnect_min) = (Duration::from_millis(15), Duration::from_millis(40));
+    s_cfg.enable_conversation_sync = true;
+    let sub = SyncSubscriber::start(s_cfg).expect("sub");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !sub.hub_supports_conversation() {
+        assert!(Instant::now() < deadline, "timed out waiting for conversation-v1");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    sub.set_conversation_subscriptions(vec![horizon_core::sync::SyncPanelRef {
+        node_id: "home-node".into(),
+        panel_id: "remote-claude-1".into(),
+    }]);
+    while !sub
+        .remote_conversation("home-node", "remote-claude-1")
+        .is_some_and(|s| matches!(s.status, horizon_core::sync::RemoteConversationStatus::Document(_)))
+    {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for remote conversation doc"
+        );
+        std::thread::sleep(Duration::from_millis(15));
+    }
+
+    // Build an away mirror panel whose local ConversationSource has never been updated
+    // (its local process_life is NotStarted, which previously defaulted to process_alive=false).
+    let (mirror_term, _handle) = Terminal::spawn_synced_mirror(30, 120, 1000);
+    let mut panel = Panel::from_content(
+        PanelId(10_001),
+        horizon_core::WorkspaceId(1),
+        PanelKind::Claude,
+        PanelContent::Terminal(mirror_term),
+    );
+    assert_eq!(panel.conversation().process_life(), AgentProcessLife::NotStarted);
+
+    let ctx = egui::Context::default();
+    let worker = horizon_core::ConversationWorker::new();
+    let image_worker = horizon_core::conversation_assets::ConversationImageWorker::new();
+    let mut image_caches = std::collections::HashMap::new();
+    let mut conv_view = crate::conversation_view::ConversationView::new(panel.id.0);
+    let mut composer = crate::conversation_composer::ComposerWidgetState::new();
+    let repaint_hook: horizon_core::RepaintHook = std::sync::Arc::new(|| {});
+    let embed_opener = super::default_conversation_embed_opener();
+    let primary_selection = crate::primary_selection::PrimarySelection::default();
+    let clipboard_images = crate::clipboard_image::ClipboardImages::new();
+    let mut outcome = None;
+    let mut full = ctx.run_ui(raw_input([900.0, 640.0], None), |ui| {
+        let mut input_blocked_triggered = false;
+        let mut reconnect_requested = false;
+        outcome = Some(super::show_conversation_body(
+            ui,
+            &mut panel,
+            true,
+            true,
+            true,
+            &mut conv_view,
+            &mut composer,
+            false,
+            Some("away-node"),
+            None,
+            None,
+            None,
+            &worker,
+            &mut image_caches,
+            &image_worker,
+            &embed_opener,
+            &repaint_hook,
+            1,
+            true,
+            Some((&sub, "home-node", "remote-claude-1")),
+            0.0,
+            false,
+            crate::terminal_widget::ConversationPtyPolicy::default(),
+            crate::terminal_widget::TerminalKeyboardContext {
+                keyboard_events: &[],
+                primary_selection: &primary_selection,
+                clipboard_images: &clipboard_images,
+                local_ssh_reconnect_enabled: false,
+                reconnect_requested: &mut reconnect_requested,
+                input_blocked: false,
+                input_blocked_triggered: &mut input_blocked_triggered,
+                predictive_echo_now: None,
+                pasted_path_out: None,
+            },
+        ));
+    });
+    full.textures_delta.clear();
+
+    match outcome.expect("rendered") {
+        super::ConversationBodyOutcome::Rendered { agent_state, .. } => {
+            assert_eq!(
+                agent_state,
+                PanelAgentState::WaitingForInput,
+                "live away panel with remote conversation document must not report Exited"
+            );
+        }
+        super::ConversationBodyOutcome::Fallback => {
+            panic!("expected remote conversation document to render, got Fallback");
+        }
+    }
+    drop(sub);
+    drop(home);
+}

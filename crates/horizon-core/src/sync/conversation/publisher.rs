@@ -677,7 +677,23 @@ fn step_panel(
         );
         return;
     };
-    if reg.summary.attention == SyncAttention::Exited as i32 || !term.is_live() {
+    match term.process_life() {
+        crate::AgentProcessLife::NotStarted => return,
+        crate::AgentProcessLife::Ended => {
+            emit_fallback_to_all(
+                node_id,
+                pid,
+                state,
+                ConversationFallbackReason::AgentExited,
+                now,
+                fallbacks_out,
+                next_wake,
+            );
+            return;
+        }
+        crate::AgentProcessLife::Alive => {}
+    }
+    if reg.summary.attention == SyncAttention::Exited as i32 {
         emit_fallback_to_all(
             node_id,
             pid,

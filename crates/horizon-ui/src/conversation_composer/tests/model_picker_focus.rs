@@ -176,7 +176,7 @@ impl PanelHarness {
                                 ComposerLayoutInput {
                                     id_salt: props.id_salt,
                                     active: props.active,
-                                    enabled: props.live_agent,
+                                    enabled: props.process_life == horizon_core::AgentProcessLife::Alive,
                                     panel_height: body.height(),
                                     composer_width: body.width() - 24.0,
                                     file_drop_hovered: props.file_drop_hovered,

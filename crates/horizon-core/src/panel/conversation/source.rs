@@ -26,6 +26,37 @@ pub const CONVERSATION_MIN_BUILD_INTERVAL: Duration = Duration::from_millis(50);
 /// conversation asset resolution.
 pub const MAX_PANEL_ATTACHED_FILES: usize = 128;
 
+/// Observed lifecycle of an agent panel's underlying program.
+///
+/// Decided from positive observation of a terminal or remote stream, never
+/// from an absent terminal or an un-updated conversation source.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AgentProcessLife {
+    /// No agent program has been observed yet (starting, restoring,
+    /// restarting, connecting, or waiting for a home's first state).
+    #[default]
+    NotStarted,
+    /// A live agent program has been observed and has not exited.
+    Alive,
+    /// A program was observed and exited, or its start failed with a known
+    /// error.
+    Ended,
+}
+
+impl AgentProcessLife {
+    /// Observe the lifecycle of `terminal`.
+    #[must_use]
+    pub fn from_terminal(terminal: &Terminal) -> Self {
+        if terminal.is_starting_placeholder() {
+            Self::NotStarted
+        } else if terminal.child_exited() {
+            Self::Ended
+        } else {
+            Self::Alive
+        }
+    }
+}
+
 /// Reason why a panel has no active [`ConversationDocument`] and must show the
 /// terminal fallback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,7 +92,7 @@ pub struct ConversationSource {
     panel_id: PanelId,
     agent_kind: Option<AgentKind>,
     alternate_screen: bool,
-    process_alive: bool,
+    process_life: AgentProcessLife,
     scroll_tracker: ConversationScrollTracker,
     current_doc: Option<Arc<ConversationDocument>>,
     why_summary: Option<Arc<WhySummary>>,
@@ -88,7 +119,7 @@ impl std::fmt::Debug for ConversationSource {
             .field("panel_id", &self.panel_id)
             .field("agent_kind", &self.agent_kind)
             .field("alternate_screen", &self.alternate_screen)
-            .field("process_alive", &self.process_alive)
+            .field("process_life", &self.process_life)
             .field("revision", &self.revision())
             .field("fallback_reason", &self.fallback_reason())
             .finish_non_exhaustive()
@@ -105,7 +136,7 @@ impl ConversationSource {
             panel_id,
             agent_kind: agent_kind_for_panel(panel_kind),
             alternate_screen: false,
-            process_alive: false,
+            process_life: AgentProcessLife::NotStarted,
             scroll_tracker: ConversationScrollTracker::default(),
             current_doc: None,
             why_summary: None,
@@ -232,10 +263,10 @@ impl ConversationSource {
         self.alternate_screen
     }
 
-    /// Whether the panel's agent process was alive on its last check.
+    /// Observed lifecycle of the panel's agent process.
     #[must_use]
-    pub const fn is_process_alive(&self) -> bool {
-        self.process_alive
+    pub const fn process_life(&self) -> AgentProcessLife {
+        self.process_life
     }
 
     /// Current model and effort level read from the agent's status or banner.
@@ -585,7 +616,7 @@ impl ConversationSource {
         now: Instant,
     ) {
         let _ = self.poll();
-        self.process_alive = !terminal.child_exited();
+        self.process_life = AgentProcessLife::from_terminal(terminal);
 
         let Some(agent_kind) = self.agent_kind else {
             return;
@@ -674,6 +705,7 @@ impl ConversationSource {
     /// Reset conversation state for a restarted terminal on this panel.
     pub fn reset(&mut self, worker: Option<&ConversationWorker>) {
         self.alternate_screen = false;
+        self.process_life = AgentProcessLife::NotStarted;
         self.scroll_tracker.reset();
         self.current_doc = None;
         self.why_summary = None;

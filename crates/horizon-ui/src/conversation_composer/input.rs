@@ -435,8 +435,10 @@ pub(super) fn return_focus_to_composer(ctx: &egui::Context, state: &mut Composer
 }
 
 pub(super) fn panel_agent_state(props: &ComposerProps<'_>) -> PanelAgentState {
-    if !props.live_agent {
-        return PanelAgentState::Exited;
+    match props.process_life {
+        horizon_core::AgentProcessLife::NotStarted => return PanelAgentState::Starting,
+        horizon_core::AgentProcessLife::Ended => return PanelAgentState::Exited,
+        horizon_core::AgentProcessLife::Alive => {}
     }
     if props.alternate_screen {
         return PanelAgentState::AlternateScreen;
@@ -458,7 +460,7 @@ pub(super) fn panel_agent_state(props: &ComposerProps<'_>) -> PanelAgentState {
 }
 
 pub(super) fn resolve_placeholder<'a>(props: &'a ComposerProps<'a>, default_placeholder: &'a str) -> &'a str {
-    if !props.live_agent {
+    if props.process_life != horizon_core::AgentProcessLife::Alive {
         return default_placeholder;
     }
     props.placeholder.unwrap_or(default_placeholder)

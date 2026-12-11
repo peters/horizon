@@ -380,7 +380,7 @@ fn run_split_frame_with(
                     ComposerLayoutInput {
                         id_salt: props.id_salt,
                         active: props.active,
-                        enabled: props.live_agent,
+                        enabled: props.process_life == horizon_core::AgentProcessLife::Alive,
                         panel_height: body.height(),
                         composer_width: body.width(),
                         file_drop_hovered: props.file_drop_hovered,
@@ -946,7 +946,7 @@ fn wrapped_lines_ime_preedit_attachments_and_cards_agree_same_frame_and_bound_re
     props.permission_prompt = None;
     props.question = None;
     props.active = true;
-    props.live_agent = false;
+    props.process_life = horizon_core::AgentProcessLife::Ended;
     let exited_before = h.composer.reservation_settle_repaint_count();
     let rest_h = props.field_text.line_height;
     let focused_min_h = 3.0 * props.field_text.line_height;
@@ -960,7 +960,7 @@ fn wrapped_lines_ime_preedit_attachments_and_cards_agree_same_frame_and_bound_re
     assert_eq!(h.composer.reservation_settle_repaint_count(), exited_before);
 
     // 5. IME preedit wrapping past 3 lines on an active focused composer settles in 1 frame and stays idle.
-    props.live_agent = true;
+    props.process_life = horizon_core::AgentProcessLife::Alive;
     let _ = h.step([280.0, 560.0], Vec::new(), &mut props);
     let long_preedit = "日本語入力の折り返しテスト文字列を長く入力して四行以上になることを確認します。".repeat(3);
     let field_before = h.composer.field_settle_repaint_count();

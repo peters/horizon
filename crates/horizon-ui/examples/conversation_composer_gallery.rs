@@ -233,7 +233,7 @@ impl eframe::App for GalleryApp {
                     Self::draw_card(&mut columns[1], "Ended agent (disabled)", false, |ui| {
                         let mut props = ComposerProps::new("gallery-ended");
                         props.active = false;
-                        props.live_agent = false;
+                        props.process_life = horizon_core::AgentProcessLife::Ended;
                         let _ = show(ui, &mut self.ended_state, &props);
                     });
                 });

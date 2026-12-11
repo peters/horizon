@@ -472,6 +472,7 @@ fn build_action_row_props<'a>(
     let model_enabled = enabled && (has_catalog || model_allows_control);
     ActionRowProps {
         agent_state: props.agent_state,
+        process_life: props.process_life,
         has_draft: !state.draft.is_empty(),
         can_submit: state.draft.can_submit() && send_allowed && !props.send_click_blocked,
         enabled,
