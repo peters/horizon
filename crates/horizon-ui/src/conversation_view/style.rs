@@ -133,6 +133,12 @@ pub struct ConversationMetrics {
     pub status_pad_x: f32,
     pub overscan: f32,
     pub tail_threshold: f32,
+    /// Whether the active context has the bundled italic UI face registered.
+    ///
+    /// Not a field of [`LayoutInputs`](super::cache::LayoutInputs): it changes
+    /// only when font definitions change, which advances `font_atlas_epoch`
+    /// and clears cached layouts (`sync_atlas_epoch`).
+    pub italic_face: bool,
 }
 
 impl ConversationMetrics {
@@ -186,7 +192,15 @@ impl ConversationMetrics {
             status_pad_x: 20.0 * z,
             overscan: 120.0 * z,
             tail_threshold: 16.0 * z,
+            italic_face: false,
         }
+    }
+
+    /// Set whether the active context has the bundled italic UI face registered.
+    #[must_use]
+    pub const fn with_italic_face(mut self, italic_face: bool) -> Self {
+        self.italic_face = italic_face;
+        self
     }
 
     #[must_use]

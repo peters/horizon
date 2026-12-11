@@ -456,6 +456,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: all tests pass, including all five state words, drop order at 476,
      380, and 300 points, contrast ratios in both themes, keyboard order, ten
      steps scroll, and zero idle layout rebuilds or repaint requests.
+- **CV-82** Open the conversation gallery at view width 936 points in dark and
+  light themes and scroll to the emphasis block. Result: emphasised prose words,
+  bold emphasised words, emphasised links, and emphasised words in headings,
+  list items, quotes, and table cells use the italic face of the UI typeface
+  (matching the reference crop) with the same baseline and row height as upright
+  text. Emphasised inline code keeps the slanted monospace look of before.
+  Emphasised CJK text, which the italic face does not have, is upright.
+  Open a composer plan card with an emphasised word: the word uses the italic
+  face.
 - **CV-26** Select text from one block into the next and copy it. Click
   **Copy** on a code block. Result: the clipboard has the selected text, then
   the code only.
