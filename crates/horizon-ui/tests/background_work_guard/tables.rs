@@ -833,8 +833,8 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 196;
-pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 331;
+pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 198;
+pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 333;
 
 /// Wall-clock hits in the G3-guarded files that are not periodic starters of
 /// ticketed work: `(file, site, hits, reason)`. A periodic starter migrates to
@@ -1915,7 +1915,7 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
         "welcome home-start operation timeout",
     ),
     (
-        "crates/horizon-ui/src/conversation_view/image_cache/entry.rs",
+        "crates/horizon-ui/src/conversation_view/image_cache/retry.rs",
         "impl ImageEntry / fn prune_expired_decodes",
         2,
         "per-image re-decode rate-limit window",
@@ -1933,10 +1933,22 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
         "picture placeholder anti-flash delay and dwell UI gate",
     ),
     (
+        "crates/horizon-ui/src/conversation_view/image_cache/retry.rs",
+        "fn retry_decision",
+        2,
+        "per-image retry wait: transient backoff and missing re-probe interval",
+    ),
+    (
+        "crates/horizon-ui/src/conversation_view/image_cache/schedule.rs",
+        "fn repaint_at_request_slot",
+        1,
+        "one repaint at the end of the per-image request rate window",
+    ),
+    (
         "crates/horizon-ui/src/conversation_view/image_cache/schedule.rs",
         "impl ConversationImageCache / fn retry_failed_entry_if_due",
-        2,
-        "per-image transient decode failure backoff",
+        1,
+        "self-scheduled repaint at the end of a per-image transient backoff",
     ),
     (
         "crates/horizon-ui/src/device_widget/recording.rs",

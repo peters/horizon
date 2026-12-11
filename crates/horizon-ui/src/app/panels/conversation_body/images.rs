@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use egui::Ui;
 use horizon_conversation::{AssetRef, ComposerAttachment, ConversationDocument};
 use horizon_core::conversation_assets::{
-    ConversationAssetRoots, ConversationImageWorker, MAX_CONVERSATION_ASSET_BYTES, panel_conversation_asset_roots,
-    panel_conversation_asset_roots_for_node,
+    ConversationAssetRoots, ConversationImageWorker, ImageLoadFailure, MAX_CONVERSATION_ASSET_BYTES,
+    panel_conversation_asset_roots, panel_conversation_asset_roots_for_node,
 };
 use horizon_core::sync::{AwayPictureContent, ConversationPictureClientHandle, SyncSubscriber};
 use horizon_core::{Panel, PanelId, PanelView, RepaintHook};
@@ -24,7 +24,8 @@ use crate::conversation_view::find::{FindPaint, ScrollbarFindMarks};
 use crate::conversation_view::image_cache::ConversationImageCache;
 use crate::conversation_view::image_cache::thumbnails::ThumbnailCacheState;
 use crate::conversation_view::{
-    ConversationView, ConversationViewOptions, ConversationViewOutput, PlaceholderEmbedPainter,
+    ConversationView, ConversationViewOptions, ConversationViewOutput, EmbedOpenPolicy, PlaceholderEmbedPainter,
+    UnavailableEmbedPainter,
 };
 
 /// Shared callback that opens a resolver-approved local file path with the OS viewer.
@@ -150,8 +151,10 @@ impl PanelConversationImageCache {
             Arc::clone(&content_states),
             Arc::clone(repaint_hook),
         );
+        let mut cache = ConversationImageCache::with_backend(ConversationAssetRoots::default(), Box::new(backend));
+        cache.set_open_policy(EmbedOpenPolicy::RemoteHomeOnly);
         Self {
-            cache: ConversationImageCache::with_backend(ConversationAssetRoots::default(), Box::new(backend)),
+            cache,
             remote: Some(RemotePanelBinding {
                 client,
                 node_id: node_id.to_owned(),
@@ -511,18 +514,37 @@ pub(super) fn show_conversation_list_with_images(
                     find_marks,
                 )
             } else {
-                // Older peer without `conversation-pictures-v1`: keep the tile.
+                // Home lacks `conversation-pictures-v1` or remote stream is not
+                // ready yet: paint the compact failed row with the typed reason
+                // instead of a bare resting placeholder.
                 image_caches.remove(&panel.id);
-                let mut placeholder = PlaceholderEmbedPainter;
+                let reason = if sub.hub_supports_conversation_pictures() {
+                    ImageLoadFailure::StreamNotReady
+                } else {
+                    ImageLoadFailure::UnsupportedByHome
+                };
+                let mut painter = UnavailableEmbedPainter::new(reason, EmbedOpenPolicy::RemoteHomeOnly);
                 conversation_view.show_with_embeds_and_find(
                     ui,
                     render_doc,
                     conv_options,
-                    &mut placeholder,
+                    &mut painter,
                     find_paint,
                     find_marks,
                 )
             }
+        } else if panel.terminal().is_some_and(horizon_core::Terminal::is_synced_mirror) {
+            image_caches.remove(&panel.id);
+            let mut painter =
+                UnavailableEmbedPainter::new(ImageLoadFailure::StreamNotReady, EmbedOpenPolicy::RemoteHomeOnly);
+            conversation_view.show_with_embeds_and_find(
+                ui,
+                render_doc,
+                conv_options,
+                &mut painter,
+                find_paint,
+                find_marks,
+            )
         } else {
             if image_caches
                 .get(&panel.id)

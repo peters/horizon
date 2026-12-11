@@ -43,7 +43,7 @@ impl ImageDecodeBackend for ScriptBackend {
         _asset: AssetRef,
         _roots: ConversationAssetRoots,
         phase: ImageLoadPhase,
-    ) -> Option<Arc<AtomicBool>> {
+    ) -> Result<Arc<AtomicBool>, super::ImageSubmitRefusal> {
         let cancel = Arc::new(AtomicBool::new(false));
         let is_probe = matches!(phase, ImageLoadPhase::ProbeHeader);
         self.0
@@ -51,7 +51,7 @@ impl ImageDecodeBackend for ScriptBackend {
             .expect("script")
             .submits
             .push((is_probe, Arc::clone(&cancel)));
-        Some(cancel)
+        Ok(cancel)
     }
 
     fn try_recv(&self) -> Option<ImageWorkerOutcome> {
@@ -80,8 +80,12 @@ enum Phase {
     Decoding,
     ReadyToUpload,
     WaitingForBudget,
+    WaitingForCapacity,
     RetryWait,
     Missing(u8),
+    SubmitRefused(ImageLoadFailure),
+    DecodeFailed,
+    RetryingDecode,
     Failed(FinalFailure),
 }
 
@@ -103,10 +107,12 @@ enum Start {
     RetryWaitSized,
     RetryWaitUnsized,
     Missing,
+    DecodeFailed,
+    RetryingDecode,
     Failed,
 }
 
-const ALL_STARTS: [Start; 10] = [
+const ALL_STARTS: [Start; 12] = [
     Start::Probing,
     Start::Decoding,
     Start::ReprobingMissing,
@@ -116,6 +122,8 @@ const ALL_STARTS: [Start; 10] = [
     Start::RetryWaitSized,
     Start::RetryWaitUnsized,
     Start::Missing,
+    Start::DecodeFailed,
+    Start::RetryingDecode,
     Start::Failed,
 ];
 
@@ -251,8 +259,12 @@ impl Rig {
             EntryJobState::Decoding { .. } => Phase::Decoding,
             EntryJobState::ReadyToUpload { .. } => Phase::ReadyToUpload,
             EntryJobState::WaitingForBudget => Phase::WaitingForBudget,
+            EntryJobState::WaitingForCapacity => Phase::WaitingForCapacity,
             EntryJobState::RetryWait { .. } => Phase::RetryWait,
             EntryJobState::Missing { missing_retries, .. } => Phase::Missing(missing_retries),
+            EntryJobState::SubmitRefused { failure, .. } => Phase::SubmitRefused(failure),
+            EntryJobState::DecodeFailed { .. } => Phase::DecodeFailed,
+            EntryJobState::RetryingDecode { .. } => Phase::RetryingDecode,
             EntryJobState::Failed(failure) => Phase::Failed(failure),
         }
     }
@@ -323,6 +335,18 @@ fn rig_in(start: Start) -> (Rig, Embed) {
             rig.apply(&unstamped, Err(ImageLoadFailure::Missing));
             (unstamped, Phase::Missing(0))
         }
+        Start::DecodeFailed => {
+            rig.frame(&[&stamped]);
+            rig.apply(&stamped, Err(ImageLoadFailure::DecodeError));
+            (stamped, Phase::DecodeFailed)
+        }
+        Start::RetryingDecode => {
+            rig.frame(&[&stamped]);
+            rig.apply(&stamped, Err(ImageLoadFailure::DecodeError));
+            rig.revision += 1;
+            rig.frame(&[&stamped]);
+            (stamped, Phase::RetryingDecode)
+        }
         Start::Failed => {
             rig.frame(&[&stamped]);
             rig.apply(&stamped, Err(ImageLoadFailure::TooLarge));
@@ -334,7 +358,10 @@ fn rig_in(start: Start) -> (Rig, Embed) {
 }
 
 const fn is_in_flight(start: Start) -> bool {
-    matches!(start, Start::Probing | Start::Decoding | Start::ReprobingMissing)
+    matches!(
+        start,
+        Start::Probing | Start::Decoding | Start::ReprobingMissing | Start::RetryingDecode
+    )
 }
 
 #[test]
@@ -396,7 +423,7 @@ fn phase_table_header_and_decoded_cells() {
             }),
         );
         let expected = match start {
-            Start::Probing | Start::ReprobingMissing => Phase::Idle,
+            Start::Probing | Start::ReprobingMissing | Start::RetryingDecode => Phase::Idle,
             Start::Decoding
             | Start::ReadyToUpload
             | Start::WaitingForBudget
@@ -404,6 +431,7 @@ fn phase_table_header_and_decoded_cells() {
             | Start::RetryWaitSized
             | Start::RetryWaitUnsized
             | Start::Missing
+            | Start::DecodeFailed
             | Start::Failed => before,
         };
         assert_eq!(rig.phase(&embed), expected, "Header in {start:?}");
@@ -432,7 +460,7 @@ fn phase_table_failure_cells() {
         let had_texture = rig.has_texture(&embed);
         rig.apply(&embed, Err(ImageLoadFailure::Transient));
         let expected = match start {
-            Start::Probing | Start::Decoding => Phase::RetryWait,
+            Start::Probing | Start::Decoding | Start::RetryingDecode => Phase::RetryWait,
             Start::ReprobingMissing => Phase::Missing(1),
             Start::ReadyToUpload
             | Start::WaitingForBudget
@@ -440,6 +468,7 @@ fn phase_table_failure_cells() {
             | Start::RetryWaitSized
             | Start::RetryWaitUnsized
             | Start::Missing
+            | Start::DecodeFailed
             | Start::Failed => before,
         };
         assert_eq!(rig.phase(&embed), expected, "Err(Transient) in {start:?}");
@@ -458,21 +487,23 @@ fn phase_table_failure_cells() {
             | Start::RetryWaitSized
             | Start::RetryWaitUnsized
             | Start::Missing
+            | Start::DecodeFailed
+            | Start::RetryingDecode
             | Start::Failed => Phase::Missing(0),
         };
         assert_eq!(rig.phase(&embed), expected, "Err(Missing) in {start:?}");
         assert!(!rig.has_texture(&embed), "Missing drops the texture");
         assert_eq!(rig.painted(&embed), Painted::Tile(ImageLoadFailure::Missing));
 
-        // `Err(Final f)`.
-        for (failure, class) in [
-            (ImageLoadFailure::Refused, FinalFailure::Refused),
-            (ImageLoadFailure::TooLarge, FinalFailure::TooLarge),
-            (ImageLoadFailure::DecodeError, FinalFailure::DecodeError),
+        // `Err(Final f)` and `Err(DecodeError)`.
+        for (failure, phase) in [
+            (ImageLoadFailure::Refused, Phase::Failed(FinalFailure::Refused)),
+            (ImageLoadFailure::TooLarge, Phase::Failed(FinalFailure::TooLarge)),
+            (ImageLoadFailure::DecodeError, Phase::DecodeFailed),
         ] {
             let (mut rig, embed) = rig_in(start);
             rig.apply(&embed, Err(failure));
-            assert_eq!(rig.phase(&embed), Phase::Failed(class), "Err({failure:?}) in {start:?}");
+            assert_eq!(rig.phase(&embed), phase, "Err({failure:?}) in {start:?}");
             assert!(!rig.has_texture(&embed), "a final failure drops the texture");
             assert_eq!(rig.painted(&embed), Painted::Tile(failure));
         }
@@ -523,9 +554,52 @@ fn phase_table_retry_due_cells() {
     rig.advance(missing_reprobe_interval(1).saturating_sub(Duration::from_millis(1)));
     rig.frame(&[&missing]);
     assert_eq!((rig.phase(&missing), rig.sends()), (Phase::Missing(1), 2));
+    // A new revision does not wait, and it starts the sequence of re-probes again.
     rig.revision += 1;
     rig.frame(&[&missing]);
-    assert_eq!((rig.phase(&missing), rig.sends()), (Phase::ReprobingMissing(2), 3));
+    assert_eq!((rig.phase(&missing), rig.sends()), (Phase::ReprobingMissing(1), 3));
+
+    // `DecodeFailed`: no retry after a long wait with the same revision.
+    let (mut rig, broken) = rig_in(Start::DecodeFailed);
+    rig.advance(Duration::from_secs(3_600));
+    rig.frame(&[&broken]);
+    assert_eq!((rig.phase(&broken), rig.sends()), (Phase::DecodeFailed, 1));
+    // A new revision sends one decode. The tile stays while it is in flight.
+    rig.revision += 1;
+    rig.frame(&[&broken]);
+    assert_eq!((rig.phase(&broken), rig.sends()), (Phase::RetryingDecode, 2));
+    assert!(!rig.last_send_is_probe(), "the size is known, thus the retry decodes");
+    assert_eq!(rig.painted(&broken), Painted::Tile(ImageLoadFailure::DecodeError));
+    // A revision that comes while the retry is in flight stays due after the retry fails.
+    rig.revision += 1;
+    rig.frame(&[&broken]);
+    assert_eq!((rig.phase(&broken), rig.sends()), (Phase::RetryingDecode, 2));
+    rig.apply(&broken, Err(ImageLoadFailure::DecodeError));
+    assert_eq!(rig.phase(&broken), Phase::DecodeFailed);
+    rig.frame(&[&broken]);
+    assert_eq!((rig.phase(&broken), rig.sends()), (Phase::RetryingDecode, 3));
+    // The retry fails for the current revision: no more request for this revision.
+    rig.apply(&broken, Err(ImageLoadFailure::DecodeError));
+    rig.frame(&[&broken]);
+    assert_eq!((rig.phase(&broken), rig.sends()), (Phase::DecodeFailed, 3));
+    // The complete file decodes on the next revision.
+    rig.advance(Duration::from_secs(3));
+    rig.revision += 1;
+    rig.frame(&[&broken]);
+    rig.apply(&broken, Ok(decoded(STAMP)));
+    rig.frame(&[&broken]);
+    assert_eq!((rig.phase(&broken), rig.sends()), (Phase::Idle, 4));
+    assert_eq!(rig.painted(&broken), Painted::Picture(STAMP));
+
+    // `DecodeFailed` without a size: the retry is a probe.
+    let mut rig = Rig::new();
+    let unsized_broken = embed("unstamped.png", None);
+    rig.frame(&[&unsized_broken]);
+    rig.apply(&unsized_broken, Err(ImageLoadFailure::DecodeError));
+    rig.revision += 1;
+    rig.frame(&[&unsized_broken]);
+    assert_eq!((rig.phase(&unsized_broken), rig.sends()), (Phase::RetryingDecode, 2));
+    assert!(rig.last_send_is_probe());
 
     // `Failed(f)`: no retry after a long wait and a new revision.
     let (mut rig, failed) = rig_in(Start::Failed);
@@ -555,6 +629,8 @@ fn phase_table_wake_cells() {
             | Start::ReadyToUpload
             | Start::WaitingForBudget
             | Start::IdleWithTexture
+            | Start::DecodeFailed
+            | Start::RetryingDecode
             | Start::Failed => before,
         };
         assert_eq!(rig.phase(&embed), expected, "Wake in {start:?}");
@@ -593,11 +669,12 @@ fn phase_table_scrolled_out_cells() {
         let expected = match start {
             // An entry without size and texture is removed when its probe is cancelled.
             Start::Probing | Start::ReprobingMissing => Phase::NoEntry,
-            Start::Decoding | Start::ReadyToUpload | Start::WaitingForBudget => Phase::Idle,
+            Start::Decoding | Start::RetryingDecode | Start::ReadyToUpload | Start::WaitingForBudget => Phase::Idle,
             Start::IdleWithTexture
             | Start::RetryWaitSized
             | Start::RetryWaitUnsized
             | Start::Missing
+            | Start::DecodeFailed
             | Start::Failed => before,
         };
         assert_eq!(rig.phase(&embed), expected, "ScrolledOut in {start:?}");
@@ -658,10 +735,13 @@ fn phase_table_panel_offscreen_cells() {
             Start::Probing
             | Start::Decoding
             | Start::ReprobingMissing
+            | Start::RetryingDecode
             | Start::ReadyToUpload
             | Start::WaitingForBudget
             | Start::IdleWithTexture => Phase::Idle,
-            Start::RetryWaitSized | Start::RetryWaitUnsized | Start::Missing | Start::Failed => before,
+            Start::RetryWaitSized | Start::RetryWaitUnsized | Start::Missing | Start::DecodeFailed | Start::Failed => {
+                before
+            }
         };
         assert_eq!(rig.phase(&embed), expected, "PanelOffscreen in {start:?}");
         assert!(!rig.has_texture(&embed), "PanelOffscreen drops the texture");
@@ -699,7 +779,7 @@ fn painted_state_is_a_total_function_of_phase_and_texture() {
             failed_at_revision: 1,
         },
     ];
-    let tile_jobs: [(MakeJob, ImageLoadFailure); 5] = [
+    let tile_jobs: [(MakeJob, ImageLoadFailure); 6] = [
         (
             |now| EntryJobState::Missing {
                 retry_at: now,
@@ -725,7 +805,15 @@ fn painted_state_is_a_total_function_of_phase_and_texture() {
             ImageLoadFailure::TooLarge,
         ),
         (
-            |_| EntryJobState::Failed(FinalFailure::DecodeError),
+            |_| EntryJobState::DecodeFailed { failed_at_revision: 1 },
+            ImageLoadFailure::DecodeError,
+        ),
+        (
+            |_| EntryJobState::RetryingDecode {
+                cancel: Arc::new(AtomicBool::new(false)),
+                sent_at_revision: 1,
+                requested_max_side: 600,
+            },
             ImageLoadFailure::DecodeError,
         ),
     ];

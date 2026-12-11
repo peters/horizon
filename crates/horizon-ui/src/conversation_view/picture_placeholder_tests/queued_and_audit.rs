@@ -39,12 +39,13 @@ enum AuditEntryKind {
     Decoding,
     HandoffFrame,
     WaitingForBudget,
+    WaitingForCapacity,
     RetryWait,
     Ready,
     Failed,
 }
 
-const ALL_ENTRY_KINDS: [AuditEntryKind; 10] = [
+const ALL_ENTRY_KINDS: [AuditEntryKind; 11] = [
     AuditEntryKind::Missing,
     AuditEntryKind::QueuedForProbe,
     AuditEntryKind::QueuedForDecode,
@@ -52,6 +53,7 @@ const ALL_ENTRY_KINDS: [AuditEntryKind; 10] = [
     AuditEntryKind::Decoding,
     AuditEntryKind::HandoffFrame,
     AuditEntryKind::WaitingForBudget,
+    AuditEntryKind::WaitingForCapacity,
     AuditEntryKind::RetryWait,
     AuditEntryKind::Ready,
     AuditEntryKind::Failed,
@@ -81,6 +83,7 @@ const fn build_state(
         AuditEntryKind::Decoding => PictureVisualState::Decoding { gate, dims, motion },
         AuditEntryKind::HandoffFrame => PictureVisualState::HandoffFrame { gate, dims, motion },
         AuditEntryKind::WaitingForBudget => PictureVisualState::WaitingForBudget { gate, dims, motion },
+        AuditEntryKind::WaitingForCapacity => PictureVisualState::WaitingForCapacity { gate, dims, motion },
         AuditEntryKind::RetryWait => PictureVisualState::RetryWait { gate, dims, motion },
         AuditEntryKind::Ready => PictureVisualState::Ready {
             texture: (),
@@ -105,6 +108,7 @@ const fn is_loading_kind(kind: AuditEntryKind) -> bool {
             | AuditEntryKind::Probing
             | AuditEntryKind::Decoding
             | AuditEntryKind::HandoffFrame
+            | AuditEntryKind::WaitingForCapacity
     )
 }
 
@@ -139,11 +143,16 @@ const fn expected_audit_cell(
             | AuditEntryKind::QueuedForDecode
             | AuditEntryKind::Probing
             | AuditEntryKind::Decoding
-            | AuditEntryKind::HandoffFrame,
+            | AuditEntryKind::HandoffFrame
+            | AuditEntryKind::WaitingForCapacity,
             LoadingGateStage::Pending,
         ) => (
             PictureVisual::Placeholder(PlaceholderVisual::AntiFlashDelay),
             GateRepaintPolicy::UntilShowDelay,
+        ),
+        (AuditEntryKind::WaitingForCapacity, LoadingGateStage::Idle | LoadingGateStage::Visible) => (
+            PictureVisual::Placeholder(PlaceholderVisual::Loading { shimmer: false }),
+            GateRepaintPolicy::None,
         ),
         (
             AuditEntryKind::QueuedForProbe
@@ -167,6 +176,7 @@ const fn expected_audit_cell(
             | AuditEntryKind::Decoding
             | AuditEntryKind::HandoffFrame
             | AuditEntryKind::WaitingForBudget
+            | AuditEntryKind::WaitingForCapacity
             | AuditEntryKind::RetryWait
             | AuditEntryKind::Ready,
             LoadingGateStage::MinVisibleHold,
@@ -265,23 +275,23 @@ fn visual_for_and_repaint_policy_cover_every_audit_table_cell() {
                             PictureVisual::Placeholder(PlaceholderVisual::AntiFlashDelay)
                         );
                         assert_eq!(loading, is_loading_kind(kind));
-                        let out = live_gate.update(loading, now, matches!(motion, MotionMode::Reduced));
+                        let _ = live_gate.update(loading, now, matches!(motion, MotionMode::Reduced));
                         let post_state = build_state(kind, live_gate.stage(), dims, motion);
                         let post_policy = repaint_policy_for(post_state, true);
+                        let wake = live_gate.wake_for_policy(post_policy, now);
                         match post_policy {
-                            GateRepaintPolicy::None => assert_eq!(
-                                out.next_wake, None,
-                                "unexpected wake for ({kind:?}, {gate:?}, {motion:?})"
-                            ),
+                            GateRepaintPolicy::None => {
+                                assert_eq!(wake, None, "unexpected wake for ({kind:?}, {gate:?}, {motion:?})");
+                            }
                             GateRepaintPolicy::UntilShowDelay => {
-                                let d = out.next_wake.expect("show-delay wake");
+                                let d = wake.expect("show-delay wake");
                                 assert!(d <= Duration::from_secs_f64(LOADING_SHOW_DELAY_SECS));
                             }
                             GateRepaintPolicy::ShimmerInterval => {
-                                assert_eq!(out.next_wake, Some(SHIMMER_REPAINT_INTERVAL));
+                                assert_eq!(wake, Some(SHIMMER_REPAINT_INTERVAL));
                             }
                             GateRepaintPolicy::UntilMinVisibleEnd => {
-                                let d = out.next_wake.expect("min-visible wake");
+                                let d = wake.expect("min-visible wake");
                                 assert!(d <= Duration::from_secs_f64(LOADING_MIN_VISIBLE_SECS));
                             }
                         }
@@ -290,7 +300,7 @@ fn visual_for_and_repaint_policy_cover_every_audit_table_cell() {
             }
         }
     }
-    assert_eq!(visited, 160, "audit table must cover all 10x4x2x2 = 160 cells");
+    assert_eq!(visited, 176, "audit table must cover all 11x4x2x2 = 176 cells");
 }
 
 struct PendingJob {
@@ -318,7 +328,7 @@ impl ImageDecodeBackend for TimedQueueBackend {
         asset: AssetRef,
         _roots: ConversationAssetRoots,
         phase: ImageLoadPhase,
-    ) -> Option<Arc<AtomicBool>> {
+    ) -> Result<Arc<AtomicBool>, super::super::image_cache::ImageSubmitRefusal> {
         let mut guard = self.0.lock().expect("timed queue");
         let latency = match phase {
             ImageLoadPhase::ProbeHeader => guard.probe_latency,
@@ -333,7 +343,7 @@ impl ImageDecodeBackend for TimedQueueBackend {
             cancel: Arc::clone(&cancel),
             ready_at,
         });
-        Some(cancel)
+        Ok(cancel)
     }
 
     fn try_recv(&self) -> Option<ImageWorkerOutcome> {

@@ -54,9 +54,11 @@
 //! - **Failures.** `Busy`, `Disconnected`, `TimedOut`, `PanelReset` and `Unsubscribed` are
 //!   `Transient`: the entry paints the placeholder with the reserved box (or keeps its texture)
 //!   in the wait and while the retry is in flight. `NotFound` is `Missing`: the entry paints the
-//!   failure tile, also while its re-probe is in flight. `NotAllowed`, `TooLarge`, `NotAPicture`
-//!   and a local decode error are final: the failure tile stays until the stamp changes or the
-//!   binding is made again.
+//!   failure tile, also while its re-probe is in flight. `NotAPicture` and a local decode error
+//!   are `DecodeError`: the home reads the file for each request, so a file that was not
+//!   complete can decode later. The entry paints the failure tile and requests the picture
+//!   again one time on each new document revision. `NotAllowed` and `TooLarge` are final: the
+//!   failure tile stays until the stamp changes or the binding is made again.
 //!
 //! # Neighbours of the single-request rule
 //!
@@ -105,7 +107,8 @@
 //! | `stream_epoch`, `(node_id, panel_id)`, or subscriber change | Binding does not match current panel snapshot | `PanelConversationImageCache` is dropped and recreated (cancels wire requests, frees textures) |
 //! | Transient failure (`Busy`, `Disconnected`, `TimedOut`, `PanelReset`, `Unsubscribed`) | Network/hub/home temporarily unavailable | Mapped to `ImageLoadFailure::Transient` (cache phase `RetryWait`): placeholder with the reserved box, retry after a bounded wait, on a new document revision, and immediately on reconnect |
 //! | `NotFound` | File absent on home or revision evicted from home history | Mapped to `ImageLoadFailure::Missing` (cache phase `Missing`): failure tile, re-probe after a bounded wait, on a new document revision, and immediately on reconnect; the tile stays while the re-probe is in flight |
-//! | Permanent failure (`NotAllowed`, `TooLarge`, `NotAPicture`, local decode error) | Home refused or bytes invalid | Cache phase `Failed`: failure tile until the stamp changes or `stream_epoch` resets |
+//! | `NotAPicture`, local decode error | Bytes invalid, or the file on the home was not complete | Mapped to `ImageLoadFailure::DecodeError` (cache phase `DecodeFailed`): failure tile, one request on each new document revision, no retry after a wait; the tile stays while the request is in flight |
+//! | Permanent failure (`NotAllowed`, `TooLarge`) | Home refused | Cache phase `Failed`: failure tile until the stamp changes or `stream_epoch` resets |
 //! | Panel off-screen, closed, or switched to Terminal | Visibility or view changes | `flush_cancellations` / `Drop` sends `ConversationPictureCancel` immediately; `mark_offscreen` or drop frees GPU textures |
 
 use std::collections::HashMap;
@@ -123,11 +126,11 @@ use horizon_core::picture::{PictureError, decode_preview, valid_picture_dims};
 use horizon_core::sync::{
     AwayPictureContent, AwayPictureContentAction, AwayPictureContentEvent, CONVERSATION_PICTURE_MAX_SIDE,
     ConversationPictureAbortReason, ConversationPictureClientHandle, ConversationPictureDelivery,
-    ConversationPictureFetchRequest, ConversationPictureResult, SyncConversationPictureOutcome,
-    away_picture_content_transition,
+    ConversationPictureFetchRequest, ConversationPictureRequestRefusal, ConversationPictureResult,
+    SyncConversationPictureOutcome, away_picture_content_transition,
 };
 
-use crate::conversation_view::image_cache::{ConversationImageCache, ImageDecodeBackend};
+use crate::conversation_view::image_cache::{ConversationImageCache, ImageDecodeBackend, ImageSubmitRefusal};
 
 /// Transport client abstraction for `conversation-pictures-v1`, implemented by
 /// [`ConversationPictureClientHandle`] in production and fake clients in tests.
@@ -140,7 +143,7 @@ pub(crate) trait RemotePictureClient: Send + Sync {
         correlation_id: u64,
         reply_tx: Sender<ConversationPictureDelivery>,
         wake: Option<RepaintHook>,
-    ) -> Option<u64>;
+    ) -> Result<u64, ConversationPictureRequestRefusal>;
 
     fn cancel(&self, request_id: u64);
 }
@@ -156,8 +159,8 @@ impl RemotePictureClient for ConversationPictureClientHandle {
         correlation_id: u64,
         reply_tx: Sender<ConversationPictureDelivery>,
         wake: Option<RepaintHook>,
-    ) -> Option<u64> {
-        Self::request(self, req, correlation_id, reply_tx, wake)
+    ) -> Result<u64, ConversationPictureRequestRefusal> {
+        Self::try_request(self, req, correlation_id, reply_tx, wake)
     }
 
     fn cancel(&self, request_id: u64) {
@@ -508,7 +511,7 @@ impl RemoteConversationImageBackend {
             embed_index,
             max_side,
         };
-        let Some(wire_req_id) = self
+        let Ok(wire_req_id) = self
             .client
             .request(req, correlation_id, delivery_tx, Some(Arc::clone(&self.wake)))
         else {
@@ -642,13 +645,20 @@ impl ImageDecodeBackend for RemoteConversationImageBackend {
         asset: AssetRef,
         _roots: ConversationAssetRoots,
         phase: ImageLoadPhase,
-    ) -> Option<Arc<AtomicBool>> {
+    ) -> Result<Arc<AtomicBool>, ImageSubmitRefusal> {
         self.cancel_dropped_jobs();
-        if !self.client.is_supported() || self.stream_epoch == 0 {
-            return None;
+        if !self.client.is_supported() {
+            return Err(ImageSubmitRefusal::Final(ImageLoadFailure::UnsupportedByHome));
         }
-        let delivery_tx = self.worker.delivery_sender()?;
-        let (stream_epoch, revision, block_id, embed_index) = self.embed_position(&asset)?;
+        if self.stream_epoch == 0 {
+            return Err(ImageSubmitRefusal::Final(ImageLoadFailure::StreamNotReady));
+        }
+        let Some(delivery_tx) = self.worker.delivery_sender() else {
+            return Err(ImageSubmitRefusal::Final(ImageLoadFailure::RequestRefused));
+        };
+        let Some((stream_epoch, revision, block_id, embed_index)) = self.embed_position(&asset) else {
+            return Err(ImageSubmitRefusal::Final(ImageLoadFailure::StreamNotReady));
+        };
 
         let max_side = match phase {
             ImageLoadPhase::ProbeHeader => CONVERSATION_PICTURE_MAX_SIDE,
@@ -679,21 +689,32 @@ impl ImageDecodeBackend for RemoteConversationImageBackend {
             embed_index,
             max_side,
         };
-        let Some(wire_req_id) = self
+        let wire_req_id = match self
             .client
             .request(req, correlation_id, delivery_tx, Some(Arc::clone(&self.wake)))
-        else {
-            self.rollback_pending_job(&asset, correlation_id);
-            return None;
+        {
+            Ok(id) => id,
+            Err(refusal) => {
+                self.rollback_pending_job(&asset, correlation_id);
+                return Err(match refusal {
+                    ConversationPictureRequestRefusal::CapacityFull => ImageSubmitRefusal::CapacityFull,
+                    ConversationPictureRequestRefusal::UnsupportedByHome => {
+                        ImageSubmitRefusal::Final(ImageLoadFailure::UnsupportedByHome)
+                    }
+                    ConversationPictureRequestRefusal::StreamNotReady => {
+                        ImageSubmitRefusal::Final(ImageLoadFailure::StreamNotReady)
+                    }
+                });
+            }
         };
 
         if !self.bind_wire_request_id(&asset, correlation_id, wire_req_id) {
             self.worker.remove_pending(correlation_id);
             self.client.cancel(wire_req_id);
-            return None;
+            return Err(ImageSubmitRefusal::Final(ImageLoadFailure::RequestRefused));
         }
 
-        Some(cancel)
+        Ok(cancel)
     }
 
     fn try_recv(&self) -> Option<ImageWorkerOutcome> {

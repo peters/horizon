@@ -54,6 +54,23 @@ use crate::panel::conversation::RepaintHook;
 /// Maximum queued outbound picture frames (requests plus cancels) per subscriber.
 pub const MAX_OUTBOUND_PICTURE_FRAMES: usize = 64;
 
+/// Maximum number of capacity-waiter repaint hooks retained while the
+/// per-subscriber in-flight limit (`4`) or outbound queue (`64`) is full.
+const MAX_CAPACITY_WAITERS: usize = 64;
+
+/// Reason an away `conversation-pictures-v1` request was not queued.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConversationPictureRequestRefusal {
+    /// The device-wide in-flight picture limit (`4`) or outbound frame queue
+    /// (`64`) is full now and will have room once an active request finishes,
+    /// cancels, or drains.
+    CapacityFull,
+    /// The connected home or hub does not support `conversation-pictures-v1`.
+    UnsupportedByHome,
+    /// The panel stream epoch or document revision is not ready (`0`).
+    StreamNotReady,
+}
+
 /// Maximum time an away subscriber waits for a single picture response before aborting and
 /// sending `ConversationPictureCancel` (slightly above the hub's 15 s relay timeout).
 pub const CONVERSATION_PICTURE_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -137,6 +154,7 @@ pub(super) struct ConversationPictureSubState {
     next_request_id: u64,
     outbound: VecDeque<EnvelopePayload>,
     in_flight: HashMap<u64, PendingPictureAssembly>,
+    capacity_waiters: Vec<RepaintHook>,
 }
 
 impl Default for ConversationPictureSubState {
@@ -147,6 +165,7 @@ impl Default for ConversationPictureSubState {
             next_request_id: 1,
             outbound: VecDeque::new(),
             in_flight: HashMap::new(),
+            capacity_waiters: Vec::new(),
         }
     }
 }
@@ -183,6 +202,7 @@ impl ConversationPictureSubState {
         self.supported = conversation_pictures_usable_on_connection(local_enabled, caps);
         self.outbound.clear();
         self.abort_all_in_flight(ConversationPictureAbortReason::Disconnected);
+        self.notify_capacity_waiters();
     }
 
     pub(super) fn disconnected(&mut self) {
@@ -190,6 +210,7 @@ impl ConversationPictureSubState {
         self.supported = false;
         self.outbound.clear();
         self.abort_all_in_flight(ConversationPictureAbortReason::Disconnected);
+        self.notify_capacity_waiters();
     }
 
     pub(super) fn on_panel_unsubscribed(&mut self, node_id: &str, panel_id: &str) {
@@ -220,21 +241,29 @@ impl ConversationPictureSubState {
         );
     }
 
-    pub(super) fn request(
+    pub(super) fn try_request(
         &mut self,
         req: ConversationPictureFetchRequest,
         correlation_id: u64,
         reply_tx: Sender<ConversationPictureDelivery>,
         wake: Option<RepaintHook>,
         now: Instant,
-    ) -> Option<u64> {
-        if !self.supported
-            || req.stream_epoch == 0
-            || req.revision == 0
-            || self.in_flight.len() >= CONVERSATION_PICTURE_MAX_IN_FLIGHT_PER_DEVICE
+    ) -> Result<u64, ConversationPictureRequestRefusal> {
+        if !self.supported {
+            return Err(ConversationPictureRequestRefusal::UnsupportedByHome);
+        }
+        if req.stream_epoch == 0 || req.revision == 0 {
+            return Err(ConversationPictureRequestRefusal::StreamNotReady);
+        }
+        if self.in_flight.len() >= CONVERSATION_PICTURE_MAX_IN_FLIGHT_PER_DEVICE
             || self.outbound.len() >= MAX_OUTBOUND_PICTURE_FRAMES
         {
-            return None;
+            if let Some(hook) = wake
+                && self.capacity_waiters.len() < MAX_CAPACITY_WAITERS
+            {
+                self.capacity_waiters.push(hook);
+            }
+            return Err(ConversationPictureRequestRefusal::CapacityFull);
         }
         let request_id = self.alloc_request_id();
         self.in_flight.insert(
@@ -268,7 +297,19 @@ impl ConversationPictureSubState {
                 max_side: req.max_side.min(CONVERSATION_PICTURE_MAX_SIDE),
             },
         ));
-        Some(request_id)
+        Ok(request_id)
+    }
+
+    #[cfg(test)]
+    pub(super) fn request(
+        &mut self,
+        req: ConversationPictureFetchRequest,
+        correlation_id: u64,
+        reply_tx: Sender<ConversationPictureDelivery>,
+        wake: Option<RepaintHook>,
+        now: Instant,
+    ) -> Option<u64> {
+        self.try_request(req, correlation_id, reply_tx, wake, now).ok()
     }
 
     pub(super) fn cancel(&mut self, request_id: u64) -> bool {
@@ -276,15 +317,24 @@ impl ConversationPictureSubState {
             return false;
         };
         self.enqueue_cancel(pending.node_id, pending.panel_id, request_id);
+        self.notify_capacity_waiters();
         true
     }
 
     pub(super) fn take_outbound(&mut self) -> Vec<EnvelopePayload> {
+        let was_full = self.outbound.len() >= MAX_OUTBOUND_PICTURE_FRAMES;
         if !self.supported {
             self.outbound.clear();
+            if was_full {
+                self.notify_capacity_waiters();
+            }
             return Vec::new();
         }
-        self.outbound.drain(..).collect()
+        let drained = self.outbound.drain(..).collect();
+        if was_full {
+            self.notify_capacity_waiters();
+        }
+        drained
     }
 
     /// Single acceptor for inbound `ConversationPictureChunk` frames.
@@ -302,6 +352,7 @@ impl ConversationPictureSubState {
         if outcome != ConversationPictureOutcome::Ok {
             if let Some(done) = self.in_flight.remove(&req_id) {
                 done.finish(req_id, ConversationPictureResult::Failed(outcome));
+                self.notify_capacity_waiters();
             }
             return;
         }
@@ -315,6 +366,7 @@ impl ConversationPictureSubState {
                     req_id,
                     ConversationPictureResult::Failed(ConversationPictureOutcome::NotAPicture),
                 );
+                self.notify_capacity_waiters();
             }
             return;
         }
@@ -323,6 +375,13 @@ impl ConversationPictureSubState {
             && let Some(done) = self.in_flight.remove(&req_id)
         {
             finish_assembled_picture(req_id, done);
+            self.notify_capacity_waiters();
+        }
+    }
+
+    fn notify_capacity_waiters(&mut self) {
+        for wake in self.capacity_waiters.drain(..) {
+            wake();
         }
     }
 
@@ -349,6 +408,7 @@ impl ConversationPictureSubState {
             .filter_map(|(&id, p)| predicate(p).then_some(id))
             .collect();
         ids.sort_unstable();
+        let removed_any = !ids.is_empty();
         for id in ids {
             if let Some(pending) = self.in_flight.remove(&id) {
                 let node_id = pending.node_id.clone();
@@ -357,15 +417,22 @@ impl ConversationPictureSubState {
                 pending.finish(id, ConversationPictureResult::Aborted(reason));
             }
         }
+        if removed_any {
+            self.notify_capacity_waiters();
+        }
     }
 
     fn abort_all_in_flight(&mut self, reason: ConversationPictureAbortReason) {
         let mut ids: Vec<u64> = self.in_flight.keys().copied().collect();
         ids.sort_unstable();
+        let removed_any = !ids.is_empty();
         for id in ids {
             if let Some(pending) = self.in_flight.remove(&id) {
                 pending.finish(id, ConversationPictureResult::Aborted(reason));
             }
+        }
+        if removed_any {
+            self.notify_capacity_waiters();
         }
     }
 
@@ -500,6 +567,34 @@ impl ConversationPictureClientHandle {
         Arc::ptr_eq(&self.0, &sub.0)
     }
 
+    /// Request one conversation picture embed by document identity, returning a
+    /// typed refusal class when the request could not be queued.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConversationPictureRequestRefusal::CapacityFull`] when the
+    /// per-subscriber in-flight limit (`4`) or outbound queue (`64`) is full,
+    /// [`ConversationPictureRequestRefusal::UnsupportedByHome`] when
+    /// `conversation-pictures-v1` is not negotiated, or
+    /// [`ConversationPictureRequestRefusal::StreamNotReady`] when `stream_epoch`
+    /// or `revision` is `0`.
+    pub fn try_request(
+        &self,
+        req: ConversationPictureFetchRequest,
+        correlation_id: u64,
+        reply_tx: Sender<ConversationPictureDelivery>,
+        wake: Option<RepaintHook>,
+    ) -> Result<u64, ConversationPictureRequestRefusal> {
+        let mut guard = self.0.lock();
+        let res = guard
+            .conversation
+            .try_request_picture(req, correlation_id, reply_tx, wake, Instant::now());
+        if res.is_ok() {
+            self.0.wake(guard);
+        }
+        res
+    }
+
     /// Request one conversation picture embed by document identity. Returns `None` when
     /// `conversation-pictures-v1` is not negotiated or the per-subscriber in-flight cap is full.
     #[must_use]
@@ -510,14 +605,7 @@ impl ConversationPictureClientHandle {
         reply_tx: Sender<ConversationPictureDelivery>,
         wake: Option<RepaintHook>,
     ) -> Option<u64> {
-        let mut guard = self.0.lock();
-        let id = guard
-            .conversation
-            .request_picture(req, correlation_id, reply_tx, wake, Instant::now());
-        if id.is_some() {
-            self.0.wake(guard);
-        }
-        id
+        self.try_request(req, correlation_id, reply_tx, wake).ok()
     }
 
     /// Cancel an in-flight picture request.

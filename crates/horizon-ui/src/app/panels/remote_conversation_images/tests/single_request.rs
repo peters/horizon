@@ -13,6 +13,7 @@ struct FakePictureClientState {
     request_log: Vec<(u64, ConversationPictureFetchRequest, u64)>,
     in_flight: HashMap<u64, PendingFakeReq>,
     cancelled: Vec<u64>,
+    capacity_waiters: Vec<RepaintHook>,
     last_tx: Option<Sender<ConversationPictureDelivery>>,
     last_wake: Option<RepaintHook>,
 }
@@ -31,6 +32,7 @@ impl FakePictureClient {
                 request_log: Vec::new(),
                 in_flight: HashMap::new(),
                 cancelled: Vec::new(),
+                capacity_waiters: Vec::new(),
                 last_tx: None,
                 last_wake: None,
             }),
@@ -56,13 +58,12 @@ impl FakePictureClient {
     }
 
     fn deliver_ready(&self, wire_req_id: u64, orig: [u32; 2], png: Vec<u8>) {
-        let pending = self
-            .state
-            .lock()
-            .expect("lock")
-            .in_flight
-            .remove(&wire_req_id)
-            .expect("wire_req_id in flight");
+        let (pending, waiters) = {
+            let mut guard = self.state.lock().expect("lock");
+            let pending = guard.in_flight.remove(&wire_req_id).expect("wire_req_id in flight");
+            let waiters = std::mem::take(&mut guard.capacity_waiters);
+            (pending, waiters)
+        };
         let total_bytes = u32::try_from(png.len()).expect("len");
         let _ = pending.reply_tx.send(ConversationPictureDelivery {
             request_id: wire_req_id,
@@ -81,22 +82,27 @@ impl FakePictureClient {
         if let Some(wake) = pending.wake {
             wake();
         }
+        for wake in waiters {
+            wake();
+        }
     }
 
     fn deliver_failed(&self, wire_req_id: u64, outcome: SyncConversationPictureOutcome) {
-        let pending = self
-            .state
-            .lock()
-            .expect("lock")
-            .in_flight
-            .remove(&wire_req_id)
-            .expect("wire_req_id in flight");
+        let (pending, waiters) = {
+            let mut guard = self.state.lock().expect("lock");
+            let pending = guard.in_flight.remove(&wire_req_id).expect("wire_req_id in flight");
+            let waiters = std::mem::take(&mut guard.capacity_waiters);
+            (pending, waiters)
+        };
         let _ = pending.reply_tx.send(ConversationPictureDelivery {
             request_id: wire_req_id,
             correlation_id: pending.correlation_id,
             result: ConversationPictureResult::Failed(outcome),
         });
         if let Some(wake) = pending.wake {
+            wake();
+        }
+        for wake in waiters {
             wake();
         }
     }
@@ -119,10 +125,12 @@ impl FakePictureClient {
     }
 
     fn simulate_disconnect(&self) {
-        let aborted: Vec<(u64, PendingFakeReq)> = {
+        let (aborted, waiters) = {
             let mut guard = self.state.lock().expect("lock");
             guard.supported = false;
-            guard.in_flight.drain().collect()
+            let aborted: Vec<(u64, PendingFakeReq)> = guard.in_flight.drain().collect();
+            let waiters = std::mem::take(&mut guard.capacity_waiters);
+            (aborted, waiters)
         };
         for (req_id, pending) in aborted {
             let _ = pending.reply_tx.send(ConversationPictureDelivery {
@@ -133,6 +141,9 @@ impl FakePictureClient {
             if let Some(wake) = pending.wake {
                 wake();
             }
+        }
+        for wake in waiters {
+            wake();
         }
     }
 
@@ -152,10 +163,19 @@ impl RemotePictureClient for FakePictureClient {
         correlation_id: u64,
         reply_tx: Sender<ConversationPictureDelivery>,
         wake: Option<RepaintHook>,
-    ) -> Option<u64> {
+    ) -> Result<u64, ConversationPictureRequestRefusal> {
         let mut guard = self.state.lock().expect("lock");
-        if !guard.supported || guard.in_flight.len() >= guard.max_in_flight {
-            return None;
+        if !guard.supported {
+            return Err(ConversationPictureRequestRefusal::UnsupportedByHome);
+        }
+        if req.stream_epoch == 0 || req.revision == 0 {
+            return Err(ConversationPictureRequestRefusal::StreamNotReady);
+        }
+        if guard.in_flight.len() >= guard.max_in_flight {
+            if let Some(hook) = wake {
+                guard.capacity_waiters.push(hook);
+            }
+            return Err(ConversationPictureRequestRefusal::CapacityFull);
         }
         let wire_id = guard.next_wire_id;
         guard.next_wire_id = wire_id.saturating_add(1);
@@ -170,13 +190,23 @@ impl RemotePictureClient for FakePictureClient {
                 wake,
             },
         );
-        Some(wire_id)
+        Ok(wire_id)
     }
 
     fn cancel(&self, request_id: u64) {
-        let mut guard = self.state.lock().expect("lock");
-        guard.in_flight.remove(&request_id);
-        guard.cancelled.push(request_id);
+        let waiters = {
+            let mut guard = self.state.lock().expect("lock");
+            let removed = guard.in_flight.remove(&request_id).is_some();
+            guard.cancelled.push(request_id);
+            if removed {
+                std::mem::take(&mut guard.capacity_waiters)
+            } else {
+                Vec::new()
+            }
+        };
+        for wake in waiters {
+            wake();
+        }
     }
 }
 
@@ -952,4 +982,5 @@ fn stamp_disagreeing_with_delivered_size_while_in_flight_keeps_stamp_box_and_ref
     assert_eq!(client.request_count(), 2);
 }
 
+mod capacity_wait;
 mod paint_states;

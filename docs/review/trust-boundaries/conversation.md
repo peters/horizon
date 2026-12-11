@@ -490,10 +490,16 @@ untrusted input.
   active GPU/egui `max_texture_side`, remembers failures without re-probing
   every frame inside a bounded entry table (`MAX_CACHED_IMAGE_ENTRIES = 512`)
   without evicting visible failure entries (re-probing only visible `Missing`
-  entries off the UI thread when `doc.revision` advances or after bounded
-  exponential backoff from `2 s` to `30 s` on active frames, subject to the
-  sliding per-image rate limit and never requesting idle repaints; `Refused`
-  entries are never re-probed unless panel roots change), and evicts only
+  entries off the UI thread on each `doc.revision` advance, or at most
+  `MAX_MISSING_REPROBES` (`4`) times in sequence after bounded exponential
+  backoff from `2 s` to `30 s` on active frames, subject to the sliding
+  per-image rate limit and requesting no repaint at rest; when that rate limit
+  delays the re-probe of a new revision, the cache requests one repaint at the
+  end of the rate window; a visible `DecodeError` entry, which can be a file
+  that is not complete, is requested again one time on each `doc.revision`
+  advance, with the same rate limit, no retry after a wait and no repaint at
+  rest; `Refused` and `TooLarge` entries are never requested again unless
+  panel roots change), and evicts only
   off-screen least-recently-used textures (never a texture drawn in the current
   or previous frame) to stay within both `DEFAULT_IMAGE_TEXTURE_BUDGET_BYTES`
   (64 MiB) and `MAX_UPLOADED_TEXTURES` (128). When the visible set exceeds the byte budget,
@@ -568,9 +574,14 @@ untrusted input.
   `resolve_asset_for_open` (enforcing syntax, no network/URL, root confinement,
   symlink safety, and regular-file checks without blocking the UI thread) before
   invoking the application's non-blocking system opener (`horizon_core::open_url`).
-- Clicking **Open** emits `ConversationAction::EmbedOpenRequested` as pure data;
-  the panel integration validates the path through `resolve_asset_for_open` on
-  the image worker thread before launching an external viewer.
+- Clicking **Open** on a local panel emits `ConversationAction::EmbedOpenRequested`
+  as pure data; the panel integration validates the path through
+  `resolve_asset_for_open` on the image worker thread before launching an
+  external viewer. On a mirrored away panel (`EmbedOpenPolicy::RemoteHomeOnly`),
+  the shared `embed_open_button` helper draws **Open** disabled with hover and
+  assistive text `"This file is on the home device"` and emits no
+  `EmbedOpenRequested` action, while `handle_conversation_actions` also keeps
+  its `is_remote` guard.
 
 ## Device Sync (`conversation-v1`)
 

@@ -55,8 +55,8 @@ impl ImageDecodeBackend for ManualBackend {
         _asset: AssetRef,
         _roots: ConversationAssetRoots,
         _phase: ImageLoadPhase,
-    ) -> Option<Arc<AtomicBool>> {
-        Some(Arc::new(AtomicBool::new(false)))
+    ) -> Result<Arc<AtomicBool>, super::image_cache::ImageSubmitRefusal> {
+        Ok(Arc::new(AtomicBool::new(false)))
     }
 
     fn try_recv(&self) -> Option<ImageWorkerOutcome> {
