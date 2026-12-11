@@ -251,6 +251,36 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   blocking state and returns to `WaitingForInput`, any state-blocking composer
   refusal clears automatically. While the Conversation view is active, Horizon
   hides the legacy terminal bottom prompt bar so no second reply bar shows.
+- **Wrapped continuation rows (`reader/wrap.rs`, `CONV-74`).** Both Claude Code
+  and Codex wrap long prose lines with hard newlines (`WRAPLINE = false`) and a
+  2-space continuation indent rather than terminal soft wrap. Block kind is
+  decided once at the row where the block starts: a row that is a wrapped
+  continuation of the row before it stays in that row's block whatever its
+  leading characters are (`|`, `- `, `* `, `+ `, `1. `, `> `, `▎`, `# `,
+  ```` ``` ````, `───`, syntax-colored words, single-space `⎿`, or collapsed
+  tool phrases). One function (`reader::wrap::is_wrapped_continuation`) decides
+  wrapped continuation for every reachable reader, layout, banner, tail-trim,
+  and fence pass, combining three checks: (a) no blank row between the rows and
+  neither row is a border, normalized table, or pipe-table header followed by a
+  separator row; (b) exact continuation indent matching the active block's start
+  row (preventing sibling list items from merging and preserving Claude's
+  double-space `⎿  ` / NBSP result hook); and (c) display-width wrap test
+  `prev_display_width + 1 + first_word_display_width >= wrap_cols` using
+  Unicode display widths (wide CJK and emoji count as 2, combining marks as 0).
+  `wrap_cols` comes from the current turn's padded full-row prompt background
+  band when present (surviving terminal resizes and staying turn-local across
+  paged joins), or otherwise the window maximum non-border display width floored
+  at 40 columns. Both the readers and `document/table.rs` also require pipe
+  table rows to start and end with `|` (`is_pipe_table_row`). Paged and
+  incremental joins preserve exact one-shot equivalence through
+  `LayoutStability::min_soft_wrap_threshold`, `earliest_max_line_width_line`,
+  and `max_line_width_line`. Stated limits: (1) a tight unspaced block (bullet
+  list, numbered list, syntax-colored code block, or separator-free pipe table)
+  with no blank row immediately after a full-width prose row renders as prose
+  (prefer prose over breaking a sentence into a table or list); (2) in
+  completely unstyled plain text across a terminal resize to a wider width with
+  no padded prompt band, a narrow earlier turn uses the window maximum width
+  (ordinary Horizon panels always carry ANSI styling and prompt bands).
 
 The first source is the terminal, because it works for each agent kind. A
 later source can be the transcript file of an agent, which is Markdown
@@ -690,11 +720,9 @@ Rules in `crates/horizon-conversation/src/lane.rs` (`CONV-71`):
   becomes `None`. `derive_why_summary` fills `WhySummary::lane` when
   `WhySummary` is non-empty, and `WhySummary::text_bytes` includes lane bytes
   within `WHY_SUMMARY_MAX_TEXT_BYTES`.
-- **Stated limits.** (1) If terminal wrap starts a continuation row with `|` or
-  a list marker such as `- `, the reader splits the message into a paragraph and
-  a table or list, so that message gives no lane line. (2) Literal backticks and
-  `**` inside a field lose their delimiter characters when the reader parses
-  inline styles. (3) `[lane` split across two styled inlines gives no lane line.
+- **Stated limits.** (1) Literal backticks and `**` inside a field lose their
+  delimiter characters when the reader parses inline styles. (2) `[lane` split
+  across two styled inlines gives no lane line.
 
 ### 5. An away device gets the same blocks
 

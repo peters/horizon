@@ -36,7 +36,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `TerminalLines` input, SGR and OSC 8 parsing, and cell encoding; `reader/raw.rs` owns the pre-Markdown
   `RawDocument` model and inline span resolution; `reader/layout/` (`mod.rs`,
   `tables.rs`) owns frame/table normalization, code-block marking, and prose
-  color inference; `reader/common.rs` owns shared block assembly and line
+  color inference; `reader/wrap.rs` owns the single wrapped-continuation
+  detector (`is_wrapped_continuation`, `compute_wrap_info_with_min_width`,
+  `is_pipe_table_row`) shared across all readers and layout passes;
+  `reader/common.rs` owns shared block assembly and line
   classifiers; `reader/agent_common/` (`mod.rs`, `tail.rs`) owns the shared
   transcript builder, footer trimming, status, quote, and row-style helpers
   used by the line-format and boxed families; `reader/claude/` (`mod.rs`, `blank_marker.rs`,
