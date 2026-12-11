@@ -156,10 +156,7 @@ impl ConversationView {
                     options.pointer_interactive,
                     scroll_override,
                 );
-                if let Some(fp) = find_paint.as_deref_mut() {
-                    fp.list_viewport_rect = scroll_rect;
-                    fp.em_px = metrics.body_size;
-                }
+                prime_find_paint(find_paint.as_deref_mut(), scroll_rect, metrics.body_size);
                 scroll.show_viewport(ui, |ui, viewport| {
                     let vp = self.render_visible_viewport(
                         ui,
@@ -648,4 +645,11 @@ fn vertical_scrollbar_interacted(ui: &Ui, scroll_area_id: egui::Id) -> bool {
             .ctx()
             .read_response(v_bar_id)
             .is_some_and(|resp| resp.is_pointer_button_down_on() || resp.dragged() || resp.clicked())
+}
+
+fn prime_find_paint(find_paint: Option<&mut FindPaint<'_>>, list_viewport_rect: Rect, em_px: f32) {
+    if let Some(fp) = find_paint {
+        fp.list_viewport_rect = list_viewport_rect;
+        fp.em_px = em_px;
+    }
 }
