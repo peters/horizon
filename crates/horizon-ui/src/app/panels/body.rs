@@ -81,6 +81,7 @@ pub(super) struct ConversationBodyContext<'a> {
     pub(super) repaint_hook: &'a RepaintHook,
     pub(super) pending_actions: &'a mut Option<PendingComposerFrameActions>,
     pub(super) frame_index: u64,
+    pub(super) why_strip_enabled: bool,
     pub(super) remote_sync: Option<(&'a horizon_core::sync::SyncSubscriber, &'a str, &'a str)>,
 }
 
@@ -170,6 +171,7 @@ pub(super) fn show_panel_body_contents(
                     conv.embed_opener,
                     conv.repaint_hook,
                     conv.frame_index,
+                    conv.why_strip_enabled,
                     conv.remote_sync,
                     body_context.terminal_scrollbar_bottom_clearance,
                     body_context.terminal_resize_locked,
@@ -434,6 +436,7 @@ impl HorizonApp {
                                         repaint_hook,
                                         pending_actions: &mut pending_composer_actions,
                                         frame_index: conversation_frame_index,
+                                        why_strip_enabled: self.template_config.features.conversation_why_strip,
                                         remote_sync: remote_sync_sub
                                             .zip(remote_sync_key.as_ref())
                                             .map(|(sub, key)| (sub, key.0.as_str(), key.1.as_str())),

@@ -23,6 +23,8 @@ pub(super) use brief_chrome::PanelBriefGalleyCache;
 #[cfg(test)]
 pub(in crate::app) use brief_chrome::PromptDispatchTarget;
 mod conversation_body;
+mod conversation_paging;
+mod conversation_why;
 mod remote_conversation_images;
 pub(crate) use conversation_body::{
     ConversationEmbedOpener, PanelConversationImageCache, default_conversation_embed_opener,
@@ -659,6 +661,7 @@ impl HorizonApp {
                                         repaint_hook,
                                         pending_actions: &mut pending_composer_actions,
                                         frame_index: conversation_frame_index,
+                                        why_strip_enabled: self.template_config.features.conversation_why_strip,
                                         remote_sync: remote_sync_sub
                                             .zip(remote_sync_key.as_ref())
                                             .map(|(sub, key)| (sub, key.0.as_str(), key.1.as_str())),
@@ -740,11 +743,15 @@ mod conversation_composer_tests;
 #[cfg(test)]
 mod conversation_image_tests;
 #[cfg(test)]
+mod conversation_paging_tests;
+#[cfg(test)]
 mod conversation_pty_width_tests;
 #[cfg(test)]
 mod conversation_tests;
 #[cfg(test)]
 mod conversation_view_prefs_tests;
+#[cfg(test)]
+mod conversation_why_tests;
 #[cfg(test)]
 mod details_tests;
 #[cfg(test)]

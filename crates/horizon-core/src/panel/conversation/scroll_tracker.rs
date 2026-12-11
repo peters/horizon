@@ -310,29 +310,36 @@ impl ConversationScrollTracker {
             (0, false)
         };
 
+        let unloaded_above = if reached_grid_top {
+            0
+        } else {
+            raw.hist.saturating_sub(new_hist.len()) as u64
+        };
+
         match reason {
             FullWindowReason::Initial => {
                 self.initialized = true;
-                let init_base = if reached_grid_top {
-                    0
-                } else {
-                    raw.hist.saturating_sub(new_hist.len()) as u64
-                };
-                self.base_logical_line_no = init_base;
+                self.base_logical_line_no = unloaded_above;
                 self.min_valid_base = 0;
-                self.max_logical_line_no = init_base;
+                self.max_logical_line_no = unloaded_above;
                 self.dropped_prefix_rows = dropped;
                 self.dropping_partial_into_screen = into_screen;
                 self.cached_history = VecDeque::from(new_hist);
                 self.last_transition = TrackerTransition::Continuous;
             }
             FullWindowReason::HistoryClearedOrReset | FullWindowReason::BurstEvicted => {
-                self.advance_monotonic_state(dropped, into_screen, new_hist);
+                self.advance_monotonic_state(dropped, into_screen, new_hist, unloaded_above);
                 self.last_transition = TrackerTransition::MonotonicRestart;
             }
             FullWindowReason::Reanchor => {
-                let matched =
-                    self.reanchor_from_anchors(new_hist, &screen_rows, reached_grid_top, dropped, into_screen);
+                let matched = self.reanchor_from_anchors(
+                    new_hist,
+                    &screen_rows,
+                    reached_grid_top,
+                    dropped,
+                    into_screen,
+                    unloaded_above,
+                );
                 if cols_changed {
                     self.last_transition = TrackerTransition::Reflow {
                         coordinates_preserved: matched,
@@ -359,12 +366,19 @@ impl ConversationScrollTracker {
         self.build_snapshot_and_refresh_anchors(screen_rows, true)
     }
 
-    fn advance_monotonic_state(&mut self, dropped: usize, into_screen: bool, new_hist: Vec<Arc<CachedRow>>) {
-        let next_base = self
+    fn advance_monotonic_state(
+        &mut self,
+        dropped: usize,
+        into_screen: bool,
+        new_hist: Vec<Arc<CachedRow>>,
+        unloaded_above: u64,
+    ) {
+        let restart_floor = self
             .max_logical_line_no
             .max(self.base_logical_line_no.saturating_add(1));
+        let next_base = restart_floor.saturating_add(unloaded_above);
         self.base_logical_line_no = next_base;
-        self.min_valid_base = next_base;
+        self.min_valid_base = restart_floor;
         self.max_logical_line_no = next_base;
         self.dropped_prefix_rows = dropped;
         self.dropping_partial_into_screen = into_screen;
@@ -405,8 +419,22 @@ impl ConversationScrollTracker {
         reached_grid_top: bool,
         leading_dropped: usize,
         leading_into_screen: bool,
+        unloaded_above: u64,
     ) -> bool {
         let prev_base = self.base_logical_line_no;
+        if self.newest_hist_anchor.is_none()
+            && self.newest_window_anchor.is_none()
+            && self.oldest_anchor.is_none()
+            && self.first_nonempty_anchor.is_none()
+        {
+            let next_base = prev_base.saturating_add(unloaded_above);
+            self.base_logical_line_no = next_base;
+            self.max_logical_line_no = self.max_logical_line_no.max(next_base);
+            self.dropped_prefix_rows = leading_dropped;
+            self.dropping_partial_into_screen = leading_into_screen;
+            self.cached_history = VecDeque::from(new_hist);
+            return true;
+        }
         let had_dropped_prefix = self.dropped_prefix_rows > 0;
         let screen_start = find_screen_start(screen_rows, leading_into_screen);
         let eff_hist = trim_trailing_blank_history(&new_hist, leading_dropped, screen_rows.len() == screen_start);
@@ -432,7 +460,7 @@ impl ConversationScrollTracker {
             self.cached_history = VecDeque::from(new_hist);
             true
         } else {
-            self.advance_monotonic_state(leading_dropped, leading_into_screen, new_hist);
+            self.advance_monotonic_state(leading_dropped, leading_into_screen, new_hist, unloaded_above);
             false
         }
     }

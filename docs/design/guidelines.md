@@ -911,6 +911,24 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   text in a hover tooltip. Single-line galleys are cached per panel by text,
   width, scale, font size, and color. A panel without a `Goal` omits the strip
   and keeps its full terminal height.
+- Conversation why strip: when `features.conversation_view` and
+  `features.conversation_why_strip` (default `true`) are on and the session
+  summary from `horizon_conversation::why` is non-empty, a 34 px fixed row sits
+  flush below the panel title bar (above the scrolled list, not part of it)
+  with a 3 px left edge bar (`ACCENT` when the agent asks, `PALETTE_GREEN`
+  while working, `BORDER_STRONG` otherwise), a 7 % tinted `PANEL_BG` fill, and
+  a 1 px `BORDER_SUBTLE` bottom rule. Left to right it shows `WHY` (monospace,
+  muted, at least 4.5:1 contrast), the newest person message in guillemets,
+  optional `to «question»` for short answers, optional right-aligned `Asked you`
+  (`ACCENT`) with the question, and a vector chevron. Clicking or activating it
+  opens an elevated overlay sheet (`BG_ELEVATED`, shadow, bottom border, max
+  60 % of body height, never pushing the list). The quote box spans the full
+  text column width with `blend(PANEL_BG_ALT, ACCENT, 0.10)` fill, a 1 px
+  `blend(BORDER_SUBTLE, ACCENT, 0.28)` border, 9 px radius, and 10 x 13 px
+  padding (vertical x horizontal), followed by optional `to «question»`,
+  `Go to the message`, and up to 8 earlier single-line entries with jump links.
+  Panels with an empty summary or with the flag off omit the strip and keep
+  their exact layout.
 - Waiting panel prompt bar: when an agent panel (local or away mirror) waits in
   `Needs you`, the panel adds a 1.5 px `PALETTE_YELLOW` outline and a bottom
   prompt bar (`blend(BG_ELEVATED, PALETTE_YELLOW, 0.08)` fill, 1 px

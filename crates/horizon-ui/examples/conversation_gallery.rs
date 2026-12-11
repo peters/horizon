@@ -1001,9 +1001,7 @@ impl GalleryApp {
             options: ConversationViewOptions {
                 zoom: cfg.zoom,
                 expand_tool_runs_by_default: cfg.expand_tools,
-                show_status_line: true,
-                hide_trailing_question: false,
-                pointer_interactive: true,
+                ..ConversationViewOptions::default()
             },
             preview_width: None,
             last_action: "None".to_owned(),

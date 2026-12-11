@@ -541,6 +541,12 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     keeps PTY sizing and keyboard forwarding active, and routes link, code copy,
     and resolver-gated embed-open actions (with focused UI integration tests in
     `panels/conversation_tests.rs` and `panels/conversation_image_tests.rs`).
+    `panels/conversation_paging.rs` (tested in
+    `panels/conversation_paging_tests.rs`) isolates local paged-history document
+    selection (`history_view()` vs live tail), `HistoryExtentInput` collection,
+    once-per-page older prefetch, released-gap reload, live-bottom and window
+    page release, and bounded `request_page_containing` width-reflow anchor
+    restore.
     `panels/layout.rs` computes panel frames, body insets, screen geometry, and
     canvas clips. `panels/interaction.rs` collects widget interactions, applies
     panel outcomes, and commits terminal resizes. `panels/interaction/drag.rs`
@@ -670,14 +676,19 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `scroll_anim.rs` owns the bounded `190 ms` cubic ease-out `ScrollAnimation`
   state machine (travel capped at `1.5` viewports, live bottom target,
   reduced-motion bypass, and immediate cancel) executed through
-  `virtual_list/scroll_state.rs` on the unified `ScrollAnchor` path.
+  `virtual_list/scroll_state.rs` on the unified `ScrollAnchor` path;
+  `scrollbar_estimate.rs` owns `HistoryExtentInput`, `HistoryScrollbarEstimate`
+  (keyed solely by `LayoutInputs`), and per-panel paging/reflow UI state
+  (`ConversationPagingState`).
   `style.rs` holds the zoom-scaled typography, spacing, radii, and syntax token
   palette mapping. `cache.rs` owns the bounded per-block `BlockLayoutCache` and
   FNV-1a content hashing. `virtual_list/` (`mod.rs`, `slots.rs`,
   `scroll_state.rs`, and `estimate.rs`) owns `f64` prefix-sum offsets,
+  unloaded top reserve integration, 2.5-viewport prefetch triggers,
   visible-range binary search, height estimates, the unified `ScrollAnchor`
   pin (`capture_anchor`, `restore_anchor`, `scroll_to_block`), and
-  follow-the-tail state. `inline.rs`,
+  follow-the-tail state (with paged-history anchor tests in
+  `anchor_tests/paged_history/`). `inline.rs`,
   `code.rs`, `table.rs`, `blocks.rs`, `tool_run.rs`, `question.rs`, and
   `embed.rs`, `image_budget.rs`, and `image_cache/` (`mod.rs`, `entry.rs`, `schedule.rs`)
   render styled spans (`https`-only link
@@ -685,7 +696,12 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   tables, person bubbles, lists, quotes, tool runs, question cards, decoded
   image embeds, compact failure states, unknown-kind chips, and the
   budget-bounded, fixed-point GPU texture cache (`ConversationImageCache`) via
-  `EmbedPainter`.
+  `EmbedPainter`. `why_strip/` (`mod.rs`, `layout.rs`, `paint.rs`, and
+  `why_strip_tests.rs`) renders the cached 34-point session why strip and
+  overlay sheet above the list through `app/panels/conversation_why.rs`
+  (tested in `conversation_why_tests.rs` and called from
+  `conversation_body.rs`), using the summary produced by
+  `horizon_conversation::why`.
   `horizon-core::conversation_assets` (`conversation_assets/mod.rs`, `dir_identity.rs`,
   `resolve.rs`, `upload.rs`, `worker.rs`, and `tests/`) and `horizon-core::picture` own component-by-component
   root-confined asset resolution, header-only dimension probing, bounded decoding,

@@ -35,6 +35,10 @@ pub struct FeaturesConfig {
     pub watch_machine_sessions: bool,
     #[serde(default = "default_true")]
     pub conversation_view: bool,
+    /// Show the session why strip above the conversation in agent panels when
+    /// [`Self::conversation_view`] is enabled.
+    #[serde(default = "default_true")]
+    pub conversation_why_strip: bool,
     /// PTY sizing policy for agent panels when [`Self::conversation_view`] is enabled.
     #[serde(default)]
     pub conversation_pty_width: ConversationPtyWidthMode,
@@ -61,6 +65,7 @@ impl Default for FeaturesConfig {
             notifications: crate::notify::NotificationSetting::default(),
             watch_machine_sessions: true,
             conversation_view: true,
+            conversation_why_strip: true,
             conversation_pty_width: ConversationPtyWidthMode::default(),
             conversation_views: BTreeMap::new(),
         }
@@ -143,5 +148,21 @@ mod tests {
             "conversation_view: true\nconversation_pty_width: fixed_resize_on_terminal\n",
         );
         assert!(rejected.is_err(), "rejected option B mode must not deserialize");
+    }
+
+    #[test]
+    fn conversation_why_strip_defaults_to_true_and_round_trips_false() {
+        assert!(FeaturesConfig::default().conversation_why_strip);
+
+        let absent: FeaturesConfig = serde_yaml::from_str("conversation_view: true\n").expect("parse absent flag");
+        assert!(absent.conversation_why_strip);
+
+        let disabled: FeaturesConfig = serde_yaml::from_str("conversation_view: true\nconversation_why_strip: false\n")
+            .expect("parse disabled flag");
+        assert!(!disabled.conversation_why_strip);
+
+        let encoded = serde_yaml::to_string(&disabled).expect("serialize features");
+        let reparsed: FeaturesConfig = serde_yaml::from_str(&encoded).expect("reparse features");
+        assert!(!reparsed.conversation_why_strip);
     }
 }

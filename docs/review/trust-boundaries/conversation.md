@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-core/src/sync/agent_model_switch.rs,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/sync/actions/model_switch.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-ui/src/terminal_widget/input/keyboard.rs,crates/horizon-core/src/sync/conversation/**"
+applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-core/src/sync/agent_model_switch.rs,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/conversation_paging.rs,crates/horizon-ui/src/app/panels/conversation_paging_tests.rs,crates/horizon-ui/src/app/panels/conversation_why.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/sync/actions/model_switch.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-ui/src/terminal_widget/input/keyboard.rs,crates/horizon-core/src/sync/conversation/**"
 ---
 
 # Trust boundary of the conversation reader and renderer
@@ -859,8 +859,9 @@ page slice is untrusted input from an agent terminal or from tool output.
   pages stay refused until `reset_for_history_shrink` starts a new session or a
   live tail covers that line without a divider.
 - **Pure computation only.** The module does no file or network I/O, starts no
-  thread, writes nothing to a terminal, and has no caller in `horizon-ui` yet
-  (`horizon-core` wires it through `ConversationSource` paging below).
+  thread, and writes nothing to a terminal (`horizon-core` wires it through
+  `ConversationSource` paging and `horizon-ui` renders it through
+  `conversation_paging` below).
 
 ## What the paged document does not guarantee
 
@@ -872,7 +873,8 @@ page slice is untrusted input from an agent terminal or from tool output.
   memory bounded through `enforce_window` and `evict_before_line`.
 - It does not extract lines from a terminal grid, schedule background workers,
   or draw blocks in the UI. Extraction and worker paging belong to
-  `ConversationSource` below; UI integration belongs to a later change.
+  `ConversationSource`, and desktop UI integration belongs to
+  `conversation_paging` and `scrollbar_estimate` below.
 
 ## Untrusted: scrollback page reads and worker paging in ConversationSource
 
@@ -947,14 +949,94 @@ or from tool output.
 
 - When the terminal column width changes while older history is loaded,
   `ConversationSource` drops the loaded older pages and returns
-  `history_view()` to the post-resize tail (newest messages). Restoring the
-  person's scroll position across a width change belongs to the later UI layer
-  through `request_page_containing` when `coordinates_preserved` is true.
+  `history_view()` to the post-resize tail (newest messages). Position restore
+  is performed in the desktop UI (`crates/horizon-ui/src/app/panels/conversation_paging.rs`)
+  through bounded `request_page_containing` calls when `coordinates_preserved`
+  is true.
 - A single turn or cross-edge reparse longer than
   `ReaderLimits::MAX_PARSED_LINES` cannot fit in one reader pass and stops at
   the pure paged layer's line bound.
 - If a single terminal update bursts past the entire tail window (`> 2,000`
   lines in one step), loaded older pages are released and the view returns to
   the live tail rather than leaving an unbridged gap.
-- No `horizon-ui` caller reads `history_view()` yet; visible desktop behavior
-  is unchanged.
+
+## Untrusted: desktop UI paged history prefetch and scrollbar estimate
+
+`crates/horizon-ui/src/conversation_view/scrollbar_estimate.rs`,
+`crates/horizon-ui/src/conversation_view/viewport.rs`,
+`crates/horizon-ui/src/conversation_view/virtual_list/`, and
+`crates/horizon-ui/src/app/panels/conversation_paging.rs` consume atomic
+`HistorySnapshot` row counts and `ConversationDocument` values produced from
+untrusted terminal scrollback and drive on-demand page loading, top-reserve
+sizing, and width-reflow scroll restore on local panels.
+
+## What desktop UI paged history guarantees
+
+- **Bounded reserve and finite math.** `HistoryScrollbarEstimate` clamps
+  estimated row height and caps the unloaded top reserve at
+  `MAX_UNLOADED_SPACER_HEIGHT` (`4_000_000.0` logical points), checks finite
+  values, and clears the top reserve to exact `0.0` whenever
+  `unloaded_older_rows == 0` or `has_more_above == false`. Untrusted terminal
+  content cannot trigger unbounded layout height, `NaN`, or `inf`.
+- **Non-blocking scroll and bounded prefetch.** Scrolling loaded content never
+  waits for the worker or network. Prefetch requests are deduplicated once per
+  `(tail_revision, history_generation, target)` so top-of-history states never
+  spin, and PTY width-reflow restoration is bounded by
+  `MAX_REFLOW_RESTORE_STEPS` (`64`) worker steps and cancels immediately on user
+  scroll or return to live bottom.
+- **No animation or idle repaint loop.** The static `"Loading earlier messages…"`
+  row reuses one `LayoutInputs`-keyed cached galley without calling the content
+  hasher on steady frames and requests zero repaints.
+- **Away-device and live-tail isolation.** Away panels pass `is_remote = true`,
+  receive zero top reserve, and issue zero local page requests. Local panels
+  keep `ConversationSource::current()` isolated for composer cards, working
+  state, `StopGuard`, and `ConversationPublisher`.
+
+## What desktop UI paged history does not guarantee
+
+- Unloaded scrollback height is an estimate calibrated from loaded physical rows
+  and can differ from exact rendered height when unloaded turns have a very
+  different line density from loaded turns (smoothed to keep single-page thumb
+  shifts bounded).
+- Older history paging on away devices is not supported; away devices scroll the
+  live tail published by the home workstation.
+- Rich loading skeleton states and animation pacing belong to a later change;
+  this layer draws only a plain static loading row.
+
+## Untrusted: terminal text in the session why strip
+
+`crates/horizon-ui/src/conversation_view/why_strip/` and
+`crates/horizon-ui/src/app/panels/conversation_why.rs` display a `WhySummary`
+derived from `ConversationDocument` blocks (local terminal output or synced
+blocks from a home workstation). The summary derivation, bounds, and
+deceptive-character sanitisation live in `crates/horizon-conversation/src/why.rs`
+(introduced in the earlier pull request). Every byte of text shown in the strip
+and overlay sheet comes from untrusted terminal input.
+
+## What the why strip guarantees
+
+- **Bounded, sanitised plain display text.** The strip UI displays only the
+  bounded, display-escaped strings produced by
+  `crates/horizon-conversation/src/why.rs`. It renders all text as plain text
+  and never parses Markdown or HTML.
+- **Display-only with no side effects.** Neither `why_strip/` nor
+  `conversation_why.rs` performs file or network I/O, starts threads, modifies
+  `ConversationDocument` or sync wire messages, or writes bytes to a terminal.
+  Jump links call only `ConversationView::scroll_to_block` with a `BlockId`,
+  and `NotLoaded` entries do nothing on click.
+- **Off-UI-thread and cached work.** Local panels consume the summary that
+  `ConversationWorker` builds off the UI thread. Remote panels cache the
+  summary by `(node_id, remote_panel_id, stream_epoch, doc.revision,
+  agent_active)`. Strip and sheet text galleys cache across hover and idle
+  frames and request zero idle repaints.
+
+## What the why strip does not guarantee
+
+- It does not prove that a shown prompt or question is genuine. Hostile
+  terminal output that mimics a person prompt, an agent question, or a clear
+  divider can change what the strip shows. The Terminal view stays the source
+  of truth.
+- It does not hide secrets or offensive text that already appear in the
+  conversation blocks.
+- It does not load evicted or unloaded history pages when a jump target returns
+  `ScrollToBlock::NotLoaded`.

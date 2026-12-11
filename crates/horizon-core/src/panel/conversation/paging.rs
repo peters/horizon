@@ -147,6 +147,7 @@ pub(crate) struct PagingStatusSnapshot {
     pub(crate) loaded_start_hrows: Vec<u64>,
     pub(crate) older_end_hrows: Vec<u64>,
     pub(crate) older_page_count: usize,
+    pub(crate) loaded_history_rows: usize,
     pub(crate) has_merged_tail_prefix: bool,
     pub(crate) oldest_loaded_line: Option<u64>,
     pub(crate) oldest_loaded_hrow: Option<u64>,
@@ -267,6 +268,41 @@ impl SourcePagingState {
             Some(status) => status.older_page_count,
             None => 0,
         }
+    }
+
+    #[must_use]
+    pub(super) const fn has_older_history_loaded(&self) -> bool {
+        match self.current_status() {
+            Some(status) => status.older_page_count > 0 || status.has_merged_tail_prefix,
+            None => false,
+        }
+    }
+
+    #[must_use]
+    pub(super) const fn loaded_history_rows(&self) -> usize {
+        match self.current_status() {
+            Some(status) => status.loaded_history_rows,
+            None => 0,
+        }
+    }
+
+    #[must_use]
+    pub(super) fn unloaded_older_rows(&self) -> usize {
+        if !self.has_more_history_above() {
+            return 0;
+        }
+        let Some(status) = self.current_status() else {
+            return 0;
+        };
+        let Some(oldest_hrow) = status.oldest_loaded_hrow else {
+            return 0;
+        };
+        usize::try_from(oldest_hrow.saturating_sub(status.min_surviving_hrow)).unwrap_or(usize::MAX)
+    }
+
+    #[must_use]
+    pub(super) const fn is_awaiting_post_reset_tail(&self) -> bool {
+        self.awaiting_post_reset_tail
     }
 
     #[cfg(test)]
