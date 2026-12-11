@@ -227,6 +227,12 @@ impl SyncController {
         self.pub_sub.1 = Some(sub);
     }
 
+    #[cfg(test)]
+    pub(in crate::app) fn set_test_subscriber_with_fp(&mut self, sub: SyncSubscriber, config_fingerprint: u64) {
+        self.pub_sub.1 = Some(sub);
+        self.cfg_gen.1 = Some(config_fingerprint);
+    }
+
     pub(in crate::app) fn remote_machines(&self, local_nid: &str) -> Vec<SyncMachineSummary> {
         let Some(summary) = &self.cached_summary else {
             return Vec::new();
