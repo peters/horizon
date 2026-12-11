@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use horizon_conversation::{DocumentLimits, InlineStyle, is_allowed_link_target, is_valid_embed_path_syntax};
 use prost::Message as _;
 
-use super::{MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES};
+use super::{MAX_CONVERSATION_FULL_BYTES, MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES};
 use crate::{
     ConversationBlock, ConversationBlockKind, ConversationCodeToken, ConversationDelta, ConversationEmbed,
     ConversationFallback, ConversationFallbackReason, ConversationFull, ConversationInline, ConversationListItem,
@@ -31,6 +31,114 @@ pub(crate) fn check_bytes(value: &str, max: usize, field: &'static str) -> VResu
 pub(crate) fn validate_panel_ids(node_id: &str, panel_id: &str, ctx: &'static str) -> VResult {
     validate_sync_id(node_id, ctx)?;
     validate_sync_id(panel_id, ctx)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WholeDocumentLimitFields {
+    pub(crate) chunk_count: &'static str,
+    pub(crate) chunk_index: &'static str,
+    pub(crate) total_bytes: &'static str,
+    pub(crate) blocks: &'static str,
+    pub(crate) embeds: &'static str,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ChunkedDocumentTotals {
+    bytes: usize,
+    blocks: usize,
+    embeds: usize,
+}
+
+/// Shared whole-document and whole-page limit tracker used by both
+/// `ConversationFullReassembler` and `ConversationHistoryPageReassembler`.
+///
+/// Enforces chunk count/index bounds and cumulative byte, block, and embed
+/// ceilings without mutating state until [`Self::commit`] is called.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ChunkedDocumentBudget {
+    max_chunks: u32,
+    max_total_bytes: usize,
+    total_bytes: usize,
+    total_blocks: usize,
+    total_embeds: usize,
+}
+
+impl ChunkedDocumentBudget {
+    pub(crate) const fn new() -> Self {
+        Self {
+            max_chunks: MAX_CONVERSATION_FULL_CHUNKS,
+            max_total_bytes: MAX_CONVERSATION_FULL_BYTES,
+            total_bytes: 0,
+            total_blocks: 0,
+            total_embeds: 0,
+        }
+    }
+
+    pub(crate) fn with_limits(max_chunks: u32, max_total_bytes: usize) -> Self {
+        Self {
+            max_chunks: max_chunks.clamp(1, MAX_CONVERSATION_FULL_CHUNKS),
+            max_total_bytes: max_total_bytes.min(MAX_CONVERSATION_FULL_BYTES),
+            total_bytes: 0,
+            total_blocks: 0,
+            total_embeds: 0,
+        }
+    }
+
+    pub(crate) const fn reset(&mut self) {
+        self.total_bytes = 0;
+        self.total_blocks = 0;
+        self.total_embeds = 0;
+    }
+
+    pub(crate) const fn total_bytes(&self) -> usize {
+        self.total_bytes
+    }
+
+    pub(crate) const fn total_blocks(&self) -> usize {
+        self.total_blocks
+    }
+
+    pub(crate) const fn total_embeds(&self) -> usize {
+        self.total_embeds
+    }
+
+    pub(crate) fn validate_chunk_bounds(
+        &self,
+        chunk_index: u32,
+        chunk_count: u32,
+        fields: &WholeDocumentLimitFields,
+    ) -> VResult {
+        ensure(
+            (1..=self.max_chunks).contains(&chunk_count),
+            VErr::InvalidPayload(fields.chunk_count),
+        )?;
+        ensure(chunk_index < chunk_count, VErr::InvalidPayload(fields.chunk_index))
+    }
+
+    pub(crate) fn check_next_chunk(
+        &self,
+        chunk_bytes: usize,
+        chunk_blocks: usize,
+        chunk_embeds: usize,
+        fields: &WholeDocumentLimitFields,
+    ) -> VResult<ChunkedDocumentTotals> {
+        let bytes = self.total_bytes.saturating_add(chunk_bytes);
+        ensure(
+            bytes <= self.max_total_bytes,
+            VErr::FieldTooLong(fields.total_bytes, self.max_total_bytes),
+        )?;
+        let blocks = self.total_blocks.saturating_add(chunk_blocks);
+        check_count(blocks, DocumentLimits::MAX_BLOCKS, fields.blocks)?;
+        let embeds = self.total_embeds.saturating_add(chunk_embeds);
+        check_count(embeds, DocumentLimits::MAX_EMBEDS_PER_DOCUMENT, fields.embeds)?;
+        Ok(ChunkedDocumentTotals { bytes, blocks, embeds })
+    }
+
+    pub(crate) const fn commit(&mut self, totals: ChunkedDocumentTotals) {
+        self.total_bytes = totals.bytes;
+        self.total_blocks = totals.blocks;
+        self.total_embeds = totals.embeds;
+    }
 }
 
 /// # Errors
@@ -107,6 +215,8 @@ pub(crate) fn sanitize_conversation_full_with_stats(
         VErr::FieldTooLong("conversation_full", MAX_CONVERSATION_MESSAGE_BYTES),
     )?;
     let total_embeds = sanitize_blocks(&mut msg.blocks, "conversation_full.blocks")?;
+    msg.unloaded_older_rows = msg.unloaded_older_rows.min(super::CONVERSATION_HISTORY_MAX_ROWS);
+    msg.loaded_history_rows = msg.loaded_history_rows.min(super::CONVERSATION_HISTORY_MAX_ROWS);
     Ok((msg, encoded_len, total_embeds))
 }
 
@@ -150,6 +260,8 @@ pub fn sanitize_conversation_delta(mut msg: ConversationDelta) -> VResult<Conver
         )?;
     }
     let _ = sanitize_blocks(&mut msg.upsert_blocks, "conversation_delta.upsert_blocks")?;
+    msg.unloaded_older_rows = msg.unloaded_older_rows.min(super::CONVERSATION_HISTORY_MAX_ROWS);
+    msg.loaded_history_rows = msg.loaded_history_rows.min(super::CONVERSATION_HISTORY_MAX_ROWS);
     Ok(msg)
 }
 

@@ -85,6 +85,8 @@ pub const CAPABILITY_CONVERSATION_EPOCH_V1: &str = "conversation-epoch-v1";
 pub const CAPABILITY_CONVERSATION_PICTURES_V1: &str = "conversation-pictures-v1";
 /// A home workstation serves agent-sent files by document identity with stop-and-wait chunking.
 pub const CAPABILITY_CONVERSATION_FILES_V1: &str = "conversation-files-v1";
+/// A home workstation serves bounded older conversation history pages on demand for subscribed panels.
+pub const CAPABILITY_CONVERSATION_HISTORY_V1: &str = "conversation-history-v1";
 pub const CAPABILITY_DEVICE_FRAMES_V1: &str = "device-frames-v1";
 pub const CAPABILITY_DEVICE_VIDEO_V1: &str = "device-video-v1";
 /// The hub lets an authenticated away device revoke its own pairing with `DeviceSelfRevoke`.

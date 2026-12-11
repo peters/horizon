@@ -123,6 +123,11 @@ fn assert_home_and_subfolder_listings(fx: &LiveFolderListFixture, sub_full: &Syn
         .request_folder_list_with_wake("node-home", "", false, Some(wake))
         .recv_timeout(Duration::from_secs(3))
         .expect("home listing");
+    // The subscriber sends the result first and fires the wake after it releases its lock, so
+    // the wake can land shortly after `recv_timeout` returns.
+    assert!(wait_until(Duration::from_secs(3), || wake_count
+        .load(Ordering::Acquire)
+        == 1));
     assert_eq!(wake_count.load(Ordering::Acquire), 1);
     assert_eq!(home_listing.path, fx.canon_home.to_string_lossy());
     assert_eq!(home_listing.home, fx.canon_home.to_string_lossy());

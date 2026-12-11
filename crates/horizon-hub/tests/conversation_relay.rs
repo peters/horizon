@@ -200,6 +200,7 @@ fn sample_full(node_id: &str, panel_id: &str, subscriber_id: u64, revision: u64)
         status: None,
         stream_epoch: 1,
         agent_sent_files: Vec::new(),
+        ..Default::default()
     }
 }
 
@@ -283,6 +284,7 @@ fn hub_relays_conversation_full_delta_resync_and_revoke_unsubscribe() {
             status: None,
             stream_epoch: 1,
             agent_sent_files: None,
+            ..Default::default()
         }),
     );
     let delta_at_away = wait_for(&mut away_ws, EVENT_WAIT_TIMEOUT, |p| match p {
@@ -452,11 +454,8 @@ fn hub_bounds_slow_receiver_queue_and_notifies_panel_close() {
                 subscriber_id: sub.subscriber_id,
                 base_revision: rev,
                 revision: rev + 1,
-                removed_block_ids: Vec::new(),
-                upsert_blocks: Vec::new(),
-                status: None,
                 stream_epoch: 1,
-                agent_sent_files: None,
+                ..Default::default()
             }),
         );
     }
@@ -523,6 +522,7 @@ fn send_delta(ws: &mut ClientWs, node_id: &str, panel_id: &str, subscriber_id: u
             status: None,
             stream_epoch: 1,
             agent_sent_files: None,
+            ..Default::default()
         }),
     );
 }
