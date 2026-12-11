@@ -1,8 +1,8 @@
 //! Conversation text size tool in row 2 of the panel head and its stop menu.
 
 use egui::{
-    Color32, CornerRadius, CursorIcon, FontId, Key, Modifiers, Painter, Popup, PopupAnchor, PopupCloseBehavior, Rect,
-    Role, Sense, Stroke, Ui, Vec2, WidgetInfo, pos2,
+    Color32, CornerRadius, CursorIcon, FontId, Frame, Key, Modifiers, Painter, Popup, PopupAnchor, PopupCloseBehavior,
+    Pos2, Rect, Role, Sense, Stroke, Style, Ui, Vec2, WidgetInfo, pos2,
 };
 use horizon_core::{ConversationTextSize, PanelId};
 
@@ -15,6 +15,8 @@ const CHEVRON_GAP: f32 = 5.0;
 const CHEVRON_WIDTH: f32 = 8.0;
 const CHEVRON_HEIGHT: f32 = 4.0;
 const MENU_WIDTH: f32 = 232.0;
+const MENU_MIN_OUTER_WIDTH: f32 = 120.0;
+const MENU_PANEL_MARGIN: f32 = 4.0;
 const MENU_ROW_HEIGHT: f32 = 28.0;
 const MENU_CHECK_WIDTH: f32 = 16.0;
 const MENU_CHECK_GAP: f32 = 6.0;
@@ -307,6 +309,33 @@ fn paint_check_mark(painter: &Painter, rect: Rect, color: Color32) {
     painter.line_segment([p2, p3], stroke);
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TextSizeMenuGeometry {
+    outer_width: f32,
+    content_width: f32,
+    pos: Pos2,
+}
+
+fn text_size_menu_frame(style: &Style) -> Frame {
+    Frame::popup(style)
+}
+
+fn text_size_menu_geometry(tool_rect: Rect, panel_rect: Rect, frame: &Frame) -> TextSizeMenuGeometry {
+    let frame_extra_x = frame.total_margin().sum().x;
+    let max_panel_width = (panel_rect.width() - MENU_PANEL_MARGIN * 2.0).max(MENU_MIN_OUTER_WIDTH);
+    let outer_width = MENU_WIDTH.min(max_panel_width);
+    let content_width = (outer_width - frame_extra_x).max(1.0);
+    let min_x = panel_rect.min.x + MENU_PANEL_MARGIN;
+    let max_x = (panel_rect.max.x - MENU_PANEL_MARGIN - outer_width).max(min_x);
+    let menu_x = (tool_rect.max.x - outer_width).clamp(min_x, max_x);
+    let menu_y = tool_rect.max.y + MENU_PANEL_MARGIN;
+    TextSizeMenuGeometry {
+        outer_width,
+        content_width,
+        pos: pos2(menu_x, menu_y),
+    }
+}
+
 fn show_text_size_menu(
     ui: &mut Ui,
     button_response: &egui::Response,
@@ -318,27 +347,27 @@ fn show_text_size_menu(
     let tool_screen = to_global.map_or(input.rect, |t| t * input.rect);
     let panel_screen = to_global.map_or(input.panel_rect, |t| t * input.panel_rect);
 
-    let menu_width = MENU_WIDTH.min((panel_screen.width() - 8.0).max(120.0));
-    let min_x = panel_screen.min.x + 4.0;
-    let max_x = (panel_screen.max.x - 4.0 - menu_width).max(min_x);
-    let menu_x = (tool_screen.max.x - menu_width).clamp(min_x, max_x);
-    let menu_y = tool_screen.max.y + 4.0;
+    let frame = text_size_menu_frame(ui.style());
+    let geometry = text_size_menu_geometry(tool_screen, panel_screen, &frame);
+    let content_width = geometry.content_width;
 
     let mut chosen = None;
     let popup = Popup::menu(button_response)
         .id(menu_id)
-        .anchor(PopupAnchor::Position(pos2(menu_x, menu_y)))
-        .width(menu_width)
+        .frame(frame)
+        .anchor(PopupAnchor::Position(geometry.pos))
+        .width(geometry.outer_width)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside);
 
     popup.show(|ui| {
-        ui.set_width(menu_width);
+        ui.set_width(content_width);
         ui.spacing_mut().item_spacing.y = 2.0;
 
         for (index, &percent) in ConversationTextSize::STOPS.iter().enumerate() {
             let stop = ConversationTextSize::from_percent(percent);
             let is_current = stop == input.current;
-            let (row_rect, row_resp) = ui.allocate_exact_size(Vec2::new(menu_width, MENU_ROW_HEIGHT), Sense::click());
+            let (row_rect, row_resp) =
+                ui.allocate_exact_size(Vec2::new(content_width, MENU_ROW_HEIGHT), Sense::click());
             let hovered = row_resp.hovered();
             if is_current {
                 ui.painter().rect_filled(
@@ -394,19 +423,20 @@ fn show_text_size_menu(
         }
 
         ui.add_space(4.0);
-        let (sep_rect, _) = ui.allocate_exact_size(Vec2::new(menu_width, 1.0), Sense::hover());
+        let (sep_rect, _) = ui.allocate_exact_size(Vec2::new(content_width, 1.0), Sense::hover());
         ui.painter().rect_filled(sep_rect, 0.0, theme::BORDER_SUBTLE());
         ui.add_space(4.0);
 
         let help_color = muted_text(theme::current_theme());
-        let help_wrap = (menu_width - MENU_ROW_PAD_X * 2.0).max(80.0);
+        let help_wrap = (content_width - MENU_ROW_PAD_X * 2.0).max(80.0);
         let help_galley = ui.painter().layout(
             MENU_HELP_TEXT.to_owned(),
             FontId::proportional(MENU_HELP_FONT_SIZE),
             help_color,
             help_wrap,
         );
-        let (help_rect, _) = ui.allocate_exact_size(Vec2::new(menu_width, help_galley.size().y + 4.0), Sense::hover());
+        let (help_rect, _) =
+            ui.allocate_exact_size(Vec2::new(content_width, help_galley.size().y + 4.0), Sense::hover());
         ui.painter().galley(
             pos2(help_rect.min.x + MENU_ROW_PAD_X, help_rect.min.y + 2.0),
             help_galley,
@@ -419,13 +449,17 @@ fn show_text_size_menu(
 
 #[cfg(test)]
 mod tests {
-    use horizon_core::ConversationTextSize;
+    use egui::{CentralPanel, Context, Popup, RawInput, Rect, Vec2, pos2};
+    use horizon_core::{ConversationTextSize, PanelId};
 
-    use super::{OpenTextSizeMenu, format_auto_range, format_points, text_size_label};
+    use super::{
+        MENU_PANEL_MARGIN, MENU_WIDTH, OpenTextSizeMenu, TextSizeToolInput, format_auto_range, format_points,
+        show_text_size_tool, text_size_label, text_size_menu_frame, text_size_menu_geometry,
+    };
 
     #[test]
     fn stop_labels_at_936_pt_match_design_table() {
-        let menu = OpenTextSizeMenu::for_view(horizon_core::PanelId(1), 936.0);
+        let menu = OpenTextSizeMenu::for_view(PanelId(1), 936.0);
         let expected = [
             "14.5 pt",
             "16 pt",
@@ -452,5 +486,134 @@ mod tests {
         assert_eq!(format_auto_range(), "15 to 18 pt");
         assert_eq!(format_points(18.0), "18 pt");
         assert_eq!(format_points(22.5), "22.5 pt");
+    }
+
+    fn render_open_menu_outer_rect(panel_rect: Rect, tool_rect: Rect) -> Rect {
+        let ctx = Context::default();
+        let mut open_menu = None;
+        let panel_id = PanelId(42);
+        let raw_input = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), Vec2::new(1400.0, 1000.0))),
+            ..Default::default()
+        };
+
+        let mut menu_id = None;
+        let mut run_frame = |open_now: bool| {
+            let mut popup_rect = None;
+            let mut output = ctx.run_ui(raw_input.clone(), |ui| {
+                CentralPanel::default().show(ui, |ui| {
+                    let id = ui.make_persistent_id(("panel_text_size_menu", panel_id.0));
+                    menu_id = Some(id);
+                    if open_now {
+                        Popup::open_id(ui.ctx(), id);
+                    }
+                    let _ = show_text_size_tool(
+                        ui,
+                        TextSizeToolInput {
+                            panel_id,
+                            rect: tool_rect,
+                            panel_rect,
+                            view_width: panel_rect.width() - 16.0,
+                            show_word: panel_rect.width() >= 420.0,
+                            current: ConversationTextSize::AUTO,
+                            interactive: true,
+                        },
+                        &mut open_menu,
+                    );
+                    popup_rect = ui.ctx().memory(|m| m.area_rect(id));
+                });
+            });
+            output.textures_delta.clear();
+            popup_rect
+        };
+
+        // Pass 1 opens the popup (sizing pass); pass 2 settles the final outer rect.
+        let _ = run_frame(true);
+        let rect = run_frame(false);
+        rect.expect("open text size menu should have a painted area rect")
+    }
+
+    #[test]
+    fn menu_outer_rect_is_232_pt_right_aligned_and_clamped_with_4_pt_margin() {
+        // 1. Standard 952 pt panel: tool right edge at 1062, plenty of room on left.
+        let panel_rect = Rect::from_min_size(pos2(269.0, 119.0), Vec2::new(952.0, 960.0));
+        let tool_rect = Rect::from_min_max(pos2(1006.0, 168.0), pos2(1062.0, 192.0));
+
+        let expected_min_x = tool_rect.max.x - MENU_WIDTH;
+        let expected_max_x = tool_rect.max.x;
+        let expected_min_y = tool_rect.max.y + MENU_PANEL_MARGIN;
+
+        let style = egui::Style::default();
+        let frame = text_size_menu_frame(&style);
+        let geom = text_size_menu_geometry(tool_rect, panel_rect, &frame);
+        let geom_outer_max_x = geom.pos.x + geom.content_width + frame.total_margin().sum().x;
+        assert!((geom.pos.x - expected_min_x).abs() < 0.01);
+        assert!((geom_outer_max_x - expected_max_x).abs() < 0.01);
+        assert!((geom.pos.y - expected_min_y).abs() < 0.01);
+
+        let actual_rect = render_open_menu_outer_rect(panel_rect, tool_rect);
+        assert!(
+            (actual_rect.width() - MENU_WIDTH).abs() <= 0.5,
+            "outer menu width should be {MENU_WIDTH} pt, got {}",
+            actual_rect.width()
+        );
+        assert!(
+            (actual_rect.min.x - expected_min_x).abs() <= 0.5,
+            "outer menu min.x should be {expected_min_x}, got {}",
+            actual_rect.min.x
+        );
+        assert!(
+            (actual_rect.max.x - expected_max_x).abs() <= 0.5,
+            "outer menu max.x should match tool max.x {expected_max_x}, got {}",
+            actual_rect.max.x
+        );
+        assert!(
+            (actual_rect.min.y - expected_min_y).abs() <= 0.5,
+            "outer menu min.y should be {expected_min_y}, got {}",
+            actual_rect.min.y
+        );
+
+        // 2. Tool near left edge of panel: 4 pt left margin must hold.
+        let narrow_panel = Rect::from_min_size(pos2(100.0, 100.0), Vec2::new(380.0, 600.0));
+        let left_tool = Rect::from_min_max(pos2(180.0, 148.0), pos2(204.0, 172.0));
+        let expected_left_min_x = narrow_panel.min.x + MENU_PANEL_MARGIN;
+        let expected_left_max_x = expected_left_min_x + MENU_WIDTH;
+        let left_actual = render_open_menu_outer_rect(narrow_panel, left_tool);
+        assert!(
+            (left_actual.width() - MENU_WIDTH).abs() <= 0.5,
+            "clamped outer menu width should be {MENU_WIDTH} pt, got {}",
+            left_actual.width()
+        );
+        assert!(
+            (left_actual.min.x - expected_left_min_x).abs() <= 0.5,
+            "left-clamped menu min.x should be {expected_left_min_x} (4 pt margin), got {}",
+            left_actual.min.x
+        );
+        assert!(
+            (left_actual.max.x - expected_left_max_x).abs() <= 0.5,
+            "left-clamped menu max.x should be {expected_left_max_x}, got {}",
+            left_actual.max.x
+        );
+
+        // 3. Tool near right edge of panel: 4 pt right margin must hold.
+        let right_tool = Rect::from_min_max(pos2(455.0, 148.0), pos2(479.0, 172.0));
+        let expected_right_max_x = narrow_panel.max.x - MENU_PANEL_MARGIN;
+        let expected_right_min_x = expected_right_max_x - MENU_WIDTH;
+        let right_actual = render_open_menu_outer_rect(narrow_panel, right_tool);
+        assert!(
+            (right_actual.width() - MENU_WIDTH).abs() <= 0.5,
+            "right-clamped outer menu width should be {MENU_WIDTH} pt, got {}",
+            right_actual.width()
+        );
+        assert!(
+            (right_actual.max.x - expected_right_max_x).abs() <= 0.5,
+            "right-clamped menu max.x should be {expected_right_max_x} (4 pt margin), got {}",
+            right_actual.max.x
+        );
+        assert!(
+            (right_actual.min.x - expected_right_min_x).abs() <= 0.5,
+            "right-clamped menu min.x should be {expected_right_min_x}, got {}",
+            right_actual.min.x
+        );
     }
 }
