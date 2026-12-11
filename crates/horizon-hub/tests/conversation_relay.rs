@@ -1064,3 +1064,402 @@ fn hub_isolates_v1_only_peer_without_epoch_capability() {
     verify_v1_only_home_is_isolated(dir.path());
     verify_v1_only_away_is_isolated(dir.path());
 }
+
+#[test]
+fn hub_relays_conversation_history_request_and_page_and_enforces_direction() {
+    use horizon_sync_protocol::ConversationHistoryRequest;
+
+    let (_dir, _hub, mut home, mut away, sub_id) = setup_history_relay_pair();
+
+    send_env(
+        &mut away,
+        EnvelopePayload::ConversationHistoryRequest(ConversationHistoryRequest {
+            node_id: "node-home".into(),
+            panel_id: "panel-1".into(),
+            subscriber_id: 0,
+            request_id: 11,
+            stream_epoch: 9,
+            before_line: 2500,
+        }),
+    );
+    let req_at_home = wait_for(&mut home, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::ConversationHistoryRequest(r) => Some(r),
+        _ => None,
+    })
+    .expect("history request at home");
+    assert_eq!(
+        (
+            req_at_home.subscriber_id,
+            req_at_home.request_id,
+            req_at_home.before_line
+        ),
+        (sub_id, 11, 2500)
+    );
+
+    send_env(
+        &mut home,
+        EnvelopePayload::ConversationHistoryPage(sample_history_page(req_at_home.subscriber_id)),
+    );
+    let page_at_away = wait_for(&mut away, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::ConversationHistoryPage(p) => Some(p),
+        _ => None,
+    })
+    .expect("history page at away");
+    assert_eq!(
+        (
+            page_at_away.subscriber_id,
+            page_at_away.request_id,
+            page_at_away.blocks.len(),
+            page_at_away.blocks[0].id
+        ),
+        (0, 11, 1, 1900)
+    );
+
+    // Direction enforcement (away -> page): triggers fatal policy violation.
+    send_env(
+        &mut away,
+        EnvelopePayload::ConversationHistoryPage(sample_history_page(1)),
+    );
+    let err = wait_for(&mut away, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::Error(e) => Some(e),
+        _ => None,
+    })
+    .expect("away page direction violation");
+    assert!(err.fatal);
+
+    // Direction enforcement (home -> request): triggers fatal policy violation.
+    send_env(
+        &mut home,
+        EnvelopePayload::ConversationHistoryRequest(ConversationHistoryRequest {
+            node_id: "node-home".into(),
+            panel_id: "panel-1".into(),
+            subscriber_id: 0,
+            request_id: 12,
+            stream_epoch: 9,
+            before_line: 2000,
+        }),
+    );
+    let home_err = wait_for(&mut home, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::Error(e) => Some(e),
+        _ => None,
+    })
+    .expect("home request direction violation");
+    assert!(home_err.fatal);
+}
+
+#[test]
+fn hub_returns_unavailable_for_old_home_or_unsubscribed_history_request() {
+    use horizon_sync_protocol::{
+        CAPABILITY_CONVERSATION_HISTORY_V1, ConversationHistoryOutcome, ConversationHistoryRequest,
+    };
+
+    let dir = tempdir().expect("tempdir");
+    let hub = start_hub(&test_hub_config(dir.path().join("hub-history-old.sqlite"))).expect("start hub");
+    let tok_home = issue_tok(&hub, "dev-home", "Home", DeviceRole::Full, "node-home");
+    let tok_away = issue_tok(&hub, "dev-away", "Away", DeviceRole::ViewAndApprove, "");
+    let old_home_caps = vec![
+        CAPABILITY_CONVERSATION_V1.to_owned(),
+        CAPABILITY_CONVERSATION_EPOCH_V1.to_owned(),
+    ];
+    let (mut home, _) = connect_peer(
+        hub.local_addr(),
+        &tok_home,
+        "dev-home",
+        "node-home",
+        DeviceRole::Full,
+        old_home_caps,
+    );
+    publish_agent_panel(&mut home, "node-home", "panel-1", 1);
+
+    let away_caps = vec![
+        CAPABILITY_CONVERSATION_V1.to_owned(),
+        CAPABILITY_CONVERSATION_EPOCH_V1.to_owned(),
+        CAPABILITY_CONVERSATION_HISTORY_V1.to_owned(),
+    ];
+    let (mut away, _) = connect_peer(
+        hub.local_addr(),
+        &tok_away,
+        "dev-away",
+        "",
+        DeviceRole::ViewAndApprove,
+        away_caps,
+    );
+    let _ = wait_for(&mut away, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::BoardSummary(b) if !b.panels.is_empty() => Some(b),
+        _ => None,
+    })
+    .expect("board summary");
+
+    // 1. Unsubscribed panel -> Unavailable.
+    send_env(
+        &mut away,
+        EnvelopePayload::ConversationHistoryRequest(ConversationHistoryRequest {
+            node_id: "node-home".into(),
+            panel_id: "panel-1".into(),
+            subscriber_id: 0,
+            request_id: 1,
+            stream_epoch: 1,
+            before_line: 100,
+        }),
+    );
+    let unsub_reply = wait_for(&mut away, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::ConversationHistoryPage(p) if p.request_id == 1 => Some(p),
+        _ => None,
+    })
+    .expect("unsubscribed reply");
+    assert_eq!(unsub_reply.outcome, ConversationHistoryOutcome::Unavailable as i32);
+
+    // 2. Subscribed panel on old home without conversation-history-v1 -> Unavailable.
+    send_env(
+        &mut away,
+        EnvelopePayload::ConversationSubscribe(ConversationSubscribe {
+            node_id: "node-home".into(),
+            panel_id: "panel-1".into(),
+            ..ConversationSubscribe::default()
+        }),
+    );
+    let _ = wait_for(&mut home, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::ConversationSubscribe(s) => Some(s),
+        _ => None,
+    })
+    .expect("subscribe at old home");
+
+    send_env(
+        &mut away,
+        EnvelopePayload::ConversationHistoryRequest(ConversationHistoryRequest {
+            node_id: "node-home".into(),
+            panel_id: "panel-1".into(),
+            subscriber_id: 0,
+            request_id: 2,
+            stream_epoch: 1,
+            before_line: 100,
+        }),
+    );
+    let old_home_reply = wait_for(&mut away, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::ConversationHistoryPage(p) if p.request_id == 2 => Some(p),
+        _ => None,
+    })
+    .expect("old home reply");
+    assert_eq!(old_home_reply.outcome, ConversationHistoryOutcome::Unavailable as i32);
+    ping_pong_barrier(&mut home, 99, |p| {
+        assert!(
+            !matches!(p, EnvelopePayload::ConversationHistoryRequest(_)),
+            "old home must never receive ConversationHistoryRequest"
+        );
+    });
+}
+
+fn setup_history_relay_pair() -> (tempfile::TempDir, horizon_hub::HubHandle, ClientWs, ClientWs, u64) {
+    use horizon_sync_protocol::CAPABILITY_CONVERSATION_HISTORY_V1;
+
+    let dir = tempdir().expect("tempdir");
+    let hub = start_hub(&test_hub_config(dir.path().join("hub-history.sqlite"))).expect("start hub");
+    let tok_home = issue_tok(&hub, "dev-home", "Home", DeviceRole::Full, "node-home");
+    let tok_away = issue_tok(&hub, "dev-away", "Away", DeviceRole::ViewAndApprove, "");
+    let caps = vec![
+        CAPABILITY_CONVERSATION_V1.to_owned(),
+        CAPABILITY_CONVERSATION_EPOCH_V1.to_owned(),
+        CAPABILITY_CONVERSATION_HISTORY_V1.to_owned(),
+    ];
+    let (mut home, welcome_home) = connect_peer(
+        hub.local_addr(),
+        &tok_home,
+        "dev-home",
+        "node-home",
+        DeviceRole::Full,
+        caps.clone(),
+    );
+    assert!(
+        welcome_home
+            .capabilities
+            .iter()
+            .any(|c| c == CAPABILITY_CONVERSATION_HISTORY_V1)
+    );
+    publish_agent_panel(&mut home, "node-home", "panel-1", 1);
+
+    let (mut away, welcome_away) = connect_peer(
+        hub.local_addr(),
+        &tok_away,
+        "dev-away",
+        "",
+        DeviceRole::ViewAndApprove,
+        caps,
+    );
+    assert!(
+        welcome_away
+            .capabilities
+            .iter()
+            .any(|c| c == CAPABILITY_CONVERSATION_HISTORY_V1)
+    );
+    let _ = wait_for(&mut away, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::BoardSummary(b) if !b.panels.is_empty() => Some(b),
+        _ => None,
+    })
+    .expect("board summary");
+
+    send_env(
+        &mut away,
+        EnvelopePayload::ConversationSubscribe(ConversationSubscribe {
+            node_id: "node-home".into(),
+            panel_id: "panel-1".into(),
+            ..ConversationSubscribe::default()
+        }),
+    );
+    let sub_at_home = wait_for(&mut home, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::ConversationSubscribe(s) => Some(s),
+        _ => None,
+    })
+    .expect("subscribe at home");
+    assert_ne!(sub_at_home.subscriber_id, 0);
+    (dir, hub, home, away, sub_at_home.subscriber_id)
+}
+
+fn sample_history_page(subscriber_id: u64) -> horizon_sync_protocol::ConversationHistoryPage {
+    use horizon_sync_protocol::{ConversationHistoryOutcome, ConversationHistoryPage};
+    ConversationHistoryPage {
+        node_id: "node-home".into(),
+        panel_id: "panel-1".into(),
+        subscriber_id,
+        request_id: 11,
+        stream_epoch: 9,
+        before_line: 2500,
+        outcome: ConversationHistoryOutcome::Ok as i32,
+        chunk_count: 1,
+        blocks: vec![ConversationBlock {
+            id: 1900,
+            kind: ConversationBlockKind::Agent as i32,
+            nodes: vec![ConversationNode {
+                kind: ConversationNodeKind::Paragraph as i32,
+                inlines: vec![ConversationInline {
+                    text: "older tide log".into(),
+                    style_bits: 0,
+                    link: None,
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+        has_more_above: true,
+        unloaded_older_rows: 1000,
+        page_rows: 512,
+        ..ConversationHistoryPage::default()
+    }
+}
+
+#[test]
+fn hub_history_relay_drops_superseded_ended_and_stale_epoch_pages() {
+    use horizon_sync_protocol::ConversationHistoryRequest;
+
+    let (_dir, _hub, mut home, mut away, sub_id) = setup_history_relay_pair();
+
+    // 1. New request while a page is pending: request 102 supersedes 101.
+    send_env(
+        &mut away,
+        EnvelopePayload::ConversationHistoryRequest(ConversationHistoryRequest {
+            node_id: "node-home".into(),
+            panel_id: "panel-1".into(),
+            subscriber_id: 0,
+            request_id: 101,
+            stream_epoch: 9,
+            before_line: 3000,
+        }),
+    );
+    let req1 = wait_for(&mut home, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::ConversationHistoryRequest(r) => Some(r),
+        _ => None,
+    })
+    .expect("req 101 at home");
+    assert_eq!((req1.subscriber_id, req1.request_id), (sub_id, 101));
+
+    send_env(
+        &mut away,
+        EnvelopePayload::ConversationHistoryRequest(ConversationHistoryRequest {
+            node_id: "node-home".into(),
+            panel_id: "panel-1".into(),
+            subscriber_id: 0,
+            request_id: 102,
+            stream_epoch: 9,
+            before_line: 2500,
+        }),
+    );
+    let req2 = wait_for(&mut home, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::ConversationHistoryRequest(r) => Some(r),
+        _ => None,
+    })
+    .expect("req 102 at home");
+    assert_eq!((req2.subscriber_id, req2.request_id), (sub_id, 102));
+
+    // Late page for superseded request 101 arrives before request 102's page.
+    let mut late_101 = sample_history_page(sub_id);
+    late_101.request_id = 101;
+    late_101.stream_epoch = 9;
+    late_101.blocks[0].id = 1800;
+    send_env(&mut home, EnvelopePayload::ConversationHistoryPage(late_101));
+
+    let mut page_102 = sample_history_page(sub_id);
+    page_102.request_id = 102;
+    page_102.stream_epoch = 9;
+    page_102.blocks[0].id = 1900;
+    send_env(&mut home, EnvelopePayload::ConversationHistoryPage(page_102.clone()));
+
+    let delivered = wait_for(&mut away, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::ConversationHistoryPage(p) => Some(p),
+        _ => None,
+    })
+    .expect("away receives page 102");
+    assert_eq!(delivered.request_id, 102);
+    assert_eq!(delivered.blocks[0].id, 1900);
+
+    // 2. Stale/duplicate page after request 102 already ended must be dropped.
+    send_env(&mut home, EnvelopePayload::ConversationHistoryPage(page_102));
+    ping_pong_barrier(&mut home, 51, |_| {});
+    ping_pong_barrier(&mut away, 52, |p| {
+        assert!(
+            !matches!(p, EnvelopePayload::ConversationHistoryPage(_)),
+            "ended request must not relay a stale duplicate page"
+        );
+    });
+
+    // 3. Stale page after stream_epoch rotates must be dropped.
+    send_env(
+        &mut away,
+        EnvelopePayload::ConversationHistoryRequest(ConversationHistoryRequest {
+            node_id: "node-home".into(),
+            panel_id: "panel-1".into(),
+            subscriber_id: 0,
+            request_id: 103,
+            stream_epoch: 9,
+            before_line: 2000,
+        }),
+    );
+    let req3 = wait_for(&mut home, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::ConversationHistoryRequest(r) => Some(r),
+        _ => None,
+    })
+    .expect("req 103 at home");
+    assert_eq!(req3.request_id, 103);
+
+    // Rotate stream_epoch from 9 to 10 via ConversationFull.
+    let mut full = sample_full("node-home", "panel-1", sub_id, 1);
+    full.stream_epoch = 10;
+    send_env(&mut home, EnvelopePayload::ConversationFull(full));
+    let got_full = wait_for(&mut away, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::ConversationFull(f) => Some(f),
+        _ => None,
+    })
+    .expect("away receives epoch 10 full");
+    assert_eq!(got_full.stream_epoch, 10);
+
+    // Home sends a stale page for request 103 on old epoch 9; hub must drop it.
+    let mut stale_103 = sample_history_page(sub_id);
+    stale_103.request_id = 103;
+    stale_103.stream_epoch = 9;
+    send_env(&mut home, EnvelopePayload::ConversationHistoryPage(stale_103));
+    ping_pong_barrier(&mut home, 53, |_| {});
+    ping_pong_barrier(&mut away, 54, |p| {
+        assert!(
+            !matches!(p, EnvelopePayload::ConversationHistoryPage(_)),
+            "stale page after stream_epoch change must not be relayed"
+        );
+    });
+}

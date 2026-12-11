@@ -1,4 +1,5 @@
 mod files;
+mod history;
 mod outbound;
 mod picture_outbound;
 mod pictures;
@@ -6,6 +7,9 @@ mod pictures;
 pub(crate) use self::files::{
     ConversationFileRelayState, FileOutboundQueue, handle_conversation_file_cancel, handle_conversation_file_chunk,
     handle_conversation_file_chunk_ack, handle_conversation_file_request, sweep_expired_file_relays,
+};
+pub(crate) use self::history::{
+    ConversationHistoryRelayState, handle_conversation_history_page, handle_conversation_history_request,
 };
 pub(crate) use self::pictures::{
     ConversationPictureRelayState, handle_conversation_picture_cancel, handle_conversation_picture_chunk,
@@ -48,6 +52,7 @@ pub(crate) struct ConversationRelayState {
     pending_unsub_set: HashSet<(String, String, u64)>,
     pub(crate) pictures: ConversationPictureRelayState,
     pub(crate) files: ConversationFileRelayState,
+    pub(crate) history: ConversationHistoryRelayState,
     #[cfg(any(test, feature = "test-support"))]
     received_frames: usize,
     #[cfg(any(test, feature = "test-support"))]
@@ -474,6 +479,7 @@ pub(crate) fn handle_conversation_subscribe(
         );
     }
     pictures::on_panel_epoch_changed_pictures(st, cid, &sub.node_id, &sub.panel_id, sub.stream_epoch);
+    history::on_panel_epoch_changed_history(st, cid, &sub.node_id, &sub.panel_id, sub.stream_epoch);
     true
 }
 
@@ -508,6 +514,7 @@ pub(crate) fn handle_conversation_unsubscribe(
         st.conversations.record_unsubscribe(&dev_id, 1);
         pictures::on_panel_unsubscribed_pictures(st, cid, &unsub.node_id, &unsub.panel_id);
         files::on_panel_unsubscribed_files(st, cid, &unsub.node_id, &unsub.panel_id);
+        history::on_panel_unsubscribed_history(st, cid, &unsub.node_id, &unsub.panel_id);
         send_or_defer_unsubscribe(st, unsub.node_id, unsub.panel_id, cid);
     }
     true
@@ -553,6 +560,7 @@ pub(crate) fn handle_conversation_resync(
         return true;
     }
     pictures::on_panel_epoch_changed_pictures(st, cid, &resync.node_id, &resync.panel_id, resync.stream_epoch);
+    history::on_panel_epoch_changed_history(st, cid, &resync.node_id, &resync.panel_id, resync.stream_epoch);
 
     if let Some(node_cid) = node_supports_conversation(st, &resync.node_id) {
         resync.subscriber_id = cid;
@@ -608,6 +616,7 @@ pub(crate) fn handle_conversation_full(st: &mut HubState, owned: Option<&str>, m
         resync
     };
     pictures::on_panel_epoch_changed_pictures(st, target_cid, &key.0, &key.1, stream_epoch);
+    history::on_panel_epoch_changed_history(st, target_cid, &key.0, &key.1, stream_epoch);
     if needs_resync {
         flush_pending_resyncs_for_session(st, target_cid);
     }
@@ -646,6 +655,7 @@ pub(crate) fn handle_conversation_delta(st: &mut HubState, owned: Option<&str>, 
         resync
     };
     pictures::on_panel_epoch_changed_pictures(st, target_cid, &key.0, &key.1, stream_epoch);
+    history::on_panel_epoch_changed_history(st, target_cid, &key.0, &key.1, stream_epoch);
     if needs_resync {
         flush_pending_resyncs_for_session(st, target_cid);
     }
@@ -682,6 +692,7 @@ pub(crate) fn handle_conversation_fallback(
     slot.wake();
     pictures::on_panel_closed_pictures(st, target_cid, &key.0, &key.1);
     files::on_panel_closed_files(st, target_cid, &key.0, &key.1);
+    history::on_panel_closed_history(st, target_cid, &key.0, &key.1);
     true
 }
 
@@ -737,6 +748,7 @@ pub(crate) fn sync_node_conversation_subscriptions(st: &mut HubState, node_id: &
 pub(crate) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
     pictures::on_node_disconnect_pictures(st, node_id);
     files::on_node_disconnect_files(st, node_id);
+    history::on_node_disconnect_history(st, node_id);
     st.conversations.clear_deferred_unsubscribes_for_node(node_id);
     for slot in st.sessions.values_mut() {
         if slot.node_id.is_some() {
@@ -760,6 +772,7 @@ pub(crate) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
 pub(crate) fn on_client_disconnect(st: &mut HubState, cid: u64, device_id: &str, subs: Vec<PanelKey>) {
     pictures::on_client_disconnect_pictures(st, cid);
     files::on_client_disconnect_files(st, cid);
+    history::on_client_disconnect_history(st, cid);
     st.conversations.record_unsubscribe(device_id, subs.len());
     for (node_id, panel_id) in subs {
         send_or_defer_unsubscribe(st, node_id, panel_id, cid);
@@ -769,6 +782,7 @@ pub(crate) fn on_client_disconnect(st: &mut HubState, cid: u64, device_id: &str,
 pub(crate) fn on_device_revoked(st: &mut HubState, dev_id: &str) {
     pictures::on_device_revoked_pictures(st, dev_id);
     files::on_device_revoked_files(st, dev_id);
+    history::on_device_revoked_history(st, dev_id);
     st.conversations.remove_device(dev_id);
     let mut revoked_subs: Vec<(u64, Vec<PanelKey>)> = Vec::new();
     for (&cid, slot) in &mut st.sessions {
@@ -806,6 +820,7 @@ pub(crate) fn prune_conversation_state(st: &mut HubState) {
         st.conversations.record_unsubscribe(&dev_id, 1);
         pictures::on_panel_closed_pictures(st, cid, &node_id, &panel_id);
         files::on_panel_closed_files(st, cid, &node_id, &panel_id);
+        history::on_panel_closed_history(st, cid, &node_id, &panel_id);
         push_fallback_to_client(
             st,
             cid,
@@ -817,4 +832,5 @@ pub(crate) fn prune_conversation_state(st: &mut HubState) {
     }
     pictures::prune_orphan_picture_relays(st);
     files::prune_orphan_file_relays(st);
+    history::prune_orphan_history_relays(st);
 }

@@ -13,8 +13,8 @@ use super::super::{PanelId, PanelKind};
 use super::paging::{HistoryGenerationChange, HistoryView, HistoryViewKey, PageRequestStatus, SourcePagingState};
 use super::worker::{PagedTailRequest, SourceWorkerOutcome};
 use super::{
-    ConversationScrollTracker, ConversationWorker, RepaintHook, StopGuard, active_permission, active_question,
-    extract_grid_snapshot,
+    ConversationScrollTracker, ConversationWorker, GridSnapshot, RepaintHook, StopGuard, active_permission,
+    active_question, extract_grid_snapshot,
 };
 use crate::terminal::Terminal;
 
@@ -457,7 +457,7 @@ impl ConversationSource {
         let reply_tx = self.ensure_channel();
         self.paging.request_older_page(
             self.panel_id,
-            terminal,
+            super::paging::CopySource::Terminal(terminal),
             &self.scroll_tracker,
             self.last_submitted_generation,
             self.last_applied_seq,
@@ -685,6 +685,81 @@ impl ConversationSource {
             self.last_submitted_generation = None;
             self.pending_generation = Some(generation);
         }
+    }
+
+    /// Sync-publisher adapter: copy one bounded older scrollback page from a
+    /// [`crate::terminal::SyncTerminalHandle`] and schedule parsing on `worker`.
+    ///
+    /// `tracker` and `tracked_generation` belong to the caller, which made
+    /// every snapshot that [`Self::submit_tracked_snapshot`] received. The
+    /// page then gets its line numbers from the tracker that numbers the live
+    /// tail.
+    pub(crate) fn request_older_page_with_tracker(
+        &mut self,
+        handle: &crate::terminal::SyncTerminalHandle,
+        tracker: &ConversationScrollTracker,
+        tracked_generation: Option<u64>,
+        worker: &ConversationWorker,
+    ) -> PageRequestStatus {
+        if self.fallback_reason().is_some() || self.agent_kind.is_none() {
+            return PageRequestStatus::NoMoreHistory;
+        }
+        let reply_tx = self.ensure_channel();
+        self.paging.request_older_page(
+            self.panel_id,
+            super::paging::CopySource::SyncHandle(handle),
+            tracker,
+            tracked_generation,
+            self.next_request_seq,
+            worker,
+            reply_tx,
+            self.repaint.clone(),
+        )
+    }
+
+    /// Sync-publisher adapter: take one live-tail snapshot that the caller
+    /// extracted with its own [`ConversationScrollTracker`], so older pages
+    /// are served off the UI thread with the same invariants as local panels.
+    ///
+    /// This source never extracts in this mode. The caller must pass every
+    /// snapshot of its tracker in order, because each one carries a tracker
+    /// transition. Returns `false` when the worker did not take the snapshot;
+    /// the caller must then call [`Self::reset`] before the next snapshot.
+    pub(crate) fn submit_tracked_snapshot(
+        &mut self,
+        snapshot: GridSnapshot,
+        process_life: AgentProcessLife,
+        worker: &ConversationWorker,
+        now: Instant,
+    ) -> bool {
+        let _ = self.poll();
+        self.process_life = process_life;
+        let Some(agent_kind) = self.agent_kind else {
+            return true;
+        };
+        self.alternate_screen = snapshot.is_alternate_screen();
+        if self.alternate_screen {
+            return true;
+        }
+        self.paging
+            .handle_tracker_transition(self.panel_id, snapshot.transition(), worker);
+        let reply_tx = self.ensure_channel();
+        self.next_request_seq = self.next_request_seq.saturating_add(1);
+        let req = PagedTailRequest {
+            panel_id: self.panel_id,
+            request_seq: self.next_request_seq,
+            reset_epoch: self.paging.reset_epoch(),
+            max_older_pages: self.paging.max_older_pages(),
+            agent_kind,
+            snapshot,
+            reply_tx,
+            repaint: self.repaint.clone(),
+        };
+        let submitted = worker.submit_paged_tail(req);
+        if submitted {
+            self.last_submitted_at = Some(now);
+        }
+        submitted
     }
 
     /// Clear generation tracking after the panel swaps in a fresh [`Terminal`]

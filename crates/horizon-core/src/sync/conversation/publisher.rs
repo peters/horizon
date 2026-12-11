@@ -1,5 +1,6 @@
 mod deferred;
 mod files;
+mod history;
 mod pictures;
 #[cfg(test)]
 mod test_support;
@@ -9,18 +10,18 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{AgentKind, ConversationDocument, changed_blocks};
+use horizon_conversation::{AgentKind, ConversationDocument};
 use horizon_sync_protocol::{
     Attention as SyncAttention, CONVERSATION_MIN_UPDATE_INTERVAL_MS, ConversationFallback, ConversationFallbackReason,
     ConversationResync, ConversationSubscribe, ConversationUnsubscribe, EnvelopePayload,
-    MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, PanelKind as SyncPanelKind, conversation_delta_from_diff,
-    conversation_full_chunks_from_document,
+    MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, PanelKind as SyncPanelKind,
 };
 
 use self::deferred::DeferredSubscribes;
 use self::files::effective_asset_source;
 #[cfg(test)]
 pub(crate) use self::files::tests::sent_file_fixture;
+use self::history::{PanelHistoryState, TailHistoryExtent, build_full_payloads, try_build_delta};
 use self::pictures::PictureStampInput;
 #[cfg(test)]
 pub(crate) use self::test_support::SyntheticPanelState;
@@ -133,6 +134,8 @@ struct PanelConversationState {
     reply_tx: Sender<BuildOutcome>,
     reply_rx: Receiver<BuildOutcome>,
     subscribers: HashMap<u64, SubscriberSendState>,
+    tail_extent: TailHistoryExtent,
+    older_history: PanelHistoryState,
 }
 
 impl PanelConversationState {
@@ -159,6 +162,8 @@ impl PanelConversationState {
             reply_tx,
             reply_rx,
             subscribers: HashMap::new(),
+            tail_extent: TailHistoryExtent::default(),
+            older_history: PanelHistoryState::default(),
         }
     }
 
@@ -167,6 +172,8 @@ impl PanelConversationState {
         self.published_revision = 0;
         self.last_source_revision = None;
         self.history.clear();
+        self.tail_extent = TailHistoryExtent::default();
+        self.older_history.end_epoch();
         for sub in self.subscribers.values_mut() {
             sub.last_sent_revision = 0;
             sub.needs_full = true;
@@ -182,18 +189,22 @@ impl PanelConversationState {
         self.last_submitted_gen = None;
         self.last_build_submitted_at = None;
         self.alternate_screen = false;
-        self.current_doc = None;
         // A new terminal is a new conversation: its pictures start without a stamp.
         self.pictures = PanelPictureStamps::default();
         self.stamps_unpublished = false;
         self.last_stamp_revision_at = None;
-        let (reply_tx, reply_rx) = mpsc::channel();
-        self.reply_tx = reply_tx;
-        self.reply_rx = reply_rx;
-        self.rotate_epoch();
+        self.restart_line_space();
         if let Some(worker) = worker {
-            worker.cancel_panel(self.worker_id);
+            history::cancel_panel_workers(worker, self.worker_id);
         }
+    }
+
+    /// The tracker restarted its block lines: drop each build of the old line space and start
+    /// a new stream epoch, so no line of the old space is valid in a later request.
+    fn restart_line_space(&mut self) {
+        self.current_doc = None;
+        (self.reply_tx, self.reply_rx) = mpsc::channel();
+        self.rotate_epoch();
     }
 
     fn commit_published_document(&mut self, mut doc: Arc<ConversationDocument>, min_revision: u64) {
@@ -367,7 +378,7 @@ impl ConversationPublisher {
             self.pictures.cancel_panel(pid);
             self.files.cancel_panel(pid);
             if let Some(worker) = &self.worker {
-                worker.cancel_panel(removed.worker_id);
+                history::cancel_panel_workers(worker, removed.worker_id);
             }
             for &subscriber_id in removed.subscribers.keys() {
                 self.release_sub(subscriber_id);
@@ -503,6 +514,7 @@ impl ConversationPublisher {
             .cancel_subscriber_panel(unsub.subscriber_id, &unsub.panel_id);
         self.files.cancel_subscriber_panel(unsub.subscriber_id, &unsub.panel_id);
         let (removed_sub, remove_panel) = if let Some(state) = self.panels.get_mut(&unsub.panel_id) {
+            state.older_history.remove_subscriber(unsub.subscriber_id);
             let removed_sub = state.subscribers.remove(&unsub.subscriber_id).is_some();
             (removed_sub, state.subscribers.is_empty())
         } else {
@@ -514,7 +526,7 @@ impl ConversationPublisher {
         if remove_panel && let Some(removed) = self.panels.remove(&unsub.panel_id) {
             self.panel_order.retain(|id| id != &unsub.panel_id);
             if let Some(worker) = &self.worker {
-                worker.cancel_panel(removed.worker_id);
+                history::cancel_panel_workers(worker, removed.worker_id);
             }
             self.shutdown_worker_if_idle();
         }
@@ -735,6 +747,11 @@ fn step_panel(
         return;
     };
     emit_panel_document(node_id, pid, state, &doc, now, fallbacks_out, data_out, next_wake);
+    if state.older_history.has_pending()
+        && let Some(worker) = worker
+    {
+        history::step_older_history(node_id, pid, state, &doc, term, worker, now, data_out, next_wake);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -773,7 +790,8 @@ fn submit_panel_build_if_due(
     next_wake: &mut Option<Instant>,
 ) {
     let cur_gen = term.output_wake.generation();
-    if state.last_submitted_gen == Some(cur_gen) {
+    let unchanged = state.last_submitted_gen == Some(cur_gen);
+    if unchanged && !state.older_history.needs_tail_seed() {
         return;
     }
     let build_due = state
@@ -785,10 +803,20 @@ fn submit_panel_build_if_due(
         *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
         return;
     }
+    // The only extraction of this panel: the live tail and the history pages share its lines.
     let snapshot = term.extract_conversation_snapshot(&mut state.scroll_tracker);
+    let restarted = history::restarts_line_space(snapshot.transition());
+    if restarted {
+        state.restart_line_space();
+    }
+    state.tail_extent = TailHistoryExtent::from_snapshot(&snapshot);
     state.alternate_screen = snapshot.is_alternate_screen();
     state.last_submitted_gen = Some(cur_gen);
-    if state.alternate_screen {
+    let (id, kind, life) = (state.worker_id, state.agent_kind, term.process_life());
+    state
+        .older_history
+        .observe_snapshot(&snapshot, id, kind, life, worker, wake, now);
+    if state.alternate_screen || (unchanged && !restarted) {
         return;
     }
     let Some(worker) = worker else {
@@ -902,7 +930,7 @@ fn emit_document_updates(
         };
 
         let sent = try_build_delta(node_id, panel_id, subscriber_id, base_rev, force_reply, state, doc)
-            .or_else(|| build_full_payloads(node_id, panel_id, subscriber_id, state.stream_epoch, doc));
+            .or_else(|| build_full_payloads(node_id, panel_id, subscriber_id, state, doc));
 
         if let Some(payloads) = sent {
             let emitted = !payloads.is_empty();
@@ -935,50 +963,4 @@ fn emit_document_updates(
             sub_mut.last_sent_at = Some(now);
         }
     }
-}
-
-fn try_build_delta(
-    node_id: &str,
-    panel_id: &str,
-    subscriber_id: u64,
-    base: Option<(u64, u64)>,
-    force_reply: bool,
-    state: &PanelConversationState,
-    doc: &ConversationDocument,
-) -> Option<Vec<EnvelopePayload>> {
-    let (base_epoch, base_rev) = base?;
-    if base_epoch != state.stream_epoch {
-        return None;
-    }
-    if base_rev == doc.revision {
-        // Reconnecting subscriber already has the latest revision in this epoch; explicit resync still sends full.
-        return (!force_reply).then(Vec::new);
-    }
-    if base_rev > doc.revision || !blocks_are_strictly_ascending(doc) {
-        return None;
-    }
-    let base_doc = state.find_history(base_rev)?;
-    let diff = changed_blocks(base_doc, doc);
-    let wire_delta = conversation_delta_from_diff(
-        node_id,
-        panel_id,
-        subscriber_id,
-        state.stream_epoch,
-        base_doc,
-        doc,
-        &diff,
-    )
-    .ok()??;
-    Some(vec![EnvelopePayload::ConversationDelta(wire_delta)])
-}
-
-fn build_full_payloads(
-    node_id: &str,
-    panel_id: &str,
-    subscriber_id: u64,
-    stream_epoch: u64,
-    doc: &ConversationDocument,
-) -> Option<Vec<EnvelopePayload>> {
-    let chunks = conversation_full_chunks_from_document(node_id, panel_id, subscriber_id, stream_epoch, doc).ok()?;
-    Some(chunks.into_iter().map(EnvelopePayload::ConversationFull).collect())
 }

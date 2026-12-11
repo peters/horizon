@@ -16,6 +16,7 @@ pub(super) fn is_ram_only_node_payload(payload: &EnvelopePayload) -> bool {
             | EnvelopePayload::ConversationFallback(_)
             | EnvelopePayload::ConversationPictureChunk(_)
             | EnvelopePayload::ConversationFileChunk(_)
+            | EnvelopePayload::ConversationHistoryPage(_)
             | EnvelopePayload::RepoSearchReply(_)
             | EnvelopePayload::RepoCloneProbeReply(_)
             | EnvelopePayload::RepoCloneEvent(_)

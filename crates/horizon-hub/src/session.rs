@@ -805,22 +805,7 @@ fn dispatch_payload(
         EnvelopePayload::FolderListReply(reply) if owned.is_some() => {
             return handle_folder_list_reply(st, owned, reply);
         }
-        EnvelopePayload::ConversationSubscribe(_)
-        | EnvelopePayload::ConversationUnsubscribe(_)
-        | EnvelopePayload::ConversationResync(_)
-        | EnvelopePayload::ConversationFull(_)
-        | EnvelopePayload::ConversationDelta(_)
-        | EnvelopePayload::ConversationFallback(_)
-        | EnvelopePayload::ConversationPictureRequest(_)
-        | EnvelopePayload::ConversationPictureChunk(_)
-        | EnvelopePayload::ConversationPictureCancel(_)
-        | EnvelopePayload::ConversationFileRequest(_)
-        | EnvelopePayload::ConversationFileChunk(_)
-        | EnvelopePayload::ConversationFileChunkAck(_)
-        | EnvelopePayload::ConversationFileCancel(_) => {
-            return dispatch_conversation_payload(st, cid, owned, payload);
-        }
-        other => return dispatch_network_share_payload(st, cid, owned, other),
+        other => return dispatch_conversation_payload(st, cid, owned, other),
     }
     true
 }
@@ -850,7 +835,13 @@ fn dispatch_conversation_payload(st: &mut HubState, cid: u64, owned: Option<&str
             handle_conversation_file_chunk_ack(st, cid, ack, Instant::now())
         }
         EnvelopePayload::ConversationFileCancel(cancel) => handle_conversation_file_cancel(st, cid, &cancel),
-        _ => true,
+        EnvelopePayload::ConversationHistoryRequest(req) => {
+            crate::conversation::handle_conversation_history_request(st, cid, req, Instant::now())
+        }
+        EnvelopePayload::ConversationHistoryPage(page) => {
+            crate::conversation::handle_conversation_history_page(st, owned, page)
+        }
+        other => dispatch_network_share_payload(st, cid, owned, other),
     }
 }
 

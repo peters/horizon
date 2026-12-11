@@ -709,3 +709,23 @@ trust boundary.
   event or home disconnect (which sends `REFUSED` + `UNAVAILABLE` to connected
   away sessions). Device revocation removes the entries and sends
   `RepoCloneCancel` to the home (even if the device already disconnected).
+
+## Conversation older history relay (`conversation-history-v1`)
+
+- **Untrusted input.** `ConversationHistoryRequest` from an away session and
+  `ConversationHistoryPage` from a home node.
+- **Guarantees.** The hub relays both messages in RAM only with zero SQLite
+  writes. Direction is enforced (`policy_violation` on wrong direction). Only an
+  away session with `conversation-history-v1` and an active conversation
+  subscription for `(node_id, panel_id)` can forward a request; the hub rewrites
+  `subscriber_id` on requests and clears it on pages. The hub tracks at most one
+  active pending history request per `(session, node_id, panel_id)` keyed by
+  `(request_id, stream_epoch)` and ordered chunk index, clearing the slot on
+  request completion, superseding request, stream epoch rotation, unsubscribe,
+  panel close, disconnect, or device revocation. Any late, duplicated,
+  out-of-order, or stale-epoch page whose `(request_id, stream_epoch)` does not
+  match the active slot is dropped at the hub and can never replace or be
+  delivered as the next request's page. If the home is offline, lacks
+  `conversation-history-v1`, or the control queue is full, the hub replies
+  directly with `ConversationHistoryOutcome::Unavailable`.
+- **Limits.** Requests share the per-device conversation control rate limit.

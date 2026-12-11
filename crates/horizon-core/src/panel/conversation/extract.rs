@@ -148,6 +148,15 @@ impl GridSnapshot {
         self.transition
     }
 
+    /// Physical row extent of the live tail: `(has_more_above, unloaded_older_rows, loaded_history_rows)`.
+    #[must_use]
+    pub(crate) fn tail_history_extent(&self) -> (bool, usize, usize) {
+        let unloaded = self.tail_hist_start_hrow.saturating_sub(self.min_surviving_hrow);
+        let unloaded_usize = usize::try_from(unloaded).unwrap_or(usize::MAX);
+        let loaded = self.history_rows.len().saturating_add(self.screen_rows.len());
+        (unloaded > 0, unloaded_usize, loaded)
+    }
+
     /// Convert this copied grid snapshot into logical [`TerminalLines`] outside
     /// the terminal lock, joining `WRAPLINE`-connected rows and safely cutting
     /// any logical line that exceeds [`CONVERSATION_MAX_CELLS_PER_LINE`].
