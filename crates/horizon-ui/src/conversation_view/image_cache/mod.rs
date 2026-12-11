@@ -36,6 +36,7 @@ pub(crate) use super::embed::{
     loading_placeholder_caption, sanitize_embed_display_text,
 };
 mod entry;
+mod retry;
 mod schedule;
 pub mod thumbnails;
 

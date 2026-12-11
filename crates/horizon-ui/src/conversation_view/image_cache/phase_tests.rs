@@ -527,9 +527,10 @@ fn phase_table_retry_due_cells() {
     rig.advance(missing_reprobe_interval(1).saturating_sub(Duration::from_millis(1)));
     rig.frame(&[&missing]);
     assert_eq!((rig.phase(&missing), rig.sends()), (Phase::Missing(1), 2));
+    // A new revision does not wait, and it starts the sequence of re-probes again.
     rig.revision += 1;
     rig.frame(&[&missing]);
-    assert_eq!((rig.phase(&missing), rig.sends()), (Phase::ReprobingMissing(2), 3));
+    assert_eq!((rig.phase(&missing), rig.sends()), (Phase::ReprobingMissing(1), 3));
 
     // `Failed(f)`: no retry after a long wait and a new revision.
     let (mut rig, failed) = rig_in(Start::Failed);

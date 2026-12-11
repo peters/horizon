@@ -1038,11 +1038,16 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      (never a bare static placeholder), requests zero repaints at rest, and is
      replaced when a later request succeeds (new stream or scroll back into
      view).
-  2. Put a missing bare file name (`NotFound`) in view and let time and
-     document revisions advance.
+  2. Put a missing bare file name (`NotFound`) in view. Do not change the
+     document and let the time advance.
      Result: the cache stops re-probing after `MAX_MISSING_REPROBES` (`4`)
-     re-probes (`5` probes total) and stays at rest with zero repaints until a
-     reconnect or wake.
+     re-probes (`5` probes total) and stays at rest with zero repaints.
+     Then let the document revision advance more than `4` times (for example
+     with a streamed reply), write the picture file, and let the revision
+     advance one more time.
+     Result: each new revision sends one re-probe, within the per-picture rate
+     limit. The picture loads after the file exists. A reconnect or wake also
+     starts the re-probes again.
   3. On a mirrored away panel, inspect **Open** on an unknown-kind file row, a
      ready picture tile, and a failed row that permits open (`TooLarge` or
      `DecodeError`). Hover over **Open** and click it. Repeat on a local panel.

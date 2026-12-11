@@ -24,7 +24,7 @@
 //! | Class | Failures | Painted | Retry |
 //! |---|---|---|---|
 //! | Transient | `Transient` | Placeholder, or the picture if a texture is kept | After a bounded wait, on a new document revision, and on a wake |
-//! | Missing | `Missing` | Failure tile | Re-probe after a bounded wait, on a new document revision, and on a wake. The tile stays while the re-probe is in flight |
+//! | Missing | `Missing` | Failure tile | Re-probe on each new document revision and on a wake, and at most [`MAX_MISSING_REPROBES`] times in sequence after a wait. The tile stays while the re-probe is in flight |
 //! | Final | `Refused`, `TooLarge`, `DecodeError` | Failure tile | None, until `Refetch` or until the cache is made again |
 //!
 //! Only a remote backend gives `Transient`. The local worker never gives it, so `RetryWait` does
@@ -64,7 +64,9 @@
 //! | all phases | `Err(Final f)` | `Failed(f)` | None | Drop |
 //! | `RetryWait`, size known | `RetryDue` | `Idle` | None | Keep |
 //! | `RetryWait`, no size | `RetryDue` | `Probing` | Send | Keep |
-//! | `Missing { n }` | `RetryDue` | `ReprobingMissing { n + 1 }` | Send | Keep |
+//! | `Missing { n }` | `RetryDue`, new document revision | `ReprobingMissing { 1 }` | Send | Keep |
+//! | `Missing { n }`, `n` below the limit | `RetryDue`, wait ended | `ReprobingMissing { n + 1 }` | Send | Keep |
+//! | `Missing { n }`, `n` at the limit | Wait ended | no change | None | Keep |
 //! | `RetryWait` | `Wake` | `Idle` | None | Keep |
 //! | `Missing { n }` | `Wake` | `Missing { 0 }`, due immediately | None | Keep |
 //! | all other phases | `Wake` | no change | None | Keep |
@@ -81,6 +83,7 @@
 //!
 //! `RetryDue` occurs for a visible entry when its wait ended or the document revision advanced,
 //! the request budget is free and the per-picture decode rate permits one more request.
+//! [`super::retry`] gives the rule and makes the decision.
 //! `Wake` is [`super::ConversationImageCache::wake_transient_retries`] (a sync reconnect).
 //! `Refetch` is [`super::ConversationImageCache::refetch_asset`] (the picture content changed).
 
@@ -100,8 +103,9 @@ use super::super::image_budget::{MAX_REDECODES_PER_IMAGE_PER_WINDOW, REDECODE_WI
 /// compact failed row with a typed reason instead of a bare resting placeholder.
 pub const MAX_SELF_SCHEDULED_TRANSIENT_RETRIES: u8 = 6;
 
-/// Maximum number of re-probes for a missing (`NotFound`) picture per stream
-/// or reconnect wake (initial probe + 4 re-probes = 5 probes total).
+/// Maximum number of re-probes in sequence that the end of a wait starts for a
+/// missing (`NotFound`) picture. A new document revision or a wake starts the
+/// sequence again, see [`super::retry`].
 pub const MAX_MISSING_REPROBES: u8 = 4;
 
 /// Delay before showing the loading picture skeleton so fast loads (< 120 ms)
@@ -888,6 +892,12 @@ impl ImageEntry {
     pub(super) fn can_start_decode(&mut self, now: Instant) -> bool {
         self.prune_expired_decodes(now);
         self.recent_decodes.iter().any(Option::is_none)
+    }
+
+    /// The time at which the per-picture rate permits one more request.
+    pub(super) fn next_request_slot_at(&self) -> Option<Instant> {
+        let oldest = self.recent_decodes.iter().flatten().min()?;
+        oldest.checked_add(REDECODE_WINDOW)
     }
 
     pub(super) fn record_decode_started(&mut self, now: Instant) {

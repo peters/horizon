@@ -16,9 +16,10 @@ use horizon_core::conversation_assets::{
 use horizon_core::picture::PreviewPicture;
 
 use super::blocks::{ORDERED_MARKER_GAP, ordered_marker_col_width};
+use super::image_budget::{MAX_REDECODES_PER_IMAGE_PER_WINDOW, REDECODE_WINDOW};
 use super::image_cache::{
     ConversationImageCache, DEFAULT_IMAGE_TEXTURE_BUDGET_BYTES, ImageDecodeBackend, MAX_CACHED_IMAGE_ENTRIES,
-    MAX_UPLOADED_TEXTURES,
+    MAX_MISSING_REPROBES, MAX_UPLOADED_TEXTURES,
 };
 use super::inline::build_inlines_job;
 use super::{ConversationView, ConversationViewOptions};
@@ -281,6 +282,266 @@ fn missing_image_reprobes_on_bounded_schedule_and_refused_never_reprobes() {
         "Refused paths must never re-probe on timer or document revision"
     );
     assert_eq!(cache.failure(&refused_asset), Some(ImageLoadFailure::Refused));
+}
+
+fn missing_picture_fixture(
+    name: &str,
+    ctx: &Context,
+) -> (
+    AssetRef,
+    Arc<Mutex<StubState>>,
+    Arc<Mutex<Instant>>,
+    ConversationImageCache,
+) {
+    let asset = AssetRef::new(name);
+    let state = Arc::new(Mutex::new(StubState {
+        specs: [(asset.clone(), Err(ImageLoadFailure::Missing))].into_iter().collect(),
+        outcomes: VecDeque::new(),
+        probes: 0,
+    }));
+    let wake_ctx = ctx.clone();
+    let backend = StubBackend {
+        state: Arc::clone(&state),
+        wake: Some(Arc::new(move || wake_ctx.request_repaint())),
+    };
+    let now = Arc::new(Mutex::new(Instant::now()));
+    let clock_ref = Arc::clone(&now);
+    let cache = ConversationImageCache::with_backend_and_clock(
+        ConversationAssetRoots::default(),
+        Box::new(backend),
+        Box::new(move || *clock_ref.lock().expect("clock")),
+        DEFAULT_IMAGE_TEXTURE_BUDGET_BYTES,
+        MAX_UPLOADED_TEXTURES,
+        2,
+        MAX_CACHED_IMAGE_ENTRIES,
+    );
+    (asset, state, now, cache)
+}
+
+/// An agent names a picture in a streamed reply before it writes the file. Each streamed
+/// part is a new document revision. The number of revisions must not stop the re-probes.
+#[test]
+fn missing_image_loads_after_more_revision_advances_than_the_reprobe_limit() {
+    let ctx = test_ctx();
+    let (asset, state, now, mut cache) = missing_picture_fixture("tide_chart.png", &ctx);
+    let mut view = ConversationView::new(413);
+
+    let mut revision = 1_u64;
+    for _ in 0..4 {
+        let _ = run_frame(&ctx, &mut view, &image_doc(&["tide_chart.png"], revision), &mut cache);
+    }
+    assert_eq!(cache.failure(&asset), Some(ImageLoadFailure::Missing));
+    assert_eq!(state.lock().expect("lock").probes, 1);
+
+    let streamed_parts = u64::from(MAX_MISSING_REPROBES) * 3;
+    for part in 1..=streamed_parts {
+        *now.lock().expect("clock") += Duration::from_millis(700);
+        revision += 1;
+        let doc = image_doc(&["tide_chart.png"], revision);
+        for _ in 0..3 {
+            let _ = run_frame(&ctx, &mut view, &doc, &mut cache);
+        }
+        assert_eq!(
+            state.lock().expect("lock").probes,
+            1 + part,
+            "each new document revision sends one re-probe"
+        );
+        assert_eq!(cache.failure(&asset), Some(ImageLoadFailure::Missing));
+    }
+
+    state.lock().expect("lock").specs.insert(asset.clone(), Ok([64, 48]));
+    *now.lock().expect("clock") += Duration::from_millis(700);
+    let doc = image_doc(&["tide_chart.png"], revision + 1);
+    let mut delay = Duration::MAX;
+    for _ in 0..4 {
+        delay = run_frame(&ctx, &mut view, &doc, &mut cache);
+    }
+    assert_eq!(cache.failure(&asset), None, "the re-probe must find the file");
+    // The re-probes filled the rate window, so the decode waits for the next slot. Until
+    // then each frame must ask for the next one: no frame from a different cause is necessary.
+    let mut waited = Duration::ZERO;
+    while !cache.has_uploaded_texture(&asset) && waited <= REDECODE_WINDOW {
+        assert!(
+            delay > Duration::ZERO && delay <= REDECODE_WINDOW,
+            "the cache must ask for a repaint while the decode waits for the rate, got {delay:?}"
+        );
+        *now.lock().expect("clock") += delay;
+        waited += delay;
+        for _ in 0..4 {
+            delay = run_frame(&ctx, &mut view, &doc, &mut cache);
+        }
+    }
+    assert!(
+        cache.has_uploaded_texture(&asset),
+        "the picture must load on the first revision after the file exists"
+    );
+    assert_eq!(cache.failure(&asset), None);
+}
+
+/// The per-picture rate refuses the re-probe of the last revision. The cache must send it
+/// when the rate permits, without a frame from a different cause.
+#[test]
+fn missing_image_probes_the_last_revision_after_the_rate_limit_delay() {
+    let ctx = test_ctx();
+    let (asset, state, now, mut cache) = missing_picture_fixture("tide_map.png", &ctx);
+    let mut view = ConversationView::new(414);
+
+    // All revisions arrive at one time. The rate does not count the initial probe, so the
+    // re-probes of the subsequent revisions fill the rate window.
+    let mut revision = 0_u64;
+    for _ in 0..=MAX_REDECODES_PER_IMAGE_PER_WINDOW {
+        revision += 1;
+        let doc = image_doc(&["tide_map.png"], revision);
+        for _ in 0..3 {
+            let _ = run_frame(&ctx, &mut view, &doc, &mut cache);
+        }
+    }
+    let probes_in_window = 1 + u64::from(MAX_REDECODES_PER_IMAGE_PER_WINDOW);
+    assert_eq!(state.lock().expect("lock").probes, probes_in_window);
+
+    // The file is written, then the last revision arrives while the rate window is full.
+    state.lock().expect("lock").specs.insert(asset.clone(), Ok([64, 48]));
+    let last_doc = image_doc(&["tide_map.png"], revision + 1);
+    let mut delay = Duration::MAX;
+    for _ in 0..4 {
+        delay = run_frame(&ctx, &mut view, &last_doc, &mut cache);
+    }
+    assert_eq!(
+        state.lock().expect("lock").probes,
+        probes_in_window,
+        "the rate limit must refuse the re-probe now"
+    );
+    assert_eq!(cache.failure(&asset), Some(ImageLoadFailure::Missing));
+    assert!(
+        delay > Duration::ZERO && delay <= REDECODE_WINDOW,
+        "the cache must ask for one repaint at the end of the rate window, got {delay:?}"
+    );
+
+    *now.lock().expect("clock") += delay;
+    for _ in 0..4 {
+        let _ = run_frame(&ctx, &mut view, &last_doc, &mut cache);
+    }
+    assert!(
+        cache.has_uploaded_texture(&asset),
+        "the last revision must be probed when the rate permits"
+    );
+}
+
+fn run_frame_at(
+    ctx: &Context,
+    view: &mut ConversationView,
+    doc: &ConversationDocument,
+    cache: &mut ConversationImageCache,
+    time_secs: f64,
+) -> Duration {
+    let output = ctx
+        .run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 600.0))),
+                time: Some(time_secs),
+                ..RawInput::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = view.show_with_embed_painter(ui, doc, ConversationViewOptions::default(), cache);
+                });
+            },
+        )
+        .discard_textures();
+    output
+        .viewport_output
+        .values()
+        .map(|vp| vp.repaint_delay)
+        .min()
+        .unwrap_or(Duration::MAX)
+}
+
+/// With reduced motion the loading placeholder comes to rest. When the re-probes filled the
+/// rate window, the first decode must not wait for a frame from a different cause.
+#[test]
+fn found_image_decodes_after_the_rate_limit_delay_with_reduced_motion() {
+    let ctx = test_ctx();
+    ctx.all_styles_mut(|style| style.animation_time = 0.0);
+    let (asset, state, now, mut cache) = missing_picture_fixture("tide_gauge.png", &ctx);
+    let mut view = ConversationView::new(416);
+
+    // The file is written before the last of the revisions that fill the rate window.
+    let mut time_secs = 0.0_f64;
+    for revision in 1..=1 + u64::from(MAX_REDECODES_PER_IMAGE_PER_WINDOW) {
+        if revision == 1 + u64::from(MAX_REDECODES_PER_IMAGE_PER_WINDOW) {
+            state.lock().expect("lock").specs.insert(asset.clone(), Ok([64, 48]));
+        }
+        let doc = image_doc(&["tide_gauge.png"], revision);
+        for _ in 0..3 {
+            time_secs += 0.01;
+            let _ = run_frame_at(&ctx, &mut view, &doc, &mut cache, time_secs);
+        }
+    }
+    assert_eq!(cache.failure(&asset), None, "the last re-probe must find the file");
+    assert!(
+        !cache.has_uploaded_texture(&asset),
+        "the rate limit must delay the decode"
+    );
+
+    // Let the loading placeholder come to rest, then read the repaint that stays.
+    let doc = image_doc(&["tide_gauge.png"], 1 + u64::from(MAX_REDECODES_PER_IMAGE_PER_WINDOW));
+    let mut delay = Duration::ZERO;
+    for _ in 0..8 {
+        time_secs += 0.2;
+        delay = run_frame_at(&ctx, &mut view, &doc, &mut cache, time_secs);
+    }
+    assert!(!cache.has_uploaded_texture(&asset));
+    assert!(
+        delay > Duration::from_millis(500) && delay <= REDECODE_WINDOW,
+        "only the repaint at the end of the rate window must stay, got {delay:?}"
+    );
+
+    *now.lock().expect("clock") += delay;
+    for _ in 0..4 {
+        time_secs += 0.2;
+        let _ = run_frame_at(&ctx, &mut view, &doc, &mut cache, time_secs);
+    }
+    assert!(
+        cache.has_uploaded_texture(&asset),
+        "the picture must be decoded when the rate permits"
+    );
+}
+
+/// A document that does not change, with a file that never exists, does bounded work:
+/// the re-probes stop at the limit and no frame asks for a repaint.
+#[test]
+fn missing_image_with_unchanged_document_does_bounded_work() {
+    let ctx = test_ctx();
+    let (asset, state, now, mut cache) = missing_picture_fixture("never_written.png", &ctx);
+    let mut view = ConversationView::new(415);
+    let doc = image_doc(&["never_written.png"], 1);
+
+    for _ in 0..4 {
+        let _ = run_frame(&ctx, &mut view, &doc, &mut cache);
+    }
+    for round in 0..u64::from(MAX_MISSING_REPROBES) * 4 {
+        *now.lock().expect("clock") += Duration::from_secs(120);
+        let mut delay = Duration::ZERO;
+        for _ in 0..4 {
+            delay = run_frame(&ctx, &mut view, &doc, &mut cache);
+        }
+        assert_eq!(
+            delay,
+            Duration::MAX,
+            "round {round}: a missing picture asks for no repaint"
+        );
+        let expected = 1 + (round + 1).min(u64::from(MAX_MISSING_REPROBES));
+        assert_eq!(state.lock().expect("lock").probes, expected, "round {round}");
+    }
+    assert_eq!(cache.failure(&asset), Some(ImageLoadFailure::Missing));
+
+    // The limit does not make the failure permanent: a new revision probes again.
+    state.lock().expect("lock").specs.insert(asset.clone(), Ok([64, 48]));
+    let doc_rev2 = image_doc(&["never_written.png"], 2);
+    for _ in 0..4 {
+        let _ = run_frame(&ctx, &mut view, &doc_rev2, &mut cache);
+    }
+    assert!(cache.has_uploaded_texture(&asset));
 }
 
 #[test]

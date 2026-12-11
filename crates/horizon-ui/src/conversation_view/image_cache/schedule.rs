@@ -13,10 +13,18 @@ use super::super::image_budget::{
     MAX_DECODE_REQUESTS_PER_FRAME, PlannedImageTarget, VisibleImageDemand, plan_visible_targets,
     should_redecode_for_target,
 };
-use super::entry::{
-    MAX_MISSING_REPROBES, MAX_SELF_SCHEDULED_TRANSIENT_RETRIES, MotionMode, PictureDimensions, repaint_policy_for,
-};
+use super::entry::{MAX_SELF_SCHEDULED_TRANSIENT_RETRIES, MotionMode, PictureDimensions, repaint_policy_for};
+use super::retry::{RetryCause, RetryDecision, retry_decision};
 use super::{ConversationImageCache, EntryJobState, ImageEntry, ImageSubmitRefusal, MAX_IN_FLIGHT_DECODES};
+
+/// Ask for one repaint at the time when the per-picture rate permits the next request.
+fn repaint_at_request_slot(ctx: Option<&egui::Context>, entry: &ImageEntry, now: Instant) {
+    if let Some(ctx) = ctx
+        && let Some(slot_at) = entry.next_request_slot_at()
+    {
+        ctx.request_repaint_after(slot_at.saturating_duration_since(now));
+    }
+}
 
 impl ConversationImageCache {
     /// Upload ready decoded textures for visible assets after the full visible set
@@ -251,7 +259,7 @@ impl ConversationImageCache {
     }
 
     /// `RetryDue`: retry a visible `RetryWait`, `Missing` or `SubmitRefused`
-    /// entry when its wait ended or the document revision advanced.
+    /// entry when [`retry_decision`] says so and the request limits permit it.
     fn retry_failed_entry_if_due(&mut self, asset: &AssetRef, now: Instant, doc_revision: u64, in_flight: &mut usize) {
         if !self.probe_budget_allows(*in_flight) {
             return;
@@ -259,50 +267,31 @@ impl ConversationImageCache {
         let Some(entry) = self.entries.get_mut(asset) else {
             return;
         };
-        let (retry_at, failed_at_revision, missing_retries) = match entry.job {
-            EntryJobState::RetryWait {
-                retry_at,
-                failed_at_revision,
-            } => (retry_at, failed_at_revision, None),
-            EntryJobState::Missing {
-                retry_at,
-                failed_at_revision,
-                missing_retries,
-            } => {
-                if missing_retries >= MAX_MISSING_REPROBES {
-                    return;
+        let (cause, missing_sequence) = match retry_decision(&entry.job, doc_revision, now) {
+            RetryDecision::Rest => return,
+            RetryDecision::TransientWait { until } => {
+                if entry.transient_attempts < MAX_SELF_SCHEDULED_TRANSIENT_RETRIES
+                    && let Some(ctx) = &self.frame_ctx
+                {
+                    ctx.request_repaint_after(until.saturating_duration_since(now));
                 }
-                (retry_at, failed_at_revision, Some(missing_retries))
+                return;
             }
-            EntryJobState::SubmitRefused { failed_at_revision, .. } => {
-                if doc_revision == failed_at_revision {
-                    return;
-                }
+            RetryDecision::Resubmit => {
                 entry.job = EntryJobState::Idle;
                 return;
             }
-            EntryJobState::Idle
-            | EntryJobState::Probing { .. }
-            | EntryJobState::ReprobingMissing { .. }
-            | EntryJobState::Decoding { .. }
-            | EntryJobState::ReadyToUpload { .. }
-            | EntryJobState::WaitingForBudget
-            | EntryJobState::WaitingForCapacity
-            | EntryJobState::Failed(_) => return,
+            RetryDecision::ResendTransient { cause } => (cause, None),
+            RetryDecision::ReprobeMissing { cause, sequence } => (cause, Some(sequence)),
         };
-        if doc_revision == failed_at_revision && now < retry_at {
-            if missing_retries.is_none()
-                && entry.transient_attempts < MAX_SELF_SCHEDULED_TRANSIENT_RETRIES
-                && let Some(ctx) = &self.frame_ctx
-            {
-                ctx.request_repaint_after(retry_at.saturating_duration_since(now));
+        if !entry.can_start_decode(now) {
+            // The retry stays due. A new revision must not wait for an unrelated frame.
+            if cause == RetryCause::NewRevision {
+                repaint_at_request_slot(self.frame_ctx.as_ref(), entry, now);
             }
             return;
         }
-        if !entry.can_start_decode(now) {
-            return;
-        }
-        if missing_retries.is_none() && entry.known_size.is_some() {
+        if missing_sequence.is_none() && entry.known_size.is_some() {
             // The size is known: the decode scheduling of this frame sends the retry.
             entry.job = EntryJobState::Idle;
             return;
@@ -315,13 +304,13 @@ impl ConversationImageCache {
         ) {
             Ok(cancel) => cancel,
             Err(ImageSubmitRefusal::CapacityFull) => {
-                if missing_retries.is_none() {
+                if missing_sequence.is_none() {
                     entry.job = EntryJobState::WaitingForCapacity;
                 }
                 return;
             }
             Err(ImageSubmitRefusal::Final(failure)) => {
-                if missing_retries.is_none() {
+                if missing_sequence.is_none() {
                     let on_screen = self
                         .visible_this_frame
                         .get(asset)
@@ -333,10 +322,10 @@ impl ConversationImageCache {
         };
         entry.record_decode_started(now);
         let requested_max_side = self.backend.max_deliverable_side();
-        entry.job = match missing_retries {
+        entry.job = match missing_sequence {
             Some(missing_retries) => EntryJobState::ReprobingMissing {
                 cancel,
-                missing_retries: missing_retries.saturating_add(1),
+                missing_retries,
                 requested_max_side,
             },
             None => EntryJobState::Probing {
@@ -601,6 +590,10 @@ impl ConversationImageCache {
             return false;
         };
         if !entry.can_start_decode(now) {
+            // The first decode stays due. It must not wait for an unrelated frame.
+            if entry.uploaded.is_none() {
+                repaint_at_request_slot(self.frame_ctx.as_ref(), entry, now);
+            }
             return false;
         }
         let cancel = match self.backend.submit(

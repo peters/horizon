@@ -327,7 +327,7 @@ fn typed_failure_labels_and_resting_states_cover_every_reason_with_zero_idle_rep
 }
 
 #[test]
-fn missing_reprobes_stop_at_max_missing_reprobes_until_wake() {
+fn missing_wait_reprobes_stop_at_max_missing_reprobes_until_wake_or_new_revision() {
     let asset = AssetRef::new("missing-bare-clip.gif");
     let backend = ScriptedBackend::new(true, ImageLoadFailure::RequestRefused);
     let clock = Arc::new(Mutex::new(Instant::now()));
@@ -335,47 +335,69 @@ fn missing_reprobes_stop_at_max_missing_reprobes_until_wake() {
     let ctx = setup_ctx();
     let mut view = ConversationView::new(9304);
     let viewport = Vec2::new(720.0, 520.0);
-
-    for round in 0..=u64::from(MAX_MISSING_REPROBES) {
-        let mut doc = single_image_doc(&asset, 0, 0);
-        doc.revision = round + 1;
-        let _ = run_frame_with_output(&ctx, &mut view, &doc, &mut cache, viewport);
+    let series = usize::from(MAX_MISSING_REPROBES);
+    let fail_missing = |backend: &ScriptedBackend| {
         backend.push_outcome(ImageWorkerOutcome {
             generation: 1,
             asset: asset.clone(),
             result: Err(ImageLoadFailure::Missing),
         });
+    };
+
+    // The document does not change: the initial probe, then one sequence of re-probes.
+    let doc = single_image_doc(&asset, 0, 0);
+    for _ in 0..=series {
+        let _ = run_frame_with_output(&ctx, &mut view, &doc, &mut cache, viewport);
+        fail_missing(&backend);
         let _ = run_frame_with_output(&ctx, &mut view, &doc, &mut cache, viewport);
         *clock.lock().expect("clock") += missing_reprobe_interval(4) + Duration::from_secs(60);
     }
     assert_eq!(
         backend.submit_count(),
-        usize::from(MAX_MISSING_REPROBES) + 1,
+        series + 1,
         "missing bare-name file must run initial probe plus MAX_MISSING_REPROBES re-probes"
     );
-
-    for extra in 1..=5u64 {
+    for _ in 0..5 {
         *clock.lock().expect("clock") += Duration::from_secs(300);
-        let mut doc = single_image_doc(&asset, 0, 0);
-        doc.revision = 100 + extra;
         let (_, out) = run_frame_with_output(&ctx, &mut view, &doc, &mut cache, viewport);
         assert_idle_repaint_delay(&out, "capped missing entry must rest idle");
     }
     assert_eq!(
         backend.submit_count(),
-        usize::from(MAX_MISSING_REPROBES) + 1,
-        "missing bare-name file must not re-probe after reaching MAX_MISSING_REPROBES"
+        series + 1,
+        "the end of a wait must not re-probe after MAX_MISSING_REPROBES"
     );
 
+    // A wake starts the sequence again: one probe now, then the rest of the sequence.
     cache.wake_transient_retries();
-    let mut doc = single_image_doc(&asset, 0, 0);
-    doc.revision = 200;
-    let _ = run_frame_with_output(&ctx, &mut view, &doc, &mut cache, viewport);
+    for _ in 0..series + 2 {
+        let _ = run_frame_with_output(&ctx, &mut view, &doc, &mut cache, viewport);
+        fail_missing(&backend);
+        let _ = run_frame_with_output(&ctx, &mut view, &doc, &mut cache, viewport);
+        *clock.lock().expect("clock") += missing_reprobe_interval(4) + Duration::from_secs(60);
+    }
     assert_eq!(
         backend.submit_count(),
-        usize::from(MAX_MISSING_REPROBES) + 2,
-        "reconnect wake must allow one fresh probe"
+        2 * series + 1,
+        "a wake must permit one new sequence of re-probes"
     );
+
+    // A new document revision does the same, also after the limit.
+    let mut next_doc = single_image_doc(&asset, 0, 0);
+    next_doc.revision = doc.revision + 1;
+    for _ in 0..series + 2 {
+        let _ = run_frame_with_output(&ctx, &mut view, &next_doc, &mut cache, viewport);
+        fail_missing(&backend);
+        let _ = run_frame_with_output(&ctx, &mut view, &next_doc, &mut cache, viewport);
+        *clock.lock().expect("clock") += missing_reprobe_interval(4) + Duration::from_secs(60);
+    }
+    assert_eq!(
+        backend.submit_count(),
+        3 * series + 1,
+        "a new document revision must permit one new sequence of re-probes"
+    );
+    let (_, out) = run_frame_with_output(&ctx, &mut view, &next_doc, &mut cache, viewport);
+    assert_idle_repaint_delay(&out, "capped missing entry must rest idle after a new revision");
 }
 
 struct ThreeEmbedFixture {

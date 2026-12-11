@@ -490,10 +490,13 @@ untrusted input.
   active GPU/egui `max_texture_side`, remembers failures without re-probing
   every frame inside a bounded entry table (`MAX_CACHED_IMAGE_ENTRIES = 512`)
   without evicting visible failure entries (re-probing only visible `Missing`
-  entries off the UI thread when `doc.revision` advances or after bounded
-  exponential backoff from `2 s` to `30 s` on active frames, subject to the
-  sliding per-image rate limit and never requesting idle repaints; `Refused`
-  entries are never re-probed unless panel roots change), and evicts only
+  entries off the UI thread on each `doc.revision` advance, or at most
+  `MAX_MISSING_REPROBES` (`4`) times in sequence after bounded exponential
+  backoff from `2 s` to `30 s` on active frames, subject to the sliding
+  per-image rate limit and requesting no repaint at rest; when that rate limit
+  delays the re-probe of a new revision, the cache requests one repaint at the
+  end of the rate window; `Refused` entries are never re-probed unless panel
+  roots change), and evicts only
   off-screen least-recently-used textures (never a texture drawn in the current
   or previous frame) to stay within both `DEFAULT_IMAGE_TEXTURE_BUDGET_BYTES`
   (64 MiB) and `MAX_UPLOADED_TEXTURES` (128). When the visible set exceeds the byte budget,
