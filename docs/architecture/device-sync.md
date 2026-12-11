@@ -1260,8 +1260,28 @@ never trusts the home or hub, keeps at most two chunks in memory by sending
 `ConversationFileChunkAck` only after the consumer takes each chunk, queues up
 to `8` waiting requests (`Busy` above `8`), enforces `45 s` idle and `30 min`
 total timeouts, sends `ConversationFileCancel` on `cancel()` or `Drop`, and
-never blocks the UI thread or writes to disk. Away-side file saving and
-Conversation UI rows are a later change.
+never blocks the UI thread or writes to disk.
+
+The away-side save engine and automatic-save decision live in
+`crates/horizon-core/src/sync/conversation_file_save/`. `conversation_files_folder`
+resolves `Downloads/Horizon` from the shared `downloads_folder` helper in
+`horizon-core`. `start_conversation_file_save` takes an existing
+`ConversationFileFetchHandle` (so the 1-active plus 8-queued engine limit bounds
+live `sync-file-save` threads to 9), sanitizes the untrusted embed asset text
+to at most 120 UTF-8 bytes, streams chunks into a private `0600`
+`.horizon-<uuid>.part` file in a non-symlink target folder (`0700` when
+created), calls `sync_all`, checks that the on-disk byte count matches
+`total_size`, reserves the first free final name (`name.ext`, `name (2).ext`,
+up to 1000 tries, `create_new`, `0600`), and renames the part file over that
+reservation. It never replaces an existing entry, never sets an execute bit,
+never opens or runs the file, never logs a file name or path, cleans up part
+files on failure, cancel, or drop, and removes stale regular part files older
+than one day (at most 64 entries) on start. `ConversationFileAutoSaveState`
+decides `SaveAutomatically`, `OfferDownload`, or `NoSupport` with no I/O,
+enforcing per-epoch `(asset, size)` deduplication and per-panel run limits of
+20 files and 256 MiB across at most 256 tracked panels. Nothing in `horizon-ui`
+calls the save engine yet; Conversation UI rows and the setting are a later
+change.
 
 ## Consequences
 

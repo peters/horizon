@@ -20,12 +20,12 @@ transfer of such a file from a home to an away device.
 ## 2. Applicability
 
 - Candidate: any build that changes the `conversation-files-v1` wire types,
-  their sanitizers, the home file service, the hub relay, or the away client
-  engine.
+  their sanitizers, the home file service, the hub relay, the away client
+  engine, or the away save engine.
 - Platforms: Linux and macOS. The tasks are automated checks.
-- This procedure does not test: away-side disk saving, Conversation UI rows, or
-  a transfer between two physical computers. The change that adds the away save
-  engine and UI adds those tasks.
+- This procedure does not test: Conversation UI rows, the automatic-save
+  setting, or a transfer between two physical computers. The change that adds
+  the UI rows and the setting adds those tasks.
 
 ## 3. Equipment and preconditions
 
@@ -145,10 +145,31 @@ transfer of such a file from a home to an away device.
    pacing and size errors, disconnect ends, and old hub or old home capability
    gates.
 
+### 5.7 CONVO-FILE-07: Away save engine and automatic-save decision
+
+1. Run the away save engine, automatic-save decision, and Downloads helper
+   tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- conversation_file_save
+   cargo nextest run --locked -p horizon-core -- conversation_file_auto_save
+   cargo nextest run --locked -p horizon-core -- downloads_folder_reads_xdg_user_dirs_and_falls_back_to_downloads
+   ```
+
+   Result: All 23 tests pass. The output proves safe file name sanitization,
+   private `0600` part-file writes and `0700` folder creation, collision
+   numbering without replacement of files, symlinks, or folders, stale part
+   cleanup capped at 64 entries, refusal of symlink target folders, worker
+   streaming for empty and multi-chunk files, engine error and short-count
+   cleanup, cancel and drop cleanup, 10 Hz progress wake rate limit with
+   unconditional final wake, the 9-thread bound (`Busy` on the tenth request),
+   and every automatic-save decision rule, epoch reset, and map bound.
+
 ## 6. Pass criteria
 
-- Each test of task 5.1 to task 5.6 passes.
-- The six tests of task 5.1 and the nine tests of task 5.3 are in the output.
+- Each test of task 5.1 to task 5.7 passes.
+- The six tests of task 5.1, the nine tests of task 5.3, and the 23 tests of
+  task 5.7 are in the output.
 
 ## 7. Cleanup
 
