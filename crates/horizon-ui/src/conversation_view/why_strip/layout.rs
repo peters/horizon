@@ -15,6 +15,9 @@ use super::plan::{
     STRIP_RIGHT_ITEM_GAP, STRIP_WORD_TEXT_GAP, StripLaneStatus, build_plan_section, compute_ticks_geometry,
     lane_state_word_color, select_strip_lane_status,
 };
+use super::started_with::{
+    CachedStartedWithSection, GoalFingerprint, StartedWithBuildParams, build_started_with_section,
+};
 use super::{
     EDGE_BAR_WIDTH, LABEL_ASKED_YOU, LABEL_EARLIER, LABEL_GO_TO_MESSAGE, LABEL_JUMP, LABEL_WHY, MIN_CONTENT_WIDTH,
     SHEET_HEADING_GAP, SHEET_JUMP_GAP, SHEET_PAD_X, SHEET_PAD_Y, SHEET_QUOTE_PAD_X, SHEET_QUOTE_PAD_Y, SHEET_ROW_GAP,
@@ -57,6 +60,7 @@ pub(super) struct SheetLayoutKey {
     pub theme: ResolvedTheme,
     pub atlas_epoch: u64,
     pub loaded_mask: u16,
+    pub goal_fingerprint: GoalFingerprint,
 }
 
 pub(super) struct CachedEarlierRow {
@@ -73,6 +77,7 @@ pub(super) struct SheetLayoutCache {
     pub content_width: f32,
     pub why_col_width: f32,
     pub two_columns: bool,
+    pub started_with_section: Option<CachedStartedWithSection>,
     pub why_heading: Arc<Galley>,
     pub quote_galley: Arc<Galley>,
     pub quote_box_size: Vec2,
@@ -102,6 +107,8 @@ pub(super) struct StripLayoutParams<'a> {
 pub(super) struct SheetLayoutParams<'a> {
     pub sheet_width: f32,
     pub summary: &'a Arc<WhySummary>,
+    pub sanitized_goal: &'a str,
+    pub goal_fingerprint: GoalFingerprint,
     pub doc_revision: u64,
     pub stream_epoch: u64,
     pub loaded_mask: u16,
@@ -432,6 +439,7 @@ pub(super) fn sheet_layout_key(ui: &Ui, p: &SheetLayoutParams<'_>) -> SheetLayou
         theme: p.resolved_theme,
         atlas_epoch: p.atlas_epoch,
         loaded_mask: p.loaded_mask,
+        goal_fingerprint: p.goal_fingerprint,
     }
 }
 
@@ -458,6 +466,19 @@ pub(super) fn build_sheet_layout(ui: &Ui, key: SheetLayoutKey, p: &SheetLayoutPa
     let quote_font = FontId::proportional((13.5 * zoom).max(9.5));
     let body_font = FontId::proportional((12.5 * zoom).max(9.0));
 
+    let built_started_with = build_started_with_section(&StartedWithBuildParams {
+        painter,
+        summary: p.summary,
+        sanitized_goal: p.sanitized_goal,
+        loaded_mask: p.loaded_mask,
+        column_width: why_col_width,
+        heading_font: &heading_font,
+        body_font: &body_font,
+        zoom,
+        palette: p.palette,
+    });
+    let started_with_section = built_started_with.section;
+
     let why_heading = painter.layout_no_wrap(LABEL_WHY.to_owned(), heading_font.clone(), p.palette.dim_label);
     let quote_galley = painter.layout_job(wrapped_text_job(
         &format!("«{}»", newest.text),
@@ -477,9 +498,16 @@ pub(super) fn build_sheet_layout(ui: &Ui, key: SheetLayoutKey, p: &SheetLayoutPa
         .then(|| painter.layout_no_wrap(LABEL_GO_TO_MESSAGE.to_owned(), body_font.clone(), p.palette.accent));
 
     let earlier = p.summary.earlier();
-    let earlier_heading = (!earlier.is_empty())
+    let earlier_rows = build_earlier_rows(
+        painter,
+        earlier,
+        built_started_with.skip_earlier_index,
+        why_col_width,
+        &body_font,
+        p,
+    );
+    let earlier_heading = (!earlier_rows.is_empty())
         .then(|| painter.layout_no_wrap(LABEL_EARLIER.to_owned(), heading_font, p.palette.dim_label));
-    let earlier_rows = build_earlier_rows(painter, earlier, why_col_width, &body_font, p);
 
     let plan_section = p.summary.lane.as_ref().map(|lane| {
         build_plan_section(&PlanLayoutBuildParams {
@@ -496,6 +524,7 @@ pub(super) fn build_sheet_layout(ui: &Ui, key: SheetLayoutKey, p: &SheetLayoutPa
         pad_y,
         zoom,
         &SheetMeasuredParts {
+            started_with_height: started_with_section.as_ref().map(|section| section.total_height),
             why_heading: &why_heading,
             quote_box_size,
             answers_galley: answers_galley.as_ref(),
@@ -513,6 +542,7 @@ pub(super) fn build_sheet_layout(ui: &Ui, key: SheetLayoutKey, p: &SheetLayoutPa
         content_width,
         why_col_width,
         two_columns,
+        started_with_section,
         why_heading,
         quote_galley,
         quote_box_size,
@@ -530,6 +560,7 @@ pub(super) fn build_sheet_layout(ui: &Ui, key: SheetLayoutKey, p: &SheetLayoutPa
 fn build_earlier_rows(
     painter: &egui::Painter,
     earlier: &[WhyAsk],
+    skip_index: Option<usize>,
     content_width: f32,
     body_font: &FontId,
     p: &SheetLayoutParams<'_>,
@@ -546,6 +577,9 @@ fn build_earlier_rows(
     let jump_gap = SHEET_JUMP_GAP * zoom;
     let mut rows = Vec::with_capacity(earlier.len());
     for (offset, ask) in earlier.iter().enumerate() {
+        if skip_index == Some(offset) {
+            continue;
+        }
         let bit_index = offset + 1;
         let loaded = bit_index < 16 && (loaded_mask & (1u16 << bit_index)) != 0;
         let jump_galley =
@@ -575,6 +609,7 @@ fn build_earlier_rows(
 }
 
 struct SheetMeasuredParts<'a> {
+    started_with_height: Option<f32>,
     why_heading: &'a Galley,
     quote_box_size: Vec2,
     answers_galley: Option<&'a Arc<Galley>>,
@@ -590,6 +625,7 @@ fn compute_sheet_content_height(pad_y: f32, zoom: f32, parts: &SheetMeasuredPart
     let section_gap = SHEET_SECTION_GAP * zoom;
     let row_gap = SHEET_ROW_GAP * zoom;
 
+    let started_with_height = parts.started_with_height.map_or(0.0, |height| height + section_gap);
     let mut why_height = parts.why_heading.size().y + heading_gap + parts.quote_box_size.y;
     if let Some(ans) = parts.answers_galley {
         why_height += heading_gap + ans.size().y;
@@ -610,9 +646,9 @@ fn compute_sheet_content_height(pad_y: f32, zoom: f32, parts: &SheetMeasuredPart
     }
 
     let inner_height = match (parts.plan_height, parts.two_columns) {
-        (Some(plan_h), true) => (why_height + earlier_height).max(plan_h),
-        (Some(plan_h), false) => why_height + section_gap + plan_h + earlier_height,
-        (None, _) => why_height + earlier_height,
+        (Some(plan_h), true) => (started_with_height + why_height + earlier_height).max(plan_h),
+        (Some(plan_h), false) => started_with_height + why_height + section_gap + plan_h + earlier_height,
+        (None, _) => started_with_height + why_height + earlier_height,
     };
     pad_y + inner_height + pad_y
 }

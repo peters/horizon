@@ -20,6 +20,9 @@ use super::plan::{
     CachedStripLaneRight, PlanPalette, SHEET_COL_GAP, STRIP_RIGHT_ITEM_GAP, STRIP_WORD_TEXT_GAP, TICK_RADIUS,
     paint_plan_section,
 };
+#[cfg(test)]
+use super::started_with::StartedWithPaintProbe;
+use super::started_with::paint_started_with_section;
 use super::{
     EDGE_BAR_WIDTH, LABEL_GO_TO_MESSAGE, SHEET_HEADING_GAP, SHEET_PAD_X, SHEET_PAD_Y, SHEET_QUOTE_PAD_X,
     SHEET_QUOTE_PAD_Y, SHEET_QUOTE_RADIUS, SHEET_ROW_GAP, SHEET_ROW_PAD_X, SHEET_SECTION_GAP, STRIP_CHEVRON_BOX,
@@ -52,8 +55,10 @@ pub(super) struct StripPaintProbe {
 #[cfg(test)]
 #[derive(Default)]
 pub(super) struct SheetPaintProbe {
+    pub started_with: StartedWithPaintProbe,
     pub quote_box_rect: Option<Rect>,
     pub go_to_message_rect: Option<Rect>,
+    pub earlier_heading_shown: bool,
     pub earlier_rows: Vec<(BlockId, Rect, bool)>,
     pub plan: PlanSheetPaintProbe,
     pub two_columns: bool,
@@ -371,10 +376,24 @@ pub(super) fn paint_sheet_contents(
     let alloc_w = (cache.content_width + pad_x * 2.0).max(ui.available_width());
     let (canvas_rect, _) = ui.allocate_exact_size(vec2(alloc_w, cache.content_height), Sense::hover());
     let x = canvas_rect.min.x + pad_x;
-    let mut y = paint_sheet_why_section(
+    let mut y = canvas_rect.min.y + pad_y;
+    if let Some(started_with) = &cache.started_with_section {
+        y = paint_started_with_section(
+            ui,
+            started_with,
+            pos2(x, y),
+            cache.why_col_width,
+            ctx,
+            outcome,
+            #[cfg(test)]
+            &mut probe.started_with,
+        );
+        y += section_gap;
+    }
+    y = paint_sheet_why_section(
         ui,
         cache,
-        pos2(x, canvas_rect.min.y + pad_y),
+        pos2(x, y),
         ctx,
         outcome,
         #[cfg(test)]
@@ -403,6 +422,10 @@ pub(super) fn paint_sheet_contents(
     }
 
     if let Some(earlier_heading) = &cache.earlier_heading {
+        #[cfg(test)]
+        {
+            probe.earlier_heading_shown = true;
+        }
         y += section_gap;
         ui.painter()
             .galley(pos2(x, y), Arc::clone(earlier_heading), Color32::TRANSPARENT);
@@ -617,7 +640,7 @@ fn paint_earlier_rows(
     }
 }
 
-fn is_link_activated(response: &egui::Response, rect: Rect, ctx: &SheetPaintCtx<'_>) -> bool {
+pub(super) fn is_link_activated(response: &egui::Response, rect: Rect, ctx: &SheetPaintCtx<'_>) -> bool {
     let pointer_click =
         ctx.pointer_interactive && exact_clicked(response, rect) && response.interact_pointer_pos().is_some();
     let kbd_click = ctx.interactive

@@ -1,20 +1,140 @@
 //! Panel-body glue for the Conversation view session why strip.
 //!
-//! Resolves the local worker summary or cached remote summary, allocates the
-//! fixed 34-point flush row above the scrolled list without altering composer
-//! sizing (`CONV-51`), paints the overlay sheet after the list, routes jump
-//! links solely through [`ConversationView::scroll_to_block`], and computes
-//! composer focus preservation and keyboard-ownership flags.
+//! Resolves once per frame whether the why strip shows for a panel so Goal-row
+//! suppression and strip display always make one decision in the same frame,
+//! allocates the fixed 34-point flush row above the scrolled list without
+//! altering PTY sizing or composer sizing (`CONV-51`), paints the overlay sheet
+//! after the list, routes jump links solely through
+//! [`ConversationView::scroll_to_block`], and computes composer focus
+//! preservation and keyboard-ownership flags.
 
 use std::sync::Arc;
 
-use egui::{Rect, Ui, pos2};
+use egui::{Rect, Ui, Vec2, pos2};
 use horizon_conversation::{BlockId, ConversationDocument, StatusLine, WhySummary};
-use horizon_core::sync::SyncSubscriber;
-use horizon_core::{Panel, PanelAgentState};
+use horizon_core::sync::{RemoteConversationStatus, SyncSubscriber};
+use horizon_core::{Panel, PanelAgentState, PanelId, PanelView};
 
+use super::super::HorizonApp;
 use super::layout::{panel_head_band_rect, panel_head_band_top};
 use crate::conversation_view::{BlockAlign, ConversationView, ScrollToBlock, why_strip};
+
+/// Per-frame snapshot of whether [`HorizonApp::prepare_panel_goal_and_why`]
+/// already updated or snapshotted the panel's conversation document before
+/// deciding Goal-row suppression.
+pub(super) enum PreparedConversationDoc {
+    /// Goal-row preparation did not inspect the conversation source this frame.
+    Unchecked,
+    /// Local `panel.update_conversation` already ran once in this frame.
+    LocalUpdated,
+    /// Remote conversation snapshot was already read once in this frame.
+    RemoteSnapshot(Option<(Arc<ConversationDocument>, u64)>),
+}
+
+/// Per-frame Goal-row suppression and Conversation body geometry handoff.
+///
+/// One function ([`HorizonApp::prepare_panel_goal_and_why`]) decides both
+/// whether the panel Goal row is hidden and which non-empty [`WhySummary`]
+/// [`show_why_strip_row`] renders, while keeping `pty_body_size` equal to the
+/// unchanged `PanelFrame` / `panel_content_layout` body size so PTY rows and
+/// columns never shift when the Goal row hides.
+pub(super) struct WhyGoalFrame {
+    pub body_rect: Rect,
+    pub pty_body_size: Vec2,
+    pub why_strip_enabled: bool,
+    pub resolved_summary: Option<Arc<WhySummary>>,
+    pub prepared_doc: PreparedConversationDoc,
+}
+
+impl HorizonApp {
+    /// Decide once for this frame whether the why strip replaces the Goal row,
+    /// paint the Goal row when it stays visible, and return the effective body
+    /// rect, unchanged PTY body size, and resolved summary for the panel body.
+    pub(super) fn prepare_panel_goal_and_why(
+        &mut self,
+        ui: &mut Ui,
+        panel_id: PanelId,
+        goal_bar: Option<Rect>,
+        body_rect: Rect,
+        goal_height: f32,
+    ) -> WhyGoalFrame {
+        let pty_body_size = body_rect.size();
+        let why_strip_enabled = self.template_config.features.conversation_why_strip;
+        let (resolved_summary, prepared_doc) = self.resolve_panel_why_for_frame(ui.ctx(), panel_id);
+        let effective_body_rect = if resolved_summary.is_some() {
+            Rect::from_min_max(
+                pos2(body_rect.min.x, body_rect.min.y - goal_height.max(0.0)),
+                body_rect.max,
+            )
+        } else {
+            if let Some(goal_rect) = goal_bar {
+                self.render_panel_goal_line(ui, panel_id, goal_rect);
+            }
+            body_rect
+        };
+        WhyGoalFrame {
+            body_rect: effective_body_rect,
+            pty_body_size,
+            why_strip_enabled,
+            resolved_summary,
+            prepared_doc,
+        }
+    }
+
+    fn resolve_panel_why_for_frame(
+        &mut self,
+        ctx: &egui::Context,
+        panel_id: PanelId,
+    ) -> (Option<Arc<WhySummary>>, PreparedConversationDoc) {
+        if !self.template_config.features.conversation_view || !self.template_config.features.conversation_why_strip {
+            return (None, PreparedConversationDoc::Unchecked);
+        }
+        let in_conversation_view = self.board.panel(panel_id).is_some_and(|panel| {
+            panel.sync_placeholder().is_none() && panel.effective_view(true) == PanelView::Conversation
+        });
+        if !in_conversation_view {
+            return (None, PreparedConversationDoc::Unchecked);
+        }
+
+        if let Some(sub) = self.sync.subscriber()
+            && sub.hub_supports_conversation()
+            && let Some((node_id, remote_panel_id)) = self.sync.remote_panel_key(panel_id)
+        {
+            let remote_doc = sub
+                .remote_conversation(&node_id, &remote_panel_id)
+                .and_then(|snap| match snap.status {
+                    RemoteConversationStatus::Document(doc) => Some((doc, snap.stream_epoch)),
+                    RemoteConversationStatus::Fallback(_) | RemoteConversationStatus::Loading => None,
+                });
+            let summary = remote_doc.as_ref().and_then(|(doc, stream_epoch)| {
+                let agent_active = doc.status.as_ref().is_some_and(StatusLine::is_active_work);
+                let view = self
+                    .panel_render_caches
+                    .conversation_views
+                    .entry(panel_id)
+                    .or_insert_with(|| ConversationView::new(panel_id.0));
+                let resolved = view.why_strip_mut().resolve_remote_summary(
+                    &node_id,
+                    &remote_panel_id,
+                    *stream_epoch,
+                    doc,
+                    agent_active,
+                );
+                (!resolved.is_empty()).then_some(resolved)
+            });
+            return (summary, PreparedConversationDoc::RemoteSnapshot(remote_doc));
+        }
+
+        let repaint_hook = self.ensure_conversation_repaint_hook(ctx);
+        let Some(panel) = self.board.panel_mut(panel_id) else {
+            return (None, PreparedConversationDoc::Unchecked);
+        };
+        panel.conversation_mut().set_repaint_hook(Some(repaint_hook));
+        panel.update_conversation(&self.conversation_worker, true, true);
+        let summary = panel.conversation().why_summary().filter(|summary| !summary.is_empty());
+        (summary, PreparedConversationDoc::LocalUpdated)
+    }
+}
 
 /// Borrowed frame inputs needed to render the session why strip for one panel.
 pub(super) struct WhyFrameInput<'a> {
@@ -22,7 +142,8 @@ pub(super) struct WhyFrameInput<'a> {
     pub remote_sync: Option<(&'a SyncSubscriber, &'a str, &'a str)>,
     pub remote_stream_epoch: u64,
     pub agent_state: PanelAgentState,
-    pub why_strip_enabled: bool,
+    pub resolved_summary: Option<Arc<WhySummary>>,
+    pub started_with: Option<&'a str>,
     pub body_rect: Rect,
     pub conv_rect: Rect,
     pub is_focused: bool,
@@ -72,7 +193,7 @@ impl WhyStripFrame {
     }
 
     /// Keep composer focus when the person clicks the why strip or inside the
-    /// open sheet while already typing in the composer (C8).
+    /// open sheet while already typing in the composer.
     #[must_use]
     pub(super) fn preserves_composer_focus(&self, composer_active: bool, composer_enabled: bool) -> bool {
         self.active.as_ref().is_some_and(|a| a.outcome.pointer_click_in_why_ui)
@@ -121,12 +242,12 @@ impl WhyStripFrame {
 }
 
 /// Allocate and paint the fixed why strip flush below the panel title bar
-/// before the scrolled conversation list receives its rect (C4).
+/// before the scrolled conversation list receives its rect.
 pub(super) fn show_why_strip_row(
     ui: &mut Ui,
     panel: &Panel,
     conversation_view: &mut ConversationView,
-    ctx: &WhyFrameInput<'_>,
+    ctx: WhyFrameInput<'_>,
 ) -> WhyStripFrame {
     let agent_active = if ctx.remote_sync.is_some() {
         ctx.doc.status.as_ref().is_some_and(StatusLine::is_active_work)
@@ -134,7 +255,7 @@ pub(super) fn show_why_strip_row(
         ctx.agent_state == PanelAgentState::Working
     };
 
-    let Some(summary) = resolve_why_summary(panel, conversation_view, ctx, agent_active) else {
+    let Some(summary) = ctx.resolved_summary.filter(|summary| !summary.is_empty()) else {
         conversation_view.why_strip_mut().reset_hidden();
         return WhyStripFrame {
             list_rect: ctx.conv_rect,
@@ -164,9 +285,12 @@ pub(super) fn show_why_strip_row(
         pointer_interactive: ctx.pointer_interactive,
         composer_has_focus: ctx.composer_has_focus,
     };
-    let outcome = conversation_view
-        .why_strip_mut()
-        .show_strip(ui, &input, |block_id| doc_contains_block(ctx.doc, block_id));
+    let outcome =
+        conversation_view
+            .why_strip_mut()
+            .show_strip_with_started_with(ui, &input, ctx.started_with, |block_id| {
+                doc_contains_block(ctx.doc, block_id)
+            });
 
     WhyStripFrame {
         list_rect,
@@ -189,32 +313,10 @@ pub(super) fn show_why_strip_row(
     }
 }
 
-fn resolve_why_summary(
-    panel: &Panel,
-    conversation_view: &mut ConversationView,
-    ctx: &WhyFrameInput<'_>,
-    agent_active: bool,
-) -> Option<Arc<WhySummary>> {
-    if !ctx.why_strip_enabled {
-        return None;
-    }
-    if let Some((sub, node_id, remote_panel_id)) = ctx.remote_sync
-        && sub.hub_supports_conversation()
-    {
-        Some(conversation_view.why_strip_mut().resolve_remote_summary(
-            node_id,
-            remote_panel_id,
-            ctx.remote_stream_epoch,
-            ctx.doc,
-            agent_active,
-        ))
-    } else {
-        panel.conversation().why_summary()
-    }
-    .filter(|summary| !summary.is_empty())
-}
-
 fn doc_contains_block(doc: &ConversationDocument, block_id: BlockId) -> bool {
     // Block ids are absolute line numbers in document order, so the blocks are sorted by id.
     doc.blocks.binary_search_by_key(&block_id, |b| b.id).is_ok()
 }
+
+#[cfg(test)]
+mod goal_tests;
