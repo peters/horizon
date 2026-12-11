@@ -437,9 +437,11 @@ untrusted input.
      the panel (never `~otheruser/`), stays outside other panels' private upload
      folders, and passes every other check (regular file, no symlink escape from
      its own canonical parent directory, size cap, no device or FIFO, no URL).
-     This source is used only to show a downscaled picture in that panel and for
-     **Open**; it never sends the file anywhere, and no other file kind is read
-     (only its metadata for the Unknown kind row).
+     This source is used locally to show a downscaled picture in that panel and
+     for **Open**. Over Device Sync, a home that declares `conversation-files-v1`
+     can also serve an `agent_sent_files` entry to a subscribed away device
+     through that transfer when a hub relays it (no hub relays it yet); the
+     local conversation view itself never sends the file anywhere.
   Every allowed source resolves the path component by component starting from
   the canonical allowed directory using relative `openat`/`statat`/`readlinkat`
   calls with `O_NOFOLLOW` on Unix (and equivalent component-by-component
@@ -533,11 +535,13 @@ untrusted input.
   every upload folder and can copy, hard-link, modify, or replace files anyway.
 - Because `agent_sent_files` trusts explicit sent-file markers printed in an
   AGENT block of that panel, terminal output in an AGENT block can name any
-  readable picture file of the user that runs the panel, and that panel then
-  shows a downscaled copy of it locally. The rule never sends that file
-  anywhere, never reads non-image file contents (only metadata for the Unknown
-  kind row), and never grants access from PERSON blocks, tool output, or quoted
-  output.
+  readable file of the user that runs the panel. Locally, the panel shows a
+  downscaled copy for picture files and opens a file only when the person clicks
+  **Open**. Over Device Sync, a home that declares `conversation-files-v1` can
+  serve an `agent_sent_files` entry to a subscribed away device through that
+  transfer (subject to the home refuse list, regular-file, owner, and size
+  checks) when a hub relays it; no hub relays it yet. The rule never grants
+  access from PERSON blocks, tool output, or quoted output.
 - **Panel sources and non-blocking resolver-gated Open.** One shared source in
   `horizon-core::conversation_assets` (`PanelConversationAssetSource`, reached
   through `panel_conversation_asset_roots_for_node` on desktop and
@@ -590,7 +594,9 @@ workstation's file system named by terminal text and are untrusted display data
 and opaque identifiers only: the away side must never open them as local files
 (`RemoteConversationState` offers no local file resolution for them, and
 `panel_conversation_asset_roots` returns empty `ConversationAssetRoots` for
-transient and synced-mirror panels). See
+transient and synced-mirror panels). A home can serve an `agent_sent_files`
+entry by document identity over `conversation-files-v1` when a hub relays it
+(no hub relays it yet). See
 `docs/review/trust-boundaries/sync-protocol.md`, `sync-hub.md`,
 `sync-publisher.md`, and `sync-subscriber.md`.
 
