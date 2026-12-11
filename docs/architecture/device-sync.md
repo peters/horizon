@@ -1140,7 +1140,9 @@ advertises both `conversation-v1` and `conversation-epoch-v1` in
 lazily started `ConversationWorker`, sending conversation frames only when
 `Welcome.capabilities` carries both tokens. Each panel revision chain gets a
 random non-zero 64-bit `stream_epoch` chosen on home start or restart, source
-reset, terminal or agent restart, and panel ID reuse. Subscribing away devices
+reset, terminal or agent restart, a restart of the block line numbers (clear of
+the scrollback, terminal reset, or a reflow that does not keep the coordinates),
+and panel ID reuse. Subscribing away devices
 share one panel source while keeping independent per-subscriber send state
 (`last_sent_revision`, `16`-revision resume history matched only within the
 active `stream_epoch`, and a `10` updates per second rate limit on every send

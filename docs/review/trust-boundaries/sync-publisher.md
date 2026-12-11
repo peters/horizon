@@ -1010,5 +1010,28 @@ loop.
   rows under the bounded `conversation_lock_row_budget(cols)` lock hold, and
   parses and joins older pages off the UI thread on the shared
   `ConversationWorker`.
+- **One line space.** In one `stream_epoch`, the live tail and the older pages
+  use one space of block line numbers. The `scroll_tracker` of the panel state
+  is its only owner. Only `submit_panel_build_if_due` extracts a snapshot from
+  the terminal. The history source gets a copy of each of these snapshots and
+  does no extraction of its own. Each page copy reads the same tracker. Thus the
+  scrollback limit and the eviction of old rows move the two sides together.
+- **Restart of the line space.** When the tracker restarts its block lines
+  (clear of the scrollback, terminal reset, eviction of more rows than the
+  tracker can follow, a reflow that does not keep the coordinates, terminal or
+  agent restart), the publisher starts a new `stream_epoch` and drops each
+  build of the old space. A request that waits at that time gets `StaleEpoch`.
+  The history source is reset in place before it gets the next snapshot. The
+  same reset applies when the worker did not accept a snapshot for it.
+- **Bounds on `before_line`.** A `before_line` above the first block line of
+  the published live tail, or above the end of the line space, gets
+  `Unavailable`. A page holds only blocks that start below `before_line`. The
+  publisher does not return live tail blocks as an older page.
 - **Limits.** Requests for an unsubscribed panel or stale epoch return
-  `Unavailable` or `StaleEpoch` without reading terminal scrollback.
+  `Unavailable` or `StaleEpoch` without reading terminal scrollback. The
+  publisher answers a request only while the panel publishes a document. During
+  a fallback state (alternate screen, agent exit, no document yet) the request
+  waits. When the live tail starts in the middle of a block, the last block of
+  the page is that complete block, so it can repeat rows of the first live tail
+  block. Its block line is below `before_line`. While a request waits or a page
+  is loaded, the worker builds each snapshot two times, one time for each side.

@@ -188,3 +188,15 @@ names, tailnet names, IP addresses, or local paths in any report.
    rotates, without replacing or disrupting the next request.
 6. Confirm that the home returns `StaleEpoch` for mismatched epochs and ignores
    `ConversationHistoryRequest` when `Welcome` omits `conversation-history-v1`.
+7. Start a panel with a scrollback limit of 3000 rows and 300 turns. Subscribe,
+   then stream 500 more turns, so that the scrollback reaches its limit. Send
+   the first `ConversationHistoryRequest` with `before_line` set to the first
+   block line of the live tail. Confirm that each block of the page starts
+   below `before_line`, that the page ends directly above the live tail, and
+   that only the last page block can repeat rows of the first live tail block.
+8. Send a request with `before_line` above the first block line of the live
+   tail. Confirm that the home returns `Unavailable` with no blocks.
+9. Clear the scrollback of the panel (`CSI 3 J`) and send a request with the
+   old `stream_epoch` and the old `before_line`. Confirm that the home returns
+   `StaleEpoch` with no blocks, and that the next `ConversationFull` carries a
+   new `stream_epoch`.

@@ -173,7 +173,7 @@ impl PanelConversationState {
         self.last_source_revision = None;
         self.history.clear();
         self.tail_extent = TailHistoryExtent::default();
-        self.older_history.clear();
+        self.older_history.end_epoch();
         for sub in self.subscribers.values_mut() {
             sub.last_sent_revision = 0;
             sub.needs_full = true;
@@ -189,18 +189,22 @@ impl PanelConversationState {
         self.last_submitted_gen = None;
         self.last_build_submitted_at = None;
         self.alternate_screen = false;
-        self.current_doc = None;
         // A new terminal is a new conversation: its pictures start without a stamp.
         self.pictures = PanelPictureStamps::default();
         self.stamps_unpublished = false;
         self.last_stamp_revision_at = None;
-        let (reply_tx, reply_rx) = mpsc::channel();
-        self.reply_tx = reply_tx;
-        self.reply_rx = reply_rx;
-        self.rotate_epoch();
+        self.restart_line_space();
         if let Some(worker) = worker {
-            worker.cancel_panel(self.worker_id);
+            history::cancel_panel_workers(worker, self.worker_id);
         }
+    }
+
+    /// The tracker restarted its block lines: drop each build of the old line space and start
+    /// a new stream epoch, so no line of the old space is valid in a later request.
+    fn restart_line_space(&mut self) {
+        self.current_doc = None;
+        (self.reply_tx, self.reply_rx) = mpsc::channel();
+        self.rotate_epoch();
     }
 
     fn commit_published_document(&mut self, mut doc: Arc<ConversationDocument>, min_revision: u64) {
@@ -374,7 +378,7 @@ impl ConversationPublisher {
             self.pictures.cancel_panel(pid);
             self.files.cancel_panel(pid);
             if let Some(worker) = &self.worker {
-                worker.cancel_panel(removed.worker_id);
+                history::cancel_panel_workers(worker, removed.worker_id);
             }
             for &subscriber_id in removed.subscribers.keys() {
                 self.release_sub(subscriber_id);
@@ -522,7 +526,7 @@ impl ConversationPublisher {
         if remove_panel && let Some(removed) = self.panels.remove(&unsub.panel_id) {
             self.panel_order.retain(|id| id != &unsub.panel_id);
             if let Some(worker) = &self.worker {
-                worker.cancel_panel(removed.worker_id);
+                history::cancel_panel_workers(worker, removed.worker_id);
             }
             self.shutdown_worker_if_idle();
         }
@@ -746,35 +750,8 @@ fn step_panel(
     if state.older_history.has_pending()
         && let Some(worker) = worker
     {
-        step_older_history(node_id, pid, state, term, worker, wake, now, data_out, next_wake);
+        history::step_older_history(node_id, pid, state, &doc, term, worker, now, data_out, next_wake);
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn step_older_history(
-    node_id: &str,
-    pid: &str,
-    state: &mut PanelConversationState,
-    term: &crate::SyncTerminalHandle,
-    worker: &ConversationWorker,
-    wake: &RepaintHook,
-    now: Instant,
-    data_out: &mut Vec<EnvelopePayload>,
-    next_wake: &mut Option<Instant>,
-) {
-    state.older_history.step(
-        node_id,
-        pid,
-        state.worker_id,
-        state.agent_kind,
-        state.stream_epoch,
-        term,
-        worker,
-        wake,
-        now,
-        data_out,
-        next_wake,
-    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -813,7 +790,8 @@ fn submit_panel_build_if_due(
     next_wake: &mut Option<Instant>,
 ) {
     let cur_gen = term.output_wake.generation();
-    if state.last_submitted_gen == Some(cur_gen) {
+    let unchanged = state.last_submitted_gen == Some(cur_gen);
+    if unchanged && !state.older_history.needs_tail_seed() {
         return;
     }
     let build_due = state
@@ -825,11 +803,20 @@ fn submit_panel_build_if_due(
         *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
         return;
     }
+    // The only extraction of this panel: the live tail and the history pages share its lines.
     let snapshot = term.extract_conversation_snapshot(&mut state.scroll_tracker);
+    let restarted = history::restarts_line_space(snapshot.transition());
+    if restarted {
+        state.restart_line_space();
+    }
     state.tail_extent = TailHistoryExtent::from_snapshot(&snapshot);
     state.alternate_screen = snapshot.is_alternate_screen();
     state.last_submitted_gen = Some(cur_gen);
-    if state.alternate_screen {
+    let (id, kind, life) = (state.worker_id, state.agent_kind, term.process_life());
+    state
+        .older_history
+        .observe_snapshot(&snapshot, id, kind, life, worker, wake, now);
+    if state.alternate_screen || (unchanged && !restarted) {
         return;
     }
     let Some(worker) = worker else {

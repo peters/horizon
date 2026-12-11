@@ -15,7 +15,8 @@ use horizon_sync_protocol::{
 
 use super::{ConversationPublisher, PanelConversationState};
 use crate::panel::conversation::{
-    ConversationSource, ConversationWorker, GridSnapshot, PageRequestStatus, RepaintHook,
+    AgentProcessLife, CONVERSATION_MIN_BUILD_INTERVAL, ConversationScrollTracker, ConversationSource,
+    ConversationWorker, GridSnapshot, PageRequestStatus, RepaintHook, TrackerTransition,
 };
 use crate::panel::{PanelId, PanelKind};
 use crate::terminal::SyncTerminalHandle;
@@ -100,28 +101,122 @@ struct PendingHistoryRequest {
     before_line: u64,
 }
 
-/// Per-panel lazy older-history paging state owned by [`super::PanelConversationState`].
+/// How the history source follows the snapshots of the publisher's tracker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SourceFeed {
+    /// The source holds no worker state and receives no snapshots.
+    #[default]
+    Idle,
+    /// The source missed a snapshot or its line space ended. It must be reset
+    /// before it receives another snapshot.
+    Retired,
+    /// The source received every snapshot since its last reset.
+    Live,
+}
+
+/// Per-panel older-history paging state owned by [`super::PanelConversationState`].
+///
+/// One stream epoch has one block line-number space, and the publisher's
+/// `scroll_tracker` is its only owner. The history source never extracts from
+/// the terminal. It receives the snapshots that the publisher made for the live
+/// tail, and each page copy reads the publisher's tracker. When the line space
+/// restarts, the publisher starts a new stream epoch, so a `before_line` of the
+/// old space gets `StaleEpoch`.
 #[derive(Default)]
 pub(super) struct PanelHistoryState {
     source: Option<ConversationSource>,
+    feed: SourceFeed,
+    /// Requests of the current stream epoch, one per subscriber.
     pending: HashMap<u64, PendingHistoryRequest>,
+    /// Requests that a stream epoch rotation overtook. Each gets `StaleEpoch`.
+    stale: Vec<PendingHistoryRequest>,
+}
+
+/// Worker-side identity of the history source of the panel that builds as `worker_id`.
+const fn history_worker_id(worker_id: PanelId) -> PanelId {
+    PanelId(worker_id.0 ^ (1u64 << 63))
+}
+
+/// Drop all worker-side state of one publisher panel: its live tail and its history source.
+pub(super) fn cancel_panel_workers(worker: &ConversationWorker, worker_id: PanelId) {
+    worker.cancel_panel(worker_id);
+    worker.cancel_panel(history_worker_id(worker_id));
+}
+
+/// Whether `transition` restarted the block line numbers of the tracker.
+pub(super) const fn restarts_line_space(transition: TrackerTransition) -> bool {
+    matches!(
+        transition,
+        TrackerTransition::MonotonicRestart
+            | TrackerTransition::Reflow {
+                coordinates_preserved: false
+            }
+    )
+}
+
+const fn panel_kind_for_agent(agent_kind: AgentKind) -> PanelKind {
+    match agent_kind {
+        AgentKind::Claude => PanelKind::Claude,
+        AgentKind::Codex => PanelKind::Codex,
+        AgentKind::Agy => PanelKind::Agy,
+        AgentKind::OpenCode => PanelKind::OpenCode,
+        AgentKind::KiloCode => PanelKind::KiloCode,
+        AgentKind::Grok => PanelKind::Grok,
+        AgentKind::Pi => PanelKind::Pi,
+    }
+}
+
+fn wake_at(next_wake: &mut Option<Instant>, due: Instant) {
+    *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
+}
+
+fn outcome_page(
+    node_id: &str,
+    panel_id: &str,
+    req: PendingHistoryRequest,
+    outcome: ConversationHistoryOutcome,
+) -> EnvelopePayload {
+    EnvelopePayload::ConversationHistoryPage(conversation_history_error_page(
+        node_id,
+        panel_id,
+        req.subscriber_id,
+        req.request_id,
+        req.stream_epoch,
+        req.before_line,
+        outcome,
+    ))
 }
 
 impl PanelHistoryState {
-    pub(super) fn clear(&mut self) {
-        self.source = None;
-        self.pending.clear();
+    /// The stream epoch rotated: the loaded pages and the pending requests belong to the old epoch.
+    pub(super) fn end_epoch(&mut self) {
+        self.retire_source();
+        self.stale.extend(self.pending.drain().map(|(_, req)| req));
     }
 
     pub(super) fn remove_subscriber(&mut self, subscriber_id: u64) {
         self.pending.remove(&subscriber_id);
+        self.stale.retain(|req| req.subscriber_id != subscriber_id);
         if self.pending.is_empty() {
-            self.source = None;
+            self.retire_source();
+        }
+    }
+
+    fn retire_source(&mut self) {
+        if self.feed == SourceFeed::Live {
+            self.feed = SourceFeed::Retired;
         }
     }
 
     pub(super) fn has_pending(&self) -> bool {
-        !self.pending.is_empty()
+        !self.pending.is_empty() || !self.stale.is_empty()
+    }
+
+    /// Whether a request waits for a source that does not follow the tracker yet.
+    ///
+    /// The publisher then extracts one snapshot although the terminal did not change.
+    pub(super) fn needs_tail_seed(&self) -> bool {
+        self.feed != SourceFeed::Live && !self.pending.is_empty()
     }
 
     pub(super) fn enqueue_request(
@@ -129,146 +224,191 @@ impl PanelHistoryState {
         req: &ConversationHistoryRequest,
         expected_epoch: u64,
     ) -> Option<EnvelopePayload> {
+        let pending = PendingHistoryRequest {
+            subscriber_id: req.subscriber_id,
+            request_id: req.request_id,
+            stream_epoch: req.stream_epoch,
+            before_line: req.before_line,
+        };
         if req.stream_epoch != expected_epoch {
-            return Some(EnvelopePayload::ConversationHistoryPage(
-                conversation_history_error_page(
-                    &req.node_id,
-                    &req.panel_id,
-                    req.subscriber_id,
-                    req.request_id,
-                    req.stream_epoch,
-                    req.before_line,
-                    ConversationHistoryOutcome::StaleEpoch,
-                ),
+            return Some(outcome_page(
+                &req.node_id,
+                &req.panel_id,
+                pending,
+                ConversationHistoryOutcome::StaleEpoch,
             ));
         }
-        self.pending.insert(
-            req.subscriber_id,
-            PendingHistoryRequest {
-                subscriber_id: req.subscriber_id,
-                request_id: req.request_id,
-                stream_epoch: req.stream_epoch,
-                before_line: req.before_line,
-            },
-        );
+        self.stale.retain(|stale| stale.subscriber_id != req.subscriber_id);
+        self.pending.insert(req.subscriber_id, pending);
         None
     }
 
+    /// Give the history source the snapshot that the publisher just extracted with its tracker.
+    ///
+    /// The publisher calls this for every snapshot. A source that follows the tracker gets each
+    /// one, so it sees each tracker transition. A source that missed one is reset first.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn step(
+    pub(super) fn observe_snapshot(
+        &mut self,
+        snapshot: &GridSnapshot,
+        worker_id: PanelId,
+        agent_kind: AgentKind,
+        process_life: AgentProcessLife,
+        worker: Option<&ConversationWorker>,
+        wake: &RepaintHook,
+        now: Instant,
+    ) {
+        let Some(worker) = worker else {
+            // The worker is gone, and its state for this source went with it.
+            self.source = None;
+            self.feed = SourceFeed::Idle;
+            return;
+        };
+        if self.feed == SourceFeed::Retired {
+            if let Some(source) = self.source.as_mut() {
+                source.reset(Some(worker));
+            }
+            self.feed = SourceFeed::Idle;
+        }
+        if self.feed == SourceFeed::Idle && self.pending.is_empty() {
+            return;
+        }
+        let source = self.source.get_or_insert_with(|| {
+            let mut source = ConversationSource::new(history_worker_id(worker_id), panel_kind_for_agent(agent_kind));
+            source.set_repaint_hook(Some(Arc::clone(wake)));
+            source
+        });
+        self.feed = if source.submit_tracked_snapshot(snapshot.clone(), process_life, worker, now) {
+            SourceFeed::Live
+        } else {
+            SourceFeed::Retired
+        };
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn step(
         &mut self,
         node_id: &str,
         panel_id: &str,
-        worker_id: PanelId,
-        agent_kind: AgentKind,
-        stream_epoch: u64,
+        tail_first_line: Option<u64>,
+        tracker: &ConversationScrollTracker,
+        tracked_generation: Option<u64>,
         term: &SyncTerminalHandle,
         worker: &ConversationWorker,
-        wake: &RepaintHook,
         now: Instant,
         data_out: &mut Vec<EnvelopePayload>,
         next_wake: &mut Option<Instant>,
     ) {
+        for req in self.stale.drain(..) {
+            data_out.push(outcome_page(
+                node_id,
+                panel_id,
+                req,
+                ConversationHistoryOutcome::StaleEpoch,
+            ));
+        }
         if self.pending.is_empty() {
             return;
         }
-        let history_worker_id = PanelId(worker_id.0 ^ (1u64 << 63));
-        let panel_kind = match agent_kind {
-            AgentKind::Claude => PanelKind::Claude,
-            AgentKind::Codex => PanelKind::Codex,
-            AgentKind::Agy => PanelKind::Agy,
-            AgentKind::OpenCode => PanelKind::OpenCode,
-            AgentKind::KiloCode => PanelKind::KiloCode,
-            AgentKind::Grok => PanelKind::Grok,
-            AgentKind::Pi => PanelKind::Pi,
-        };
-        let source = self.source.get_or_insert_with(|| {
-            let mut src = ConversationSource::new(history_worker_id, panel_kind);
-            src.set_repaint_hook(Some(Arc::clone(wake)));
-            src
-        });
-        source.update_from_sync_handle(term, worker, now);
-        if let Some(delay) = source.next_rebuild_delay(now) {
-            let due = now + delay;
-            *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
+        let retry = now + CONVERSATION_MIN_BUILD_INTERVAL;
+        if self.feed != SourceFeed::Live {
+            // The next publisher snapshot seeds the source.
+            wake_at(next_wake, retry);
+            return;
         }
+        let Some(source) = self.source.as_mut() else {
+            return;
+        };
+        let _ = source.poll();
         if source.current().is_none() || source.is_awaiting_post_reset_tail() {
             return;
         }
+        let Some(live_end_line) = source.loaded_page_ranges().last().map(|tail| tail.end_line) else {
+            return;
+        };
+        // A valid `before_line` is the first line of a block that the away device holds, so it
+        // is never above the first line of the published live tail.
+        let line_limit = tail_first_line.map_or(live_end_line, |first| first.min(live_end_line));
 
-        let mut completed_subscribers = Vec::new();
         let mut needs_older_page = false;
-
-        for (&sub_id, &req) in &self.pending {
-            if req.stream_epoch != stream_epoch {
-                data_out.push(EnvelopePayload::ConversationHistoryPage(
-                    conversation_history_error_page(
-                        node_id,
-                        panel_id,
-                        sub_id,
-                        req.request_id,
-                        req.stream_epoch,
-                        req.before_line,
-                        ConversationHistoryOutcome::StaleEpoch,
-                    ),
-                ));
-                completed_subscribers.push(sub_id);
-                continue;
-            }
-            if let Some(payloads) = try_slice_loaded_page(source, node_id, panel_id, req) {
+        self.pending.retain(|_, req| {
+            let answer = if req.before_line > line_limit {
+                Some(vec![outcome_page(
+                    node_id,
+                    panel_id,
+                    *req,
+                    ConversationHistoryOutcome::Unavailable,
+                )])
+            } else if let Some(payloads) = try_slice_loaded_page(source, node_id, panel_id, *req) {
+                Some(payloads)
+            } else if source.has_more_history_above() {
+                None
+            } else {
+                Some(vec![outcome_page(
+                    node_id,
+                    panel_id,
+                    *req,
+                    ConversationHistoryOutcome::NoMoreHistory,
+                )])
+            };
+            if let Some(payloads) = answer {
                 data_out.extend(payloads);
-                completed_subscribers.push(sub_id);
-                continue;
+                false
+            } else {
+                needs_older_page = true;
+                true
             }
-            if !source.has_more_history_above() {
-                data_out.push(EnvelopePayload::ConversationHistoryPage(
-                    conversation_history_error_page(
-                        node_id,
-                        panel_id,
-                        sub_id,
-                        req.request_id,
-                        req.stream_epoch,
-                        req.before_line,
-                        ConversationHistoryOutcome::NoMoreHistory,
-                    ),
-                ));
-                completed_subscribers.push(sub_id);
-                continue;
-            }
-            needs_older_page = true;
-        }
-
-        for sub_id in completed_subscribers {
-            self.pending.remove(&sub_id);
-        }
+        });
 
         if needs_older_page && !source.is_page_job_in_flight() {
-            match source.request_older_page_from_sync_handle(term, worker) {
+            match source.request_older_page_with_tracker(term, tracker, tracked_generation, worker) {
                 PageRequestStatus::Scheduled | PageRequestStatus::InFlight | PageRequestStatus::AlreadyLoaded => {}
                 PageRequestStatus::NoMoreHistory => {
-                    for (sub_id, req) in self.pending.drain() {
-                        data_out.push(EnvelopePayload::ConversationHistoryPage(
-                            conversation_history_error_page(
-                                node_id,
-                                panel_id,
-                                sub_id,
-                                req.request_id,
-                                req.stream_epoch,
-                                req.before_line,
-                                ConversationHistoryOutcome::NoMoreHistory,
-                            ),
+                    for (_, req) in self.pending.drain() {
+                        data_out.push(outcome_page(
+                            node_id,
+                            panel_id,
+                            req,
+                            ConversationHistoryOutcome::NoMoreHistory,
                         ));
                     }
                 }
-                PageRequestStatus::NotLoaded => {
-                    let due = now + crate::panel::conversation::CONVERSATION_MIN_BUILD_INTERVAL;
-                    *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
-                }
+                PageRequestStatus::NotLoaded => wake_at(next_wake, retry),
             }
         }
     }
 }
 
+/// Answer the pending history requests of one panel from the publisher's own line space.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn step_older_history(
+    node_id: &str,
+    pid: &str,
+    state: &mut PanelConversationState,
+    doc: &ConversationDocument,
+    term: &SyncTerminalHandle,
+    worker: &ConversationWorker,
+    now: Instant,
+    data_out: &mut Vec<EnvelopePayload>,
+    next_wake: &mut Option<Instant>,
+) {
+    state.older_history.step(
+        node_id,
+        pid,
+        doc.blocks.first().map(|block| block.id.line()),
+        &state.scroll_tracker,
+        state.last_submitted_gen,
+        term,
+        worker,
+        now,
+        data_out,
+        next_wake,
+    );
+}
+
+/// Cut one page out of the loaded history: the blocks strictly below `req.before_line` that
+/// belong to the newest loaded range starting below it. The caller checked that `before_line`
+/// is inside the line space and not above the published live tail.
 fn try_slice_loaded_page(
     source: &ConversationSource,
     node_id: &str,
@@ -285,9 +425,8 @@ fn try_slice_loaded_page(
     }
 
     let ranges = source.loaded_page_ranges();
-    // Pick the newest loaded page range whose start_line is strictly below req.before_line.
-    let page_idx = ranges.iter().rposition(|r| r.start_line < req.before_line).unwrap_or(0);
-    let page_start_line = ranges.get(page_idx).map_or(0, |r| r.start_line);
+    let page_idx = ranges.iter().rposition(|r| r.start_line < req.before_line)?;
+    let page_start_line = ranges.get(page_idx)?.start_line;
     let start_idx = doc.blocks[..cut_idx].partition_point(|b| b.id.line() < page_start_line);
     let slice = &doc.blocks[start_idx..cut_idx];
     if slice.is_empty() {

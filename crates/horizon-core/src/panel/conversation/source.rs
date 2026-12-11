@@ -13,8 +13,8 @@ use super::super::{PanelId, PanelKind};
 use super::paging::{HistoryGenerationChange, HistoryView, HistoryViewKey, PageRequestStatus, SourcePagingState};
 use super::worker::{PagedTailRequest, SourceWorkerOutcome};
 use super::{
-    ConversationScrollTracker, ConversationWorker, RepaintHook, StopGuard, active_permission, active_question,
-    extract_grid_snapshot,
+    ConversationScrollTracker, ConversationWorker, GridSnapshot, RepaintHook, StopGuard, active_permission,
+    active_question, extract_grid_snapshot,
 };
 use crate::terminal::Terminal;
 
@@ -689,9 +689,16 @@ impl ConversationSource {
 
     /// Sync-publisher adapter: copy one bounded older scrollback page from a
     /// [`crate::terminal::SyncTerminalHandle`] and schedule parsing on `worker`.
-    pub(crate) fn request_older_page_from_sync_handle(
+    ///
+    /// `tracker` and `tracked_generation` belong to the caller, which made
+    /// every snapshot that [`Self::submit_tracked_snapshot`] received. The
+    /// page then gets its line numbers from the tracker that numbers the live
+    /// tail.
+    pub(crate) fn request_older_page_with_tracker(
         &mut self,
         handle: &crate::terminal::SyncTerminalHandle,
+        tracker: &ConversationScrollTracker,
+        tracked_generation: Option<u64>,
         worker: &ConversationWorker,
     ) -> PageRequestStatus {
         if self.fallback_reason().is_some() || self.agent_kind.is_none() {
@@ -701,8 +708,8 @@ impl ConversationSource {
         self.paging.request_older_page(
             self.panel_id,
             super::paging::CopySource::SyncHandle(handle),
-            &self.scroll_tracker,
-            self.last_submitted_generation,
+            tracker,
+            tracked_generation,
             self.next_request_seq,
             worker,
             reply_tx,
@@ -710,30 +717,29 @@ impl ConversationSource {
         )
     }
 
-    /// Sync-publisher adapter: update this source's live tail from a
-    /// [`crate::terminal::SyncTerminalHandle`] so older pages can be served off
-    /// the UI thread with the same invariants as local panels.
-    pub(crate) fn update_from_sync_handle(
+    /// Sync-publisher adapter: take one live-tail snapshot that the caller
+    /// extracted with its own [`ConversationScrollTracker`], so older pages
+    /// are served off the UI thread with the same invariants as local panels.
+    ///
+    /// This source never extracts in this mode. The caller must pass every
+    /// snapshot of its tracker in order, because each one carries a tracker
+    /// transition. Returns `false` when the worker did not take the snapshot;
+    /// the caller must then call [`Self::reset`] before the next snapshot.
+    pub(crate) fn submit_tracked_snapshot(
         &mut self,
-        handle: &crate::terminal::SyncTerminalHandle,
+        snapshot: GridSnapshot,
+        process_life: AgentProcessLife,
         worker: &ConversationWorker,
         now: Instant,
-    ) {
+    ) -> bool {
         let _ = self.poll();
-        self.process_life = handle.process_life();
+        self.process_life = process_life;
         let Some(agent_kind) = self.agent_kind else {
-            return;
+            return true;
         };
-        let generation = handle.output_wake.generation();
-        if self.last_submitted_generation == Some(generation) {
-            return;
-        }
-        let snapshot = handle.extract_conversation_snapshot(&mut self.scroll_tracker);
         self.alternate_screen = snapshot.is_alternate_screen();
-        self.last_submitted_generation = Some(generation);
-        self.pending_generation = None;
         if self.alternate_screen {
-            return;
+            return true;
         }
         self.paging
             .handle_tracker_transition(self.panel_id, snapshot.transition(), worker);
@@ -749,12 +755,11 @@ impl ConversationSource {
             reply_tx,
             repaint: self.repaint.clone(),
         };
-        if worker.submit_paged_tail(req) {
+        let submitted = worker.submit_paged_tail(req);
+        if submitted {
             self.last_submitted_at = Some(now);
-        } else {
-            self.last_submitted_generation = None;
-            self.pending_generation = Some(generation);
         }
+        submitted
     }
 
     /// Clear generation tracking after the panel swaps in a fresh [`Terminal`]
