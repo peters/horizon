@@ -145,21 +145,41 @@ clauses define the rule.
 
 ### What the source guard checks
 
-The source-scan test `crates/horizon-ui/tests/background_work_guard.rs` scans
-the non-test Rust tokens of every `crates/*/src` crate in the workspace.
+The source guard `crates/horizon-ui/tests/background_work_guard.rs` reads the
+production code of every `crates/*/src` crate in the workspace. It parses each
+file with the `syn` parser. The parser gives the structure of the file: the
+items, the function bodies, the strings and comments, the generic arguments
+and the comparisons. The guard then examines the tokens of each parsed
+function body.
+
+The guard removes a node as test-only when the node has a `cfg` attribute that
+needs `test`: `cfg(test)`, `cfg(all(..))` with a part that needs `test`, or
+`cfg(any(..))` where each part needs `test`. A node is an item, a statement, a
+field, an enum variant, a match arm, or a field of a struct literal or of a
+struct pattern. The parser gives the end of the node. Each other attribute
+(`cfg(not(test))`, `cfg(any(test, feature = "x"))`, `cfg_attr(test, ..)`)
+removes nothing. A test-only attribute in a different position (a call
+argument, a function parameter, an inner `#![cfg(test)]`, the tokens of a
+macro invocation) also removes nothing, and the guard reads that code as
+production code.
+
+The guard does not read a file whose path is a test path (`tests/`,
+`*_tests/`, `tests.rs`, `*_tests.rs`, `test_support.rs`), unless a production
+`mod` declaration names that file.
 
 The guard makes one claim. In each scanned file, each hit is in exactly one
 site, and each site with a hit has exactly one table row that gives the exact
 number of hits in that site.
 
-- **Hit.** A hit is one matched token. A raw-spawn hit is one use of a thread
+- **Hit.** A hit is one matched token of a parsed function body. A raw-spawn hit is one use of a thread
   or runtime constructor (`thread::spawn`, `thread::Builder`, `thread::scope`,
   `tokio::spawn`, `tokio::task::spawn_blocking`, `tokio::runtime::Builder`,
   `rayon`, `crossbeam::scope`), also through an imported name or alias. A
   method call `.spawn(..)` with an argument is also a raw-spawn hit, unless
   its first argument is a `WorkSource::` path. A wall-clock hit is one
   `elapsed()`, one `duration_since` call, one subtraction from
-  `Instant::now()`, or one comparison that contains a time name. One
+  `Instant::now()`, or one comparison that contains a time name. The parser
+  decides which `<` and `>` are comparisons. One
   expression can give two hits, thus a hit count is not a count of timers.
 - **Site.** A site is a file together with a site name. The site name is the
   list of the `mod`, `trait` and `impl` headers around the function, then the
@@ -169,8 +189,8 @@ number of hits in that site.
   on a function or on a header is part of the name. A line number is not part
   of the name. A function, a closure or an `impl` block in a function body
   belongs to that outermost function. A `macro_rules!` body is one site. The
-  tokens of a scope that are not in a function are one site with the name
-  `<outside fn>`. `impl` blocks with the same header share one scope.
+  items of a scope that are not functions (a `const`, a `static`, a macro
+  invocation) are one site with the name `<outside fn>`. `impl` blocks with the same header share one scope.
 
 The guard fails in each of these cases:
 
@@ -184,8 +204,8 @@ The guard fails in each of these cases:
 - Two functions in one file have the same site name, and that site has hits.
 - A `use` statement is a glob import or a re-export of a thread module or a
   thread constructor.
-- The delimiters of a file do not balance after the `#[cfg(test)]` items are
-  removed.
+- A file does not parse, or the parser keeps a part of a file as plain
+  tokens.
 
 The guard applies the claim with three rules.
 
@@ -207,9 +227,10 @@ To see the sites and hits of the current tree, run
 
 ### Stated limits of the source guard
 
-A token scan does not know types, values or the call graph. Thus the guard
-does not prove the cases below. Runtime checks, Rust types or the review cover
-them. The test `stated_limits_of_the_token_scan` keeps the first four cases as
+The parser gives the structure of a file. It does not give types, values or
+the call graph. Thus the guard does not prove the cases below. Runtime checks,
+Rust types or the review cover them. The test
+`stated_limits_of_the_source_scan` keeps the first four cases as
 examples that pass.
 
 - **A changed timer or thread with the same count.** A row gives a site and a
@@ -235,13 +256,23 @@ examples that pass.
   or an `extern crate` alias is not a hit.
 - **Files outside the scope.** G3 does not scan a file that is not in its
   scope list above. The scan does not read a file whose path is a test path
-  (`tests/`, `*_tests/`, `tests.rs`, `*_tests.rs`, `test_support.rs`), and it
-  removes each `#[cfg(test)]` item with a token rule, not with the compiler.
-- **Macro expansion and generated code.** The token scan does not expand
+  when only a test-only `mod` declaration names it. The guard finds a `mod`
+  declaration in a parsed file. It does not find a module that a macro or an
+  `include!` adds.
+- **The meaning of `cfg`.** The guard does not evaluate a `cfg` predicate. It
+  removes only a node that cannot be in a build without `test`. It keeps the
+  code for each platform and each feature, also when a build does not have
+  that code.
+- **The tokens of a macro invocation.** The parser does not read the tokens
+  of a macro invocation (`vec![..]`, `assert!(..)`, `tokio::select! {..}`).
+  The guard reads them as a flat token list. There a token rule, not the
+  parser, separates a comparison from a generic argument list, and a
+  `#[cfg(test)]` attribute removes nothing.
+- **Macro expansion and generated code.** The guard does not expand
   `macro_rules!` invocations, procedural macros or `include!`. A
   `macro_rules!` body in a scanned file is a site, but the scan does not know
   where the macro is used.
-- **R2 delivery order.** The token scan cannot trace whether an arbitrary
+- **R2 delivery order.** The guard cannot trace whether an arbitrary
   closure calls `request_repaint()` only inside `WorkTicket::finish`. Unit
   tests and runtime `IdleWindow::close` check this order.
 - **Per-job tickets on service loops.** G1 and G2 check thread creation through

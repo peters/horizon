@@ -1,4 +1,4 @@
-//! Splits the production tokens of one file into sites.
+//! Splits the production code of one parsed file into sites.
 //!
 //! A site is the unit that a table row names. Its name is the chain of the
 //! enclosing `mod`, `trait` and `impl` headers, then the outermost function:
@@ -9,16 +9,18 @@
 //! - `impl<T: Send> Queue<T> / fn new`
 //! - `#[cfg(target_os = linux)] fn start` (a `cfg` attribute is part of the name)
 //! - `macro_rules! retry` (the complete macro body)
-//! - `impl Worker / <outside fn>` (all tokens of that scope outside a function)
+//! - `impl Worker / <outside fn>` (all other items of that scope)
 //!
-//! Each production token that can hold an expression belongs to exactly one
-//! site: a token of a function body or of a macro body belongs to that
-//! function or macro, and each other token belongs to the `<outside fn>` site
-//! of its scope. Only the headers that make the names (a function signature
-//! and an `impl`, `trait` or `mod` header) and attributes are in no site. A
-//! function, a closure or an `impl` block inside a function body belongs to
-//! that outermost function. Line numbers are not part of a name. `impl` blocks
-//! with the same header share one scope.
+//! The parser gives the items. Each item is in exactly one site: the body of
+//! a function item is the site of that function, a `macro_rules!` body is the
+//! site of that macro, the items of an `impl`, a `trait` or an inline `mod`
+//! are split again in that scope, and each other item (a `const`, a `static`,
+//! a type, a macro invocation) belongs to the `<outside fn>` site of its
+//! scope. A function, a closure or an `impl` block inside a function body
+//! belongs to that outermost function. A function signature and the header of
+//! an `impl`, a `trait` or a `mod` make the names and are in no site. Line
+//! numbers are not part of a name. `impl` blocks with the same header share
+//! one scope.
 //!
 //! Two functions can get the same name only when the header chain, the `cfg`
 //! attributes and the function name are all equal. `Site::definitions` counts
@@ -26,7 +28,12 @@
 
 use std::collections::BTreeMap;
 
-use super::scanner::{Token, TokenKind, skip_delim};
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use quote::ToTokens;
+use syn::{ImplItem, Item, TraitItem};
+
+use super::parse::{ParsedFile, leading_cfg_attributes};
+use super::tokens::{Token, flatten, flatten_into, render};
 
 pub(crate) const OUTSIDE_FN: &str = "<outside fn>";
 const PERIODIC_GATE_IMPL: &str = "impl PeriodicGate";
@@ -40,51 +47,17 @@ pub(crate) struct Site {
     pub(crate) in_periodic_gate_impl: bool,
 }
 
-pub(crate) fn split_sites(tokens: &[Token]) -> Vec<Site> {
+pub(crate) fn split_sites(parsed: &ParsedFile) -> Vec<Site> {
     let mut sites = BTreeMap::new();
-    walk_scope(tokens, &[], false, &mut sites);
+    walk_items(&parsed.file.items, &[], false, &mut sites);
     sites.into_values().collect()
 }
 
-fn is_word(tok: &Token) -> bool {
-    matches!(
-        tok.kind,
-        TokenKind::Ident | TokenKind::Num | TokenKind::Lifetime | TokenKind::Str | TokenKind::Char
-    )
-}
-
-/// Renders header tokens as one canonical line. String quotes are dropped so
-/// that a name needs no escapes in a table.
-fn render(tokens: &[Token]) -> String {
+fn with_cfgs(node: &impl ToTokens, element: &str) -> String {
     let mut out = String::new();
-    let mut prev: Option<&Token> = None;
-    for tok in tokens {
-        if let Some(prev) = prev {
-            let spaced_op = |t: &Token| matches!(t.text.as_str(), "=" | "+" | "->");
-            if (is_word(prev) && is_word(tok))
-                || matches!(prev.text.as_str(), "," | ":")
-                || (prev.text == ">" && is_word(tok))
-                || spaced_op(prev)
-                || spaced_op(tok)
-            {
-                out.push(' ');
-            }
-        }
-        if tok.kind == TokenKind::Str {
-            out.push_str(&tok.text.replace('"', ""));
-        } else {
-            out.push_str(&tok.text);
-        }
-        prev = Some(tok);
-    }
-    out
-}
-
-fn with_cfgs(cfgs: &[String], element: &str) -> String {
-    let mut out = String::new();
-    for cfg in cfgs {
+    for cfg in leading_cfg_attributes(node) {
         out.push_str("#[");
-        out.push_str(cfg);
+        out.push_str(&render(&flatten(cfg)));
         out.push_str("] ");
     }
     out.push_str(element);
@@ -100,208 +73,139 @@ fn site_name(scope: &[String], leaf: &str) -> String {
     out
 }
 
-fn separator(line: usize) -> Token {
-    Token {
-        kind: TokenKind::Punc,
-        text: String::from(";"),
-        line,
-    }
-}
-
-fn add_tokens(
-    sites: &mut BTreeMap<String, Site>,
-    name: String,
-    tokens: &[Token],
-    is_definition: bool,
-    in_periodic_gate_impl: bool,
-) {
-    let site = sites.entry(name.clone()).or_insert_with(|| Site {
-        name,
-        definitions: 0,
-        tokens: Vec::new(),
-        in_periodic_gate_impl,
-    });
-    if is_definition {
-        site.definitions += 1;
-    }
-    // A separator keeps a comparison window from joining two source ranges.
-    if let Some(last) = site.tokens.last() {
-        let line = last.line;
-        site.tokens.push(separator(line));
-    }
-    site.tokens.extend_from_slice(tokens);
-}
-
-/// Skips `pub`, `pub(...)`, `async`, `unsafe`, `default`, `const` and
-/// `extern "abi"` in front of an item keyword.
-fn skip_modifiers(tokens: &[Token], mut i: usize) -> usize {
-    let len = tokens.len();
-    while i < len && tokens[i].kind == TokenKind::Ident {
-        match tokens[i].text.as_str() {
-            "pub" => {
-                i += 1;
-                if i < len && tokens[i].text == "(" {
-                    i = skip_delim(tokens, i, "(", ")");
-                }
-            }
-            "async" | "unsafe" | "default" | "const" => i += 1,
-            "extern" => {
-                i += 1;
-                if i < len && tokens[i].kind == TokenKind::Str {
-                    i += 1;
-                }
-            }
-            _ => break,
-        }
-    }
-    i
-}
-
-/// Index of the body `{` of the item whose header starts at `from`, or `None`
-/// when the item ends with `;` first.
-fn find_body_open(tokens: &[Token], from: usize) -> Option<usize> {
-    let (mut parens, mut brackets) = (0usize, 0usize);
-    for (k, tok) in tokens.iter().enumerate().skip(from) {
-        if tok.kind != TokenKind::Punc {
-            continue;
-        }
-        match tok.text.as_str() {
-            "(" => parens += 1,
-            ")" => parens = parens.saturating_sub(1),
-            "[" => brackets += 1,
-            "]" => brackets = brackets.saturating_sub(1),
-            "{" if parens == 0 && brackets == 0 => return Some(k),
-            ";" if parens == 0 && brackets == 0 => return None,
-            _ => {}
-        }
-    }
-    None
-}
-
-fn item_end_without_body(tokens: &[Token], from: usize) -> usize {
-    tokens
+/// The header of an `impl` or `trait` item: its tokens from the keyword to
+/// the body. The body is the last token tree of the item.
+fn header(item: &impl ToTokens, keyword: &str) -> String {
+    let trees: Vec<TokenTree> = item.to_token_stream().into_iter().collect();
+    let start = trees
         .iter()
-        .enumerate()
-        .skip(from)
-        .find(|(_, tok)| tok.text == ";")
-        .map_or(tokens.len(), |(k, _)| k + 1)
+        .position(|tree| matches!(tree, TokenTree::Ident(ident) if ident == keyword))
+        .unwrap_or(0);
+    let end = match trees.last() {
+        Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Brace => trees.len() - 1,
+        _ => trees.len(),
+    };
+    let stream: TokenStream = trees[start..end.max(start)].iter().cloned().collect();
+    render(&flatten(stream))
 }
 
-enum Item {
-    Function,
-    Scope,
-    Module,
-    Macro,
+struct Scope<'a> {
+    names: &'a [String],
+    in_periodic_gate_impl: bool,
+    outside: Vec<Token>,
 }
 
-fn item_at(tokens: &[Token], k: usize, at_item_start: bool) -> Option<Item> {
-    let tok = tokens.get(k)?;
-    if tok.kind != TokenKind::Ident {
-        return None;
-    }
-    let next = tokens.get(k + 1);
-    let next_is_ident = next.is_some_and(|t| t.kind == TokenKind::Ident);
-    match tok.text.as_str() {
-        "fn" if next_is_ident => Some(Item::Function),
-        "impl" if at_item_start => Some(Item::Scope),
-        "trait" if at_item_start && next_is_ident => Some(Item::Scope),
-        "mod" if at_item_start && next_is_ident => Some(Item::Module),
-        "macro_rules" if next.is_some_and(|t| t.text == "!") => Some(Item::Macro),
-        _ => None,
-    }
-}
-
-fn walk_scope(tokens: &[Token], scope: &[String], in_periodic_gate_impl: bool, sites: &mut BTreeMap<String, Site>) {
-    let len = tokens.len();
-    let outside_name = site_name(scope, OUTSIDE_FN);
-    let mut outside: Vec<Token> = Vec::new();
-    let mut cfgs: Vec<String> = Vec::new();
-    let mut at_item_start = true;
-    let mut i = 0usize;
-
-    while i < len {
-        if tokens[i].text == "#" && tokens[i].kind == TokenKind::Punc {
-            let inner_attr = tokens.get(i + 1).is_some_and(|t| t.text == "!");
-            let open = i + 1 + usize::from(inner_attr);
-            if tokens.get(open).is_some_and(|t| t.text == "[") {
-                let end = skip_delim(tokens, open, "[", "]");
-                let inner = &tokens[open + 1..end.saturating_sub(1)];
-                if !inner_attr && inner.first().is_some_and(|t| t.text == "cfg") {
-                    cfgs.push(render(inner));
-                }
-                at_item_start = true;
-                i = end;
-                continue;
-            }
+impl Scope<'_> {
+    fn add_site(&self, sites: &mut BTreeMap<String, Site>, leaf: &str, tokens: Vec<Token>, is_definition: bool) {
+        let name = site_name(self.names, leaf);
+        let site = sites.entry(name.clone()).or_insert_with(|| Site {
+            name,
+            definitions: 0,
+            tokens: Vec::new(),
+            in_periodic_gate_impl: self.in_periodic_gate_impl,
+        });
+        if is_definition {
+            site.definitions += 1;
         }
-
-        let k = skip_modifiers(tokens, i);
-        let Some(item) = item_at(tokens, k, at_item_start || k > i) else {
-            at_item_start = matches!(tokens[i].text.as_str(), ";" | "}");
-            outside.push(tokens[i].clone());
-            cfgs.clear();
-            i += 1;
-            continue;
-        };
-        if let Some(last) = outside.last() {
+        // A separator keeps a comparison window from joining two source ranges.
+        if let Some(last) = site.tokens.last() {
             let line = last.line;
-            outside.push(separator(line));
+            site.tokens.push(Token::separator(line));
         }
-        i = match item {
-            Item::Function => {
-                let name = site_name(scope, &with_cfgs(&cfgs, &format!("fn {}", tokens[k + 1].text)));
-                match find_body_open(tokens, k + 2) {
-                    Some(open) => {
-                        let end = skip_delim(tokens, open, "{", "}");
-                        add_tokens(
-                            sites,
-                            name,
-                            &tokens[open + 1..end.saturating_sub(1)],
-                            true,
-                            in_periodic_gate_impl,
-                        );
-                        end
-                    }
-                    None => item_end_without_body(tokens, k + 2),
-                }
-            }
-            Item::Scope | Item::Module => match find_body_open(tokens, k + 1) {
-                Some(open) => {
-                    let end = skip_delim(tokens, open, "{", "}");
-                    let header = render(&tokens[k..open]);
-                    let is_gate = header == PERIODIC_GATE_IMPL;
-                    let mut inner_scope = scope.to_vec();
-                    inner_scope.push(with_cfgs(&cfgs, &header));
-                    walk_scope(
-                        &tokens[open + 1..end.saturating_sub(1)],
-                        &inner_scope,
-                        in_periodic_gate_impl || is_gate,
-                        sites,
-                    );
-                    end
-                }
-                None => item_end_without_body(tokens, k + 1),
-            },
-            Item::Macro => {
-                let name_tok = tokens.get(k + 2);
-                let label = name_tok.map_or("", |t| t.text.as_str());
-                let name = site_name(scope, &with_cfgs(&cfgs, &format!("macro_rules! {label}")));
-                let open = k + 3;
-                let end = match tokens.get(open).map(|t| t.text.as_str()) {
-                    Some("{") => skip_delim(tokens, open, "{", "}"),
-                    Some("(") => skip_delim(tokens, open, "(", ")"),
-                    Some("[") => skip_delim(tokens, open, "[", "]"),
-                    _ => (open + 1).min(len),
-                };
-                add_tokens(sites, name, &tokens[open.min(len)..end], true, in_periodic_gate_impl);
-                end
-            }
-        };
-        cfgs.clear();
-        at_item_start = true;
+        site.tokens.extend(tokens);
     }
 
-    if !outside.is_empty() {
-        add_tokens(sites, outside_name, &outside, false, in_periodic_gate_impl);
+    fn add_function(
+        &self,
+        sites: &mut BTreeMap<String, Site>,
+        item: &impl ToTokens,
+        name: &syn::Ident,
+        block: &syn::Block,
+    ) {
+        let mut tokens = Vec::new();
+        for stmt in &block.stmts {
+            flatten_into(stmt.to_token_stream(), &mut tokens);
+        }
+        self.add_site(sites, &with_cfgs(item, &format!("fn {name}")), tokens, true);
     }
+
+    fn add_outside(&mut self, item: &impl ToTokens) {
+        if let Some(last) = self.outside.last() {
+            let line = last.line;
+            self.outside.push(Token::separator(line));
+        }
+        flatten_into(item.to_token_stream(), &mut self.outside);
+    }
+
+    fn finish(mut self, sites: &mut BTreeMap<String, Site>) {
+        let outside = std::mem::take(&mut self.outside);
+        if !outside.is_empty() {
+            self.add_site(sites, OUTSIDE_FN, outside, false);
+        }
+    }
+}
+
+fn walk_items(items: &[Item], names: &[String], in_periodic_gate_impl: bool, sites: &mut BTreeMap<String, Site>) {
+    let mut scope = Scope {
+        names,
+        in_periodic_gate_impl,
+        outside: Vec::new(),
+    };
+    for item in items {
+        match item {
+            Item::Fn(function) => scope.add_function(sites, item, &function.sig.ident, &function.block),
+            Item::Impl(item_impl) => {
+                let header = header(item, "impl");
+                let is_gate = header == PERIODIC_GATE_IMPL;
+                let mut inner_names = names.to_vec();
+                inner_names.push(with_cfgs(item, &header));
+                let mut inner = Scope {
+                    names: &inner_names,
+                    in_periodic_gate_impl: in_periodic_gate_impl || is_gate,
+                    outside: Vec::new(),
+                };
+                for impl_item in &item_impl.items {
+                    match impl_item {
+                        ImplItem::Fn(method) => inner.add_function(sites, impl_item, &method.sig.ident, &method.block),
+                        other => inner.add_outside(other),
+                    }
+                }
+                inner.finish(sites);
+            }
+            Item::Trait(item_trait) => {
+                let mut inner_names = names.to_vec();
+                inner_names.push(with_cfgs(item, &header(item, "trait")));
+                let mut inner = Scope {
+                    names: &inner_names,
+                    in_periodic_gate_impl,
+                    outside: Vec::new(),
+                };
+                for trait_item in &item_trait.items {
+                    match trait_item {
+                        TraitItem::Fn(method) => {
+                            if let Some(block) = &method.default {
+                                inner.add_function(sites, trait_item, &method.sig.ident, block);
+                            }
+                        }
+                        other => inner.add_outside(other),
+                    }
+                }
+                inner.finish(sites);
+            }
+            Item::Mod(item_mod) => {
+                if let Some((_, inner_items)) = &item_mod.content {
+                    let mut inner_names = names.to_vec();
+                    inner_names.push(with_cfgs(item, &format!("mod {}", item_mod.ident)));
+                    walk_items(inner_items, &inner_names, in_periodic_gate_impl, sites);
+                }
+            }
+            Item::Macro(item_macro) if item_macro.mac.path.is_ident("macro_rules") => {
+                let label = item_macro.ident.as_ref().map(ToString::to_string).unwrap_or_default();
+                let leaf = with_cfgs(item, &format!("macro_rules! {label}"));
+                scope.add_site(sites, &leaf, flatten(item_macro.mac.tokens.clone()), true);
+            }
+            other => scope.add_outside(other),
+        }
+    }
+    scope.finish(sites);
 }

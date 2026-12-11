@@ -229,17 +229,21 @@ fn cfg_attribute_is_part_of_the_site_name() {
 
 #[test]
 fn functions_that_share_a_site_name_are_refused() {
+    const SHARED: &str = "#[cfg(unix)] mod platform / fn check";
     let source = |first: &str, second: &str| {
         format!(
-            "const _: () = {{\n    fn check(this: &mut State, now: Instant) {{ {first} }}\n}};\n\
-             const _: () = {{\n    fn check(this: &mut State, now: Instant) {{ {second} }}\n}};\n"
+            "#[cfg(unix)]\nmod platform {{\n    fn check(this: &mut State, now: Instant) {{ {first} }}\n}}\n\
+             #[cfg(unix)]\nmod platform {{\n    fn check(this: &mut State, now: Instant) {{ {second} }}\n}}\n"
         )
     };
     let timer = TIMER.replace("self", "this");
 
-    let err = g3(&source(&timer, "this.forward();"), &[("fn check", TIMER_HITS)])
+    let err = g3(&source(&timer, "this.forward();"), &[(SHARED, TIMER_HITS)])
         .expect_err("a row must not cover two functions");
-    assert!(err.contains("2 functions share the site name [fn check]"), "{err}");
+    assert!(
+        err.contains(&format!("2 functions share the site name [{SHARED}]")),
+        "{err}"
+    );
 
     g3(&source("this.forward();", "this.forward();"), &[]).expect("functions without hits need no unique name");
 }

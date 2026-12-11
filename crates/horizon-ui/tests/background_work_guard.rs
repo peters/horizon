@@ -1,4 +1,9 @@
-//! Source-scan guard enforcing the `BackgroundWork` rules (clauses G1, G2, G3).
+//! Source guard enforcing the `BackgroundWork` rules (clauses G1, G2, G3).
+//!
+//! The guard parses each scanned file with `syn`. The parser decides the
+//! structure: where each item, field, arm and statement ends, what a string,
+//! a comment and a generic argument is, and which nodes are test-only
+//! (`parse.rs`). The guard then reads the tokens of each parsed function body.
 //!
 //! The guard's claim: in each scanned file, each raw-spawn hit (G1, G2) and
 //! each wall-clock hit (G3) belongs to exactly one site, and each site with a
@@ -16,7 +21,10 @@
 //! - two functions in one file share a site name and that site has hits;
 //! - a `use` statement makes later thread starts invisible (a glob import or a
 //!   re-export of a thread module or constructor);
-//! - the delimiters of a file do not balance after `#[cfg(test)]` stripping.
+//! - a file does not parse, or the parser keeps a part of it as plain tokens.
+//!
+//! A file with a test path name is in the scan when a production `mod`
+//! declaration names it.
 //!
 //! Rules:
 //!
@@ -34,15 +42,17 @@
 //!   `G3_ALLOWLIST`.
 //!
 //! `spawns.rs` and `wall_clock.rs` define what a hit is. The stated limits of
-//! a token scan are in `docs/architecture/ui-thread.md`.
+//! the guard are in `docs/architecture/ui-thread.md`.
 
 mod background_work_guard {
-    pub(crate) mod scanner;
+    pub(crate) mod parse;
     pub(crate) mod sites;
     pub(crate) mod spawns;
     pub(crate) mod tables;
+    pub(crate) mod tokens;
     pub(crate) mod wall_clock;
 
+    mod cfg_test_tests;
     mod fixture_tests;
     mod identity_tests;
     mod real_tree_tests;
@@ -52,14 +62,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use background_work_guard::scanner::{self, Token, TokenKind};
+use quote::ToTokens;
+
+use background_work_guard::parse::{ModuleDeclaration, ParsedFile};
 use background_work_guard::tables::{
     G1_ALLOWLIST, G1_ALLOWLIST_EXPECTED_HITS, G1_ALLOWLIST_EXPECTED_LEN, G1_EXTRA_FILES, G2_CLASSIFIED,
     G2_CLASSIFIED_EXPECTED_HITS, G2_CLASSIFIED_EXPECTED_LEN, G2_TICKETED_EXPECTED_LEN, G3_ALLOWLIST,
     G3_ALLOWLIST_EXPECTED_HITS, G3_ALLOWLIST_EXPECTED_LEN, G3_EXTRA_CORE_FILES, REGISTRY_FILE, REGISTRY_SPAWN_SITES,
     SpawnClass,
 };
-use background_work_guard::{sites, spawns, wall_clock};
+use background_work_guard::{parse, sites, spawns, tokens, wall_clock};
 
 /// `(file, site, hits, reason)`
 pub(crate) type SiteEntry<'a> = (&'a str, &'a str, usize, &'a str);
@@ -89,6 +101,12 @@ struct Scan {
     g3: Found,
     registry: Option<BTreeMap<String, usize>>,
     refused: Vec<String>,
+    files: usize,
+    removed_test_nodes: usize,
+    /// Test-only attributes in a position where the guard removes nothing.
+    kept_test_attributes: Vec<String>,
+    /// Files with a test path name that a production `mod` declaration names.
+    test_path_files_in_production: Vec<String>,
 }
 
 struct Rule {
@@ -145,11 +163,11 @@ fn is_g1_path(rel: &str) -> bool {
         || G1_EXTRA_FILES.contains(&rel)
 }
 
-fn is_g3_guarded(rel: &str, tokens: &[Token], ticketed_files: &BTreeSet<&str>) -> bool {
+fn is_g3_guarded(rel: &str, names_background_work: bool, ticketed_files: &BTreeSet<&str>) -> bool {
     is_g1_path(rel)
         || rel == REGISTRY_FILE
         || ticketed_files.contains(rel)
-        || (rel.starts_with("crates/horizon-core/src/") && scanner::uses_background_work(tokens))
+        || (rel.starts_with("crates/horizon-core/src/") && names_background_work)
         || G3_EXTRA_CORE_FILES.contains(&rel)
 }
 
@@ -175,7 +193,9 @@ fn collect_rs_files(dir: &Path, root: &Path, out: &mut Vec<(String, PathBuf)>) {
     }
 }
 
-fn collect_workspace_crate_files(root: &Path) -> Vec<(String, PathBuf)> {
+/// The files of the scan by path: each `crates/*/src` file without a test
+/// path name.
+pub(crate) fn collect_workspace_crate_files(root: &Path) -> Vec<(String, PathBuf)> {
     let mut files = Vec::new();
     let crates_dir = root.join("crates");
     let Ok(entries) = fs::read_dir(&crates_dir) else {
@@ -192,80 +212,179 @@ fn collect_workspace_crate_files(root: &Path) -> Vec<(String, PathBuf)> {
     files
 }
 
-fn delimiters_balance(tokens: &[Token]) -> bool {
-    let mut stack = Vec::new();
-    for tok in tokens.iter().filter(|tok| tok.kind == TokenKind::Punc) {
-        match tok.text.as_str() {
-            "{" | "(" | "[" => stack.push(tok.text.as_str()),
-            "}" | ")" | "]" => {
-                let open = match tok.text.as_str() {
-                    "}" => "{",
-                    ")" => "(",
-                    _ => "[",
-                };
-                if stack.pop() != Some(open) {
-                    return false;
-                }
+/// The hits of one site of one file.
+#[derive(Debug)]
+pub(crate) struct ScannedSite {
+    pub(crate) name: String,
+    pub(crate) definitions: usize,
+    pub(crate) in_periodic_gate_impl: bool,
+    pub(crate) spawn_lines: Vec<usize>,
+    pub(crate) gate_hits: Vec<wall_clock::Hit>,
+}
+
+/// All that the guard reads from one source file.
+pub(crate) struct FileScan {
+    pub(crate) parsed: ParsedFile,
+    pub(crate) sites: Vec<ScannedSite>,
+    pub(crate) names_background_work: bool,
+    /// `(line, message)` for each construct that the guard refuses.
+    pub(crate) refused: Vec<(usize, String)>,
+}
+
+/// Parses one source file and finds the hits of each site. An `Err` means
+/// that the file does not parse.
+pub(crate) fn scan_source(source: &str) -> Result<FileScan, String> {
+    let parsed = parse::parse_production(source)?;
+    let imports = spawns::collect_imports(&parsed.uses);
+    let mut refused = imports.refused.clone();
+    for line in &parsed.verbatim_lines {
+        refused.push((
+            *line,
+            String::from("the parser kept this syntax as plain tokens, so the scan cannot read its structure"),
+        ));
+    }
+    let names_background_work = tokens::names_background_work(&tokens::flatten(parsed.file.to_token_stream()))
+        || parsed
+            .uses
+            .iter()
+            .any(|item_use| tokens::names_background_work(&tokens::flatten(item_use.to_token_stream())));
+    let sites = sites::split_sites(&parsed)
+        .into_iter()
+        .map(|site| ScannedSite {
+            spawn_lines: spawns::raw_spawn_hits(&site.tokens, &imports),
+            gate_hits: wall_clock::wall_clock_hits(&site.tokens, &parsed.angles),
+            name: site.name,
+            definitions: site.definitions,
+            in_periodic_gate_impl: site.in_periodic_gate_impl,
+        })
+        .collect();
+    Ok(FileScan {
+        parsed,
+        sites,
+        names_background_work,
+        refused,
+    })
+}
+
+fn normalize(path: &Path) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                parts.pop();
             }
-            _ => {}
+            std::path::Component::CurDir => {}
+            other => parts.push(other.as_os_str().to_string_lossy().into_owned()),
         }
     }
-    stack.is_empty()
+    parts.join("/")
+}
+
+/// The files that `mod name;` in the file `rel` can name.
+fn module_file_candidates(rel: &str, declaration: &ModuleDeclaration) -> Vec<String> {
+    let path = Path::new(rel);
+    let parent = path.parent().unwrap_or_else(|| Path::new(""));
+    let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default();
+    let mut dir = if matches!(stem, "mod" | "lib" | "main") {
+        parent.to_path_buf()
+    } else {
+        parent.join(stem)
+    };
+    if let Some(explicit) = &declaration.path_attribute {
+        let base = if declaration.inline_parents.is_empty() {
+            parent.to_path_buf()
+        } else {
+            declaration.inline_parents.iter().fold(dir, |dir, name| dir.join(name))
+        };
+        return vec![normalize(&base.join(explicit))];
+    }
+    for name in &declaration.inline_parents {
+        dir = dir.join(name);
+    }
+    vec![
+        normalize(&dir.join(format!("{}.rs", declaration.name))),
+        normalize(&dir.join(&declaration.name).join("mod.rs")),
+    ]
 }
 
 fn scan_workspace(root: &Path, ticketed_files: &BTreeSet<&str>) -> Scan {
     let mut scan = Scan::default();
-    for (rel, path) in &collect_workspace_crate_files(root) {
-        let source = fs::read_to_string(path).unwrap_or_else(|err| panic!("failed to read {rel}: {err}"));
-        let tokens = scanner::production_tokens(&source);
-        if !delimiters_balance(&tokens) {
-            scan.refused.push(format!(
-                "{rel}: delimiters do not balance after #[cfg(test)] stripping, so the scan cannot trust its sites"
-            ));
+    let mut queue: Vec<String> = collect_workspace_crate_files(root)
+        .into_iter()
+        .map(|(rel, _)| rel)
+        .collect();
+    let mut queued: BTreeSet<String> = queue.iter().cloned().collect();
+    let mut next = 0usize;
+
+    while next < queue.len() {
+        let rel = queue[next].clone();
+        next += 1;
+        let source = fs::read_to_string(root.join(&rel)).unwrap_or_else(|err| panic!("failed to read {rel}: {err}"));
+        let file = match scan_source(&source) {
+            Ok(file) => file,
+            Err(message) => {
+                scan.refused.push(format!(
+                    "{rel}: the file does not parse, so the scan cannot read it: {message}"
+                ));
+                continue;
+            }
+        };
+        scan.files += 1;
+        scan.removed_test_nodes += file.parsed.removed.len();
+        for (line, column) in &file.parsed.kept_test_attributes {
+            scan.kept_test_attributes.push(format!("{rel}:{line}:{column}"));
         }
-        let imports = spawns::collect_imports(&tokens);
-        for (line, message) in &imports.refused {
+        for (line, message) in &file.refused {
             scan.refused.push(format!("{rel}:{line}: {message}"));
         }
-        let g3_guarded = is_g3_guarded(rel, &tokens, ticketed_files);
-        let is_registry = rel == REGISTRY_FILE;
+        // A file with a test path name is outside the scan only when no
+        // production `mod` declaration names it.
+        for declaration in &file.parsed.modules {
+            for candidate in module_file_candidates(&rel, declaration) {
+                if is_test_path(&candidate) && root.join(&candidate).is_file() && queued.insert(candidate.clone()) {
+                    scan.test_path_files_in_production.push(candidate.clone());
+                    queue.push(candidate);
+                }
+            }
+        }
 
-        for site in sites::split_sites(&tokens) {
+        let g3_guarded = is_g3_guarded(&rel, file.names_background_work, ticketed_files);
+        let is_registry = rel == REGISTRY_FILE;
+        if is_registry {
+            scan.registry.get_or_insert_with(BTreeMap::new);
+        }
+        for site in file.sites {
             let key = (rel.clone(), site.name.clone());
-            let spawn_lines = spawns::raw_spawn_hits(&site.tokens, &imports);
-            if !spawn_lines.is_empty() {
+            if !site.spawn_lines.is_empty() {
                 if is_registry {
                     scan.registry
                         .get_or_insert_with(BTreeMap::new)
-                        .insert(site.name.clone(), spawn_lines.len());
+                        .insert(site.name.clone(), site.spawn_lines.len());
                 } else {
-                    let found = if is_g1_path(rel) { &mut scan.g1 } else { &mut scan.g2 };
+                    let found = if is_g1_path(&rel) { &mut scan.g1 } else { &mut scan.g2 };
                     found.insert(
                         key.clone(),
                         SiteHits {
-                            lines: spawn_lines,
+                            lines: site.spawn_lines,
                             definitions: site.definitions,
                             first_detail: "raw spawn",
                         },
                     );
                 }
             }
-            if g3_guarded && !(is_registry && site.in_periodic_gate_impl) {
-                let hits = wall_clock::wall_clock_hits(&site.tokens);
-                if let Some(first) = hits.first() {
-                    scan.g3.insert(
-                        key,
-                        SiteHits {
-                            lines: hits.iter().map(|hit| hit.line).collect(),
-                            definitions: site.definitions,
-                            first_detail: first.detail,
-                        },
-                    );
-                }
+            if g3_guarded
+                && !(is_registry && site.in_periodic_gate_impl)
+                && let Some(first) = site.gate_hits.first()
+            {
+                scan.g3.insert(
+                    key,
+                    SiteHits {
+                        lines: site.gate_hits.iter().map(|hit| hit.line).collect(),
+                        definitions: site.definitions,
+                        first_detail: first.detail,
+                    },
+                );
             }
-        }
-        if is_registry {
-            scan.registry.get_or_insert_with(BTreeMap::new);
         }
     }
     scan
@@ -457,6 +576,16 @@ fn dump_real_tree_sites() {
     for refused in &scan.refused {
         println!("REFUSED\t{refused}");
     }
+    for kept in &scan.kept_test_attributes {
+        println!("KEPT_TEST_ATTRIBUTE\t{kept}");
+    }
+    for file in &scan.test_path_files_in_production {
+        println!("TEST_PATH_FILE_IN_PRODUCTION\t{file}");
+    }
+    println!(
+        "SUMMARY\tfiles={}\tremoved_test_nodes={}",
+        scan.files, scan.removed_test_nodes
+    );
 }
 
 /// Writes `files` into an empty tree, runs the guard on it with the given

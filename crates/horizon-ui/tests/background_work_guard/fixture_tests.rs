@@ -241,26 +241,29 @@ fn guard_accepts_time_gated_start_using_periodic_gate() {
 }
 
 #[test]
-fn guard_refuses_a_file_whose_delimiters_do_not_balance() {
+fn guard_refuses_a_file_that_does_not_parse() {
     let err = check_fixture(
         &[(
-            "crates/horizon-ui/src/app/unbalanced.rs",
+            "crates/horizon-ui/src/app/broken.rs",
             "fn start() {\n    let values = [1, 2;\n}\n",
         )],
         &[],
         &[],
         &[],
     )
-    .expect_err("a file that the scan cannot split into sites must fail");
-    assert!(err.contains("delimiters do not balance"), "{err}");
+    .expect_err("a file that the parser cannot read must fail, never pass");
+    assert!(
+        err.contains("crates/horizon-ui/src/app/broken.rs: the file does not parse"),
+        "{err}"
+    );
 }
 
 /// Each case here PASSES the guard. They are the first four stated limits in
-/// `docs/architecture/ui-thread.md`: a token scan does not know types, values
+/// `docs/architecture/ui-thread.md`: a source scan does not know types, values
 /// or the call graph. If a case starts to fail, the scan became stricter;
 /// then update that document.
 #[test]
-fn stated_limits_of_the_token_scan() {
+fn stated_limits_of_the_source_scan() {
     const UI: &str = "crates/horizon-ui/src/app/limits_fixture.rs";
 
     // 1. A different timer with the same hit count in a listed function.

@@ -814,7 +814,7 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
 ];
 
 pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 194;
-pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 327;
+pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 328;
 
 /// Wall-clock hits in the G3-guarded files that are not periodic starters of
 /// ticketed work: `(file, site, hits, reason)`. A periodic starter migrates to
@@ -1891,7 +1891,7 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
     (
         "crates/horizon-ui/src/conversation_view/image_cache/entry.rs",
         "impl PlaceholderLoadingGate / fn stage_at",
-        3,
+        4,
         "picture placeholder anti-flash visual state transition",
     ),
     (

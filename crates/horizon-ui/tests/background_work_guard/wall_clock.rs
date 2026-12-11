@@ -5,7 +5,8 @@
 //! tables store the hit count of a site, so a count is exact but is not a
 //! count of timers.
 
-use super::scanner::{Token, TokenKind, skip_delim};
+use super::parse::Angles;
+use super::tokens::{Token, TokenKind, skip_delim};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Hit {
@@ -276,10 +277,18 @@ fn check_method_wall_clock_hit(body: &[Token], i: usize) -> Option<(usize, &'sta
     }
 }
 
-fn check_comparison_wall_clock_hit(body: &[Token], i: usize) -> Option<(usize, &'static str)> {
+fn check_comparison_wall_clock_hit(body: &[Token], i: usize, angles: &Angles) -> Option<(usize, &'static str)> {
     let op = body[i].text.as_str();
     let line = body[i].line;
-    if op == "<" && i > 0 {
+    // The parser says which `<` and `>` are comparisons. Only the tokens of
+    // a macro invocation are not parsed; there a token rule separates a
+    // comparison from a generic argument list.
+    let parsed_comparison = angles.comparisons.contains(&body[i].position());
+    if !parsed_comparison && !angles.unparsed.contains(&body[i].position()) {
+        return None;
+    }
+    let token_rule = !parsed_comparison;
+    if token_rule && op == "<" && i > 0 {
         let prev = &body[i - 1];
         if matches!(prev.text.as_str(), "::" | "impl" | "for" | "as")
             || (prev.kind == TokenKind::Ident && prev.text.starts_with(|c: char| c.is_ascii_uppercase()))
@@ -306,7 +315,7 @@ fn check_comparison_wall_clock_hit(body: &[Token], i: usize) -> Option<(usize, &
     }
     let left = &body[lstart..i];
     let right = &body[i + 1..rend];
-    if op == ">" {
+    if token_rule && op == ">" {
         if right.is_empty()
             || matches!(
                 right[0].text.as_str(),
@@ -346,7 +355,7 @@ fn check_comparison_wall_clock_hit(body: &[Token], i: usize) -> Option<(usize, &
     None
 }
 
-pub(crate) fn wall_clock_hits(body: &[Token]) -> Vec<Hit> {
+pub(crate) fn wall_clock_hits(body: &[Token], angles: &Angles) -> Vec<Hit> {
     let mut hits = Vec::new();
     for i in 0..body.len() {
         if body[i].kind != TokenKind::Punc {
@@ -358,7 +367,7 @@ pub(crate) fn wall_clock_hits(body: &[Token]) -> Vec<Hit> {
                 let lo = i.saturating_sub(6);
                 slice_has_instant_now(&body[lo..i]).then_some((body[i].line, "Instant::now() subtraction"))
             }
-            ">=" | "<=" | "<" | ">" => check_comparison_wall_clock_hit(body, i),
+            ">=" | "<=" | "<" | ">" => check_comparison_wall_clock_hit(body, i, angles),
             _ => None,
         };
         if let Some((line, detail)) = hit {

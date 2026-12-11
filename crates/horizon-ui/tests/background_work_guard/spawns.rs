@@ -7,7 +7,8 @@
 //!   `rayon::spawn` or `crossbeam::scope`, also through an imported module
 //!   alias (`use std::thread as th; th::spawn(..)`);
 //! - a bare use of an imported constructor (`use std::thread::spawn;
-//!   spawn(..)`), counted at each use;
+//!   spawn(..)`), counted at each use. The parser gives the `use` items, and
+//!   they are not in the tokens of a site;
 //! - a method call `.spawn(..)`, `.spawn_blocking(..)`, `.spawn_local(..)` or
 //!   `.spawn_scoped(..)` (and the other names in `SPAWN_METHODS`) that has an
 //!   argument, unless the first argument is a `WorkSource::` path. A call
@@ -20,7 +21,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::scanner::{Token, TokenKind};
+use syn::{ItemUse, UseTree, Visibility};
+
+use super::tokens::{Token, TokenKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Module {
@@ -78,7 +81,7 @@ pub(crate) struct SpawnImports {
     modules: BTreeMap<String, Module>,
     constructors: BTreeSet<String>,
     /// Imports that the guard refuses, because they make later uses
-    /// invisible to a token scan: `(line, message)`.
+    /// invisible to the scan: `(line, message)`.
     pub(crate) refused: Vec<(usize, String)>,
 }
 
@@ -86,7 +89,6 @@ struct UseLeaf {
     path: Vec<String>,
     /// `None` for a glob import.
     local: Option<String>,
-    line: usize,
 }
 
 fn module_of_path(path: &[String]) -> Option<Module> {
@@ -103,106 +105,60 @@ fn module_of_path(path: &[String]) -> Option<Module> {
     }
 }
 
-fn is_use_statement(tokens: &[Token], i: usize) -> bool {
-    tokens[i].kind == TokenKind::Ident && tokens[i].text == "use" && tokens.get(i + 1).is_none_or(|t| t.text != "<")
-}
-
-fn use_statement_end(tokens: &[Token], i: usize) -> usize {
-    tokens
-        .iter()
-        .enumerate()
-        .skip(i)
-        .find(|(_, tok)| tok.text == ";")
-        .map_or(tokens.len(), |(k, _)| k + 1)
-}
-
-/// Parses one use tree that starts at `i` and returns the index after it.
-fn parse_use_tree(
-    tokens: &[Token],
-    mut i: usize,
-    end: usize,
-    mut prefix: Vec<String>,
-    out: &mut Vec<UseLeaf>,
-) -> usize {
-    while i < end {
-        let tok = &tokens[i];
-        match tok.text.as_str() {
-            "::" => {
-                if prefix.is_empty() {
-                    prefix.push(String::new());
-                }
-                i += 1;
+fn use_leaves(tree: &UseTree, mut prefix: Vec<String>, out: &mut Vec<UseLeaf>) {
+    let mut named = |name: &syn::Ident, rename: Option<&syn::Ident>, mut path: Vec<String>| {
+        let mut local = name.to_string();
+        if name == "self" {
+            local = path.last().cloned().unwrap_or_default();
+        } else {
+            path.push(name.to_string());
+        }
+        if let Some(rename) = rename {
+            local = rename.to_string();
+        }
+        out.push(UseLeaf {
+            path,
+            local: Some(local),
+        });
+    };
+    match tree {
+        UseTree::Path(path) => {
+            prefix.push(path.ident.to_string());
+            use_leaves(&path.tree, prefix, out);
+        }
+        UseTree::Name(name) => named(&name.ident, None, prefix),
+        UseTree::Rename(rename) => named(&rename.ident, Some(&rename.rename), prefix),
+        UseTree::Glob(_) => out.push(UseLeaf {
+            path: prefix,
+            local: None,
+        }),
+        UseTree::Group(group) => {
+            for item in &group.items {
+                use_leaves(item, prefix.clone(), out);
             }
-            "{" => {
-                i += 1;
-                while i < end && tokens[i].text != "}" {
-                    let next = parse_use_tree(tokens, i, end, prefix.clone(), out);
-                    i = if next == i { i + 1 } else { next };
-                    if i < end && tokens[i].text == "," {
-                        i += 1;
-                    }
-                }
-                return (i + 1).min(end);
-            }
-            "*" => {
-                out.push(UseLeaf {
-                    path: prefix,
-                    local: None,
-                    line: tok.line,
-                });
-                return i + 1;
-            }
-            _ if tok.kind == TokenKind::Ident => {
-                let segment = tok.text.clone();
-                let line = tok.line;
-                i += 1;
-                if i < end && tokens[i].text == "::" {
-                    prefix.push(segment);
-                    i += 1;
-                    continue;
-                }
-                let mut path = prefix;
-                let mut local = segment.clone();
-                if segment == "self" {
-                    local = path.last().cloned().unwrap_or_default();
-                } else {
-                    path.push(segment);
-                }
-                if i + 1 < end && tokens[i].text == "as" {
-                    local.clone_from(&tokens[i + 1].text);
-                    i += 2;
-                }
-                out.push(UseLeaf {
-                    path,
-                    local: Some(local),
-                    line,
-                });
-                return i;
-            }
-            _ => return i,
         }
     }
-    i
 }
 
-pub(crate) fn collect_imports(tokens: &[Token]) -> SpawnImports {
+/// Reads the parsed `use` items of the production code of one file.
+pub(crate) fn collect_imports(uses: &[ItemUse]) -> SpawnImports {
     let mut imports = SpawnImports::default();
-    let mut i = 0usize;
-    while i < tokens.len() {
-        if !is_use_statement(tokens, i) {
-            i += 1;
-            continue;
-        }
-        let end = use_statement_end(tokens, i);
-        let reexport = i > 0 && matches!(tokens[i - 1].text.as_str(), "pub" | ")");
+    for item_use in uses {
+        let line = item_use.use_token.span.start().line;
+        let reexport = !matches!(item_use.vis, Visibility::Inherited);
+        let prefix = if item_use.leading_colon.is_some() {
+            vec![String::new()]
+        } else {
+            Vec::new()
+        };
         let mut leaves = Vec::new();
-        parse_use_tree(tokens, i + 1, end.saturating_sub(1), Vec::new(), &mut leaves);
+        use_leaves(&item_use.tree, prefix, &mut leaves);
         for leaf in leaves {
             let module = module_of_path(&leaf.path);
             let Some(local) = leaf.local else {
                 if module.is_some() {
                     imports.refused.push((
-                        leaf.line,
+                        line,
                         format!(
                             "glob import of `{}` hides thread starts from the scan; import the names",
                             leaf.path.join("::")
@@ -216,7 +172,7 @@ pub(crate) fn collect_imports(tokens: &[Token]) -> SpawnImports {
             });
             if reexport && (module.is_some() || parent.is_some()) {
                 imports.refused.push((
-                    leaf.line,
+                    line,
                     format!(
                         "re-export of `{}` hides thread starts in other files from the scan",
                         leaf.path.join("::")
@@ -229,7 +185,6 @@ pub(crate) fn collect_imports(tokens: &[Token]) -> SpawnImports {
                 imports.constructors.insert(local);
             }
         }
-        i = end;
     }
     imports
 }
@@ -272,10 +227,6 @@ pub(crate) fn raw_spawn_hits(tokens: &[Token], imports: &SpawnImports) -> Vec<us
     let len = tokens.len();
     let mut i = 0usize;
     while i < len {
-        if is_use_statement(tokens, i) {
-            i = use_statement_end(tokens, i);
-            continue;
-        }
         let tok = &tokens[i];
         if tok.kind != TokenKind::Ident {
             i += 1;
