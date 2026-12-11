@@ -246,6 +246,7 @@ fn render_away_conversation_frame(
     let mut full = ctx.run_ui(raw_input([900.0, 640.0], None), |ui| {
         let mut input_blocked_triggered = false;
         let mut reconnect_requested = false;
+        let avail = ui.available_rect_before_wrap();
         outcome = Some(super::show_conversation_body(
             ui,
             &mut panel,
@@ -267,7 +268,14 @@ fn render_away_conversation_frame(
             &embed_opener,
             &repaint_hook,
             1,
-            why_strip_enabled,
+            super::super::conversation_why::WhyGoalFrame {
+                body_rect: avail,
+                pty_body_size: avail.size(),
+                why_strip_enabled,
+                resolved_summary: None,
+                prepared_doc: super::super::conversation_why::PreparedConversationDoc::Unchecked,
+            },
+            None,
             Some((&sub, "home-node", "remote-claude-1")),
             0.0,
             false,

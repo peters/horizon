@@ -688,9 +688,56 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   text (not links and not focus stops), share the same sheet scroll area, cache
   all galleys in `build_strip_layout` and `build_sheet_layout`, and request zero
   idle repaints.
+- **Goal row replacement and unchanged PTY geometry (`CONV-86`).** One helper
+  (`HorizonApp::prepare_panel_goal_and_why` in `app/panels/conversation_why.rs`)
+  decides each frame whether the why strip takes the place of the 26-point
+  panel `Goal` row. Both the canvas panel renderer (`app/panels.rs`) and the
+  fullscreen panel renderer (`app/panels/body.rs`) call it once before painting
+  the `Goal` row and pass the resolved summary and conversation document down
+  to `show_conversation_body` and `show_why_strip_row`. The `Goal` row hides if
+  and only if the panel is in Conversation view,
+  `features.conversation_why_strip` is on, and the resolved summary is
+  non-empty (both local panels and synced away mirror panels resolve in the
+  same frame). When hidden, the Conversation body starts `insets.goal_height`
+  higher so the strip sits flush below the title bar and the message list gains
+  26 points, while `pty_body_size` stays equal to the original body size so PTY
+  rows, PTY columns, and sync fit geometry do not change across summary arrival
+  or view switches. In Terminal view, with `features.conversation_why_strip`
+  off, or when the summary is empty, the panel draws the `Goal` row unchanged.
+- **`STARTED WITH` section (`why_strip/started_with.rs`,
+  `horizon_conversation::started_with`, `CONV-86`).** When the sheet opens,
+  Horizon passes `AgentBrief::goal` (from `HorizonApp::panel_brief_by_parts`,
+  covering local attention briefs and synced briefs of away mirror panels) as a
+  borrowed string and sanitises and bounds it through `sanitize_started_with`
+  only when the text changes. One pure zero-allocation function
+  (`started_with_place`) decides where the goal appears: `Hidden` when empty or
+  equal to the newest ask, `Ask(i)` (`i >= 1`, oldest match wins) when it
+  matches an earlier ask after whitespace removal, dropping one trailing `…`,
+  and exact comparison, or 16-character prefix comparison only when the shorter
+  text ended in that `…` (expanding non-whitespace deceptive characters so raw
+  brief format characters match escaped ask text), or `Standalone` when no ask
+  matches. A goal that is only the start of a longer, different ask does not
+  match. The `STARTED WITH` heading sits at the
+  top of the left column above `WHY` with the same heading typography as
+  `EARLIER IN THIS SESSION` and natural wrapping to at most 2 lines with `…`
+  when cut. For `Ask(i)`, the earlier list omits row `i - 1` (and omits its
+  heading when empty), and the section text acts as a jump link with the same
+  hover, cursor, loaded-mask check, and `ConversationView::scroll_to_block`
+  action as an earlier row, first in sheet keyboard order. For `Standalone`,
+  the section shows plain text with no hover, click, or focus stop. For
+  `Hidden`, the sheet layout matches baseline. `SheetLayoutKey` carries a
+  `GoalFingerprint` (length and FNV-1a hash computed only when the goal changes
+  and the sheet is open); closed strips touch no goal state, and steady idle
+  frames build zero layouts and request zero repaints.
 - **Limits.** There are no clock times anywhere, the plan comes only from lane
   lines that the agent writes, plan rows are not links, and older messages
-  outside the loaded document may be `NotLoaded`.
+  outside the loaded document may be `NotLoaded`. When the first message was
+  pasted text, the transcript holds the full text and the terminal shows a
+  placeholder, so the two texts do not match, `STARTED WITH` shows as plain
+  text (`Standalone`), and the earlier list can still show that ask. In a
+  session with more than 9 asks, the first message is outside the summary, so
+  `STARTED WITH` shows as plain text without a link. A mirrored panel whose
+  home sends no brief shows no `STARTED WITH` section.
 
 #### Lane line (`horizon-conversation::lane`)
 

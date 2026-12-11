@@ -13,6 +13,7 @@
 mod layout;
 mod paint;
 mod plan;
+mod started_with;
 
 use std::sync::Arc;
 
@@ -41,6 +42,9 @@ use paint::{SheetPaintProbe, StripLanePaintProbe, StripPaintProbe};
 use plan::PlanPalette;
 #[cfg(test)]
 use plan::PlanSheetPaintProbe;
+use started_with::StartedWithGoalCache;
+#[cfg(test)]
+pub use started_with::StartedWithPaintProbe;
 
 /// Fixed height of the closed/header why strip at body zoom 1.0 (logical points).
 pub const WHY_STRIP_HEIGHT: f32 = 34.0;
@@ -243,6 +247,7 @@ pub struct WhyStripState {
     open: bool,
     remote_cache: Option<CachedRemoteWhy>,
     loaded_mask_cache: Option<LoadedMaskCache>,
+    started_with_cache: StartedWithGoalCache,
     strip_cache: Option<StripLayoutCache>,
     sheet_cache: Option<SheetLayoutCache>,
     last_strip_rect: Option<Rect>,
@@ -329,10 +334,24 @@ impl WhyStripState {
 
     /// Render the fixed why strip row, process Escape / outside-click / toggle
     /// input, and prepare the open sheet's rect before the scrolled list paints.
+    #[cfg(test)]
     pub fn show_strip(
         &mut self,
         ui: &mut Ui,
         input: &WhyStripInput<'_>,
+        is_block_loaded: impl Fn(BlockId) -> bool,
+    ) -> WhyStripOutcome {
+        self.show_strip_with_started_with(ui, input, None, is_block_loaded)
+    }
+
+    /// Render the fixed why strip row and prepare the open sheet with optional
+    /// session initial goal text (`started_with`), performing no work on
+    /// `started_with` while the sheet is closed.
+    pub fn show_strip_with_started_with(
+        &mut self,
+        ui: &mut Ui,
+        input: &WhyStripInput<'_>,
+        started_with: Option<&str>,
         is_block_loaded: impl Fn(BlockId) -> bool,
     ) -> WhyStripOutcome {
         let mut outcome = WhyStripOutcome::default();
@@ -413,7 +432,7 @@ impl WhyStripState {
             );
         }
 
-        self.prepare_open_sheet(ui, input, &env, &is_block_loaded, &mut outcome);
+        self.prepare_open_sheet(ui, input, started_with, &env, &is_block_loaded, &mut outcome);
 
         let in_why_ui =
             |pos: Pos2| input.strip_rect.contains(pos) || self.last_sheet_rect.is_some_and(|rect| rect.contains(pos));
@@ -462,6 +481,7 @@ impl WhyStripState {
         &mut self,
         ui: &Ui,
         input: &WhyStripInput<'_>,
+        started_with: Option<&str>,
         env: &StripFrameEnv,
         is_block_loaded: &impl Fn(BlockId) -> bool,
         outcome: &mut WhyStripOutcome,
@@ -476,11 +496,17 @@ impl WhyStripState {
         }
         let loaded_mask =
             self.resolve_loaded_mask(input.summary, input.doc_revision, input.stream_epoch, is_block_loaded);
-        self.ensure_sheet_layout(
+        let (sanitized_goal, goal_fingerprint) = self.started_with_cache.sync(started_with);
+        ensure_sheet_layout_cache(
             ui,
+            &mut self.sheet_cache,
+            #[cfg(test)]
+            &mut self.sheet_layout_rebuilds,
             &SheetLayoutParams {
                 sheet_width: input.strip_rect.width(),
                 summary: input.summary,
+                sanitized_goal,
+                goal_fingerprint,
                 doc_revision: input.doc_revision,
                 stream_epoch: input.stream_epoch,
                 loaded_mask,
@@ -651,21 +677,26 @@ impl WhyStripState {
             self.strip_layout_rebuilds = self.strip_layout_rebuilds.saturating_add(1);
         }
     }
+}
 
-    fn ensure_sheet_layout(&mut self, ui: &Ui, p: &SheetLayoutParams<'_>) {
-        let key = sheet_layout_key(ui, p);
-        if let Some(cached) = &self.sheet_cache
-            && cached.key == key
-            && summary_matches(&cached.summary, p.summary)
+fn ensure_sheet_layout_cache(
+    ui: &Ui,
+    sheet_cache: &mut Option<SheetLayoutCache>,
+    #[cfg(test)] sheet_layout_rebuilds: &mut u64,
+    p: &SheetLayoutParams<'_>,
+) {
+    let key = sheet_layout_key(ui, p);
+    if let Some(cached) = sheet_cache.as_ref()
+        && cached.key == key
+        && summary_matches(&cached.summary, p.summary)
+    {
+        return;
+    }
+    *sheet_cache = build_sheet_layout(ui, key, p);
+    if sheet_cache.is_some() {
+        #[cfg(test)]
         {
-            return;
-        }
-        self.sheet_cache = build_sheet_layout(ui, key, p);
-        if self.sheet_cache.is_some() {
-            #[cfg(test)]
-            {
-                self.sheet_layout_rebuilds = self.sheet_layout_rebuilds.saturating_add(1);
-            }
+            *sheet_layout_rebuilds = sheet_layout_rebuilds.saturating_add(1);
         }
     }
 }
@@ -756,7 +787,24 @@ impl WhyStripState {
     pub const fn last_sheet_needs_scroll(&self) -> bool {
         self.sheet_probe.needs_scroll
     }
+
+    #[must_use]
+    pub const fn last_started_with_sheet(&self) -> &StartedWithPaintProbe {
+        &self.sheet_probe.started_with
+    }
+
+    #[must_use]
+    pub const fn last_earlier_heading_shown(&self) -> bool {
+        self.sheet_probe.earlier_heading_shown
+    }
+
+    #[must_use]
+    pub const fn started_with_fingerprint_recomputations(&self) -> u64 {
+        self.started_with_cache.recomputations()
+    }
 }
 
 #[cfg(test)]
 mod plan_tests;
+#[cfg(test)]
+mod started_with_tests;

@@ -345,8 +345,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   post-layout drift. Clicking **Jump to live** returns to the live bottom with
   nothing covered.
 - **CV-65** In the checkout, run
-  `cargo test --locked -p horizon-ui conversation_view::anchor_tests` and
-  `cargo test --locked -p horizon-ui scroll_anchor_idle`. Result: all tests
+  `cargo test --locked -p horizon-ui conversation_view::anchor_tests`,
+  `cargo test --locked -p horizon-ui conversation_view::short_viewport_tests`,
+  and `cargo test --locked -p horizon-ui scroll_anchor_idle`. Result: all tests
   pass. Every layout-snapshot test asserts exact zero-pixel screen-Y equality
   across new revision, prepend, eviction, first measurement, streaming growth,
   picture probe or failure, tool-run expand or collapse, width and zoom
@@ -358,7 +359,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   randomized property test passes across mixed document and layout sequences,
   tail-follow stays at the bottom across every cause, `scroll_to_block` returns
   `Scheduled` or `NotLoaded` on the same pin, 24,000 lines at high zoom stay
-  within 0.5 points, and idle transitions request zero repaints.
+  within 0.5 points, and idle transitions request zero repaints. At list area
+  heights of 0, 1, 32, 63, 64, and 65 points, a pending scroll settles in a
+  bounded number of frames at the reachable offset, and steady frames make zero
+  repaint requests. An unreachable target stops at the reachable offset when no
+  row height changes, and normal heights keep follow-live, **Jump to live**,
+  `End`, and `Home` behavior.
 - **CV-67** Start a real agent (Claude Code or Codex) in Conversation view with
   a PTY byte recorder and produce a multi-viewport reply. While the agent is
   actively streaming (working) and again when it is idle, press `PageUp`,
@@ -602,6 +608,40 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   7. Repeat steps 2 through 6 in both dark and light themes.
      Result: every state word keeps the same color in the strip and in the row
      in both themes.
+- **CV-90** Examine Goal row replacement and the `STARTED WITH` section (`CONV-86`):
+  1. Run
+     `cargo nextest run --locked -p horizon-conversation started_with`
+     and
+     `cargo nextest run --locked -p horizon-ui -E "test(started_with) | test(goal_tests)"`.
+     Result: all tests pass. Local and synced away mirror panels hide the Goal
+     row when the strip shows, keep equal PTY rows and columns, and run zero
+     idle layouts and zero idle repaints.
+  2. Start the frozen candidate binary on an isolated desktop with a private
+     home and a synthetic Claude-shaped stand-in session that writes a
+     transcript for its brief `Goal` and logs `stty size`.
+     Result: before the first summary, the panel shows the `Goal` row and no
+     why strip.
+  3. Let the session emit one person message, then open the why sheet in dark
+     and light themes at widths 476, 740, and 936 points.
+     Result: the `Goal` row hides, the why strip sits flush below the title bar,
+     the message list gains 26 points, the logged PTY size stays equal, and the
+     open sheet omits `STARTED WITH`.
+  4. Run the stand-in session with four person messages, open the why sheet at
+     each theme and width, and click the `STARTED WITH` link.
+     Result: `STARTED WITH` shows above `WHY` with a `Go` link, the earlier
+     list omits the first message, and the click scrolls the view to the first
+     message.
+  5. Run the stand-in session with twelve person messages and open the why
+     sheet.
+     Result: `STARTED WITH` shows the first message as plain text with at most
+     two wrapped lines and a trailing `…` when cut, and no `Go` link.
+  6. Switch the panel to **Terminal** view, then switch back to
+     **Conversation** view.
+     Result: **Terminal** view shows the `Goal` row with no strip, and the
+     logged PTY size stays equal across the switch.
+  7. Set `features.conversation_why_strip` to `false` in the private settings
+     store and start Horizon again.
+     Result: the panel shows the `Goal` row and no why strip.
 
 ### 6.4 Composer
 

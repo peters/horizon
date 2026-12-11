@@ -708,12 +708,15 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   image embeds, compact failure states, unknown-kind chips, and the
   budget-bounded, fixed-point GPU texture cache (`ConversationImageCache`) via
   `EmbedPainter`. `why_strip/` (`mod.rs`, `layout.rs`, `paint.rs`, `plan.rs`,
-  `why_strip_tests.rs`, and `plan_tests.rs`) renders the cached 34-point session
-  why strip and overlay sheet (including the lane progress ticks, state word,
-  and plan section) above the list through `app/panels/conversation_why.rs`
-  (tested in `conversation_why_tests.rs` and called from
-  `conversation_body.rs`), using the summary produced by
-  `horizon_conversation::why` and `horizon_conversation::lane`.
+  `started_with.rs`, `why_strip_tests.rs`, `plan_tests.rs`, and
+  `started_with_tests.rs`) renders the cached 34-point session why strip and
+  overlay sheet (including the `STARTED WITH` section, lane progress ticks,
+  state word, and plan section) above the list through
+  `app/panels/conversation_why.rs` (tested in `conversation_why_tests.rs` and
+  `conversation_why/goal_tests.rs`, and called from `panels.rs`,
+  `panels/body.rs`, and `conversation_body.rs`), using the summary and goal
+  placement produced by `horizon_conversation::why`,
+  `horizon_conversation::lane`, and `horizon_conversation::started_with`.
   `horizon-core::conversation_assets` (`conversation_assets/mod.rs`, `dir_identity.rs`,
   `resolve.rs`, `upload.rs`, `worker.rs`, and `tests/`) and `horizon-core::picture` own component-by-component
   root-confined asset resolution, header-only dimension probing, bounded decoding,

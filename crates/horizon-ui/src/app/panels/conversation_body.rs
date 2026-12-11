@@ -26,7 +26,7 @@ use horizon_core::{
 
 use super::super::HorizonApp;
 use super::super::sync::SyncController;
-use super::conversation_why::{WhyFrameInput, show_why_strip_row};
+use super::conversation_why::{PreparedConversationDoc, WhyFrameInput, WhyGoalFrame, show_why_strip_row};
 use crate::conversation_composer::{self, ComposerLayoutInput, ComposerWidgetState, FieldText};
 use crate::conversation_view::style::text_layout;
 use crate::conversation_view::{
@@ -199,7 +199,8 @@ pub(super) fn show_conversation_body(
     embed_opener: &ConversationEmbedOpener,
     repaint_hook: &RepaintHook,
     frame_index: u64,
-    why_strip_enabled: bool,
+    why_goal: WhyGoalFrame,
+    started_with: Option<&str>,
     remote_sync: Option<(&SyncSubscriber, &str, &str)>,
     terminal_scrollbar_bottom_clearance: f32,
     terminal_resize_locked: bool,
@@ -208,25 +209,36 @@ pub(super) fn show_conversation_body(
 ) -> ConversationBodyOutcome {
     let is_remote = remote_sync.is_some();
     let remote_conversation_active = remote_sync.is_some_and(|(sub, _, _)| sub.hub_supports_conversation());
-    let selected_docs = if let Some((sub, node_id, remote_panel_id)) = remote_sync
-        && sub.hub_supports_conversation()
-    {
-        sub.remote_conversation(node_id, remote_panel_id)
-            .and_then(|snap| match snap.status {
-                RemoteConversationStatus::Document(doc) => Some((Arc::clone(&doc), doc, snap.stream_epoch, 0)),
-                RemoteConversationStatus::Fallback(_) | RemoteConversationStatus::Loading => None,
-            })
-    } else {
-        panel
-            .conversation_mut()
-            .set_repaint_hook(Some(Arc::clone(repaint_hook)));
-        panel.update_conversation(worker, true, true);
-        if let Some(delay) = panel.conversation().next_rebuild_delay(Instant::now()) {
-            ui.ctx().request_repaint_after(delay);
+    let selected_docs = match why_goal.prepared_doc {
+        PreparedConversationDoc::RemoteSnapshot(snap) => {
+            snap.map(|(doc, stream_epoch)| (Arc::clone(&doc), doc, stream_epoch, 0))
         }
-        super::conversation_paging::select_local_conversation_doc(panel, conversation_view)
-            .map(|docs| (docs.tail_doc, docs.render_doc, 0, docs.history_generation))
+        PreparedConversationDoc::LocalUpdated => {
+            super::conversation_paging::select_local_conversation_doc(panel, conversation_view)
+                .map(|docs| (docs.tail_doc, docs.render_doc, 0, docs.history_generation))
+        }
+        PreparedConversationDoc::Unchecked => {
+            if let Some((sub, node_id, remote_panel_id)) = remote_sync
+                && sub.hub_supports_conversation()
+            {
+                sub.remote_conversation(node_id, remote_panel_id)
+                    .and_then(|snap| match snap.status {
+                        RemoteConversationStatus::Document(doc) => Some((Arc::clone(&doc), doc, snap.stream_epoch, 0)),
+                        RemoteConversationStatus::Fallback(_) | RemoteConversationStatus::Loading => None,
+                    })
+            } else {
+                panel
+                    .conversation_mut()
+                    .set_repaint_hook(Some(Arc::clone(repaint_hook)));
+                panel.update_conversation(worker, true, true);
+                super::conversation_paging::select_local_conversation_doc(panel, conversation_view)
+                    .map(|docs| (docs.tail_doc, docs.render_doc, 0, docs.history_generation))
+            }
+        }
     };
+    if !remote_conversation_active && let Some(delay) = panel.conversation().next_rebuild_delay(Instant::now()) {
+        ui.ctx().request_repaint_after(delay);
+    }
 
     let Some((doc, render_doc, remote_stream_epoch, history_generation)) = selected_docs else {
         if composer.has_focus(ui.ctx()) {
@@ -312,7 +324,7 @@ pub(super) fn show_conversation_body(
         hide_trailing_question: question.is_some(),
         pointer_interactive,
         history: super::conversation_paging::history_extent_input(panel, is_remote),
-        lane_rows: why_strip_enabled,
+        lane_rows: why_goal.why_strip_enabled,
         ..ConversationViewOptions::default()
     };
     let id_salt = format!("panel_{}", panel.id.0);
@@ -346,12 +358,13 @@ pub(super) fn show_conversation_body(
         ui,
         panel,
         conversation_view,
-        &WhyFrameInput {
+        WhyFrameInput {
             doc: &doc,
             remote_sync,
             remote_stream_epoch,
             agent_state,
-            why_strip_enabled,
+            resolved_summary: why_goal.resolved_summary,
+            started_with,
             body_rect,
             conv_rect,
             is_focused,
@@ -533,7 +546,7 @@ pub(super) fn show_conversation_body(
         .with_conversation_pty_policy(conversation_pty_policy)
         .sync_for_conversation_view(
             ui,
-            body_rect.size(),
+            why_goal.pty_body_size,
             ConversationTerminalSync {
                 is_active_panel: terminal_active,
                 composer_has_panel_focus,
