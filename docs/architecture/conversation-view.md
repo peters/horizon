@@ -541,6 +541,43 @@ the single S3 scroll-anchor path (`CONV-69`):
   is an estimate calibrated from loaded rows, and the loading row is plain and
   static (designed loading states are a later change).
 
+#### Session why strip (`why_strip` and `conversation_why.rs`)
+
+When `features.conversation_why_strip` (default `true`) is enabled in
+Conversation view, an agent panel shows one 34-point fixed row flush below the
+panel title bar whenever the session summary (`WhySummary`) is non-empty.
+
+- **Summary source from the earlier pull request.** Local panels read
+  `ConversationSource::why_summary`, which `ConversationWorker` derives off the
+  UI thread with `horizon_conversation::why::derive_why_summary` (see
+  `crates/horizon-conversation/src/why.rs` for the derivation, sanitisation,
+  and bound rules, checked in `CV-66`). Remote synced panels call the same
+  module through `app/panels/conversation_why.rs` and cache `Arc<WhySummary>`
+  on `WhyStripState` keyed by
+  `(node_id, remote_panel_id, stream_epoch, doc.revision, agent_active)`
+  without a change to `ConversationDocument` or sync wire messages.
+- **Flush row, overlay sheet, and cached layout.**
+  `app/panels/conversation_why.rs` (called from `show_conversation_body`)
+  allocates the strip row above the scrolled list while leaving
+  `body_rect.height()` untouched for composer sizing (`CONV-51`) and letting
+  `VirtualListState` keep its scroll anchor unchanged. Both
+  `dispatch_conversation_nav_actions` and `ConversationView::show` receive the
+  same post-strip `list_rect` in the same frame so `PageUp` and `PageDown` step
+  by the visible list viewport minus one body line. Clicking or pressing
+  `Enter` or `Space` on the focused strip opens an elevated overlay sheet (at
+  most 60 % of body height, scrolling inside when longer) over the top of the
+  list without pushing it. The quote box spans the full text column width with
+  elevated panel fill mixed with 10 % accent, a 1-point border mixed with 28 %
+  accent, radius 9, and padding 10 x 13. Jump links call
+  `ConversationView::scroll_to_block` only; entries whose block is not loaded
+  show no link style and do nothing. Strip and sheet galleys cache by summary
+  revision, width, zoom, theme, and font atlas epoch so hover and idle frames
+  do zero text layout and request zero repaints.
+- **Part 1 limits.** The strip shows the words and active-question summary
+  only. Plan progress ticks, clock timestamps, and a live `Now` line are not
+  part of this step, and older messages outside the loaded document may be
+  `NotLoaded`.
+
 ### 5. An away device gets the same blocks
 
 Device Sync gets a new capability, `conversation-v1`. A home workstation that

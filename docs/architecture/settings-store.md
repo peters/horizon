@@ -162,6 +162,13 @@ the **Keep a wide terminal in agent panels** switch directly under
 **Conversation view for agent panels** only when `features.conversation_view`
 is `true`.
 
+`features.conversation_why_strip` (default `true`) controls whether an agent
+panel in Conversation view shows the fixed 34-point session why strip directly
+below the panel title bar. **Settings > Agents** shows the **Show why strip**
+switch under **Conversation view for agent panels** only when
+`features.conversation_view` is `true`. Turning it off persists `false` in the
+store and restores the exact Conversation view layout with no strip row.
+
 ## What is not in the store
 
 | Item | Owner |

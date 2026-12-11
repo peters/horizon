@@ -34,6 +34,7 @@ use horizon_core::{
 };
 
 use super::super::HorizonApp;
+use super::conversation_why::{WhyFrameInput, show_why_strip_row};
 use super::remote_conversation_images::{
     RemoteConversationImageBackend, RemoteDocEmbedMap, reconcile_remote_doc_update,
 };
@@ -405,6 +406,7 @@ pub(super) fn show_conversation_body(
     embed_opener: &ConversationEmbedOpener,
     repaint_hook: &RepaintHook,
     frame_index: u64,
+    why_strip_enabled: bool,
     remote_sync: Option<(&SyncSubscriber, &str, &str)>,
     terminal_scrollbar_bottom_clearance: f32,
     terminal_resize_locked: bool,
@@ -505,7 +507,7 @@ pub(super) fn show_conversation_body(
         composer.request_focus();
     }
 
-    let conv_options = ConversationViewOptions {
+    let mut conv_options = ConversationViewOptions {
         hide_trailing_question: question.is_some(),
         pointer_interactive,
         history: super::conversation_paging::history_extent_input(panel, is_remote),
@@ -533,16 +535,40 @@ pub(super) fn show_conversation_body(
 
     let conv_rect = Rect::from_min_max(body_rect.min, pos2(body_rect.max.x, split_y));
     let composer_outer_rect = Rect::from_min_max(pos2(body_rect.min.x, split_y), body_rect.max);
+    let why_frame = show_why_strip_row(
+        ui,
+        panel,
+        conversation_view,
+        &WhyFrameInput {
+            doc: &doc,
+            remote_sync,
+            remote_stream_epoch,
+            agent_state,
+            why_strip_enabled,
+            body_rect,
+            conv_rect,
+            is_focused,
+            interactive,
+            pointer_interactive,
+            composer_has_focus: composer.has_focus(ui.ctx()),
+        },
+    );
+    let preserve_composer_focus = why_frame.preserves_composer_focus(composer_active, composer_enabled);
+    if preserve_composer_focus {
+        composer.request_focus();
+    }
     let clicked_composer = clicked_composer_body
         || (composer_active
             && pointer_interactive
             && !picker_open
             && !action_button_press_without_focus
             && primary_press_inside(ui, composer_outer_rect));
+    let clicked_composer = clicked_composer && !why_frame.press_in_ui();
     if clicked_composer && !composer.wants_focus() && !composer.has_focus(ui.ctx()) {
         composer.request_focus();
     }
 
+    conv_options.pointer_interactive = pointer_interactive && !why_frame.pointer_in_sheet();
     let terminal_kbd_id = ui.make_persistent_id(("terminal", panel.id.0));
     let focused_widget = ui.memory(egui::Memory::focused);
     let window_focused = ui.input(|input| input.viewport().focused.unwrap_or(true));
@@ -563,7 +589,7 @@ pub(super) fn show_conversation_body(
             worker,
             is_remote,
             NavPageInputs {
-                conv_rect,
+                conv_rect: why_frame.list_rect,
                 doc: &render_doc,
                 options: conv_options,
             },
@@ -573,7 +599,7 @@ pub(super) fn show_conversation_body(
     let conv_output = ui
         .scope_builder(
             UiBuilder::new()
-                .max_rect(conv_rect)
+                .max_rect(why_frame.list_rect)
                 .layout(Layout::top_down(Align::Min)),
             |ui| {
                 if conversation_view.document_has_embeds_for_generation(&render_doc, history_generation) {
@@ -648,6 +674,7 @@ pub(super) fn show_conversation_body(
         &conv_output,
         is_remote,
     );
+    let why_claims_keyboard = why_frame.show_sheet_and_apply_jump(ui, conversation_view);
 
     if pointer_interactive {
         for action in conv_output.actions {
@@ -723,7 +750,11 @@ pub(super) fn show_conversation_body(
         panel.stop_guard_mut().note_user_text_edit();
     }
 
-    if clicked_composer && composer_enabled && !composer_output.has_focus && !composer_output.model_picker_active {
+    if (clicked_composer || preserve_composer_focus)
+        && composer_enabled
+        && !composer_output.has_focus
+        && !composer_output.model_picker_active
+    {
         ui.memory_mut(|mem| mem.request_focus(composer_kbd_id));
     }
 
@@ -747,9 +778,10 @@ pub(super) fn show_conversation_body(
         || composer_output.model_picker_active
         || composer_output.focus_released
         || clicked_composer
+        || preserve_composer_focus
         || (is_focused && interactive && agent_state.is_live() && composer_wanted_focus);
     let composer_has_panel_focus = is_focused && (composer_output.has_focus || composer_claims_focus);
-    let terminal_active = is_focused && !composer_claims_focus && permission_prompt.is_none();
+    let terminal_active = is_focused && !composer_claims_focus && !why_claims_keyboard && permission_prompt.is_none();
     let terminal_interactive = interactive && terminal_active;
     let filtered_keyboard_events = filter_terminal_nav_key_events(keyboard.keyboard_events);
     let terminal_keyboard = match filtered_keyboard_events.as_deref() {
@@ -788,7 +820,7 @@ pub(super) fn show_conversation_body(
     }
 
     ConversationBodyOutcome::Rendered {
-        clicked,
+        clicked: clicked || why_frame.press_in_ui(),
         composer_actions: composer_output.actions,
         agent_state,
     }

@@ -162,7 +162,7 @@ pub(super) fn section_matches_query(section: &SectionMeta, query: &str, conversa
     let extra_keywords = if conversation_view_enabled {
         match section.tab {
             SettingsTab::Shortcuts => "toggle conversation view",
-            SettingsTab::Agents => "wide terminal width columns scaled",
+            SettingsTab::Agents => "wide terminal width columns scaled show why strip",
             _ => "",
         }
     } else {
