@@ -43,7 +43,11 @@ mod chunk_key_tests;
 #[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
+mod decode_retry_tests;
+#[cfg(test)]
 mod details_tests;
+#[cfg(test)]
+mod embed_card_tests;
 #[cfg(test)]
 mod embed_open_tests;
 #[cfg(test)]

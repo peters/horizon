@@ -1062,6 +1062,21 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      overlap it. The name is on one line and ends with an ellipsis. The hover
      text shows the full name. A file row with a short name shows the full name
      at the left and **Open** at the right, as before.
+  5. On a local panel, show a picture with a name of 120 characters whose file
+     is not a valid picture (`DecodeError`). Set the panel width to
+     approximately 380 pt.
+     Result: the failed row is fully in the panel. The name is on one line and
+     ends with an ellipsis. The text `Could not decode image` and **Open** are
+     fully in the card, in that sequence after the name.
+  6. On a local panel, write only the first half of a PNG file, and show it as
+     a picture. Do not change the document and let the time advance.
+     Result: the failed row shows `Could not decode image`. The cache sends no
+     new request and requests zero repaints at rest.
+     Then write the complete file and let the document revision advance one
+     time (for example with a new reply).
+     Result: the picture replaces the failed row. A file that stays corrupt
+     gets at most one request for each new revision, within the per-picture
+     rate limit, and keeps the failed row with no change of the layout.
 
 ### 6.6 Performance
 

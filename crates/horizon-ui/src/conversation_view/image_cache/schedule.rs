@@ -26,6 +26,17 @@ fn repaint_at_request_slot(ctx: Option<&egui::Context>, entry: &ImageEntry, now:
     }
 }
 
+/// The request that a due retry sends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RetryRequest {
+    /// The retry of a transient failure.
+    Transient,
+    /// A re-probe of a missing picture, with its position in the sequence.
+    Missing(u8),
+    /// The retry of a decode error.
+    Decode,
+}
+
 impl ConversationImageCache {
     /// Upload ready decoded textures for visible assets after the full visible set
     /// for this frame is known, so eviction can never touch any texture visible in
@@ -68,6 +79,7 @@ impl ConversationImageCache {
             match &entry.job {
                 EntryJobState::Probing { cancel, .. }
                 | EntryJobState::ReprobingMissing { cancel, .. }
+                | EntryJobState::RetryingDecode { cancel, .. }
                 | EntryJobState::Decoding { cancel, .. } => {
                     cancel.store(true, Ordering::Release);
                     self.stats.cancellations = self.stats.cancellations.saturating_add(1);
@@ -88,7 +100,10 @@ impl ConversationImageCache {
                         to_remove.push(asset.clone());
                     }
                 }
-                EntryJobState::RetryWait { .. } | EntryJobState::Missing { .. } | EntryJobState::Failed(_) => {}
+                EntryJobState::RetryWait { .. }
+                | EntryJobState::Missing { .. }
+                | EntryJobState::DecodeFailed { .. }
+                | EntryJobState::Failed(_) => {}
             }
         }
         for key in to_remove {
@@ -258,16 +273,29 @@ impl ConversationImageCache {
         }
     }
 
-    /// `RetryDue`: retry a visible `RetryWait`, `Missing` or `SubmitRefused`
+    /// The decode size for the retry of a decode error, when the size of the picture is known.
+    /// With no size, the retry is a probe.
+    fn decode_retry_max_side(&self, asset: &AssetRef) -> Option<u32> {
+        let intrinsic_size = self.entries.get(asset)?.known_size?;
+        let demand = VisibleImageDemand {
+            intrinsic_size,
+            drawn_physical_max_side: self.visible_this_frame.get(asset)?.drawn_physical_max_side,
+        };
+        let planned = plan_visible_targets(&[demand], self.budget_bytes, self.max_texture_side);
+        planned.first().map(|target| target.target_max_side)
+    }
+
+    /// `RetryDue`: retry a visible `RetryWait`, `Missing`, `SubmitRefused` or `DecodeFailed`
     /// entry when [`retry_decision`] says so and the request limits permit it.
     fn retry_failed_entry_if_due(&mut self, asset: &AssetRef, now: Instant, doc_revision: u64, in_flight: &mut usize) {
         if !self.probe_budget_allows(*in_flight) {
             return;
         }
+        let decode_max_side = self.decode_retry_max_side(asset);
         let Some(entry) = self.entries.get_mut(asset) else {
             return;
         };
-        let (cause, missing_sequence) = match retry_decision(&entry.job, doc_revision, now) {
+        let (cause, retry) = match retry_decision(&entry.job, doc_revision, now) {
             RetryDecision::Rest => return,
             RetryDecision::TransientWait { until } => {
                 if entry.transient_attempts < MAX_SELF_SCHEDULED_TRANSIENT_RETRIES
@@ -281,8 +309,9 @@ impl ConversationImageCache {
                 entry.job = EntryJobState::Idle;
                 return;
             }
-            RetryDecision::ResendTransient { cause } => (cause, None),
-            RetryDecision::ReprobeMissing { cause, sequence } => (cause, Some(sequence)),
+            RetryDecision::ResendTransient { cause } => (cause, RetryRequest::Transient),
+            RetryDecision::ReprobeMissing { cause, sequence } => (cause, RetryRequest::Missing(sequence)),
+            RetryDecision::RetryDecode => (RetryCause::NewRevision, RetryRequest::Decode),
         };
         if !entry.can_start_decode(now) {
             // The retry stays due. A new revision must not wait for an unrelated frame.
@@ -291,26 +320,30 @@ impl ConversationImageCache {
             }
             return;
         }
-        if missing_sequence.is_none() && entry.known_size.is_some() {
+        if retry == RetryRequest::Transient && entry.known_size.is_some() {
             // The size is known: the decode scheduling of this frame sends the retry.
             entry.job = EntryJobState::Idle;
             return;
         }
-        let cancel = match self.backend.submit(
-            self.generation,
-            asset.clone(),
-            self.roots.clone(),
-            ImageLoadPhase::ProbeHeader,
-        ) {
+        // The failure tile stays while a decode error is retried, thus the retry decodes
+        // immediately when the size is known. A probe first would show the loading box.
+        let decode_max_side = decode_max_side.filter(|_| retry == RetryRequest::Decode);
+        let phase = decode_max_side.map_or(ImageLoadPhase::ProbeHeader, |max_side| ImageLoadPhase::Decode {
+            max_side,
+        });
+        let cancel = match self
+            .backend
+            .submit(self.generation, asset.clone(), self.roots.clone(), phase)
+        {
             Ok(cancel) => cancel,
             Err(ImageSubmitRefusal::CapacityFull) => {
-                if missing_sequence.is_none() {
+                if retry == RetryRequest::Transient {
                     entry.job = EntryJobState::WaitingForCapacity;
                 }
                 return;
             }
             Err(ImageSubmitRefusal::Final(failure)) => {
-                if missing_sequence.is_none() {
+                if retry == RetryRequest::Transient {
                     let on_screen = self
                         .visible_this_frame
                         .get(asset)
@@ -321,19 +354,28 @@ impl ConversationImageCache {
             }
         };
         entry.record_decode_started(now);
-        let requested_max_side = self.backend.max_deliverable_side();
-        entry.job = match missing_sequence {
-            Some(missing_retries) => EntryJobState::ReprobingMissing {
+        let requested_max_side = decode_max_side.unwrap_or_else(|| self.backend.max_deliverable_side());
+        entry.job = match retry {
+            RetryRequest::Missing(missing_retries) => EntryJobState::ReprobingMissing {
                 cancel,
                 missing_retries,
                 requested_max_side,
             },
-            None => EntryJobState::Probing {
+            RetryRequest::Decode => EntryJobState::RetryingDecode {
+                cancel,
+                sent_at_revision: doc_revision,
+                requested_max_side,
+            },
+            RetryRequest::Transient => EntryJobState::Probing {
                 cancel,
                 requested_max_side,
             },
         };
-        self.stats.header_probes = self.stats.header_probes.saturating_add(1);
+        if decode_max_side.is_some() {
+            self.stats.decode_requests = self.stats.decode_requests.saturating_add(1);
+        } else {
+            self.stats.header_probes = self.stats.header_probes.saturating_add(1);
+        }
         self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
         *in_flight = in_flight.saturating_add(1);
     }

@@ -54,9 +54,11 @@
 //! - **Failures.** `Busy`, `Disconnected`, `TimedOut`, `PanelReset` and `Unsubscribed` are
 //!   `Transient`: the entry paints the placeholder with the reserved box (or keeps its texture)
 //!   in the wait and while the retry is in flight. `NotFound` is `Missing`: the entry paints the
-//!   failure tile, also while its re-probe is in flight. `NotAllowed`, `TooLarge`, `NotAPicture`
-//!   and a local decode error are final: the failure tile stays until the stamp changes or the
-//!   binding is made again.
+//!   failure tile, also while its re-probe is in flight. `NotAPicture` and a local decode error
+//!   are `DecodeError`: the home reads the file for each request, so a file that was not
+//!   complete can decode later. The entry paints the failure tile and requests the picture
+//!   again one time on each new document revision. `NotAllowed` and `TooLarge` are final: the
+//!   failure tile stays until the stamp changes or the binding is made again.
 //!
 //! # Neighbours of the single-request rule
 //!
@@ -105,7 +107,8 @@
 //! | `stream_epoch`, `(node_id, panel_id)`, or subscriber change | Binding does not match current panel snapshot | `PanelConversationImageCache` is dropped and recreated (cancels wire requests, frees textures) |
 //! | Transient failure (`Busy`, `Disconnected`, `TimedOut`, `PanelReset`, `Unsubscribed`) | Network/hub/home temporarily unavailable | Mapped to `ImageLoadFailure::Transient` (cache phase `RetryWait`): placeholder with the reserved box, retry after a bounded wait, on a new document revision, and immediately on reconnect |
 //! | `NotFound` | File absent on home or revision evicted from home history | Mapped to `ImageLoadFailure::Missing` (cache phase `Missing`): failure tile, re-probe after a bounded wait, on a new document revision, and immediately on reconnect; the tile stays while the re-probe is in flight |
-//! | Permanent failure (`NotAllowed`, `TooLarge`, `NotAPicture`, local decode error) | Home refused or bytes invalid | Cache phase `Failed`: failure tile until the stamp changes or `stream_epoch` resets |
+//! | `NotAPicture`, local decode error | Bytes invalid, or the file on the home was not complete | Mapped to `ImageLoadFailure::DecodeError` (cache phase `DecodeFailed`): failure tile, one request on each new document revision, no retry after a wait; the tile stays while the request is in flight |
+//! | Permanent failure (`NotAllowed`, `TooLarge`) | Home refused | Cache phase `Failed`: failure tile until the stamp changes or `stream_epoch` resets |
 //! | Panel off-screen, closed, or switched to Terminal | Visibility or view changes | `flush_cancellations` / `Drop` sends `ConversationPictureCancel` immediately; `mark_offscreen` or drop frees GPU textures |
 
 use std::collections::HashMap;

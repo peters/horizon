@@ -8,8 +8,8 @@
 //!   no wildcard arm and reads no counter; gate scheduling and upload dwell derive from it
 //!   rather than keeping separate loading predicates.
 //! - **What is requested.** A request to the decode backend is sent only on a transition into
-//!   `Probing`, `ReprobingMissing` or `Decoding`. A request is cancelled only on a transition out
-//!   of one of these three phases by `ScrolledOut`, `Refetch` or `PanelOffscreen`. A remote
+//!   `Probing`, `ReprobingMissing`, `RetryingDecode` or `Decoding`. A request is cancelled only on
+//!   a transition out of one of these four phases by `ScrolledOut`, `Refetch` or `PanelOffscreen`. A remote
 //!   backend can replace the wire request of a request in flight one time, when the delivered
 //!   size is not the stamp. The phase stays in flight and the cache sees one request.
 //!
@@ -25,7 +25,8 @@
 //! |---|---|---|---|
 //! | Transient | `Transient` | Placeholder, or the picture if a texture is kept | After a bounded wait, on a new document revision, and on a wake |
 //! | Missing | `Missing` | Failure tile | Re-probe on each new document revision and on a wake, and at most [`MAX_MISSING_REPROBES`] times in sequence after a wait. The tile stays while the re-probe is in flight |
-//! | Final | `Refused`, `TooLarge`, `DecodeError` | Failure tile | None, until `Refetch` or until the cache is made again |
+//! | Decode error | `DecodeError` | Failure tile | One request on each new document revision, because the file can be incomplete while it is written. No retry after a wait, thus no repaint at rest. The tile stays while the retry is in flight |
+//! | Final | `Refused`, `TooLarge` and the refused requests | Failure tile | None, until `Refetch` or until the cache is made again |
 //!
 //! Only a remote backend gives `Transient`. The local worker never gives it, so `RetryWait` does
 //! not occur for local pictures.
@@ -37,6 +38,7 @@
 //! | `Idle`, `Probing`, `Decoding`, `ReadyToUpload`, `WaitingForBudget`, `RetryWait` | no | Placeholder with the reserved box |
 //! | `Idle`, `Probing`, `Decoding`, `ReadyToUpload`, `WaitingForBudget`, `RetryWait` | yes | Picture |
 //! | `ReprobingMissing`, `Missing` | any | Failure tile (`Missing`) |
+//! | `RetryingDecode`, `DecodeFailed` | any | Failure tile (`DecodeError`) |
 //! | `Failed(f)` | any | Failure tile (`f`) |
 //!
 //! The box of a placeholder or a picture comes from `ImageEntry::known_size`, or from the valid
@@ -46,7 +48,8 @@
 //!
 //! # Transitions
 //!
-//! "in flight" is `Probing`, `ReprobingMissing { n }` or `Decoding`. `T` is the texture.
+//! "in flight" is `Probing`, `ReprobingMissing { n }`, `RetryingDecode` or `Decoding`. `T` is the
+//! texture.
 //!
 //! | Phase | Event | Next phase | Request | Texture |
 //! |---|---|---|---|---|
@@ -54,19 +57,21 @@
 //! | `Idle` or `WaitingForBudget`, size known, no `T` | Visible, texture budget free | `Decoding` | Send | Keep |
 //! | `Idle` or `WaitingForBudget`, size known, no `T` | Visible, texture budget full | `WaitingForBudget` | None | Keep |
 //! | `Idle`, `T` | Visible, planned size differs | `Decoding` | Send | Keep |
-//! | `Probing`, `ReprobingMissing { n }` | `Header` | `Idle` | None | Keep |
-//! | `Probing`, `ReprobingMissing { n }`, `Decoding` | `Decoded` | `ReadyToUpload` | None | Keep |
-//! | `Probing`, `Decoding` | `Err(Transient)` | `RetryWait` | None | Keep |
+//! | `Probing`, `ReprobingMissing { n }`, `RetryingDecode` | `Header` | `Idle` | None | Keep |
+//! | in flight | `Decoded` | `ReadyToUpload` | None | Keep |
+//! | `Probing`, `RetryingDecode`, `Decoding` | `Err(Transient)` | `RetryWait` | None | Keep |
 //! | `ReprobingMissing { n }` | `Err(Transient)` | `Missing { n }` | None | Keep |
 //! | not in flight | `Err(Transient)` | no change | None | Keep |
 //! | `ReprobingMissing { n }`, `Missing { n }` | `Err(Missing)` | `Missing { n }` | None | Drop |
 //! | all other phases | `Err(Missing)` | `Missing { 0 }` | None | Drop |
+//! | all phases | `Err(DecodeError)` | `DecodeFailed` | None | Drop |
 //! | all phases | `Err(Final f)` | `Failed(f)` | None | Drop |
 //! | `RetryWait`, size known | `RetryDue` | `Idle` | None | Keep |
 //! | `RetryWait`, no size | `RetryDue` | `Probing` | Send | Keep |
 //! | `Missing { n }` | `RetryDue`, new document revision | `ReprobingMissing { 1 }` | Send | Keep |
 //! | `Missing { n }`, `n` below the limit | `RetryDue`, wait ended | `ReprobingMissing { n + 1 }` | Send | Keep |
 //! | `Missing { n }`, `n` at the limit | Wait ended | no change | None | Keep |
+//! | `DecodeFailed` | `RetryDue`, new document revision | `RetryingDecode` | Send | Keep |
 //! | `RetryWait` | `Wake` | `Idle` | None | Keep |
 //! | `Missing { n }` | `Wake` | `Missing { 0 }`, due immediately | None | Keep |
 //! | all other phases | `Wake` | no change | None | Keep |
@@ -74,12 +79,12 @@
 //! | `ReadyToUpload`, no `T` | Visible, texture budget full | `WaitingForBudget` | None | Keep |
 //! | in flight | `ScrolledOut` | `Idle` | Cancel | Keep |
 //! | `ReadyToUpload`, `WaitingForBudget` | `ScrolledOut` | `Idle` | None | Keep |
-//! | `Idle`, `RetryWait`, `Missing { n }`, `Failed(f)` | `ScrolledOut` | no change | None | Keep |
+//! | `Idle`, `RetryWait`, `Missing { n }`, `DecodeFailed`, `Failed(f)` | `ScrolledOut` | no change | None | Keep |
 //! | in flight | `Refetch(size)` | `Idle` with `size` | Cancel | Drop |
 //! | not in flight | `Refetch(size)` | `Idle` with `size` | None | Drop |
 //! | in flight | `PanelOffscreen` | `Idle` | Cancel | Drop |
 //! | `Idle`, `ReadyToUpload`, `WaitingForBudget` | `PanelOffscreen` | `Idle` | None | Drop |
-//! | `RetryWait`, `Missing { n }`, `Failed(f)` | `PanelOffscreen` | no change | None | Drop |
+//! | `RetryWait`, `Missing { n }`, `DecodeFailed`, `Failed(f)` | `PanelOffscreen` | no change | None | Drop |
 //!
 //! `RetryDue` occurs for a visible entry when its wait ended or the document revision advanced,
 //! the request budget is free and the per-picture decode rate permits one more request.
@@ -96,7 +101,7 @@ use horizon_core::conversation_assets::ImageLoadFailure;
 use horizon_core::picture::PreviewPicture;
 
 use super::super::embed::{ImageEmbedPaintState, PlaceholderVisual, SHIMMER_REPAINT_INTERVAL};
-use super::super::image_budget::{MAX_REDECODES_PER_IMAGE_PER_WINDOW, REDECODE_WINDOW};
+use super::super::image_budget::MAX_REDECODES_PER_IMAGE_PER_WINDOW;
 
 /// A transient failure asks for its own repaint at the retry time only this
 /// many times in sequence. Once reached, requests stop and the card paints the
@@ -591,7 +596,6 @@ pub(super) struct UploadedTexture {
 pub(super) enum FinalFailure {
     Refused,
     TooLarge,
-    DecodeError,
     RequestRefused,
     UnsupportedByHome,
     StreamNotReady,
@@ -602,7 +606,6 @@ impl FinalFailure {
         match self {
             Self::Refused => ImageLoadFailure::Refused,
             Self::TooLarge => ImageLoadFailure::TooLarge,
-            Self::DecodeError => ImageLoadFailure::DecodeError,
             Self::RequestRefused => ImageLoadFailure::RequestRefused,
             Self::UnsupportedByHome => ImageLoadFailure::UnsupportedByHome,
             Self::StreamNotReady => ImageLoadFailure::StreamNotReady,
@@ -615,6 +618,7 @@ impl FinalFailure {
 pub(super) enum FailureClass {
     Transient,
     Missing,
+    DecodeError,
     Final(FinalFailure),
 }
 
@@ -624,7 +628,7 @@ pub(super) const fn classify_failure(failure: ImageLoadFailure) -> FailureClass 
         ImageLoadFailure::Missing => FailureClass::Missing,
         ImageLoadFailure::Refused => FailureClass::Final(FinalFailure::Refused),
         ImageLoadFailure::TooLarge => FailureClass::Final(FinalFailure::TooLarge),
-        ImageLoadFailure::DecodeError => FailureClass::Final(FinalFailure::DecodeError),
+        ImageLoadFailure::DecodeError => FailureClass::DecodeError,
         ImageLoadFailure::RequestRefused => FailureClass::Final(FinalFailure::RequestRefused),
         ImageLoadFailure::UnsupportedByHome => FailureClass::Final(FinalFailure::UnsupportedByHome),
         ImageLoadFailure::StreamNotReady => FailureClass::Final(FinalFailure::StreamNotReady),
@@ -676,6 +680,16 @@ pub(super) enum EntryJobState {
         failure: ImageLoadFailure,
         failed_at_revision: u64,
     },
+    /// The picture did not decode. A new document revision requests it again.
+    DecodeFailed {
+        failed_at_revision: u64,
+    },
+    /// The retry of a decode error is in flight. The failure tile stays.
+    RetryingDecode {
+        cancel: Arc<AtomicBool>,
+        sent_at_revision: u64,
+        requested_max_side: u32,
+    },
     Failed(FinalFailure),
 }
 
@@ -725,6 +739,14 @@ impl ImageEntry {
             (EntryJobState::Missing { .. } | EntryJobState::ReprobingMissing { .. }, Some(_) | None) => {
                 PictureVisualState::Failed {
                     failure: ImageLoadFailure::Missing,
+                    gate,
+                    dims,
+                    motion,
+                }
+            }
+            (EntryJobState::DecodeFailed { .. } | EntryJobState::RetryingDecode { .. }, Some(_) | None) => {
+                PictureVisualState::Failed {
+                    failure: ImageLoadFailure::DecodeError,
                     gate,
                     dims,
                     motion,
@@ -836,6 +858,7 @@ impl ImageEntry {
         match &self.job {
             EntryJobState::Probing { cancel, .. }
             | EntryJobState::ReprobingMissing { cancel, .. }
+            | EntryJobState::RetryingDecode { cancel, .. }
             | EntryJobState::Decoding { cancel, .. } => Some(cancel),
             EntryJobState::Idle
             | EntryJobState::ReadyToUpload { .. }
@@ -844,6 +867,7 @@ impl ImageEntry {
             | EntryJobState::RetryWait { .. }
             | EntryJobState::Missing { .. }
             | EntryJobState::SubmitRefused { .. }
+            | EntryJobState::DecodeFailed { .. }
             | EntryJobState::Failed(_) => None,
         }
     }
@@ -852,17 +876,19 @@ impl ImageEntry {
         self.in_flight_cancel().is_some()
     }
 
-    /// `true` for `RetryWait`, `Missing`, `SubmitRefused` and `Failed`: phases
+    /// `true` for `RetryWait`, `Missing`, `SubmitRefused`, `DecodeFailed` and `Failed`: phases
     /// that scheduling does not leave except through `RetryDue`, `Wake` or `Refetch`.
     pub(super) const fn is_failure_phase(&self) -> bool {
         match self.job {
             EntryJobState::RetryWait { .. }
             | EntryJobState::Missing { .. }
             | EntryJobState::SubmitRefused { .. }
+            | EntryJobState::DecodeFailed { .. }
             | EntryJobState::Failed(_) => true,
             EntryJobState::Idle
             | EntryJobState::Probing { .. }
             | EntryJobState::ReprobingMissing { .. }
+            | EntryJobState::RetryingDecode { .. }
             | EntryJobState::Decoding { .. }
             | EntryJobState::ReadyToUpload { .. }
             | EntryJobState::WaitingForBudget
@@ -872,39 +898,6 @@ impl ImageEntry {
 
     pub(super) const fn is_shrinking(&self) -> bool {
         matches!(self.job, EntryJobState::Decoding { is_shrink: true, .. })
-    }
-
-    pub(super) fn reset_request_rate(&mut self) {
-        self.transient_attempts = 0;
-        self.recent_decodes = [None; MAX_REDECODES_PER_IMAGE_PER_WINDOW as usize];
-    }
-
-    fn prune_expired_decodes(&mut self, now: Instant) {
-        for slot in &mut self.recent_decodes {
-            if let Some(t) = *slot
-                && now.saturating_duration_since(t) >= REDECODE_WINDOW
-            {
-                *slot = None;
-            }
-        }
-    }
-
-    pub(super) fn can_start_decode(&mut self, now: Instant) -> bool {
-        self.prune_expired_decodes(now);
-        self.recent_decodes.iter().any(Option::is_none)
-    }
-
-    /// The time at which the per-picture rate permits one more request.
-    pub(super) fn next_request_slot_at(&self) -> Option<Instant> {
-        let oldest = self.recent_decodes.iter().flatten().min()?;
-        oldest.checked_add(REDECODE_WINDOW)
-    }
-
-    pub(super) fn record_decode_started(&mut self, now: Instant) {
-        self.prune_expired_decodes(now);
-        if let Some(slot) = self.recent_decodes.iter_mut().find(|s| s.is_none()) {
-            *slot = Some(now);
-        }
     }
 
     /// Apply one failed outcome to this entry and return any dropped texture.
@@ -917,7 +910,9 @@ impl ImageEntry {
         match class {
             FailureClass::Transient => {
                 match self.job {
-                    EntryJobState::Probing { .. } | EntryJobState::Decoding { .. } => {
+                    EntryJobState::Probing { .. }
+                    | EntryJobState::RetryingDecode { .. }
+                    | EntryJobState::Decoding { .. } => {
                         self.transient_attempts = self.transient_attempts.saturating_add(1);
                         if self.transient_attempts >= MAX_SELF_SCHEDULED_TRANSIENT_RETRIES {
                             self.loading_gate.reset();
@@ -941,6 +936,7 @@ impl ImageEntry {
                     | EntryJobState::RetryWait { .. }
                     | EntryJobState::Missing { .. }
                     | EntryJobState::SubmitRefused { .. }
+                    | EntryJobState::DecodeFailed { .. }
                     | EntryJobState::Failed(_) => {}
                 }
                 None
@@ -957,6 +953,8 @@ impl ImageEntry {
                     | EntryJobState::WaitingForCapacity
                     | EntryJobState::RetryWait { .. }
                     | EntryJobState::SubmitRefused { .. }
+                    | EntryJobState::DecodeFailed { .. }
+                    | EntryJobState::RetryingDecode { .. }
                     | EntryJobState::Failed(_) => 0,
                 };
                 self.job = EntryJobState::Missing {
@@ -967,8 +965,17 @@ impl ImageEntry {
                 self.loading_gate.reset();
                 self.uploaded.take()
             }
-            FailureClass::Final(failure) => {
-                self.job = EntryJobState::Failed(failure);
+            FailureClass::DecodeError | FailureClass::Final(_) => {
+                self.job = match (class, &self.job) {
+                    (FailureClass::Final(failure), _) => EntryJobState::Failed(failure),
+                    // A revision that came while the retry was in flight stays due.
+                    (_, &EntryJobState::RetryingDecode { sent_at_revision, .. }) => EntryJobState::DecodeFailed {
+                        failed_at_revision: sent_at_revision,
+                    },
+                    _ => EntryJobState::DecodeFailed {
+                        failed_at_revision: doc_revision,
+                    },
+                };
                 self.loading_gate.reset();
                 self.uploaded.take()
             }

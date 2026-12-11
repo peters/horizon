@@ -70,6 +70,8 @@ impl ConversationImageCache {
                     EntryJobState::Failed(_)
                         | EntryJobState::Missing { .. }
                         | EntryJobState::ReprobingMissing { .. }
+                        | EntryJobState::DecodeFailed { .. }
+                        | EntryJobState::RetryingDecode { .. }
                         | EntryJobState::SubmitRefused { .. }
                 ) =>
             {

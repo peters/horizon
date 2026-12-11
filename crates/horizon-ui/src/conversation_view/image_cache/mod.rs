@@ -40,7 +40,7 @@ mod retry;
 mod schedule;
 pub mod thumbnails;
 
-use self::entry::{EntryJobState, FinalFailure, ImageEntry, UploadedTexture, classify_failure};
+use self::entry::{EntryJobState, ImageEntry, UploadedTexture, classify_failure};
 #[cfg(test)]
 pub(crate) use self::entry::{
     GateRepaintPolicy, LOADING_MIN_VISIBLE_SECS, LOADING_SHOW_DELAY_SECS, LoadingGateOutput, LoadingGateStage,
@@ -459,9 +459,11 @@ impl ConversationImageCache {
                 EntryJobState::Idle
                 | EntryJobState::Probing { .. }
                 | EntryJobState::ReprobingMissing { .. }
+                | EntryJobState::RetryingDecode { .. }
                 | EntryJobState::Decoding { .. }
                 | EntryJobState::ReadyToUpload { .. }
                 | EntryJobState::WaitingForBudget
+                | EntryJobState::DecodeFailed { .. }
                 | EntryJobState::Failed(_) => {}
             }
         }
@@ -589,6 +591,9 @@ impl ConversationImageCache {
         self.entries.get(asset).and_then(|e| match e.job {
             EntryJobState::Failed(failure) => Some(failure.as_load_failure()),
             EntryJobState::Missing { .. } => Some(ImageLoadFailure::Missing),
+            EntryJobState::DecodeFailed { .. } | EntryJobState::RetryingDecode { .. } => {
+                Some(ImageLoadFailure::DecodeError)
+            }
             EntryJobState::RetryWait { .. } => Some(ImageLoadFailure::Transient),
             EntryJobState::SubmitRefused { failure, .. } => Some(failure),
             EntryJobState::Idle
@@ -654,7 +659,9 @@ impl ConversationImageCache {
                 entry.byte_len = Some(byte_len);
                 if matches!(
                     entry.job,
-                    EntryJobState::Probing { .. } | EntryJobState::ReprobingMissing { .. }
+                    EntryJobState::Probing { .. }
+                        | EntryJobState::ReprobingMissing { .. }
+                        | EntryJobState::RetryingDecode { .. }
                 ) {
                     entry.job = EntryJobState::Idle;
                 }
@@ -668,7 +675,8 @@ impl ConversationImageCache {
                 // picture, so one request gives both the size and the texture.
                 if let EntryJobState::Decoding { requested_max_side, .. }
                 | EntryJobState::Probing { requested_max_side, .. }
-                | EntryJobState::ReprobingMissing { requested_max_side, .. } = entry.job
+                | EntryJobState::ReprobingMissing { requested_max_side, .. }
+                | EntryJobState::RetryingDecode { requested_max_side, .. } = entry.job
                 {
                     entry.transient_attempts = 0;
                     entry.job = EntryJobState::ReadyToUpload {
@@ -738,8 +746,9 @@ impl ConversationImageCache {
         let h = preview.size[1] as usize;
         let texture_bytes = w.saturating_mul(h).saturating_mul(4);
         if w == 0 || h == 0 || preview.rgba.len() != texture_bytes {
+            let failed_at_revision = self.doc_revision;
             if let Some(entry) = self.entries.get_mut(asset) {
-                entry.job = EntryJobState::Failed(FinalFailure::DecodeError);
+                entry.job = EntryJobState::DecodeFailed { failed_at_revision };
             }
             return false;
         }

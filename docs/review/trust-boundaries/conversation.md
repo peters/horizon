@@ -495,8 +495,11 @@ untrusted input.
   backoff from `2 s` to `30 s` on active frames, subject to the sliding
   per-image rate limit and requesting no repaint at rest; when that rate limit
   delays the re-probe of a new revision, the cache requests one repaint at the
-  end of the rate window; `Refused` entries are never re-probed unless panel
-  roots change), and evicts only
+  end of the rate window; a visible `DecodeError` entry, which can be a file
+  that is not complete, is requested again one time on each `doc.revision`
+  advance, with the same rate limit, no retry after a wait and no repaint at
+  rest; `Refused` and `TooLarge` entries are never requested again unless
+  panel roots change), and evicts only
   off-screen least-recently-used textures (never a texture drawn in the current
   or previous frame) to stay within both `DEFAULT_IMAGE_TEXTURE_BUDGET_BYTES`
   (64 MiB) and `MAX_UPLOADED_TEXTURES` (128). When the visible set exceeds the byte budget,

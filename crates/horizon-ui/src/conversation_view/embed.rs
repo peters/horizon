@@ -701,27 +701,16 @@ fn paint_failed_embed(
 
     frame.show(ui, |ui| {
         ui.set_width(content_w);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let file_name =
-                sanitize_embed_display_text(embed_file_name(embed.asset.as_str()), MAX_EMBED_DISPLAY_TEXT_CHARS);
-            let _ = paint_mono_label(ui, file_name, FontId::monospace(11.5 * metrics.zoom), theme::FG_SOFT());
-            ui.label(
-                egui::RichText::new(format!(" · {}", embed_failure_label(failure)))
-                    .font(FontId::proportional(11.5 * metrics.zoom))
-                    .color(theme::FG_DIM()),
-            );
-            if failure.allows_open() {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if embed_open_button(ui, FontId::proportional(11.5 * metrics.zoom), open_policy) {
-                        action = Some(ConversationAction::EmbedOpenRequested {
-                            block_id,
-                            asset: embed.asset.clone(),
-                        });
-                    }
-                });
-            }
-        });
+        let file_name =
+            sanitize_embed_display_text(embed_file_name(embed.asset.as_str()), MAX_EMBED_DISPLAY_TEXT_CHARS);
+        let note = format!(" · {}", embed_failure_label(failure));
+        let open = failure.allows_open().then_some(open_policy);
+        if paint_embed_name_row(ui, &file_name, Some(&note), open, 11.5 * metrics.zoom) {
+            action = Some(ConversationAction::EmbedOpenRequested {
+                block_id,
+                asset: embed.asset.clone(),
+            });
+        }
     });
 
     action
@@ -771,36 +760,63 @@ pub fn paint_unknown_embed_with_policy(
 
     frame.show(ui, |ui| {
         ui.set_width(content_w);
-        ui.horizontal(|ui| {
-            let file_name =
-                sanitize_embed_display_text(embed_file_name(embed.asset.as_str()), MAX_EMBED_DISPLAY_TEXT_CHARS);
-            let fallback = sanitize_embed_display_text(&embed.fallback, MAX_EMBED_DISPLAY_TEXT_CHARS);
-            let label = if fallback.is_empty() || fallback == file_name {
-                file_name
-            } else {
-                format!("{file_name} · {fallback}")
-            };
-            // **Open** takes its width first, so that a long name cannot push it out of the card.
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if embed_open_button(ui, FontId::proportional(12.0 * metrics.zoom), open_policy) {
-                    action = Some(ConversationAction::EmbedOpenRequested {
-                        block_id,
-                        asset: embed.asset.clone(),
-                    });
-                }
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    paint_elided_mono_label(ui, &label, &FontId::monospace(12.0 * metrics.zoom), theme::FG_SOFT());
-                });
+        let file_name =
+            sanitize_embed_display_text(embed_file_name(embed.asset.as_str()), MAX_EMBED_DISPLAY_TEXT_CHARS);
+        let fallback = sanitize_embed_display_text(&embed.fallback, MAX_EMBED_DISPLAY_TEXT_CHARS);
+        let label = if fallback.is_empty() || fallback == file_name {
+            file_name
+        } else {
+            format!("{file_name} · {fallback}")
+        };
+        if paint_embed_name_row(ui, &label, None, Some(open_policy), 12.0 * metrics.zoom) {
+            action = Some(ConversationAction::EmbedOpenRequested {
+                block_id,
+                asset: embed.asset.clone(),
             });
-        });
+        }
     });
     action
 }
 
-/// Paint `text` on one line in the width that stays in `ui`. A text that does not fit ends with
-/// an ellipsis and shows the full text on hover.
-fn paint_elided_mono_label(ui: &mut Ui, text: &str, font: &FontId, color: Color32) {
-    let job = single_line_elide_job(text, ui.available_width().max(0.0), font, color);
+/// Paint the name row of a file card or of a failure card: `name` on the left, `note`
+/// immediately after it and, with `open`, **Open** on the right. **Open** and `note` take their
+/// width first, so that a long name cannot push them out of the card. The name gets the width
+/// that stays. Returns `true` when **Open** is clicked.
+fn paint_embed_name_row(
+    ui: &mut Ui,
+    name: &str,
+    note: Option<&str>,
+    open: Option<EmbedOpenPolicy>,
+    font_size: f32,
+) -> bool {
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if let Some(policy) = open {
+                clicked = embed_open_button(ui, FontId::proportional(font_size), policy);
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let note = note.map(|note| {
+                    let font = FontId::proportional(font_size);
+                    ui.painter().layout_no_wrap(note.to_owned(), font, theme::FG_DIM())
+                });
+                let note_width = note.as_ref().map_or(0.0, |galley| galley.size().x);
+                let name_width = (ui.available_width() - note_width).max(0.0);
+                paint_elided_mono_label(ui, name, name_width, &FontId::monospace(font_size), theme::FG_SOFT());
+                if let Some(note) = note {
+                    ui.label(note);
+                }
+            });
+        });
+    });
+    clicked
+}
+
+/// Paint `text` on one line in `max_width`. A text that does not fit ends with an ellipsis and
+/// shows the full text on hover.
+fn paint_elided_mono_label(ui: &mut Ui, text: &str, max_width: f32, font: &FontId, color: Color32) {
+    let job = single_line_elide_job(text, max_width, font, color);
     let galley = ui.painter().layout_job(job);
     let elided = galley.elided;
     let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::hover());

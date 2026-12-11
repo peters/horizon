@@ -1897,7 +1897,7 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
         "welcome home-start operation timeout",
     ),
     (
-        "crates/horizon-ui/src/conversation_view/image_cache/entry.rs",
+        "crates/horizon-ui/src/conversation_view/image_cache/retry.rs",
         "impl ImageEntry / fn prune_expired_decodes",
         2,
         "per-image re-decode rate-limit window",
