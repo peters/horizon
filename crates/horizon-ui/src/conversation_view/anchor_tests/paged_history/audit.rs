@@ -219,7 +219,8 @@ fn page_up_uses_explicit_viewport_height_and_respects_padding_boundaries() {
     // `capture_anchor_at_viewport` must return None when a tiny viewport sits
     // strictly inside top or bottom padding with 0 loaded blocks visible.
     let metrics_1x = ConversationMetrics::for_view(860.0, 1.0, ResolvedTheme::Dark);
-    let inputs_1x = block_layout_cache_key(BlockId(0), 0, metrics_1x.column_width, 1.0, false, &metrics_1x).inputs;
+    let inputs_1x =
+        block_layout_cache_key(BlockId(0), 0, metrics_1x.column_width, 1.0, false, true, &metrics_1x).inputs;
     let doc = make_doc(make_uniform_blocks(100, 40, 2), 1);
 
     let mut list = VirtualListState::default();
@@ -263,7 +264,8 @@ fn page_up_uses_explicit_viewport_height_and_respects_padding_boundaries() {
 
     // 4x text size padding boundaries: scroll_pad_top = 72.0, scroll_pad_bottom = 40.0.
     let metrics_4x = ConversationMetrics::for_view(860.0, 4.0, ResolvedTheme::Dark);
-    let inputs_4x = block_layout_cache_key(BlockId(0), 0, metrics_4x.column_width, 1.0, false, &metrics_4x).inputs;
+    let inputs_4x =
+        block_layout_cache_key(BlockId(0), 0, metrics_4x.column_width, 1.0, false, true, &metrics_4x).inputs;
     let mut list_4x = VirtualListState::default();
     list_4x.sync_document(&doc, inputs_4x, false, &metrics_4x);
     assert_eq!(
@@ -292,7 +294,7 @@ fn visible_line_range_and_anchor_agree_at_exact_loaded_origin_seam_and_hidden_sl
     // visible_line_range must all return None; stepping +1.0 down brings 1 px
     // of Block 0 onto screen and all three become Some together.
     let metrics = ConversationMetrics::for_view(860.0, 1.0, ResolvedTheme::Dark);
-    let inputs = block_layout_cache_key(BlockId(0), 0, metrics.column_width, 1.0, false, &metrics).inputs;
+    let inputs = block_layout_cache_key(BlockId(0), 0, metrics.column_width, 1.0, false, true, &metrics).inputs;
     let doc = make_doc(make_uniform_blocks(200, 30, 1), 1);
 
     let mut list = VirtualListState::default();

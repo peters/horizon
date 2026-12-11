@@ -1,6 +1,7 @@
 //! Block and node renderers for person messages, agent prose, headings, lists, and quotes.
 
 use egui::{Align, CornerRadius, Frame, Layout, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
+use horizon_conversation::lane::is_lane_row_candidate;
 use horizon_conversation::{Block, BlockBody, BlockId, ListItem, Node};
 
 use crate::theme;
@@ -16,6 +17,7 @@ use super::inline::{
     GalleyPool, PARAGRAPH_CHUNK_LINES, build_inlines_job, count_inline_newlines, paint_selectable_galley,
     split_inlines_into_line_chunks,
 };
+use super::lane_row::render_lane_row_candidate;
 use super::question::render_question_card;
 use super::style::{ConversationMetrics, MAX_RENDER_DEPTH, muted_text};
 use super::table::render_table;
@@ -122,6 +124,7 @@ pub struct BlockRenderCtx<'a, 'b> {
     pub column_width: f32,
     pub metrics: &'a ConversationMetrics,
     pub tool_expanded: bool,
+    pub lane_rows: bool,
     pub pool: &'a mut GalleyPool<'b>,
     pub embed_painter: &'a mut dyn EmbedPainter,
     pub actions: &'a mut Vec<ConversationAction>,
@@ -192,6 +195,7 @@ fn render_person_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_,
         indent: 0.0,
         marker_width: 0.0,
         depth: 0,
+        allow_lane_rows: false,
     };
 
     let only_text_nodes = nodes
@@ -222,6 +226,7 @@ fn render_person_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_,
                 column_width: ctx.column_width,
                 metrics: ctx.metrics,
                 tool_expanded: ctx.tool_expanded,
+                lane_rows: ctx.lane_rows,
                 pool: &mut hit_pool,
                 embed_painter: ctx.embed_painter,
                 actions: ctx.actions,
@@ -297,6 +302,7 @@ fn render_agent_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_, 
                 indent: 0.0,
                 marker_width: 0.0,
                 depth: 0,
+                allow_lane_rows: ctx.lane_rows,
             },
             ctx,
         );
@@ -311,6 +317,7 @@ struct NodeLayoutCtx {
     indent: f32,
     marker_width: f32,
     depth: usize,
+    allow_lane_rows: bool,
 }
 
 fn render_nodes(ui: &mut Ui, nodes: &[Node], layout: NodeLayoutCtx, ctx: &mut BlockRenderCtx<'_, '_>) {
@@ -321,7 +328,11 @@ fn render_nodes(ui: &mut Ui, nodes: &[Node], layout: NodeLayoutCtx, ctx: &mut Bl
     for (idx, node) in nodes.iter().enumerate() {
         match node {
             Node::Paragraph(inlines) => {
-                render_paragraph(ui, inlines, layout, ctx);
+                if layout.allow_lane_rows && layout.depth == 0 && is_lane_row_candidate(nodes, idx) {
+                    render_lane_row_candidate(ui, nodes, idx, inlines, layout.wrap_width, ctx);
+                } else {
+                    render_paragraph(ui, inlines, layout, ctx);
+                }
             }
             Node::Heading { level, text } => {
                 if idx > 0 {
@@ -595,6 +606,7 @@ fn render_list(
                             indent: layout.indent + marker_col,
                             marker_width: marker_col,
                             depth: layout.depth + 1,
+                            allow_lane_rows: false,
                         },
                         ctx,
                     );
@@ -874,6 +886,7 @@ fn render_quote(ui: &mut Ui, children: &[Node], layout: NodeLayoutCtx, ctx: &mut
                     indent: layout.indent + indent,
                     marker_width: 0.0,
                     depth: layout.depth + 1,
+                    allow_lane_rows: false,
                 },
                 ctx,
             );

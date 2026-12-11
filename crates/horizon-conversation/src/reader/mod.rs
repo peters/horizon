@@ -14,6 +14,7 @@ pub mod model_info;
 pub(crate) mod permission;
 pub mod raw;
 pub(crate) mod stability;
+pub(crate) mod timing;
 pub(crate) mod wrap;
 
 use crate::AgentKind;

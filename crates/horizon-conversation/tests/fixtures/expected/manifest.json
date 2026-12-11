@@ -1988,5 +1988,18 @@
       "CONV-27",
       "CONV-44"
     ]
+  },
+  {
+    "file": "codex-subsecond-footer.txt",
+    "expected": "codex-subsecond-footer.json",
+    "agent_kind": "codex",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-44",
+      "CONV-71"
+    ]
   }
 ]

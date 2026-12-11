@@ -192,7 +192,9 @@ workstation. The receiver examines the block again.
   multi-turn replay after a redraw seam), never deleting genuine repeated user
   turns. In Codex, an agent cannot hide arbitrary answer text with a dim style
   alone. A dropped Codex dim line must have `DIM` or `Ansi(8)` on every visible
-  character and match `Worked for <duration> • <clock>` (or `·`). It must also
+  character and match `Worked for <duration>` (including `<1s`, seconds,
+  minutes and seconds, and hours, with or without a `•` or `·` 12-hour,
+  24-hour, or date-prefixed clock timestamp). It must also
   sit outside fenced code and quotes, stand alone between blank lines or window
   edges, with at most 2 spaces before it. In all supported readers
   (`horizon_conversation::reader::live_status`), working state is derived only
@@ -205,7 +207,8 @@ workstation. The receiver examines the block again.
   ended by a blank or column-0 row, and accepting ASCII `*` when it carries a
   Unicode ellipsis `…` and either ends there or carries a parenthesised timer,
   token, interrupt, thinking, or hook clause), and a completed turn marker
-  (`Worked for <duration> • <clock>` / `· <clock>`, `▸ Worked for ...`,
+  (`Worked for <duration>` with optional `•` or `·` timestamp,
+  `▸ Worked for ...`,
   `✻ Worked for ...`, `▸ Thought for ...`, `○ Thought for ...`, `▣ ...`) or
   idle `? for shortcuts` footer below it always wins. Stated limit: a bare
   column-0 `* Loading…` (Unicode ellipsis with no parenthesised clause) or
@@ -238,7 +241,8 @@ workstation. The receiver examines the block again.
   in form and position. At the tail, a fake composer box or footer-hint lines
   can hide text below them. Outside fenced code blocks, a hostile screen can
   also drop lines that match an in-body chrome rule:
-  - A lone dim Codex `Worked for <duration> • <clock>` (or `·`) line, a border,
+  - A lone dim Codex `Worked for <duration>` line (with or without a `•` or `·`
+    timestamp), a border,
     or an empty prompt.
   - A line-format timed progress marker, an Agy `esc to dismiss` rail block, or
     a Grok `╶╶ ` or `▾ ` line.
@@ -1101,19 +1105,30 @@ terminal input.
 ## Untrusted: terminal text in lane lines
 
 `crates/horizon-conversation/src/lane.rs` (`parse_lane_line`,
-`lane_line_in_block`, and `derive_lane_summary`) reads plain-text lane lines
-from `BlockBody::Agent` blocks of a `ConversationDocument` and stores the folded
-`LaneSummary` on `WhySummary::lane`. Every byte of a lane line comes from
-untrusted terminal output.
+`lane_line_in_block`, `derive_lane_summary`, `is_lane_row_candidate`,
+`lane_row_at`, and `LaneLine::row_text`),
+`crates/horizon-core/src/panel/conversation/find.rs`, and
+`crates/horizon-ui/src/conversation_view/lane_row.rs` read plain-text lane lines
+from `BlockBody::Agent` blocks of a `ConversationDocument`, store the folded
+`LaneSummary` on `WhySummary::lane`, and render eligible trailing paragraphs as
+quiet rows in the message list. Every byte of a lane line comes from untrusted
+terminal output.
 
-## What lane-line derivation guarantees
+## What lane-line derivation and display guarantee
 
 - **Fixed input, scan, and output bounds.** `parse_lane_line` rejects input
   above `LANE_LINE_MAX_BYTES` (4,096 bytes) in one forward pass with no regex
   crate and allocates nothing before the prefix, slug, state, and separator
   checks pass. `lane_line_in_block` inspects only the last node when it is a
   `Node::Paragraph`, gates on `[lane` in an inline without allocation, and tries
-  at most three candidate starts. `derive_lane_summary` scans at most
+  at most three candidate starts. `lane_row_at` accepts only top-level trailing
+  paragraphs whose first inline is plain text starting with `[lane ` and whose
+  full flattened text parses through `parse_lane_line` within
+  `LANE_LINE_MAX_BYTES`. `is_lane_row_candidate` and `lane_row_at` examine only
+  the last `LANE_ROW_MAX_TRAILING_PARAGRAPHS` (8) nodes of a block and reject
+  each earlier node in constant time, so one block costs at most 36 paragraph
+  parses for each layout miss or find pass, whatever the length of its trailing
+  run of lane lines. `derive_lane_summary` scans at most
   `LANE_MAX_SCAN_BLOCKS` (4,096 blocks) and stops at `Conversation cleared` or
   the newest `plan:` line for the active slug. Every stored field has a fixed
   cap (slug 48 ASCII characters, title 120, at most 10 steps of 120, at most 10
@@ -1122,17 +1137,25 @@ untrusted terminal output.
 - **Shared deceptive-character sanitisation.** Every stored text field passes
   through `why::sanitize_and_bound` so control, bidirectional, and invisible
   format characters become visible escapes and whitespace runs collapse to one
-  ASCII space. Empty text after sanitisation becomes `None`.
-- **Display-only data with no side effects.** Horizon never executes a lane
+  ASCII space. Empty text after sanitisation becomes `None`. The quiet row
+  renders only the bounded, sanitised strings returned by `parse_lane_line` via
+  `LaneLine::row_text`.
+- **Display-only data with no links or actions.** Horizon never executes a lane
   line, never opens a file or URL that a lane line names, and never fetches
-  content from a network because of it. The module performs no I/O, starts no
-  threads, and writes nothing to a terminal.
+  content from a network because of it. A rendered lane row carries no link and
+  emits no `ConversationAction` on click; it supports plain text selection and
+  find only. The modules perform no I/O, start no threads, and write nothing to
+  a terminal.
 
-## What lane-line derivation does not guarantee
+## What lane-line derivation and display do not guarantee
 
 - A wrong or hostile lane line in an agent message can change the plan, state,
-  or status text that the strip shows. The effect is display text only, and the
-  Terminal view stays the source of truth.
+  or status text shown in the strip or the quiet trailing row. The effect is
+  display text only, and the Terminal view stays the source of truth.
+- The quiet row shows only the state, the slug, and one detail text; title,
+  plan, and step marks stay in the why strip.
+- Only the last 8 paragraphs of an agent message can be quiet rows. An earlier
+  lane paragraph of a longer trailing run shows as raw text.
 - Literal backticks and `**` inside a field lose their delimiter characters when
   the reader parses inline styles, and `[lane` split across two styled inlines
   gives no lane line.

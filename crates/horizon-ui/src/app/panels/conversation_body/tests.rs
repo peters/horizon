@@ -4,7 +4,10 @@ use horizon_core::{Panel, PanelContent, PanelId, PanelKind, RuntimeState, Startu
 use tempfile::TempDir;
 
 use crate::app::HorizonApp;
-use crate::app::test_support::{fixture_config, raw_input, run_app_frame_with_input, test_app_with_config_and_startup};
+use crate::app::test_support::{
+    drawn_texts, fixture_config, isolate_startup_background_workers, raw_input, run_app_frame_with_input,
+    settle_startup_background_work, test_app_with_config_and_startup,
+};
 
 fn add_static_agent_panel(app: &mut HorizonApp, replay: &[u8], cwd: std::path::PathBuf, pos: [f32; 2]) -> PanelId {
     let ws = app
@@ -114,4 +117,110 @@ fn desktop_conversation_image_cache_tracks_local_node_id_upload_scope() {
         .expect("updated upload scope");
     assert_eq!(updated_scope_a.node_id(), "tide-home-2");
     assert_eq!(updated_scope_a.panel_id(), local_id_a);
+}
+
+fn setup_settled_lane_panel(
+    why_strip_enabled: bool,
+    transcript: &[u8],
+    cwd: std::path::PathBuf,
+) -> (TempDir, egui::Context, HorizonApp, PanelId, f64, egui::FullOutput) {
+    let mut config = fixture_config();
+    config.features.conversation_view = true;
+    config.features.conversation_why_strip = why_strip_enabled;
+    let (temp, ctx, mut app) = test_app_with_config_and_startup(
+        &config,
+        StartupDecision::Ephemeral {
+            runtime_state: Box::new(RuntimeState::default()),
+        },
+    );
+    isolate_startup_background_workers(&mut app);
+    app.minimap_visible = false;
+    let panel_id = add_static_agent_panel(&mut app, transcript, cwd, [40.0, 40.0]);
+    let mut clock = 1.0_f64;
+    let mut last_output = None;
+    settle_startup_background_work(&mut app, &[panel_id], |app| {
+        clock += 0.25;
+        let mut input = raw_input([1280.0, 820.0], None);
+        input.time = Some(clock);
+        last_output = Some(run_app_frame_with_input(&ctx, app, input));
+    });
+    (temp, ctx, app, panel_id, clock, last_output.expect("settled frame"))
+}
+
+#[test]
+fn conversation_body_wires_why_strip_flag_to_lane_rows_and_settles_idle() {
+    let transcript = "\x1b[?2004h\
+        \u{276f} Check buoy offsets.\r\n\r\n\
+        \u{23fa} Checked all four harbour stations.\r\n\r\n\
+          [lane buoy-parser] working | title: Tide offsets | next: run tests\r\n\r\n\
+        \u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\r\n\
+        \u{276f} \r\n\
+        \u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\r\n";
+
+    let work_dir = TempDir::new().expect("work_dir");
+
+    // Flag ON: drawn lane row replaces raw syntax, and settled idle frames build zero layouts and zero repaints.
+    let (_t_on, ctx_on, mut app_on, panel_on, mut clock_on, out_on) =
+        setup_settled_lane_panel(true, transcript.as_bytes(), work_dir.path().to_path_buf());
+    let texts_on = drawn_texts(&out_on);
+    assert!(
+        texts_on.iter().any(|t| t.text == "Working buoy-parser run tests"),
+        "expected drawn lane row text with flag ON, got: {texts_on:?}"
+    );
+    assert!(
+        !texts_on.iter().any(|t| t.text.contains("[lane buoy-parser]")),
+        "raw lane line syntax must not be drawn with flag ON"
+    );
+
+    // Release composer focus so egui's TextEdit caret blink does not schedule wakeups,
+    // and let focus-change animations finish before asserting zero idle repaints.
+    app_on
+        .panel_render_caches
+        .conversation_composers
+        .get_mut(&panel_on)
+        .expect("composer")
+        .release_focus(&ctx_on);
+    for _ in 0..2 {
+        clock_on += 0.25;
+        let mut input = raw_input([1280.0, 820.0], None);
+        input.time = Some(clock_on);
+        let _ = run_app_frame_with_input(&ctx_on, &mut app_on, input);
+    }
+
+    app_on
+        .panel_render_caches
+        .conversation_views
+        .get_mut(&panel_on)
+        .expect("conversation view")
+        .reset_layout_stats();
+    for step in 0..10 {
+        clock_on += 0.25;
+        let mut input = raw_input([1280.0, 820.0], None);
+        input.time = Some(clock_on);
+        let out = run_app_frame_with_input(&ctx_on, &mut app_on, input);
+        let view = &app_on.panel_render_caches.conversation_views[&panel_on];
+        assert_eq!(view.last_frame_shaped_galleys(), 0, "idle step {step} shaped galleys");
+        assert_eq!(view.layout_stats().misses, 0, "idle step {step} had cache misses");
+        let delay = out
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map_or(Duration::MAX, |vp| vp.repaint_delay);
+        assert!(
+            delay >= Duration::from_millis(900),
+            "idle step {step} requested unexpected repaint: {delay:?}"
+        );
+    }
+
+    // Flag OFF: raw `[lane ...]` paragraph stays visible.
+    let (_t_off, _ctx_off, _app_off, _panel_off, _clock_off, out_off) =
+        setup_settled_lane_panel(false, transcript.as_bytes(), work_dir.path().to_path_buf());
+    let texts_off = drawn_texts(&out_off);
+    assert!(
+        texts_off.iter().any(|t| t.text.contains("[lane buoy-parser] working")),
+        "expected raw lane line with flag OFF, got: {texts_off:?}"
+    );
+    assert!(
+        !texts_off.iter().any(|t| t.text == "Working buoy-parser run tests"),
+        "lane row must not render when features.conversation_why_strip is false"
+    );
 }

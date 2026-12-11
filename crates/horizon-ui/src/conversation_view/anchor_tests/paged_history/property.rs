@@ -174,7 +174,7 @@ fn property_visible_loaded_block_keeps_exact_screen_y_across_reserve_viewport_of
 
     for zoom in [1.0_f32, 4.0_f32] {
         let metrics = ConversationMetrics::for_view(860.0, zoom, ResolvedTheme::Dark);
-        let inputs = block_layout_cache_key(BlockId(0), 0, metrics.column_width, 1.0, false, &metrics).inputs;
+        let inputs = block_layout_cache_key(BlockId(0), 0, metrics.column_width, 1.0, false, true, &metrics).inputs;
         let pad_top = metrics.scroll_pad_top;
         let content_pad_y = pad_top + metrics.scroll_pad_bottom;
 
