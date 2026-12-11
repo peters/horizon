@@ -112,6 +112,11 @@ wayland-protocols = { version = "0.32.13", features = ["client", "unstable"] }
 # Wayland socket.
 wayland-server = "0.31.14"
 tempfile = "3.27.0"
+# The background-work source guard parses the workspace sources (a test-only
+# dev-dependency of horizon-ui). `span-locations` gives each token its line.
+proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+quote = "1.0.47"
+syn = { version = "3.0.8", features = ["full", "visit", "visit-mut"] }
 # Browser manifests need replace-existing semantics without exposing a gap to
 # lock-free readers.
 atomicwrites = "0.4.4"

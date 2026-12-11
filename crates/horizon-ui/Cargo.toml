@@ -55,6 +55,9 @@ tokio = { workspace = true, features = ["io-util", "net", "process", "signal", "
 browserctl-core = { workspace = true, features = ["test-support"] }
 appctl-vnc = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true
+proc-macro2.workspace = true
+quote.workspace = true
+syn.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 x11rb.workspace = true

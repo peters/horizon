@@ -192,6 +192,19 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 
 - Owns board state, workspace metadata, panel lifecycle, persistence
   projections, and shared layout math.
+- `background_work.rs` owns `BackgroundWork`, `WorkSource`, `WorkTicket`,
+  `WorkSnapshot`, and `PeriodicGate`. New worker threads that `HorizonApp`
+  owns start through this registry and end each job that wakes the UI with
+  `WorkTicket::finish`. The parser-based source guard
+  `crates/horizon-ui/tests/background_work_guard.rs` forbids new raw
+  `std::thread`, `tokio`, `rayon`, or `crossbeam` spawns in guarded UI paths
+  with a shrink-only allowlist, classifies every spawn across `crates/*/src`,
+  and requires either `PeriodicGate` or an exact reasoned `G3_ALLOWLIST` entry
+  for every wall-clock gate in guarded UI and `horizon-core` `Ticketed` files.
+  Each table row names one function (with its `impl` header) and its exact
+  hit count.
+  See `docs/architecture/ui-thread.md` for the exact guard scope and stated
+  limits.
 - `config.rs` owns configuration loading, validation and aggregate settings.
   Preset models, panel-option conversion and existing default/migration helpers
   live in `config/presets.rs`, with stable public re-exports from the parent.

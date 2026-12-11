@@ -123,6 +123,197 @@ result half of the same work: the recovery claims and answers, the provider
 usage, catalog, cloud offer and cloud request results, and the manifest owner
 read of each remote panel.
 
+## Tracked background work
+
+Every worker thread that `HorizonApp` owns must register its work in one
+`BackgroundWork` registry (`crates/horizon-core/src/background_work.rs`). Three
+clauses define the rule.
+
+- **Census (R1).** Each unit of work that leaves the UI thread holds a
+  `WorkTicket` from one `BackgroundWork` registry. Do not call raw
+  `std::thread`, `tokio::spawn`, `tokio::task::spawn_blocking`,
+  `tokio::runtime::Builder`, `rayon`, or `crossbeam::scope` in the guarded UI
+  modules.
+- **Order (R2).** A worker thread ends each job that wakes the UI with
+  `WorkTicket::finish`. That method delivers the result, calls the wake
+  callback, and then drops the ticket to decrease `in_flight`. A worker thread
+  must not write this order by hand.
+- **Periodic gates (R3).** A time gate that starts ticketed work must use
+  `PeriodicGate` (`due`, `due_since`, `is_due`, or `remaining`). Tests call
+  `BackgroundWork::force_gates_due` so idle settle helpers cross each time gate
+  without a sleep.
+
+### What the source guard checks
+
+The source guard `crates/horizon-ui/tests/background_work_guard.rs` reads the
+production code of every `crates/*/src` crate in the workspace. It parses each
+file with the `syn` parser. The parser gives the structure of the file: the
+items, the function bodies, the strings and comments, the generic arguments
+and the comparisons. The guard then examines the tokens of each parsed
+function body.
+
+The guard removes a node as test-only when the node has a `cfg` attribute that
+needs `test`: `cfg(test)`, `cfg(all(..))` with a part that needs `test`, or
+`cfg(any(..))` where each part needs `test`. A node is an item, a statement, a
+field, an enum variant, a match arm, or a field of a struct literal or of a
+struct pattern. The parser gives the end of the node. Each other attribute
+(`cfg(not(test))`, `cfg(any(test, feature = "x"))`, `cfg_attr(test, ..)`)
+removes nothing. A test-only attribute in a different position (a call
+argument, a function parameter, an inner `#![cfg(test)]`, the tokens of a
+macro invocation) also removes nothing, and the guard reads that code as
+production code.
+
+The guard does not read a file whose path is a test path (`tests/`,
+`*_tests/`, `tests.rs`, `*_tests.rs`, `test_support.rs`), unless a production
+`mod` declaration names that file.
+
+The guard makes one claim. In each scanned file, each hit is in exactly one
+site, and each site with a hit has exactly one table row that gives the exact
+number of hits in that site.
+
+- **Hit.** A hit is one matched token of a parsed function body. A raw-spawn hit is one use of a thread
+  or runtime constructor (`thread::spawn`, `thread::Builder`, `thread::scope`,
+  `tokio::spawn`, `tokio::task::spawn_blocking`, `tokio::runtime::Builder`,
+  `rayon`, `crossbeam::scope`), also through an imported name or alias. A
+  method call `.spawn(..)` with an argument is also a raw-spawn hit, unless
+  its first argument is a `WorkSource::` path. A wall-clock hit is one
+  `elapsed()`, one `duration_since` call, one subtraction from
+  `Instant::now()`, or one comparison that contains a time name. The parser
+  decides which `<` and `>` are comparisons. One
+  expression can give two hits, thus a hit count is not a count of timers.
+- **Site.** A site is a file together with a site name. The site name is the
+  list of the `mod`, `trait` and `impl` headers around the function, then the
+  outermost function, for example `impl LocalCloneDriver / fn poll` or
+  `impl Drop for Worker / fn drop`. The complete `impl` header is part of the
+  name, with its generic parameters and its `where` clause. A `cfg` attribute
+  on a function or on a header is part of the name. A line number is not part
+  of the name. A function, a closure or an `impl` block in a function body
+  belongs to that outermost function. A `macro_rules!` body is one site. The
+  items of a scope that are not functions (a `const`, a `static`, a macro
+  invocation) are one site with the name `<outside fn>`. `impl` blocks with the same header share one scope.
+
+The guard fails in each of these cases:
+
+- A site has hits and no row.
+- The count in a row is different from the number of hits in its site. A
+  second private timer in a listed function changes the count. A migrated
+  timer in a function with two timers also changes the count.
+- A row names a site that has no hits.
+- Two rows name one site, a row has no reason, or the number of rows or the
+  total of hits in a table is different from its asserted number.
+- Two functions in one file have the same site name, and that site has hits.
+- A `use` statement is a glob import or a re-export of a thread module or a
+  thread constructor.
+- A file does not parse, or the parser keeps a part of a file as plain
+  tokens.
+
+The guard applies the claim with three rules.
+
+- **G1 (UI spawns).** In `crates/horizon-ui/src/app/**`, `dir_picker/**`,
+  `conversation_view/image_cache/**`, and `G1_EXTRA_FILES`, the raw-spawn hits
+  must agree with `G1_ALLOWLIST`.
+- **G2 (Workspace classification).** In every other `crates/*/src` file, the
+  raw-spawn hits must agree with `G2_CLASSIFIED`, which also gives each site
+  its class (`Ticketed`, `PanelOutput`, or `NotWindow`). The registry file
+  `background_work.rs` must agree with `REGISTRY_SPAWN_SITES`.
+- **G3 (Wall-clock gates).** In every G1 UI file, every `horizon-core` file
+  that has a `Ticketed` site, every `horizon-core` file that names
+  `BackgroundWork`, `WorkSource`, `WorkTicket` or `PeriodicGate`,
+  `G3_EXTRA_CORE_FILES`, and `background_work.rs` outside `impl PeriodicGate`,
+  the wall-clock hits must agree with `G3_ALLOWLIST`. Each row has a reason.
+
+To see the sites and hits of the current tree, run
+`cargo test -p horizon-ui --test background_work_guard -- --ignored --nocapture dump_real_tree_sites`.
+
+### Stated limits of the source guard
+
+The parser gives the structure of a file. It does not give types, values or
+the call graph. Thus the guard does not prove the cases below. Runtime checks,
+Rust types or the review cover them. The test
+`stated_limits_of_the_source_scan` keeps the first four cases as
+examples that pass.
+
+- **A changed timer or thread with the same count.** A row gives a site and a
+  count. If an edit replaces a listed timer with a different timer in the same
+  function, the count stays the same and the guard passes. The same is true
+  for a thread start. The review must read each change to a listed function.
+- **A time check in a shape that is not a hit.** The scan finds a comparison
+  only when the expression contains `Instant::now()`, a `Duration` or interval
+  name, or a time name such as `now`, `deadline`, `next_due`, `retry_at`,
+  `last_*` or `next_*`. A comparison between two time values with other names
+  is not a hit. A time check that uses only `min`, `max` or `match` is not a
+  hit.
+- **A time check or a thread start behind a call.** A call to a function in
+  an unscanned file, or to a function that has its own row, is not a hit in
+  the caller. Thus a function can start a thread or check an interval through
+  a helper, and only the helper is a site.
+- **A method that starts a thread with a different shape.** A `.spawn(..)`
+  call whose first argument is a `WorkSource::` path is not a hit, because the
+  scan cannot see the type of the receiver. A thread-start method that has no
+  argument or a name that is not in `SPAWN_METHODS` is not a hit.
+- **Thread and runtime crates that are not in the list.** The scan knows
+  `std::thread`, `tokio`, `rayon` and `crossbeam`. A different executor crate
+  or an `extern crate` alias is not a hit.
+- **Files outside the scope.** G3 does not scan a file that is not in its
+  scope list above. The scan does not read a file whose path is a test path
+  when only a test-only `mod` declaration names it. The guard finds a `mod`
+  declaration in a parsed file. It does not find a module that a macro or an
+  `include!` adds.
+- **The meaning of `cfg`.** The guard does not evaluate a `cfg` predicate. It
+  removes only a node that cannot be in a build without `test`. It keeps the
+  code for each platform and each feature, also when a build does not have
+  that code.
+- **The tokens of a macro invocation.** The parser does not read the tokens
+  of a macro invocation (`vec![..]`, `assert!(..)`, `tokio::select! {..}`).
+  The guard reads them as a flat token list. There a token rule, not the
+  parser, separates a comparison from a generic argument list, and a
+  `#[cfg(test)]` attribute removes nothing.
+- **Macro expansion and generated code.** The guard does not expand
+  `macro_rules!` invocations, procedural macros or `include!`. A
+  `macro_rules!` body in a scanned file is a site, but the scan does not know
+  where the macro is used.
+- **R2 delivery order.** The guard cannot trace whether an arbitrary
+  closure calls `request_repaint()` only inside `WorkTicket::finish`. Unit
+  tests and runtime `IdleWindow::close` check this order.
+- **Per-job tickets on service loops.** G1 and G2 check thread creation through
+  `BackgroundWork::spawn_service`, not every channel send into that loop.
+  Migrated job structs hold a required `WorkTicket` field so the compiler
+  enforces it.
+- **External dependency crates.** The scan reads workspace crates under
+  `crates/*/src` only. External engines (`alacritty_terminal`,
+  `browserctl-core`, `appctl-vnc`, `castctl-airplay`, `smithay-clipboard`,
+  `zbus-secret-service-keyring-store`, `wgpu`, `winit`) are outside the scan;
+  panel engines are `PanelOutput` by design and runtime idle tests inspect
+  `ctx.repaint_causes()`.
+- **Non-thread callbacks and `request_repaint_after` poll loops (G4).** The
+  scan does not flag OS wake callbacks or `request_repaint_after` calls that do
+  not compare wall-clock time, because animations, caret blink, toasts, and
+  idle backoff also use `request_repaint_after`. Runtime idle-repaint tests
+  catch sub-second repaints on an idle board.
+
+### Register a new worker thread
+
+1. If no current variant fits, add a variant to `WorkSource` in
+   `crates/horizon-core/src/background_work.rs`.
+2. Pass a clone of the `BackgroundWork` registry to the worker constructor.
+3. For a one-shot thread, start the thread with `background.spawn` or
+   `background.spawn_joinable`.
+   Result: The registry starts the thread with one `WorkTicket` in flight.
+4. For a service loop thread, start the thread with `background.spawn_service`.
+5. Before you send a job to a service loop, call `background.begin(source)` on
+   the UI thread.
+6. Put the returned `WorkTicket` in that job.
+7. On the worker thread, end each job that wakes the UI with
+   `ticket.finish(deliver, wake)`.
+   Result: The result enters the channel and `request_repaint()` runs before
+   `in_flight` decreases.
+8. On the worker thread, end each quiet job with `ticket.finish_quiet()`.
+9. If a periodic check starts ticketed work, check the interval with
+   `PeriodicGate::due`, `due_since`, `is_due`, or `remaining`.
+10. Run `cargo test -p horizon-ui --test background_work_guard`.
+    Result: The guard passes with zero unclassified spawns, zero unguarded
+    wall-clock gates, and zero stale or inexact table rows.
+
 ## Patterns
 
 Use these patterns. Each pattern names code that uses it.
@@ -378,7 +569,9 @@ that `horizon-ui` calls during a frame.
   I/O, a network call or a credential store call.
 - [ ] No new `recv`, `recv_timeout`, `join` or `sleep` runs on the UI thread,
   except a bounded wait at exit.
-- [ ] Each worker thread sends its result and then calls `request_repaint()`.
+- [ ] Each worker thread starts through `BackgroundWork` and ends each job that
+  wakes the UI with `WorkTicket::finish`.
+- [ ] Each time gate that starts ticketed work uses `PeriodicGate`.
 - [ ] The UI drops a result from an earlier generation, session or board.
 - [ ] The UI shows a busy state, and a second request of the same work is
   refused or merged.
