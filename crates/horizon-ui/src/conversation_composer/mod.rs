@@ -380,8 +380,9 @@ impl ComposerWidgetState {
         self.slash.rebuild_count
     }
 
-    #[cfg(test)]
-    pub(crate) fn slash_popup_open(&self) -> bool {
+    /// Whether the slash-command completion popup is currently open.
+    #[must_use]
+    pub fn slash_popup_open(&self) -> bool {
         !self.slash.commands().is_empty()
     }
 

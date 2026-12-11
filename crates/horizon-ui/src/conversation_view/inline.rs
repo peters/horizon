@@ -375,16 +375,30 @@ fn text_format_for_inline(
 
 /// Paint a cached text galley as a selectable label and return any clicked `https` link URL.
 pub fn paint_selectable_galley(ui: &mut Ui, cached: &CachedTextGalley) -> (Response, Option<String>) {
-    let response = ui.add(Label::new(WidgetText::Galley(std::sync::Arc::clone(&cached.galley))).selectable(true));
-    if cached
-        .galley
-        .job
-        .sections
-        .iter()
-        .any(|section| section.format.font_id.family == egui::FontFamily::Monospace)
-    {
-        let _ = reinforce_thin_mono_glyphs(ui, response.rect.min, &cached.galley, theme::FG());
-    }
+    paint_selectable_galley_with_find(ui, cached, horizon_core::FindRole::Agent, None)
+}
+
+/// Paint a cached text galley as a selectable label with optional find
+/// highlighting, returning the label response and any clicked `https` link URL.
+pub fn paint_selectable_galley_with_find(
+    ui: &mut Ui,
+    cached: &CachedTextGalley,
+    role: horizon_core::FindRole,
+    find: Option<&mut super::find::FindPaint<'_>>,
+) -> (Response, Option<String>) {
+    let response = super::find::paint_galley_with_find(ui, &cached.galley, role, false, find, |ui| {
+        let resp = ui.add(Label::new(WidgetText::Galley(std::sync::Arc::clone(&cached.galley))).selectable(true));
+        if cached
+            .galley
+            .job
+            .sections
+            .iter()
+            .any(|section| section.format.font_id.family == egui::FontFamily::Monospace)
+        {
+            let _ = reinforce_thin_mono_glyphs(ui, resp.rect.min, &cached.galley, theme::FG());
+        }
+        (resp.rect, resp)
+    });
 
     if cached.links_slice().is_empty() {
         return (response, None);

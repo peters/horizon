@@ -26,6 +26,7 @@ pub(super) struct ToolsClusterInput {
     pub min_left_for_history: f32,
     pub show_cast: bool,
     pub text_size_full_width: Option<f32>,
+    pub show_find: bool,
     pub history_width: Option<f32>,
     pub cast_word_width: f32,
     pub details_word_width: f32,
@@ -41,6 +42,7 @@ pub(super) struct ToolsClusterLayout {
     pub cast_show_word: bool,
     pub text_size_rect: Option<Rect>,
     pub text_size_show_word: bool,
+    pub find_rect: Option<Rect>,
     pub history_rect: Option<Rect>,
     pub leftmost_x: Option<f32>,
 }
@@ -69,6 +71,7 @@ pub(super) fn place_tools_cluster(
             min_left_for_history: min_left,
             show_cast: input.show_cast,
             text_size_full_width: input.text_size_full_width,
+            show_find: input.show_find && input.mirror.is_none(),
             history_width: input.history_width,
             cast_word_width: input.static_widths.cast,
             details_word_width: input.static_widths.details,
@@ -88,6 +91,7 @@ pub(super) fn place_tools_cluster(
             min_left_for_history,
             show_cast: input.show_cast,
             text_size_full_width: None,
+            show_find: false,
             history_width: input.history_width,
             cast_word_width: input.static_widths.cast,
             details_word_width: input.static_widths.details,
@@ -176,6 +180,24 @@ fn layout_tools_in_row(input: ToolsClusterInput) -> ToolsClusterLayout {
         leftmost_x = Some(rect.min.x);
     }
 
+    let find_rect = if input.show_find {
+        place_sized_tool_button(
+            input.row,
+            &mut cursor,
+            input.min_left,
+            false,
+            TOOL_HEIGHT,
+            TOOL_HEIGHT,
+            TOOL_HEIGHT,
+        )
+        .0
+    } else {
+        None
+    };
+    if let Some(rect) = find_rect {
+        leftmost_x = Some(rect.min.x);
+    }
+
     let history_rect = input.history_width.and_then(|w| {
         let left = cursor - w;
         (left >= input.min_left_for_history && w > 0.0).then(|| {
@@ -201,6 +223,7 @@ fn layout_tools_in_row(input: ToolsClusterInput) -> ToolsClusterLayout {
         cast_show_word,
         text_size_rect,
         text_size_show_word,
+        find_rect,
         history_rect,
         leftmost_x,
     }

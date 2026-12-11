@@ -7,8 +7,8 @@ use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::sync::SyncAgentModelCatalog;
 use horizon_core::{
-    AppShortcuts, Config, ConversationWorker, ModelChangeState, Panel, PanelAgentState, PanelId, PanelKind, PanelView,
-    RepaintHook, ShortcutBinding, Terminal,
+    AppShortcuts, Config, ConversationFindWorker, ConversationWorker, ModelChangeState, Panel, PanelAgentState,
+    PanelId, PanelKind, PanelView, RepaintHook, ShortcutBinding, Terminal,
 };
 
 use crate::conversation_composer::ComposerWidgetState;
@@ -26,6 +26,7 @@ use super::super::shortcut_inventory::{global_shortcut_bindings, ssh_reconnect_s
 use super::conversation_body::{
     ConversationBodyOutcome, ConversationEmbedOpener, PanelConversationImageCache, show_conversation_body,
 };
+use super::conversation_find::ConversationFindState;
 use super::layout::panel_content_layout;
 use super::session_rebind::session_picker_panel;
 
@@ -68,6 +69,7 @@ pub(super) struct PendingComposerFrameActions {
 
 pub(super) struct ConversationBodyContext<'a> {
     pub(super) view: &'a mut ConversationView,
+    pub(super) find_state: &'a mut ConversationFindState,
     pub(super) composer: &'a mut ComposerWidgetState,
     pub(super) file_drop_hovered: bool,
     pub(super) local_node_id: Option<String>,
@@ -75,6 +77,7 @@ pub(super) struct ConversationBodyContext<'a> {
     pub(super) model_in_use: Option<AgentModelInUse>,
     pub(super) model_change: Option<ModelChangeState>,
     pub(super) worker: &'a ConversationWorker,
+    pub(super) find_worker: &'a ConversationFindWorker,
     pub(super) image_caches: &'a mut HashMap<PanelId, PanelConversationImageCache>,
     pub(super) image_worker: &'a ConversationImageWorker,
     pub(super) embed_opener: &'a ConversationEmbedOpener,
@@ -159,6 +162,7 @@ pub(super) fn show_panel_body_contents(
                     interactive,
                     pointer_interactive,
                     conv.view,
+                    conv.find_state,
                     conv.composer,
                     conv.file_drop_hovered,
                     conv.local_node_id.as_deref(),
@@ -166,6 +170,7 @@ pub(super) fn show_panel_body_contents(
                     conv.model_in_use.as_ref(),
                     conv.model_change.as_ref(),
                     conv.worker,
+                    conv.find_worker,
                     conv.image_caches,
                     conv.image_worker,
                     conv.embed_opener,
@@ -419,6 +424,11 @@ impl HorizonApp {
                                             .conversation_views
                                             .entry(panel_id)
                                             .or_insert_with(|| ConversationView::new(panel_id.0)),
+                                        find_state: self
+                                            .panel_render_caches
+                                            .conversation_finds
+                                            .entry(panel_id)
+                                            .or_default(),
                                         composer: self
                                             .panel_render_caches
                                             .conversation_composers
@@ -430,6 +440,7 @@ impl HorizonApp {
                                         model_in_use,
                                         model_change,
                                         worker: &self.conversation_worker,
+                                        find_worker: &self.conversation_find_worker,
                                         image_caches: conversation_image_caches,
                                         image_worker: conversation_image_worker,
                                         embed_opener: conversation_embed_opener,

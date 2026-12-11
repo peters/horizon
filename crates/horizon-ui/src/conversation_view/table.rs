@@ -8,7 +8,8 @@ use crate::theme;
 use crate::typeface::Weight;
 
 use super::ConversationAction;
-use super::inline::{GalleyPool, build_inlines_job, paint_selectable_galley};
+use super::find::FindPaint;
+use super::inline::{GalleyPool, build_inlines_job, paint_selectable_galley_with_find};
 use super::style::{ConversationMetrics, MAX_RENDER_TABLE_COLUMNS, muted_text};
 
 const MIN_COLUMN_WIDTH: f32 = 56.0;
@@ -26,6 +27,8 @@ pub fn render_table(
     metrics: &ConversationMetrics,
     pool: &mut GalleyPool<'_>,
     actions: &mut Vec<ConversationAction>,
+    find_role: horizon_core::FindRole,
+    mut find: Option<&mut FindPaint<'_>>,
 ) {
     let col_count = head
         .len()
@@ -83,7 +86,17 @@ pub fn render_table(
                 if !head.is_empty() {
                     let head_height = row_height(&head_galleys, pad_y, head_line_height);
                     let (row_rect, _) = ui.allocate_exact_size(Vec2::new(table_width, head_height), Sense::hover());
-                    paint_table_row(ui, row_rect, &col_widths, &head_galleys, pad_x, pad_y, actions);
+                    paint_table_row(
+                        ui,
+                        row_rect,
+                        &col_widths,
+                        &head_galleys,
+                        pad_x,
+                        pad_y,
+                        actions,
+                        find_role,
+                        find.as_deref_mut(),
+                    );
                 }
 
                 for (row_idx, row_cells) in body_galleys.iter().enumerate() {
@@ -103,7 +116,17 @@ pub fn render_table(
                             Stroke::new(1.0, rule_color),
                         );
                     }
-                    paint_table_row(ui, row_rect, &col_widths, row_cells, pad_x, pad_y, actions);
+                    paint_table_row(
+                        ui,
+                        row_rect,
+                        &col_widths,
+                        row_cells,
+                        pad_x,
+                        pad_y,
+                        actions,
+                        find_role,
+                        find.as_deref_mut(),
+                    );
                 }
             });
     });
@@ -202,6 +225,7 @@ fn row_height(cells: &[super::cache::CachedTextGalley], pad_y: f32, min_line: f3
     content_h + pad_y * 2.0
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_table_row(
     ui: &mut Ui,
     row_rect: Rect,
@@ -210,6 +234,8 @@ fn paint_table_row(
     pad_x: f32,
     pad_y: f32,
     actions: &mut Vec<ConversationAction>,
+    find_role: horizon_core::FindRole,
+    mut find: Option<&mut FindPaint<'_>>,
 ) {
     let mut x = row_rect.min.x;
     for (width, cell) in col_widths.iter().zip(cells.iter()) {
@@ -217,7 +243,7 @@ fn paint_table_row(
         let top_y = row_rect.min.y + ((row_rect.height() - cell.galley.size().y) * 0.5).max(pad_y * 0.5);
         let cell_rect = Rect::from_min_size(pos2(x, top_y), Vec2::new((*width - pad_x * 2.0).max(1.0), cell_h));
         let mut cell_ui = ui.new_child(egui::UiBuilder::new().max_rect(cell_rect));
-        let (_, clicked) = paint_selectable_galley(&mut cell_ui, cell);
+        let (_, clicked) = paint_selectable_galley_with_find(&mut cell_ui, cell, find_role, find.as_deref_mut());
         if let Some(url) = clicked {
             actions.push(ConversationAction::LinkClicked(url));
         }

@@ -17,6 +17,8 @@ mod cache;
 mod chrome;
 mod code;
 mod embed;
+pub mod find;
+pub mod find_bar;
 mod frame;
 pub mod image_budget;
 pub mod image_cache;
@@ -440,9 +442,14 @@ impl ConversationView {
     }
 
     /// Pin the scroll position to `block_id` aligned at `align` inside the viewport.
-    #[allow(dead_code)]
     pub fn scroll_to_block(&mut self, block_id: BlockId, align: BlockAlign) -> ScrollToBlock {
         self.virtual_list.scroll_to_block(block_id, align)
+    }
+
+    /// Pin the scroll position so `offset_in_block` (points below the top of
+    /// `block_id`) lands at the vertical center of the viewport.
+    pub fn scroll_to_block_offset(&mut self, block_id: BlockId, offset_in_block: f32) -> ScrollToBlock {
+        self.virtual_list.scroll_to_block_offset(block_id, offset_in_block)
     }
 
     /// Smoothly animate to `block_id` aligned at `align` inside the viewport
@@ -518,6 +525,7 @@ impl ConversationView {
     }
 
     /// Render `doc` using the default [`PlaceholderEmbedPainter`].
+    #[allow(dead_code)]
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -529,12 +537,27 @@ impl ConversationView {
     }
 
     /// Render `doc` with a custom [`EmbedPainter`] extension.
+    #[allow(dead_code)]
     pub fn show_with_embed_painter(
         &mut self,
         ui: &mut Ui,
         doc: &ConversationDocument,
         options: ConversationViewOptions,
         embed_painter: &mut dyn EmbedPainter,
+    ) -> ConversationViewOutput {
+        self.show_with_embeds_and_find(ui, doc, options, embed_painter, None, None)
+    }
+
+    /// Render `doc` with a custom [`EmbedPainter`] and optional find highlight
+    /// / scrollbar-mark pass.
+    pub fn show_with_embeds_and_find(
+        &mut self,
+        ui: &mut Ui,
+        doc: &ConversationDocument,
+        options: ConversationViewOptions,
+        embed_painter: &mut dyn EmbedPainter,
+        find_paint: Option<&mut find::FindPaint<'_>>,
+        find_marks: Option<find::ScrollbarFindMarks<'_>>,
     ) -> ConversationViewOutput {
         let pass_index = ui.ctx().current_pass_index();
         if pass_index == 0 {
@@ -579,6 +602,8 @@ impl ConversationView {
             embed_painter,
             content_pad_y,
             &mut actions,
+            find_paint,
+            find_marks,
         );
         embed_painter.end_frame();
 

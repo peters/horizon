@@ -896,12 +896,28 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   word, while the status stays visible.
 - Panel Details tool and drawer: every panel head includes a plain `Details`
   tool (14 px three-dot glyph plus Inter 12.5 `Details` at width 420 or more,
-  glyph-only below 420) to the right of History, Text size (in row 2 while
-  Conversation view shows), and (on Linux) Cast. When space runs out, History
-  drops first, Text size drops next, Cast drops after that, and the Details
-  glyph drops last while status and close stay visible. While the drawer is
-  open, the tool
-  uses `ACCENT`. At most one drawer is open on the board; opening it focuses
+  glyph-only below 420) to the right of History, Find (a 28 x 28 square
+  magnifier button in row 2 while Conversation view shows on a local non-mirrored
+  panel, using the shared head-tool chrome with an `ACCENT` outline while the
+  find bar is open), Text size (in row 2 while Conversation view shows), and
+  (on Linux) Cast. When space runs out, History drops first, Find drops next,
+  Text size drops after that, Cast drops after that, and the Details glyph
+  drops last while status and close stay visible. While the drawer is open, the
+  tool uses `ACCENT`.
+- Conversation find bar: docked at the top of the conversation area (below the
+  why strip when present) using the row-2 `PANEL_BG_ALT` fill and 1 px
+  `BORDER_SUBTLE` top and bottom rules, 48 pt high at width 520 or more and
+  84 pt high in two rows below 520 pt (fixed chrome sizes independent of panel
+  text size). The search well follows the [Menu search field](#menu-search-field)
+  recipe (32 high, radius 8, `BG` fill, 15 pt search mark, 13 proportional
+  text, 12 `FG_DIM` hint) with a right-aligned monospace 11.5 counter (`FG_SOFT`,
+  or `PALETTE_RED` for `No matches`) and the 22 high `Aa` toggle from
+  [Search overlay](#search-overlay). Previous and Next are 28 x 28 radius 7
+  controls; scope chips (`All`, `You`, `Agent`, `Code`) use the Choice chip
+  recipe (28 high, radius 8); Close is 28 x 28 with no rest fill at the right
+  edge. Match washes use `alpha(PALETTE_YELLOW, 77)` (radius 3) behind text;
+  the current match uses solid `PALETTE_YELLOW` with a 1.5 px outer ring and
+  `PANEL_BG` glyphs. At most one drawer is open on the board; opening it focuses
   the panel and `Escape` closes it. The drawer sits directly below the head over
   the panel body without changing the body rectangle or PTY size. It uses a
   subtly accented `PANEL_BG_ALT` fill, a 1 px `BORDER_SUBTLE` bottom rule,

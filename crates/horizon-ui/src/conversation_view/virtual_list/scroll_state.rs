@@ -191,6 +191,34 @@ impl VirtualListState {
         ScrollToBlock::Scheduled
     }
 
+    /// Pin the scroll position so that `offset_in_block` (points below the top
+    /// of `block_id`) lands at the vertical center of the viewport.
+    pub fn scroll_to_block_offset(&mut self, block_id: BlockId, offset_in_block: f32) -> ScrollToBlock {
+        let Some(slot) = self.find_slot(block_id) else {
+            return ScrollToBlock::NotLoaded;
+        };
+        let slot_h = slot.height.max(1.0);
+        let viewport_height = self.last_viewport_height.max(1.0);
+        let within_px = offset_in_block - 0.5 * viewport_height;
+        let within_fraction = (within_px / slot_h).clamp(0.0, 1.0);
+        self.scroll_anim.cancel();
+        self.ignoring_stale_wheel_coast = false;
+        self.follow_tail = false;
+        self.pending_scroll_to_bottom = false;
+        self.pending_explicit_jump = false;
+        self.pending_scroll_offset = None;
+        self.user_scrolled_up_this_frame = false;
+        self.active_pin = Some(ScrollPin::Anchor {
+            anchor: ScrollAnchor {
+                block_id,
+                within_px,
+                within_fraction,
+            },
+            mode: AnchorRestoreMode::ExactPx,
+        });
+        ScrollToBlock::Scheduled
+    }
+
     fn first_loaded_block_id(&self) -> Option<BlockId> {
         self.slots
             .iter()

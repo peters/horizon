@@ -553,6 +553,7 @@ fn remote_sync_away_panel_ignores_local_paging_and_top_reserve() {
             &doc,
             &fake_out,
             true,
+            false,
         );
     });
     let panel_after = app.board.panel(panel_id).expect("panel");

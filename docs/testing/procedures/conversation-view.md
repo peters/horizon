@@ -965,6 +965,39 @@ board for the run before and the run after.
 - **CV-63** Send three lines from the composer of the away device. Result: the
   agent gets the same paste as in `CV-31`.
 
+### 6.8 Find bar
+
+- **CV-92** Open a Conversation view panel at 936 pt width with prose, headings,
+  tables, and a code block that contain the word `hash`. Press `Ctrl+F`
+  (`Cmd+F` on macOS) or click the Find magnifier tool in row 2 of the panel
+  head. Type `hash`. Press `Enter` through all matches and `Shift+Enter` back.
+  Click the `Code` chip, toggle `Aa`, and resize the panel to 476 pt width.
+  Scroll away from the current match with the mouse wheel, then jump to a match
+  at column 300 of a long code line. Result: the bar opens at 48 pt height
+  (84 pt in two rows below 520 pt), matches in view highlight in the frame of
+  the key press, the counter shows `N of M` (or `No matches` for `zebra`),
+  `Enter` and `Shift+Enter` wrap around and scroll to each match, scrolling
+  away stays put, and the long code line scrolls sideways without moving the
+  conversation vertically.
+- **CV-93** Open a Conversation view panel with a working agent, an open
+  permission card, and an empty draft. Press `Ctrl+F` and type `1`, `2`, `y`,
+  `Enter`, `Enter`, `x`, and `Escape`. Focus the composer while the bar is open
+  and the agent works, then press `Escape` two times. Switch to Terminal view
+  and press `Ctrl+F`. Result: no key in the find bar reaches the PTY, answers
+  the permission card, or changes the draft; the first `Escape` with the bar
+  open closes the bar without stopping the agent, and the second `Escape`
+  behaves as before; Terminal view hides the Find head tool and forwards
+  `Ctrl+F` (`0x06`) to the program.
+- **CV-94** Open the find bar with a query on a panel with unloaded older
+  history, then leave the window idle for 60 frames. Load older pages, search
+  for a word in an older page, jump to the bottom, and then close the bar.
+  Result: the bar shows "Older messages are not searched" while older history
+  is unloaded (the live tail holds at most 2,000 lines, each older page holds
+  512 lines, up to 16 older pages stay loaded; while the hold is active at the
+  bottom, the worker composes the history view on each new tail revision),
+  closing the bar or clearing the query releases older pages at the bottom, and
+  60 idle frames request zero repaints.
+
 ## 7. Pass criteria
 
 - Each task has the result that it names, for each agent kind that is

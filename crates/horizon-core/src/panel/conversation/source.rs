@@ -293,8 +293,11 @@ impl ConversationSource {
     /// to display conversation view (i.e. [`Self::fallback_reason`] is `None`).
     ///
     /// Always returns the live tail document only, never older loaded pages, so
-    /// Device Sync publishing, composer cards, working state, and conversation
-    /// find remain isolated from scrollback paging (I4).
+    /// Device Sync publishing, composer cards, and working state remain isolated
+    /// from scrollback paging (I4). Find counts the document that the view draws,
+    /// on the find worker, and writes nothing to the source, the worker state or
+    /// the paging state; its one effect on paging is holding older pages at the
+    /// live bottom while the find bar is open with a non-empty query.
     #[must_use]
     pub fn current(&self) -> Option<Arc<ConversationDocument>> {
         if self.fallback_reason().is_some() {

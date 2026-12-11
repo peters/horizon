@@ -262,6 +262,77 @@ pub(in crate::app) fn paint_upload_glyph(painter: &Painter, rect: Rect, done: bo
     }
 }
 
+/// Paints a 14 px magnifier glyph with 1.5 px stroke for the panel head Find tool.
+pub(in crate::app) fn paint_find_glyph(painter: &Painter, rect: Rect, color: Color32) {
+    let scale = rect.width() / TOOL_GLYPH_SIZE;
+    let pt = |x: f32, y: f32| rect.min + Vec2::new(x, y) * scale;
+    let stroke = Stroke::new(TOOL_GLYPH_STROKE * scale, color);
+    painter.circle_stroke(pt(6.1, 6.1), 4.0 * scale, stroke);
+    painter.line_segment([pt(9.0, 9.0), pt(12.2, 12.2)], stroke);
+}
+
+/// Outcome of rendering the panel head Find tool button.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::app) struct FindToolOutcome {
+    pub clicked: bool,
+    pub has_focus: bool,
+}
+
+/// Renders the row-2 Find tool button using the shared head-tool chrome.
+pub(in crate::app) fn show_find_tool(
+    ui: &mut egui::Ui,
+    panel_id: horizon_core::PanelId,
+    rect: Rect,
+    bar_open: bool,
+    interactive: bool,
+) -> FindToolOutcome {
+    let button_id = ui.make_persistent_id(("panel_find_tool", panel_id.0));
+    let response = ui.interact(
+        rect,
+        button_id,
+        if interactive {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, interactive, "Find in conversation"));
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_expanded(bar_open));
+
+    let has_focus = interactive && response.has_focus();
+    let hovered = interactive && response.hovered();
+    let bg_fill = hovered.then(head_tool_hover_fill);
+    let glyph_color = if bar_open || hovered || has_focus {
+        head_tool_word_color(theme::FG())
+    } else {
+        head_tool_word_color(theme::FG_SOFT())
+    };
+    let style = HeadToolStyle {
+        scale: 1.0,
+        pad_x: 0.0,
+        show_word: false,
+        bg_fill,
+        focused: has_focus || bar_open,
+        glyph_color,
+        word_color: glyph_color,
+    };
+    let painter = ui.painter_at(rect);
+    paint_head_tool_chrome(&painter, rect, style.scale, style.bg_fill, style.focused);
+    let glyph_rect = head_tool_glyph_rect(rect, style);
+    paint_find_glyph(&painter, glyph_rect, style.glyph_color);
+
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        let _ = response.clone().on_hover_text("Find in conversation");
+    }
+
+    FindToolOutcome {
+        clicked: interactive && response.clicked(),
+        has_focus,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use egui::{Context, Rect, Shape, Vec2, pos2};

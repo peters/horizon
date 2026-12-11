@@ -243,6 +243,13 @@ impl VirtualListState {
         f64::from(scroll_pad_top) + f64::from(self.top_reserve_height())
     }
 
+    /// Virtual Y start of `block_id` relative to the first loaded block, or
+    /// `None` if `block_id` is not in the loaded slots.
+    #[must_use]
+    pub fn slot_y_start(&self, block_id: BlockId) -> Option<f32> {
+        self.find_slot(block_id).map(|slot| slot.y_start)
+    }
+
     /// Return whether the viewport is scrolled up within
     /// [`PREFETCH_OLDER_VIEWPORTS`] of the top of loaded content while older
     /// scrollback remains above.

@@ -1,0 +1,723 @@
+//! Per-panel Conversation find state, key routing, worker coordination, and
+//! match navigation.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
+
+use egui::{Key, Modifiers, Rect, Ui, pos2};
+use horizon_conversation::{BlockId, ConversationDocument};
+use horizon_core::{ConversationFindWorker, FindCounts, FindOutcome, FindQuery, Panel, PanelId, RepaintHook};
+
+use crate::conversation_composer::ComposerWidgetState;
+use crate::conversation_view::find::{
+    FindGalleyCache, FindMatchTarget, FindPaint, FindScope, Occurrence, ScrollbarFindMarks,
+};
+use crate::conversation_view::find_bar::{FindBarIds, FindBarInput, find_bar_height, show_find_bar};
+use crate::conversation_view::{BlockAlign, ConversationView, ConversationViewOutput, ScrollToBlock};
+
+mod navigation;
+
+use navigation::{
+    compute_counter_text, drain_worker_outcomes, move_current_to_nearest_loaded,
+    reconcile_current_after_document_update, reconcile_current_for_scope, step_match, sync_worker_submission,
+};
+
+/// Per-panel transient state for the Conversation find bar.
+///
+/// Not saved, not synced, and dropped with the panel.
+pub(crate) struct ConversationFindState {
+    open: bool,
+    query: String,
+    match_case: bool,
+    scope: FindScope,
+    request_nr: u64,
+    submitted_doc_ptr: usize,
+    submitted_lane_rows: bool,
+    submitted_query: Option<FindQuery>,
+    reply_rx: Option<Receiver<FindOutcome>>,
+    counts: Option<Arc<FindCounts>>,
+    current: Option<FindMatchTarget>,
+    painted: HashMap<BlockId, u16>,
+    reveal: Option<u8>,
+    galley_cache: FindGalleyCache,
+    last_atlas_epoch: u64,
+    last_text_factor_bits: u32,
+    focus_field_next_frame: bool,
+    select_all_on_focus: bool,
+    last_first_visible_block: Option<BlockId>,
+    #[cfg(test)]
+    last_bar_rect: Option<Rect>,
+    #[cfg(test)]
+    last_well_rect: Option<Rect>,
+    #[cfg(test)]
+    last_older_history_drawn: bool,
+    #[cfg(test)]
+    last_painted_highlight_count: usize,
+    #[cfg(test)]
+    worker_submits: u64,
+}
+
+impl Default for ConversationFindState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            query: String::new(),
+            match_case: false,
+            scope: FindScope::All,
+            request_nr: 0,
+            submitted_doc_ptr: 0,
+            submitted_lane_rows: false,
+            submitted_query: None,
+            reply_rx: None,
+            counts: None,
+            current: None,
+            painted: HashMap::new(),
+            reveal: None,
+            galley_cache: FindGalleyCache::default(),
+            last_atlas_epoch: 0,
+            last_text_factor_bits: 0,
+            focus_field_next_frame: false,
+            select_all_on_focus: false,
+            last_first_visible_block: None,
+            #[cfg(test)]
+            last_bar_rect: None,
+            #[cfg(test)]
+            last_well_rect: None,
+            #[cfg(test)]
+            last_older_history_drawn: false,
+            #[cfg(test)]
+            last_painted_highlight_count: 0,
+            #[cfg(test)]
+            worker_submits: 0,
+        }
+    }
+}
+
+impl ConversationFindState {
+    /// Whether the find bar is currently open for this panel.
+    #[must_use]
+    pub const fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Whether paging must hold older pages at the live bottom (B5).
+    #[must_use]
+    pub fn hold_older_pages(&self) -> bool {
+        self.open && !self.query.is_empty()
+    }
+
+    /// Open the find bar (or re-focus the field if already open) and select the
+    /// query text on the next frame.
+    pub fn open_and_focus(&mut self) {
+        self.open = true;
+        self.focus_field_next_frame = true;
+        self.select_all_on_focus = true;
+    }
+
+    /// Toggle the find bar from the panel head Find tool button.
+    pub fn toggle_from_tool(&mut self, panel_id: PanelId, find_worker: &ConversationFindWorker) {
+        if self.open {
+            self.close(panel_id, find_worker);
+        } else {
+            self.open_and_focus();
+        }
+    }
+
+    /// Close the find bar, cancel any queued worker request, and clear
+    /// transient highlight state.
+    pub fn close(&mut self, panel_id: PanelId, find_worker: &ConversationFindWorker) {
+        self.open = false;
+        self.reveal = None;
+        self.focus_field_next_frame = false;
+        self.select_all_on_focus = false;
+        self.painted.clear();
+        self.galley_cache.clear();
+        self.counts = None;
+        self.current = None;
+        self.submitted_query = None;
+        self.submitted_doc_ptr = 0;
+        self.reply_rx = None;
+        find_worker.cancel_panel(panel_id);
+    }
+
+    /// Whether the find field itself currently holds keyboard focus.
+    #[cfg(test)]
+    #[must_use]
+    pub fn field_has_focus(&self, ctx: &egui::Context, panel_id: PanelId) -> bool {
+        self.open && ctx.memory(|mem| mem.has_focus(FindBarIds::for_panel(panel_id.0).field))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_query_for_test(&mut self, query: &str) {
+        self.query = query.to_owned();
+        self.galley_cache.clear();
+        self.painted.clear();
+        self.current = None;
+        self.counts = None;
+        self.reveal = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_scope_for_test(&mut self, scope: FindScope) {
+        self.scope = scope;
+        self.galley_cache.clear();
+        self.painted.clear();
+        reconcile_current_for_scope(self);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn query(&self) -> &str {
+        &self.query
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn scope(&self) -> FindScope {
+        self.scope
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn current(&self) -> Option<FindMatchTarget> {
+        self.current
+    }
+
+    #[cfg(test)]
+    pub(crate) fn counts(&self) -> Option<&FindCounts> {
+        self.counts.as_deref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn painted_count(&self, block_id: BlockId) -> Option<u16> {
+        self.painted.get(&block_id).copied()
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn bar_rect(&self) -> Option<Rect> {
+        self.last_bar_rect
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn well_rect(&self) -> Option<Rect> {
+        self.last_well_rect
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn older_history_drawn(&self) -> bool {
+        self.last_older_history_drawn
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn last_painted_highlight_count(&self) -> usize {
+        self.last_painted_highlight_count
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn worker_submits(&self) -> u64 {
+        self.worker_submits
+    }
+}
+
+/// Outcome of the pre-view find bar phase in one frame.
+pub(super) struct FindPreShowOutcome {
+    /// Rect below the find bar (or unchanged `list_rect` when closed).
+    pub(super) list_rect: Rect,
+    /// Whether `Escape` was consumed by closing the find bar this frame.
+    pub(super) escape_consumed: bool,
+    /// Whether any widget of the find bar has keyboard focus this frame.
+    pub(super) bar_has_focus: bool,
+    /// Whether the find field specifically has keyboard focus this frame.
+    pub(super) field_has_focus: bool,
+    /// Whether the user pressed primary mouse inside the find bar this frame.
+    pub(super) clicked_bar: bool,
+}
+
+impl FindPreShowOutcome {
+    pub(super) const fn claims_keyboard(&self) -> bool {
+        self.bar_has_focus || self.escape_consumed
+    }
+}
+
+/// Inputs for the pre-view find bar phase.
+pub(super) struct FindPreShowInput<'a> {
+    pub(super) panel: &'a Panel,
+    pub(super) render_doc: &'a Arc<ConversationDocument>,
+    pub(super) list_rect: Rect,
+    pub(super) panel_active: bool,
+    pub(super) interactive: bool,
+    pub(super) is_remote: bool,
+    pub(super) lane_rows: bool,
+    pub(super) text_factor: f32,
+    pub(super) find_worker: &'a ConversationFindWorker,
+    pub(super) repaint_hook: &'a RepaintHook,
+}
+
+impl<'a> FindPreShowInput<'a> {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "collects per-frame conversation find inputs from show_conversation_body"
+    )]
+    pub(super) fn new(
+        panel: &'a Panel,
+        render_doc: &'a Arc<ConversationDocument>,
+        list_rect: Rect,
+        panel_active: bool,
+        interactive: bool,
+        is_remote: bool,
+        conv_options: crate::conversation_view::ConversationViewOptions,
+        find_worker: &'a ConversationFindWorker,
+        repaint_hook: &'a RepaintHook,
+    ) -> Self {
+        Self {
+            panel,
+            render_doc,
+            list_rect,
+            panel_active,
+            interactive,
+            is_remote,
+            lane_rows: conv_options.lane_rows,
+            text_factor: conv_options.zoom,
+            find_worker,
+            repaint_hook,
+        }
+    }
+}
+
+impl super::super::HorizonApp {
+    /// Drop per-panel find states for removed panels or when Conversation view is off.
+    pub(super) fn reconcile_conversation_finds(&mut self) {
+        if self.panel_render_caches.conversation_finds.is_empty() {
+            return;
+        }
+        if !self.template_config.features.conversation_view {
+            for &panel_id in self.panel_render_caches.conversation_finds.keys() {
+                self.conversation_find_worker.cancel_panel(panel_id);
+            }
+            self.panel_render_caches.conversation_finds.clear();
+            return;
+        }
+        let board = &self.board;
+        let find_worker = &self.conversation_find_worker;
+        self.panel_render_caches.conversation_finds.retain(|panel_id, _| {
+            if board.panel(*panel_id).is_some() {
+                true
+            } else {
+                find_worker.cancel_panel(*panel_id);
+                false
+            }
+        });
+    }
+}
+
+/// Returns `true` for the fixed `Ctrl+F` (`Cmd+F` on macOS) chord with no
+/// `Shift` or `Alt`.
+#[must_use]
+pub(super) const fn is_find_open_shortcut(key: Key, modifiers: Modifiers) -> bool {
+    matches!(key, Key::F)
+        && !modifiers.shift
+        && !modifiers.alt
+        && (modifiers.command || (modifiers.ctrl && !modifiers.mac_cmd))
+}
+
+fn handle_find_shortcuts(
+    ui: &mut Ui,
+    state: &mut ConversationFindState,
+    conversation_view: &mut ConversationView,
+    composer: &mut ComposerWidgetState,
+    input: &FindPreShowInput<'_>,
+    ids: FindBarIds,
+) -> bool {
+    if !input.panel_active {
+        return false;
+    }
+    let panel_id = input.panel.id;
+    let composer_popup_open = composer.slash_popup_open() || composer.model_picker_open();
+    let why_strip_open = conversation_view.why_strip().is_open();
+
+    let ctrl_f_pressed = consume_find_open_chord(ui.ctx());
+    if ctrl_f_pressed && !composer_popup_open {
+        if why_strip_open {
+            conversation_view.why_strip_mut().close();
+        }
+        state.open_and_focus();
+    }
+
+    if state.open && !why_strip_open {
+        if !composer_popup_open && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            let had_bar_focus = ids.any_has_focus(ui.ctx()) || ids.any_had_focus_last_frame(ui.ctx());
+            state.close(panel_id, input.find_worker);
+            if had_bar_focus {
+                composer.request_focus();
+            }
+            return true;
+        }
+        if ui.memory(|mem| mem.has_focus(ids.field)) {
+            let shift_enter = ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Enter));
+            let plain_enter = !shift_enter && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+            let up_pressed = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp));
+            let down_pressed = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown));
+            if shift_enter || up_pressed {
+                step_match(state, false);
+            } else if plain_enter || down_pressed {
+                step_match(state, true);
+            }
+        }
+    }
+    false
+}
+
+fn apply_find_bar_output(
+    state: &mut ConversationFindState,
+    bar_out: crate::conversation_view::find_bar::FindBarOutput,
+) {
+    if bar_out.query_changed || bar_out.case_toggled {
+        state.galley_cache.clear();
+        state.painted.clear();
+        state.current = None;
+        state.counts = None;
+        state.reveal = None;
+    }
+    if let Some(new_scope) = bar_out.scope_changed {
+        state.scope = new_scope;
+        state.galley_cache.clear();
+        state.painted.clear();
+        reconcile_current_for_scope(state);
+    }
+    if bar_out.prev_clicked {
+        step_match(state, false);
+    }
+    if bar_out.next_clicked {
+        step_match(state, true);
+    }
+}
+
+/// Build the panel's [`crate::conversation_view::NavKeyContext`] after running
+/// the pre-view find bar phase so `other_widget_focused` excludes the find field.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "constructs NavKeyContext after find bar runs without expanding conversation_body.rs"
+)]
+pub(super) fn build_nav_key_context(
+    ui: &Ui,
+    panel_id: PanelId,
+    panel_active: bool,
+    composer_kbd_id: egui::Id,
+    terminal_kbd_id: egui::Id,
+    picker_open: bool,
+    card_open: bool,
+    find_pre: &FindPreShowOutcome,
+) -> crate::conversation_view::NavKeyContext {
+    let focused_widget = ui.memory(egui::Memory::focused);
+    let find_field_id = FindBarIds::for_panel(panel_id.0).field;
+    crate::conversation_view::NavKeyContext {
+        panel_active,
+        composer_focused: focused_widget == Some(composer_kbd_id),
+        find_field_focused: find_pre.field_has_focus,
+        model_picker_open: picker_open,
+        card_open,
+        other_widget_focused: focused_widget
+            .is_some_and(|id| id != composer_kbd_id && id != terminal_kbd_id && id != find_field_id),
+    }
+}
+
+/// Update `native_image_paste_target` for the composer while clearing it when a
+/// widget of the find bar holds focus (Trap 3).
+pub(super) fn update_native_image_paste_target(
+    ctx: &egui::Context,
+    panel_id: PanelId,
+    composer_kbd_id: egui::Id,
+    composer_has_panel_focus: bool,
+    bar_has_focus: bool,
+) {
+    let target_id = egui::Id::unique(("native_image_paste_target", ctx.viewport_id()));
+    if composer_has_panel_focus {
+        ctx.data_mut(|data| data.insert_temp(target_id, (panel_id, composer_kbd_id)));
+    } else if bar_has_focus {
+        ctx.data_mut(|data| data.remove::<(PanelId, egui::Id)>(target_id));
+    }
+}
+
+/// Process find shortcuts (`Ctrl+F`, `Escape`, `Enter`/`Shift+Enter`/`Up`/`Down`),
+/// drain/submit worker requests, and render the docked find bar above the
+/// transcript list.
+pub(super) fn run_find_pre_show(
+    ui: &mut Ui,
+    state: &mut ConversationFindState,
+    conversation_view: &mut ConversationView,
+    composer: &mut ComposerWidgetState,
+    input: &FindPreShowInput<'_>,
+) -> FindPreShowOutcome {
+    let panel_id = input.panel.id;
+    let ids = FindBarIds::for_panel(panel_id.0);
+    let escape_consumed = handle_find_shortcuts(ui, state, conversation_view, composer, input, ids);
+
+    if !state.open {
+        return FindPreShowOutcome {
+            list_rect: input.list_rect,
+            escape_consumed,
+            bar_has_focus: false,
+            field_has_focus: false,
+            clicked_bar: false,
+        };
+    }
+
+    // Invalidate galley highlight cache when font atlas or panel text size changes.
+    let atlas_epoch = crate::typeface::font_atlas_epoch(ui.ctx());
+    let factor_bits = input.text_factor.to_bits();
+    if state.last_atlas_epoch != atlas_epoch || state.last_text_factor_bits != factor_bits {
+        state.galley_cache.clear();
+        state.last_atlas_epoch = atlas_epoch;
+        state.last_text_factor_bits = factor_bits;
+    }
+
+    // Drain any completed worker counts before rendering the bar counter.
+    drain_worker_outcomes(state);
+
+    let bar_h = find_bar_height(input.list_rect.width()).min(input.list_rect.height());
+    let bar_rect = Rect::from_min_max(
+        input.list_rect.min,
+        pos2(input.list_rect.max.x, input.list_rect.min.y + bar_h),
+    );
+    let transcript_rect = Rect::from_min_max(pos2(input.list_rect.min.x, bar_rect.max.y), input.list_rect.max);
+
+    let focus_field = std::mem::take(&mut state.focus_field_next_frame);
+    let select_all = std::mem::take(&mut state.select_all_on_focus);
+    let counter = compute_counter_text(state);
+    let older_unsearched = older_history_unsearched(input.panel, input.is_remote);
+    let clicked_bar = input.interactive && super::conversation_body::primary_press_inside_rect(ui, bar_rect);
+
+    let bar_input = FindBarInput {
+        ids,
+        interactive: input.interactive,
+        focus_field,
+        select_all,
+        counter,
+        counts: state.counts.as_deref(),
+        older_history_unsearched: older_unsearched,
+    };
+    let bar_out = show_find_bar(
+        ui,
+        bar_rect,
+        &mut state.query,
+        &mut state.match_case,
+        state.scope,
+        &bar_input,
+    );
+    #[cfg(test)]
+    {
+        state.last_bar_rect = Some(bar_out.bar_rect);
+        state.last_well_rect = Some(bar_out.well_rect);
+        state.last_older_history_drawn = bar_out.older_history_drawn;
+    }
+
+    if bar_out.close_clicked {
+        let had_bar_focus = ids.any_has_focus(ui.ctx()) || ids.any_had_focus_last_frame(ui.ctx());
+        state.close(panel_id, input.find_worker);
+        if had_bar_focus {
+            composer.request_focus();
+        }
+        return FindPreShowOutcome {
+            list_rect: input.list_rect,
+            escape_consumed,
+            bar_has_focus: false,
+            field_has_focus: false,
+            clicked_bar,
+        };
+    }
+
+    apply_find_bar_output(state, bar_out);
+
+    // Submit a new count request when render_doc pointer, query, case, or lane_rows changed.
+    sync_worker_submission(
+        state,
+        panel_id,
+        input.render_doc,
+        input.lane_rows,
+        input.find_worker,
+        input.repaint_hook,
+    );
+
+    let field_has_focus = ui.memory(|mem| mem.has_focus(ids.field));
+    let bar_has_focus = ids.any_has_focus(ui.ctx());
+    FindPreShowOutcome {
+        list_rect: transcript_rect,
+        escape_consumed,
+        bar_has_focus,
+        field_has_focus,
+        clicked_bar,
+    }
+}
+
+/// Build the per-frame [`FindPaint`] and [`ScrollbarFindMarks`] inputs for
+/// [`ConversationView::show_with_embeds_and_find`].
+pub(super) fn prepare_find_render<'a>(
+    state: &'a mut ConversationFindState,
+    validated_query: Option<&'a FindQuery>,
+    list_rect: Rect,
+) -> (Option<FindPaint<'a>>, Option<ScrollbarFindMarks<'a>>) {
+    if !state.open {
+        return (None, None);
+    }
+    let Some(query) = validated_query else {
+        return (None, None);
+    };
+    let marks = state.counts.as_deref().map(|counts| ScrollbarFindMarks {
+        counts,
+        scope: state.scope,
+        current_block: state.current.map(|target| target.block_id),
+    });
+    let paint = FindPaint::new(
+        query,
+        state.scope,
+        state.request_nr,
+        state.current,
+        state.reveal.is_some(),
+        &mut state.galley_cache,
+        &mut state.painted,
+        list_rect,
+        14.0,
+    );
+    (Some(paint), marks)
+}
+
+/// Validated current query for this frame, or `None` when closed or empty.
+#[must_use]
+pub(super) fn active_find_query(state: &ConversationFindState) -> Option<FindQuery> {
+    if !state.open {
+        return None;
+    }
+    FindQuery::new(&state.query, state.match_case).ok()
+}
+
+/// Summary copied out of [`FindPaint`] before dropping its borrow of
+/// [`ConversationFindState`].
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FindPaintSummary {
+    current_block_painted: bool,
+    current_match_visible: bool,
+    current_match_offset_in_block: Option<f32>,
+    resolved_last_index: Option<u16>,
+    #[cfg(test)]
+    painted_highlight_count: usize,
+}
+
+impl FindPaintSummary {
+    #[must_use]
+    pub(super) fn from_paint(paint: &FindPaint<'_>) -> Self {
+        Self {
+            current_block_painted: paint.current_block_painted,
+            current_match_visible: paint.current_match_visible,
+            current_match_offset_in_block: paint.current_match_offset_in_block,
+            resolved_last_index: paint.resolved_last_index,
+            #[cfg(test)]
+            painted_highlight_count: paint.painted_highlight_count,
+        }
+    }
+}
+
+/// Apply post-show reveal steps and record the frame's `first_visible_block`.
+pub(super) fn finish_find_post_show(
+    ui: &Ui,
+    state: &mut ConversationFindState,
+    conversation_view: &mut ConversationView,
+    conv_output: &ConversationViewOutput,
+    paint_summary: Option<FindPaintSummary>,
+) {
+    state.last_first_visible_block = conv_output.first_visible_block;
+    let Some(paint) = paint_summary else {
+        return;
+    };
+    let current_block_painted = paint.current_block_painted;
+    let current_match_visible = paint.current_match_visible;
+    let current_match_offset_in_block = paint.current_match_offset_in_block;
+    let resolved_last_index = paint.resolved_last_index;
+    #[cfg(test)]
+    {
+        state.last_painted_highlight_count = paint.painted_highlight_count;
+    }
+
+    if let Some(last_idx) = resolved_last_index
+        && let Some(target) = state.current.as_mut()
+        && target.occurrence == Occurrence::Last
+    {
+        target.occurrence = Occurrence::Index(last_idx);
+    }
+
+    let Some(remaining) = state.reveal else {
+        return;
+    };
+    let Some(target) = state.current else {
+        state.reveal = None;
+        return;
+    };
+
+    if !current_block_painted {
+        match conversation_view.scroll_to_block(target.block_id, BlockAlign::Center) {
+            ScrollToBlock::Scheduled => {}
+            ScrollToBlock::NotLoaded => {
+                // Block left the loaded window after the count; force a fresh count
+                // and pick the nearest loaded match if any.
+                state.submitted_doc_ptr = 0;
+                move_current_to_nearest_loaded(state, target.block_id);
+            }
+        }
+    } else if current_match_visible {
+        state.reveal = None;
+        return;
+    } else if let Some(offset_in_block) = current_match_offset_in_block {
+        let _ = conversation_view.scroll_to_block_offset(target.block_id, offset_in_block);
+    } else {
+        // Painted count for this block is smaller than the target occurrence.
+        reconcile_current_after_document_update(state);
+    }
+
+    if remaining <= 1 {
+        state.reveal = None;
+    } else {
+        state.reveal = Some(remaining - 1);
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Whether a local panel's loaded document is missing older history (B3).
+#[must_use]
+pub(super) fn older_history_unsearched(panel: &Panel, is_remote: bool) -> bool {
+    if is_remote {
+        return false;
+    }
+    let source = panel.conversation();
+    if source.has_more_history_above() {
+        return true;
+    }
+    source
+        .loaded_page_ranges()
+        .windows(2)
+        .any(|pair| pair[0].end_line < pair[1].start_line)
+}
+
+fn consume_find_open_chord(ctx: &egui::Context) -> bool {
+    let pressed = ctx.input(|input| {
+        input.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Key {
+                    key,
+                    modifiers,
+                    pressed: true,
+                    ..
+                } if is_find_open_shortcut(*key, *modifiers)
+            )
+        })
+    });
+    if !pressed {
+        return false;
+    }
+    ctx.input_mut(|input| {
+        input.events.retain(|event| {
+            !matches!(
+                event,
+                egui::Event::Key { key, modifiers, .. } if is_find_open_shortcut(*key, *modifiers)
+            )
+        });
+    });
+    true
+}
