@@ -350,12 +350,13 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-74** Open a Conversation panel and check view widths 476, 700, 740, 936
   and 1,816 points in dark and light themes. Result: the body text size is 15,
   16, 17, 18 and 18 points; the text column is 431, 640, 680, 720 and 720
-  points wide and centered; heading 1 is 27 points at 936 points; and the
-  composer frame matches the left and right edges of the text column within 1
-  point. Drag the panel edge slowly from 600 to 900 points while scrolled to
-  the middle of the document: the text changes size three times and the first
-  visible block stays the first visible block. Set canvas zoom to 50 % and
-  200 %: line breaks do not change.
+  points wide and centered; and the composer frame matches the left and right
+  edges of the text column within 1 point. Show a code block with a line of 80
+  characters at view widths 688, 740 and 936 points: the code block has no
+  sideways scroll. Drag the panel edge slowly from 600 to 900 points while
+  scrolled to the middle of the document: the text changes size three times and
+  the first visible block stays the first visible block. Set canvas zoom to
+  50 % and 200 %: line breaks do not change.
 - **CV-75** Display a paragraph with an `https` link on the first row and an
   `https` link on the second wrapped row at each automatic body size (15, 16,
   17 and 18 points). Result: the underline sits 3 to 4.5 points below the text

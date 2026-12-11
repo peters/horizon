@@ -144,7 +144,7 @@ impl ConversationMetrics {
         let z = layout.zoom;
         let body_size = layout.body_size;
         let em = |v: f32| v * body_size;
-        let code_size = em(0.8);
+        let code_size = em(0.78);
         Self {
             zoom: z,
             picture_scale,
@@ -475,8 +475,8 @@ mod tests {
         assert!((m.heading_font(1).size - 27.0).abs() < 1e-4);
         assert!((m.heading_line_height(1) - 27.0 * 1.25).abs() < 1e-4);
         assert!((m.heading_space_above(1) - 18.0 * 0.95).abs() < 1e-4);
-        assert!((m.code_size - 18.0 * 0.8).abs() < 1e-4);
-        assert!((m.code_line_height - 18.0 * 0.8 * 1.6).abs() < 1e-4);
+        assert!((m.code_size - 18.0 * 0.78).abs() < 1e-4);
+        assert!((m.code_line_height - 18.0 * 0.78 * 1.6).abs() < 1e-4);
         assert!((m.inline_code_size - 18.0 * 0.86).abs() < 1e-4);
 
         // embed_image_box_size scales by picture_scale, not zoom.

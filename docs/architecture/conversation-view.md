@@ -351,7 +351,8 @@ the full document in each frame and has no block model.
   (15 points below 688 points, then 16, 17 and 18 points from 688, 731 and 774
   points), independent of canvas zoom. The text column is at most 40 em of the
   body text size (at most 720 points at the automatic size) and is in the
-  center of the panel.
+  center of the panel. The code text is 0.78 em of the body text size, so a
+  code line of 80 characters fits in a column of 40 em.
 - Ordered lists widen their marker column to fit multi-digit numbers (`10.`,
   `100.`) with a fixed clear gap after the period while 1-digit lists keep the
   default indent. Colored OSC 8 hyperlinks stay proportional prose links

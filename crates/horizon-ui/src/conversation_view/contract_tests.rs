@@ -968,3 +968,68 @@ fn unlabeled_code_block_omits_text_header_and_paints_sgr_tokens() {
         "unlabeled code block must paint code body"
     );
 }
+
+#[test]
+fn code_block_fits_80_character_line_without_horizontal_scroll_in_40_em_column() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let line80 = "// 01234567890123456789012345678901234567890123456789012345678901234567890123456";
+    assert_eq!(line80.len(), 80);
+    let code = format!("fn check() {{\n{line80}\n}}");
+    let doc = ConversationDocument {
+        has_conversation_form: true,
+        blocks: vec![Block {
+            id: BlockId::new(1),
+            body: BlockBody::Agent(vec![Node::Code {
+                language: Some("rust".to_owned()),
+                text: code,
+                tokens: Vec::new(),
+            }]),
+        }],
+        status: None,
+        revision: 1,
+        agent_sent_files: Vec::new(),
+        permission_prompt: None,
+    };
+
+    fn find_code_galley_and_clip(shapes: &[ClippedShape], needle: &str) -> Option<(f32, f32)> {
+        fn visit(shape: &Shape, needle: &str) -> Option<f32> {
+            match shape {
+                Shape::Text(text) if text.galley.text().contains(needle) => Some(text.galley.size().x),
+                Shape::Vec(children) => children.iter().find_map(|child| visit(child, needle)),
+                _ => None,
+            }
+        }
+        shapes
+            .iter()
+            .find_map(|clipped| visit(&clipped.shape, needle).map(|w| (w, clipped.clip_rect.width())))
+    }
+
+    let mut failures = Vec::new();
+    for width in [645.0_f32, 688.0, 731.0, 774.0, 936.0] {
+        let ctx = test_ctx();
+        let mut view = ConversationView::new(108);
+        let full = ctx
+            .run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 400.0))),
+                    ..RawInput::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                        let _ = view.show(ui, &doc, ConversationViewOptions::default());
+                    });
+                },
+            )
+            .discard_textures();
+        let (galley_w, clip_w) =
+            find_code_galley_and_clip(&full.shapes, line80).expect("painted 80-character code line");
+        if galley_w > clip_w + 0.5 {
+            failures.push(format!("width={width}: galley_w={galley_w:.3} > clip_w={clip_w:.3} + 0.5"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "80-character code line overflowed code block inner rect:\n{}",
+        failures.join("\n")
+    );
+}

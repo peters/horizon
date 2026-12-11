@@ -254,6 +254,7 @@ pub(super) struct LastLayoutSnapshot {
     pub status_elided: bool,
     pub jump_to_live_rect: Option<Rect>,
     pub jump_to_live_label: Option<&'static str>,
+    pub actual_content_height: f32,
 }
 
 #[cfg(test)]
@@ -268,6 +269,7 @@ impl Default for LastLayoutSnapshot {
             status_elided: false,
             jump_to_live_rect: None,
             jump_to_live_label: None,
+            actual_content_height: 0.0,
         }
     }
 }
@@ -687,7 +689,13 @@ impl ConversationView {
             ui.ctx().request_repaint();
         }
         #[cfg(test)]
-        self.record_test_layout(full_rect, scroll_rect, pass_out.first_column_rect, chrome);
+        self.record_test_layout(
+            full_rect,
+            scroll_rect,
+            pass_out.first_column_rect,
+            chrome,
+            pass_out.actual_content_height,
+        );
         #[cfg(not(test))]
         let _ = (pass_out.first_column_rect, chrome);
 
@@ -845,6 +853,7 @@ impl ConversationView {
         scroll_rect: Rect,
         first_column_rect: Option<Rect>,
         chrome: FrameChromeState,
+        actual_content_height: f32,
     ) {
         self.last_layout = LastLayoutSnapshot {
             full_rect,
@@ -855,6 +864,7 @@ impl ConversationView {
             status_elided: chrome.status_elided,
             jump_to_live_rect: chrome.jump_rect,
             jump_to_live_label: chrome.jump_rect.map(|_| JUMP_TO_LIVE_LABEL),
+            actual_content_height,
         };
     }
 }

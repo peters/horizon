@@ -266,6 +266,7 @@ fn reviewers_example_4096_and_1024_at_zoom_3_scale_2_reaches_fixed_point_and_idl
     );
     let doc = build_image_doc(&[("huge-a.png", 4096, 4096), ("medium-b.png", 1024, 1024)], 1);
     let mut view = ConversationView::new(301);
+    // Frame 0 of a new egui context runs at half the screen width on a scale-factor change; 2,400 px landed 2 pt under the 2,048 px step.
     let viewport = Vec2::new(2600.0, 3200.0);
 
     for _ in 0..8 {

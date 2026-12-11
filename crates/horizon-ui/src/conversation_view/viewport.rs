@@ -55,6 +55,7 @@ impl ConversationView {
         let side_margin = ((full_w - column_width) * 0.5).max(metrics.scroll_pad_x);
         let mut rendered_any = false;
         let mut any_height_changed = false;
+        let mut rendered_height_delta = 0.0_f64;
         let mut first_column_rect: Option<Rect> = None;
 
         let pixels_per_point = ui.ctx().pixels_per_point();
@@ -130,13 +131,18 @@ impl ConversationView {
                 self.cache.insert(cache_key, CachedBlockLayout { galleys }, frame);
             }
 
+            let prev_h = slot.height;
             let measured_h = block_resp.response.rect.height();
-            any_height_changed |= self.virtual_list.record_slot_height(idx, measured_h);
+            let height_changed = self.virtual_list.record_slot_height(idx, measured_h);
+            any_height_changed |= height_changed;
+            if height_changed {
+                rendered_height_delta += f64::from(measured_h.max(1.0)) - f64::from(prev_h);
+            }
             rendered_any = true;
         }
 
         self.cache.trim_to_budget(frame);
-        allocate_bottom_spacer(ui, full_w, expected_end_y);
+        allocate_bottom_spacer(ui, full_w, expected_end_y + rendered_height_delta);
 
         (visible_count, any_height_changed, first_column_rect)
     }
