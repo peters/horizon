@@ -406,9 +406,12 @@ fn sync_conversation_file_refusals_filesystem_refuse_list_owner_and_sizes() {
     let reg = make_reg(Some(home.clone()));
     let now = Instant::now();
 
-    // Missing file -> REFUSED.
+    // Missing file -> NOT_FOUND, with no data and no size.
     let c = submit_and_wait_first_chunk(&mut publisher, &reg, &request_msg(epoch, 1, 10, 0, 20, 1024), now);
-    assert_eq!(c.outcome, ConversationFileOutcome::Refused as i32);
+    assert_eq!(c.outcome, ConversationFileOutcome::NotFound as i32);
+    assert!(c.data.is_empty());
+    assert_eq!(c.total_size, 0);
+    assert!(c.last);
 
     // Folder -> REFUSED.
     let c = submit_and_wait_first_chunk(&mut publisher, &reg, &request_msg(epoch, 1, 10, 1, 21, 1024), now);

@@ -1109,7 +1109,7 @@ board for the run before and the run after.
   last line (`CONV-91`):
   1. Run
      `cargo nextest run --locked -p horizon-conversation --test code_fence_first_line`.
-     Result: all 6 tests pass.
+     Result: all 9 tests pass.
   2. Start the candidate binary on an isolated desktop with a private home and
      an agent session in the synthetic `tide-pool` folder.
   3. Ask the agent for code blocks covering:
@@ -1129,6 +1129,14 @@ board for the run before and the run after.
   5. Close Horizon normally and start Horizon again on the same session.
      Result: every code card stays complete from first line to last line in the
      restored view.
+
+- **CV-101** Open a Conversation view panel with an empty composer draft. Press
+  `Ctrl+F` (`Cmd+F` on macOS) to open the find bar, move keyboard focus to the
+  Close button, and press `Space`. Open the find bar again, focus the Close
+  button, and press `Enter`. Result: each key closes the find bar and returns
+  focus to the composer, the composer draft stays empty (no space is inserted),
+  the composer height does not change, the placeholder `Message the agent` stays
+  visible, and zero bytes reach the PTY.
 
 ## 7. Pass criteria
 
