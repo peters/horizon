@@ -756,6 +756,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   left and the right edge of the composer frame align with the left and the
   right edge of the text column above it within 1 point. Typing three lines
   grows the composer upward and keeps its two edges aligned.
+- **CV-85** Start Horizon with restored Claude Code and Codex panels on a local
+  board and on an away desktop paired with a home. Make sure no frame shows
+  `This agent ended.` while an agent starts, restores, or connects, and that a
+  live synced away panel shows an enabled composer. Then exit one agent program
+  for real. Result: only the exited panel shows `This agent ended.`, while the
+  other live panel stays ready for input.
 
 ### 6.5 Images and embeds
 
