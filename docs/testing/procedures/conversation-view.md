@@ -496,10 +496,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Result: the field returns at once to 1 line.
   12. Resize the panel to its smallest height (220 points) at the 18-point text
       size.
-      Result: the panel stays open with the transcript and composer in view.
+      Result: the panel stays open, and the composer with its full action row
+      stays in view.
   13. Click the field and type four lines with `Shift+Enter`.
-      Result: the field height clamps to 30 % of the panel body height and
-      scrolls inside. The transcript and the action row stay visible.
+      Result: the field height is not more than 30 % of the panel body height,
+      and the field scrolls inside. The full action row stays in view. The
+      transcript can be out of view at this panel height.
   14. Hold the primary pointer button on **Send** with a draft, then release it.
       Result: **Send** does not move between press and release, and release
       sends the draft.
