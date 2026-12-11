@@ -2,14 +2,14 @@
 
 use egui::{
     Color32, CornerRadius, CursorIcon, FontId, Key, Modifiers, Painter, Popup, PopupAnchor, PopupCloseBehavior, Rect,
-    Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2,
+    Role, Sense, Stroke, Ui, Vec2, WidgetInfo, pos2,
 };
 use horizon_core::{ConversationTextSize, PanelId};
 
 use crate::conversation_view::style::{AUTO_BODY_MAX, AUTO_BODY_MIN, muted_text, text_layout};
 use crate::theme;
 
-use super::tool::{TOOL_FONT_SIZE, TOOL_HOVER_RADIUS, TOOL_PAD_X};
+use super::tool::{TOOL_FONT_SIZE, TOOL_PAD_X, head_tool_hover_fill, paint_head_tool_chrome};
 
 const CHEVRON_GAP: f32 = 5.0;
 const CHEVRON_WIDTH: f32 = 8.0;
@@ -199,25 +199,28 @@ pub(in crate::app) fn show_text_size_tool(
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_expanded(is_open_for_paint));
 
-    let has_focus = response.has_focus();
+    let has_focus = input.interactive && response.has_focus();
     let hovered = input.interactive && response.hovered();
-    let active_text = !input.current.is_auto() || hovered || is_open_for_paint;
+    let active_text = !input.current.is_auto() || hovered || is_open_for_paint || has_focus;
     let label_color = if active_text { theme::FG() } else { theme::FG_SOFT() };
-    let chevron_color = if hovered || is_open_for_paint {
+    let chevron_color = if hovered || is_open_for_paint || has_focus {
         theme::FG_SOFT()
     } else {
         theme::FG_DIM()
     };
-    let bg_fill = (hovered || is_open_for_paint).then(|| theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.08));
+    let bg_fill = (hovered || is_open_for_paint).then(head_tool_hover_fill);
 
     paint_text_size_button(
         &ui.painter_at(input.rect),
         input.rect,
-        input.show_word,
         text_size_label(input.current),
-        bg_fill,
-        label_color,
-        chevron_color,
+        TextSizeButtonStyle {
+            show_word: input.show_word,
+            bg_fill,
+            focused: has_focus,
+            label_color,
+            chevron_color,
+        },
     );
     if hovered {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -253,36 +256,29 @@ pub(in crate::app) fn show_text_size_tool(
     }
 }
 
-fn paint_text_size_button(
-    painter: &Painter,
-    rect: Rect,
+#[derive(Clone, Copy)]
+struct TextSizeButtonStyle {
     show_word: bool,
-    label: &str,
     bg_fill: Option<Color32>,
+    focused: bool,
     label_color: Color32,
     chevron_color: Color32,
-) {
-    if let Some(fill) = bg_fill {
-        painter.rect_filled(rect, TOOL_HOVER_RADIUS, fill);
-    }
-    painter.rect_stroke(
-        rect,
-        TOOL_HOVER_RADIUS,
-        Stroke::new(1.0, theme::BORDER_SUBTLE()),
-        StrokeKind::Inside,
-    );
+}
+
+fn paint_text_size_button(painter: &Painter, rect: Rect, label: &str, style: TextSizeButtonStyle) {
+    paint_head_tool_chrome(painter, rect, 1.0, style.bg_fill, style.focused);
 
     let font = FontId::proportional(TOOL_FONT_SIZE);
-    if show_word {
-        let galley = painter.layout_no_wrap(label.to_owned(), font, label_color);
+    if style.show_word {
+        let galley = painter.layout_no_wrap(label.to_owned(), font, style.label_color);
         let text_pos = pos2(rect.min.x + TOOL_PAD_X, rect.center().y - galley.size().y * 0.5);
         painter.galley(text_pos, galley, Color32::TRANSPARENT);
 
         let cx = rect.max.x - TOOL_PAD_X - CHEVRON_WIDTH * 0.5;
         let cy = rect.center().y + 0.5;
-        paint_down_chevron(painter, pos2(cx, cy), chevron_color);
+        paint_down_chevron(painter, pos2(cx, cy), style.chevron_color);
     } else {
-        let galley = painter.layout_no_wrap(COMPACT_GLYPH.to_owned(), font, label_color);
+        let galley = painter.layout_no_wrap(COMPACT_GLYPH.to_owned(), font, style.label_color);
         let text_pos = pos2(
             rect.center().x - galley.size().x * 0.5,
             rect.center().y - galley.size().y * 0.5,

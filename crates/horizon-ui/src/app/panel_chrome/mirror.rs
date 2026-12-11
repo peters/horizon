@@ -426,6 +426,7 @@ mod tests {
             pad_x: TOOL_PAD_X,
             show_word: true,
             bg_fill: None,
+            focused: false,
             glyph_color: egui::Color32::WHITE,
             word_color: egui::Color32::WHITE,
         };
@@ -441,6 +442,7 @@ mod tests {
             pad_x: TOOL_PASSIVE_PAD_X,
             show_word: true,
             bg_fill: None,
+            focused: false,
             glyph_color: egui::Color32::WHITE,
             word_color: egui::Color32::WHITE,
         };
