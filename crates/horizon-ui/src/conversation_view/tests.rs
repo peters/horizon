@@ -7,13 +7,12 @@ use horizon_conversation::{
     Embed, EmbedKind, Inline, InlineStyle, ListItem, Node, Question, QuestionOption, StatusLine, TokenClass, ToolCall,
 };
 
-use crate::app::bootstrap::configure_fonts;
-use crate::test_egui::{DiscardTextures as _, with_theme};
-use crate::theme::ResolvedTheme;
-
 use super::style::ConversationMetrics;
 use super::virtual_list::VirtualListState;
 use super::{ConversationView, ConversationViewOptions, ConversationViewOutput};
+use crate::app::bootstrap::configure_fonts;
+use crate::test_egui::{DiscardTextures as _, with_theme};
+use crate::theme::ResolvedTheme;
 use horizon_conversation::links::is_allowed_link_target;
 
 pub(super) fn plain(text: &str) -> Inline {
