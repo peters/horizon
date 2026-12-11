@@ -7,6 +7,7 @@ mod font_assets;
 
 const FONT_NAMES: &[&str] = &[
     "InterVariable.ttf",
+    "InterVariable-Italic.ttf",
     "JetBrainsMono-Regular.ttf",
     "NotoSansCJKsc-Regular.otf",
     "NotoSansSymbols2-Regular.ttf",

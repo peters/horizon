@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Instant;
 
 use egui::{Context, Pos2, RawInput, Rect, Vec2};
@@ -825,7 +826,7 @@ fn drag_selection_and_copy_work_in_prose_and_code() {
     );
 }
 
-fn find_painted_galley(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<std::sync::Arc<egui::Galley>> {
+pub(super) fn find_painted_galley(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<Arc<egui::Galley>> {
     fn visit(shape: &egui::Shape, needle: &str) -> Option<std::sync::Arc<egui::Galley>> {
         match shape {
             egui::Shape::Text(text) if text.galley.job.text.contains(needle) => {
@@ -912,11 +913,12 @@ fn conversation_view_invalidates_layout_cache_after_live_theme_switch() {
 #[test]
 fn conversation_view_invalidates_layout_cache_after_set_fonts() {
     let ctx = test_ctx();
+    let runs = vec![plain("Atlas reset "), styled("set_fonts", InlineStyle::ITALIC)];
     let doc = ConversationDocument::from_parts(
         true,
         vec![Block {
             id: BlockId(1),
-            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain("Atlas reset via set_fonts.")])]),
+            body: BlockBody::Agent(vec![Node::Paragraph(runs)]),
         }],
         None,
         1,
@@ -946,12 +948,16 @@ fn conversation_view_invalidates_layout_cache_after_set_fonts() {
     let before = run_capture(&mut view);
     assert_eq!(view.layout_stats().misses, 1);
     assert_eq!(view.layout_stats().hits, 0);
+    let before_em = &before.job.sections[1].format;
+    assert!(before_em.font_id.family == crate::typeface::italic_family() && !before_em.italics);
 
     ctx.set_fonts(egui::FontDefinitions::default());
 
     let after = run_capture(&mut view);
     assert_eq!(view.layout_stats().misses, 2);
     assert_eq!(view.layout_stats().hits, 0);
+    let after_em = &after.job.sections[1].format;
+    assert!(after_em.font_id.family == egui::FontFamily::Proportional && after_em.italics);
     assert!(
         !std::sync::Arc::ptr_eq(&before, &after),
         "set_fonts rebuilds the font atlas and must invalidate cached galleys"

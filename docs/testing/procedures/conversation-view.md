@@ -424,6 +424,14 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   `https` link on the second wrapped row at each automatic body size (15, 16,
   17 and 18 points). Result: the underline sits 3 to 4.5 points below the text
   baseline on both the first row and the second row.
+- **CV-82** Open the conversation gallery at view width 936 points in dark and
+  light themes and scroll to the emphasis block. Result: emphasised prose words,
+  bold emphasised words, emphasised links, and emphasised words in headings,
+  list items, quotes, and table cells use the italic face of the UI typeface
+  (matching the reference crop) with the same baseline and row height as upright
+  text. Emphasised inline code and emphasised CJK text keep the previous look.
+  Open a composer plan card with an emphasised word: the word uses the italic
+  face.
 - **CV-26** Select text from one block into the next and copy it. Click
   **Copy** on a code block. Result: the clipboard has the selected text, then
   the code only.
