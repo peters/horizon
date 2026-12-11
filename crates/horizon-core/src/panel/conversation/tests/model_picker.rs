@@ -744,3 +744,197 @@ fn model_chip_click_state_table_covers_every_agent_kind_state_catalog_and_read_o
     );
     assert!(disabled_count > 0);
 }
+
+fn assert_gate_blocks_pending_actions(state: PanelAgentState) {
+    use horizon_conversation::{AgentInputField, ComposerAction, ComposerError, ForwardedKey};
+
+    use super::super::composer::{ComposerWriteOutcome, plan_composer_action_with_gate};
+
+    let submit = ComposerAction::Submit {
+        text: "draft text".into(),
+        attachments: Vec::new(),
+    };
+    assert_eq!(
+        plan_composer_action_with_gate(
+            &submit,
+            AgentKind::Claude,
+            state,
+            true,
+            None,
+            true,
+            &AgentInputField::Empty,
+            false,
+        ),
+        ComposerWriteOutcome::Refused(ComposerError::ModelSwitchInFlight)
+    );
+
+    let second_pick = ComposerAction::SelectModel {
+        model_id: "claude-sonnet-5-5".into(),
+        effort: "medium".into(),
+    };
+    assert_eq!(
+        plan_composer_action_with_gate(
+            &second_pick,
+            AgentKind::Claude,
+            state,
+            true,
+            None,
+            true,
+            &AgentInputField::Empty,
+            false,
+        ),
+        ComposerWriteOutcome::Refused(ComposerError::ModelSwitchInFlight)
+    );
+
+    for blocked_action in [
+        ComposerAction::ForwardKey(ForwardedKey::Esc),
+        ComposerAction::ForwardKey(ForwardedKey::CtrlC),
+        ComposerAction::ForwardKey(ForwardedKey::ShiftTab),
+        ComposerAction::ForwardKey(ForwardedKey::Tab),
+        ComposerAction::ForwardKey(ForwardedKey::Enter),
+        ComposerAction::ForwardKey(ForwardedKey::Space),
+        ComposerAction::AnswerPermission { option: 0 },
+        ComposerAction::AnswerQuestion { option: 0 },
+        ComposerAction::SubmitQuestion,
+        ComposerAction::SkipQuestion,
+        ComposerAction::SwitchQuestionTab { tab: 0 },
+    ] {
+        assert_eq!(
+            plan_composer_action_with_gate(
+                &blocked_action,
+                AgentKind::Claude,
+                state,
+                true,
+                None,
+                true,
+                &AgentInputField::Empty,
+                false,
+            ),
+            ComposerWriteOutcome::NoWrite,
+            "action {blocked_action:?} must write nothing in {state:?} while pending"
+        );
+    }
+}
+
+#[test]
+fn model_switch_composer_gate_coerces_view_only_and_refuses_writes_while_pending() {
+    use horizon_conversation::{AgentInputField, ComposerAction, ComposerError, PermissionPromptForm};
+
+    use super::super::composer::{ComposerWriteOutcome, plan_composer_action_with_gate};
+    use super::super::model_picker::ModelSwitchComposerGate;
+
+    let parsed_perm = PermissionPromptForm::Parsed {
+        option_count: 3,
+        has_default: true,
+    };
+    assert_eq!(
+        ComposerError::ModelSwitchInFlight.to_string(),
+        "A model change for this agent is already running."
+    );
+    assert_eq!(
+        ModelSwitchRefusal::SwitchInFlight.to_composer_error(),
+        Some(ComposerError::ModelSwitchInFlight)
+    );
+
+    for (raw, expected_view) in [
+        (PanelAgentState::WaitingForInput, PanelAgentState::WaitingForInput),
+        (PanelAgentState::OverlayOpen, PanelAgentState::WaitingForInput),
+        (
+            PanelAgentState::PermissionOpen(parsed_perm),
+            PanelAgentState::WaitingForInput,
+        ),
+        (
+            PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown),
+            PanelAgentState::WaitingForInput,
+        ),
+        (PanelAgentState::Working, PanelAgentState::Working),
+    ] {
+        let pending_gate = ModelSwitchComposerGate::derive(raw, true);
+        assert_eq!(pending_gate.view_state, expected_view);
+        assert!(pending_gate.block_composer_writes);
+        assert_eq!(pending_gate.refusal(), Some(ComposerError::ModelSwitchInFlight));
+
+        let idle_gate = ModelSwitchComposerGate::derive(raw, false);
+        assert_eq!(idle_gate.view_state, raw);
+        assert!(!idle_gate.block_composer_writes);
+        assert_eq!(idle_gate.refusal(), None);
+    }
+
+    for state in [
+        PanelAgentState::WaitingForInput,
+        PanelAgentState::OverlayOpen,
+        PanelAgentState::PermissionOpen(parsed_perm),
+    ] {
+        assert_gate_blocks_pending_actions(state);
+    }
+
+    // Stop keeps its existing CONV-58 / SYNC-70 cancellation meaning when Working.
+    match plan_composer_action_with_gate(
+        &ComposerAction::Interrupt,
+        AgentKind::Claude,
+        PanelAgentState::Working,
+        true,
+        None,
+        true,
+        &AgentInputField::Empty,
+        false,
+    ) {
+        ComposerWriteOutcome::Write(plan) => assert_eq!(plan.initial, b"\x1b"),
+        other => panic!("expected Interrupt write while Working, got {other:?}"),
+    }
+
+    // Once pending ends, Submit in WaitingForInput produces the exact paste bytes.
+    let submit = ComposerAction::Submit {
+        text: "hello".into(),
+        attachments: Vec::new(),
+    };
+    match plan_composer_action_with_gate(
+        &submit,
+        AgentKind::Claude,
+        PanelAgentState::WaitingForInput,
+        false,
+        None,
+        true,
+        &AgentInputField::Empty,
+        false,
+    ) {
+        ComposerWriteOutcome::Write(plan) => assert_eq!(plan.initial, b"\x1b[200~hello\x1b[201~"),
+        other => panic!("expected Submit write after switch ends, got {other:?}"),
+    }
+
+    assert_second_switch_refuses_in_flight(parsed_perm);
+}
+
+fn assert_second_switch_refuses_in_flight(parsed_perm: horizon_conversation::PermissionPromptForm) {
+    use horizon_conversation::AgentInputField;
+
+    let (catalog, _, _) = catalog_for(AgentKind::Claude).expect("claude catalog");
+    for state in [
+        PanelAgentState::OverlayOpen,
+        PanelAgentState::PermissionOpen(parsed_perm),
+    ] {
+        let decision = decide_model_switch(&ModelSwitchInput {
+            kind: AgentKind::Claude,
+            state,
+            card_open: true,
+            draft_present: true,
+            request: ModelPickerRequest {
+                catalog: Some(&catalog),
+                model_id: "claude-sonnet-5-5",
+                effort: "medium",
+                current_model_id: Some("claude-opus-5-5"),
+                current_effort: Some("high"),
+                switch_in_flight: true,
+                input_field: &AgentInputField::Empty,
+                clearing_stopped_prompt: false,
+            },
+        });
+        assert_eq!(
+            decision,
+            ModelSwitchDecision::Refuse {
+                reason: ModelSwitchRefusal::SwitchInFlight,
+                preserve_draft: true,
+            }
+        );
+    }
+}

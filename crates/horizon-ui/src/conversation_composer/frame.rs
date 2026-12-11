@@ -148,7 +148,7 @@ pub(super) fn show_floating_popups(
         state,
         text_edit_id,
         composer_rect,
-        !question_open && props.permission_prompt.is_none(),
+        !question_open && props.permission_prompt.is_none() && !props.model_change_pending,
         enabled,
     )
 }
@@ -298,6 +298,7 @@ pub(super) fn show_composer_frame(
             ui,
             state,
             panel_state,
+            props.model_change_pending,
             text_edit_id,
             &row_props,
             &row_result,
@@ -415,6 +416,7 @@ fn handle_action_row_clicks(
     ui: &Ui,
     state: &mut ComposerWidgetState,
     panel_state: PanelAgentState,
+    model_change_pending: bool,
     text_edit_id: Id,
     row_props: &ActionRowProps<'_>,
     row_result: &ActionRowResult,
@@ -436,7 +438,9 @@ fn handle_action_row_clicks(
         }
     }
     if row_result.send_clicked && row_props.enabled {
-        if let Some(err) = panel_state.send_blocked_error() {
+        if model_change_pending {
+            state.set_send_refusal(ComposerError::ModelSwitchInFlight.to_string(), panel_state);
+        } else if let Some(err) = panel_state.send_blocked_error() {
             state.set_send_refusal(err.to_string(), panel_state);
         } else {
             commit_submit(state, actions);
@@ -506,8 +510,9 @@ fn build_action_row_props<'a>(
     enabled: bool,
     hint: Option<&'a str>,
 ) -> ActionRowProps<'a> {
-    let send_allowed = panel_state.can_send();
-    let slash_enabled = enabled && props.slash_popup_allowed && panel_state.allows_slash_popup();
+    let send_allowed = panel_state.can_send() && !props.model_change_pending;
+    let slash_enabled =
+        enabled && props.slash_popup_allowed && panel_state.allows_slash_popup() && !props.model_change_pending;
     let has_catalog = props.model_catalog.is_some_and(|c| !c.models.is_empty());
     let card_open =
         props.permission_prompt.is_some() || (props.agent_state == AgentState::Asking && props.question.is_some());

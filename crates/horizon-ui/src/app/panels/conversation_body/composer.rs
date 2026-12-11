@@ -113,7 +113,7 @@ pub(super) fn show_conversation_composer(
         id_salt: input.id_salt,
         agent_kind: panel.kind.conversation_agent_kind(),
         agent_state: input.agent_state.composer_agent_state(),
-        slash_popup_allowed: input.agent_state.allows_slash_popup(),
+        slash_popup_allowed: input.agent_state.allows_slash_popup() && !model_change_pending,
         process_life: process_life_for_state(input.agent_state),
         alternate_screen: input.agent_state == PanelAgentState::AlternateScreen,
         active: input.composer_active,

@@ -655,6 +655,57 @@ pub fn plan_composer_action_with_prompt(
 }
 
 /// Total decision function with the active [`PermissionPrompt`], the reader's
+/// live [`AgentInputField`], whether a Stop restored-prompt clear is in
+/// progress, and the Horizon model-switch send gate.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "composer action gate needs action, kind, state, pending flag, prompt, paste mode, input field, and stop-clear flag"
+)]
+#[must_use]
+pub fn plan_composer_action_with_gate(
+    action: &ComposerAction,
+    kind: AgentKind,
+    state: PanelAgentState,
+    model_change_pending: bool,
+    active_prompt: Option<&PermissionPrompt>,
+    bracketed_paste_enabled: bool,
+    input_field: &AgentInputField,
+    clearing_stopped_prompt: bool,
+) -> ComposerWriteOutcome {
+    let gate = super::model_picker::ModelSwitchComposerGate::derive(state, model_change_pending);
+    if !gate.allows_action_write(action, state) {
+        return match action {
+            ComposerAction::Submit { .. } | ComposerAction::SelectModel { .. } => {
+                ComposerWriteOutcome::Refused(ComposerError::ModelSwitchInFlight)
+            }
+            ComposerAction::Interrupt
+            | ComposerAction::ForwardKey(_)
+            | ComposerAction::AnswerQuestion { .. }
+            | ComposerAction::AnswerPermission { .. }
+            | ComposerAction::SubmitQuestion
+            | ComposerAction::SkipQuestion
+            | ComposerAction::SwitchQuestionTab { .. }
+            | ComposerAction::OpenModelPicker
+            | ComposerAction::SwitchToTerminal
+            | ComposerAction::InsertNewline
+            | ComposerAction::AttachImage(_)
+            | ComposerAction::RemoveAttachment { .. }
+            | ComposerAction::HistoryPrev
+            | ComposerAction::HistoryNext => ComposerWriteOutcome::NoWrite,
+        };
+    }
+    plan_composer_action_with_context(
+        action,
+        kind,
+        state,
+        active_prompt,
+        bracketed_paste_enabled,
+        input_field,
+        clearing_stopped_prompt,
+    )
+}
+
+/// Total decision function with the active [`PermissionPrompt`], the reader's
 /// live [`AgentInputField`], and whether a Stop restored-prompt clear is in
 /// progress.
 #[must_use]

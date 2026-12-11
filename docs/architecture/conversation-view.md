@@ -905,7 +905,13 @@ The conversation view has a text field below the conversation.
   alternate screen, read-only away role, or unsupported kind), the chip is
   drawn disabled with a plain hover reason and clicking it writes zero bytes
   (Horizon never types `/model` as a side effect of opening the picker). While
-  a Horizon-started model switch is in flight, Conversation view stays in place.
+  a Horizon-started model switch is in flight, `ModelSwitchComposerGate::derive`
+  keeps Conversation view in place (`view_state`) while blocking all
+  user-originated composer writes (`block_composer_writes`, `CONV-83`) with one
+  typed refusal (`ComposerError::ModelSwitchInFlight` /
+  `ModelSwitchRefusal::SwitchInFlight`) and leaving the draft unchanged until
+  the switch ends; when the switch ends, any real permission prompt on screen
+  shows again in the same frame.
   The chip keeps the last known model name on the panel once any source knows
   it. Kinds without a supported picker show a read-only label when a model name
   is visible.

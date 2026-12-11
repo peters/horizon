@@ -892,6 +892,24 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      (`ConversationFallbackReason::AgentExited`) so only that away panel leaves
      the live Conversation state, while the other synced panel stays in
      Conversation view with `Message the agent`.
+- **CV-87** Verify composer write refusal while a Horizon-started model switch
+  is pending (`CONV-83`) on both a local panel and an away panel:
+  1. Open an idle agent panel in Conversation view with a loaded model catalog
+     and start a model switch from Horizon's model picker.
+  2. While the switch is pending (for example with a 3-second slow stand-in
+     agent or a real Claude Code session), confirm Conversation view stays in
+     place and the **Send** button is disabled.
+  3. Type text in the composer and press `Enter`, click **Send**, try a slash
+     command, try a paste, press forwarded keys (`Esc`, `Shift+Tab`), and press
+     a permission-card key (`1`). Result: zero bytes from the composer reach the
+     agent PTY (or away sync stream), the draft stays in the field unchanged,
+     the inline refusal reads `A model change for this agent is already running.`,
+     and the model switch still completes.
+  4. When a real permission prompt opens while a switch is pending, confirm the
+     prompt gets zero composer keystrokes during the switch and appears as a
+     permission card in the same frame when the switch ends (success, refusal,
+     or timeout). After the panel returns to idle, confirm submitting the draft
+     succeeds normally.
 
 ### 6.5 Images and embeds
 

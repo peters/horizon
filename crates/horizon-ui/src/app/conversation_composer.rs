@@ -14,11 +14,11 @@ use horizon_conversation::{
 };
 use horizon_core::browser::file_chooser::{DirectoryEntry, DirectoryListing, FilePickerState, read_directory};
 use horizon_core::{
-    ComposerWriteOutcome, Config, InterruptDecision, InterruptPath, ModelChangeState, ModelPickerRequest,
-    ModelSwitchDecision, ModelSwitchInput, OutgoingPanelAction, PanelAgentState, PanelId, PanelView,
-    STOP_CLEAR_OBSERVE_STEP, STOP_POST_COOLDOWN, StepAdvanceOutcome, StopPromptRecovery, StopRecoveryStep,
-    active_permission, active_question, active_status_text, classify_interrupt_like_action, current_label,
-    decide_model_switch, match_current_label, plan_composer_action_with_context, strip_bracketed_paste, user_home_dir,
+    ComposerWriteOutcome, Config, InterruptDecision, InterruptPath, ModelPickerRequest, ModelSwitchDecision,
+    ModelSwitchInput, OutgoingPanelAction, PanelAgentState, PanelId, PanelView, STOP_CLEAR_OBSERVE_STEP,
+    STOP_POST_COOLDOWN, StepAdvanceOutcome, StopPromptRecovery, StopRecoveryStep, active_permission, active_question,
+    active_status_text, classify_interrupt_like_action, current_label, decide_model_switch, match_current_label,
+    plan_composer_action_with_gate, strip_bracketed_paste, user_home_dir,
 };
 
 use crate::conversation_composer::{ComposerWidgetState, DroppedFileOffer};
@@ -395,10 +395,12 @@ impl HorizonApp {
         };
 
         let active_prompt = active_permission(current_doc.as_deref());
-        match plan_composer_action_with_context(
+        let model_change_pending = self.has_pending_model_switch(panel_id);
+        match plan_composer_action_with_gate(
             action,
             kind,
             agent_state,
+            model_change_pending,
             active_prompt,
             bracketed_paste,
             &input_field,
@@ -558,12 +560,11 @@ impl HorizonApp {
                 effort,
                 current_model_id: current_selection.model_id.as_deref(),
                 current_effort: current_selection.effort.as_deref(),
-                switch_in_flight: self.sync.has_active_model_switch(panel_id),
+                switch_in_flight: self.has_pending_model_switch(panel_id),
                 input_field,
                 clearing_stopped_prompt: clearing_stopped,
             },
         });
-
         match decision {
             ModelSwitchDecision::Unchanged { .. } => {
                 if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
@@ -572,22 +573,8 @@ impl HorizonApp {
                 ctx.request_repaint();
             }
             ModelSwitchDecision::Refuse { reason, .. } => {
-                let message = reason.message();
-                self.sync.local_model_changes.insert(
-                    panel_id,
-                    ModelChangeState::Failed {
-                        detail: message.to_owned(),
-                        failed_at: now,
-                    },
-                );
-                if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
-                    if reason.is_state_bound() {
-                        composer.set_state_submit_error(message, agent_state);
-                    } else {
-                        composer.set_submit_error(message);
-                    }
-                }
-                ctx.request_repaint();
+                let bound = reason.is_state_bound().then_some(agent_state);
+                self.record_model_switch_refusal(ctx, panel_id, reason.message(), bound, now);
             }
             ModelSwitchDecision::Switch { plan, .. } => {
                 let select_action = ComposerAction::SelectModel {
@@ -694,7 +681,18 @@ impl HorizonApp {
         for (panel_id, outcome) in outcomes {
             match outcome {
                 StepAdvanceOutcome::Write { bytes, .. } => {
-                    if let Some(panel) = self.board.panel_mut(panel_id) {
+                    if self.has_pending_model_switch(panel_id) {
+                        let live_state = live_panel_agent_state_from_board(&self.board, &self.sync, panel_id, now);
+                        if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+                            let reason = ComposerError::ModelSwitchInFlight.to_string();
+                            if let Some(state) = live_state {
+                                composer.set_send_refusal(reason, state);
+                            } else {
+                                composer.set_submit_error(reason);
+                            }
+                        }
+                        ctx.request_repaint();
+                    } else if let Some(panel) = self.board.panel_mut(panel_id) {
                         panel.write_input(&bytes);
                         ctx.request_repaint();
                     }

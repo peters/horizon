@@ -810,7 +810,15 @@ until validated.
   clicks: when no catalog is loaded or the panel is busy, blocked, read-only, or
   ended, the chip is drawn disabled with a reason and writes zero bytes
   (`OpenModelPicker` always emits `NoWrite`; Horizon never types `/model` as a
-  side effect of opening the picker). Stated limit: a catalog entry whose identifier passes syntax
+  side effect of opening the picker). While a Horizon-started model switch is
+  pending, `ModelSwitchComposerGate::derive` keeps view-selection coercion
+  separate from the send gate: Conversation view stays in place, every
+  user-originated composer write path (local and away) is refused before
+  mutation with `ComposerError::ModelSwitchInFlight` /
+  `ModelSwitchRefusal::SwitchInFlight` (leaving the draft unchanged and writing
+  zero PTY bytes, except Stop when the raw state is `Working`), and when the
+  switch finishes or times out, any real permission prompt on screen shows again
+  in the same frame (`CONV-83`). Stated limit: a catalog entry whose identifier passes syntax
   validation can still be rejected at runtime by the agent program; Horizon
   surfaces the refusal when confirmation does not arrive, restores saved
   defaults, and leaves the session usable.

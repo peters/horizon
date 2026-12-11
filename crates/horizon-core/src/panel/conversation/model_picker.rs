@@ -246,7 +246,8 @@ impl ModelSwitchRefusal {
             Self::AlternateScreenActive => Some(ComposerError::AlternateScreenActive),
             Self::StopClearInProgress => Some(ComposerError::StopClearInProgress),
             Self::TerminalInputNotEmpty => Some(ComposerError::TerminalInputNotEmpty),
-            Self::SwitchInFlight | Self::UnsupportedAgent | Self::UnknownModel | Self::UnknownEffort => None,
+            Self::SwitchInFlight => Some(ComposerError::ModelSwitchInFlight),
+            Self::UnsupportedAgent | Self::UnknownModel | Self::UnknownEffort => None,
         }
     }
 }
@@ -269,6 +270,8 @@ pub enum ModelSwitchDecision {
         preserve_draft: bool,
     },
 }
+
+pub use super::model_switch_gate::ModelSwitchComposerGate;
 
 /// Exhaustive state guard for model switching: returns `None` only when the
 /// panel is [`PanelAgentState::WaitingForInput`] with `card_open == false`.
@@ -356,15 +359,15 @@ pub fn decide_model_switch(input: &ModelSwitchInput<'_>) -> ModelSwitchDecision 
         }
     };
 
-    if let Some(reason) = model_switch_state_refusal(input.state, input.card_open) {
-        return ModelSwitchDecision::Refuse { reason, preserve_draft };
-    }
-
     if input.request.switch_in_flight {
         return ModelSwitchDecision::Refuse {
             reason: ModelSwitchRefusal::SwitchInFlight,
             preserve_draft,
         };
+    }
+
+    if let Some(reason) = model_switch_state_refusal(input.state, input.card_open) {
+        return ModelSwitchDecision::Refuse { reason, preserve_draft };
     }
 
     let req = &input.request;

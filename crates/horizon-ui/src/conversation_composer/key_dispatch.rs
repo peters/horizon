@@ -4,8 +4,10 @@
 //! three-column table [`plan_composer_key_rule`] in `horizon-core`.
 
 use egui::{Id, Key, Modifiers, Ui};
-use horizon_conversation::{ComposerAction, ComposerKey, ForwardedKey, KeyInput, resolve_key_action};
-use horizon_core::{ComposerKeyClass, ComposerKeyWrite, PanelAgentState, plan_composer_key_rule};
+use horizon_conversation::{ComposerAction, ComposerError, ComposerKey, ForwardedKey, KeyInput, resolve_key_action};
+use horizon_core::{
+    ComposerKeyClass, ComposerKeyWrite, ModelSwitchComposerGate, PanelAgentState, plan_composer_key_rule,
+};
 
 use super::input::{
     ComposerFrameEvent, collect_composer_frame_events, consume_copy_event, consume_key_event,
@@ -96,7 +98,8 @@ fn handle_single_key_event(
         return true;
     }
 
-    if let Some(prompt) = props.permission_prompt
+    if !props.model_change_pending
+        && let Some(prompt) = props.permission_prompt
         && !state.ime_composing
         && frame_ctx.draft_empty_for_shortcuts
         && let Some((option, ch)) = permission_option_for_key(prompt, key, modifiers)
@@ -142,7 +145,14 @@ fn handle_single_key_event(
 
     let Some(action) = resolve_key_action(key_input, &state.draft, props.agent_state) else {
         if plain_enter && !state.draft.is_empty() {
-            handle_submit_key(ctx, state, frame_ctx.panel_state, key, &mut output.actions);
+            handle_submit_key(
+                ctx,
+                state,
+                frame_ctx.panel_state,
+                props.model_change_pending,
+                key,
+                &mut output.actions,
+            );
         }
         return false;
     };
@@ -155,9 +165,15 @@ fn handle_submit_key(
     ctx: &egui::Context,
     state: &mut ComposerWidgetState,
     panel_state: PanelAgentState,
+    model_change_pending: bool,
     key: Key,
     actions: &mut Vec<ComposerAction>,
 ) {
+    if model_change_pending {
+        consume_key_event(ctx, key);
+        state.set_send_refusal(ComposerError::ModelSwitchInFlight.to_string(), panel_state);
+        return;
+    }
     let rule = plan_composer_key_rule(ComposerKeyClass::SubmitText, panel_state);
     if rule.consume {
         consume_key_event(ctx, key);
@@ -200,7 +216,10 @@ fn handle_plain_ctrl_c_copy(
         if rule.consume {
             consume_copy_event(ctx);
         }
-        if rule.terminal_write == ComposerKeyWrite::Write {
+        let gate = ModelSwitchComposerGate::derive(frame_ctx.panel_state, props.model_change_pending);
+        if rule.terminal_write == ComposerKeyWrite::Write
+            && gate.allows_action_write(&ComposerAction::ForwardKey(forwarded), frame_ctx.panel_state)
+        {
             actions.push(ComposerAction::ForwardKey(forwarded));
         }
     }
@@ -227,7 +246,7 @@ fn apply_resolved_key_action(
             if props.enter_submit_blocked {
                 consume_key_event(ctx, key);
             } else {
-                handle_submit_key(ctx, state, panel_state, key, actions);
+                handle_submit_key(ctx, state, panel_state, props.model_change_pending, key, actions);
             }
         }
         ComposerAction::InsertNewline => {
@@ -278,7 +297,10 @@ fn apply_resolved_key_action(
                     consume_text_event(ctx, ' ');
                 }
             }
-            if rule.terminal_write == ComposerKeyWrite::Write {
+            let gate = ModelSwitchComposerGate::derive(panel_state, props.model_change_pending);
+            if rule.terminal_write == ComposerKeyWrite::Write
+                && gate.allows_action_write(&ComposerAction::ForwardKey(forwarded), panel_state)
+            {
                 if matches!(forwarded, ForwardedKey::Esc | ForwardedKey::CtrlC) {
                     state.clear_submit_error();
                 }
@@ -286,7 +308,8 @@ fn apply_resolved_key_action(
             }
         }
         ComposerAction::AnswerQuestion { option } => {
-            if props.permission_prompt.is_none()
+            if !props.model_change_pending
+                && props.permission_prompt.is_none()
                 && props.question.is_some_and(|question| option < question.options.len())
             {
                 let rule = plan_composer_key_rule(ComposerKeyClass::OptionKey, panel_state);
