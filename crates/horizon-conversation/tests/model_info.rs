@@ -116,6 +116,13 @@ const ALL_FIXTURES: &[FixtureCase] = &[
         origin: FixtureOrigin::RealRecording,
         expected: Some(("GPT-6.2-Sol", None)), // Footer: `GPT-6.2-Sol default · /home/demo/tide-pool`.
     },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-subsecond-footer.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("gpt-5.4-mini", None)), // Footer: `gpt-5.4-mini default · /home/demo/tide-pool`.
+    },
     // Claude question recordings (no banner, question footer only).
     FixtureCase {
         dir: FixtureDir::Terminal,

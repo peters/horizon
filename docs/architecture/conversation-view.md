@@ -106,7 +106,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
 - **Line-format body (Codex, Agy, Grok).** Outside fenced code and quotes, the
   reader drops borders, empty prompts, and timed progress markers. A progress
   marker starts with `▸`, `▾`, `○`, or `●` and then `thought for` or
-  `worked for` with a digit. It also drops Agy heavy-rail blocks with
+  `worked for` with an exact duration token (`<1s`, milliseconds, seconds,
+  minutes and seconds, or hours). It also drops Agy heavy-rail blocks with
   `esc to dismiss` and Grok `╶╶ ` or `▾ ` lines. In Codex, submitted status is
   decided once at the first row of the turn by the structure only a submitted
   turn has (`› ` with `BOLD` and `DIM` and default foreground on a neutral or
@@ -120,7 +121,9 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   only evidence (`CONV-73`). Codex also skips
   startup welcome commands before the first real marker, strips `esc again to
   edit` footers, drops
-  `Worked for <duration> • <clock>` (or `·`) only when the line is all dim
+  `Worked for <duration>` (including `<1s`, seconds, minutes and seconds, and
+  hours, with or without a `•` or `·` 12-hour, 24-hour, or date-prefixed clock
+  timestamp) only when the line is all dim
   (`DIM` or `Ansi(8)`) and alone (between blank lines or window edges, with at
   most 2 leading spaces), parses tool headers (`• Explored`, `• Ran`,
   `• Running`, `• Edited`) into tool rows when followed by a `└` result hook or
@@ -734,9 +737,40 @@ Rules in `crates/horizon-conversation/src/lane.rs` (`CONV-71`):
   becomes `None`. `derive_why_summary` fills `WhySummary::lane` when
   `WhySummary` is non-empty, and `WhySummary::text_bytes` includes lane bytes
   within `WHY_SUMMARY_MAX_TEXT_BYTES`.
+- **Quiet row in the message list (`CONV-79`).** When
+  `features.conversation_why_strip` is on, `conversation_view::lane_row` draws
+  each trailing top-level lane paragraph of a `BlockBody::Agent` block as one
+  quiet text row in place of the raw `[lane <slug>] ...` text, with no fill,
+  border, pill, icon, link, or click action. One function
+  (`lane_row_at(nodes, idx)`) decides eligibility for both drawing and find
+  (`find::block_lines`, `count_matches`, and `FindRequest.lane_rows`): the
+  node must be one of the last `LANE_ROW_MAX_TRAILING_PARAGRAPHS` (8) nodes of
+  the agent block, and every node from `idx` to the end of the block must be a
+  `Node::Paragraph` whose first inline is plain text starting with `[lane ` and
+  whose full flattened text (each `\n` replaced by one space) parses through
+  `parse_lane_line`. The limit of 8 keeps the work for one message constant
+  when untrusted output ends with a long run of lane lines.
+  `LaneLine::row_text` defines the exact text for both the
+  single selectable `LayoutJob` and find: state word (`Working`, `Needs you`,
+  `Waiting`, `Parked`, `Done`), one space, slug, and optional detail (`next:`
+  for `working`, `waits:` for `needs_you` and `waits`, none for `parked` and
+  `done`). Font sizes scale from `metrics.body_size` (`0.83` em Medium state
+  word and Regular detail, `0.72` em monospace `muted_text` slug) with 0.5 em
+  spacing on the single spaces, line height `metrics.body_line_height`, natural
+  wrapping at column width with no ellipsis, and state word colours from the
+  shared `theme::attention_word_color_for` table (`FG_SOFT` for `Waiting` and
+  `Parked`; detail is `FG` for `Needs you` and `FG_SOFT` otherwise). Each frame
+  gates on zero-allocation `is_lane_row_candidate`, runs `lane_row_at` only on
+  a layout cache miss (`TAG_LANE_ROW`), and keys `ConversationViewOptions::lane_rows`
+  into `block_layout_cache_key` (`STYLE_FLAG_LANE_ROWS`) so toggling the flag
+  invalidates measured slots cleanly and preserves the scroll anchor.
 - **Stated limits.** (1) Literal backticks and `**` inside a field lose their
   delimiter characters when the reader parses inline styles. (2) `[lane` split
-  across two styled inlines gives no lane line.
+  across two styled inlines gives no lane line. (3) The quiet row shows only the
+  state, the slug, and one detail text; the title, plan, and step marks stay in
+  the why strip. (4) The quiet row is not a link and has no action. (5) Only the
+  last 8 paragraphs of an agent message can be quiet rows; an earlier lane
+  paragraph of a longer trailing run shows as raw text.
 
 ### 5. An away device gets the same blocks
 

@@ -22,7 +22,7 @@
 //!
 //! | Signal | Position relative to input box | Positive structure | Means working | Must not count |
 //! |---|---|---|---|---|
-//! | Live status row | Directly above the `›` input box (final non-empty row before `body_end`, preceded by a blank line or `body_start`, outside any open code fence, and with no `Worked for <duration> • <clock>` / `· <clock>` completed marker at or below it) | Column 0: either (a) `• `, `● `, or spinner (`⠋`–`⠏`, `✻`, `✽`, `◦`) + space + non-empty header + balanced trailing `(... esc to interrupt)` where `esc to interrupt` sits inside parentheses (optionally preceded by `<duration> • ` or `<duration> · `), or (b) spinner (`⠋`–`⠏`, `✻`, `✽`, `◦`) + space + ellipsis word (`…`/`...`) | Yes | Indented lines (2-space code blocks or quotes), `• ✽ esc to interrupt` (no parenthesized hint), `  ✻ Working (12s) esc to interrupt` (indented and hint outside parentheses), `• Working...` (Codex prose bullet without parenthesized hint), any row above a `Worked for` completed marker or another transcript block |
+//! | Live status row | Directly above the `›` input box (final non-empty row before `body_end`, preceded by a blank line or `body_start`, outside any open code fence, and with no `Worked for <duration>` completed marker at or below it) | Column 0: either (a) `• `, `● `, or spinner (`⠋`–`⠏`, `✻`, `✽`, `◦`) + space + non-empty header + balanced trailing `(... esc to interrupt)` where `esc to interrupt` sits inside parentheses (optionally preceded by `<duration> • ` or `<duration> · `), or (b) spinner (`⠋`–`⠏`, `✻`, `✽`, `◦`) + space + ellipsis word (`…`/`...`) | Yes | Indented lines (2-space code blocks or quotes), `• ✽ esc to interrupt` (no parenthesized hint), `  ✻ Working (12s) esc to interrupt` (indented and hint outside parentheses), `• Working...` (Codex prose bullet without parenthesized hint), any row above a `Worked for` completed marker or another transcript block |
 //! | Footer interrupt hint | Directly below the `›` input box, when no permission prompt is open, no `Worked for` completed marker ends the body, and `doc.status` is `None` | Segment (split on `"  "` or `·`, ASCII case-insensitive) equals `esc to interrupt`, no segment equals `? for shortcuts`, and line has no conversation/prompt prefix (`• `, `● `, `› `, `❯ `, `└`, `⎿`) | Yes (`Working…`) | Idle footer (`← for agents · ? for shortcuts`), wrapped drafts inside the input box, prose/code quoting `esc to interrupt`, screens ending with `Worked for` |
 //!
 //! ## Agy (`AgentKind::Agy`)
@@ -58,6 +58,7 @@ use crate::reader::claude::input_box_span;
 use crate::reader::common::{has_ellipsis_word, is_border, parse_status, trim_spaces};
 use crate::reader::input::{ReaderLimits, TerminalLine, clamp_utf8};
 use crate::reader::raw::RawStatus;
+use crate::reader::timing::is_duration_token;
 
 /// Maximum leading spaces allowed before an `OpenCode`/Kilo Code live status row.
 const MAX_OPEN_CODE_STATUS_INDENT: usize = 5;
@@ -223,12 +224,9 @@ fn is_claude_status_paren_clause(inner: &str) -> bool {
     {
         return true;
     }
-    trimmed.split(|c: char| !c.is_ascii_alphanumeric()).any(|tok| {
-        let bytes = tok.as_bytes();
-        bytes.len() >= 2
-            && bytes[..bytes.len() - 1].iter().all(u8::is_ascii_digit)
-            && matches!(bytes[bytes.len() - 1], b's' | b'm' | b'h')
-    })
+    trimmed
+        .split(['·', '•', ','])
+        .any(|seg| is_duration_token(trim_spaces(seg)))
 }
 
 /// Locate the live active status row and its contiguous indented sub-lines

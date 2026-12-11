@@ -26,6 +26,7 @@ use crate::reader::permission::{
 use crate::reader::program_notices::strip_program_key_hint_plain_and_raw;
 use crate::reader::raw::{RawDocument, RawStatus};
 use crate::reader::stability::ReaderStability;
+use crate::reader::timing::{is_codex_timestamp_token, is_duration_token};
 use crate::reader::wrap::compute_wrap_info_with_min_width;
 
 const LINE_RESULT_CONTINUATION_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
@@ -660,7 +661,10 @@ fn is_timed_progress_chrome(trimmed: &str) -> bool {
                 .filter(|p| p.eq_ignore_ascii_case(prefix))
                 .map(|_| &rest[prefix.len()..])
         })
-        .is_some_and(|tail| tail.chars().next().is_some_and(char::is_numeric))
+        .is_some_and(|tail| {
+            let duration = tail.split(['•', '·', ',', '(']).next().map_or("", trim_spaces);
+            is_duration_token(duration)
+        })
 }
 
 fn is_codex_worked_timing_line(
@@ -678,10 +682,11 @@ fn is_codex_worked_timing_line(
     let Some(rest) = trimmed.strip_prefix("Worked for ") else {
         return false;
     };
-    let Some((duration, time_part)) = rest.split_once(" • ").or_else(|| rest.split_once(" · ")) else {
-        return false;
-    };
-    is_duration_token(trim_spaces(duration)) && is_clock_time_token(trim_spaces(time_part))
+    if let Some((duration, time_part)) = rest.split_once(" • ").or_else(|| rest.split_once(" · ")) {
+        is_duration_token(trim_spaces(duration)) && is_codex_timestamp_token(trim_spaces(time_part))
+    } else {
+        is_duration_token(trim_spaces(rest))
+    }
 }
 
 fn is_all_dim(line: &TerminalLine) -> bool {
@@ -701,32 +706,6 @@ fn is_all_dim(line: &TerminalLine) -> bool {
         }
     }
     saw_visible
-}
-
-fn is_duration_token(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    bytes.first().is_some_and(u8::is_ascii_digit)
-        && bytes.last().is_some_and(u8::is_ascii_alphabetic)
-        && bytes
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || *b == b'.' || *b == b' ')
-}
-
-fn is_clock_time_token(s: &str) -> bool {
-    let Some((hour, rest)) = s.split_once(':') else {
-        return false;
-    };
-    if !(1..=2).contains(&hour.len()) || !hour.bytes().all(|b| b.is_ascii_digit()) {
-        return false;
-    }
-    let Some(minute) = rest.get(..2) else {
-        return false;
-    };
-    if !minute.bytes().all(|b| b.is_ascii_digit()) {
-        return false;
-    }
-    let suffix = &rest[2..];
-    suffix.is_empty() || suffix.eq_ignore_ascii_case(" am") || suffix.eq_ignore_ascii_case(" pm")
 }
 
 fn parse_line_person(

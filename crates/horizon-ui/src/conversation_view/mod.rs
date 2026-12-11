@@ -21,6 +21,7 @@ mod frame;
 pub mod image_budget;
 pub mod image_cache;
 mod inline;
+mod lane_row;
 mod nav_keys;
 mod premeasure;
 mod question;
@@ -122,6 +123,7 @@ pub struct ConversationViewOptions {
     pub pointer_interactive: bool,
     /// Paged-history extent metadata for the current frame (`default` for unpaged/remote views).
     pub history: HistoryExtentInput,
+    pub lane_rows: bool,
 }
 
 impl Default for ConversationViewOptions {
@@ -133,6 +135,7 @@ impl Default for ConversationViewOptions {
             hide_trailing_question: false,
             pointer_interactive: true,
             history: HistoryExtentInput::default(),
+            lane_rows: true,
         }
     }
 }

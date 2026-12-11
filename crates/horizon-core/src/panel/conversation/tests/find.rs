@@ -147,7 +147,7 @@ fn block_lines_assigns_roles_for_every_node_kind() {
         id: BlockId::new(1),
         body: BlockBody::Person(nodes.clone()),
     };
-    block_lines(&person_block, &mut out);
+    block_lines(&person_block, true, &mut out);
     assert_eq!(out.lines, expected_lines);
     assert_eq!(out.roles, expected_roles(FindRole::Person));
     assert_eq!(out.lines.len(), out.roles.len());
@@ -157,7 +157,7 @@ fn block_lines_assigns_roles_for_every_node_kind() {
         id: BlockId::new(2),
         body: BlockBody::Agent(nodes),
     };
-    block_lines(&agent_block, &mut out);
+    block_lines(&agent_block, true, &mut out);
     assert_eq!(out.lines, expected_lines);
     assert_eq!(out.roles, expected_roles(FindRole::Agent));
 }
@@ -201,7 +201,7 @@ fn block_lines_skips_non_searchable_blocks() {
         roles: vec![FindRole::Agent],
     };
     for skipped in &skipped_blocks {
-        block_lines(skipped, &mut out);
+        block_lines(skipped, true, &mut out);
         assert!(out.lines.is_empty(), "block {:?} must be skipped", skipped.id);
         assert!(out.roles.is_empty());
     }
@@ -218,7 +218,7 @@ fn block_lines_bounds_nesting_depth_for_untrusted_documents() {
         body: BlockBody::Agent(vec![node]),
     };
     let mut out = BlockLines::default();
-    block_lines(&block, &mut out);
+    block_lines(&block, true, &mut out);
     assert!(out.lines.is_empty());
     assert!(out.roles.is_empty());
 }
@@ -250,7 +250,7 @@ fn match_never_crosses_line_break() {
         agent_sent_files: Vec::new(),
         permission_prompt: None,
     };
-    let counts = count_matches(&doc, &query);
+    let counts = count_matches(&doc, &query, true);
     assert!(counts.blocks.is_empty());
     assert_eq!(counts.by_role, [0, 0, 0]);
 }
@@ -352,7 +352,7 @@ fn per_block_limit_caps_at_max_matches() {
         permission_prompt: None,
     };
 
-    let counts = count_matches(&doc, &query);
+    let counts = count_matches(&doc, &query, true);
     let max_u16 = u16::try_from(MAX_MATCHES).expect("MAX_MATCHES fits u16");
     let max_u32 = u32::try_from(MAX_MATCHES).expect("MAX_MATCHES fits u32");
     assert_eq!(counts.revision, 9);
@@ -380,7 +380,7 @@ fn empty_document_returns_zero_counts_with_revision() {
     };
     let query = FindQuery::new("hash", false).expect("valid query");
     assert_eq!(
-        count_matches(&doc, &query),
+        count_matches(&doc, &query, true),
         FindCounts {
             revision: 42,
             blocks: Vec::new(),
@@ -438,7 +438,7 @@ fn count_matches_preserves_order_sums_roles_skips_misses_and_ignores_status() {
     };
 
     let query = FindQuery::new("hash", false).expect("valid query");
-    let counts = count_matches(&doc, &query);
+    let counts = count_matches(&doc, &query, true);
 
     assert_eq!(counts.revision, 17);
     assert_eq!(
@@ -463,4 +463,94 @@ fn count_matches_preserves_order_sums_roles_skips_misses_and_ignores_status() {
     }
     assert_eq!(counts.by_role, summed);
     assert_eq!(counts.by_role, [2, 1, 3]);
+}
+
+#[test]
+fn lane_row_find_uses_drawn_text_when_enabled_and_raw_text_when_disabled() {
+    let raw_lane = "[lane buoy-parser] working | title: Tide fix | next: run harbour suite";
+    let agent_block = Block {
+        id: BlockId::new(10),
+        body: BlockBody::Agent(vec![
+            Node::Paragraph(vec![inline("Updated the offset parser.")]),
+            Node::Paragraph(vec![inline(raw_lane)]),
+        ]),
+    };
+    let doc = ConversationDocument {
+        has_conversation_form: true,
+        revision: 3,
+        blocks: vec![agent_block.clone()],
+        status: None,
+        agent_sent_files: Vec::new(),
+        permission_prompt: None,
+    };
+
+    let mut lines_on = BlockLines::default();
+    block_lines(&agent_block, true, &mut lines_on);
+    assert_eq!(
+        lines_on.lines,
+        vec!["Updated the offset parser.", "Working buoy-parser run harbour suite",]
+    );
+    assert_eq!(lines_on.roles, vec![FindRole::Agent, FindRole::Agent]);
+
+    let mut lines_off = BlockLines::default();
+    block_lines(&agent_block, false, &mut lines_off);
+    assert_eq!(lines_off.lines, vec!["Updated the offset parser.", raw_lane]);
+    assert_eq!(lines_off.roles, vec![FindRole::Agent, FindRole::Agent]);
+
+    // Case-sensitive search for the drawn state word `Working` matches only with lane_rows on.
+    let q_working = FindQuery::new("Working", true).expect("valid query");
+    assert_eq!(count_matches(&doc, &q_working, true).by_role, [0, 1, 0]);
+    assert_eq!(count_matches(&doc, &q_working, false).by_role, [0, 0, 0]);
+
+    // Raw text `working |` is hidden from find when lane_rows is on, and matched when off.
+    let q_raw = FindQuery::new("working |", false).expect("valid query");
+    assert_eq!(count_matches(&doc, &q_raw, true).by_role, [0, 0, 0]);
+    assert_eq!(count_matches(&doc, &q_raw, false).by_role, [0, 1, 0]);
+
+    // Raw-only `title:` text is not in the drawn row text, while `next:` detail is.
+    let q_title = FindQuery::new("Tide fix", false).expect("valid query");
+    assert_eq!(count_matches(&doc, &q_title, true).by_role, [0, 0, 0]);
+    assert_eq!(count_matches(&doc, &q_title, false).by_role, [0, 1, 0]);
+
+    let q_detail = FindQuery::new("run harbour suite", true).expect("valid query");
+    assert_eq!(count_matches(&doc, &q_detail, true).by_role, [0, 1, 0]);
+    assert_eq!(count_matches(&doc, &q_detail, false).by_role, [0, 1, 0]);
+}
+
+#[test]
+fn lane_row_find_keeps_raw_text_for_person_middle_nested_and_same_paragraph_lines() {
+    let raw_lane = "[lane buoy-parser] working | next: run tests";
+    let person_block = Block {
+        id: BlockId::new(1),
+        body: BlockBody::Person(vec![Node::Paragraph(vec![inline(raw_lane)])]),
+    };
+    let middle_agent = Block {
+        id: BlockId::new(2),
+        body: BlockBody::Agent(vec![
+            Node::Paragraph(vec![inline(raw_lane)]),
+            Node::Paragraph(vec![inline("Explained the format above.")]),
+        ]),
+    };
+    let nested_agent = Block {
+        id: BlockId::new(3),
+        body: BlockBody::Agent(vec![Node::Quote(vec![Node::Paragraph(vec![inline(raw_lane)])])]),
+    };
+    let same_para = Block {
+        id: BlockId::new(4),
+        body: BlockBody::Agent(vec![Node::Paragraph(vec![inline(&format!("Finished.\n{raw_lane}"))])]),
+    };
+
+    let mut out = BlockLines::default();
+    block_lines(&person_block, true, &mut out);
+    assert_eq!(out.lines, vec![raw_lane]);
+    assert_eq!(out.roles, vec![FindRole::Person]);
+
+    block_lines(&middle_agent, true, &mut out);
+    assert_eq!(out.lines, vec![raw_lane, "Explained the format above."]);
+
+    block_lines(&nested_agent, true, &mut out);
+    assert_eq!(out.lines, vec![raw_lane]);
+
+    block_lines(&same_para, true, &mut out);
+    assert_eq!(out.lines, vec!["Finished.", raw_lane]);
 }

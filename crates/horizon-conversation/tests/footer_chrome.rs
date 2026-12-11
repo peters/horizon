@@ -157,6 +157,19 @@ const ALL_FIXTURES: &[FixtureCase] = &[
         ],
         expected_status: None,
     },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-subsecond-footer.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "OpenAI Codex (v0.175.0)",
+            "Worked for <1s",
+            "Ask Codex to do anything",
+            "for agents · ? for shortcuts",
+        ],
+        expected_status: None,
+    },
     // Claude question recordings (question key legends and box chrome stay out of prose blocks).
     FixtureCase {
         dir: FixtureDir::Terminal,
@@ -1773,6 +1786,285 @@ fn codex_timing_and_footer_text_stays_inside_code_quote_and_prose() {
     assert!(
         para_texts.last().is_none_or(|t| t != "Worked for 6s • 22:55"),
         "trailing isolated dim timing chrome line must be dropped: {para_texts:?}"
+    );
+}
+
+#[test]
+fn codex_worked_timing_footer_forms_are_stripped() {
+    let valid_footers = [
+        "\x1b[2m  Worked for <1s • 3:38 AM\x1b[0m",
+        "\x1b[2m  Worked for <1s · 3:38 AM\x1b[0m",
+        "\x1b[2m  Worked for <1s • 03:38\x1b[0m",
+        "\x1b[2m  Worked for <1s · 03:38\x1b[0m",
+        "\x1b[2m  Worked for <1s • Dec 10 at 3:38 AM\x1b[0m",
+        "\x1b[2m  Worked for <1s • Dec 10, 2025 at 15:38\x1b[0m",
+        "\x1b[2m  Worked for <1s\x1b[0m",
+        "\x1b[2m  Worked for 4s • 3:38 AM\x1b[0m",
+        "\x1b[2m  Worked for 59s • 23:59\x1b[0m",
+        "\x1b[2m  Worked for 1m 0s • 10:57 PM\x1b[0m",
+        "\x1b[2m  Worked for 2m 24s • 04:58\x1b[0m",
+        "\x1b[2m  Worked for 1m 05s\x1b[0m",
+        "\x1b[2m  Worked for 1h 0m 0s • 12:00 AM\x1b[0m",
+        "\x1b[2m  Worked for 1h 02m 03s • 00:47\x1b[0m",
+        "\x1b[2m  Worked for 1h 2m 3s\x1b[0m",
+        "\x1b[2m▸ Worked for <1s • 8:52 PM\x1b[0m",
+        "\x1b[2m○ Thought for <1s\x1b[0m",
+    ];
+
+    for footer in valid_footers {
+        let screen = [
+            "\x1b[1;2m› \x1b[0mCheck the tide table.",
+            "",
+            "\x1b[2m• \x1b[0mAll tides are up to date.",
+            "",
+            footer,
+        ];
+        let doc = build_from_lines(AgentKind::Codex, &screen);
+        let agent_texts: Vec<String> = doc
+            .blocks
+            .iter()
+            .filter_map(|b| match &b.body {
+                BlockBody::Agent(nodes) => Some(nodes),
+                _ => None,
+            })
+            .flat_map(|nodes| {
+                let mut out = Vec::new();
+                collect_node_texts(nodes, &mut out);
+                out
+            })
+            .collect();
+        assert_eq!(
+            agent_texts,
+            vec!["All tides are up to date."],
+            "footer must be stripped completely: {footer:?}"
+        );
+        assert!(
+            doc.status.is_none(),
+            "completed timing footer must not leave an active status: {footer:?}"
+        );
+    }
+
+    // Live running status with 0s duration stays a live status, not stripped prose.
+    let live_screen = [
+        "\x1b[1;2m› \x1b[0mCheck the tide table.",
+        "",
+        "\x1b[1m•\x1b[0m \x1b[2mWorking (0s • esc to interrupt)\x1b[0m",
+    ];
+    let live_doc = build_from_lines(AgentKind::Codex, &live_screen);
+    assert!(
+        live_doc.status.as_ref().is_some_and(|s| s.text.contains("Working (0s")),
+        "live Codex working row must remain active status: {:?}",
+        live_doc.status
+    );
+}
+
+#[test]
+fn codex_worked_timing_prose_counterexamples_stay_visible() {
+    let prose_screen = [
+        "\x1b[1;2m› \x1b[0mReport how long the check took.",
+        "",
+        "\x1b[2m• \x1b[0mWorked for <1s on this",
+        "",
+        "\x1b[2m  Worked for <1s on this\x1b[0m",
+        "",
+        "  Worked for <1s • 3:38 AM",
+        "",
+        "\x1b[2m  Worked for <1s • 3:38 AM\x1b[0m",
+        "  Followed immediately by another prose row.",
+        "",
+        "\x1b[2m  Worked for <1s • 3:38 AM\x1b[0m",
+    ];
+    let prose_doc = build_from_lines(AgentKind::Codex, &prose_screen);
+    let para_texts: Vec<String> = prose_doc
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.body {
+            BlockBody::Agent(nodes) => Some(nodes),
+            _ => None,
+        })
+        .flat_map(|nodes| {
+            nodes.iter().filter_map(|n| match n {
+                Node::Paragraph(inlines) => Some(inlines.iter().map(|i| i.text.as_str()).collect::<String>()),
+                _ => None,
+            })
+        })
+        .collect();
+    assert!(
+        para_texts.iter().any(|t| t == "Worked for <1s on this"),
+        "normal prose row `Worked for <1s on this` must stay text: {para_texts:?}"
+    );
+    assert_eq!(
+        para_texts
+            .iter()
+            .filter(|t| t.as_str() == "Worked for <1s on this")
+            .count(),
+        2,
+        "both normal and isolated-dim prose `Worked for <1s on this` must stay text: {para_texts:?}"
+    );
+    assert!(
+        para_texts.iter().any(|t| t == "Worked for <1s • 3:38 AM"),
+        "unstyled prose row must stay text: {para_texts:?}"
+    );
+    assert!(
+        para_texts
+            .iter()
+            .any(|t| t.contains("Worked for <1s • 3:38 AM") && t.contains("Followed immediately")),
+        "non-isolated dim row must stay text: {para_texts:?}"
+    );
+    assert!(
+        para_texts.last().is_none_or(|t| t != "Worked for <1s • 3:38 AM"),
+        "trailing isolated dim `<1s` footer must be stripped: {para_texts:?}"
+    );
+}
+
+#[test]
+fn codex_timing_footer_after_wrapped_continuation_stays_stripped() {
+    let footers = [
+        "\x1b[2m  Worked for <1s • 3:38 AM\x1b[0m",
+        "\x1b[2m  Worked for <1s\x1b[0m",
+        "\x1b[2m  Worked for 1h 02m 03s • Dec 10, 2025 at 15:38\x1b[0m",
+    ];
+    for width in [40usize, 60, 120] {
+        let prompt = "Check the tide table.";
+        let pad = " ".repeat(width.saturating_sub(2 + prompt.len()));
+        let person_row = format!("\x1b[0;1;2;48;2;55;57;62m› \x1b[0;48;2;55;57;62m{prompt}{pad}\x1b[0m");
+        let filler = "a".repeat(width.saturating_sub(14));
+        let prose_row0 = format!("\x1b[2m• \x1b[0mTide check {filler}");
+        let prose_row1 = "  | next: verify buoy log";
+        for footer in footers {
+            let screen = [person_row.as_str(), "", prose_row0.as_str(), prose_row1, "", footer];
+            let doc = build_from_lines(AgentKind::Codex, &screen);
+            let agent_texts: Vec<String> = doc
+                .blocks
+                .iter()
+                .filter_map(|b| match &b.body {
+                    BlockBody::Agent(nodes) => Some(nodes),
+                    _ => None,
+                })
+                .flat_map(|nodes| {
+                    let mut out = Vec::new();
+                    collect_node_texts(nodes, &mut out);
+                    out
+                })
+                .collect();
+            assert_eq!(
+                agent_texts.len(),
+                1,
+                "wrapped prose followed by footer must stay one paragraph at width {width}: {agent_texts:?}"
+            );
+            assert!(
+                agent_texts[0].contains("| next: verify buoy log"),
+                "wrapped continuation starting with `| ` must stay in parent paragraph at width {width}: {agent_texts:?}"
+            );
+            assert!(
+                !agent_texts[0].contains("Worked for"),
+                "timing footer after wrapped continuation must be stripped at width {width}: {agent_texts:?}"
+            );
+            assert!(
+                doc.status.is_none(),
+                "completed timing footer after wrapped continuation must not set active status: {:?}",
+                doc.status
+            );
+        }
+    }
+}
+
+#[test]
+fn codex_wrapped_continuation_starting_with_timing_chrome_stays_prose() {
+    let prompt_pad = " ".repeat(60usize.saturating_sub(2 + "Quote the footer.".len()));
+    let person_row = format!("\x1b[0;1;2;48;2;55;57;62m› \x1b[0;48;2;55;57;62mQuote the footer.{prompt_pad}\x1b[0m");
+    let cases = [
+        ("\x1b[2m  Worked for <1s • 3:38 AM\x1b[0m", "Worked for <1s • 3:38 AM"),
+        ("  ▸ Worked for <1s • 8:52 PM", "▸ Worked for <1s • 8:52 PM"),
+    ];
+    for (cont_row, expected_substr) in cases {
+        let screen = [
+            person_row.as_str(),
+            "",
+            "\x1b[2m• \x1b[0mThe agent printed a full-width sentence before the glyph",
+            cont_row,
+            "",
+            "\x1b[2m  Worked for <1s • 3:39 AM\x1b[0m",
+        ];
+        let doc = build_from_lines(AgentKind::Codex, &screen);
+        let agent_texts: Vec<String> = doc
+            .blocks
+            .iter()
+            .filter_map(|b| match &b.body {
+                BlockBody::Agent(nodes) => Some(nodes),
+                _ => None,
+            })
+            .flat_map(|nodes| {
+                let mut out = Vec::new();
+                collect_node_texts(nodes, &mut out);
+                out
+            })
+            .collect();
+        assert_eq!(
+            agent_texts.len(),
+            1,
+            "wrapped continuation starting with timing text must stay in parent paragraph: {agent_texts:?}"
+        );
+        assert!(
+            agent_texts[0].contains(expected_substr),
+            "wrapped continuation text `{expected_substr}` must not be stripped as chrome: {agent_texts:?}"
+        );
+        assert!(
+            !agent_texts[0].contains("3:39 AM"),
+            "trailing isolated dim footer must still be stripped: {agent_texts:?}"
+        );
+    }
+}
+
+#[test]
+fn codex_narrow_width_footer_single_logical_line_strips_and_hard_wrapped_fails_closed() {
+    let prompt = "Check tide.";
+    let pad = " ".repeat(40usize.saturating_sub(2 + prompt.len()));
+    let person_row = format!("\x1b[0;1;2;48;2;55;57;62m› \x1b[0;48;2;55;57;62m{prompt}{pad}\x1b[0m");
+
+    // Soft-wrapped terminal rows are rejoined into one logical line before the reader sees them:
+    // even when longer than the 40-column turn width, the single isolated dim footer strips cleanly.
+    let soft_rejoined = [
+        person_row.as_str(),
+        "",
+        "\x1b[2m• \x1b[0mAll tides are up to date.",
+        "",
+        "\x1b[2m  Worked for 1h 02m 03s • Dec 10, 2025 at 15:38\x1b[0m",
+    ];
+    let doc = build_from_lines(AgentKind::Codex, &soft_rejoined);
+    let mut texts = Vec::new();
+    for block in &doc.blocks {
+        if let BlockBody::Agent(nodes) = &block.body {
+            collect_node_texts(nodes, &mut texts);
+        }
+    }
+    assert_eq!(texts, vec!["All tides are up to date."]);
+
+    // If a TUI hard-wraps a dim footer across two rows with no blank line, neither row is isolated,
+    // so the reader fails closed and keeps both rows together as one wrapped paragraph.
+    let hard_wrapped = [
+        person_row.as_str(),
+        "",
+        "\x1b[2m• \x1b[0mAll tides are up to date.",
+        "",
+        "\x1b[2m  Worked for 1h 02m 03s • Dec 10,\x1b[0m",
+        "\x1b[2m  2025 at 15:38\x1b[0m",
+    ];
+    let doc_hard = build_from_lines(AgentKind::Codex, &hard_wrapped);
+    let mut hard_texts = Vec::new();
+    for block in &doc_hard.blocks {
+        if let BlockBody::Agent(nodes) = &block.body {
+            collect_node_texts(nodes, &mut hard_texts);
+        }
+    }
+    assert_eq!(
+        hard_texts.len(),
+        2,
+        "hard-wrapped footer must stay one joined paragraph: {hard_texts:?}"
+    );
+    assert!(
+        hard_texts[1].contains("Worked for 1h 02m 03s") && hard_texts[1].contains("2025 at 15:38"),
+        "hard-wrapped dim footer must fail closed without half-stripping: {hard_texts:?}"
     );
 }
 

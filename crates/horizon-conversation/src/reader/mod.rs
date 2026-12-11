@@ -15,6 +15,7 @@ pub mod permission;
 pub(crate) mod program_notices;
 pub mod raw;
 pub(crate) mod stability;
+pub(crate) mod timing;
 pub(crate) mod wrap;
 
 use crate::AgentKind;
