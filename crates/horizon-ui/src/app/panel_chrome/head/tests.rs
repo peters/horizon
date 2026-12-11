@@ -123,6 +123,7 @@ fn assert_no_overlap_for_case(case: &OverlapCase) {
             session_id_width: case.session_id_width,
             history_width: Some(54.0),
             text_size_full_width: None,
+            show_find: false,
             show_cast: case.show_cast,
             row2_tabs_right,
             mirror: case.mirror,
@@ -255,6 +256,7 @@ fn tools_drop_in_order_history_then_cast_then_details_last() {
             session_id_width: None,
             history_width: Some(40.0),
             text_size_full_width: None,
+            show_find: false,
             show_cast: true,
             row2_tabs_right: 160.0,
             mirror: None,
@@ -275,6 +277,7 @@ fn tools_drop_in_order_history_then_cast_then_details_last() {
             session_id_width: None,
             history_width: Some(40.0),
             text_size_full_width: None,
+            show_find: false,
             show_cast: true,
             row2_tabs_right: 225.0,
             mirror: None,
@@ -295,6 +298,7 @@ fn tools_drop_in_order_history_then_cast_then_details_last() {
             session_id_width: None,
             history_width: Some(40.0),
             text_size_full_width: None,
+            show_find: false,
             show_cast: true,
             row2_tabs_right: 260.0,
             mirror: None,
@@ -316,6 +320,7 @@ fn tools_drop_in_order_history_then_cast_then_details_last() {
             session_id_width: None,
             history_width: Some(54.0),
             text_size_full_width: None,
+            show_find: false,
             show_cast: true,
             row2_tabs_right: 0.0,
             mirror: Some(MirrorHeadInput {
@@ -347,6 +352,7 @@ fn tools_drop_in_order_history_then_text_size_then_cast_then_details_last() {
                 session_id_width: None,
                 history_width: Some(40.0),
                 text_size_full_width: Some(56.0),
+                show_find: true,
                 show_cast: true,
                 row2_tabs_right,
                 mirror: None,
@@ -355,31 +361,43 @@ fn tools_drop_in_order_history_then_text_size_then_cast_then_details_last() {
         )
     };
 
-    let all_fit = make(140.0);
+    let all_fit = make(108.0);
     assert!(all_fit.history_rect.is_some());
+    assert!(all_fit.find_rect.is_some());
     assert!(all_fit.text_size_rect.is_some());
     assert!(!all_fit.text_size_show_word, "below 420 pt uses compact Aa");
     assert!(all_fit.cast_rect.is_some());
     assert!(all_fit.details_rect.is_some());
+    let find = all_fit.find_rect.expect("find rect");
     let ts = all_fit.text_size_rect.expect("text size rect");
     let cast = all_fit.cast_rect.expect("cast rect");
     let hist = all_fit.history_rect.expect("history rect");
-    assert!(hist.max.x < ts.min.x && ts.max.x < cast.min.x);
+    assert!(hist.max.x < find.min.x && find.max.x < ts.min.x && ts.max.x < cast.min.x);
 
-    let no_history = make(190.0);
+    let no_history = make(158.0);
     assert!(no_history.history_rect.is_none());
+    assert!(no_history.find_rect.is_some());
     assert!(no_history.text_size_rect.is_some());
     assert!(no_history.cast_rect.is_some());
     assert!(no_history.details_rect.is_some());
 
+    let no_find = make(190.0);
+    assert!(no_find.history_rect.is_none());
+    assert!(no_find.find_rect.is_none());
+    assert!(no_find.text_size_rect.is_some());
+    assert!(no_find.cast_rect.is_some());
+    assert!(no_find.details_rect.is_some());
+
     let no_text_size = make(225.0);
     assert!(no_text_size.history_rect.is_none());
+    assert!(no_text_size.find_rect.is_none());
     assert!(no_text_size.text_size_rect.is_none());
     assert!(no_text_size.cast_rect.is_some());
     assert!(no_text_size.details_rect.is_some());
 
     let only_details = make(260.0);
     assert!(only_details.history_rect.is_none());
+    assert!(only_details.find_rect.is_none());
     assert!(only_details.text_size_rect.is_none());
     assert!(only_details.cast_rect.is_none());
     assert!(only_details.details_rect.is_some());
@@ -404,6 +422,7 @@ fn cast_screen_rect_stays_inside_head_at_multiple_zooms() {
                     session_id_width: None,
                     history_width: None,
                     text_size_full_width: None,
+                    show_find: false,
                     show_cast: true,
                     row2_tabs_right: 0.0,
                     mirror: None,

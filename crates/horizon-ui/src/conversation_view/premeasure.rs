@@ -476,6 +476,7 @@ impl ConversationView {
                     pool: &mut pool,
                     embed_painter: &mut sizing_embed,
                     actions: &mut dummy_actions,
+                    find: None,
                 };
                 render_block(ui, block, &mut render_ctx);
             });

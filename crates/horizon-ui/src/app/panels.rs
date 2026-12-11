@@ -10,8 +10,8 @@ use super::super::theme;
 use super::panel_chrome::{CastButtonSlot, cast_slot_to_screen};
 pub(super) use super::panel_chrome::{
     PanelChrome, TITLE_FONT_SIZE, TextSizeToolInput, ViewToggleRects, layout_view_toggle, paint_panel_chrome,
-    panel_chrome_accent, panel_kind_icon, panel_title_content_rect, show_inline_rename_editor, show_text_size_tool,
-    show_view_toggle,
+    panel_chrome_accent, panel_kind_icon, panel_title_content_rect, show_find_tool, show_inline_rename_editor,
+    show_text_size_tool, show_view_toggle,
 };
 use super::shortcut_inventory::global_shortcut_bindings;
 use super::view::canvas_scene_transform;
@@ -25,6 +25,7 @@ pub(super) use brief_chrome::PanelBriefGalleyCache;
 #[cfg(test)]
 pub(in crate::app) use brief_chrome::PromptDispatchTarget;
 pub(in crate::app) mod conversation_body;
+mod conversation_find;
 mod conversation_paging;
 mod conversation_why;
 mod remote_conversation_images;
@@ -32,6 +33,7 @@ pub(crate) use conversation_body::{
     ConversationEmbedOpener, PanelComposerAttachmentImageCache, PanelConversationImageCache,
     default_conversation_embed_opener,
 };
+pub(crate) use conversation_find::ConversationFindState;
 mod details_drawer;
 pub(super) use details_drawer::DetailsDrawerState;
 use details_drawer::{DetailsDrawerContext, DetailsDrawerOutcome};
@@ -501,6 +503,7 @@ impl HorizonApp {
                     context,
                     row2_tabs_right: view_toggle_rects.map_or(0.0, ViewToggleRects::right_edge),
                     text_size_full_width,
+                    show_find: show_text_size,
                     mirror: mirror_input,
                 };
                 let head_layout = paint_panel_chrome(ui, &chrome, &mut self.panel_render_caches.head_label_widths);
@@ -531,6 +534,30 @@ impl HorizonApp {
                     &mut outcome,
                 );
 
+                if let Some(find_rect) = head_layout.find_rect {
+                    let bar_open = self
+                        .panel_render_caches
+                        .conversation_finds
+                        .get(&panel_id)
+                        .is_some_and(ConversationFindState::is_open);
+                    let find_tool = show_find_tool(ui, panel_id, find_rect, bar_open, interactive);
+                    if find_tool.clicked {
+                        let state = self.panel_render_caches.conversation_finds.entry(panel_id).or_default();
+                        state.toggle_from_tool(panel_id, &self.conversation_find_worker);
+                        outcome.request_focus();
+                    }
+                    if find_tool.has_focus {
+                        self.terminal_keyboard_events.retain(|entry| {
+                            !matches!(
+                                entry.event,
+                                egui::Event::Key {
+                                    key: egui::Key::Enter | egui::Key::Space,
+                                    ..
+                                }
+                            )
+                        });
+                    }
+                }
                 if let Some(text_size_rect) = head_layout.text_size_rect {
                     let text_size_tool = show_text_size_tool(
                         ui,
@@ -677,6 +704,7 @@ impl HorizonApp {
                         let terminal_grid_cache = &mut self.panel_render_caches.terminal_grid_cache;
                         let terminal_scroll_state = &mut self.panel_render_caches.terminal_scroll_state;
                         let conversation_views = &mut self.panel_render_caches.conversation_views;
+                        let conversation_finds = &mut self.panel_render_caches.conversation_finds;
                         let conversation_composers = &mut self.panel_render_caches.conversation_composers;
                         let conversation_image_caches = &mut self.panel_render_caches.conversation_image_caches;
                         let composer_attachment_image_caches =
@@ -686,6 +714,7 @@ impl HorizonApp {
                         let device_ui_state = &mut self.panel_render_caches.device_ui_state;
                         let terminal_selection_drag = &mut self.terminal_selection_drag;
                         let conversation_worker = &self.conversation_worker;
+                        let conversation_find_worker = &self.conversation_find_worker;
                         let conversation_image_worker = &self.conversation_image_worker;
                         let conversation_embed_opener = &self.conversation_embed_opener;
                         let remote_sync_key = self.sync.remote_panel_key(panel_id);
@@ -737,6 +766,7 @@ impl HorizonApp {
                                         view: conversation_views
                                             .entry(panel_id)
                                             .or_insert_with(|| ConversationView::new(panel_id.0)),
+                                        find_state: conversation_finds.entry(panel_id).or_default(),
                                         composer: conversation_composers.entry(panel_id).or_default(),
                                         file_drop_hovered,
                                         local_node_id,
@@ -745,6 +775,7 @@ impl HorizonApp {
                                         model_change,
                                         model_read_only,
                                         worker: conversation_worker,
+                                        find_worker: conversation_find_worker,
                                         image_caches: conversation_image_caches,
                                         composer_image_caches: composer_attachment_image_caches,
                                         image_worker: conversation_image_worker,
@@ -842,6 +873,8 @@ impl HorizonApp {
 
 #[cfg(test)]
 mod conversation_composer_tests;
+#[cfg(test)]
+mod conversation_find_tests;
 #[cfg(test)]
 mod conversation_image_tests;
 #[cfg(test)]

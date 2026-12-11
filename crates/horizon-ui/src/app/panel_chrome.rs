@@ -40,7 +40,7 @@ pub(super) use tool::head_tool_hover_fill;
 pub(super) use tool::{
     HeadToolStyle, TOOL_FONT_SIZE, TOOL_PAD_X, TOOL_PASSIVE_PAD_X, head_tool_word_color, paint_device_glyph,
     paint_fit_glyph, paint_head_tool, paint_head_tool_galley, paint_head_tool_truncated, paint_link_glyph,
-    paint_upload_glyph,
+    paint_upload_glyph, show_find_tool,
 };
 #[cfg(test)]
 pub(super) use view_toggle::segment_tooltip;
@@ -75,6 +75,8 @@ pub(super) struct PanelChrome<'a> {
     pub row2_tabs_right: f32,
     /// Full width of the row-2 Text size tool when Conversation view is active.
     pub text_size_full_width: Option<f32>,
+    /// Whether the row-2 Find tool is shown for this panel.
+    pub show_find: bool,
     /// Mirrored panel head items (`None` for local panels).
     pub mirror: Option<MirrorHeadInput>,
 }
@@ -214,6 +216,7 @@ pub(super) fn paint_panel_chrome(
             session_id_width,
             history_width,
             text_size_full_width: chrome.text_size_full_width,
+            show_find: chrome.show_find,
             show_cast: cfg!(target_os = "linux"),
             row2_tabs_right: chrome.row2_tabs_right,
             mirror: chrome.mirror,
@@ -309,6 +312,7 @@ mod tests {
                 session_id_width,
                 history_width: Some(50.0),
                 text_size_full_width: None,
+                show_find: false,
                 show_cast: cfg!(target_os = "linux"),
                 row2_tabs_right: 0.0,
                 mirror: None,
@@ -426,6 +430,7 @@ mod tests {
                                 context: None,
                                 row2_tabs_right: 0.0,
                                 text_size_full_width: None,
+                                show_find: false,
                                 mirror: None,
                             };
                             painted_layout = Some(paint_panel_chrome(ui, &chrome, &mut label_widths));

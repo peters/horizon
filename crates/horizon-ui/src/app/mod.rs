@@ -233,6 +233,7 @@ pub struct PanelRenderCaches {
     pub(crate) terminal_grid_cache: HashMap<PanelId, TerminalGridCache>,
     pub(crate) terminal_scroll_state: HashMap<PanelId, TerminalScrollState>,
     pub(crate) conversation_views: HashMap<PanelId, crate::conversation_view::ConversationView>,
+    pub(crate) conversation_finds: HashMap<PanelId, panels::ConversationFindState>,
     pub(crate) conversation_composers: HashMap<PanelId, crate::conversation_composer::ComposerWidgetState>,
     pub(crate) conversation_image_caches: HashMap<PanelId, panels::PanelConversationImageCache>,
     pub(crate) composer_attachment_image_caches: HashMap<PanelId, panels::PanelComposerAttachmentImageCache>,
@@ -416,6 +417,8 @@ pub struct HorizonApp {
     agent_updates: agent_updates::AgentUpdateRestarts,
     /// Shared background worker for conversation document builds (starts lazily on first request).
     conversation_worker: horizon_core::ConversationWorker,
+    /// Shared background worker for conversation find match counting (starts lazily on first request).
+    conversation_find_worker: horizon_core::ConversationFindWorker,
     /// Shared background worker for conversation image probing, decoding, and asset open checks
     /// (starts lazily on first embed request).
     conversation_image_worker: horizon_core::conversation_assets::ConversationImageWorker,

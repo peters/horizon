@@ -20,9 +20,12 @@ use super::super::remote_conversation_images::{
     RemoteConversationImageBackend, RemoteDocEmbedMap, reconcile_remote_doc_update,
 };
 use crate::conversation_composer::AttachmentTileCacheState;
+use crate::conversation_view::find::{FindPaint, ScrollbarFindMarks};
 use crate::conversation_view::image_cache::ConversationImageCache;
 use crate::conversation_view::image_cache::thumbnails::ThumbnailCacheState;
-use crate::conversation_view::{ConversationView, ConversationViewOptions, ConversationViewOutput};
+use crate::conversation_view::{
+    ConversationView, ConversationViewOptions, ConversationViewOutput, PlaceholderEmbedPainter,
+};
 
 /// Shared callback that opens a resolver-approved local file path with the OS viewer.
 pub(crate) type ConversationEmbedOpener = Arc<dyn Fn(&Path) + Send + Sync>;
@@ -474,6 +477,8 @@ pub(super) fn show_conversation_list_with_images(
     frame_index: u64,
     remote_sync: Option<(&SyncSubscriber, &str, &str)>,
     remote_stream_epoch: u64,
+    find_paint: Option<&mut FindPaint<'_>>,
+    find_marks: Option<ScrollbarFindMarks<'_>>,
 ) -> ConversationViewOutput {
     if conversation_view.document_has_embeds_for_generation(render_doc, history_generation) {
         if let Some((sub, node_id, remote_panel_id)) = remote_sync {
@@ -497,11 +502,26 @@ pub(super) fn show_conversation_list_with_images(
                 });
                 img_state.sync_remote_doc_if_changed(remote_stream_epoch, render_doc);
                 img_state.last_rendered_frame = frame_index;
-                conversation_view.show_with_embed_painter(ui, render_doc, conv_options, &mut img_state.cache)
+                conversation_view.show_with_embeds_and_find(
+                    ui,
+                    render_doc,
+                    conv_options,
+                    &mut img_state.cache,
+                    find_paint,
+                    find_marks,
+                )
             } else {
                 // Older peer without `conversation-pictures-v1`: keep the tile.
                 image_caches.remove(&panel.id);
-                conversation_view.show(ui, render_doc, conv_options)
+                let mut placeholder = PlaceholderEmbedPainter;
+                conversation_view.show_with_embeds_and_find(
+                    ui,
+                    render_doc,
+                    conv_options,
+                    &mut placeholder,
+                    find_paint,
+                    find_marks,
+                )
             }
         } else {
             if image_caches
@@ -523,10 +543,25 @@ pub(super) fn show_conversation_list_with_images(
             });
             img_state.sync_roots_if_changed(panel, render_doc, history_generation, local_node_id);
             img_state.last_rendered_frame = frame_index;
-            conversation_view.show_with_embed_painter(ui, render_doc, conv_options, &mut img_state.cache)
+            conversation_view.show_with_embeds_and_find(
+                ui,
+                render_doc,
+                conv_options,
+                &mut img_state.cache,
+                find_paint,
+                find_marks,
+            )
         }
     } else {
         image_caches.remove(&panel.id);
-        conversation_view.show(ui, render_doc, conv_options)
+        let mut placeholder = PlaceholderEmbedPainter;
+        conversation_view.show_with_embeds_and_find(
+            ui,
+            render_doc,
+            conv_options,
+            &mut placeholder,
+            find_paint,
+            find_marks,
+        )
     }
 }

@@ -88,6 +88,10 @@ pub(super) fn history_extent_input(panel: &Panel, is_remote: bool) -> HistoryExt
 
 /// Drive post-show paging actions: reflow restore, once-per-page older
 /// prefetch, released-gap reload, and far-page release at the live bottom.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "adds pure hold_older_pages flag from find state without storing state in paging"
+)]
 pub(super) fn drive_conversation_paging_post_show(
     ui: &Ui,
     panel: &mut Panel,
@@ -96,6 +100,7 @@ pub(super) fn drive_conversation_paging_post_show(
     render_doc: &ConversationDocument,
     output: &ConversationViewOutput,
     is_remote: bool,
+    hold_older_pages: bool,
 ) {
     if is_remote {
         return;
@@ -119,7 +124,9 @@ pub(super) fn drive_conversation_paging_post_show(
     }
 
     if output.is_at_bottom {
-        release_older_pages_at_live_bottom(panel, worker, output);
+        if !hold_older_pages {
+            release_older_pages_at_live_bottom(panel, worker, output);
+        }
         return;
     }
 

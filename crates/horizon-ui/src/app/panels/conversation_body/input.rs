@@ -46,9 +46,13 @@ pub(super) fn handle_conversation_actions(
     }
 }
 
-fn is_conversation_nav_terminal_event(event: &TerminalInputEvent) -> bool {
+fn is_conversation_nav_terminal_event(event: &TerminalInputEvent, filter_escape: bool) -> bool {
     match &event.event {
-        egui::Event::Key { key, modifiers, .. } => classify_nav_key(*key, *modifiers).is_some(),
+        egui::Event::Key { key, modifiers, .. } => {
+            classify_nav_key(*key, *modifiers).is_some()
+                || super::super::conversation_find::is_find_open_shortcut(*key, *modifiers)
+                || (filter_escape && *key == egui::Key::Escape && *modifiers == egui::Modifiers::NONE)
+        }
         _ => event
             .standalone_functional_key()
             .is_some_and(|(functional_key, _, _, modifiers, _)| {
@@ -64,20 +68,26 @@ fn is_conversation_nav_terminal_event(event: &TerminalInputEvent) -> bool {
     }
 }
 
-pub(super) fn filter_terminal_nav_key_events(events: &[TerminalInputEvent]) -> Option<Vec<TerminalInputEvent>> {
-    if !events.iter().any(is_conversation_nav_terminal_event) {
+pub(super) fn filter_terminal_nav_key_events(
+    events: &[TerminalInputEvent],
+    filter_escape: bool,
+) -> Option<Vec<TerminalInputEvent>> {
+    if !events
+        .iter()
+        .any(|event| is_conversation_nav_terminal_event(event, filter_escape))
+    {
         return None;
     }
     Some(
         events
             .iter()
-            .filter(|event| !is_conversation_nav_terminal_event(event))
+            .filter(|event| !is_conversation_nav_terminal_event(event, filter_escape))
             .cloned()
             .collect(),
     )
 }
 
-pub(super) fn primary_press_inside(ui: &Ui, rect: Rect) -> bool {
+pub(in crate::app::panels) fn primary_press_inside(ui: &Ui, rect: Rect) -> bool {
     let from_global = ui.ctx().layer_transform_from_global(ui.layer_id());
     ui.input(|input| {
         input.events.iter().any(|event| {

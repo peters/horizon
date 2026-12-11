@@ -32,6 +32,7 @@ pub fn render_code_block(
     metrics: &ConversationMetrics,
     pool: &mut GalleyPool<'_>,
     actions: &mut Vec<ConversationAction>,
+    find: Option<&mut super::find::FindPaint<'_>>,
 ) {
     let pixels_per_point = ui.ctx().pixels_per_point();
     let inner_width = (available_width - 2.0).max(40.0);
@@ -94,10 +95,21 @@ pub fn render_code_block(
                     .scroll_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded)
                     .scroll_source(ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL)
                     .show(ui, |ui| {
-                        let response = ui.add(
-                            Label::new(WidgetText::Galley(std::sync::Arc::clone(&cached.galley))).selectable(true),
+                        super::find::paint_galley_with_find(
+                            ui,
+                            &cached.galley,
+                            horizon_core::FindRole::Code,
+                            true,
+                            find,
+                            |ui| {
+                                let response = ui.add(
+                                    Label::new(WidgetText::Galley(std::sync::Arc::clone(&cached.galley)))
+                                        .selectable(true),
+                                );
+                                let _ = reinforce_thin_mono_glyphs(ui, response.rect.min, &cached.galley, theme::FG());
+                                (response.rect, ())
+                            },
                         );
-                        let _ = reinforce_thin_mono_glyphs(ui, response.rect.min, &cached.galley, theme::FG());
                     });
                 paint_horizontal_overflow_cue(
                     ui,

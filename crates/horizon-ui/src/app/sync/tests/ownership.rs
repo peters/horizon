@@ -95,6 +95,7 @@ fn render_overlay_texts_in(ctx: &egui::Context, app: &mut HorizonApp, panel_id: 
                         session_id_width: None,
                         history_width: None,
                         text_size_full_width: None,
+                        show_find: false,
                         show_cast: false,
                         row2_tabs_right: 0.0,
                         mirror: mirror_input,
