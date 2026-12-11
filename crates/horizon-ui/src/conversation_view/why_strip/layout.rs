@@ -3,12 +3,18 @@
 use std::sync::Arc;
 
 use egui::{Color32, FontId, Galley, TextFormat, Ui, Vec2, vec2};
-use horizon_conversation::{BlockId, WhyAsk, WhyQuestion, WhySummary};
+use horizon_conversation::{BlockId, LaneSummary, WhyAsk, WhyQuestion, WhySummary};
 
 use crate::theme::ResolvedTheme;
 use crate::typeface::{self, Weight};
 
 use super::super::style::ConversationMetrics;
+use super::plan::{
+    CachedPlanSection, CachedStripLaneRight, PlanLayoutBuildParams, SHEET_COL_GAP, SHEET_LEFT_COL_WEIGHT,
+    SHEET_RIGHT_COL_WEIGHT, SHEET_TWO_COL_MIN_WIDTH, STRIP_MIN_RIGHT_TEXT_WIDTH, STRIP_QUOTE_MIN_SHARE,
+    STRIP_RIGHT_ITEM_GAP, STRIP_WORD_TEXT_GAP, StripLaneStatus, build_plan_section, compute_ticks_geometry,
+    lane_state_word, lane_state_word_color, select_strip_lane_status,
+};
 use super::{
     EDGE_BAR_WIDTH, LABEL_ASKED_YOU, LABEL_EARLIER, LABEL_GO_TO_MESSAGE, LABEL_JUMP, LABEL_WHY, MIN_CONTENT_WIDTH,
     SHEET_HEADING_GAP, SHEET_JUMP_GAP, SHEET_PAD_X, SHEET_PAD_Y, SHEET_QUOTE_PAD_X, SHEET_QUOTE_PAD_Y, SHEET_ROW_GAP,
@@ -36,6 +42,7 @@ pub(super) struct StripLayoutCache {
     pub left_x_offset: f32,
     pub left_max_width: f32,
     pub asked_galley: Option<Arc<Galley>>,
+    pub lane_right: Option<CachedStripLaneRight>,
     pub right_max_width: f32,
     pub chevron_x_offset: f32,
 }
@@ -64,6 +71,8 @@ pub(super) struct SheetLayoutCache {
     pub key: SheetLayoutKey,
     pub summary: Arc<WhySummary>,
     pub content_width: f32,
+    pub why_col_width: f32,
+    pub two_columns: bool,
     pub why_heading: Arc<Galley>,
     pub quote_galley: Arc<Galley>,
     pub quote_box_size: Vec2,
@@ -73,6 +82,7 @@ pub(super) struct SheetLayoutCache {
     pub newest_loaded: bool,
     pub earlier_heading: Option<Arc<Galley>>,
     pub earlier_rows: Vec<CachedEarlierRow>,
+    pub plan_section: Option<CachedPlanSection>,
     pub content_height: f32,
 }
 
@@ -134,34 +144,30 @@ pub(super) fn build_strip_layout(ui: &Ui, key: StripLayoutKey, p: &StripLayoutPa
     let newest = p.summary.newest();
     let asked = effective_asked(p.summary, p.agent_active);
 
-    let (left_max_width, right_max_width) = split_middle_widths(
-        painter,
-        p,
-        &StripMiddleInputs {
-            middle_width,
-            newest,
-            asked,
-            text_font: &text_font,
-            asked_font: &asked_font,
-        },
-    );
+    let middle = StripMiddleInputs {
+        middle_width,
+        newest,
+        asked,
+        text_font: &text_font,
+        asked_font: &asked_font,
+    };
+
+    let (left_max_width, right_max_width, asked_galley, lane_right) = if let Some(lane) = p.summary.lane.as_ref() {
+        let (left_w, right_w, cached_lane) = build_strip_lane_right(painter, p, &middle, lane);
+        (left_w, right_w, None, Some(cached_lane))
+    } else {
+        let (left_w, right_w) = split_middle_widths(painter, p, &middle);
+        let asked_galley = asked.and_then(|question| {
+            (right_w >= 24.0 * zoom)
+                .then(|| painter.layout_job(asked_you_job(question, right_w, &asked_font, &asked_font, p.palette)))
+        });
+        (left_w, right_w, asked_galley, None)
+    };
 
     let left_galley = newest.map_or_else(
         || painter.layout_no_wrap(String::new(), text_font.clone(), p.palette.quote_text),
         |ask| painter.layout_job(left_quote_job(ask, left_max_width.max(1.0), &text_font, p.palette)),
     );
-
-    let asked_galley = asked.and_then(|question| {
-        (right_max_width >= 24.0 * zoom).then(|| {
-            painter.layout_job(asked_you_job(
-                question,
-                right_max_width,
-                &asked_font,
-                &asked_font,
-                p.palette,
-            ))
-        })
-    });
 
     StripLayoutCache {
         key,
@@ -171,6 +177,7 @@ pub(super) fn build_strip_layout(ui: &Ui, key: StripLayoutKey, p: &StripLayoutPa
         left_x_offset,
         left_max_width,
         asked_galley,
+        lane_right,
         right_max_width,
         chevron_x_offset,
     }
@@ -220,6 +227,200 @@ fn split_middle_widths(
     ((usable - right_w).max(0.0), right_w)
 }
 
+struct StripLaneRightMeasures {
+    middle_width: f32,
+    zoom: f32,
+    left_natural: f32,
+    ticks_width: f32,
+    count_width: f32,
+    word_width: f32,
+    text_natural: f32,
+}
+
+struct StripLaneRightPlan {
+    show_ticks: bool,
+    show_count: bool,
+    show_word: bool,
+    text_width: f32,
+    right_total: f32,
+    left_max_width: f32,
+}
+
+/// Allocate middle strip width between the left quote and right-side lane
+/// items. The quote keeps at least 40 % of `middle_width` (or its full natural
+/// width when shorter). When space runs short, items drop strictly in order:
+/// text, then count, then state word, then ticks.
+fn split_lane_middle_widths(m: &StripLaneRightMeasures) -> StripLaneRightPlan {
+    let middle_gap = STRIP_MIDDLE_GAP * m.zoom;
+    let item_gap = STRIP_RIGHT_ITEM_GAP * m.zoom;
+    let word_text_gap = STRIP_WORD_TEXT_GAP * m.zoom;
+    let min_text = STRIP_MIN_RIGHT_TEXT_WIDTH * m.zoom;
+
+    let quote_min = m.middle_width * STRIP_QUOTE_MIN_SHARE;
+    let left_floor = m.left_natural.min(quote_min);
+    let right_budget = (m.middle_width - left_floor - middle_gap).max(0.0);
+
+    let has_ticks = m.ticks_width > 0.0;
+    let has_count = m.count_width > 0.0;
+    let has_word = m.word_width > 0.0;
+    let has_text = has_word && m.text_natural > 0.0;
+
+    let fixed_width = |ticks: bool, count: bool, word: bool| -> f32 {
+        let mut total = 0.0_f32;
+        let mut any = false;
+        for (present, w) in [(ticks, m.ticks_width), (count, m.count_width), (word, m.word_width)] {
+            if present {
+                if any {
+                    total += item_gap;
+                }
+                total += w;
+                any = true;
+            }
+        }
+        total
+    };
+
+    let fixed_all = fixed_width(has_ticks, has_count, has_word);
+    if has_text {
+        let gap_before_text = if fixed_all > 0.0 { word_text_gap } else { 0.0 };
+        let max_text = right_budget - fixed_all - gap_before_text;
+        let min_needed = min_text.min(m.text_natural);
+        if max_text >= min_needed && max_text > 0.0 {
+            let flex_pool = (m.middle_width - middle_gap - fixed_all - gap_before_text).max(0.0);
+            let target_left = (flex_pool * (1.7 / 2.7)).max(quote_min);
+            let desired_left = m.left_natural.min(target_left);
+            let avail_text = (flex_pool - desired_left).clamp(min_needed, max_text);
+            let text_width = m.text_natural.min(avail_text);
+            let right_total = fixed_all + gap_before_text + text_width;
+            let left_max_width = (m.middle_width - right_total - middle_gap).max(0.0);
+            return StripLaneRightPlan {
+                show_ticks: has_ticks,
+                show_count: has_count,
+                show_word: has_word,
+                text_width,
+                right_total,
+                left_max_width,
+            };
+        }
+    }
+
+    for (show_ticks, show_count, show_word) in [
+        (has_ticks, has_count, has_word),
+        (has_ticks, false, has_word),
+        (has_ticks, false, false),
+    ] {
+        let right_total = fixed_width(show_ticks, show_count, show_word);
+        if right_total > 0.0 && right_total <= right_budget {
+            let left_max_width = (m.middle_width - right_total - middle_gap).max(0.0);
+            return StripLaneRightPlan {
+                show_ticks,
+                show_count,
+                show_word,
+                text_width: 0.0,
+                right_total,
+                left_max_width,
+            };
+        }
+    }
+
+    StripLaneRightPlan {
+        show_ticks: false,
+        show_count: false,
+        show_word: false,
+        text_width: 0.0,
+        right_total: 0.0,
+        left_max_width: m.middle_width,
+    }
+}
+
+fn build_strip_lane_right(
+    painter: &egui::Painter,
+    params: &StripLayoutParams<'_>,
+    middle: &StripMiddleInputs<'_>,
+    lane: &LaneSummary,
+) -> (f32, f32, CachedStripLaneRight) {
+    let zoom = params.zoom;
+    let left_natural = middle.newest.map_or(0.0, |ask| {
+        measure_single_line_width(
+            painter,
+            &left_quote_job(ask, f32::INFINITY, middle.text_font, params.palette),
+        )
+    });
+
+    let ticks_geom = compute_ticks_geometry(lane.step_count(), zoom);
+    let ticks_width = ticks_geom.map_or(0.0, |g| g.total_width);
+    let count_galley_raw = (lane.step_count() > 0).then(|| {
+        let font = FontId::monospace((11.5 * zoom).max(8.5));
+        let label = format!("{} of {}", lane.done_count(), lane.step_count());
+        painter.layout_no_wrap(label, font, params.palette.dim_label)
+    });
+    let count_width = count_galley_raw.as_ref().map_or(0.0, |g| g.size().x);
+
+    let (word_galley_raw, word_color, status_text_owned) = match select_strip_lane_status(lane, middle.asked) {
+        StripLaneStatus::Asked(question) => {
+            let color = params.palette.accent;
+            let word = layout_semibold(painter, LABEL_ASKED_YOU, middle.asked_font, color);
+            (Some(word), Some(color), Some(format!("«{}»", question.text)))
+        }
+        StripLaneStatus::Fresh { state, text } => {
+            let color = lane_state_word_color(state, params.palette);
+            let word = layout_semibold(painter, lane_state_word(state), middle.asked_font, color);
+            (Some(word), Some(color), text.map(str::to_owned))
+        }
+        StripLaneStatus::TicksOnly => (None, None, None),
+    };
+    let word_width = word_galley_raw.as_ref().map_or(0.0, |g| g.size().x);
+    let text_natural = status_text_owned.as_deref().map_or(0.0, |text| {
+        painter
+            .layout_no_wrap(text.to_owned(), middle.asked_font.clone(), params.palette.soft_text)
+            .size()
+            .x
+    });
+
+    let plan = split_lane_middle_widths(&StripLaneRightMeasures {
+        middle_width: middle.middle_width,
+        zoom,
+        left_natural,
+        ticks_width,
+        count_width,
+        word_width,
+        text_natural,
+    });
+
+    let tick_marks = if plan.show_ticks {
+        lane.steps.iter().map(|step| step.mark).collect()
+    } else {
+        Vec::new()
+    };
+    let text_galley = if plan.text_width > 0.0 {
+        status_text_owned.as_deref().map(|text| {
+            painter.layout_job(single_line_elide_job(
+                text,
+                plan.text_width,
+                middle.asked_font,
+                params.palette.soft_text,
+            ))
+        })
+    } else {
+        None
+    };
+
+    #[cfg(not(test))]
+    let _ = word_color;
+
+    let cached = CachedStripLaneRight {
+        tick_marks,
+        ticks_geom: plan.show_ticks.then_some(ticks_geom).flatten(),
+        count_galley: plan.show_count.then_some(count_galley_raw).flatten(),
+        word_galley: plan.show_word.then_some(word_galley_raw).flatten(),
+        text_galley,
+        total_width: plan.right_total,
+        #[cfg(test)]
+        word_color: plan.show_word.then_some(word_color).flatten(),
+    };
+    (plan.left_max_width, plan.right_total, cached)
+}
+
 pub(super) fn sheet_layout_key(ui: &Ui, p: &SheetLayoutParams<'_>) -> SheetLayoutKey {
     let ppp = ui.ctx().pixels_per_point();
     SheetLayoutKey {
@@ -245,9 +446,12 @@ pub(super) fn build_sheet_layout(ui: &Ui, key: SheetLayoutKey, p: &SheetLayoutPa
         .max(MIN_CONTENT_WIDTH)
         .min(metrics.max_column_width);
 
+    let (two_columns, why_col_width, plan_col_width) =
+        sheet_column_widths(p.summary.lane.is_some(), content_width, zoom);
+
     let quote_pad_x = SHEET_QUOTE_PAD_X * zoom;
     let quote_pad_y = SHEET_QUOTE_PAD_Y * zoom;
-    let quote_inner_width = (content_width - quote_pad_x * 2.0).max(16.0);
+    let quote_inner_width = (why_col_width - quote_pad_x * 2.0).max(16.0);
 
     let painter = ui.painter();
     let heading_font = FontId::monospace((10.5 * zoom).max(8.5));
@@ -261,19 +465,12 @@ pub(super) fn build_sheet_layout(ui: &Ui, key: SheetLayoutKey, p: &SheetLayoutPa
         &quote_font,
         p.palette.quote_text,
     ));
-    let quote_box_size = vec2(content_width, quote_galley.size().y + quote_pad_y * 2.0);
+    let quote_box_size = vec2(why_col_width, quote_galley.size().y + quote_pad_y * 2.0);
 
-    let answers_galley = newest.answers.as_deref().map(|q| {
-        let mut job = egui::text::LayoutJob::default();
-        job.wrap.max_width = content_width;
-        job.append("to ", 0.0, TextFormat::simple(body_font.clone(), p.palette.dim_label));
-        job.append(
-            &format!("«{q}»"),
-            0.0,
-            TextFormat::simple(body_font.clone(), p.palette.soft_text),
-        );
-        painter.layout_job(job)
-    });
+    let answers_galley = newest
+        .answers
+        .as_deref()
+        .map(|q| layout_answers_galley(painter, q, why_col_width, &body_font, p.palette));
 
     let newest_loaded = (p.loaded_mask & 1) != 0;
     let go_to_message_galley = newest_loaded
@@ -282,7 +479,18 @@ pub(super) fn build_sheet_layout(ui: &Ui, key: SheetLayoutKey, p: &SheetLayoutPa
     let earlier = p.summary.earlier();
     let earlier_heading = (!earlier.is_empty())
         .then(|| painter.layout_no_wrap(LABEL_EARLIER.to_owned(), heading_font, p.palette.dim_label));
-    let earlier_rows = build_earlier_rows(painter, earlier, content_width, &body_font, p);
+    let earlier_rows = build_earlier_rows(painter, earlier, why_col_width, &body_font, p);
+
+    let plan_section = p.summary.lane.as_ref().map(|lane| {
+        build_plan_section(&PlanLayoutBuildParams {
+            painter,
+            lane,
+            width: plan_col_width,
+            zoom,
+            palette: p.palette,
+            resolved_theme: p.resolved_theme,
+        })
+    });
 
     let content_height = compute_sheet_content_height(
         pad_y,
@@ -294,6 +502,8 @@ pub(super) fn build_sheet_layout(ui: &Ui, key: SheetLayoutKey, p: &SheetLayoutPa
             go_to_message_galley: go_to_message_galley.as_ref(),
             earlier_heading: earlier_heading.as_ref(),
             earlier_rows: &earlier_rows,
+            plan_height: plan_section.as_ref().map(|plan| plan.total_height),
+            two_columns,
         },
     );
 
@@ -301,6 +511,8 @@ pub(super) fn build_sheet_layout(ui: &Ui, key: SheetLayoutKey, p: &SheetLayoutPa
         key,
         summary: Arc::clone(p.summary),
         content_width,
+        why_col_width,
+        two_columns,
         why_heading,
         quote_galley,
         quote_box_size,
@@ -310,6 +522,7 @@ pub(super) fn build_sheet_layout(ui: &Ui, key: SheetLayoutKey, p: &SheetLayoutPa
         newest_loaded,
         earlier_heading,
         earlier_rows,
+        plan_section,
         content_height,
     })
 }
@@ -368,6 +581,8 @@ struct SheetMeasuredParts<'a> {
     go_to_message_galley: Option<&'a Arc<Galley>>,
     earlier_heading: Option<&'a Arc<Galley>>,
     earlier_rows: &'a [CachedEarlierRow],
+    plan_height: Option<f32>,
+    two_columns: bool,
 }
 
 fn compute_sheet_content_height(pad_y: f32, zoom: f32, parts: &SheetMeasuredParts<'_>) -> f32 {
@@ -375,23 +590,31 @@ fn compute_sheet_content_height(pad_y: f32, zoom: f32, parts: &SheetMeasuredPart
     let section_gap = SHEET_SECTION_GAP * zoom;
     let row_gap = SHEET_ROW_GAP * zoom;
 
-    let mut height = pad_y + parts.why_heading.size().y + heading_gap + parts.quote_box_size.y;
+    let mut why_height = parts.why_heading.size().y + heading_gap + parts.quote_box_size.y;
     if let Some(ans) = parts.answers_galley {
-        height += heading_gap + ans.size().y;
+        why_height += heading_gap + ans.size().y;
     }
     if let Some(go) = parts.go_to_message_galley {
-        height += heading_gap + go.size().y;
+        why_height += heading_gap + go.size().y;
     }
+
+    let mut earlier_height = 0.0_f32;
     if let Some(heading) = parts.earlier_heading {
-        height += section_gap + heading.size().y + heading_gap;
+        earlier_height += section_gap + heading.size().y + heading_gap;
         for (idx, row) in parts.earlier_rows.iter().enumerate() {
             if idx > 0 {
-                height += row_gap;
+                earlier_height += row_gap;
             }
-            height += row.row_height;
+            earlier_height += row.row_height;
         }
     }
-    height + pad_y
+
+    let inner_height = match (parts.plan_height, parts.two_columns) {
+        (Some(plan_h), true) => (why_height + earlier_height).max(plan_h),
+        (Some(plan_h), false) => why_height + section_gap + plan_h + earlier_height,
+        (None, _) => why_height + earlier_height,
+    };
+    pad_y + inner_height + pad_y
 }
 
 fn left_quote_job(ask: &WhyAsk, max_width: f32, font: &FontId, palette: &WhyStripPalette) -> egui::text::LayoutJob {
@@ -448,7 +671,12 @@ fn asked_you_job(
     job
 }
 
-fn single_line_elide_job(text: &str, max_width: f32, font: &FontId, color: Color32) -> egui::text::LayoutJob {
+pub(super) fn single_line_elide_job(
+    text: &str,
+    max_width: f32,
+    font: &FontId,
+    color: Color32,
+) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::single_section(text.to_owned(), TextFormat::simple(font.clone(), color));
     job.wrap = egui::text::TextWrapping {
         max_width,
@@ -459,7 +687,7 @@ fn single_line_elide_job(text: &str, max_width: f32, font: &FontId, color: Color
     job
 }
 
-fn wrapped_text_job(text: &str, max_width: f32, font: &FontId, color: Color32) -> egui::text::LayoutJob {
+pub(super) fn wrapped_text_job(text: &str, max_width: f32, font: &FontId, color: Color32) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::single_section(text.to_owned(), TextFormat::simple(font.clone(), color));
     job.wrap.max_width = max_width;
     job
@@ -471,4 +699,37 @@ fn measure_single_line_width(painter: &egui::Painter, job: &egui::text::LayoutJo
 
 pub(super) fn summary_matches(cached: &Arc<WhySummary>, current: &Arc<WhySummary>) -> bool {
     Arc::ptr_eq(cached, current) || **cached == **current
+}
+
+fn layout_semibold(painter: &egui::Painter, text: &str, font: &FontId, color: Color32) -> Arc<Galley> {
+    let job = egui::text::LayoutJob::single_section(text.to_owned(), typeface::format(font, color, Weight::Semibold));
+    painter.layout_job(job)
+}
+
+fn sheet_column_widths(has_lane: bool, content_width: f32, zoom: f32) -> (bool, f32, f32) {
+    if has_lane && content_width >= SHEET_TWO_COL_MIN_WIDTH * zoom {
+        let usable = (content_width - SHEET_COL_GAP * zoom).max(MIN_CONTENT_WIDTH * 2.0);
+        let left_w = usable * (SHEET_LEFT_COL_WEIGHT / (SHEET_LEFT_COL_WEIGHT + SHEET_RIGHT_COL_WEIGHT));
+        (true, left_w, usable - left_w)
+    } else {
+        (false, content_width, content_width)
+    }
+}
+
+fn layout_answers_galley(
+    painter: &egui::Painter,
+    question: &str,
+    max_width: f32,
+    body_font: &FontId,
+    palette: &WhyStripPalette,
+) -> Arc<Galley> {
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = max_width;
+    job.append("to ", 0.0, TextFormat::simple(body_font.clone(), palette.dim_label));
+    job.append(
+        &format!("«{question}»"),
+        0.0,
+        TextFormat::simple(body_font.clone(), palette.soft_text),
+    );
+    painter.layout_job(job)
 }

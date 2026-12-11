@@ -703,9 +703,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   tables, person bubbles, lists, quotes, tool runs, question cards, decoded
   image embeds, compact failure states, unknown-kind chips, and the
   budget-bounded, fixed-point GPU texture cache (`ConversationImageCache`) via
-  `EmbedPainter`. `why_strip/` (`mod.rs`, `layout.rs`, `paint.rs`, and
-  `why_strip_tests.rs`) renders the cached 34-point session why strip and
-  overlay sheet above the list through `app/panels/conversation_why.rs`
+  `EmbedPainter`. `why_strip/` (`mod.rs`, `layout.rs`, `paint.rs`, `plan.rs`,
+  `why_strip_tests.rs`, and `plan_tests.rs`) renders the cached 34-point session
+  why strip and overlay sheet (including the lane progress ticks, state word,
+  and plan section) above the list through `app/panels/conversation_why.rs`
   (tested in `conversation_why_tests.rs` and called from
   `conversation_body.rs`), using the summary produced by
   `horizon_conversation::why` and `horizon_conversation::lane`.

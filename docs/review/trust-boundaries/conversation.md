@@ -1057,25 +1057,30 @@ sizing, and width-reflow scroll restore on local panels.
 
 ## Untrusted: terminal text in the session why strip
 
-`crates/horizon-ui/src/conversation_view/why_strip/` and
-`crates/horizon-ui/src/app/panels/conversation_why.rs` display a `WhySummary`
-derived from `ConversationDocument` blocks (local terminal output or synced
-blocks from a home workstation). The summary derivation, bounds, and
-deceptive-character sanitisation live in `crates/horizon-conversation/src/why.rs`
-(introduced in the earlier pull request). Every byte of text shown in the strip
-and overlay sheet comes from untrusted terminal input.
+`crates/horizon-ui/src/conversation_view/why_strip/` (`mod.rs`, `layout.rs`,
+`paint.rs`, and `plan.rs`) and `crates/horizon-ui/src/app/panels/conversation_why.rs`
+display a `WhySummary` (including `WhySummary::lane`) derived from
+`ConversationDocument` blocks (local terminal output or synced blocks from a
+home workstation). The summary derivation, bounds, and deceptive-character
+sanitisation live in `crates/horizon-conversation/src/why.rs` and
+`crates/horizon-conversation/src/lane.rs`. Every byte of text shown in the
+strip, plan ticks, `PLAN` section, and overlay sheet comes from untrusted
+terminal input.
 
 ## What the why strip guarantees
 
 - **Bounded, sanitised plain display text.** The strip UI displays only the
   bounded, display-escaped strings produced by
-  `crates/horizon-conversation/src/why.rs`. It renders all text as plain text
-  and never parses Markdown or HTML.
+  `crates/horizon-conversation/src/why.rs` and
+  `crates/horizon-conversation/src/lane.rs`. It renders all text (including lane
+  titles, plan steps, step notes, and `NOW` lines) as plain text and never
+  parses Markdown or HTML.
 - **Display-only with no side effects.** Neither `why_strip/` nor
   `conversation_why.rs` performs file or network I/O, starts threads, modifies
   `ConversationDocument` or sync wire messages, or writes bytes to a terminal.
   Jump links call only `ConversationView::scroll_to_block` with a `BlockId`,
-  and `NotLoaded` entries do nothing on click.
+  `NotLoaded` entries do nothing on click, and plan rows are not links or focus
+  stops.
 - **Off-UI-thread and cached work.** Local panels consume the summary that
   `ConversationWorker` builds off the UI thread. Remote panels cache the
   summary by `(node_id, remote_panel_id, stream_epoch, doc.revision,
