@@ -265,8 +265,8 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 77;
-pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 138;
+pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 78;
+pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 140;
 pub(crate) const G2_TICKETED_EXPECTED_LEN: usize = 28;
 
 /// Raw thread starts in all other workspace files:
@@ -572,6 +572,13 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
         2,
         SpawnClass::Ticketed,
         "agent model catalog refresh worker (PR 3)",
+    ),
+    (
+        "crates/horizon-core/src/sync/conversation/files/mod.rs",
+        "impl ConversationFileService / fn submit_request",
+        2,
+        SpawnClass::NotWindow,
+        "Device Sync home conversation sent-file open worker",
     ),
     (
         "crates/horizon-core/src/sync/conversation/pictures/worker.rs",

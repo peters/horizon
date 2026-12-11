@@ -909,6 +909,74 @@ did not get its stamp (`UNSTAMPED_RETRY_OFFSETS`).
   time limit for a stamp. If the worker thread cannot start, or stops because
   of a panic, no job runs and no stamp changes.
 
+## Conversation sent-file serving (`conversation-files-v1`)
+
+`crates/horizon-core/src/sync/conversation/files/` (`mod.rs` and `open.rs`) and
+`crates/horizon-core/src/sync/conversation/publisher/files.rs` validate, open,
+and stream agent-sent files from the home workstation off the UI thread with
+stop-and-wait chunking. `horizon-hub` relays these messages between capable
+`DeviceRole::Full` away devices and capable homes (`docs/review/trust-boundaries/sync-hub.md`).
+
+- **Untrusted input.** Every field of `ConversationFileRequest`,
+  `ConversationFileChunkAck`, and `ConversationFileCancel` from a paired device
+  through the hub is untrusted. Marker text in the panel transcript is also
+  untrusted: any program that the agent runs can print a sent-file marker, so a
+  marker grants no transfer right by itself.
+- **Document identity and `agent_sent_files` membership only, never a path.**
+  `ConversationFileRequest` carries no path or file name field. The home looks
+  up `(panel_id, stream_epoch, revision, block_id, embed_index)` inside the
+  panel's active document or bounded revision history
+  (`MAX_CONVERSATION_REVISION_HISTORY = 16`) for an actively subscribed
+  `subscriber_id`. It verifies that the target embed's exact `AssetRef` text is
+  present in `doc.agent_sent_files` of that revision (returning
+  `NotASentFile` otherwise, regardless of `EmbedKind`: a picture sent as a file
+  is served).
+- **Shared resolver, refuse list, and handle-based `fstat` checks.** The home
+  builds `ConversationAssetRoots` through `effective_asset_source` and
+  `roots_for_document` and opens the file through `open_resolved_asset` on a
+  bounded worker thread (`horizon-convo-file`, at most
+  `MAX_INFLIGHT_CONVERSATION_FILE_OPENS = 4` concurrent opens, `15 s` open
+  timeout). On the opened handle, before returning any bytes or size error, the
+  worker verifies:
+  1. The canonical path does not lie below any entry of the shared home refuse
+     list (`crate::sync::panel_file_refuse::refused_below_home`). The list
+     holds the state folders of Horizon, so the home also refuses a sent file
+     in the default upload folder of a panel.
+  2. `fstat` on the opened handle proves a regular file owned by the home
+     process user (`uid_matches`). An empty file is served as one `Ok` chunk
+     with no data and `total_size == 0`.
+  3. The size is at most `min(req.max_bytes, MAX_CONVERSATION_FILE_BYTES)`
+     (`256 MiB`); larger files return `TooLarge` with `total_size` clamped to
+     `MAX_CONVERSATION_FILE_TOO_LARGE_REPORTED_BYTES` (`256 MiB + 1`).
+  All other resolution, refuse-list, or owner failures return
+  uniform `Refused` with no path or detail on the wire. The home never logs a
+  path or file name at `info` level or above for this transfer.
+- **Stop-and-wait streaming, size-change guard, and bounded lifecycle.** Chunk
+  `seq = 0` is read on the open worker; later chunks (at most `256 KiB` each)
+  are read on `horizon-sync-pub` only after the matching
+  `ConversationFileChunkAck` (`seq`). Unknown requests, mismatched panel IDs,
+  and out-of-order `seq` acks are ignored (matching `PanelFileNodeService`).
+  Each read checks the opened handle's `fstat` size before and after reading; a
+  file that shrinks or grows between chunks ends immediately with `Refused` and
+  never sends a `last` chunk of wrong size. At most
+  `MAX_CONVERSATION_FILE_TRANSFERS = 8` transfers (opening plus active) may run
+  at a time across all subscribers (`RateLimited` above the bound), with a
+  `30 s` idle timeout between chunks and a `30 min` total lifetime limit
+  (`TimedOut`). `ConversationFileCancel`, unsubscribe, panel close, epoch
+  rotation, and session reset end affected transfers and close their open
+  handles.
+- **Role enforcement and no home toggle.** The home does not receive the
+  subscriber's `DeviceRole` (it sees only the hub-assigned `subscriber_id`).
+  Just as for `panel-file-fetch-v1`, the hub enforces `DeviceRole::Full` in
+  `crates/horizon-hub/src/conversation/files.rs`. The home declares
+  `conversation-files-v1` whenever
+  `conversation-v1` is enabled, with no separate home toggle, because a
+  `DeviceRole::Full` away device can already type into the home's terminals.
+- **Not guaranteed.** The home does not scan or filter file contents for
+  malware or secrets outside the refuse list. In-place writes to the same open
+  file that keep its length unchanged can still alter unread bytes before a
+  later chunk is read.
+
 ## Repository clone on the home (`repo-clone-v1`)
 
 `crates/horizon-core/src/sync/repo_clone_node.rs` and

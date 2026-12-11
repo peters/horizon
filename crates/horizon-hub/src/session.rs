@@ -28,9 +28,10 @@ use crate::browser::{
 };
 use crate::conversation::{
     ConversationSlotState, flush_pending_node_control, flush_pending_resyncs_for_session, handle_conversation_delta,
-    handle_conversation_fallback, handle_conversation_full, handle_conversation_picture_cancel,
-    handle_conversation_picture_chunk, handle_conversation_picture_request, handle_conversation_resync,
-    handle_conversation_subscribe, handle_conversation_unsubscribe,
+    handle_conversation_fallback, handle_conversation_file_cancel, handle_conversation_file_chunk,
+    handle_conversation_file_chunk_ack, handle_conversation_file_request, handle_conversation_full,
+    handle_conversation_picture_cancel, handle_conversation_picture_chunk, handle_conversation_picture_request,
+    handle_conversation_resync, handle_conversation_subscribe, handle_conversation_unsubscribe,
     on_client_disconnect as on_conversation_client_disconnect, on_node_disconnect as on_conversation_node_disconnect,
     sync_node_conversation_subscriptions,
 };
@@ -812,7 +813,11 @@ fn dispatch_payload(
         | EnvelopePayload::ConversationFallback(_)
         | EnvelopePayload::ConversationPictureRequest(_)
         | EnvelopePayload::ConversationPictureChunk(_)
-        | EnvelopePayload::ConversationPictureCancel(_) => {
+        | EnvelopePayload::ConversationPictureCancel(_)
+        | EnvelopePayload::ConversationFileRequest(_)
+        | EnvelopePayload::ConversationFileChunk(_)
+        | EnvelopePayload::ConversationFileChunkAck(_)
+        | EnvelopePayload::ConversationFileCancel(_) => {
             return dispatch_conversation_payload(st, cid, owned, payload);
         }
         other => return dispatch_network_share_payload(st, cid, owned, other),
@@ -837,6 +842,14 @@ fn dispatch_conversation_payload(st: &mut HubState, cid: u64, owned: Option<&str
             handle_conversation_picture_chunk(st, owned, chunk, Instant::now())
         }
         EnvelopePayload::ConversationPictureCancel(cancel) => handle_conversation_picture_cancel(st, cid, &cancel),
+        EnvelopePayload::ConversationFileRequest(req) => handle_conversation_file_request(st, cid, req, Instant::now()),
+        EnvelopePayload::ConversationFileChunk(chunk) => {
+            handle_conversation_file_chunk(st, owned, chunk, Instant::now())
+        }
+        EnvelopePayload::ConversationFileChunkAck(ack) => {
+            handle_conversation_file_chunk_ack(st, cid, ack, Instant::now())
+        }
+        EnvelopePayload::ConversationFileCancel(cancel) => handle_conversation_file_cancel(st, cid, &cancel),
         _ => true,
     }
 }
