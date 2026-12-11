@@ -560,9 +560,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-31** Send one line, then three lines. Result: in the Terminal view, the
   agent got the one line, and then the three lines as one paste.
 - **CV-32** Attach a PNG with the picker, drop a PDF on the panel and paste an
-  image from the clipboard. Try an 11th file and a file above 20 MB. Result:
-  three tiles show progress and then are ready. The two other files are
-  refused with a message.
+  image from the clipboard (repeat on a local panel and on an away mirror panel).
+  Try an 11th file and a file above 20 MB. Result: each picture tile shows a
+  decoded thumbnail in the fixed 56 by 56 point tile with no layout shift, the
+  PDF tile shows `PDF`, and the two refused files show an inline message. Click
+  a picture tile outside its remove button. Result: the picture preview modal
+  opens with the full picture. Press `Esc` and then repeat with a click outside
+  the modal. Result: the preview closes and focus returns to the composer field
+  with the draft and tiles unchanged. Click the remove button on one tile.
+  Result: the tile is removed and the preview does not open.
 - **CV-33** Send `What is in these files?` with the three files. Result: the
   agent reads each file.
 - **CV-34** Type `/`. Result: the command list of the agent opens. Choose one

@@ -28,6 +28,7 @@
 //! returned as [`ComposerAction`] values in [`ComposerOutput::actions`] or from
 //! [`ComposerWidgetState::offer_dropped_files`].
 
+mod attachments;
 mod drops;
 mod focus_height;
 mod frame;
@@ -44,13 +45,16 @@ mod tests;
 
 use egui::{Id, Margin, Rect, Ui};
 use horizon_conversation::{
-    AgentKind, AgentState, ComposerAction, ComposerDraft, ComposerError, ImageAttachmentData, PermissionPrompt,
-    PromptHistory, Question,
+    AgentKind, AgentState, ComposerAction, ComposerAttachment, ComposerDraft, ComposerError, ImageAttachmentData,
+    PermissionPrompt, PromptHistory, Question,
 };
 use horizon_core::sync::SyncAgentModelCatalog;
 pub use horizon_core::{ModelChipState, ModelSelection};
 use horizon_core::{ModelSwitchRefusal, PanelAgentState, model_switch_state_refusal, plan_composer_messages};
 
+pub use self::attachments::AttachmentTileCacheState;
+#[cfg(test)]
+pub(crate) use self::attachments::{AttachmentTileVisual, attachment_remove_rect, cover_uv, tile_visual_for};
 use self::drops::validate_dropped_files;
 pub use self::drops::{ComposerDropRefusal, DroppedFileOffer};
 #[cfg(test)]
@@ -111,6 +115,10 @@ pub struct ComposerWidgetState {
     last_model_chip_screen_rect: Option<Rect>,
     #[cfg(test)]
     last_field_screen_rect: Option<Rect>,
+    #[cfg(test)]
+    last_attachment_tile_screen_rects: Vec<Rect>,
+    #[cfg(test)]
+    last_attachment_remove_screen_rects: Vec<Option<Rect>>,
     accepts_input: bool,
     last_caret_activity: Option<f64>,
     height: ComposerHeightState,
@@ -152,6 +160,10 @@ impl ComposerWidgetState {
             last_model_chip_screen_rect: None,
             #[cfg(test)]
             last_field_screen_rect: None,
+            #[cfg(test)]
+            last_attachment_tile_screen_rects: Vec::new(),
+            #[cfg(test)]
+            last_attachment_remove_screen_rects: Vec::new(),
             accepts_input: true,
             last_caret_activity: None,
             height: ComposerHeightState::new(),
@@ -165,6 +177,18 @@ impl ComposerWidgetState {
     #[must_use]
     pub fn submit_error(&self) -> Option<&str> {
         self.submit_error.as_deref()
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn last_attachment_tile_screen_rects(&self) -> &[Rect] {
+        &self.last_attachment_tile_screen_rects
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn last_attachment_remove_screen_rects(&self) -> &[Option<Rect>] {
+        &self.last_attachment_remove_screen_rects
     }
 
     /// Record an inline refusal or submit error message to display in the composer.
@@ -498,6 +522,9 @@ pub struct ComposerProps<'a> {
     /// Font size and line height of the composer text field when `frame_layout`
     /// is `None`. When `frame_layout` is `Some`, its `field_text` wins.
     pub field_text: FieldText,
+    /// Per-attachment thumbnail cache states supplied by the host, aligned by
+    /// index with [`ComposerDraft::attachments`].
+    pub attachment_thumbs: &'a [AttachmentTileCacheState],
 }
 
 impl<'a> ComposerProps<'a> {
@@ -527,6 +554,7 @@ impl<'a> ComposerProps<'a> {
             panel_height: None,
             frame_layout: None,
             field_text: FieldText::DEFAULT,
+            attachment_thumbs: &[],
         }
     }
 }
@@ -558,6 +586,9 @@ pub struct ComposerOutput {
     /// Rendered composer drop target rectangle in viewport-local egui points
     /// (same value stored in [`ComposerWidgetState::last_drop_rect`]).
     pub drop_rect: Option<Rect>,
+    /// Staged image attachment whose tile was clicked to open the full picture
+    /// preview modal, if any.
+    pub preview_attachment: Option<ComposerAttachment>,
     /// Screen rectangle of the primary Send/Stop button, used in UI tests.
     #[cfg(test)]
     pub(crate) primary_button_rect: Option<Rect>,
@@ -573,6 +604,12 @@ pub struct ComposerOutput {
     /// Vertical scroll offset of the multiline text field, used in UI tests.
     #[cfg(test)]
     pub(crate) scroll_offset_y: f32,
+    /// Rendered attachment tile rectangles, aligned with [`ComposerDraft::attachments`].
+    #[cfg(test)]
+    pub(crate) attachment_tile_rects: Vec<Rect>,
+    /// Rendered attachment remove-button rectangles, aligned with [`ComposerDraft::attachments`].
+    #[cfg(test)]
+    pub(crate) attachment_remove_rects: Vec<Option<Rect>>,
 }
 
 /// Render the conversation composer and collect [`ComposerAction`]s.

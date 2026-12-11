@@ -590,6 +590,9 @@ until validated.
   single-quoted by `format_attachment_ref`. At most 10 files of at most 20 MiB
   each are accepted, and file size checks run off the UI thread. Clipboard
   images reuse `ClipboardImages` to write private PNGs off the UI thread.
+  Picture attachment thumbnails and full previews decode off the UI thread
+  through the shared `ConversationImageWorker`, confined strictly to the
+  panel's staged `attached_files` and `MAX_CONVERSATION_ASSET_BYTES`.
 - **Single total write decision and checked multi-step writes.** Every PTY
   write from the composer passes through `plan_composer_action_with_prompt`,
   which matches exhaustively over `PanelAgentState`, `QuestionCardForm`,

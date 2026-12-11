@@ -1,3 +1,4 @@
+mod attachment_thumbnails;
 mod drops;
 mod field_text;
 mod focus_height;

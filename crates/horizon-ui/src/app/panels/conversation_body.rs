@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use egui::{Align, Layout, Rect, Ui, UiBuilder, pos2};
-use horizon_conversation::ComposerAction;
+use horizon_conversation::{ComposerAction, ComposerAttachment};
 use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::sync::{RemoteConversationStatus, SyncAgentModelCatalog, SyncSubscriber};
@@ -42,8 +42,11 @@ use composer::{
     COMPOSER_BOTTOM_MARGIN, COMPOSER_TOP_GAP, ComposerShowInput, clamp_reserved_composer_height,
     composer_inner_horizontal_bounds, show_conversation_composer,
 };
-use images::show_conversation_list_with_images;
-pub(crate) use images::{ConversationEmbedOpener, PanelConversationImageCache, default_conversation_embed_opener};
+pub(crate) use images::{
+    ConversationEmbedOpener, PanelComposerAttachmentImageCache, PanelConversationImageCache,
+    default_conversation_embed_opener,
+};
+use images::{resolve_composer_attachment_thumbs, show_conversation_list_with_images};
 use input::{filter_terminal_nav_key_events, handle_conversation_actions, primary_press_inside};
 
 impl HorizonApp {
@@ -87,6 +90,7 @@ pub(super) enum ConversationBodyOutcome {
     Rendered {
         clicked: bool,
         composer_actions: Vec<ComposerAction>,
+        preview_attachment: Option<ComposerAttachment>,
         agent_state: PanelAgentState,
     },
 }
@@ -111,6 +115,7 @@ pub(super) fn show_conversation_body(
     model_change: Option<&ModelChangeState>,
     worker: &ConversationWorker,
     image_caches: &mut HashMap<PanelId, PanelConversationImageCache>,
+    composer_image_caches: &mut HashMap<PanelId, PanelComposerAttachmentImageCache>,
     image_worker: &ConversationImageWorker,
     embed_opener: &ConversationEmbedOpener,
     repaint_hook: &RepaintHook,
@@ -360,6 +365,15 @@ pub(super) fn show_conversation_body(
         );
     }
 
+    let attachment_thumbs = resolve_composer_attachment_thumbs(
+        ui,
+        panel.id,
+        &composer.draft.attachments,
+        composer_image_caches,
+        image_worker,
+        repaint_hook,
+        frame_index,
+    );
     let composer_wanted_focus = composer.wants_focus();
     let composer_output = show_conversation_composer(
         ui,
@@ -387,6 +401,7 @@ pub(super) fn show_conversation_body(
             planned_layout,
             clicked_composer,
             preserve_composer_focus,
+            attachment_thumbs: &attachment_thumbs,
         },
     );
 
@@ -444,6 +459,7 @@ pub(super) fn show_conversation_body(
     ConversationBodyOutcome::Rendered {
         clicked: clicked || why_frame.press_in_ui(),
         composer_actions: composer_output.actions,
+        preview_attachment: composer_output.preview_attachment,
         agent_state,
     }
 }

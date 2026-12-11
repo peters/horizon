@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{Align, Layout, UiBuilder};
-use horizon_conversation::ComposerAction;
+use horizon_conversation::{ComposerAction, ComposerAttachment};
 use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::sync::SyncAgentModelCatalog;
@@ -24,7 +24,8 @@ use crate::theme;
 use super::super::HorizonApp;
 use super::super::shortcut_inventory::{global_shortcut_bindings, ssh_reconnect_shortcut_conflicts};
 use super::conversation_body::{
-    ConversationBodyOutcome, ConversationEmbedOpener, PanelConversationImageCache, show_conversation_body,
+    ConversationBodyOutcome, ConversationEmbedOpener, PanelComposerAttachmentImageCache, PanelConversationImageCache,
+    show_conversation_body,
 };
 use super::layout::panel_content_layout;
 use super::session_rebind::session_picker_panel;
@@ -63,6 +64,7 @@ pub(super) struct PanelBodyContext<'a> {
 
 pub(super) struct PendingComposerFrameActions {
     pub(super) actions: Vec<ComposerAction>,
+    pub(super) preview_attachment: Option<ComposerAttachment>,
     pub(super) agent_state: PanelAgentState,
 }
 
@@ -76,6 +78,7 @@ pub(super) struct ConversationBodyContext<'a> {
     pub(super) model_change: Option<ModelChangeState>,
     pub(super) worker: &'a ConversationWorker,
     pub(super) image_caches: &'a mut HashMap<PanelId, PanelConversationImageCache>,
+    pub(super) composer_image_caches: &'a mut HashMap<PanelId, PanelComposerAttachmentImageCache>,
     pub(super) image_worker: &'a ConversationImageWorker,
     pub(super) embed_opener: &'a ConversationEmbedOpener,
     pub(super) repaint_hook: &'a RepaintHook,
@@ -151,6 +154,7 @@ pub(super) fn show_panel_body_contents(
                 && let ConversationBodyOutcome::Rendered {
                     clicked,
                     composer_actions,
+                    preview_attachment,
                     agent_state,
                 } = show_conversation_body(
                     ui,
@@ -167,6 +171,7 @@ pub(super) fn show_panel_body_contents(
                     conv.model_change.as_ref(),
                     conv.worker,
                     conv.image_caches,
+                    conv.composer_image_caches,
                     conv.image_worker,
                     conv.embed_opener,
                     conv.repaint_hook,
@@ -182,9 +187,10 @@ pub(super) fn show_panel_body_contents(
                 if let Some(scroll_state) = body_context.terminal_scroll_state {
                     scroll_state.note_non_terminal_view();
                 }
-                if !composer_actions.is_empty() {
+                if !composer_actions.is_empty() || preview_attachment.is_some() {
                     *conv.pending_actions = Some(PendingComposerFrameActions {
                         actions: composer_actions,
+                        preview_attachment,
                         agent_state,
                     });
                 }
@@ -276,7 +282,7 @@ impl HorizonApp {
         !ssh_reconnect_shortcut_conflicts(&self.shortcuts, self.template_config.features.conversation_view)
     }
 
-    pub(super) fn ensure_conversation_repaint_hook(&mut self, ctx: &egui::Context) -> RepaintHook {
+    pub(in crate::app) fn ensure_conversation_repaint_hook(&mut self, ctx: &egui::Context) -> RepaintHook {
         Arc::clone(self.conversation_repaint_hook.get_or_insert_with(|| {
             let repaint_ctx = ctx.clone();
             Arc::new(move || repaint_ctx.request_repaint())
@@ -392,6 +398,8 @@ impl HorizonApp {
                             };
                             let conversation_frame_index = self.panel_render_caches.conversation_frame_index;
                             let conversation_image_caches = &mut self.panel_render_caches.conversation_image_caches;
+                            let composer_attachment_image_caches =
+                                &mut self.panel_render_caches.composer_attachment_image_caches;
                             let conversation_image_worker = &self.conversation_image_worker;
                             let conversation_embed_opener = &self.conversation_embed_opener;
                             let remote_sync_key = self.sync.remote_panel_key(panel_id);
@@ -431,6 +439,7 @@ impl HorizonApp {
                                         model_change,
                                         worker: &self.conversation_worker,
                                         image_caches: conversation_image_caches,
+                                        composer_image_caches: composer_attachment_image_caches,
                                         image_worker: conversation_image_worker,
                                         embed_opener: conversation_embed_opener,
                                         repaint_hook,
@@ -481,6 +490,9 @@ impl HorizonApp {
                         }
                         if let Some(pending) = pending_composer_actions {
                             self.execute_composer_actions(ui.ctx(), panel_id, pending.actions, pending.agent_state);
+                            if let Some(attachment) = pending.preview_attachment {
+                                self.open_composer_attachment_preview(ui.ctx(), panel_id, attachment);
+                            }
                         }
                         self.finish_terminal_pasted_path_out(ui.ctx(), panel_id, pasted_path_out);
                         if input_blocked_triggered {

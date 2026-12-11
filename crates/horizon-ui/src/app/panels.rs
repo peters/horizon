@@ -27,7 +27,8 @@ mod conversation_paging;
 mod conversation_why;
 mod remote_conversation_images;
 pub(crate) use conversation_body::{
-    ConversationEmbedOpener, PanelConversationImageCache, default_conversation_embed_opener,
+    ConversationEmbedOpener, PanelComposerAttachmentImageCache, PanelConversationImageCache,
+    default_conversation_embed_opener,
 };
 mod details_drawer;
 pub(super) use details_drawer::DetailsDrawerState;
@@ -592,6 +593,8 @@ impl HorizonApp {
                         let conversation_views = &mut self.panel_render_caches.conversation_views;
                         let conversation_composers = &mut self.panel_render_caches.conversation_composers;
                         let conversation_image_caches = &mut self.panel_render_caches.conversation_image_caches;
+                        let composer_attachment_image_caches =
+                            &mut self.panel_render_caches.composer_attachment_image_caches;
                         let conversation_frame_index = self.panel_render_caches.conversation_frame_index;
                         let browser_ui_state = &mut self.panel_render_caches.browser_ui_state;
                         let device_ui_state = &mut self.panel_render_caches.device_ui_state;
@@ -656,6 +659,7 @@ impl HorizonApp {
                                         model_change,
                                         worker: conversation_worker,
                                         image_caches: conversation_image_caches,
+                                        composer_image_caches: composer_attachment_image_caches,
                                         image_worker: conversation_image_worker,
                                         embed_opener: conversation_embed_opener,
                                         repaint_hook,
@@ -708,6 +712,9 @@ impl HorizonApp {
                         }
                         if let Some(pending) = pending_composer_actions {
                             self.execute_composer_actions(ui.ctx(), panel_id, pending.actions, pending.agent_state);
+                            if let Some(attachment) = pending.preview_attachment {
+                                self.open_composer_attachment_preview(ui.ctx(), panel_id, attachment);
+                            }
                         }
                         self.finish_terminal_pasted_path_out(ui.ctx(), panel_id, pasted_path_out);
                         if input_blocked_triggered {

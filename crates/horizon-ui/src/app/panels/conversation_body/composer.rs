@@ -9,7 +9,7 @@ use horizon_core::sync::SyncAgentModelCatalog;
 use horizon_core::{ModelChangeState, Panel, PanelAgentState, chip_state, current_label, effective_selection};
 
 use crate::conversation_composer::{
-    self, ComposerFrameLayout, ComposerOutput, ComposerProps, ComposerWidgetState, FieldText,
+    self, AttachmentTileCacheState, ComposerFrameLayout, ComposerOutput, ComposerProps, ComposerWidgetState, FieldText,
 };
 
 /// Minimum upper bound for the composer reservation clamp on short panels.
@@ -59,6 +59,7 @@ pub(super) struct ComposerShowInput<'a> {
     pub(super) planned_layout: ComposerFrameLayout,
     pub(super) clicked_composer: bool,
     pub(super) preserve_composer_focus: bool,
+    pub(super) attachment_thumbs: &'a [AttachmentTileCacheState],
 }
 
 pub(super) fn show_conversation_composer(
@@ -89,6 +90,7 @@ pub(super) fn show_conversation_composer(
         planned_layout,
         clicked_composer,
         preserve_composer_focus,
+        attachment_thumbs,
     } = input;
     let screen_model_label = panel.conversation().model_info().map(ModelInfo::display_label);
     let combined_model_label = current_label(screen_model_label.as_deref(), model_in_use, model_catalog);
@@ -119,6 +121,7 @@ pub(super) fn show_conversation_composer(
         panel_height: Some(body_rect.height()),
         frame_layout: Some(planned_layout),
         field_text,
+        attachment_thumbs,
     };
 
     let composer_inner_rect = Rect::from_min_max(
