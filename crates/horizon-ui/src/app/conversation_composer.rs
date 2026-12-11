@@ -36,9 +36,30 @@ pub(in crate::app) struct StagedAttachmentResult {
     outcome: Result<usize, String>,
 }
 
+struct AttachmentStageRequest {
+    panel_id: PanelId,
+    path: PathBuf,
+    repaint_ctx: Context,
+}
+
+fn validate_attachment_file(path: &Path) -> Result<usize, String> {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => usize::try_from(meta.len()).map_err(|_| {
+            format!(
+                "attachment size exceeds limit of {} bytes",
+                ComposerLimits::MAX_ATTACHMENT_BYTES
+            )
+        }),
+        Ok(_) => Err("only regular files can be attached".to_owned()),
+        Err(err) => Err(format!("cannot read attachment: {err}")),
+    }
+}
+
 /// Non-blocking file-size validator for composer attachments so the UI thread
-/// never performs `std::fs::metadata`.
+/// never performs `std::fs::metadata`. A single lazy worker thread processes
+/// requests in FIFO order so multi-file drops keep their dropped tile order.
 pub(in crate::app) struct ComposerAttachmentStager {
+    work_tx: Option<Sender<AttachmentStageRequest>>,
     tx: Sender<StagedAttachmentResult>,
     rx: Receiver<StagedAttachmentResult>,
 }
@@ -52,38 +73,53 @@ impl Default for ComposerAttachmentStager {
 impl ComposerAttachmentStager {
     pub(in crate::app) fn new() -> Self {
         let (tx, rx) = mpsc::channel();
-        Self { tx, rx }
+        Self { work_tx: None, tx, rx }
     }
 
-    pub(in crate::app) fn enqueue(&self, ctx: &Context, panel_id: PanelId, path: PathBuf) {
-        let tx = self.tx.clone();
-        let repaint_ctx = ctx.clone();
-        let spawned = std::thread::Builder::new()
-            .name("horizon-composer-attach".to_owned())
-            .spawn(move || {
-                let outcome = match std::fs::metadata(&path) {
-                    Ok(meta) if meta.is_file() => usize::try_from(meta.len()).map_err(|_| {
-                        format!(
-                            "attachment size exceeds limit of {} bytes",
-                            ComposerLimits::MAX_ATTACHMENT_BYTES
-                        )
-                    }),
-                    Ok(_) => Err("only regular files can be attached".to_owned()),
-                    Err(err) => Err(format!("cannot read attachment: {err}")),
-                };
-                let _ = tx.send(StagedAttachmentResult {
-                    panel_id,
-                    path,
-                    outcome,
+    pub(in crate::app) fn enqueue(&mut self, ctx: &Context, panel_id: PanelId, path: PathBuf) {
+        if self.work_tx.is_none() {
+            let (work_tx, work_rx) = mpsc::channel::<AttachmentStageRequest>();
+            let tx = self.tx.clone();
+            let spawned = std::thread::Builder::new()
+                .name("horizon-composer-attach".to_owned())
+                .spawn(move || {
+                    while let Ok(request) = work_rx.recv() {
+                        let outcome = validate_attachment_file(&request.path);
+                        let _ = tx.send(StagedAttachmentResult {
+                            panel_id: request.panel_id,
+                            path: request.path,
+                            outcome,
+                        });
+                        request.repaint_ctx.request_repaint();
+                    }
                 });
-                repaint_ctx.request_repaint();
-            });
-        if let Err(err) = spawned {
-            tracing::warn!(%err, "failed to spawn composer attachment worker");
+            match spawned {
+                Ok(_) => self.work_tx = Some(work_tx),
+                Err(err) => {
+                    tracing::warn!(%err, "failed to spawn composer attachment worker");
+                    let _ = self.tx.send(StagedAttachmentResult {
+                        panel_id,
+                        path: PathBuf::new(),
+                        outcome: Err(format!("cannot validate attachment: {err}")),
+                    });
+                    ctx.request_repaint();
+                    return;
+                }
+            }
+        }
+        let request = AttachmentStageRequest {
+            panel_id,
+            path,
+            repaint_ctx: ctx.clone(),
+        };
+        if let Some(work_tx) = &self.work_tx
+            && work_tx.send(request).is_err()
+        {
+            self.work_tx = None;
             let _ = self.tx.send(StagedAttachmentResult {
                 panel_id,
                 path: PathBuf::new(),
-                outcome: Err(format!("cannot validate attachment: {err}")),
+                outcome: Err("composer attachment worker stopped unexpectedly".to_owned()),
             });
             ctx.request_repaint();
         }
