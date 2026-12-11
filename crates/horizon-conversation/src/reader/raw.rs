@@ -10,6 +10,7 @@ use super::input::{
     CellAttributes, ReaderLimits, StyleRun, TerminalColor, TerminalLine, clamp_utf8, find_line_runs, opt_arc_eq,
 };
 use super::layout::{CODE_MARK, QUOTE_BAR, preferred_prose_color, prose_word_starts_runs};
+use super::wrap::is_pipe_table_row;
 
 /// Raw conversation document emitted by a terminal reader pass.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -137,7 +138,26 @@ impl RawParagraph {
         quoted: bool,
         reference: Option<TerminalColor>,
     ) -> Self {
-        let is_prose = !text.starts_with(CODE_MARK) && !text.starts_with('|');
+        Self::new_with_kind(
+            text,
+            terminal_line,
+            quoted,
+            !quoted && is_pipe_table_row(text),
+            reference,
+        )
+    }
+
+    /// Create a paragraph with explicit `is_table` classification so wrapped
+    /// prose continuations starting with `|` keep prose inline styling.
+    #[must_use]
+    pub(crate) fn new_with_kind(
+        text: &str,
+        terminal_line: Option<&TerminalLine>,
+        quoted: bool,
+        is_table: bool,
+        reference: Option<TerminalColor>,
+    ) -> Self {
+        let is_prose = !text.starts_with(CODE_MARK) && !is_table;
         let bounded_depth = if is_prose {
             clamp_nesting_depth(text, quoted)
         } else {

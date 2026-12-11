@@ -13,7 +13,6 @@ use horizon_conversation::{
 use horizon_core::sync::{SyncAgentEffortOption, SyncAgentModelCatalog, SyncAgentModelOption, SyncPanelKind};
 use horizon_core::{MAX_CATALOG_LABEL_CHARS, ModelChipState, ModelSelection};
 
-use super::super::focus_height::{FOCUSED_MIN_FIELD_HEIGHT, MAX_FIELD_HEIGHT, REST_FIELD_HEIGHT};
 use super::super::{
     ComposerFrameLayout, ComposerLayoutInput, ComposerOutput, ComposerProps, ComposerWidgetState, show,
 };
@@ -181,6 +180,7 @@ impl PanelHarness {
                                     panel_height: body.height(),
                                     composer_width: body.width() - 24.0,
                                     file_drop_hovered: props.file_drop_hovered,
+                                    field_text: props.field_text,
                                 },
                             );
                             let reserved_h =
@@ -318,10 +318,13 @@ fn assert_anchor_one_and_eight_for_theme(
     props.model_selection = Some(selection);
     props.model_chip = Some(chip);
 
-    // 1. Unfocused empty field (1 line = 21 pt): open picker via press, hold, release.
+    let rest_h = props.field_text.line_height;
+    let max_h = 8.0 * props.field_text.line_height;
+
+    // 1. Unfocused empty field (1 line): open picker via press, hold, release.
     h.composer.release_focus(&h.ctx);
     let rest = h.settle(viewport, panel, &mut props);
-    assert!((rest.output.field_height - REST_FIELD_HEIGHT).abs() < 0.01);
+    assert!((rest.output.field_height - rest_h).abs() < 0.01);
     let chip_1 = rest.output.model_chip_rect.expect("1-line chip rect");
 
     for (phase, evs) in [
@@ -331,7 +334,7 @@ fn assert_anchor_one_and_eight_for_theme(
     ] {
         let f = h.step(viewport, panel, true, evs, &mut props);
         assert!(
-            (f.output.field_height - REST_FIELD_HEIGHT).abs() < 0.01,
+            (f.output.field_height - rest_h).abs() < 0.01,
             "{theme:?} {phase}: field jumped from 1 line to {}",
             f.output.field_height
         );
@@ -342,7 +345,7 @@ fn assert_anchor_one_and_eight_for_theme(
     }
     assert!(h.composer.model_picker_open());
     let open_1 = h.settle(viewport, panel, &mut props);
-    assert!((open_1.output.field_height - REST_FIELD_HEIGHT).abs() < 0.01);
+    assert!((open_1.output.field_height - rest_h).abs() < 0.01);
     let field_1 = open_1.output.field_rect.expect("1-line field rect");
     let popup_1 = h.composer.model_picker_rect().expect("1-line popup rect");
     assert_rect_inside_panel(popup_1, panel, &format!("{theme:?} 1-line"));
@@ -353,20 +356,20 @@ fn assert_anchor_one_and_eight_for_theme(
     assert!(!h.composer.model_picker_open());
     assert!(h.composer.has_focus(&h.ctx));
 
-    // 2. Grow field to 8 lines (168 pt): open picker -> popup rises above 8-line field and never covers caret.
+    // 2. Grow field to 8 lines: open picker -> popup rises above 8-line field and never covers caret.
     let eight_lines = (1..=8)
         .map(|n| format!("Tide station line {n}"))
         .collect::<Vec<_>>()
         .join("\n");
     h.composer.draft.set_text(eight_lines).expect("valid");
     let grown = h.settle(viewport, panel, &mut props);
-    assert!((grown.output.field_height - MAX_FIELD_HEIGHT).abs() < 0.01);
+    assert!((grown.output.field_height - max_h).abs() < 0.01);
     let chip_8 = grown.output.model_chip_rect.expect("8-line chip rect");
 
     let _ = h.step(viewport, panel, true, click_events(chip_8.center()), &mut props);
     assert!(h.composer.model_picker_open());
     let open_8 = h.settle(viewport, panel, &mut props);
-    assert!((open_8.output.field_height - MAX_FIELD_HEIGHT).abs() < 0.01);
+    assert!((open_8.output.field_height - max_h).abs() < 0.01);
     let field_8 = open_8.output.field_rect.expect("8-line field rect");
     let popup_8 = h.composer.model_picker_rect().expect("8-line popup rect");
     assert_rect_inside_panel(popup_8, panel, &format!("{theme:?} 8-line"));
@@ -416,9 +419,10 @@ fn assert_no_flicker_for_close_mode(
     props.model_selection = Some(selection);
     props.model_chip = Some(chip);
 
+    let focused_min_h = 3.0 * props.field_text.line_height;
     let initial = h.settle(viewport, panel, &mut props);
     assert!(h.composer.has_focus(&h.ctx));
-    assert!((initial.output.field_height - FOCUSED_MIN_FIELD_HEIGHT).abs() < 0.01);
+    assert!((initial.output.field_height - focused_min_h).abs() < 0.01);
     let base_comp_h = initial.comp_rect.height();
     let chip_pos = initial.output.model_chip_rect.expect("chip").center();
     let settles_before = h.composer.reservation_settle_repaint_count();
@@ -426,11 +430,11 @@ fn assert_no_flicker_for_close_mode(
 
     let check_no_flicker = |frame: &PanelSplitFrame, step: &str| {
         assert!(
-            (frame.planned.field.height - FOCUSED_MIN_FIELD_HEIGHT).abs() < 0.01,
+            (frame.planned.field.height - focused_min_h).abs() < 0.01,
             "{close_mode}/{step}"
         );
         assert!(
-            (frame.output.field_height - FOCUSED_MIN_FIELD_HEIGHT).abs() < 0.01,
+            (frame.output.field_height - focused_min_h).abs() < 0.01,
             "{close_mode}/{step}"
         );
         assert!(
@@ -589,7 +593,7 @@ fn zero_idle_repaints_with_picker_closed_and_open_and_longest_chip_keeps_height_
     assert!(h.composer.model_picker_open());
 
     let settled_open = h.settle(viewport, wide_panel, &mut props);
-    assert!((settled_open.output.field_height - FOCUSED_MIN_FIELD_HEIGHT).abs() < 0.01);
+    assert!((settled_open.output.field_height - 3.0 * props.field_text.line_height).abs() < 0.01);
     assert!((settled_open.actual_reserved - settled_open.reserved_h).abs() < 0.5);
 
     let settles_open_start = h.composer.reservation_settle_repaint_count();

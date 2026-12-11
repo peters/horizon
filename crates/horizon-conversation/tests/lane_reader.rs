@@ -1,6 +1,6 @@
 //! Reader-level tests for lane line extraction across Claude Code and Codex
-//! terminal shapes, including the covered message shapes and the documented reader
-//! wrap limits.
+//! terminal shapes, including wrapped rows that begin with `|` or `- ` and the
+//! remaining inline-markdown delimiter limit.
 
 use horizon_conversation::document::build;
 use horizon_conversation::reader::TerminalLines;
@@ -219,51 +219,72 @@ fn assert_no_lane_for_both_readers(rows: &[&str], label: &str) {
     }
 }
 
+fn assert_wrapped_matches_unwrapped_for_both_readers(rows: &[&str], label: &str) {
+    let full = rows.join(" ");
+    let expected = parse_lane_line(&full).unwrap_or_else(|| panic!("unwrapped line parses: {label}"));
+    for kind in READER_KINDS {
+        let unwrapped_doc = build_turn_doc(kind, None, "Fix tide table", &[full.as_str()]);
+        let wrapped_doc = build_turn_doc(kind, Some(120), "Fix tide table", rows);
+        let unwrapped_lane = last_agent_lane(&unwrapped_doc).unwrap_or_else(|| panic!("{kind:?} unwrapped {label}"));
+        let wrapped_lane = last_agent_lane(&wrapped_doc).unwrap_or_else(|| panic!("{kind:?} wrapped {label}"));
+        assert_eq!(unwrapped_lane, expected, "{kind:?} unwrapped matches parser: {label}");
+        assert_eq!(
+            wrapped_lane, unwrapped_lane,
+            "{kind:?} wrapped matches unwrapped: {label}"
+        );
+        assert_eq!(
+            derive_lane_summary(&wrapped_doc),
+            derive_lane_summary(&unwrapped_doc),
+            "{kind:?} wrapped summary matches unwrapped: {label}"
+        );
+    }
+}
+
 #[test]
-fn known_limit_wrapped_row_starting_with_pipe_two_rows() {
+fn wrapped_row_starting_with_pipe_two_rows() {
     let rows = [
         "[lane buoy-parser] needs_you | title: Update tide offset table for harbour (#123) | plan: read fixtures; update parser",
         "| next: check tide_table | waits: approve PR #123 | 1 done | 2 working: editing src/buoy.rs",
     ];
-    assert_no_lane_for_both_readers(&rows, "wrapped row starting with pipe two rows");
+    assert_wrapped_matches_unwrapped_for_both_readers(&rows, "wrapped row starting with pipe two rows");
 }
 
 #[test]
-fn known_limit_wrapped_row_starting_with_single_pipe() {
+fn wrapped_row_starting_with_single_pipe() {
     let rows = [
         "[lane buoy-parser] working | title: Update tide offset table | plan: read; write; test",
         "| 2 done",
     ];
-    assert_no_lane_for_both_readers(&rows, "wrapped row starting with single pipe");
+    assert_wrapped_matches_unwrapped_for_both_readers(&rows, "wrapped row starting with single pipe");
 }
 
 #[test]
-fn known_limit_wrapped_middle_row_starting_with_pipe() {
+fn wrapped_middle_row_starting_with_pipe() {
     let rows = [
         "[lane buoy-parser] needs_you | title: Update tide_table (#123)",
         "| plan: read fixtures; update buoy_parser; add unit tests | next: run tests",
         "and check results | waits: approve PR #123 | 1 done | 2 working: src/buoy.rs",
     ];
-    assert_no_lane_for_both_readers(&rows, "wrapped middle row starting with pipe");
+    assert_wrapped_matches_unwrapped_for_both_readers(&rows, "wrapped middle row starting with pipe");
 }
 
 #[test]
-fn known_limit_wrapped_two_rows_starting_with_pipe() {
+fn wrapped_two_rows_starting_with_pipe() {
     let rows = [
         "[lane buoy-parser] working | title: Update tide offset table",
         "| plan: read fixtures; update parser | next: run tests",
         "| 1 done | 2 working: editing src/buoy.rs",
     ];
-    assert_no_lane_for_both_readers(&rows, "wrapped two rows starting with pipe");
+    assert_wrapped_matches_unwrapped_for_both_readers(&rows, "wrapped two rows starting with pipe");
 }
 
 #[test]
-fn known_limit_wrapped_row_starting_with_list_marker() {
+fn wrapped_row_starting_with_list_marker() {
     let rows = [
         "[lane buoy-parser] working | title: Handle flag",
         "- verbose mode | next: run tests",
     ];
-    assert_no_lane_for_both_readers(&rows, "wrapped row starting with list marker");
+    assert_wrapped_matches_unwrapped_for_both_readers(&rows, "wrapped row starting with list marker");
 }
 
 #[test]

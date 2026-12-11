@@ -359,7 +359,7 @@ fn text_format_for_inline(
     let mut fmt = typeface::format_optical(&font_id, color, weight);
     fmt.line_height = Some(line_height);
     if style.is_italic() {
-        fmt.italics = true;
+        typeface::set_italic(&mut fmt, metrics.italic_face);
     }
     if style.is_code() {
         fmt.background = theme::alpha(theme::FG_SOFT(), 28);

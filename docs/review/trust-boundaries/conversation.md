@@ -55,6 +55,21 @@ workstation. The receiver examines the block again.
   in Markdown becomes plain text. In unstyled agent prose only, the reader can
   turn literal `**bold**` and `` `code` `` into inline styles; person messages
   and tool output always stay plain text.
+- **Wrapped continuation rows stay in their parent block (`reader/wrap.rs`).**
+  Block kind is decided at the row where a block starts. One function
+  (`is_wrapped_continuation`) checks non-blank continuity, exact continuation
+  indent, and Unicode display width (`prev_width + 1 + first_word_width >=
+  wrap_cols`, using the turn's padded prompt band width or the window maximum
+  floored at 40) across every reachable reader, layout, banner, tail-trim, and
+  fence pass, and `is_pipe_table_row` requires pipe table rows to start and end
+  with `|`. A hard-newlined continuation row that happens to start with `|`,
+  `- `, `* `, `+ `, `1. `, `> `, `▎`, `# `, ```` ``` ````, `───`, colored
+  words, single-space `⎿`, or a collapsed tool phrase stays text in its active
+  block. Stated limits: (1) a tight unspaced block (bullet list, numbered list,
+  syntax-colored code block, or separator-free pipe table) with no blank row
+  right after a full-width prose row renders as prose; (2) in unstyled plain
+  text across a resize to a wider column width with no padded prompt band,
+  earlier narrow turns use the wider window maximum.
 - **An embed names only a panel file.** An asset reference is an opaque value
   for the panel file path. It is never a URL. Embed discovery in
   `horizon_conversation::embeds` runs only on structured sources (attached file
@@ -1122,9 +1137,6 @@ untrusted terminal output.
 - A wrong or hostile lane line in an agent message can change the plan, state,
   or status text that the strip shows. The effect is display text only, and the
   Terminal view stays the source of truth.
-- If terminal wrap starts a continuation row with `|` or a list marker such as
-  `- `, the reader splits the message into a paragraph and a table or list, so
-  that message gives no lane line.
 - Literal backticks and `**` inside a field lose their delimiter characters when
   the reader parses inline styles, and `[lane` split across two styled inlines
   gives no lane line.

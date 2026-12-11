@@ -25,6 +25,7 @@ pub(super) fn show_prompt_plan_box(
 ) {
     let safe_markdown = escape_untrusted_display_text(&code.text);
     let nodes = to_nodes(&safe_markdown, &DocumentLimits);
+    let italic_face = typeface::has_italic_face(ui.ctx());
 
     let box_frame = egui::Frame::new()
         .fill(theme::BG())
@@ -52,7 +53,7 @@ pub(super) fn show_prompt_plan_box(
                 if nodes.is_empty() {
                     ui.label(RichText::new(safe_markdown).size(12.5).color(theme::FG_SOFT()));
                 } else {
-                    render_plan_nodes(ui, &nodes, 0);
+                    render_plan_nodes(ui, &nodes, 0, italic_face);
                 }
             });
     });
@@ -72,7 +73,7 @@ pub(super) fn show_prompt_plan_box(
     }
 }
 
-fn render_plan_nodes(ui: &mut Ui, nodes: &[Node], depth: usize) {
+fn render_plan_nodes(ui: &mut Ui, nodes: &[Node], depth: usize, italic_face: bool) {
     if depth > 6 {
         return;
     }
@@ -84,11 +85,11 @@ fn render_plan_nodes(ui: &mut Ui, nodes: &[Node], depth: usize) {
                     2 => 13.0,
                     _ => 12.5,
                 };
-                let job = build_inline_job(text, size, Weight::Semibold, theme::FG());
+                let job = build_inline_job(text, size, Weight::Semibold, theme::FG(), italic_face);
                 ui.label(job);
             }
             Node::Paragraph(inlines) => {
-                let job = build_inline_job(inlines, 12.5, Weight::Regular, theme::FG_SOFT());
+                let job = build_inline_job(inlines, 12.5, Weight::Regular, theme::FG_SOFT(), italic_face);
                 ui.label(job);
             }
             Node::List { ordered, start, items } => {
@@ -104,7 +105,7 @@ fn render_plan_nodes(ui: &mut Ui, nodes: &[Node], depth: usize) {
                         ui.label(RichText::new(marker).size(12.5).color(theme::FG_DIM()));
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 4.0;
-                            render_plan_nodes(ui, &item.nodes, depth + 1);
+                            render_plan_nodes(ui, &item.nodes, depth + 1, italic_face);
                         });
                     });
                 }
@@ -119,7 +120,7 @@ fn render_plan_nodes(ui: &mut Ui, nodes: &[Node], depth: usize) {
                     })
                     .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
                     .show(ui, |ui| {
-                        render_plan_nodes(ui, children, depth + 1);
+                        render_plan_nodes(ui, children, depth + 1, italic_face);
                     });
             }
             Node::Code { text, .. } => {
@@ -142,7 +143,13 @@ fn render_plan_nodes(ui: &mut Ui, nodes: &[Node], depth: usize) {
     }
 }
 
-fn build_inline_job(inlines: &[Inline], size: f32, default_weight: Weight, default_color: egui::Color32) -> LayoutJob {
+fn build_inline_job(
+    inlines: &[Inline],
+    size: f32,
+    default_weight: Weight,
+    default_color: egui::Color32,
+    italic_face: bool,
+) -> LayoutJob {
     let mut job = LayoutJob::default();
     let line_height = (size * 1.45).round();
     for inline in inlines {
@@ -152,7 +159,14 @@ fn build_inline_job(inlines: &[Inline], size: f32, default_weight: Weight, defau
             fmt.underline = Stroke::new(1.0, theme::ACCENT());
             job.append(&inline.text, 0.0, fmt);
         } else {
-            let fmt = format_inline(size, line_height, default_weight, default_color, inline.style);
+            let fmt = format_inline(
+                size,
+                line_height,
+                default_weight,
+                default_color,
+                inline.style,
+                italic_face,
+            );
             job.append(&inline.text, 0.0, fmt);
         }
     }
@@ -165,6 +179,7 @@ fn format_inline(
     default_weight: Weight,
     default_color: egui::Color32,
     style: InlineStyle,
+    italic_face: bool,
 ) -> TextFormat {
     if style.contains(InlineStyle::CODE) {
         let mut fmt = TextFormat::simple(FontId::monospace((size - 0.5).max(10.5)), theme::ACCENT());
@@ -183,7 +198,9 @@ fn format_inline(
         default_color
     };
     let mut fmt = typeface::format(&FontId::proportional(size), color, weight);
-    fmt.italics = style.contains(InlineStyle::ITALIC);
+    if style.contains(InlineStyle::ITALIC) {
+        typeface::set_italic(&mut fmt, italic_face);
+    }
     if style.contains(InlineStyle::STRIKETHROUGH) {
         fmt.strikethrough = Stroke::new(1.0, color);
     }

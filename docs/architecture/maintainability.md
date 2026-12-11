@@ -36,7 +36,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `TerminalLines` input, SGR and OSC 8 parsing, and cell encoding; `reader/raw.rs` owns the pre-Markdown
   `RawDocument` model and inline span resolution; `reader/layout/` (`mod.rs`,
   `tables.rs`) owns frame/table normalization, code-block marking, and prose
-  color inference; `reader/common.rs` owns shared block assembly and line
+  color inference; `reader/wrap.rs` owns the single wrapped-continuation
+  detector (`is_wrapped_continuation`, `compute_wrap_info_with_min_width`,
+  `is_pipe_table_row`) shared across all readers and layout passes;
+  `reader/common.rs` owns shared block assembly and line
   classifiers; `reader/agent_common/` (`mod.rs`, `tail.rs`) owns the shared
   transcript builder, footer trimming, status, quote, and row-style helpers
   used by the line-format and boxed families; `reader/claude/` (`mod.rs`, `blank_marker.rs`,
@@ -672,7 +675,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   top-level view state and pure-data `ConversationAction` output without
   mutating domain state; `frame.rs` splits frame rects, reconciles scroll
   intent, and paints the jump-to-live strip and status line; `viewport.rs`
-  builds the vertical `ScrollArea` and runs the visible-block viewport pass;
+  builds the vertical `ScrollArea`, steps scroll animation, and runs the
+  scroll-viewport and visible-block passes; `test_support.rs` holds the
+  `#[cfg(test)]` layout snapshot and test inspection accessors on
+  `ConversationView`;
   `premeasure.rs` owns the bounded off-screen pre-measure loop and
   post-viewport anchor reconciliation pass; `nav_keys.rs` owns single-owner
   Conversation view keyboard navigation routing (`PageUp`, `PageDown`, `Home`,

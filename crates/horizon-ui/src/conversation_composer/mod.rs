@@ -57,8 +57,7 @@ pub use self::drops::{ComposerDropRefusal, DroppedFileOffer};
 pub(crate) use self::focus_height::composer_field_layout;
 pub use self::focus_height::{ComposerFrameLayout, ComposerLayoutInput, composer_text_edit_id};
 use self::focus_height::{
-    ComposerHeightState, MAX_FIELD_HEIGHT, settle_composer_height_after_frame,
-    short_panel_composer_height as focus_short_panel_height,
+    ComposerHeightState, settle_composer_height_after_frame, short_panel_composer_height as focus_short_panel_height,
 };
 use self::frame::{
     dispatch_composer_frame_keys, finalize_composer_frame, process_open_model_picker_keys, resolve_show_frame_layout,
@@ -68,6 +67,7 @@ use self::frame::{
 pub(crate) use self::input::copy_event_forwards_ctrl_c;
 use self::input::{lock_composer_focus, panel_agent_state, resolve_placeholder};
 use self::model_picker::ModelPickerState;
+pub use self::paint::FieldText;
 use self::paint::{COMPOSER_MARGIN, SECTION_GAP};
 pub use self::recovery::RecoveryStash;
 use self::recovery::{RecoveryEvent, RecoveryState, transition_recovery};
@@ -495,6 +495,9 @@ pub struct ComposerProps<'a> {
     /// layout so reservation and field rendering cannot disagree; when `None`,
     /// [`show`] computes it once via [`ComposerWidgetState::plan_frame_layout`].
     pub frame_layout: Option<ComposerFrameLayout>,
+    /// Font size and line height of the composer text field when `frame_layout`
+    /// is `None`. When `frame_layout` is `Some`, its `field_text` wins.
+    pub field_text: FieldText,
 }
 
 impl<'a> ComposerProps<'a> {
@@ -523,6 +526,7 @@ impl<'a> ComposerProps<'a> {
             enter_submit_blocked: false,
             panel_height: None,
             frame_layout: None,
+            field_text: FieldText::DEFAULT,
         }
     }
 }
@@ -703,16 +707,10 @@ pub(super) fn clear_error_if_valid(state: &mut ComposerWidgetState) {
     }
 }
 
-/// Expose the maximum composer text-field height (8 lines) for callers and layout.
-#[must_use]
-pub const fn max_field_height() -> f32 {
-    MAX_FIELD_HEIGHT
-}
-
 /// Minimum composer reservation needed on a short panel so the action row is not clipped.
 #[must_use]
-pub fn short_panel_composer_height(panel_height: f32) -> f32 {
-    focus_short_panel_height(panel_height)
+pub fn short_panel_composer_height(panel_height: f32, line_height: f32) -> f32 {
+    focus_short_panel_height(panel_height, line_height)
 }
 
 /// Expose the composer margin for callers aligning surrounding elements.

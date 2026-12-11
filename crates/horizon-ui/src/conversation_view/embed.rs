@@ -16,7 +16,7 @@ use horizon_core::picture::valid_picture_dims;
 use crate::theme;
 
 use super::style::{self, ConversationMetrics};
-use super::{ConversationAction, exact_clicked, exact_hovered};
+use super::{ConversationAction, EmbedPainter, exact_clicked, exact_hovered};
 use crate::mono_text::paint_mono_label;
 
 /// Maximum number of characters shown for an embed file name or fallback label.
@@ -711,5 +711,32 @@ fn format_byte_size(bytes: u64) -> String {
         format!("{kb} kB")
     } else {
         format!("{bytes} B")
+    }
+}
+
+/// Default embed painter that reserves aspect-correct space and displays fallback text.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PlaceholderEmbedPainter;
+
+impl EmbedPainter for PlaceholderEmbedPainter {
+    fn measure_embed_height(
+        &self,
+        ui: &mut Ui,
+        embed: &Embed,
+        max_width: f32,
+        metrics: &ConversationMetrics,
+    ) -> Option<f32> {
+        Some(measure_default_embed_placeholder_height(ui, embed, max_width, metrics))
+    }
+
+    fn paint_embed(
+        &mut self,
+        ui: &mut Ui,
+        block_id: BlockId,
+        embed: &Embed,
+        max_width: f32,
+        metrics: &ConversationMetrics,
+    ) -> Option<ConversationAction> {
+        paint_default_embed_placeholder(ui, block_id, embed, max_width, metrics)
     }
 }

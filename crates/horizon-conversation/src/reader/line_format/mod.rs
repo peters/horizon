@@ -26,6 +26,7 @@ use crate::reader::permission::{
 use crate::reader::raw::{RawDocument, RawStatus};
 use crate::reader::stability::ReaderStability;
 use crate::reader::timing::{is_codex_timestamp_token, is_duration_token};
+use crate::reader::wrap::compute_wrap_info_with_min_width;
 
 const LINE_RESULT_CONTINUATION_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
 
@@ -49,10 +50,11 @@ struct LineBullet {
 /// `has_trailing_sentinel` is set only when `parse_older_history_page` appends
 /// a newer page's already-proved person boundary line at the tail.
 #[must_use]
-pub(crate) fn read_with_stability_for_older_page(
+pub(crate) fn read_with_stability_with_min_width(
     kind: AgentKind,
     input: &TerminalLines,
     has_trailing_sentinel: bool,
+    min_window_width: usize,
 ) -> (RawDocument, ReaderStability) {
     if input.lines.is_empty() {
         return (RawDocument::no_conversation_form(), ReaderStability::default());
@@ -91,8 +93,17 @@ pub(crate) fn read_with_stability_for_older_page(
     } else {
         None
     };
-    let pending_model_echo = hide_model_command_echoes(&mut plain_slice, body_end);
-    let banner_open_fence = strip_embedded_banners(&mut plain_slice, body_end);
+    let allow_col0_prose = kind != AgentKind::Codex;
+    let pre_wrap = compute_wrap_info_with_min_width(
+        &plain_slice,
+        terminal_slice,
+        body_end,
+        None,
+        allow_col0_prose,
+        min_window_width,
+    );
+    let pending_model_echo = hide_model_command_echoes(&mut plain_slice, body_end, &pre_wrap);
+    let banner_open_fence = strip_embedded_banners(&mut plain_slice, body_end, &pre_wrap);
     let unstripped_menu_start = strip_embedded_prompt_menus_for_kind(kind, terminal_slice, &mut plain_slice, body_end);
 
     let (mut body_out, layout) = mark_layout(
@@ -100,6 +111,8 @@ pub(crate) fn read_with_stability_for_older_page(
         terminal_slice,
         body_end,
         window_base,
+        allow_col0_prose,
+        min_window_width,
         |lines, colors, on_answer| {
             parse_line_format(terminal_slice, lines, body_end, window_base, kind, colors, on_answer)
         },
@@ -126,35 +139,22 @@ pub(crate) fn read_with_stability_for_older_page(
     }
 
     let tail_margin = if kind == AgentKind::Codex { 40 } else { 26 };
-    let mut stability = ReaderStability {
-        stable_before_line: Some(window_base.saturating_add(body_end.saturating_sub(tail_margin) as u64)),
+    let stability = ReaderStability::for_line_format(
+        window_base,
+        body_end.saturating_sub(tail_margin),
         layout,
-        invalidates_prefix: body_out.has_early_option_lookback,
-        has_open_fence: banner_open_fence.is_some() || body_out.has_open_fence,
-        sidebar_col: None,
-        pi_user_band_bg: None,
-        turn_keys: Vec::new(),
-        pre_dedup_turn_keys: Vec::new(),
-    };
-    for idx in [
-        agy_trailing_rail_start,
-        pending_model_echo,
-        banner_open_fence,
-        unstripped_menu_start,
-        perm_start,
-        unproved_plain_tail_cut,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        stability.clamp_stable_before(window_base.saturating_add(idx as u64));
-    }
-    if let Some(line) = body_out.last_active_start_line {
-        stability.clamp_stable_before(line);
-    }
-    if let Some(line) = stability.layout.unstable_from_line {
-        stability.clamp_stable_before(line);
-    }
+        body_out.has_early_option_lookback,
+        banner_open_fence.is_some() || body_out.has_open_fence,
+        &[
+            agy_trailing_rail_start,
+            pending_model_echo,
+            banner_open_fence,
+            unstripped_menu_start,
+            perm_start,
+            unproved_plain_tail_cut,
+        ],
+        body_out.last_active_start_line,
+    );
     (body_out.doc, stability)
 }
 
@@ -280,6 +280,18 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
         {
             self.builder.append_agent(plain, terminal_line, line_no, false, false);
             return;
+        }
+        let is_wrapped = self.builder.active_prose_can_wrap() && self.builder.wrap().is_wrapped(idx);
+        if is_wrapped {
+            if is_person_active(self.builder.active.as_ref()) {
+                if self.try_person_continuation(plain, terminal_line, trimmed, idx) {
+                    return;
+                }
+            } else {
+                self.builder
+                    .append_agent(plain, terminal_line, line_no, true, self.kind == AgentKind::Grok);
+                return;
+            }
         }
         let in_codex_person_band = self.kind == AgentKind::Codex
             && is_person_active(self.builder.active.as_ref())
