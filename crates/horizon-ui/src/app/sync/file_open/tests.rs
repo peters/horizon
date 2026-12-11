@@ -10,7 +10,8 @@ use horizon_core::sync::{
 
 use super::window::{CHROME_HEIGHT, WINDOW_ID};
 use super::{
-    FILE_LINK, FULL_ACCESS_ONLY, Failure, FileKind, HOME_OFFLINE, Preview, PreviewState, ReadyFile, failure, prepare,
+    FILE_LINK, FULL_ACCESS_ONLY, Failure, FileKind, HOME_OFFLINE, Preview, PreviewOrigin, PreviewState, ReadyFile,
+    failure, prepare,
 };
 use crate::app::HorizonApp;
 use crate::app::sync::file_upload::tests::{mirror_agent_panel, notice, stub_subscriber};
@@ -82,7 +83,7 @@ fn settle(app: &mut HorizonApp, ctx: &Context) {
     loop {
         app.advance_mirror_file_opens(ctx);
         let waits = match state(app) {
-            Some(PreviewState::Getting(_) | PreviewState::Preparing(_)) => true,
+            Some(PreviewState::Getting(_) | PreviewState::Preparing(_) | PreviewState::DecodingLocal { .. }) => true,
             Some(PreviewState::Ready(ready)) => ready.pending.is_some(),
             Some(PreviewState::Failed(_)) | None => false,
         };
@@ -98,6 +99,7 @@ fn open_ready_preview(app: &mut HorizonApp, panel_id: PanelId, file: FetchedPane
     let prepared = prepare(&app.sync.file_opens.files, file, "chart.png", 512).expect("prepared");
     let now = Instant::now();
     app.sync.file_opens.preview = Some(Preview {
+        origin: PreviewOrigin::HomeFile,
         panel_id,
         name: "chart.png".into(),
         home_path: HOME_IMAGE.into(),
@@ -214,6 +216,7 @@ fn sync_file_open_names_the_rules_of_the_home_or_the_access_of_the_device() {
     let ctx = Context::default();
     let now = Instant::now();
     app.sync.file_opens.preview = Some(Preview {
+        origin: PreviewOrigin::HomeFile,
         panel_id: PanelId(1),
         name: name.into(),
         home_path: HOME_IMAGE.into(),

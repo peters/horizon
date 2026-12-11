@@ -7,7 +7,7 @@ use egui::{
     Align, Color32, CornerRadius, FontId, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2,
     vec2,
 };
-use horizon_conversation::{AgentState, ComposerAction, ComposerAttachment, Question};
+use horizon_conversation::{AgentState, ComposerAction, Question};
 use horizon_core::{AgentProcessLife, CardNoticeTone, ModelChipState};
 
 use super::model_picker::{ModelChipPaintOptions, paint_model_chip, parse_fallback_chip};
@@ -60,7 +60,7 @@ impl Default for FieldText {
 }
 
 pub(super) const TILE_SIZE: f32 = 56.0;
-const TILE_RADIUS: u8 = 10;
+pub(super) const TILE_RADIUS: u8 = 10;
 pub(super) const TILE_GAP: f32 = 8.0;
 pub(super) const CTRL_SIZE: f32 = 28.0;
 const CTRL_RADIUS: u8 = 8;
@@ -429,131 +429,6 @@ fn paint_option_indicator(painter: &egui::Painter, center: Pos2, selected: bool,
     }
 }
 
-/// Render the staged attachment tiles tray in fixed-column rows matching
-/// [`super::focus_height::attachment_tray_layout`].
-pub(super) fn show_attachment_tiles(
-    ui: &mut Ui,
-    attachments: &[ComposerAttachment],
-    columns: usize,
-    enabled: bool,
-    actions: &mut Vec<ComposerAction>,
-) {
-    if attachments.is_empty() {
-        return;
-    }
-
-    let cols = columns.max(1);
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing = vec2(TILE_GAP, TILE_GAP);
-        for (row_idx, row) in attachments.chunks(cols).enumerate() {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = vec2(TILE_GAP, TILE_GAP);
-                for (col_idx, item) in row.iter().enumerate() {
-                    let index = row_idx * cols + col_idx;
-                    if show_attachment_tile(ui, index, item, enabled) {
-                        actions.push(ComposerAction::RemoveAttachment { index });
-                    }
-                }
-            });
-        }
-    });
-}
-
-fn show_attachment_tile(ui: &mut Ui, index: usize, item: &ComposerAttachment, enabled: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(TILE_SIZE, TILE_SIZE), Sense::hover());
-    let mut removed = false;
-
-    if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-        let fill = if item.is_image {
-            theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.18)
-        } else {
-            theme::PANEL_BG_ALT()
-        };
-        painter.rect(
-            rect,
-            CornerRadius::same(TILE_RADIUS),
-            fill,
-            Stroke::new(1.0, theme::BORDER_SUBTLE()),
-            StrokeKind::Inside,
-        );
-
-        if item.is_image {
-            paint_image_placeholder(painter, rect);
-        } else {
-            paint_file_tile_label(painter, rect, &item.name);
-        }
-
-        if let Some(percent) = item.upload_percent {
-            let track = Rect::from_min_max(
-                pos2(rect.left() + 5.0, rect.bottom() - 8.0),
-                pos2(rect.right() - 5.0, rect.bottom() - 5.0),
-            );
-            painter.rect_filled(track, CornerRadius::same(2), Color32::from_black_alpha(90));
-            let frac = f32::from(percent.min(100)) / 100.0;
-            let fill_rect = Rect::from_min_size(track.min, vec2(track.width() * frac, track.height()));
-            painter.rect_filled(fill_rect, CornerRadius::same(2), theme::ACCENT());
-        } else if enabled {
-            let rm_rect = Rect::from_min_size(pos2(rect.right() - 18.0, rect.top() + 3.0), vec2(15.0, 15.0));
-            let rm_resp = ui.interact(rm_rect, ui.scope_id().with(("rm", index, &item.name)), Sense::click());
-            let bg = if rm_resp.hovered() {
-                Color32::from_black_alpha(190)
-            } else {
-                Color32::from_black_alpha(140)
-            };
-            painter.circle_filled(rm_rect.center(), 7.5, bg);
-            paint_cross_icon(painter, rm_rect.center(), 3.2, Color32::WHITE);
-            if rm_resp.clicked() {
-                removed = true;
-            }
-            rm_resp.on_hover_text("Remove attachment");
-        }
-    }
-
-    response.on_hover_text(&item.name);
-    removed
-}
-
-fn paint_image_placeholder(painter: &egui::Painter, rect: Rect) {
-    let center = rect.center();
-    let stroke = Stroke::new(1.4, theme::FG_SOFT());
-    let frame = Rect::from_center_size(center, vec2(22.0, 18.0));
-    painter.rect_stroke(frame, CornerRadius::same(3), stroke, StrokeKind::Inside);
-    painter.circle_filled(pos2(frame.left() + 6.5, frame.top() + 5.5), 2.0, theme::FG_SOFT());
-    painter.line_segment(
-        [
-            pos2(frame.left() + 3.0, frame.bottom() - 3.0),
-            pos2(frame.center().x - 1.0, frame.center().y),
-        ],
-        stroke,
-    );
-    painter.line_segment(
-        [
-            pos2(frame.center().x - 1.0, frame.center().y),
-            pos2(frame.right() - 3.0, frame.bottom() - 3.0),
-        ],
-        stroke,
-    );
-}
-
-fn paint_file_tile_label(painter: &egui::Painter, rect: Rect, name: &str) {
-    let ext = name
-        .rsplit('.')
-        .next()
-        .filter(|e| *e != name && e.len() <= 4)
-        .unwrap_or("FILE")
-        .to_ascii_uppercase();
-    let galley = painter.layout_no_wrap(ext, FontId::proportional(9.5), theme::FG_SOFT());
-    painter.galley(
-        pos2(
-            rect.center().x - galley.size().x * 0.5,
-            rect.center().y - galley.size().y * 0.5,
-        ),
-        galley,
-        theme::FG_SOFT(),
-    );
-}
-
 /// Inputs for painting the bottom control row.
 pub(super) struct ActionRowProps<'a> {
     pub(super) agent_state: AgentState,
@@ -854,7 +729,7 @@ fn paint_plus_icon(painter: &egui::Painter, center: Pos2, half: f32, color: Colo
     );
 }
 
-fn paint_cross_icon(painter: &egui::Painter, center: Pos2, half: f32, color: Color32) {
+pub(super) fn paint_cross_icon(painter: &egui::Painter, center: Pos2, half: f32, color: Color32) {
     let stroke = Stroke::new(1.4, color);
     painter.line_segment(
         [

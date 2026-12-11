@@ -228,6 +228,12 @@ impl SyncController {
         self.pub_sub.1 = Some(sub);
     }
 
+    #[cfg(test)]
+    pub(in crate::app) fn set_test_subscriber_with_fp(&mut self, sub: SyncSubscriber, config_fingerprint: u64) {
+        self.pub_sub.1 = Some(sub);
+        self.cfg_gen.1 = Some(config_fingerprint);
+    }
+
     pub(in crate::app) fn remote_machines(&self, local_nid: &str) -> Vec<SyncMachineSummary> {
         let Some(summary) = &self.cached_summary else {
             return Vec::new();
@@ -817,6 +823,9 @@ impl HorizonApp {
     pub(super) fn poll_sync(&mut self, ctx: &Context, had_panel_output: bool) -> bool {
         if !self.sync.flags[3] {
             self.sync.away.stop_popover_polls();
+        }
+        if self.home_file_preview_open() {
+            self.advance_mirror_file_opens(ctx);
         }
         if let Some(changed) = self.poll_home_mode(ctx, had_panel_output) {
             return changed;

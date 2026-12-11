@@ -28,6 +28,7 @@
 //! returned as [`ComposerAction`] values in [`ComposerOutput::actions`] or from
 //! [`ComposerWidgetState::offer_dropped_files`].
 
+mod attachments;
 mod drops;
 mod focus_height;
 mod frame;
@@ -44,13 +45,18 @@ mod tests;
 
 use egui::{Id, Margin, Rect, Ui};
 use horizon_conversation::{
-    AgentKind, AgentState, ComposerAction, ComposerDraft, ComposerError, ImageAttachmentData, PermissionPrompt,
-    PromptHistory, Question,
+    AgentKind, AgentState, ComposerAction, ComposerAttachment, ComposerDraft, ComposerError, ImageAttachmentData,
+    PermissionPrompt, PromptHistory, Question,
 };
 use horizon_core::sync::SyncAgentModelCatalog;
+use horizon_core::{
+    ComposerLastSendResult, ModelSwitchRefusal, PanelAgentState, model_switch_state_refusal, plan_composer_messages,
+};
 pub use horizon_core::{ModelChipState, ModelSelection};
-use horizon_core::{ModelSwitchRefusal, PanelAgentState, model_switch_state_refusal, plan_composer_messages};
 
+pub use self::attachments::AttachmentTileCacheState;
+#[cfg(test)]
+pub(crate) use self::attachments::{AttachmentTileVisual, attachment_remove_rect, cover_uv, tile_visual_for};
 use self::drops::validate_dropped_files;
 pub use self::drops::{ComposerDropRefusal, DroppedFileOffer};
 #[cfg(test)]
@@ -72,6 +78,13 @@ use self::paint::{COMPOSER_MARGIN, SECTION_GAP};
 pub use self::recovery::RecoveryStash;
 use self::recovery::{RecoveryEvent, RecoveryState, transition_recovery};
 use self::slash_popup::SlashPopupState;
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ComposerInlineRefusal {
+    message: String,
+    kind: ComposerLastSendResult,
+    recorded_in_state: Option<PanelAgentState>,
+}
+
 /// Persistent per-panel UI state for the conversation composer widget.
 #[derive(Clone, Debug)]
 pub struct ComposerWidgetState {
@@ -79,15 +92,10 @@ pub struct ComposerWidgetState {
     pub draft: ComposerDraft,
     /// Bounded prompt history for Up/Down navigation.
     pub history: PromptHistory,
-    /// Validation or submit error currently displayed by the widget, if any.
-    submit_error: Option<String>,
-    /// Panel state that produced a state-blocking refusal in `submit_error`.
-    /// When the live panel state transitions away from this state, the stale
-    /// refusal clears automatically.
-    submit_error_state: Option<PanelAgentState>,
+    /// Active inline refusal or validation error displayed by the widget, if any.
+    submit_error: Option<ComposerInlineRefusal>,
     /// Panel state observed on the previous composer frame, used to clear
-    /// stale host-recorded refusals when returning from a blocked state to
-    /// `WaitingForInput`.
+    /// stale refusals whenever the panel transitions to another state.
     last_panel_state: Option<PanelAgentState>,
     /// Snapshot of the most recently taken submit draft so the host can
     /// restore both text and attachments if immediate or delayed execution
@@ -111,6 +119,10 @@ pub struct ComposerWidgetState {
     last_model_chip_screen_rect: Option<Rect>,
     #[cfg(test)]
     last_field_screen_rect: Option<Rect>,
+    #[cfg(test)]
+    last_attachment_tile_screen_rects: Vec<Rect>,
+    #[cfg(test)]
+    last_attachment_remove_screen_rects: Vec<Option<Rect>>,
     accepts_input: bool,
     last_caret_activity: Option<f64>,
     height: ComposerHeightState,
@@ -133,7 +145,6 @@ impl ComposerWidgetState {
             draft: ComposerDraft::new(),
             history: PromptHistory::new(),
             submit_error: None,
-            submit_error_state: None,
             last_panel_state: None,
             last_submitted_draft: None,
             recovery_stash: RecoveryStash::Empty,
@@ -152,6 +163,10 @@ impl ComposerWidgetState {
             last_model_chip_screen_rect: None,
             #[cfg(test)]
             last_field_screen_rect: None,
+            #[cfg(test)]
+            last_attachment_tile_screen_rects: Vec::new(),
+            #[cfg(test)]
+            last_attachment_remove_screen_rects: Vec::new(),
             accepts_input: true,
             last_caret_activity: None,
             height: ComposerHeightState::new(),
@@ -164,40 +179,90 @@ impl ComposerWidgetState {
     /// Current validation or submit error message shown by the widget, if any.
     #[must_use]
     pub fn submit_error(&self) -> Option<&str> {
-        self.submit_error.as_deref()
+        self.submit_error.as_ref().map(|err| err.message.as_str())
     }
 
-    /// Record an inline refusal or submit error message to display in the composer.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn last_attachment_tile_screen_rects(&self) -> &[Rect] {
+        &self.last_attachment_tile_screen_rects
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn last_attachment_remove_screen_rects(&self) -> &[Option<Rect>] {
+        &self.last_attachment_remove_screen_rects
+    }
+
+    /// Classification of the active inline refusal, if any.
+    #[must_use]
+    pub fn last_send_result(&self) -> ComposerLastSendResult {
+        self.submit_error
+            .as_ref()
+            .map_or(ComposerLastSendResult::None, |err| err.kind)
+    }
+
+    /// Record an inline refusal or validation error for an explicit composer action.
     pub fn set_submit_error(&mut self, message: impl Into<String>) {
-        self.submit_error = Some(message.into());
-        self.submit_error_state = None;
+        self.submit_error = Some(ComposerInlineRefusal {
+            message: message.into(),
+            kind: ComposerLastSendResult::RefusedAction,
+            recorded_in_state: None,
+        });
     }
 
-    /// Record a state-blocking refusal bound to `panel_state` so it clears
-    /// automatically when the panel leaves that state.
+    /// Record a send refusal bound to `panel_state`.
+    ///
+    /// A send refusal is never recorded for an empty draft and clears
+    /// automatically when the panel state changes, the draft changes, or a
+    /// send succeeds.
+    pub fn set_send_refusal(&mut self, message: impl Into<String>, panel_state: PanelAgentState) {
+        if self.draft.is_empty_or_whitespace() {
+            self.clear_submit_error();
+            return;
+        }
+        self.submit_error = Some(ComposerInlineRefusal {
+            message: message.into(),
+            kind: ComposerLastSendResult::RefusedSend,
+            recorded_in_state: Some(panel_state),
+        });
+    }
+
+    /// Record a state-blocking action refusal (such as a blocked model switch)
+    /// bound to `panel_state` so it clears automatically when the panel leaves
+    /// that state.
     pub fn set_state_submit_error(&mut self, message: impl Into<String>, panel_state: PanelAgentState) {
-        self.submit_error = Some(message.into());
-        self.submit_error_state = Some(panel_state);
+        self.submit_error = Some(ComposerInlineRefusal {
+            message: message.into(),
+            kind: ComposerLastSendResult::RefusedAction,
+            recorded_in_state: Some(panel_state),
+        });
     }
 
     /// Clear any displayed inline refusal or submit error message.
     pub fn clear_submit_error(&mut self) {
         self.submit_error = None;
-        self.submit_error_state = None;
     }
 
     fn sync_panel_state_transition(&mut self, panel_state: PanelAgentState) {
-        if let Some(err_state) = self.submit_error_state
-            && err_state != panel_state
-        {
-            self.clear_submit_error();
-        } else if let Some(prev) = self.last_panel_state
-            && prev != panel_state
-            && !prev.accepts_free_text()
-            && panel_state == PanelAgentState::WaitingForInput
-            && (self.draft.is_empty() || self.draft.validate_submit().is_ok())
-        {
-            self.clear_submit_error();
+        if let Some(err) = self.submit_error.as_mut() {
+            let empty_send_refusal =
+                err.kind == ComposerLastSendResult::RefusedSend && self.draft.is_empty_or_whitespace();
+            let bound_state_changed = err.recorded_in_state.is_some_and(|s| s != panel_state);
+            let unbound_state_changed =
+                err.recorded_in_state.is_none() && self.last_panel_state.is_some_and(|prev| prev != panel_state);
+            if empty_send_refusal || bound_state_changed {
+                self.submit_error = None;
+            } else if unbound_state_changed {
+                let entering_blocked_with_draft = self.last_panel_state == Some(PanelAgentState::WaitingForInput)
+                    && !panel_state.accepts_free_text()
+                    && !self.draft.is_empty_or_whitespace();
+                if entering_blocked_with_draft {
+                    err.recorded_in_state = Some(panel_state);
+                } else {
+                    self.submit_error = None;
+                }
+            }
         }
         self.last_panel_state = Some(panel_state);
     }
@@ -376,7 +441,7 @@ impl ComposerWidgetState {
                 Ok(actions)
             }
             Err(err) => {
-                self.submit_error = Some(err.to_string());
+                self.set_submit_error(err.to_string());
                 Err(err)
             }
         }
@@ -507,6 +572,9 @@ pub struct ComposerProps<'a> {
     /// Font size and line height of the composer text field when `frame_layout`
     /// is `None`. When `frame_layout` is `Some`, its `field_text` wins.
     pub field_text: FieldText,
+    /// Per-attachment thumbnail cache states supplied by the host, aligned by
+    /// index with [`ComposerDraft::attachments`].
+    pub attachment_thumbs: &'a [AttachmentTileCacheState],
 }
 
 impl<'a> ComposerProps<'a> {
@@ -537,6 +605,7 @@ impl<'a> ComposerProps<'a> {
             panel_height: None,
             frame_layout: None,
             field_text: FieldText::DEFAULT,
+            attachment_thumbs: &[],
         }
     }
 }
@@ -568,6 +637,9 @@ pub struct ComposerOutput {
     /// Rendered composer drop target rectangle in viewport-local egui points
     /// (same value stored in [`ComposerWidgetState::last_drop_rect`]).
     pub drop_rect: Option<Rect>,
+    /// Staged image attachment whose tile was clicked to open the full picture
+    /// preview modal, if any.
+    pub preview_attachment: Option<ComposerAttachment>,
     /// Screen rectangle of the primary Send/Stop button, used in UI tests.
     #[cfg(test)]
     pub(crate) primary_button_rect: Option<Rect>,
@@ -583,6 +655,12 @@ pub struct ComposerOutput {
     /// Vertical scroll offset of the multiline text field, used in UI tests.
     #[cfg(test)]
     pub(crate) scroll_offset_y: f32,
+    /// Rendered attachment tile rectangles, aligned with [`ComposerDraft::attachments`].
+    #[cfg(test)]
+    pub(crate) attachment_tile_rects: Vec<Rect>,
+    /// Rendered attachment remove-button rectangles, aligned with [`ComposerDraft::attachments`].
+    #[cfg(test)]
+    pub(crate) attachment_remove_rects: Vec<Option<Rect>>,
 }
 
 /// Render the conversation composer and collect [`ComposerAction`]s.
@@ -638,7 +716,7 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
         .slash
         .sync_commands(props.agent_kind, &state.draft.text, slash_blocked);
     let has_non_whitespace_draft = !state.draft.is_empty_or_whitespace();
-    let messages = plan_composer_messages(panel_state, has_non_whitespace_draft, state.submit_error.is_some());
+    let messages = plan_composer_messages(panel_state, has_non_whitespace_draft, state.last_send_result());
     let placeholder = resolve_placeholder(props, messages.placeholder);
     let option_keys_disabled = panel_state.has_option_keys() && has_non_whitespace_draft;
     let vertical_resp = ui.vertical(|ui| {
@@ -697,15 +775,14 @@ pub(super) fn commit_submit(state: &mut ComposerWidgetState, actions: &mut Vec<C
                 state.apply_recovery_event(RecoveryEvent::Send {
                     submitted_text: text.clone(),
                 });
-            } else {
-                state.submit_error = None;
             }
+            state.clear_submit_error();
             state.last_submitted_draft = Some(snapshot);
             actions.push(action);
         }
         Err(err) => {
             if !state.draft.is_empty() || err != ComposerError::EmptySubmission {
-                state.submit_error = Some(err.to_string());
+                state.set_submit_error(err.to_string());
             }
         }
     }

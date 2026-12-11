@@ -1,18 +1,20 @@
-//! Tools cluster layout (history, Cast on Linux, Details) for row 1 and row 2
-//! of a panel head.
+//! Tools cluster layout (history, Text size, Cast on Linux, Details) for row 1
+//! and row 2 of a panel head.
 //!
 //! Items are placed right-to-left so that when horizontal space runs out, they
 //! give way in a fixed order:
 //! 1. History readout drops first.
-//! 2. Cast drops its word (below 420 px or when tight), then drops its glyph.
-//! 3. Details drops its word (below 420 px or when tight), and drops its glyph last.
+//! 2. Text size (in row 2 while Conversation view shows) drops its label
+//!    (below 420 px or when tight), then drops its compact `Aa` glyph.
+//! 3. Cast drops its word (below 420 px or when tight), then drops its glyph.
+//! 4. Details drops its word (below 420 px or when tight), and drops its glyph last.
 
 use egui::{Rect, pos2};
 
 use super::super::tool::{TOOL_HEIGHT, TOOL_PAD_X, head_tool_width};
 use super::{
     CAST_COMPACT_THRESHOLD, CAST_HEIGHT, DETAILS_COMPACT_THRESHOLD, HeadLayoutInput, MIN_TITLE_FOR_ROW1_HISTORY,
-    PanelHead, ROW2_TABS_TOOLS_GAP, TITLE_RIGHT_GAP, TOOLS_GAP, TOOLS_STATUS_GAP,
+    PanelHead, ROW2_TABS_TOOLS_GAP, TEXT_SIZE_COMPACT_THRESHOLD, TITLE_RIGHT_GAP, TOOLS_GAP, TOOLS_STATUS_GAP,
 };
 
 #[derive(Clone, Copy)]
@@ -23,6 +25,7 @@ pub(super) struct ToolsClusterInput {
     pub min_left: f32,
     pub min_left_for_history: f32,
     pub show_cast: bool,
+    pub text_size_full_width: Option<f32>,
     pub history_width: Option<f32>,
     pub cast_word_width: f32,
     pub details_word_width: f32,
@@ -36,6 +39,8 @@ pub(super) struct ToolsClusterLayout {
     pub cast_rect: Option<Rect>,
     #[cfg(any(target_os = "linux", test))]
     pub cast_show_word: bool,
+    pub text_size_rect: Option<Rect>,
+    pub text_size_show_word: bool,
     pub history_rect: Option<Rect>,
     pub leftmost_x: Option<f32>,
 }
@@ -63,6 +68,7 @@ pub(super) fn place_tools_cluster(
             min_left,
             min_left_for_history: min_left,
             show_cast: input.show_cast,
+            text_size_full_width: input.text_size_full_width,
             history_width: input.history_width,
             cast_word_width: input.static_widths.cast,
             details_word_width: input.static_widths.details,
@@ -81,6 +87,7 @@ pub(super) fn place_tools_cluster(
             min_left: title_start_x,
             min_left_for_history,
             show_cast: input.show_cast,
+            text_size_full_width: None,
             history_width: input.history_width,
             cast_word_width: input.static_widths.cast,
             details_word_width: input.static_widths.details,
@@ -152,6 +159,23 @@ fn layout_tools_in_row(input: ToolsClusterInput) -> ToolsClusterLayout {
         leftmost_x = Some(rect.min.x);
     }
 
+    let (text_size_rect, text_size_show_word) = if let Some(full_width) = input.text_size_full_width {
+        place_sized_tool_button(
+            input.row,
+            &mut cursor,
+            input.min_left,
+            input.panel_width >= TEXT_SIZE_COMPACT_THRESHOLD,
+            full_width,
+            TOOL_HEIGHT,
+            TOOL_HEIGHT,
+        )
+    } else {
+        (None, false)
+    };
+    if let Some(rect) = text_size_rect {
+        leftmost_x = Some(rect.min.x);
+    }
+
     let history_rect = input.history_width.and_then(|w| {
         let left = cursor - w;
         (left >= input.min_left_for_history && w > 0.0).then(|| {
@@ -175,7 +199,34 @@ fn layout_tools_in_row(input: ToolsClusterInput) -> ToolsClusterLayout {
         cast_rect,
         #[cfg(any(target_os = "linux", test))]
         cast_show_word,
+        text_size_rect,
+        text_size_show_word,
         history_rect,
         leftmost_x,
     }
+}
+
+fn place_sized_tool_button(
+    row: Rect,
+    cursor: &mut f32,
+    min_left: f32,
+    want_word: bool,
+    full_width: f32,
+    compact_width: f32,
+    height: f32,
+) -> (Option<Rect>, bool) {
+    let (width, show_word) = if want_word && *cursor - full_width >= min_left {
+        (full_width, true)
+    } else if *cursor - compact_width >= min_left {
+        (compact_width, false)
+    } else {
+        return (None, false);
+    };
+    let left = *cursor - width;
+    let rect = Rect::from_min_max(
+        pos2(left, row.center().y - height * 0.5),
+        pos2(*cursor, row.center().y + height * 0.5),
+    );
+    *cursor = left - TOOLS_GAP;
+    (Some(rect), show_word)
 }

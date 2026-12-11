@@ -18,8 +18,7 @@ use horizon_core::{
     ModelSwitchDecision, ModelSwitchInput, OutgoingPanelAction, PanelAgentState, PanelId, PanelView,
     STOP_CLEAR_OBSERVE_STEP, STOP_POST_COOLDOWN, StepAdvanceOutcome, StopPromptRecovery, StopRecoveryStep,
     active_permission, active_question, active_status_text, classify_interrupt_like_action, current_label,
-    decide_model_switch, derive_agent_state_with_status, match_current_label, plan_composer_action_with_context,
-    strip_bracketed_paste, user_home_dir,
+    decide_model_switch, match_current_label, plan_composer_action_with_context, strip_bracketed_paste, user_home_dir,
 };
 
 use crate::conversation_composer::{ComposerWidgetState, DroppedFileOffer};
@@ -28,6 +27,7 @@ use crate::terminal_widget::stop_guard_now;
 use crate::theme;
 
 use super::HorizonApp;
+use super::panels::conversation_body::{current_conversation_doc, live_panel_agent_state_from_board};
 
 /// Result of off-UI-thread attachment sizing for one dropped or picked file.
 pub(in crate::app) struct StagedAttachmentResult {
@@ -208,35 +208,6 @@ fn rgba_to_color_image(width: u32, height: u32, pixels: &[u8]) -> Option<Arc<Col
     Some(Arc::new(ColorImage::new([w, h], color_pixels)))
 }
 
-fn live_panel_agent_state_from_board(
-    board: &horizon_core::Board,
-    panel_id: PanelId,
-    now: Instant,
-) -> Option<PanelAgentState> {
-    let panel = board.panel(panel_id)?;
-    let current_doc = panel.conversation().current();
-    let process_life = panel.terminal().map_or_else(
-        || panel.conversation().process_life(),
-        horizon_core::AgentProcessLife::from_terminal,
-    );
-    let alternate_screen = panel.terminal().map_or_else(
-        || panel.conversation().is_alternate_screen(),
-        |t| t.mode().contains(TermMode::ALT_SCREEN),
-    );
-    let raw_state = derive_agent_state_with_status(
-        current_doc.as_deref(),
-        process_life,
-        alternate_screen,
-        panel.agent_status(),
-    );
-    Some(panel.stop_guard().effective_agent_state(
-        raw_state,
-        panel.agent_status(),
-        active_status_text(current_doc.as_deref()),
-        now,
-    ))
-}
-
 /// Arguments for a single guarded composer or model-switch PTY write.
 pub(in crate::app) struct ComposerPtyWrite<'a> {
     pub(in crate::app) panel_id: PanelId,
@@ -367,7 +338,7 @@ impl HorizonApp {
     /// combining document state, process liveness, alternate screen, cached
     /// working status, and the panel's Stop guard.
     pub(in crate::app) fn live_panel_agent_state(&self, panel_id: PanelId, now: Instant) -> Option<PanelAgentState> {
-        live_panel_agent_state_from_board(&self.board, panel_id, now)
+        live_panel_agent_state_from_board(&self.board, &self.sync, panel_id, now)
     }
 
     fn execute_pty_composer_action(
@@ -386,7 +357,7 @@ impl HorizonApp {
             Some((
                 kind,
                 bp,
-                panel.conversation().current(),
+                current_conversation_doc(panel, &self.sync, panel_id),
                 panel.conversation().input_field().clone(),
             ))
         }) else {
@@ -446,7 +417,7 @@ impl HorizonApp {
                 );
             }
             ComposerWriteOutcome::Refused(err) => {
-                self.handle_refused_composer_action(panel_id, action, submitted_draft, &err);
+                self.handle_refused_composer_action(panel_id, action, agent_state, submitted_draft, &err);
             }
             ComposerWriteOutcome::NoWrite => {}
         }
@@ -640,6 +611,7 @@ impl HorizonApp {
         &mut self,
         panel_id: PanelId,
         action: &ComposerAction,
+        agent_state: PanelAgentState,
         submitted_draft: Option<horizon_conversation::ComposerDraft>,
         err: &ComposerError,
     ) {
@@ -652,7 +624,7 @@ impl HorizonApp {
             {
                 let _ = composer.draft.set_text(text.clone());
             }
-            composer.set_submit_error(err.to_string());
+            composer.set_send_refusal(err.to_string(), agent_state);
         }
     }
 
@@ -715,9 +687,10 @@ impl HorizonApp {
             return;
         }
         let board = &self.board;
-        let outcomes = self
-            .delayed_composer_writes
-            .advance_due(now, |panel_id| live_panel_agent_state_from_board(board, panel_id, now));
+        let sync = &self.sync;
+        let outcomes = self.delayed_composer_writes.advance_due(now, |panel_id| {
+            live_panel_agent_state_from_board(board, sync, panel_id, now)
+        });
         for (panel_id, outcome) in outcomes {
             match outcome {
                 StepAdvanceOutcome::Write { bytes, .. } => {
@@ -727,11 +700,16 @@ impl HorizonApp {
                     }
                 }
                 StepAdvanceOutcome::Aborted { reason, restore_draft } => {
+                    let live_state = live_panel_agent_state_from_board(&self.board, &self.sync, panel_id, now);
                     if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
                         if let Some(draft) = restore_draft {
                             composer.restore_draft_if_empty(draft);
                         }
-                        composer.set_submit_error(reason.to_string());
+                        if let Some(state) = live_state {
+                            composer.set_send_refusal(reason.to_string(), state);
+                        } else {
+                            composer.set_submit_error(reason.to_string());
+                        }
                     }
                     ctx.request_repaint();
                 }

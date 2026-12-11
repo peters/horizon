@@ -490,6 +490,7 @@ impl HorizonApp {
                 pad_x: TOOL_PAD_X,
                 show_word: slot.show_word,
                 bg_fill,
+                focused: resp.has_focus(),
                 glyph_color: tint,
                 word_color,
             },

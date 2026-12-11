@@ -122,6 +122,7 @@ fn assert_no_overlap_for_case(case: &OverlapCase) {
             ssh_label_width: case.ssh_label_width,
             session_id_width: case.session_id_width,
             history_width: Some(54.0),
+            text_size_full_width: None,
             show_cast: case.show_cast,
             row2_tabs_right,
             mirror: case.mirror,
@@ -253,6 +254,7 @@ fn tools_drop_in_order_history_then_cast_then_details_last() {
             ssh_label_width: None,
             session_id_width: None,
             history_width: Some(40.0),
+            text_size_full_width: None,
             show_cast: true,
             row2_tabs_right: 160.0,
             mirror: None,
@@ -272,6 +274,7 @@ fn tools_drop_in_order_history_then_cast_then_details_last() {
             ssh_label_width: None,
             session_id_width: None,
             history_width: Some(40.0),
+            text_size_full_width: None,
             show_cast: true,
             row2_tabs_right: 225.0,
             mirror: None,
@@ -291,6 +294,7 @@ fn tools_drop_in_order_history_then_cast_then_details_last() {
             ssh_label_width: None,
             session_id_width: None,
             history_width: Some(40.0),
+            text_size_full_width: None,
             show_cast: true,
             row2_tabs_right: 260.0,
             mirror: None,
@@ -311,6 +315,7 @@ fn tools_drop_in_order_history_then_cast_then_details_last() {
             ssh_label_width: None,
             session_id_width: None,
             history_width: Some(54.0),
+            text_size_full_width: None,
             show_cast: true,
             row2_tabs_right: 0.0,
             mirror: Some(MirrorHeadInput {
@@ -325,6 +330,59 @@ fn tools_drop_in_order_history_then_cast_then_details_last() {
     assert!(tight_mirrored.attention_rect.is_some());
     assert!(tight_mirrored.attention_show_word);
     assert!(tight_mirrored.details_rect.is_some());
+}
+
+#[test]
+fn tools_drop_in_order_history_then_text_size_then_cast_then_details_last() {
+    let static_widths = StaticLabelWidths::approx_default();
+    let panel = Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 400.0));
+    let head = PanelHead::for_rect(panel, true);
+    let make = |row2_tabs_right: f32| {
+        HeadLayout::compute(
+            head,
+            HeadLayoutInput {
+                has_workspace_accent: true,
+                attention: Attention::Idle,
+                ssh_label_width: None,
+                session_id_width: None,
+                history_width: Some(40.0),
+                text_size_full_width: Some(56.0),
+                show_cast: true,
+                row2_tabs_right,
+                mirror: None,
+                static_widths,
+            },
+        )
+    };
+
+    let all_fit = make(140.0);
+    assert!(all_fit.history_rect.is_some());
+    assert!(all_fit.text_size_rect.is_some());
+    assert!(!all_fit.text_size_show_word, "below 420 pt uses compact Aa");
+    assert!(all_fit.cast_rect.is_some());
+    assert!(all_fit.details_rect.is_some());
+    let ts = all_fit.text_size_rect.expect("text size rect");
+    let cast = all_fit.cast_rect.expect("cast rect");
+    let hist = all_fit.history_rect.expect("history rect");
+    assert!(hist.max.x < ts.min.x && ts.max.x < cast.min.x);
+
+    let no_history = make(190.0);
+    assert!(no_history.history_rect.is_none());
+    assert!(no_history.text_size_rect.is_some());
+    assert!(no_history.cast_rect.is_some());
+    assert!(no_history.details_rect.is_some());
+
+    let no_text_size = make(225.0);
+    assert!(no_text_size.history_rect.is_none());
+    assert!(no_text_size.text_size_rect.is_none());
+    assert!(no_text_size.cast_rect.is_some());
+    assert!(no_text_size.details_rect.is_some());
+
+    let only_details = make(260.0);
+    assert!(only_details.history_rect.is_none());
+    assert!(only_details.text_size_rect.is_none());
+    assert!(only_details.cast_rect.is_none());
+    assert!(only_details.details_rect.is_some());
 }
 
 // Cast controls only exist on Linux.
@@ -345,6 +403,7 @@ fn cast_screen_rect_stays_inside_head_at_multiple_zooms() {
                     ssh_label_width: None,
                     session_id_width: None,
                     history_width: None,
+                    text_size_full_width: None,
                     show_cast: true,
                     row2_tabs_right: 0.0,
                     mirror: None,

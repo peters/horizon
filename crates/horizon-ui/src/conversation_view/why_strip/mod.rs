@@ -105,6 +105,7 @@ pub struct WhyStripPalette {
     pub quote_box_fill: Color32,
     pub quote_box_border: Color32,
     pub border: Color32,
+    pub lane_state_words: theme::LaneStateWordColors,
 }
 
 impl WhyStripPalette {
@@ -132,6 +133,7 @@ impl WhyStripPalette {
             quote_box_fill: theme::blend(theme::PANEL_BG_ALT(), accent, QUOTE_BOX_FILL_TINT),
             quote_box_border: theme::blend(border, accent, QUOTE_BOX_BORDER_TINT),
             border,
+            lane_state_words: theme::LaneStateWordColors::for_theme(resolved_theme),
         }
     }
 }

@@ -9,11 +9,17 @@ mod window;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 use std::time::{Duration, Instant};
 
 use egui::{ColorImage, Context, TextureHandle, ViewportId};
+use horizon_conversation::{AssetRef, ComposerAttachment};
 use horizon_core::PanelId;
+use horizon_core::conversation_assets::{
+    ConversationAssetRoots, ConversationImageClient, ImageLoadFailure, ImageLoadPhase, ImageWorkerPayload,
+    MAX_CONVERSATION_ASSET_BYTES,
+};
 use horizon_core::picture::decode_preview;
 use horizon_core::sync::{FetchedPanelFile, PanelFileFetchError, PanelFileFetchHandle};
 
@@ -48,6 +54,7 @@ type DownloadsFolder = fn() -> Option<PathBuf>;
 
 pub(in crate::app::sync) struct MirrorFileOpens {
     preview: Option<Preview>,
+    restore_composer_focus: Option<(PanelId, u8)>,
     files: PrivatePngStore,
     opener: Opener,
     downloads: DownloadsFolder,
@@ -57,6 +64,7 @@ impl Default for MirrorFileOpens {
     fn default() -> Self {
         Self {
             preview: None,
+            restore_composer_focus: None,
             files: PrivatePngStore::new(FILE_DIRECTORY, STORED_FILES),
             opener: open_on_desktop,
             downloads: save::downloads_folder,
@@ -64,8 +72,17 @@ impl Default for MirrorFileOpens {
     }
 }
 
-/// The preview window of one clicked path of one mirrored panel.
+/// Source of the previewed file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PreviewOrigin {
+    HomeFile,
+    ComposerAttachment,
+}
+
+/// The preview window of one clicked path of one mirrored panel or one staged
+/// composer picture attachment.
 struct Preview {
+    origin: PreviewOrigin,
     panel_id: PanelId,
     name: String,
     home_path: String,
@@ -80,6 +97,12 @@ struct Preview {
 enum PreviewState {
     Getting(PanelFileFetchHandle),
     Preparing(Receiver<Result<Prepared, String>>),
+    DecodingLocal {
+        client: ConversationImageClient,
+        asset: AssetRef,
+        roots: ConversationAssetRoots,
+        cancel: Option<Arc<AtomicBool>>,
+    },
     Ready(Box<ReadyFile>),
     Failed(Failure),
 }
@@ -96,6 +119,7 @@ enum FileKind {
     Jpeg,
     Gif,
     WebP,
+    Bmp,
     Pdf,
 }
 
@@ -103,12 +127,30 @@ impl FileKind {
     fn of(suffix: &str) -> Option<Self> {
         Some(match suffix {
             ".png" => Self::Png,
-            ".jpg" => Self::Jpeg,
+            ".jpg" | ".jpeg" => Self::Jpeg,
             ".gif" => Self::Gif,
             ".webp" => Self::WebP,
+            ".bmp" => Self::Bmp,
             ".pdf" => Self::Pdf,
             _ => return None,
         })
+    }
+
+    fn of_path(path: &Path) -> Self {
+        let Some(ext) = path.extension().and_then(std::ffi::OsStr::to_str) else {
+            return Self::Png;
+        };
+        if ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg") {
+            Self::Jpeg
+        } else if ext.eq_ignore_ascii_case("gif") {
+            Self::Gif
+        } else if ext.eq_ignore_ascii_case("webp") {
+            Self::WebP
+        } else if ext.eq_ignore_ascii_case("bmp") {
+            Self::Bmp
+        } else {
+            Self::Png
+        }
     }
 
     fn is_picture(self) -> bool {
@@ -134,10 +176,12 @@ struct DecodedPicture {
 }
 
 struct ReadyFile {
-    file: Arc<FetchedPanelFile>,
+    file: Option<Arc<FetchedPanelFile>>,
+    byte_len: usize,
     kind: FileKind,
     suffix: &'static str,
     local: PathBuf,
+    local_asset: Option<(AssetRef, ConversationAssetRoots)>,
     /// The decoded picture until the window makes a texture from it.
     picture: Option<ColorImage>,
     /// The size of the picture in the file, in pixels.
@@ -168,7 +212,18 @@ impl HorizonApp {
             return;
         };
         // The panel closed: the person no longer waits for its file.
-        if panel_closed && matches!(preview.state, PreviewState::Getting(_) | PreviewState::Preparing(_)) {
+        if panel_closed
+            && matches!(
+                preview.state,
+                PreviewState::Getting(_) | PreviewState::Preparing(_) | PreviewState::DecodingLocal { .. }
+            )
+        {
+            if let PreviewState::DecodingLocal {
+                cancel: Some(cancel), ..
+            } = &preview.state
+            {
+                cancel.store(true, Ordering::Release);
+            }
             opens.preview = None;
             ctx.request_repaint();
             return;
@@ -190,6 +245,36 @@ impl HorizonApp {
                     Some(PreviewState::Failed(Failure::Other(save_failed(&preview.name))))
                 }
             },
+            PreviewState::DecodingLocal {
+                client, asset, roots, ..
+            } => match client.try_recv() {
+                None => None,
+                Some(outcome) => match outcome.result {
+                    Ok(ImageWorkerPayload::Decoded {
+                        preview: decoded,
+                        byte_len,
+                    }) => {
+                        let path = PathBuf::from(asset.as_str());
+                        let kind = FileKind::of_path(&path);
+                        let image =
+                            ColorImage::from_rgba_unmultiplied(decoded.size.map(|side| side as usize), &decoded.rgba);
+                        Some(PreviewState::Ready(Box::new(ReadyFile::from_local(
+                            path,
+                            kind,
+                            usize::try_from(byte_len).unwrap_or(usize::MAX),
+                            asset.clone(),
+                            roots.clone(),
+                            image,
+                            decoded.file_size,
+                        ))))
+                    }
+                    Ok(ImageWorkerPayload::Header { .. }) => None,
+                    Err(err) => Some(PreviewState::Failed(Failure::Other(local_decode_failure(
+                        &preview.name,
+                        err,
+                    )))),
+                },
+            },
             PreviewState::Ready(ready) => {
                 ready.poll_pending(&preview.name);
                 None
@@ -202,12 +287,71 @@ impl HorizonApp {
         }
         let waits = match &preview.state {
             PreviewState::Getting(_) | PreviewState::Preparing(_) => true,
+            PreviewState::DecodingLocal { .. } | PreviewState::Failed(_) => false,
             PreviewState::Ready(ready) => ready.pending.is_some(),
-            PreviewState::Failed(_) => false,
         };
         if waits {
             ctx.request_repaint_after(TICK);
         }
+    }
+
+    /// Open the full-size picture preview modal for a staged composer attachment.
+    ///
+    /// Decodes the local file off the UI thread through the shared
+    /// [`horizon_core::conversation_assets::ConversationImageWorker`] without
+    /// spawning a new thread.
+    pub(in crate::app) fn open_composer_attachment_preview(
+        &mut self,
+        ctx: &Context,
+        panel_id: PanelId,
+        attachment: ComposerAttachment,
+    ) {
+        if !attachment.is_image {
+            return;
+        }
+        let repaint_hook = self.ensure_conversation_repaint_hook(ctx);
+        let client = self.conversation_image_worker.client(Some(repaint_hook));
+        let path = PathBuf::from(attachment.asset.as_str());
+        let roots = ConversationAssetRoots {
+            attached_files: vec![path],
+            max_bytes: MAX_CONVERSATION_ASSET_BYTES,
+            ..ConversationAssetRoots::default()
+        };
+        let max_side = u32::try_from(ctx.input(|input| input.max_texture_side).min(MAX_TEXTURE_SIDE))
+            .unwrap_or(4096)
+            .max(1);
+        let cancel = client.submit(
+            0,
+            attachment.asset.clone(),
+            roots.clone(),
+            ImageLoadPhase::Decode { max_side },
+        );
+        let state = if cancel.is_some() {
+            PreviewState::DecodingLocal {
+                client,
+                asset: attachment.asset.clone(),
+                roots,
+                cancel,
+            }
+        } else {
+            PreviewState::Failed(Failure::Other(format!(
+                "Horizon could not queue {} for preview.",
+                attachment.name
+            )))
+        };
+        let now = Instant::now();
+        self.sync.file_opens.preview = Some(Preview {
+            origin: PreviewOrigin::ComposerAttachment,
+            panel_id,
+            name: attachment.name,
+            home_path: attachment.asset.as_str().to_owned(),
+            state,
+            copied: false,
+            viewport: ctx.viewport_id(),
+            opened: now,
+            drawn: now,
+        });
+        ctx.request_repaint();
     }
 
     fn start_mirror_file_open(&mut self, panel_id: PanelId, target: &str, viewport: ViewportId) {
@@ -225,6 +369,7 @@ impl HorizonApp {
         };
         let now = Instant::now();
         self.sync.file_opens.preview = Some(Preview {
+            origin: PreviewOrigin::HomeFile,
             panel_id,
             name,
             home_path: target.to_owned(),
@@ -256,8 +401,37 @@ impl HorizonApp {
         self.sync.file_opens.preview.is_some()
     }
 
+    #[cfg(test)]
+    pub(in crate::app) fn sync_preview_is_loading_for_test(&self) -> bool {
+        self.sync.file_opens.preview.as_ref().is_some_and(|preview| {
+            matches!(
+                preview.state,
+                PreviewState::Getting(_) | PreviewState::Preparing(_) | PreviewState::DecodingLocal { .. }
+            )
+        })
+    }
+
     /// Draw the preview window in the window of the click, and do what the person selected there.
     pub(in crate::app) fn render_home_file_preview(&mut self, ctx: &Context) {
+        if self.sync.file_opens.preview.is_none()
+            && let Some((panel_id, remaining)) = self.sync.file_opens.restore_composer_focus
+        {
+            let focused_now = self
+                .panel_render_caches
+                .conversation_composers
+                .get(&panel_id)
+                .is_some_and(|composer| composer.has_focus(ctx));
+            if focused_now || remaining == 0 || self.board.panel(panel_id).is_none() {
+                self.sync.file_opens.restore_composer_focus = None;
+            } else {
+                if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+                    composer.request_focus();
+                }
+                self.sync.file_opens.restore_composer_focus = Some((panel_id, remaining - 1));
+                ctx.request_repaint();
+            }
+            return;
+        }
         let opens = &mut self.sync.file_opens;
         let Some(preview) = &mut opens.preview else {
             return;
@@ -278,7 +452,27 @@ impl HorizonApp {
         };
         ctx.request_repaint();
         if matches!(action, Action::Close) {
+            let closed_origin = preview.origin;
+            let closed_panel_id = preview.panel_id;
+            if let PreviewState::DecodingLocal {
+                cancel: Some(cancel), ..
+            } = &preview.state
+            {
+                cancel.store(true, Ordering::Release);
+            }
             opens.preview = None;
+            if closed_origin == PreviewOrigin::ComposerAttachment {
+                if let Some(composer) = self
+                    .panel_render_caches
+                    .conversation_composers
+                    .get_mut(&closed_panel_id)
+                {
+                    composer.request_focus();
+                }
+                // egui's Modal layer stays active until end of the close pass, so
+                // re-arm focus for up to two frames until the text field holds it.
+                self.sync.file_opens.restore_composer_focus = Some((closed_panel_id, 2));
+            }
             return;
         }
         match (action, &mut preview.state) {
@@ -288,8 +482,16 @@ impl HorizonApp {
             }
             (Action::Save, PreviewState::Ready(ready)) => ready.save_on_worker(ctx, opens.downloads, &preview.name),
             (Action::Open, PreviewState::Ready(ready)) => {
-                let path = ready.local.clone();
-                ready.open_on_worker(ctx, opens.opener, path, &preview.name);
+                if let Some((asset, roots)) = ready.local_asset.clone() {
+                    let _ = self.conversation_image_worker.open_asset(
+                        asset,
+                        roots,
+                        Arc::clone(&self.conversation_embed_opener),
+                    );
+                } else {
+                    let path = ready.local.clone();
+                    ready.open_on_worker(ctx, opens.opener, path, &preview.name);
+                }
             }
             (Action::ShowFolder, PreviewState::Ready(ready)) => {
                 if let Some(folder) = ready.saved.as_deref().and_then(Path::parent) {
@@ -304,13 +506,42 @@ impl HorizonApp {
 
 impl ReadyFile {
     fn new(prepared: Prepared) -> Self {
+        let byte_len = prepared.file.bytes.len();
         Self {
             picture_size: prepared.picture.as_ref().map(|picture| picture.file_size),
-            file: prepared.file,
+            file: Some(prepared.file),
+            byte_len,
             kind: prepared.kind,
             suffix: prepared.suffix,
             local: prepared.local,
+            local_asset: None,
             picture: prepared.picture.map(|picture| picture.image),
+            texture: None,
+            view: PictureView::default(),
+            saved: None,
+            pending: None,
+            problem: None,
+        }
+    }
+
+    fn from_local(
+        local: PathBuf,
+        kind: FileKind,
+        byte_len: usize,
+        asset: AssetRef,
+        roots: ConversationAssetRoots,
+        image: ColorImage,
+        file_size: [u32; 2],
+    ) -> Self {
+        Self {
+            file: None,
+            byte_len,
+            kind,
+            suffix: "",
+            local,
+            local_asset: Some((asset, roots)),
+            picture: Some(image),
+            picture_size: Some(file_size),
             texture: None,
             view: PictureView::default(),
             saved: None,
@@ -337,7 +568,10 @@ impl ReadyFile {
     }
 
     fn save_on_worker(&mut self, ctx: &Context, downloads: DownloadsFolder, name: &str) {
-        let (file, suffix, name) = (Arc::clone(&self.file), self.suffix, name.to_owned());
+        let Some(file) = self.file.as_ref().map(Arc::clone) else {
+            return;
+        };
+        let (suffix, name) = (self.suffix, name.to_owned());
         self.run_on_worker(ctx, &name.clone(), move || {
             let folder = downloads().ok_or_else(|| NO_DOWNLOADS.to_owned())?;
             save::save_copy(&folder, &save::safe_stem(&file.path), suffix, &file.bytes)
@@ -444,6 +678,17 @@ fn open_on_desktop(path: &Path) -> std::io::Result<()> {
 
 fn save_failed(name: &str) -> String {
     format!("Horizon got {name} from the home, but could not keep it on this computer.")
+}
+
+fn local_decode_failure(name: &str, error: ImageLoadFailure) -> String {
+    match error {
+        ImageLoadFailure::Missing => format!("Horizon could not find {name}."),
+        ImageLoadFailure::TooLarge => format!("{name} is larger than the preview limit."),
+        ImageLoadFailure::Refused => format!("Horizon cannot open {name} for preview."),
+        ImageLoadFailure::DecodeError | ImageLoadFailure::Transient => {
+            format!("Horizon could not decode {name} as a picture.")
+        }
+    }
 }
 
 fn failure(name: &str, error: &PanelFileFetchError) -> Failure {

@@ -15,6 +15,9 @@ pub enum CommandId {
     ToggleHud,
     ToggleMinimap,
     ToggleConversationView,
+    ConversationTextSizeLarger,
+    ConversationTextSizeSmaller,
+    ConversationTextSizeAuto,
     ToggleFullscreenWindow,
     ToggleFullscreenPanel,
     ZoomReset,
@@ -173,6 +176,35 @@ fn view_commands(shortcuts: &AppShortcuts, primary_label: &str, conversation_vie
                 .map(|binding| binding.display_label(primary_label)),
             &["conversation", "terminal", "view", "toggle", "agent"],
         ));
+        commands.extend([
+            command_entry(
+                CommandId::ConversationTextSizeLarger,
+                "Conversation: Larger Text",
+                None,
+                &["conversation", "text", "size", "larger", "bigger", "font"],
+            ),
+            command_entry(
+                CommandId::ConversationTextSizeSmaller,
+                "Conversation: Smaller Text",
+                None,
+                &["conversation", "text", "size", "smaller", "font"],
+            ),
+            command_entry(
+                CommandId::ConversationTextSizeAuto,
+                "Conversation: Automatic Text Size",
+                None,
+                &[
+                    "conversation",
+                    "text",
+                    "size",
+                    "auto",
+                    "automatic",
+                    "reset",
+                    "default",
+                    "font",
+                ],
+            ),
+        ]);
     }
     commands.extend([
         command_entry(

@@ -38,6 +38,7 @@ use super::embed::{
 };
 mod entry;
 mod schedule;
+pub mod thumbnails;
 
 use self::entry::{EntryJobState, FailureClass, FinalFailure, ImageEntry, UploadedTexture, classify_failure};
 #[cfg(test)]

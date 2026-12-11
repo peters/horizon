@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use egui::Ui;
-use horizon_conversation::{AssetRef, ConversationDocument};
+use horizon_conversation::{AssetRef, ComposerAttachment, ConversationDocument};
 use horizon_core::conversation_assets::{
-    ConversationAssetRoots, ConversationImageWorker, panel_conversation_asset_roots,
+    ConversationAssetRoots, ConversationImageWorker, MAX_CONVERSATION_ASSET_BYTES, panel_conversation_asset_roots,
     panel_conversation_asset_roots_for_node,
 };
 use horizon_core::sync::{AwayPictureContent, ConversationPictureClientHandle, SyncSubscriber};
@@ -19,7 +19,9 @@ use super::super::super::HorizonApp;
 use super::super::remote_conversation_images::{
     RemoteConversationImageBackend, RemoteDocEmbedMap, reconcile_remote_doc_update,
 };
+use crate::conversation_composer::AttachmentTileCacheState;
 use crate::conversation_view::image_cache::ConversationImageCache;
+use crate::conversation_view::image_cache::thumbnails::ThumbnailCacheState;
 use crate::conversation_view::{ConversationView, ConversationViewOptions, ConversationViewOutput};
 
 /// Shared callback that opens a resolver-approved local file path with the OS viewer.
@@ -249,6 +251,146 @@ impl PanelConversationImageCache {
     }
 }
 
+/// Per-panel thumbnail texture cache for staged composer image attachments.
+///
+/// Always resolves local desktop paths on the shared [`ConversationImageWorker`]
+/// (both for local panels and away mirror panels, because staged composer files
+/// live on this desktop until sent). Created lazily only when at least one
+/// image attachment is staged, and dropped once none remain.
+pub(crate) struct PanelComposerAttachmentImageCache {
+    cache: ConversationImageCache,
+    #[cfg(test)]
+    worker_repaint_requests: Arc<AtomicU64>,
+    last_image_assets: Vec<AssetRef>,
+    last_rendered_frame: u64,
+}
+
+impl PanelComposerAttachmentImageCache {
+    fn new(
+        image_assets: Vec<AssetRef>,
+        worker: &ConversationImageWorker,
+        repaint_hook: &RepaintHook,
+        frame_index: u64,
+    ) -> Self {
+        let roots = composer_attachment_roots(&image_assets);
+        #[cfg(test)]
+        let (worker_repaint_requests, hook) = {
+            let worker_repaint_requests = Arc::new(AtomicU64::new(0));
+            let counter = Arc::clone(&worker_repaint_requests);
+            let inner_hook = Arc::clone(repaint_hook);
+            let counted_hook: RepaintHook = Arc::new(move || {
+                counter.fetch_add(1, Ordering::Relaxed);
+                inner_hook();
+            });
+            (worker_repaint_requests, counted_hook)
+        };
+        #[cfg(not(test))]
+        let hook = Arc::clone(repaint_hook);
+        let client = worker.client(Some(hook));
+        Self {
+            cache: ConversationImageCache::with_shared_worker(roots, client),
+            #[cfg(test)]
+            worker_repaint_requests,
+            last_image_assets: image_assets,
+            last_rendered_frame: frame_index,
+        }
+    }
+
+    fn sync_assets_if_changed(&mut self, image_assets: &[AssetRef]) {
+        if self.last_image_assets == image_assets {
+            return;
+        }
+        self.last_image_assets = image_assets.to_vec();
+        self.cache.set_roots(composer_attachment_roots(image_assets));
+    }
+
+    pub(crate) const fn is_rendered_in(&self, frame_index: u64) -> bool {
+        self.last_rendered_frame == frame_index
+    }
+
+    pub(crate) fn mark_offscreen(&mut self) {
+        self.cache.mark_offscreen();
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn cache(&self) -> &ConversationImageCache {
+        &self.cache
+    }
+
+    #[cfg(test)]
+    pub(crate) fn total_repaint_requests(&self) -> u64 {
+        self.cache
+            .stats()
+            .repaint_requests
+            .saturating_add(self.worker_repaint_requests.load(Ordering::Relaxed))
+    }
+}
+
+fn composer_attachment_roots(image_assets: &[AssetRef]) -> ConversationAssetRoots {
+    ConversationAssetRoots {
+        attached_files: image_assets.iter().map(|asset| PathBuf::from(asset.as_str())).collect(),
+        max_bytes: MAX_CONVERSATION_ASSET_BYTES,
+        ..ConversationAssetRoots::default()
+    }
+}
+
+const COMPOSER_TILE_LOGICAL_SIZE: f32 = 56.0;
+
+pub(super) fn resolve_composer_attachment_thumbs(
+    ui: &Ui,
+    panel_id: PanelId,
+    attachments: &[ComposerAttachment],
+    composer_image_caches: &mut HashMap<PanelId, PanelComposerAttachmentImageCache>,
+    image_worker: &ConversationImageWorker,
+    repaint_hook: &RepaintHook,
+    frame_index: u64,
+) -> Vec<AttachmentTileCacheState> {
+    if attachments.is_empty() {
+        composer_image_caches.remove(&panel_id);
+        return Vec::new();
+    }
+    let image_assets: Vec<AssetRef> = attachments
+        .iter()
+        .filter(|item| item.is_image)
+        .map(|item| item.asset.clone())
+        .collect();
+    if image_assets.is_empty() {
+        composer_image_caches.remove(&panel_id);
+        return vec![AttachmentTileCacheState::NotImage; attachments.len()];
+    }
+
+    let state = composer_image_caches.entry(panel_id).or_insert_with(|| {
+        PanelComposerAttachmentImageCache::new(image_assets.clone(), image_worker, repaint_hook, frame_index)
+    });
+    state.sync_assets_if_changed(&image_assets);
+    state.last_rendered_frame = frame_index;
+
+    let ppp = ui.ctx().pixels_per_point().clamp(1.0, 4.0);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "56 pt * clamp(1..=4) is in 56..=224"
+    )]
+    let desired_side = (COMPOSER_TILE_LOGICAL_SIZE * ppp).ceil() as u32;
+
+    state.cache.begin_thumbnail_frame(ui.ctx());
+    let mut thumbs = Vec::with_capacity(attachments.len());
+    for item in attachments {
+        let thumb = if item.is_image {
+            match state.cache.track_thumbnail(&item.asset, desired_side) {
+                ThumbnailCacheState::Loading => AttachmentTileCacheState::Loading,
+                ThumbnailCacheState::Ready { texture_id, size } => AttachmentTileCacheState::Ready { texture_id, size },
+                ThumbnailCacheState::Failed => AttachmentTileCacheState::Failed,
+            }
+        } else {
+            AttachmentTileCacheState::NotImage
+        };
+        thumbs.push(thumb);
+    }
+    state.cache.end_thumbnail_frame();
+    thumbs
+}
+
 impl HorizonApp {
     /// Reconcile per-panel conversation image caches after all viewports have rendered.
     ///
@@ -269,6 +411,35 @@ impl HorizonApp {
         let board = &self.board;
         self.panel_render_caches
             .conversation_image_caches
+            .retain(|panel_id, state| {
+                if state.is_rendered_in(frame_index) {
+                    return true;
+                }
+                let still_conversation = board
+                    .panel(*panel_id)
+                    .is_some_and(|panel| panel.effective_view(true) == PanelView::Conversation);
+                if !still_conversation {
+                    return false;
+                }
+                state.mark_offscreen();
+                true
+            });
+    }
+
+    /// Reconcile per-panel composer attachment thumbnail caches after all
+    /// viewports have rendered.
+    pub(in crate::app) fn reconcile_composer_attachment_image_caches(&mut self) {
+        if self.panel_render_caches.composer_attachment_image_caches.is_empty() {
+            return;
+        }
+        if !self.template_config.features.conversation_view {
+            self.panel_render_caches.composer_attachment_image_caches.clear();
+            return;
+        }
+        let frame_index = self.panel_render_caches.conversation_frame_index;
+        let board = &self.board;
+        self.panel_render_caches
+            .composer_attachment_image_caches
             .retain(|panel_id, state| {
                 if state.is_rendered_in(frame_index) {
                     return true;
