@@ -360,11 +360,11 @@ impl ConversationSubState {
             Ok(true) => {
                 entry.note_applied(now);
                 let new_epoch = entry.stream_epoch();
-                if new_epoch != prev_epoch {
+                if new_epoch == prev_epoch {
+                    self.history.full_applied(&key, now);
+                } else {
                     self.pictures.on_panel_epoch_changed(&key.0, &key.1, new_epoch);
                     let _ = self.history.cancel_panel(&key);
-                } else {
-                    self.history.full_applied(&key, now);
                 }
                 self.clear_panel_resync(&key);
             }
@@ -1403,8 +1403,10 @@ mod tests {
             st.next_resync_wait(t1),
             Some(CONVERSATION_HISTORY_RETRY_INITIAL_BACKOFF * 2)
         );
-        let t2 = t1 + CONVERSATION_HISTORY_RETRY_INITIAL_BACKOFF * 2;
-        assert!(history_requests(&st.take_outbound(t2 - Duration::from_millis(1))).is_empty());
+        let just_before_t2 =
+            t1 + (CONVERSATION_HISTORY_RETRY_INITIAL_BACKOFF * 2).saturating_sub(Duration::from_millis(1));
+        let t2 = just_before_t2 + Duration::from_millis(1);
+        assert!(history_requests(&st.take_outbound(just_before_t2)).is_empty());
         let req3 = history_requests(&st.take_outbound(t2)).pop().expect("req3");
 
         // 4. The page that arrives ends the episode: older content is loaded and no retry remains.
@@ -1492,8 +1494,8 @@ mod tests {
         let req4 = history_requests(&st.take_outbound(t0)).pop().expect("req4");
 
         // 4. A request without an answer is sent again by the subscriber after the timeout.
-        let before_timeout =
-            t0 + Duration::from_secs(CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS) - Duration::from_millis(1);
+        let before_timeout = t0
+            + Duration::from_secs(CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS).saturating_sub(Duration::from_millis(1));
         assert!(!st.has_pending_outbound(before_timeout));
         let t_timeout = t0 + Duration::from_secs(CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS);
         assert!(st.has_pending_outbound(t_timeout));

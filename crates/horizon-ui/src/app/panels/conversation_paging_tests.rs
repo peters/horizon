@@ -568,6 +568,8 @@ fn remote_sync_away_panel_without_history_capability_ignores_paging_and_top_rese
         unloaded_older_rows: 0,
         loaded_history_rows: 0,
         loading_older: false,
+        full_generation: 0,
+        unobserved_since: None,
     };
     let panel_after = app.board.panel(panel_id).expect("panel");
     assert_eq!(
