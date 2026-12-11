@@ -376,7 +376,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   sideways scroll. Drag the panel edge slowly from 600 to 900 points while
   scrolled to the middle of the document: the text changes size three times and
   the first visible block stays the first visible block. Set canvas zoom to
-  50 % and 200 %: line breaks do not change.
+  about 50 % and about 200 %: line breaks do not change.
 - **CV-75** Display a paragraph with an `https` link on the first row and an
   `https` link on the second wrapped row at each automatic body size (15, 16,
   17 and 18 points). Result: the underline sits 3 to 4.5 points below the text

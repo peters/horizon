@@ -401,8 +401,9 @@ fn premeasure_clears_stale_pending_offset_when_measured_page_matches_reserve() {
     let _ = capture_default(&ctx, &mut clock, size, &mut view, &tail_doc, opts);
     assert_eq!(view.scroll_offset_y(), 0.0);
 
-    // Prepend 2 narrow-'i' paragraphs: estimated ~2 * 12 * 22.4 + 28 = ~565 pt > reserve_before,
-    // actual measured height ~240 pt < reserve_before.
+    // Prepend 2 narrow-'i' paragraphs whose 80-byte-per-line heuristic estimate
+    // exceeds `reserve_before`, while their actual measured height is smaller
+    // than `reserve_before`.
     let mut blocks = vec![
         make_overestimated_narrow_block(498, 720),
         make_overestimated_narrow_block(499, 720),
@@ -612,7 +613,12 @@ fn page_up_while_straddling_deep_reserve_never_jumps_downward() {
     };
 
     let _ = capture_default(&ctx, &mut clock, size, &mut view, &doc, deep_opts);
-    let loaded_origin = view.top_reserve_height() + 18.0;
+    let deep_metrics = ConversationMetrics::for_view(
+        view.last_layout().scroll_rect.width(),
+        deep_opts.zoom,
+        ResolvedTheme::Dark,
+    );
+    let loaded_origin = view.top_reserve_height() + deep_metrics.scroll_pad_top;
     let straddle_y = loaded_origin - 350.0;
     assert!(straddle_y > 1_000.0);
     view.set_scroll_offset_y(straddle_y);
@@ -643,7 +649,12 @@ fn page_up_while_straddling_deep_reserve_never_jumps_downward() {
         ..ConversationViewOptions::default()
     };
     let _ = capture_default(&ctx, &mut clock, size, &mut short_view, &doc, short_opts);
-    let short_origin = short_view.top_reserve_height() + 24.0;
+    let short_metrics = ConversationMetrics::for_view(
+        short_view.last_layout().scroll_rect.width(),
+        short_opts.zoom,
+        ResolvedTheme::Dark,
+    );
+    let short_origin = short_view.top_reserve_height() + short_metrics.scroll_pad_top;
     short_view.set_scroll_offset_y(short_origin + 80.0);
     let _ = capture_default(&ctx, &mut clock, size, &mut short_view, &doc, short_opts);
     let _ = capture_default(&ctx, &mut clock, size, &mut short_view, &doc, short_opts);

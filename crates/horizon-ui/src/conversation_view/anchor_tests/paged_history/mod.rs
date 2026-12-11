@@ -302,7 +302,9 @@ fn prefetch_triggers_at_two_point_five_viewports_and_stays_off_while_following_t
     assert!(!far.output.request_older_history);
 
     // 2.2 viewports below loaded top (using the scrolled-up viewport height
-    // with the Jump-to-live strip visible): inside 2.5-viewport threshold -> prefetch fires.
+    // with the Jump-to-live strip visible): inside 2.5-viewport threshold even
+    // after the first-pass overscan measurement above the viewport shifts the
+    // offset by ~0.13 viewports -> prefetch fires.
     let scrolled_vp_h = far.output.scroll_viewport_height;
     let live_loaded_origin = far.output.scroll_pad_top + view.top_reserve_height();
     view.set_scroll_offset_y(live_loaded_origin + scrolled_vp_h * (PREFETCH_OLDER_VIEWPORTS - 0.3));
