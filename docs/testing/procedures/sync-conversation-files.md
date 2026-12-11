@@ -13,18 +13,19 @@ owner: peters
 ## 1. Purpose
 
 This procedure proves that the wire messages of `conversation-files-v1` obey
-their limits. `conversation-files-v1` is the transfer of a file that an agent
-sent in a conversation, from a home to an away device.
+their limits, and that a home serves only a file that an agent sent in a
+conversation and that passes the home checks. `conversation-files-v1` is the
+transfer of such a file from a home to an away device.
 
 ## 2. Applicability
 
-- Candidate: any build that changes the `conversation-files-v1` wire types or
-  their sanitizers.
+- Candidate: any build that changes the `conversation-files-v1` wire types,
+  their sanitizers, the home file service, the hub relay, the away client
+  engine, or the away save engine.
 - Platforms: Linux and macOS. The tasks are automated checks.
-- This procedure does not test: the home file checks, the hub relay, the away
-  device, or a transfer between two computers. No build handles these
-  messages yet. The change that adds each part adds its tasks to this
-  procedure.
+- This procedure does not test: Conversation UI rows, the automatic-save
+  setting, or a transfer between two physical computers. The change that adds
+  the UI rows and the setting adds those tasks.
 
 ## 3. Equipment and preconditions
 
@@ -69,10 +70,106 @@ sent in a conversation, from a home to an away device.
 
    Result: All tests pass.
 
+### 5.3 CONVO-FILE-03: Home file checks
+
+1. Run the unit tests of the home file service and of its session gate:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- sync_conversation_file
+   ```
+
+   Result: Ten tests run and all pass.
+
+2. Read the names of the tests in the output.
+
+   Result: The output shows a test for each of these: a file of one chunk at
+   the exact size limit, a file of more than one chunk with one ack for each
+   chunk, the refusals by document identity, the groups of the refuse list,
+   the refusals by the file checks (refuse list, owner, sizes), the idle and
+   total timeouts, the ends of a transfer (cancel, unsubscribe, reset, new
+   stream epoch, rate limit), a file that changes size between chunks, a home
+   that sends no chunk without a request, and a request on a hub connection
+   with and without the capability.
+
+### 5.4 CONVO-FILE-04: Capability of the home and of the away desktop
+
+1. Run the capability tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- hello_capabilities
+   ```
+
+   Result: All tests pass. `node_hello_capabilities_retains_every_baseline_and_optional_token`
+   shows that a home declares `conversation-files-v1`.
+   `sub_hello_capabilities_declares_conversation_files_with_conversation` shows
+   that an away desktop declares `conversation-files-v1` alongside
+   `conversation-v1`.
+
+### 5.5 CONVO-FILE-05: Thread of the file work
+
+1. Run the background work guard:
+
+   ```bash
+   cargo nextest run --locked -p horizon-ui --test background_work_guard
+   ```
+
+   Result: All tests pass. The table of the guard has an entry for
+   `ConversationFileService` with the class `NotWindow`: the file work of the
+   home does not run on the thread of a window.
+
+### 5.6 CONVO-FILE-06: Hub relay, away engine, and three-party transfer
+
+1. Run the hub relay tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-hub -- conversation_file
+   ```
+
+   Result: All tests pass. The nine tests show the capability in `Welcome`,
+   the order of the five `begin` checks, the slot and the rate window of each
+   device, the closed session when the lane of answers is full, the chunk and
+   empty-file rules, the pacing and the owner of an ack or a cancel, the idle
+   and total limits, the end of a transfer on disconnect, revoke,
+   unsubscribe, and a removed panel, and the last chunk that holds the slot
+   until the hub sends it.
+
+2. Run the away engine unit tests and three-party integration tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- away_engine
+   cargo nextest run --locked -p horizon-core --test sync_conversation_files
+   ```
+
+   Result: All tests pass, covering consumer-driven acks, queue of 8, timeouts,
+   cancel and drop, outcome mapping, real-file transfers, refusals, hostile home
+   pacing and size errors, disconnect ends, and old hub or old home capability
+   gates.
+
+### 5.7 CONVO-FILE-07: Away save engine and automatic-save decision
+
+1. Run the away save engine, automatic-save decision, and Downloads helper
+   tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- conversation_file_save
+   cargo nextest run --locked -p horizon-core -- conversation_file_auto_save
+   cargo nextest run --locked -p horizon-core -- downloads_folder_reads_xdg_user_dirs_and_falls_back_to_downloads
+   ```
+
+   Result: All 23 tests pass. The output proves safe file name sanitization,
+   private `0600` part-file writes and `0700` folder creation, collision
+   numbering without replacement of files, symlinks, or folders, stale part
+   cleanup capped at 64 entries, refusal of symlink target folders, worker
+   streaming for empty and multi-chunk files, engine error and short-count
+   cleanup, cancel and drop cleanup, 10 Hz progress wake rate limit with
+   unconditional final wake, the 9-thread bound (`Busy` on the tenth request),
+   and every automatic-save decision rule, epoch reset, and map bound.
+
 ## 6. Pass criteria
 
-- Each test of task 5.1 and task 5.2 passes.
-- The six tests of task 5.1 are in the output of step 1.
+- Each test of task 5.1 to task 5.7 passes.
+- The six tests of task 5.1, the nine tests of task 5.3, and the 23 tests of
+  task 5.7 are in the output.
 
 ## 7. Cleanup
 

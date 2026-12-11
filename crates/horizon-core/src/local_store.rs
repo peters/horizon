@@ -4,6 +4,9 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::error::{Error, Result};
 
+const DOWNLOAD_KEY: &str = "XDG_DOWNLOAD_DIR=";
+const DEFAULT_DOWNLOADS_FOLDER: &str = "Downloads";
+
 pub(crate) fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name)
         .filter(|value| !value.is_empty())
@@ -13,6 +16,43 @@ pub(crate) fn env_path(name: &str) -> Option<PathBuf> {
 #[must_use]
 pub fn user_home_dir() -> Option<PathBuf> {
     user_home_dir_from_env(env_path("HOME"), env_path("USERPROFILE"))
+}
+
+/// The Downloads folder of the person. Linux desktops record a translated folder name in `user-dirs.dirs`.
+#[must_use]
+pub fn downloads_folder() -> Option<PathBuf> {
+    let home = user_home_dir()?;
+    let recorded = if cfg!(target_os = "macos") {
+        None
+    } else {
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| home.join(".config"));
+        std::fs::read_to_string(config.join("user-dirs.dirs")).ok()
+    };
+    Some(downloads_from(&home, recorded.as_deref()))
+}
+
+/// Read the folder from the text of `user-dirs.dirs`. The file gives a path below `$HOME` or an absolute path. A
+/// desktop that has no such folder records the home folder itself, and then the usual name applies.
+#[must_use]
+pub fn downloads_from(home: &Path, user_dirs: Option<&str>) -> PathBuf {
+    user_dirs
+        .into_iter()
+        .flat_map(str::lines)
+        .filter_map(|line| line.trim().strip_prefix(DOWNLOAD_KEY))
+        .next_back()
+        .map(|value| value.trim().trim_matches('"'))
+        .and_then(|value| match value.strip_prefix("$HOME") {
+            Some(rest) => {
+                let rest = rest.trim_matches('/');
+                (!rest.is_empty()).then(|| home.join(rest))
+            }
+            None => Some(PathBuf::from(value)).filter(|path| path.is_absolute()),
+        })
+        .filter(|path| !path.components().any(|part| part == std::path::Component::ParentDir))
+        .unwrap_or_else(|| home.join(DEFAULT_DOWNLOADS_FOLDER))
 }
 
 #[must_use]
@@ -73,12 +113,35 @@ pub(crate) fn open_read_only_sqlite(path: &Path) -> Result<Connection> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use tempfile::TempDir;
 
     use super::{
-        codex_db_path_in, codex_home_dir_from_env, grok_home_dir_from_env, open_read_only_sqlite,
+        codex_db_path_in, codex_home_dir_from_env, downloads_from, grok_home_dir_from_env, open_read_only_sqlite,
         user_home_dir_from_env,
     };
+
+    #[test]
+    fn downloads_folder_reads_xdg_user_dirs_and_falls_back_to_downloads() {
+        let home = Path::new("/home/demo");
+        let usual = home.join("Downloads");
+        assert_eq!(downloads_from(home, None), usual);
+        let translated = "# comment\nXDG_DESKTOP_DIR=\"$HOME/Skrivebord\"\nXDG_DOWNLOAD_DIR=\"$HOME/Nedlastinger\"\n";
+        assert_eq!(downloads_from(home, Some(translated)), home.join("Nedlastinger"));
+        assert_eq!(
+            downloads_from(home, Some("XDG_DOWNLOAD_DIR=\"/data/incoming\"")),
+            Path::new("/data/incoming")
+        );
+        for unusable in [
+            "XDG_DOWNLOAD_DIR=\"$HOME/\"",
+            "XDG_DOWNLOAD_DIR=\"relative\"",
+            "XDG_DOWNLOAD_DIR=\"$HOME/../other\"",
+            "",
+        ] {
+            assert_eq!(downloads_from(home, Some(unusable)), usual, "{unusable}");
+        }
+    }
 
     #[test]
     fn codex_store_uses_the_supported_state_database() {

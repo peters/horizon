@@ -1220,7 +1220,68 @@ document identity (`stream_epoch`, `revision`, `block_id`, `embed_index`,
 is one `Ok` chunk with `seq == 0`, `last == true`, no `data`, and
 `total_size == 0`.
 
-No home, hub, or away device handles these messages yet; they are later changes.
+On the home workstation, `SyncPublisher` declares `conversation-files-v1`
+whenever `conversation-v1` is enabled and handles inbound requests in
+`ConversationPublisher` (`crates/horizon-core/src/sync/conversation/publisher/files.rs`
+and `crates/horizon-core/src/sync/conversation/files/`). Each request is checked
+against subscription, `stream_epoch`, active or retained revision, block and
+embed index, and exact membership of `embed.asset` in `doc.agent_sent_files`.
+Opening, canonical-path checking against the shared `panel_file_refuse` list,
+`fstat` regular-file/owner/size verification on the opened handle, and the first
+chunk read (`seq = 0`) run on a bounded `horizon-convo-file` worker thread (at
+most `4` concurrent opens, `15 s` open timeout). Later chunks (at most
+`256 KiB` each) are read on `horizon-sync-pub` only after the matching
+`ConversationFileChunkAck`. At most `8` transfers run at a time across all
+subscribers (`30 s` idle timeout, `30 min` total limit), and cancel,
+unsubscribe, panel close, epoch rotation, or session reset closes open handles.
+
+In `horizon-hub` (`crates/horizon-hub/src/conversation/files.rs`), the hub
+names `conversation-files-v1` in `Welcome` only when the peer declares it with
+`conversation-v1` and `conversation-epoch-v1`. The hub relays the bytes in RAM
+only, with zero disk or SQLite writes, and runs five ordered `begin` checks:
+away session with `DeviceRole::Full` (`NotAllowed`), away capability
+(`Unavailable`), active panel conversation subscription (`NotAllowed`), one
+transfer for each device and `20` requests in `60 s` on counters of their own
+(`RateLimited`), and a connected home with the capability (`Unavailable`). The
+hub holds at most one chunk for each transfer, and the last chunk keeps the
+slot of its session until the hub sends it (`RateLimited` for a new request
+before that). The hub checks the sequence, the chunk size, a stable
+`total_size <= min(max_bytes, 256 MiB)`, the exact place of `last`, the one
+frame of an empty file, and the pacing of one chunk in flight. A home that
+breaks a rule loses its session, and the away device gets `Refused`. The hub
+ends a transfer after `30 s` idle or `30 min` in total (`TimedOut`) and on
+disconnect, revoke, unsubscribe, or a removed panel.
+
+On the away workstation, `SyncSubscriber` declares `conversation-files-v1` with
+`conversation-v1` and exposes `supports_conversation_files` and
+`request_conversation_file` (`crates/horizon-core/src/sync/subscriber/conversation_file_client.rs`,
+`crates/horizon-core/src/sync/subscriber/conversation_files.rs`). The engine
+never trusts the home or hub, keeps at most two chunks in memory by sending
+`ConversationFileChunkAck` only after the consumer takes each chunk, queues up
+to `8` waiting requests (`Busy` above `8`), enforces `45 s` idle and `30 min`
+total timeouts, sends `ConversationFileCancel` on `cancel()` or `Drop`, and
+never blocks the UI thread or writes to disk.
+
+The away-side save engine and automatic-save decision live in
+`crates/horizon-core/src/sync/conversation_file_save/`. `conversation_files_folder`
+resolves `Downloads/Horizon` from the shared `downloads_folder` helper in
+`horizon-core`. `start_conversation_file_save` takes an existing
+`ConversationFileFetchHandle` (so the 1-active plus 8-queued engine limit bounds
+live `sync-file-save` threads to 9), sanitizes the untrusted embed asset text
+to at most 120 UTF-8 bytes, streams chunks into a private `0600`
+`.horizon-<uuid>.part` file in a non-symlink target folder (`0700` when
+created), calls `sync_all`, checks that the on-disk byte count matches
+`total_size`, reserves the first free final name (`name.ext`, `name (2).ext`,
+up to 1000 tries, `create_new`, `0600`), and renames the part file over that
+reservation. It never replaces an existing entry, never sets an execute bit,
+never opens or runs the file, never logs a file name or path, cleans up part
+files on failure, cancel, or drop, and removes stale regular part files older
+than one day (at most 64 entries) on start. `ConversationFileAutoSaveState`
+decides `SaveAutomatically`, `OfferDownload`, or `NoSupport` with no I/O,
+enforcing per-epoch `(asset, size)` deduplication and per-panel run limits of
+20 files and 256 MiB across at most 256 tracked panels. Nothing in `horizon-ui`
+calls the save engine yet; Conversation UI rows and the setting are a later
+change.
 
 ## Consequences
 

@@ -6,42 +6,10 @@ use std::path::{Path, PathBuf};
 
 const MAX_STEM_CHARS: usize = 40;
 const MAX_NAME_TRIES: u32 = 1000;
-const DOWNLOAD_KEY: &str = "XDG_DOWNLOAD_DIR=";
-const DEFAULT_FOLDER: &str = "Downloads";
 
-/// The Downloads folder of the person. Linux desktops record a translated folder name in `user-dirs.dirs`.
+/// The Downloads folder of the person.
 pub(super) fn downloads_folder() -> Option<PathBuf> {
-    let home = horizon_core::user_home_dir()?;
-    let recorded = if cfg!(target_os = "macos") {
-        None
-    } else {
-        let config = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .unwrap_or_else(|| home.join(".config"));
-        std::fs::read_to_string(config.join("user-dirs.dirs")).ok()
-    };
-    Some(downloads_from(&home, recorded.as_deref()))
-}
-
-/// Read the folder from the text of `user-dirs.dirs`. The file gives a path below `$HOME` or an absolute path. A
-/// desktop that has no such folder records the home folder itself, and then the usual name applies.
-fn downloads_from(home: &Path, user_dirs: Option<&str>) -> PathBuf {
-    user_dirs
-        .into_iter()
-        .flat_map(str::lines)
-        .filter_map(|line| line.trim().strip_prefix(DOWNLOAD_KEY))
-        .next_back()
-        .map(|value| value.trim().trim_matches('"'))
-        .and_then(|value| match value.strip_prefix("$HOME") {
-            Some(rest) => {
-                let rest = rest.trim_matches('/');
-                (!rest.is_empty()).then(|| home.join(rest))
-            }
-            None => Some(PathBuf::from(value)).filter(|path| path.is_absolute()),
-        })
-        .filter(|path| !path.components().any(|part| part == std::path::Component::ParentDir))
-        .unwrap_or_else(|| home.join(DEFAULT_FOLDER))
+    horizon_core::downloads_folder()
 }
 
 /// The name of the home file without its suffix, with only letters, digits, `-` and `_`. A name from the home
@@ -94,27 +62,6 @@ pub(super) fn save_copy(folder: &Path, stem: &str, suffix: &str, bytes: &[u8]) -
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sync_file_preview_finds_the_downloads_folder_of_the_desktop() {
-        let home = Path::new("/home/user");
-        let usual = home.join("Downloads");
-        assert_eq!(downloads_from(home, None), usual);
-        let translated = "# comment\nXDG_DESKTOP_DIR=\"$HOME/Skrivebord\"\nXDG_DOWNLOAD_DIR=\"$HOME/Nedlastinger\"\n";
-        assert_eq!(downloads_from(home, Some(translated)), home.join("Nedlastinger"));
-        assert_eq!(
-            downloads_from(home, Some("XDG_DOWNLOAD_DIR=\"/data/incoming\"")),
-            Path::new("/data/incoming")
-        );
-        for unusable in [
-            "XDG_DOWNLOAD_DIR=\"$HOME/\"",
-            "XDG_DOWNLOAD_DIR=\"relative\"",
-            "XDG_DOWNLOAD_DIR=\"$HOME/../other\"",
-            "",
-        ] {
-            assert_eq!(downloads_from(home, Some(unusable)), usual, "{unusable}");
-        }
-    }
 
     #[test]
     fn sync_file_preview_saves_under_a_safe_name_that_replaces_no_file() {

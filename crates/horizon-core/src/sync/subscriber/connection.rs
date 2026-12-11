@@ -17,6 +17,7 @@ use super::conversation::{
     apply_conversation_delta, apply_conversation_fallback, apply_conversation_full, apply_conversation_picture_chunk,
     flush_conversation_outbound,
 };
+use super::conversation_files::apply_conversation_file_chunk;
 use super::dead_link::{DeadLinkAction, DeadLinkProbe, DeadLinkReason, ack_probe_after};
 use super::{
     PanelKey, SharedSub, SubRun, SyncConnectionFailure, SyncInputRecord, SyncSubscriber, SyncSubscriberCache,
@@ -534,6 +535,7 @@ fn read_inbound(ctx: &mut SubRun<'_>, video_rt: &BrowserVideoRuntime, rx: &mut I
                     Some(EnvelopePayload::ConversationDelta(msg)) => apply_conversation_delta(ctx, msg),
                     Some(EnvelopePayload::ConversationFallback(msg)) => apply_conversation_fallback(ctx, &msg),
                     Some(EnvelopePayload::ConversationPictureChunk(msg)) => apply_conversation_picture_chunk(ctx, &msg),
+                    Some(EnvelopePayload::ConversationFileChunk(msg)) => apply_conversation_file_chunk(ctx, msg),
                     Some(EnvelopePayload::Error(err)) => {
                         let mut m = ctx.2.lock();
                         m.last_failure = Some(classify_protocol_error(&err.code, &err.message));
