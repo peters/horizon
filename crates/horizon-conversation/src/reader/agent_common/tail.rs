@@ -7,6 +7,7 @@ use crate::reader::input::{TerminalLine, display_width};
 
 use crate::reader::live_status::is_live_status_line;
 
+use super::codex::drop_codex_tail;
 use super::{full_row_band_bg, is_dim_placeholder, is_heavy_rail, strip_heavy_border};
 
 const AGENT_FOOTER_HINTS: &[&str] = &[
@@ -36,6 +37,10 @@ pub(crate) fn drop_agent_tail(terminal_slice: &[TerminalLine], plain_slice: &[St
         }
         top
     };
+
+    if kind == AgentKind::Codex {
+        return drop_codex_tail(terminal_slice, plain_slice);
+    }
 
     let tail = trim_blanks(plain_slice.len());
     if tail == 0 {

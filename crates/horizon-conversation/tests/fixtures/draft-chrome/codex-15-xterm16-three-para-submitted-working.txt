@@ -1,0 +1,24 @@
+
+
+  >_ \x1b[0;1mOpenAI Codex\x1b[0;2m (v0.176.0)\x1b[0m
+     \x1b[0;2m/home/demo/tide-pool\x1b[0m
+
+  \x1b[0;1mTip:\x1b[0m Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower cost.
+
+
+\x1b[0;1;2m› \x1b[0mI want to understand how the tide-pool project turns raw buoy readings into the daily harbour summary. Start with the
+  parser: read the module that decodes a reading.
+
+  Then look at the export step. It writes a CSV file and a JSON file for each station, and I think the two files do not
+  always agree.
+
+  Do not change any file yet. Give me a short list of what you found.
+
+
+\x1b[0;2m◦\x1b[0m \x1b[0;2mWorking\x1b[0m \x1b[0;2m(0s • \x1b[0;1mesc\x1b[0;2m to interrupt)\x1b[0m
+
+
+\x1b[0;1m›\x1b[0m \x1b[0;2mAsk Codex to do anything\x1b[0m
+
+  \x1b[0;38;5;6mgpt-5.4-nano default\x1b[0m · \x1b[0;38;5;2m/home/demo/tide-pool\x1b[0m · \x1b[0;38;5;5mI want to understand how the tide-pool project turns raw bu…\x1b[0m
+  \x1b[0;1m←\x1b[0m for agents · \x1b[0;1m?\x1b[0m for shortcuts                                                              ⚠ 2 warnings · \x1b[0;1mf2\x1b[0m to view

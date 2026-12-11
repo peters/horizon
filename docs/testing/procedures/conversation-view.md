@@ -199,6 +199,49 @@ that names the design.
   `history_generation`. Deterministic random interleavings, `/clear` at every
   distance from the tail, and page-by-page replay of all manifest recordings
   match one-shot `document::build` with monotonic `HistoryViewKey` pairs.
+- **CV-77** Check that live drafts, popups, overlays, queued inputs, and footers
+  never become turns in Codex or Claude Code, and that submitted multi-paragraph
+  prompts stay one complete person turn in every color mode (`CONV-73`):
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_draft_and_chrome --test codex_turn_extent_matrix`.
+     Result: all 57 tests pass across the 41 scrubbed real fixtures (including
+     16-color `TERM=xterm`, `NO_COLOR=1`, and numbered dark truecolor captures),
+     the 9-variant keystroke-prefix property (including 16-color and no-color),
+     the dark/light/256/16-color/no-color/plain multi-paragraph theme matrix,
+     the 160-cell turn-extent matrix (158 passing cells and 2 stated plain-text
+     limits with zero false turns), adversarial class-audit cases, incremental
+     build, and paged-join parity.
+  2. Start the frozen candidate binary on an isolated desktop with a private
+     home in `/home/demo/tide-pool`. Open a new Codex panel with Horizon's
+     default launch (`--approve-for-me` and `--no-alt-screen`) under
+     `TERM=xterm-256color`.
+     Result: the panel stays in Terminal view with `No conversation yet`.
+  3. Type `/status` slowly at 30 ms per key as the first input, then press
+     `Enter`, then press `Esc` and clear the input box.
+     Result: the slash popup and the `Session status` overlay keep the panel
+     in Terminal view with zero person turns.
+  4. Type a three-paragraph prompt slowly at 30 ms per key in Terminal view,
+     then press `Enter`.
+     Result: before `Enter`, the panel stays in Terminal view and all keys stay
+     in the Codex input box. After `Enter`, the panel switches to Conversation
+     view and shows one person bubble with all three paragraphs and zero footer
+     text.
+  5. Repeat step 4 with Codex launched in 16-color mode (`TERM=xterm`,
+     `COLORTERM` unset, no background band), and then type a multi-paragraph
+     follow-up draft without pressing `Enter`.
+     Result: before `Enter`, the panel stays in Terminal view with zero turns.
+     After `Enter`, all three paragraphs appear inside one single person bubble
+     with zero paragraphs split into agent prose, and the follow-up draft stays
+     out of Conversation view.
+  6. Type a three-paragraph prompt slowly at 30 ms per key in the Horizon
+     composer, press `Enter`, then type a draft while Codex works (in the
+     Horizon composer and in the Codex Terminal input box).
+     Result: before `Enter`, zero new turns appear. After `Enter`, one full
+     turn appears. Neither working draft becomes a turn or switches views.
+  7. Repeat steps 2 to 4 and step 6 with a new Claude Code panel.
+     Result: `/status`, the three-paragraph prompt before `Enter` in Terminal
+     view and in the Horizon composer, and the working draft in Terminal view
+     never create a false turn or switch views; each submitted prompt appears
+     once in full after `Enter`.
 
 ### 6.3 Drawing
 
