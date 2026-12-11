@@ -1314,6 +1314,7 @@ message ConversationFileRequest {
 }
 
 // Ordered chunk of agent-sent file bytes (or terminal error) sent from home to away.
+// An empty file is one `OK` chunk: `seq = 0`, `last = true`, no `data`, `total_size = 0`.
 message ConversationFileChunk {
   string node_id = 1;
   string panel_id = 2;

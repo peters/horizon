@@ -141,6 +141,14 @@ pub fn sanitize_conversation_file_chunk(
             (MAX_CONVERSATION_FILE_CHUNKS - 1) as usize,
         ),
     )?;
+    if msg.total_size == 0 {
+        // An empty file is exactly one frame: the first, the last, with no bytes.
+        ensure(
+            msg.seq == 0 && msg.last && msg.data.is_empty(),
+            VErr::InvalidPayload("conversation_file_chunk.empty_file_shape"),
+        )?;
+        return Ok(msg);
+    }
     ensure(
         !msg.data.is_empty(),
         VErr::InvalidPayload("conversation_file_chunk.data"),
@@ -150,7 +158,7 @@ pub fn sanitize_conversation_file_chunk(
         VErr::FieldTooLong("conversation_file_chunk.data", MAX_CONVERSATION_FILE_CHUNK_BYTES),
     )?;
     ensure(
-        msg.total_size > 0 && msg.total_size <= MAX_CONVERSATION_FILE_BYTES,
+        msg.total_size <= MAX_CONVERSATION_FILE_BYTES,
         VErr::InvalidPayload("conversation_file_chunk.total_size"),
     )?;
     ensure(
@@ -390,19 +398,39 @@ mod tests {
         };
         assert!(roundtrip(EnvelopePayload::ConversationFileChunk(data_over)).is_err());
 
-        // Empty data on OK chunk fails.
+        // Empty data on an OK chunk of a file that has bytes fails.
         let empty_data = ConversationFileChunk {
             data: Vec::new(),
             ..valid_ok_chunk()
         };
         assert!(roundtrip(EnvelopePayload::ConversationFileChunk(empty_data)).is_err());
 
-        // Zero total_size on OK chunk fails.
-        let zero_total = ConversationFileChunk {
+        // An empty file is one frame: sequence 0, last, no bytes, total_size 0.
+        let empty_file = ConversationFileChunk {
+            seq: 0,
+            data: Vec::new(),
+            last: true,
             total_size: 0,
             ..valid_ok_chunk()
         };
-        assert!(roundtrip(EnvelopePayload::ConversationFileChunk(zero_total)).is_err());
+        assert!(roundtrip(EnvelopePayload::ConversationFileChunk(empty_file.clone())).is_ok());
+
+        // Zero total_size with bytes, with a later sequence number, or without `last` fails.
+        let zero_total_with_data = ConversationFileChunk {
+            data: vec![1],
+            ..empty_file.clone()
+        };
+        assert!(roundtrip(EnvelopePayload::ConversationFileChunk(zero_total_with_data)).is_err());
+        let zero_total_later_seq = ConversationFileChunk {
+            seq: 1,
+            ..empty_file.clone()
+        };
+        assert!(roundtrip(EnvelopePayload::ConversationFileChunk(zero_total_later_seq)).is_err());
+        let zero_total_not_last = ConversationFileChunk {
+            last: false,
+            ..empty_file
+        };
+        assert!(roundtrip(EnvelopePayload::ConversationFileChunk(zero_total_not_last)).is_err());
 
         // One above max total_size on OK chunk fails.
         let total_over = ConversationFileChunk {

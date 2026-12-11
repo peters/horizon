@@ -496,6 +496,9 @@ yet; those are later changes.
   (`1_024`), non-empty `data` of at most `MAX_CONVERSATION_FILE_CHUNK_BYTES`
   (`262_144` bytes), and `total_size` in `1..=MAX_CONVERSATION_FILE_BYTES`
   (`268_435_456` bytes, 256 MiB) with `data.len() <= total_size`.
+  One more `Ok` shape is valid, for an empty file: `total_size == 0` with
+  `seq == 0`, `last == true`, and empty `data`. Each other `Ok` chunk with
+  `total_size == 0` is rejected.
   `CONVERSATION_FILE_AUTO_SAVE_MAX_BYTES` (`26_214_400` bytes, 25 MiB) is
   defined here as the single limit constant for later away-side automatic save.
 - **Strict outcomes and error shape.** `ConversationFileOutcome` carries `Ok`,

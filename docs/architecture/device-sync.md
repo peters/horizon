@@ -1216,7 +1216,9 @@ document identity (`stream_epoch`, `revision`, `block_id`, `embed_index`,
 `MAX_CONVERSATION_FILE_BYTES` (`256 MiB`), `MAX_CONVERSATION_FILE_CHUNK_BYTES`
 (`256 KiB`), `MAX_CONVERSATION_FILE_CHUNKS` (`1_024`),
 `CONVERSATION_FILE_AUTO_SAVE_MAX_BYTES` (`25 MiB`), and
-`MAX_CONVERSATION_FILE_TOO_LARGE_REPORTED_BYTES` (`256 MiB + 1`).
+`MAX_CONVERSATION_FILE_TOO_LARGE_REPORTED_BYTES` (`256 MiB + 1`). An empty file
+is one `Ok` chunk with `seq == 0`, `last == true`, no `data`, and
+`total_size == 0`.
 
 No home, hub, or away device handles these messages yet; they are later changes.
 
