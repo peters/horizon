@@ -948,9 +948,12 @@ stop-and-wait chunking. `horizon-hub` relays these messages between capable
   3. The size is at most `min(req.max_bytes, MAX_CONVERSATION_FILE_BYTES)`
      (`256 MiB`); larger files return `TooLarge` with `total_size` clamped to
      `MAX_CONVERSATION_FILE_TOO_LARGE_REPORTED_BYTES` (`256 MiB + 1`).
-  All other resolution, refuse-list, or owner failures return
-  uniform `Refused` with no path or detail on the wire. The home never logs a
-  path or file name at `info` level or above for this transfer.
+  A resolved path with no file (`AssetResolveError::Missing`) returns
+  `NotFound`, the answer of the picture transfer for the same case, so the
+  away device can show that the file is gone. All other resolution,
+  refuse-list, or owner failures return uniform `Refused`. No answer carries a
+  path or detail on the wire. The home never logs a path or file name at
+  `info` level or above for this transfer.
 - **Stop-and-wait streaming, size-change guard, and bounded lifecycle.** Chunk
   `seq = 0` is read on the open worker; later chunks (at most `256 KiB` each)
   are read on `horizon-sync-pub` only after the matching
@@ -975,7 +978,10 @@ stop-and-wait chunking. `horizon-hub` relays these messages between capable
 - **Not guaranteed.** The home does not scan or filter file contents for
   malware or secrets outside the refuse list. In-place writes to the same open
   file that keep its length unchanged can still alter unread bytes before a
-  later chunk is read.
+  later chunk is read. The `NotFound` and `Refused` answers together tell a
+  `DeviceRole::Full` away device if a path that the agent printed has a file,
+  also for a path below the refuse list. That device can already learn this
+  through a terminal of the home.
 
 ## Repository clone on the home (`repo-clone-v1`)
 
