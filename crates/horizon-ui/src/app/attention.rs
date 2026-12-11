@@ -836,10 +836,23 @@ impl HorizonApp {
         panel_id: PanelId,
         local_id: &str,
     ) -> Option<&'a AgentBrief> {
-        if let Some(remote) = sync.remote_state(panel_id) {
-            return (!remote.brief.is_empty()).then_some(&remote.brief);
+        let remote_brief = sync
+            .remote_state(panel_id)
+            .map(|remote| (!remote.brief.is_empty()).then_some(&remote.brief));
+        Self::panel_brief_from_remote(remote_brief, attention, local_id)
+    }
+
+    /// Brief of a panel from its already split parts. `remote_brief` is `Some` for a
+    /// mirrored panel: its synced brief wins, also when it is empty.
+    pub(in crate::app) fn panel_brief_from_remote<'a>(
+        remote_brief: Option<Option<&'a AgentBrief>>,
+        attention: &'a AttentionState,
+        local_id: &str,
+    ) -> Option<&'a AgentBrief> {
+        match remote_brief {
+            Some(brief) => brief,
+            None => attention.brief(local_id).filter(|brief| !brief.is_empty()),
         }
-        attention.brief(local_id).filter(|brief| !brief.is_empty())
     }
 
     /// Cached in-memory agent brief for `panel`, using synced values for a

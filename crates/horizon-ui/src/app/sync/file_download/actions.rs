@@ -59,18 +59,20 @@ fn start_subscriber_save(
 
 impl SyncController {
     /// Split borrows of subscriber, remote brief, and file downloads for Conversation body rendering.
+    ///
+    /// The brief is `Some` for a mirrored panel, also when its synced brief is empty.
     pub(in crate::app) fn conversation_body_downloads_parts(
         &mut self,
         panel_id: PanelId,
     ) -> (
         Option<&SyncSubscriber>,
-        Option<&AgentBrief>,
+        Option<Option<&AgentBrief>>,
         &mut ConversationFileDownloads,
     ) {
         let remote_brief = self
             .remote_state
             .get(&panel_id)
-            .and_then(|r| (!r.brief.is_empty()).then_some(&r.brief));
+            .map(|r| (!r.brief.is_empty()).then_some(&r.brief));
         (self.pub_sub.1.as_ref(), remote_brief, &mut self.file_downloads)
     }
 

@@ -451,12 +451,10 @@ impl HorizonApp {
                                         .is_some_and(|(node_id, _)| self.sync.is_remote_model_read_only(node_id));
                                     let (remote_sync_sub, remote_brief, sent_file_downloads) =
                                         self.sync.conversation_body_downloads_parts(panel_id);
-                                    let started_with = remote_brief
-                                        .or_else(|| {
-                                            self.attention.brief(&panel.local_id).filter(|brief| !brief.is_empty())
-                                        })
-                                        .map(|brief| brief.goal.as_str())
-                                        .filter(|goal| !goal.is_empty());
+                                    let started_with =
+                                        Self::panel_brief_from_remote(remote_brief, &self.attention, &panel.local_id)
+                                            .map(|brief| brief.goal.as_str())
+                                            .filter(|goal| !goal.is_empty());
                                     ConversationBodyContext {
                                         view: self
                                             .panel_render_caches
