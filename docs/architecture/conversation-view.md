@@ -495,11 +495,16 @@ Long jumps in Conversation view use one bounded state machine in
 `ConversationSource` paged history into the desktop Conversation view through
 the single S3 scroll-anchor path (`CONV-69`):
 
-- **Invariant.** A page that arrives moves zero visible pixels (0.0 px screen-Y
-  shift under `ScrollAnchor`), and the scrollbar thumb fraction changes by less
-  than the measured bound (0.00000 on uniform density; at most 0.021 on 24,000
-  lines with bimodal code-to-prose shifts and at most 0.075 on 6,000-line
-  extreme density shifts).
+- **Invariant.** One visibility rule (`visible_loaded_slot_range` in
+  `virtual_list::scroll_state`) decides anchor existence and
+  `visible_line_range`: whenever at least one loaded block is visible on screen
+  (including when a short top reserve is visible at `scroll_offset_y = 0`), an
+  anchor exists; no anchor is allowed only when no loaded block is on screen. A
+  page that arrives moves zero visible pixels (0.0 px screen-Y shift under
+  `ScrollAnchor` whenever the post-page offset stays within scroll bounds), and
+  the scrollbar thumb fraction changes by less than the measured bound (0.00000
+  on uniform density; at most 0.021 on 24,000 lines with bimodal code-to-prose
+  shifts and at most 0.075 on 6,000-line extreme density shifts).
 - **Live-tail isolation and composite key.** Local panels render
   `ConversationSource::history_view()` when older history is loaded and the live
   tail (`current()`) otherwise. Composer cards, working state, `StopGuard`, and

@@ -257,20 +257,15 @@ impl VirtualListState {
     }
 
     /// Return the half-open absolute line range currently intersecting the
-    /// scroll viewport (excluding overscan), or `None` when the viewport is
-    /// strictly inside the unloaded top reserve or empty.
+    /// scroll viewport (excluding overscan), or `None` when no loaded block is
+    /// visible on screen.
     #[must_use]
     pub fn visible_line_range(
         &self,
         scroll_pad_top: f32,
         viewport_height: f32,
     ) -> Option<horizon_conversation::LineRange> {
-        let loaded_origin = self.loaded_origin_y(scroll_pad_top);
-        #[allow(clippy::cast_possible_truncation)]
-        let adj_min = (f64::from(self.scroll_offset_y) - loaded_origin) as f32;
-        #[allow(clippy::cast_possible_truncation)]
-        let adj_max = (f64::from(self.scroll_offset_y) + f64::from(viewport_height) - loaded_origin) as f32;
-        let visible = self.visible_range(adj_min, adj_max, 0.0);
+        let visible = self.visible_loaded_slot_range(self.scroll_offset_y, viewport_height, scroll_pad_top);
         if visible.is_empty() {
             return None;
         }

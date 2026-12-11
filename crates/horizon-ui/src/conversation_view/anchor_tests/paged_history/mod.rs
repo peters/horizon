@@ -1,6 +1,6 @@
 //! Deterministic S5 tests for paged history inside [`ConversationView`]:
-//! - exact same-frame anchor invariance across top-reserve prepends (both mid-list
-//!   and straddling the top-reserve seam);
+//! - exact same-frame anchor invariance across top-reserve prepends (mid-list,
+//!   straddling the top-reserve seam, and short top reserve at `scroll_offset_y = 0`);
 //! - static loading row placement inside the top reserve with zero overlap and
 //!   zero idle repaints;
 //! - parked scroll offset inside the unloaded top reserve and at `y = 0`;
@@ -9,6 +9,9 @@
 //!   fraction drift;
 //! - `HistoryScrollbarEstimate` recalibration on `LayoutInputs` change;
 //! - composite `(revision, history_generation)` embed cache key.
+
+mod audit;
+mod property;
 
 use egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use horizon_conversation::{AssetRef, Block, BlockBody, BlockId, Embed, EmbedKind, Node};
@@ -24,13 +27,13 @@ use super::{
     make_uniform_blocks, marker, pick_visible_marker,
 };
 
-fn test_ctx() -> Context {
+pub(super) fn test_ctx() -> Context {
     let ctx = Context::default();
     ctx.set_fonts(crate::app::bootstrap::configure_fonts());
     ctx
 }
 
-fn capture_with_events(
+pub(super) fn capture_with_events(
     ctx: &Context,
     clock: &mut SteppedClock,
     size: Vec2,
@@ -307,7 +310,7 @@ fn prefetch_triggers_at_two_point_five_viewports_and_stays_off_while_following_t
     assert!(near.output.request_older_history);
 }
 
-fn primary_button(pos: Pos2, pressed: bool) -> Event {
+pub(super) fn primary_button(pos: Pos2, pressed: bool) -> Event {
     Event::PointerButton {
         pos,
         button: PointerButton::Primary,
@@ -491,4 +494,133 @@ fn document_has_embeds_for_generation_updates_when_older_page_has_embed_on_same_
         view.document_has_embeds_for_generation(&paged_doc, 1),
         "history_generation bump on identical revision must re-check embeds"
     );
+}
+
+fn assert_short_reserve_case(
+    salt: u64,
+    zoom: f32,
+    unloaded_initial: usize,
+    unloaded_mid: usize,
+    start_offset: f32,
+    label: &str,
+) {
+    let ctx = test_ctx();
+    let mut clock = SteppedClock::new();
+    let size = Vec2::new(860.0, 640.0);
+    let mut view = ConversationView::new(salt);
+
+    let tail_doc = make_doc(make_uniform_blocks(500, 80, 2), 1);
+    let mut opts = ConversationViewOptions {
+        zoom,
+        history: HistoryExtentInput {
+            history_generation: 0,
+            loaded_rows: 300,
+            unloaded_older_rows: unloaded_initial,
+            has_more_above: true,
+            loading_older: true,
+        },
+        ..ConversationViewOptions::default()
+    };
+
+    let _ = capture_default(&ctx, &mut clock, size, &mut view, &tail_doc, opts);
+    let reserve = view.top_reserve_height();
+    let scroll_h = view.last_scroll_rect().height();
+    assert!(
+        reserve > 0.0 && reserve + 18.0 * zoom < scroll_h - 40.0,
+        "{label}: expected short top reserve < viewport (reserve={reserve}, scroll_h={scroll_h})"
+    );
+
+    view.set_scroll_offset_y(start_offset);
+    let _ = capture_default(&ctx, &mut clock, size, &mut view, &tail_doc, opts);
+    let settled = capture_default(&ctx, &mut clock, size, &mut view, &tail_doc, opts);
+    assert!(!settled.output.is_at_bottom, "{label}: must be scrolled up");
+    assert!(settled.output.request_older_history, "{label}: must request older page");
+    assert_eq!(
+        settled.output.first_visible_block,
+        Some(BlockId::new(500)),
+        "{label}: first loaded block is visible below short top reserve and must anchor"
+    );
+    assert!(
+        settled.output.visible_line_range.is_some(),
+        "{label}: visible_line_range must agree with anchor"
+    );
+    let loading_rect = view
+        .last_loading_row_rect()
+        .expect("static loading row must paint in short reserve");
+    let first_tag = marker(500);
+    let first_block_rect = find_text_rect(&settled.shapes, &first_tag).expect("Block 500 must be visible");
+    assert!(
+        loading_rect.max.y <= first_block_rect.min.y + 0.5,
+        "{label}: loading row must not overlap Block 500"
+    );
+    assert_idle_zero_repaints(&ctx, &mut clock, size, &mut view, &tail_doc, opts, label);
+
+    // Middle page arrives: reserve shrinks while staying > 0; Block 500 shifts 0.0 px.
+    let mut mid_blocks = make_uniform_blocks(460, 40, 2);
+    mid_blocks.extend(tail_doc.blocks.iter().cloned());
+    let mid_doc = make_doc(mid_blocks, 1);
+    opts.history = HistoryExtentInput {
+        history_generation: 1,
+        loaded_rows: 300 + (unloaded_initial - unloaded_mid),
+        unloaded_older_rows: unloaded_mid,
+        has_more_above: true,
+        loading_older: true,
+    };
+    let after_mid = capture_default(&ctx, &mut clock, size, &mut view, &mid_doc, opts);
+    let y_after_mid = find_text_y(&after_mid.shapes, &first_tag).expect("Block 500 stays visible after mid page");
+    assert_exact_y(y_after_mid, first_block_rect.min.y, &format!("{label} middle page"));
+    assert_idle_zero_repaints(
+        &ctx,
+        &mut clock,
+        size,
+        &mut view,
+        &mid_doc,
+        opts,
+        &format!("{label}_mid_idle"),
+    );
+
+    // Final page arrives: reserve drops to 0.0; Block 500 stays at exact same screen Y.
+    let mut final_blocks = make_uniform_blocks(420, 40, 2);
+    final_blocks.extend(mid_doc.blocks.iter().cloned());
+    let final_doc = make_doc(final_blocks, 1);
+    opts.history = HistoryExtentInput {
+        history_generation: 2,
+        loaded_rows: 300 + unloaded_initial,
+        unloaded_older_rows: 0,
+        has_more_above: false,
+        loading_older: false,
+    };
+    let after_final = capture_default(&ctx, &mut clock, size, &mut view, &final_doc, opts);
+    assert_eq!(view.top_reserve_height(), 0.0);
+    assert!(view.last_loading_row_rect().is_none());
+    let y_after_final = find_text_y(&after_final.shapes, &first_tag).expect("Block 500 stays visible after final page");
+    assert_exact_y(y_after_final, first_block_rect.min.y, &format!("{label} final page"));
+    assert!(
+        find_text_rect(&after_final.shapes, &marker(499)).is_some(),
+        "{label}: newly loaded Block 499 must appear above Block 500"
+    );
+    assert_idle_zero_repaints(
+        &ctx,
+        &mut clock,
+        size,
+        &mut view,
+        &final_doc,
+        opts,
+        &format!("{label}_final_idle"),
+    );
+}
+
+#[test]
+fn short_top_reserve_at_offset_zero_keeps_visible_block_exact_px_on_page_arrival() {
+    // Reviewer's case (CONV-69): reserve < viewport while scrolled to offset 0.0
+    // (and 1.0, and at 4x text size). Both the static loading row and the first
+    // loaded blocks are visible; an anchor must exist so middle and final page
+    // arrivals keep the first visible block at 0.0 px screen-Y shift.
+    for (salt, zoom, unloaded_initial, unloaded_mid, start_offset, label) in [
+        (508_u64, 1.0_f32, 20_usize, 10_usize, 0.0_f32, "1x offset=0"),
+        (509_u64, 1.0_f32, 20_usize, 10_usize, 1.0_f32, "1x offset=1"),
+        (510_u64, 4.0_f32, 5_usize, 2_usize, 0.0_f32, "4x offset=0"),
+    ] {
+        assert_short_reserve_case(salt, zoom, unloaded_initial, unloaded_mid, start_offset, label);
+    }
 }

@@ -677,7 +677,7 @@ impl ConversationView {
 
         let mut actions = Vec::new();
         let viewport_height = scroll_rect.height().max(1.0);
-        self.prepare_scroll_animation_for_frame(ui, viewport_height, content_pad_y, options, &metrics);
+        self.prepare_scroll_animation_for_frame(ui, viewport_height, content_pad_y, &metrics);
         let pass_out = self.run_scroll_viewport_pass(
             ui,
             &rects,
@@ -790,21 +790,12 @@ impl ConversationView {
         ui: &Ui,
         viewport_height: f32,
         content_pad_y: f32,
-        options: ConversationViewOptions,
         metrics: &ConversationMetrics,
     ) {
         let now_secs = ui.input(|input| input.time);
         let reduced_motion = ui.style().animation_time <= 0.0;
         self.virtual_list
             .sync_viewport_height(viewport_height, metrics.scroll_pad_top);
-        if options.pointer_interactive
-            && self.virtual_list.is_animating()
-            && self
-                .last_scroll_area_id
-                .is_some_and(|scroll_id| vertical_scrollbar_drag_active(ui, scroll_id))
-        {
-            self.virtual_list.cancel_scroll_animation();
-        }
         self.virtual_list.step_scroll_animation(
             now_secs,
             reduced_motion,
@@ -863,7 +854,11 @@ impl ConversationView {
                         .take_scroll_override(viewport_height, content_pad_y, metrics.scroll_pad_top);
                 painted_y = scroll_override.unwrap_or(converged_y);
                 if !self.virtual_list.is_following_tail() && !self.virtual_list.has_active_pin() {
-                    pre_viewport_anchor = self.virtual_list.capture_anchor_at(painted_y, metrics.scroll_pad_top);
+                    pre_viewport_anchor = self.virtual_list.capture_anchor_at_viewport(
+                        painted_y,
+                        viewport_height,
+                        metrics.scroll_pad_top,
+                    );
                 }
                 let scroll = build_vertical_scroll_area(ui, self.id_salt, options.pointer_interactive, scroll_override);
                 scroll.show_viewport(ui, |ui, viewport| {
@@ -966,14 +961,6 @@ pub(super) fn exact_hovered(response: &egui::Response, rect: Rect) -> bool {
 /// without a pointer position).
 pub(super) fn exact_clicked(response: &egui::Response, rect: Rect) -> bool {
     response.clicked() && response.interact_pointer_pos().is_none_or(|pos| rect.contains(pos))
-}
-
-/// Return `true` when the vertical scrollbar (`d == 1`) is actively being
-/// dragged with a pointer button currently held down (safe to query before
-/// `ScrollArea::show_viewport` without reading a prior pass's click).
-fn vertical_scrollbar_drag_active(ui: &Ui, scroll_area_id: egui::Id) -> bool {
-    let v_bar_id = scroll_area_id.with(1usize);
-    ui.ctx().is_being_dragged(v_bar_id) && ui.input(|input| input.pointer.any_down())
 }
 
 /// Return `true` when the person pressed, clicked, or dragged the vertical

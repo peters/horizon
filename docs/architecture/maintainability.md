@@ -677,7 +677,7 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   visible-range binary search, height estimates, the unified `ScrollAnchor`
   pin (`capture_anchor`, `restore_anchor`, `scroll_to_block`), and
   follow-the-tail state (with paged-history anchor tests in
-  `anchor_tests/paged_history.rs`). `inline.rs`,
+  `anchor_tests/paged_history/`). `inline.rs`,
   `code.rs`, `table.rs`, `blocks.rs`, `tool_run.rs`, `question.rs`, and
   `embed.rs`, `image_budget.rs`, and `image_cache/` (`mod.rs`, `entry.rs`, `schedule.rs`)
   render styled spans (`https`-only link

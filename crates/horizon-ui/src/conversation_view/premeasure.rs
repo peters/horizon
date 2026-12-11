@@ -115,6 +115,8 @@ impl ConversationView {
             {
                 if scroll_area_y.is_none_or(|y| (target - y).abs() > OFFSET_EPSILON) {
                     self.virtual_list.set_pending_scroll_offset(target);
+                } else {
+                    self.virtual_list.clear_pending_scroll_offset(target);
                 }
                 self.virtual_list.clear_active_pin();
                 return target;
@@ -123,7 +125,10 @@ impl ConversationView {
         }
 
         let local_anchor = (!self.virtual_list.is_following_tail() && !self.virtual_list.has_active_pin())
-            .then(|| self.virtual_list.capture_anchor_at(paint_y, scroll_pad_top))
+            .then(|| {
+                self.virtual_list
+                    .capture_anchor_at_viewport(paint_y, viewport_height, scroll_pad_top)
+            })
             .flatten();
 
         let mut any_unmeasurable_embed = false;
@@ -262,6 +267,8 @@ impl ConversationView {
         {
             if scroll_area_y.is_none_or(|y| (target - y).abs() > OFFSET_EPSILON) {
                 self.virtual_list.set_pending_scroll_offset(target);
+            } else {
+                self.virtual_list.clear_pending_scroll_offset(target);
             }
             return target;
         }
