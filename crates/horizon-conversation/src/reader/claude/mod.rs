@@ -363,12 +363,12 @@ impl ClaudeParserState {
         });
     }
 
-    fn push_background_notice(&mut self, line_no: u64, label: String, result: &str) {
+    fn push_background_notice(&mut self, line_no: u64, label: &str, result: &str) {
         self.flush();
         self.latest_status = None;
         self.latest_status_idx = None;
         self.saw_marker = true;
-        let argument = clamp_utf8(&label, ReaderLimits::MAX_TEXT_BYTES).to_owned();
+        let argument = clamp_utf8(label, ReaderLimits::MAX_TEXT_BYTES).to_owned();
         let preview = crate::reader::common::truncate_argument(&argument);
         self.push_block(RawBlock {
             id: line_no,
@@ -892,7 +892,7 @@ fn scan_claude_body_lines(
         if let Some(notice) =
             parse_claude_background_notice(ctx.plain_slice, terminal_slice, idx, ctx.body_end, in_fence)
         {
-            state.push_background_notice(line_no, notice.label, &notice.result);
+            state.push_background_notice(line_no, &notice.label, &notice.result);
             idx = notice.next_idx;
             continue;
         }
