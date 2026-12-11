@@ -32,6 +32,7 @@ mod canvas_gesture;
 mod canvas_scroll;
 #[cfg(target_os = "linux")]
 mod casting;
+mod conversation_attachment_stager;
 mod conversation_composer;
 mod detached_viewports;
 mod device_mirror_status;

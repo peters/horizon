@@ -216,6 +216,7 @@ fn composer_attachment_thumbnails_decode_off_ui_thread_idle_at_rest_and_preview_
     ];
     assert!(app.deliver_files_to_conversation_composer(&ctx, panel_id, &dropped, true));
     wait_for_staged_attachments(&ctx, &mut app, panel_id, 3);
+    assert_staged_attachment_names(&app, panel_id, &["small-chart.png", "large-chart.png", "notes.pdf"]);
 
     // First frame schedules off-UI-thread work on the shared ConversationImageWorker.
     let _ = frame_at(&ctx, &mut app, Vec::new(), None);
@@ -291,6 +292,23 @@ fn composer_attachment_thumbnails_decode_off_ui_thread_idle_at_rest_and_preview_
     );
 }
 
+fn assert_staged_attachment_names(app: &HorizonApp, panel_id: PanelId, expected: &[&str]) {
+    let actual: Vec<&str> = app
+        .panel_render_caches
+        .conversation_composers
+        .get(&panel_id)
+        .expect("composer")
+        .draft
+        .attachments
+        .iter()
+        .map(|attachment| attachment.name.as_str())
+        .collect();
+    assert_eq!(
+        actual, expected,
+        "multi-file drop must preserve dropped attachment order"
+    );
+}
+
 fn assert_composer_thumbs_idle(ctx: &egui::Context, app: &mut HorizonApp, panel_id: PanelId) {
     let state_before = app
         .panel_render_caches
@@ -325,9 +343,17 @@ fn assert_preview_round_trip(
     label: &str,
 ) {
     click_at(ctx, app, tile_body);
+    let composer = app.panel_render_caches.conversation_composers.get(&panel_id);
     assert!(
         app.home_file_preview_open(),
-        "{label}: clicking image tile must open preview"
+        "{label}: clicking image tile at {tile_body:?} must open preview (attachments={:?}, tile_rects={:?})",
+        composer.map(|c| c
+            .draft
+            .attachments
+            .iter()
+            .map(|a| (a.name.as_str(), a.is_image))
+            .collect::<Vec<_>>()),
+        composer.map(crate::conversation_composer::ComposerWidgetState::last_attachment_tile_screen_rects),
     );
     assert!(
         app.host_dialog_open(),

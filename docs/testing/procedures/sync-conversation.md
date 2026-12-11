@@ -155,3 +155,14 @@ names, tailnet names, IP addresses, or local paths in any report.
 2. Confirm that the away device disconnects at once, receives no further
    conversation updates, and the home workstation stops building conversation
    updates for the unsubscribed panel.
+
+### CONVO-SYNC-08: Older history wire messages (`conversation-history-v1`)
+
+1. Run the `horizon-sync-protocol` tests `conversation_history_messages_roundtrip_and_validate`,
+   `older_away_client_decodes_conversation_full_and_delta_with_history_extent_fields`, and
+   `conversation_history_envelope_roundtrip_and_rejects_malformed_or_out_of_order_chunks`.
+2. Confirm that `ConversationHistoryRequest` (envelope field `111`) and
+   `ConversationHistoryPage` (envelope field `112`) round-trip through
+   `decode_and_sanitize_envelope`, reject invalid identifiers, malformed chunks,
+   and out-of-order chunks, and keep `ConversationFull` and `ConversationDelta`
+   backward-compatible for older away devices that ignore fields `12..14` and `11..13`.

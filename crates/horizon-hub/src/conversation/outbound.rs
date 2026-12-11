@@ -605,6 +605,7 @@ mod tests {
             status: None,
             stream_epoch: 1,
             agent_sent_files: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -620,6 +621,7 @@ mod tests {
             status: None,
             stream_epoch: 1,
             agent_sent_files: None,
+            ..Default::default()
         }
     }
 

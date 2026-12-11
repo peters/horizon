@@ -1273,7 +1273,9 @@ to at most 120 UTF-8 bytes, streams chunks into a private `0600`
 created), calls `sync_all`, checks that the on-disk byte count matches
 `total_size`, reserves the first free final name (`name.ext`, `name (2).ext`,
 up to 1000 tries, `create_new`, `0600`), and renames the part file over that
-reservation. It never replaces an existing entry, never sets an execute bit,
+reservation. On macOS it sets the download mark (`com.apple.quarantine`) on the
+part file before the first byte and continues without the mark on a file system
+that refuses it. It never replaces an existing entry, never sets an execute bit,
 never opens or runs the file, never logs a file name or path, cleans up part
 files on failure, cancel, or drop, and removes stale regular part files older
 than one day (at most 64 entries) on start. `ConversationFileAutoSaveState`

@@ -859,6 +859,7 @@ fn hub_epoch_change_cancels_stale_picture_relays_and_sends_not_found() {
             status: None,
             stream_epoch: 11,
             agent_sent_files: Vec::new(),
+            ..Default::default()
         }),
     );
 

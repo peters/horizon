@@ -68,7 +68,7 @@ fn thread_starts_lazily_with_expected_name_and_invokes_repaint_once_per_result()
         let outcome = reply_rx.recv_timeout(Duration::from_secs(5)).expect("find outcome");
         assert_eq!(outcome.request_seq, seq);
         assert_eq!(outcome.counts.revision, seq);
-        assert_eq!(outcome.counts.by_role, [0, 2, 0]);
+        assert_eq!(outcome.counts.by_role, [0, 2, 0, 0]);
         assert!(worker.wait_until_idle(Duration::from_secs(5)));
     }
 
@@ -166,7 +166,7 @@ fn newest_request_replaces_pending_request_for_same_panel() {
 
     assert_eq!(first.request_seq, 1);
     assert_eq!(second.request_seq, 3);
-    assert_eq!(second.counts.by_role, [0, 2, 0]);
+    assert_eq!(second.counts.by_role, [0, 2, 0, 0]);
     assert!(reply_rx.try_recv().is_err(), "replaced seq 2 must never run");
     assert_eq!(calls.load(Ordering::Acquire), 2);
     assert!(worker.shutdown_and_wait(Duration::from_secs(5)));
@@ -423,9 +423,9 @@ fn second_panel_is_not_blocked_by_pending_request_of_first_and_queue_limit_is_en
 
     assert_eq!(p1_first.request_seq, 1);
     assert_eq!(p1_latest.request_seq, 3);
-    assert_eq!(p1_latest.counts.by_role, [0, 3, 0]);
+    assert_eq!(p1_latest.counts.by_role, [0, 3, 0, 0]);
     assert_eq!(p2_out.request_seq, 10);
-    assert_eq!(p2_out.counts.by_role, [0, 3, 0]);
+    assert_eq!(p2_out.counts.by_role, [0, 3, 0, 0]);
     assert!(worker.shutdown_and_wait(Duration::from_secs(5)));
 }
 
@@ -447,7 +447,7 @@ fn worker_forwards_lane_rows_flag_to_match_counter() {
     let on_outcome = reply_rx
         .recv_timeout(Duration::from_secs(5))
         .expect("lane_rows on outcome");
-    assert_eq!(on_outcome.counts.by_role, [0, 1, 0]);
+    assert_eq!(on_outcome.counts.by_role, [0, 1, 0, 0]);
 
     assert!(worker.submit(FindRequest {
         panel_id: PanelId(20),
@@ -461,6 +461,6 @@ fn worker_forwards_lane_rows_flag_to_match_counter() {
     let off_outcome = reply_rx
         .recv_timeout(Duration::from_secs(5))
         .expect("lane_rows off outcome");
-    assert_eq!(off_outcome.counts.by_role, [0, 0, 0]);
+    assert_eq!(off_outcome.counts.by_role, [0, 0, 0, 0]);
     assert!(worker.shutdown_and_wait(Duration::from_secs(5)));
 }

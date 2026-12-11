@@ -26,6 +26,7 @@ pub(in super::super) fn drain_worker_outcomes(state: &mut ConversationFindState)
         return;
     };
     state.counts = Some(outcome.counts);
+    state.tool_badges.sync_counts(state.counts.as_deref());
     if state.current.is_none() {
         pick_initial_current(state);
     } else {
@@ -47,6 +48,8 @@ pub(in super::super) fn sync_worker_submission(
             state.submitted_query = None;
             state.submitted_doc = None;
             state.counts = None;
+            state.tool_badges.clear();
+            state.tool_open.clear();
             state.current = None;
             state.painted.clear();
             state.reveal = None;
@@ -109,6 +112,7 @@ fn matching_blocks(state: &ConversationFindState) -> Vec<(BlockId, u16)> {
 }
 
 pub(super) fn pick_initial_current(state: &mut ConversationFindState) {
+    state.tool_open.clear_dismissal();
     let blocks = matching_blocks(state);
     if blocks.is_empty() {
         state.current = None;
@@ -134,6 +138,7 @@ pub(super) fn pick_initial_current(state: &mut ConversationFindState) {
 }
 
 pub(super) fn reconcile_current_for_scope(state: &mut ConversationFindState) {
+    state.tool_open.clear_dismissal();
     let blocks = matching_blocks(state);
     if blocks.is_empty() {
         state.current = None;
@@ -193,6 +198,7 @@ pub(super) fn reconcile_current_after_document_update(state: &mut ConversationFi
 }
 
 pub(super) fn move_current_to_nearest_loaded(state: &mut ConversationFindState, missing_block: BlockId) {
+    state.tool_open.clear_dismissal();
     let blocks = matching_blocks(state);
     let next_block = blocks
         .iter()
@@ -206,6 +212,7 @@ pub(super) fn move_current_to_nearest_loaded(state: &mut ConversationFindState, 
 }
 
 pub(in super::super) fn step_match(state: &mut ConversationFindState, forward: bool) {
+    state.tool_open.clear_dismissal();
     let blocks = matching_blocks(state);
     if blocks.is_empty() {
         state.current = None;

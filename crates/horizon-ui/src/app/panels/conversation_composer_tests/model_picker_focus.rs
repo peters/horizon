@@ -23,7 +23,6 @@ use super::{
     CapturedWrites, HorizonApp, QUESTION_SINGLE_FIXTURE, VIEWPORT, WORKING_CLAUDE_TRANSCRIPT, add_capturing_panel,
     find_text_rect, frame, key_press, raw_input, run_app_frame_with_input, take_writes,
 };
-use crate::app::frame_stats::FrameStats;
 use crate::terminal_widget::set_test_stop_guard_now;
 
 fn long_chip_claude_catalog() -> SyncAgentModelCatalog {
@@ -166,8 +165,6 @@ fn assert_picker_panel_cell(
         for _ in 0..2 {
             let _ = run_idle_step(ctx, app, clock, vp_focused);
         }
-        app.last_panel_output_at = None;
-        app.frame_stats = FrameStats::default();
         assert_idle_steps_quiet(
             ctx,
             app,
@@ -246,8 +243,6 @@ fn verify_idle_long_chip_heights(ctx: &egui::Context, app: &mut HorizonApp, cloc
     for _ in 0..3 {
         let _ = run_idle_step(ctx, app, clock, true);
     }
-    app.last_panel_output_at = None;
-    app.frame_stats = FrameStats::default();
     assert_idle_steps_quiet(
         ctx,
         app,
@@ -544,8 +539,6 @@ fn assert_home_picker_uncontended_idle(harness: &mut HomePickerHarness) {
         for _ in 0..2 {
             let _ = run_idle_step(&harness.ctx, &mut harness.app, &mut harness.clock, vp_focused);
         }
-        harness.app.last_panel_output_at = None;
-        harness.app.frame_stats = FrameStats::default();
         assert_home_mode_idle_steps_quiet(
             &harness.ctx,
             &mut harness.app,
