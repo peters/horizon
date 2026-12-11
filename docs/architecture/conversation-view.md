@@ -274,7 +274,7 @@ The `horizon-conversation` crate adds a pure paged layer in
 `crates/horizon-conversation/src/document/paged.rs` with leaf modules
 (`page.rs`, `window.rs`, `stability.rs`, and `join.rs`). This layer does no
 I/O and starts no threads. `horizon-core` wires it through `ConversationSource`
-paging below; `horizon-ui` has no caller yet.
+paging and `horizon-ui` wires it into the desktop Conversation view below.
 
 - **Invariant.** For each page size (`>= 1`) and each history within
   `ReaderLimits::MAX_PARSED_LINES`, the joined paged document equals a one-shot
@@ -313,8 +313,8 @@ paging below; `horizon-ui` has no caller yet.
 
 `crates/horizon-core/src/panel/conversation/paging.rs` and
 `crates/horizon-core/src/panel/conversation/paging/` connect the pure
-`PagedDocument` layer to `ConversationSource` and `ConversationWorker` without
-calling it from `horizon-ui` yet (no visible desktop change):
+`PagedDocument` layer to `ConversationSource` and `ConversationWorker`, and
+`horizon-ui` drives them from `app/panels/conversation_paging.rs`:
 
 - **Bounded lock reads and worker-only composition (I2).**
   `ConversationSource::request_older_page` and `request_page_containing` copy
@@ -357,9 +357,11 @@ calling it from `horizon-ui` yet (no visible desktop change):
   older pages so `history_view()` returns to the post-resize tail, and records
   `coordinates_preserved` in `last_history_generation_change()`.
 - **Stated limit.** When the terminal width changes while older history is
-  loaded, the view returns to the newest messages; restoring scroll position
-  across a width change belongs to the later UI layer through bounded
-  `request_page_containing` calls when `coordinates_preserved` is true.
+  loaded, `ConversationSource` drops the loaded older pages and returns
+  `history_view()` to the post-resize tail. In the desktop UI
+  (`app/panels/conversation_paging.rs`), bounded `request_page_containing` calls
+  restore the saved reading anchor when `coordinates_preserved` is true, and the
+  view returns to the newest messages when `coordinates_preserved` is false.
 
 ### 4. The desktop draws blocks with its own egui renderer
 
@@ -436,7 +438,8 @@ conversation renderer:
   pin without renumbering `BlockId`. `ConversationViewOutput::first_visible_block`
   reports the first visible `BlockId` for each frame.
 - **Stated limits.** If the anchored block itself is evicted from the loaded
-  document, `restore_anchor` resets the view to the top (`0.0`). On a live
+  document, `restore_anchor` resets the view to the top (`0.0`, or the top of
+  loaded content right below any unloaded top reserve). On a live
   width drag, `LayoutInputs` restores the anchor by `within_fraction` within
   the same block rather than clamping pixel offsets.
 
@@ -467,9 +470,9 @@ variants in Conversation view:
   allocations.
 - **Hook for paged history.** `Home` and `Ctrl+Home` call the single exposed
   function `crate::conversation_view::jump_to_history_top`, which starts the
-  loaded-top scroll animation and calls `Panel::request_older_conversation_page`
-  on local panels so later paged-history wiring can extend that one entry point
-  to walk all the way to the top while older pages load.
+  loaded-top scroll animation (right below any unloaded top reserve) and calls
+  `Panel::request_older_conversation_page` on local panels, where
+  `conversation_paging` continues prefetching older pages above.
 - **Stated limit.** Plain `Home` and `End` belong to the composer whenever the
   composer holds keyboard focus.
 
@@ -511,6 +514,59 @@ Long jumps in Conversation view use one bounded state machine in
   with zero animation frames. While an animation runs it calls
   `ctx.request_repaint()`; once it lands or is cancelled the next frames
   request zero repaints.
+
+#### Paged history prefetch and scrollbar estimate (`scrollbar_estimate` and `conversation_paging`)
+
+`crates/horizon-ui/src/conversation_view/scrollbar_estimate.rs` and
+`crates/horizon-ui/src/app/panels/conversation_paging.rs` wire
+`ConversationSource` paged history into the desktop Conversation view through
+the single S3 scroll-anchor path (`CONV-69`):
+
+- **Invariant.** One visibility rule (`visible_loaded_slot_range` in
+  `virtual_list::scroll_state`) decides anchor existence and
+  `visible_line_range`: whenever at least one loaded block is visible on screen
+  (including when a short top reserve is visible at `scroll_offset_y = 0`), an
+  anchor exists; no anchor is allowed only when no loaded block is on screen. A
+  page that arrives moves zero visible pixels (0.0 px screen-Y shift under
+  `ScrollAnchor` whenever the post-page offset stays within scroll bounds), and
+  the scrollbar thumb fraction changes by less than the measured bound (0.00000
+  on uniform density; at most 0.021 on 24,000 lines with bimodal code-to-prose
+  shifts and at most 0.075 on 6,000-line extreme density shifts).
+- **Live-tail isolation and composite key.** Local panels render
+  `ConversationSource::history_view()` when older history is loaded and the live
+  tail (`current()`) otherwise. Composer cards, working state, `StopGuard`, and
+  away-device sync read `current()` only. Both `VirtualListState` and
+  `PanelConversationImageCache` key document syncs on
+  `(doc.revision, history_generation)` so older-page loads and releases always
+  refresh slots and embeds even when `tail_revision` does not change.
+- **Unloaded top reserve and static loading row.** `HistoryScrollbarEstimate`
+  estimates unloaded height from loaded physical rows (`loaded_history_rows` and
+  `unloaded_older_rows` from one atomic `PagingStatusSnapshot`), keys solely on
+  `LayoutInputs` (`same_layout_context`), recalibrates on layout changes, uses
+  smoothed density calibration (`CALIBRATION_SMOOTHING_ALPHA = 0.08`), and caps
+  unloaded height at `MAX_UNLOADED_SPACER_HEIGHT = 4_000_000.0` so 24,000 rows
+  at 4x zoom do not clip. When the unloaded top reserve intersects the viewport,
+  `viewport.rs` paints a cached plain static `"Loading earlier messages…"` row
+  with zero animation loop, zero overlap with blocks, and zero idle repaints.
+  Wheel input over the top reserve stays inside the conversation panel and never
+  chains to the canvas, and scrollbar track clicks and thumb drags keep egui's
+  standard behavior.
+- **Prefetch, page window, and width-reflow restore.** Prefetch starts when the
+  viewport is within `PREFETCH_OLDER_VIEWPORTS` (`2.5`) viewports of the top of
+  loaded content, guarded once per `(tail_revision, history_generation, target)`
+  so there is no loop at the top. Returning to the live bottom releases older
+  pages; scrolling through more than `MAX_LOADED_HISTORY_PAGES` (`16`) enforces
+  the window around the visible range and reloads released gaps when the person
+  scrolls back. After a PTY column width change drops loaded pages,
+  `conversation_paging` restores the saved reading anchor line through bounded
+  `request_page_containing` steps (at most `MAX_REFLOW_RESTORE_STEPS = 64`) and
+  `scroll_to_block` when `coordinates_preserved` is true (cancelled at once by
+  any user scroll or return to bottom), and calls `jump_to_latest()` when
+  `coordinates_preserved` is false.
+- **Stated limits.** Older history on away devices is not part of this design
+  (away panels ignore local paging and reserve zero top height). Unloaded height
+  is an estimate calibrated from loaded rows, and the loading row is plain and
+  static (designed loading states are a later change).
 
 #### Session why strip (`why_strip` and `conversation_why.rs`)
 

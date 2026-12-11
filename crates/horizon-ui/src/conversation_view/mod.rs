@@ -25,6 +25,7 @@ mod nav_keys;
 mod premeasure;
 mod question;
 mod scroll_anim;
+mod scrollbar_estimate;
 pub mod style;
 mod table;
 mod tool_run;
@@ -67,7 +68,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use egui::{Align, Layout, Rect, Ui};
-use horizon_conversation::{AssetRef, BlockId, ConversationDocument, Embed};
+use horizon_conversation::{AssetRef, BlockId, ConversationDocument, Embed, LineRange};
 
 use crate::theme;
 
@@ -99,10 +100,13 @@ pub use scroll_anim::{
     SCROLL_ANIM_DURATION_SECS, SCROLL_ANIM_MAX_TRAVEL_VIEWPORTS, ScrollAnimStep, ScrollAnimTarget, ScrollAnimation,
     ease_out_cubic,
 };
+pub use scrollbar_estimate::HistoryExtentInput;
+#[allow(unused_imports)]
+pub(crate) use scrollbar_estimate::{ConversationPagingState, PrefetchTarget, ReflowRestoreState};
 #[cfg(test)]
 pub(crate) use tests::metrics_for_test;
 #[allow(unused_imports)]
-pub use virtual_list::{BlockAlign, ScrollToBlock};
+pub use virtual_list::{BlockAlign, PREFETCH_OLDER_VIEWPORTS, ScrollToBlock};
 
 /// Maximum number of per-panel tool-run toggle overrides kept in memory.
 pub const MAX_TOGGLED_TOOL_RUNS: usize = 256;
@@ -121,6 +125,8 @@ pub struct ConversationViewOptions {
     pub hide_trailing_question: bool,
     /// Whether pointer scrolling and pointer actions are enabled for this frame.
     pub pointer_interactive: bool,
+    /// Paged-history extent metadata for the current frame (`default` for unpaged/remote views).
+    pub history: HistoryExtentInput,
 }
 
 impl Default for ConversationViewOptions {
@@ -131,6 +137,7 @@ impl Default for ConversationViewOptions {
             show_status_line: true,
             hide_trailing_question: false,
             pointer_interactive: true,
+            history: HistoryExtentInput::default(),
         }
     }
 }
@@ -167,6 +174,18 @@ pub struct ConversationViewOutput {
     /// First block whose bottom edge extends below the top of the scroll viewport.
     #[allow(dead_code)]
     pub first_visible_block: Option<BlockId>,
+    /// `true` when the viewport is scrolled up within the prefetch threshold of
+    /// the top of loaded content while older history remains above.
+    pub request_older_history: bool,
+    /// Half-open absolute line range currently visible in the scroll viewport
+    /// (`None` when the viewport is strictly inside the unloaded top reserve).
+    pub visible_line_range: Option<LineRange>,
+    /// Scroll viewport height in logical points for this frame.
+    pub scroll_viewport_height: f32,
+    /// Top scroll padding in logical points for this frame.
+    pub scroll_pad_top: f32,
+    /// `true` when the person moved the transcript scroll position this frame.
+    pub user_scrolled_this_frame: bool,
 }
 
 /// Extension point for painting [`Embed`] blocks (for example decoded images).
@@ -254,6 +273,7 @@ pub(super) struct LastLayoutSnapshot {
     pub status_elided: bool,
     pub jump_to_live_rect: Option<Rect>,
     pub jump_to_live_label: Option<&'static str>,
+    pub loading_row_rect: Option<Rect>,
 }
 
 #[cfg(test)]
@@ -268,6 +288,7 @@ impl Default for LastLayoutSnapshot {
             status_elided: false,
             jump_to_live_rect: None,
             jump_to_live_label: None,
+            loading_row_rect: None,
         }
     }
 }
@@ -284,12 +305,14 @@ pub struct ConversationView {
     id_salt: u64,
     cache: BlockLayoutCache,
     virtual_list: VirtualListState,
+    paging_state: ConversationPagingState,
     why_strip: why_strip::WhyStripState,
     toggled_tool_runs: HashSet<BlockId>,
     cached_status: Option<CachedStatusGalley>,
+    cached_loading_row: Option<CachedStatusGalley>,
     frame_counter: u64,
     last_rendered_app_frame: u64,
-    last_embed_check_revision: u64,
+    last_embed_check_key: Option<(u64, u64)>,
     last_doc_has_embeds: bool,
     last_scroll_area_id: Option<egui::Id>,
     #[cfg(test)]
@@ -310,6 +333,8 @@ struct ScrollViewportPassOutput {
     visible_block_count: usize,
     any_height_changed: bool,
     first_column_rect: Option<Rect>,
+    #[cfg(test)]
+    loading_row_rect: Option<Rect>,
     painted_y: f32,
     pre_viewport_anchor: Option<ScrollAnchor>,
     actual_scroll_y: f32,
@@ -337,12 +362,14 @@ impl ConversationView {
             id_salt,
             cache: BlockLayoutCache::with_limits(cache_capacity, max_bytes),
             virtual_list: VirtualListState::default(),
+            paging_state: ConversationPagingState::default(),
             why_strip: why_strip::WhyStripState::default(),
             toggled_tool_runs: HashSet::new(),
             cached_status: None,
+            cached_loading_row: None,
             frame_counter: 0,
             last_rendered_app_frame: 0,
-            last_embed_check_revision: 0,
+            last_embed_check_key: None,
             last_doc_has_embeds: false,
             last_scroll_area_id: None,
             #[cfg(test)]
@@ -372,6 +399,7 @@ impl ConversationView {
     pub fn release_layout_cache(&mut self) {
         self.cache.clear();
         self.cached_status = None;
+        self.cached_loading_row = None;
         self.why_strip.release_layout_cache();
     }
 
@@ -388,12 +416,51 @@ impl ConversationView {
 
     /// Return whether `doc` contains any embed nodes, caching the result per
     /// `doc.revision` so idle frames do O(1) work with zero allocations.
+    #[allow(dead_code)]
     pub fn document_has_embeds(&mut self, doc: &ConversationDocument) -> bool {
-        if self.last_embed_check_revision != doc.revision {
-            self.last_embed_check_revision = doc.revision;
+        self.document_has_embeds_for_generation(doc, 0)
+    }
+
+    /// Return whether `doc` contains any embed nodes, caching the result per
+    /// `(doc.revision, history_generation)` so paged history switches never
+    /// collide with an earlier tail revision.
+    #[allow(dead_code)]
+    pub fn document_has_embeds_for_generation(&mut self, doc: &ConversationDocument, history_generation: u64) -> bool {
+        let key = (doc.revision, history_generation);
+        if self.last_embed_check_key != Some(key) {
+            self.last_embed_check_key = Some(key);
             self.last_doc_has_embeds = doc.has_embeds();
         }
         self.last_doc_has_embeds
+    }
+
+    #[allow(dead_code)]
+    pub(crate) const fn paging_state(&self) -> &ConversationPagingState {
+        &self.paging_state
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn paging_state_mut(&mut self) -> &mut ConversationPagingState {
+        &mut self.paging_state
+    }
+
+    /// Whether the viewport is within [`PREFETCH_OLDER_VIEWPORTS`] of a seam
+    /// starting at `seam_start_line`.
+    #[allow(dead_code)]
+    #[must_use]
+    pub fn is_near_line_seam(&self, seam_start_line: u64, viewport_height: f32, scroll_pad_top: f32) -> bool {
+        self.virtual_list
+            .is_near_line_seam(seam_start_line, scroll_pad_top, viewport_height)
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn top_reserve_height(&self) -> f32 {
+        self.virtual_list.top_reserve_height()
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn last_loading_row_rect(&self) -> Option<Rect> {
+        self.last_layout.loading_row_rect
     }
 
     #[cfg(test)]
@@ -620,18 +687,20 @@ impl ConversationView {
         embed_painter.set_document_revision(doc.revision);
 
         let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
+        self.virtual_list.stage_history_inputs(options.history);
         let rects = self.prepare_frame_rects(ui, full_rect, doc, options, &metrics, embed_painter, content_pad_y);
         let scroll_rect = rects.scroll_rect;
         let column_width = rects.column_width;
 
         let mut actions = Vec::new();
         let viewport_height = scroll_rect.height().max(1.0);
-        self.prepare_scroll_animation_for_frame(ui, viewport_height, content_pad_y, options, &metrics);
+        self.prepare_scroll_animation_for_frame(ui, viewport_height, content_pad_y, &metrics);
         let pass_out = self.run_scroll_viewport_pass(
             ui,
             &rects,
             column_width,
             frame,
+            atlas_epoch,
             doc,
             options,
             &metrics,
@@ -642,13 +711,7 @@ impl ConversationView {
         embed_painter.end_frame();
 
         if options.pointer_interactive {
-            self.apply_tool_run_toggles(&actions, doc);
-            for action in &actions {
-                if let ConversationAction::ToolRunToggled { block_id, .. } = action {
-                    self.virtual_list
-                        .invalidate_block_height(*block_id, metrics.scroll_pad_top);
-                }
-            }
+            self.apply_pointer_tool_run_toggles(&actions, doc, metrics.scroll_pad_top);
         }
         self.virtual_list.flush_offsets(metrics.block_gap);
         let user_scroll_delta = pass_out.actual_scroll_y - pass_out.painted_y;
@@ -687,16 +750,55 @@ impl ConversationView {
             ui.ctx().request_repaint();
         }
         #[cfg(test)]
-        self.record_test_layout(full_rect, scroll_rect, pass_out.first_column_rect, chrome);
+        self.record_test_layout(
+            full_rect,
+            scroll_rect,
+            pass_out.first_column_rect,
+            pass_out.loading_row_rect,
+            chrome,
+        );
         #[cfg(not(test))]
         let _ = (pass_out.first_column_rect, chrome);
 
+        self.build_view_output(actions, pass_out.visible_block_count, &metrics, viewport_height)
+    }
+
+    fn apply_pointer_tool_run_toggles(
+        &mut self,
+        actions: &[ConversationAction],
+        doc: &ConversationDocument,
+        scroll_pad_top: f32,
+    ) {
+        self.apply_tool_run_toggles(actions, doc);
+        for action in actions {
+            if let ConversationAction::ToolRunToggled { block_id, .. } = action {
+                self.virtual_list.invalidate_block_height(*block_id, scroll_pad_top);
+            }
+        }
+    }
+
+    fn build_view_output(
+        &mut self,
+        actions: Vec<ConversationAction>,
+        visible_block_count: usize,
+        metrics: &ConversationMetrics,
+        viewport_height: f32,
+    ) -> ConversationViewOutput {
         ConversationViewOutput {
             actions,
             is_at_bottom: self.virtual_list.is_following_tail(),
-            visible_block_count: pass_out.visible_block_count,
+            visible_block_count,
             total_height: self.virtual_list.total_height(),
             first_visible_block: self.virtual_list.first_visible_block(metrics.scroll_pad_top),
+            request_older_history: self
+                .virtual_list
+                .should_prefetch_older(metrics.scroll_pad_top, viewport_height),
+            visible_line_range: self
+                .virtual_list
+                .visible_line_range(metrics.scroll_pad_top, viewport_height),
+            scroll_viewport_height: viewport_height,
+            scroll_pad_top: metrics.scroll_pad_top,
+            user_scrolled_this_frame: self.virtual_list.take_user_moved_scroll_this_frame(),
         }
     }
 
@@ -705,21 +807,12 @@ impl ConversationView {
         ui: &Ui,
         viewport_height: f32,
         content_pad_y: f32,
-        options: ConversationViewOptions,
         metrics: &ConversationMetrics,
     ) {
         let now_secs = ui.input(|input| input.time);
         let reduced_motion = ui.style().animation_time <= 0.0;
         self.virtual_list
             .sync_viewport_height(viewport_height, metrics.scroll_pad_top);
-        if options.pointer_interactive
-            && self.virtual_list.is_animating()
-            && self
-                .last_scroll_area_id
-                .is_some_and(|scroll_id| vertical_scrollbar_drag_active(ui, scroll_id))
-        {
-            self.virtual_list.cancel_scroll_animation();
-        }
         self.virtual_list.step_scroll_animation(
             now_secs,
             reduced_motion,
@@ -736,6 +829,7 @@ impl ConversationView {
         rects: &frame::FrameRects,
         column_width: f32,
         frame: u64,
+        atlas_epoch: u64,
         doc: &ConversationDocument,
         options: ConversationViewOptions,
         metrics: &ConversationMetrics,
@@ -749,6 +843,8 @@ impl ConversationView {
         let mut visible_block_count = 0usize;
         let mut any_height_changed = false;
         let mut first_column_rect: Option<Rect> = None;
+        #[cfg(test)]
+        let mut loading_row_rect: Option<Rect> = None;
         let mut painted_y = 0.0_f32;
         let mut pre_viewport_anchor: Option<ScrollAnchor> = None;
 
@@ -775,26 +871,35 @@ impl ConversationView {
                         .take_scroll_override(viewport_height, content_pad_y, metrics.scroll_pad_top);
                 painted_y = scroll_override.unwrap_or(converged_y);
                 if !self.virtual_list.is_following_tail() && !self.virtual_list.has_active_pin() {
-                    pre_viewport_anchor = self.virtual_list.capture_anchor_at(painted_y, metrics.scroll_pad_top);
+                    pre_viewport_anchor = self.virtual_list.capture_anchor_at_viewport(
+                        painted_y,
+                        viewport_height,
+                        metrics.scroll_pad_top,
+                    );
                 }
                 let scroll = build_vertical_scroll_area(ui, self.id_salt, options.pointer_interactive, scroll_override);
                 scroll.show_viewport(ui, |ui, viewport| {
-                    let (count, changed, col_rect) = self.render_visible_viewport(
+                    let vp = self.render_visible_viewport(
                         ui,
                         viewport,
                         scroll_rect.min.y,
                         full_w,
                         column_width,
                         frame,
+                        atlas_epoch,
                         doc,
                         options,
                         metrics,
                         embed_painter,
                         actions,
                     );
-                    visible_block_count = count;
-                    any_height_changed = changed;
-                    first_column_rect = col_rect;
+                    visible_block_count = vp.visible_count;
+                    any_height_changed = vp.any_height_changed;
+                    first_column_rect = vp.first_column_rect;
+                    #[cfg(test)]
+                    {
+                        loading_row_rect = vp.loading_row_rect;
+                    }
                     self.reconcile_post_viewport_scroll_intent(ui, rects);
                 })
             },
@@ -810,6 +915,8 @@ impl ConversationView {
             visible_block_count,
             any_height_changed,
             first_column_rect,
+            #[cfg(test)]
+            loading_row_rect,
             painted_y,
             pre_viewport_anchor,
             actual_scroll_y: scroll_out.inner.state.clamped_offset().y,
@@ -844,6 +951,7 @@ impl ConversationView {
         full_rect: Rect,
         scroll_rect: Rect,
         first_column_rect: Option<Rect>,
+        loading_row_rect: Option<Rect>,
         chrome: FrameChromeState,
     ) {
         self.last_layout = LastLayoutSnapshot {
@@ -855,6 +963,7 @@ impl ConversationView {
             status_elided: chrome.status_elided,
             jump_to_live_rect: chrome.jump_rect,
             jump_to_live_label: chrome.jump_rect.map(|_| JUMP_TO_LIVE_LABEL),
+            loading_row_rect,
         };
     }
 }
@@ -869,14 +978,6 @@ pub(super) fn exact_hovered(response: &egui::Response, rect: Rect) -> bool {
 /// without a pointer position).
 pub(super) fn exact_clicked(response: &egui::Response, rect: Rect) -> bool {
     response.clicked() && response.interact_pointer_pos().is_none_or(|pos| rect.contains(pos))
-}
-
-/// Return `true` when the vertical scrollbar (`d == 1`) is actively being
-/// dragged with a pointer button currently held down (safe to query before
-/// `ScrollArea::show_viewport` without reading a prior pass's click).
-fn vertical_scrollbar_drag_active(ui: &Ui, scroll_area_id: egui::Id) -> bool {
-    let v_bar_id = scroll_area_id.with(1usize);
-    ui.ctx().is_being_dragged(v_bar_id) && ui.input(|input| input.pointer.any_down())
 }
 
 /// Return `true` when the person pressed, clicked, or dragged the vertical
