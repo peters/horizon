@@ -1,0 +1,8 @@
+
+  \x1b[0;38;2;99;168;248m>_ \x1b[0;1mOpenAI Codex\x1b[0;2m (v0.176.0)\x1b[0m
+     \x1b[0;2m/home/demo/tide-pool\x1b[0m
+
+\x1b[0;48;2;43;47;55m                                                                                                                        \x1b[0m
+\x1b[0;1;48;2;43;47;55m›\x1b[0;48;2;43;47;55m \x1b[0;2;48;2;43;47;55mAsk Codex to do anything\x1b[0;48;2;43;47;55m                                                                                              \x1b[0m
+\x1b[0;48;2;43;47;55m                                                                                                                        \x1b[0m
+  \x1b[0;1;38;2;224;230;241m?\x1b[0;38;2;140;145;155m for shortcuts\x1b[0m
