@@ -1,6 +1,8 @@
 mod browser_video;
 mod connection;
 mod conversation;
+mod conversation_file_client;
+mod conversation_files;
 mod conversation_pictures;
 mod dead_link;
 mod folder_list;
@@ -9,6 +11,11 @@ mod repo_clone;
 mod simulated_link;
 
 use self::connection::{expire_records, sync_view};
+pub use self::conversation_file_client::{
+    CONVERSATION_FILE_CLIENT_IDLE_TIMEOUT, CONVERSATION_FILE_CLIENT_QUEUE_CAPACITY,
+    CONVERSATION_FILE_CLIENT_TOTAL_TIMEOUT, ConversationFileEvent, ConversationFileFetchError,
+    ConversationFileFetchHandle, ConversationFileFetchRequest, ConversationFileWake,
+};
 pub use self::conversation_pictures::{
     AwayPictureBoxSource, AwayPictureContent, AwayPictureContentAction, AwayPictureContentEvent,
     AwayPictureContentTransition, CONVERSATION_PICTURE_REQUEST_TIMEOUT, ConversationPictureAbortReason,

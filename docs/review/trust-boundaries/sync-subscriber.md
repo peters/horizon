@@ -978,7 +978,10 @@ enabled.
   display data and opaque identifiers only. The away side must never open them
   as local files: `RemoteConversationState` offers no local file resolution for
   them, and `panel_conversation_asset_roots` returns empty
-  `ConversationAssetRoots` for transient and synced-mirror panels. Each entry is
+  `ConversationAssetRoots` for transient and synced-mirror panels. An away
+  device with `DeviceRole::Full` can request the bytes of an embed from the home
+  by document position over `conversation-files-v1` (see below), never by
+  sending a path. Each entry is
   bounded by `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT` (`512`) count and
   `DocumentLimits::MAX_ASSET_REF_BYTES` (`512`) bytes and checked against
   `horizon_conversation::is_valid_embed_path_syntax` (rejecting empty values,
@@ -1065,3 +1068,47 @@ reassemble, and decode conversation picture bytes on an away desktop when
   memory limits. A stamp is a pair of dimensions: a picture that changes on the
   home and keeps its dimensions gets no new stamp, so the away device keeps the
   old picture until it fetches the picture again for a different cause.
+
+## Conversation sent-file receiver (`conversation-files-v1`)
+
+`crates/horizon-core/src/sync/subscriber/conversation_file_client.rs` and
+`crates/horizon-core/src/sync/subscriber/conversation_files.rs` implement the
+away-side streaming client engine for `conversation-files-v1` when
+`enable_conversation_sync` is enabled and `Welcome.capabilities` includes
+`conversation-v1`, `conversation-epoch-v1`, and `conversation-files-v1`. The
+away desktop declares `conversation-files-v1` in `Hello` alongside
+`conversation-v1`. Away-side disk save and UI rows are a later change; this
+engine writes zero files to disk.
+
+- **Untrusted input.** Every field of every inbound `ConversationFileChunk` and
+  all received file bytes from the hub or home are untrusted.
+- **Capability and role gating.** `SyncSubscriber::supports_conversation_files`
+  returns `true` only while connected with negotiated `conversation-files-v1`
+  and `DeviceRole::Full`. `SyncSubscriber::request_conversation_file` returns
+  `Offline`, `Unsupported`, or `RoleDenied` without sending any wire frame
+  when those preconditions are not met. A request that the wire rules refuse
+  (an invalid id, a zero `stream_epoch`, `revision` or `max_bytes`, or an
+  `embed_index` above the limit) returns `Protocol`, also without a wire
+  frame.
+- **Strict stream validation and memory bound.** `ConversationFileClientState`
+  never trusts the home or hub: it checks `seq` order, chunk size
+  `<= 256 KiB`, stable `total_size <= min(max_bytes, 256 MiB)`, exact `last`
+  placement, empty-file single-frame shape (`Started { total_size: 0 }` then
+  `Finished` with no data chunk), and 1-in-flight pacing. Any protocol break
+  ends the transfer with `ConversationFileFetchError::Protocol` and sends
+  `ConversationFileCancel`. The engine never collects the full file: at most two
+  chunks of one transfer are in memory at a time, and `ConversationFileChunkAck`
+  leaves only after the consumer takes that chunk from
+  `ConversationFileFetchHandle`.
+- **Queue, timeouts, cancel, and threads.** One transfer runs at a time per
+  away client (separate from panel file fetch and upload), with a FIFO queue of
+  at most `8` waiting requests (`Busy` above `8`). Client timeouts are `45 s`
+  idle without progress and `30 min` total (`TimedOut` + wire cancel).
+  `cancel()` and `Drop` send `ConversationFileCancel` for active transfers;
+  disconnect fails all active and queued transfers with `Disconnected`.
+  `supports_conversation_files`, `request_conversation_file`, `try_recv`,
+  `progress`, `cancel`, and `Drop` never block the UI thread; wire I/O runs on
+  `horizon-sync-sub`, and blocking `recv_timeout` runs only on consumer or
+  worker threads.
+- **Not guaranteed.** The engine does not scan file bytes for malware and does
+  not save files to disk yet.

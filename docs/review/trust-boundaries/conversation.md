@@ -591,8 +591,9 @@ and opaque identifiers only: the away side must never open them as local files
 `panel_conversation_asset_roots` returns empty `ConversationAssetRoots` for
 transient and synced-mirror panels). A home can serve an `agent_sent_files`
 entry by document identity over `conversation-files-v1` through `horizon-hub`
-to a subscribed `DeviceRole::Full` away device. No away desktop declares the
-capability or requests a file yet; that is a later change. See
+to a subscribed `DeviceRole::Full` away device. The away desktop declares the
+capability, but no conversation row requests a file yet; the save and the row
+are a later change. See
 `docs/review/trust-boundaries/sync-protocol.md`, `sync-hub.md`,
 `sync-publisher.md`, and `sync-subscriber.md`.
 

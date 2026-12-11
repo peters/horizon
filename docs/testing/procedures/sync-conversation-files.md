@@ -20,12 +20,12 @@ transfer of such a file from a home to an away device.
 ## 2. Applicability
 
 - Candidate: any build that changes the `conversation-files-v1` wire types,
-  their sanitizers, the home file service, or the hub relay.
+  their sanitizers, the home file service, the hub relay, or the away client
+  engine.
 - Platforms: Linux and macOS. The tasks are automated checks.
-- This procedure does not test: the away device, or a transfer between two
-  computers. No away desktop declares `conversation-files-v1` yet, so no away
-  device can start a transfer. The change that adds each part adds its tasks to
-  this procedure.
+- This procedure does not test: away-side disk saving, Conversation UI rows, or
+  a transfer between two physical computers. The change that adds the away save
+  engine and UI adds those tasks.
 
 ## 3. Equipment and preconditions
 
@@ -101,8 +101,9 @@ transfer of such a file from a home to an away device.
 
    Result: All tests pass. `node_hello_capabilities_retains_every_baseline_and_optional_token`
    shows that a home declares `conversation-files-v1`.
-   `sub_hello_capabilities_leave_conversation_files_to_the_home` shows that an
-   away desktop does not declare it.
+   `sub_hello_capabilities_declares_conversation_files_with_conversation` shows
+   that an away desktop declares `conversation-files-v1` alongside
+   `conversation-v1`.
 
 ### 5.5 CONVO-FILE-05: Thread of the file work
 
@@ -116,7 +117,7 @@ transfer of such a file from a home to an away device.
    `ConversationFileService` with the class `NotWindow`: the file work of the
    home does not run on the thread of a window.
 
-### 5.6 CONVO-FILE-06: Hub relay
+### 5.6 CONVO-FILE-06: Hub relay, away engine, and three-party transfer
 
 1. Run the hub relay tests:
 
@@ -131,6 +132,18 @@ transfer of such a file from a home to an away device.
    and total limits, the end of a transfer on disconnect, revoke,
    unsubscribe, and a removed panel, and the last chunk that holds the slot
    until the hub sends it.
+
+2. Run the away engine unit tests and three-party integration tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- away_engine
+   cargo nextest run --locked -p horizon-core --test sync_conversation_files
+   ```
+
+   Result: All tests pass, covering consumer-driven acks, queue of 8, timeouts,
+   cancel and drop, outcome mapping, real-file transfers, refusals, hostile home
+   pacing and size errors, disconnect ends, and old hub or old home capability
+   gates.
 
 ## 6. Pass criteria
 
