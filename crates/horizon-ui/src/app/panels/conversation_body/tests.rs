@@ -116,21 +116,23 @@ fn desktop_conversation_image_cache_tracks_local_node_id_upload_scope() {
     assert_eq!(updated_scope_a.panel_id(), local_id_a);
 }
 
-#[test]
-fn away_panel_with_remote_conversation_document_is_live_not_ended() {
+fn start_home_with_live_claude(
+    tmp: &TempDir,
+) -> (
+    horizon_core::sync::SyncHomeService,
+    horizon_core::sync::SyncSubscriber,
+    Terminal,
+) {
     use horizon_core::sync::{
         SyncDeviceRole, SyncHomeConfig, SyncHomeService, SyncNodeCatalog, SyncPanelKind, SyncPanelRegistration,
         SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
     };
-    use horizon_core::{AgentProcessLife, PanelAgentState};
 
-    let tmp = TempDir::new().expect("tmp");
     let mut home_cfg = SyncHomeConfig::new(tmp.path().join("home"), "home-node", "Home").with_port(0);
     (home_cfg.poll_interval, home_cfg.reconnect_min) = (Duration::from_millis(15), Duration::from_millis(40));
     home_cfg.enable_conversation_sync = true;
     let home = SyncHomeService::start(home_cfg).expect("start home");
 
-    // Register a live Claude panel on the home with a real conversation transcript.
     let replay = b"\x1b[?2004h\xe2\x9d\xaf Check tide-pool\r\n\r\n\xe2\x8f\xba All checks pass.\r\n";
     let home_term = Terminal::spawn(horizon_core::TerminalSpawnOptions {
         program: "/bin/sh".to_owned(),
@@ -203,6 +205,15 @@ fn away_panel_with_remote_conversation_document_is_live_not_ended() {
         );
         std::thread::sleep(Duration::from_millis(15));
     }
+    (home, sub, home_term)
+}
+
+#[test]
+fn away_panel_with_remote_conversation_document_is_live_not_ended() {
+    use horizon_core::{AgentProcessLife, PanelAgentState};
+
+    let tmp = TempDir::new().expect("tmp");
+    let (home, sub, _home_term) = start_home_with_live_claude(&tmp);
 
     // Build an away mirror panel whose local ConversationSource has never been updated
     // (its local process_life is NotStarted, which previously defaulted to process_alive=false).

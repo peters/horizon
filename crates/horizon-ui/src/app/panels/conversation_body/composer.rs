@@ -63,6 +63,19 @@ pub(super) struct ComposerShowInput<'a> {
     pub(super) preserve_composer_focus: bool,
 }
 
+const fn process_life_for_state(state: PanelAgentState) -> AgentProcessLife {
+    match state {
+        PanelAgentState::Starting => AgentProcessLife::NotStarted,
+        PanelAgentState::Exited => AgentProcessLife::Ended,
+        PanelAgentState::WaitingForInput
+        | PanelAgentState::Working
+        | PanelAgentState::QuestionOpen(_)
+        | PanelAgentState::PermissionOpen(_)
+        | PanelAgentState::OverlayOpen
+        | PanelAgentState::AlternateScreen => AgentProcessLife::Alive,
+    }
+}
+
 pub(super) fn show_conversation_composer(
     ui: &mut Ui,
     panel: &mut Panel,
@@ -98,22 +111,12 @@ pub(super) fn show_conversation_composer(
     let model_selection =
         model_catalog.map(|cat| effective_selection(combined_model_label.as_deref(), model_change, cat, now));
     let model_change_pending = model_change.is_some_and(ModelChangeState::is_pending);
-    let process_life = match agent_state {
-        PanelAgentState::Starting => AgentProcessLife::NotStarted,
-        PanelAgentState::Exited => AgentProcessLife::Ended,
-        PanelAgentState::WaitingForInput
-        | PanelAgentState::Working
-        | PanelAgentState::QuestionOpen(_)
-        | PanelAgentState::PermissionOpen(_)
-        | PanelAgentState::OverlayOpen
-        | PanelAgentState::AlternateScreen => AgentProcessLife::Alive,
-    };
     let composer_props = ComposerProps {
         id_salt,
         agent_kind: panel.kind.conversation_agent_kind(),
         agent_state: agent_state.composer_agent_state(),
         slash_popup_allowed: agent_state.allows_slash_popup(),
-        process_life,
+        process_life: process_life_for_state(agent_state),
         alternate_screen: agent_state == PanelAgentState::AlternateScreen,
         active: composer_active,
         placeholder: None,
