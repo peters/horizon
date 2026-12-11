@@ -715,16 +715,26 @@ The conversation view has a text field below the conversation.
   pure height rule (`composer_field_layout`) are evaluated once per frame via
   `ComposerWidgetState::plan_frame_layout` and passed to both the panel body
   height reservation and the composer widget, with no animation loop.
-  The field is 1 line (`21` pt) when unfocused and empty (including unfocused
-  or non-interactive panels with a pending focus request). When the field has
-  focus or holds a draft, it starts at 3 lines (`63` pt) and grows line by line
+  One `FieldText` per frame (from `text_layout` in `conversation_view::style`
+  and the frame's `pixels_per_point`, with `line_height` rounded to a whole
+  pixel via `round(1.5 * size * pixels_per_point) / pixels_per_point`, falling
+  back to `1.0` when `pixels_per_point` is not finite or not above `0`) sets the
+  typed text, hint text, and line height of the field, while composer controls
+  keep their size. The field is 1 line tall when unfocused and empty (including
+  unfocused or non-interactive panels with a pending focus request). When the
+  field has focus or holds a draft, it starts at 3 lines and grows line by line
   up to `min(8 lines, 30 % of panel body height)` (floored at 1 line on very
-  short panels), then scrolls inside. Focus loss with a draft keeps the grown
-  height until the field is empty and unfocused. The composer caches the wrapped
-  line count so pointer-only frames do no text shaping and request no repaints,
-  and one-frame dynamic card or in-frame edit settle repaints are bounded to at
-  most one extra repaint. When the field grows, the transcript keeps its scroll
-  anchor (bottom-anchored in follow mode, pinned offset when scrolled up). A
+  short panels), then scrolls inside. Because the 30 % share stays fixed,
+  showing all 8 lines without scrolling requires a panel body at least 613
+  points tall at 15-point text (1 pixel per point) and 720 points tall at
+  18-point text; shorter panels clamp at 30 % and scroll inside. Focus loss with
+  a draft keeps
+  the grown height until the field is empty and unfocused. The composer caches
+  the wrapped line count by text, wrap width, font size, and font atlas epoch so
+  pointer-only frames do no text shaping and request no repaints, and one-frame
+  dynamic card or in-frame edit settle repaints are bounded to at most one extra
+  repaint. When the field grows, the transcript keeps its scroll anchor
+  (bottom-anchored in follow mode, pinned offset when scrolled up). A
   press-to-release focus lock keeps **Stop** and **Send** fixed under the
   pointer across a click.
 - The crate decides what a send writes to the terminal: one line and a

@@ -8,8 +8,9 @@ use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::sync::SyncAgentModelCatalog;
 use horizon_core::{ModelChangeState, Panel, PanelAgentState, chip_state, current_label, effective_selection};
 
-use crate::conversation_composer::{self, ComposerFrameLayout, ComposerOutput, ComposerProps, ComposerWidgetState};
-use crate::conversation_view::style::text_layout;
+use crate::conversation_composer::{
+    self, ComposerFrameLayout, ComposerOutput, ComposerProps, ComposerWidgetState, FieldText,
+};
 
 /// Minimum upper bound for the composer reservation clamp on short panels.
 const MIN_COMPOSER_RESERVATION_CEILING: f32 = 96.0;
@@ -20,16 +21,16 @@ pub(super) const COMPOSER_BOTTOM_MARGIN: f32 = 12.0;
 /// Outer top gap between the conversation/status area and the composer frame.
 pub(super) const COMPOSER_TOP_GAP: f32 = 4.0;
 
-pub(super) fn composer_inner_horizontal_bounds(body_rect: Rect, text_factor: f32) -> (f32, f32) {
-    let composer_col_width = text_layout(body_rect.width(), text_factor).column_width.max(120.0);
+pub(super) fn composer_inner_horizontal_bounds(body_rect: Rect, column_width: f32) -> (f32, f32) {
+    let composer_col_width = column_width.max(120.0);
     let side_pad = ((body_rect.width() - composer_col_width) * 0.5).max(COMPOSER_SIDE_MARGIN);
     let x_min = body_rect.min.x + side_pad;
     let x_max = (body_rect.max.x - side_pad).max(x_min + 40.0);
     (x_min, x_max)
 }
 
-pub(super) fn clamp_reserved_composer_height(raw_outer_height: f32, body_height: f32) -> f32 {
-    let short_panel_composer_h = conversation_composer::short_panel_composer_height(body_height);
+pub(super) fn clamp_reserved_composer_height(raw_outer_height: f32, body_height: f32, line_height: f32) -> f32 {
+    let short_panel_composer_h = conversation_composer::short_panel_composer_height(body_height, line_height);
     let max_composer_h = (body_height * 0.72)
         .max(short_panel_composer_h)
         .max(MIN_COMPOSER_RESERVATION_CEILING);
@@ -54,6 +55,7 @@ pub(super) struct ComposerShowInput<'a> {
     pub(super) composer_inner_x_min: f32,
     pub(super) composer_inner_x_max: f32,
     pub(super) reserved_h: f32,
+    pub(super) field_text: FieldText,
     pub(super) planned_layout: ComposerFrameLayout,
     pub(super) clicked_composer: bool,
     pub(super) preserve_composer_focus: bool,
@@ -83,6 +85,7 @@ pub(super) fn show_conversation_composer(
         composer_inner_x_min,
         composer_inner_x_max,
         reserved_h,
+        field_text,
         planned_layout,
         clicked_composer,
         preserve_composer_focus,
@@ -115,6 +118,7 @@ pub(super) fn show_conversation_composer(
         enter_submit_blocked: panel.stop_guard().is_enter_submit_blocked(now),
         panel_height: Some(body_rect.height()),
         frame_layout: Some(planned_layout),
+        field_text,
     };
 
     let composer_inner_rect = Rect::from_min_max(
@@ -153,6 +157,7 @@ pub(super) fn show_conversation_composer(
         let actual_reserved = clamp_reserved_composer_height(
             actual_rect.height() + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN,
             body_rect.height(),
+            field_text.line_height,
         );
         if composer.should_request_reservation_settle_repaint(reserved_h, actual_reserved) {
             ui.ctx().request_repaint();
