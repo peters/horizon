@@ -671,3 +671,146 @@ fn removing_hash_from_not_code_head_keeps_headings_and_lists_out_of_code() {
         turns[2]
     );
 }
+
+fn person_nodes(doc: &horizon_conversation::model::ConversationDocument) -> Vec<&[Node]> {
+    doc.blocks
+        .iter()
+        .filter_map(|block| match &block.body {
+            BlockBody::Person(nodes) => Some(nodes.as_slice()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn paragraph_text(node: &Node) -> String {
+    match node {
+        Node::Paragraph(inlines) => inlines.iter().map(|i| i.text.as_str()).collect(),
+        other => panic!("expected Paragraph, got {other:?}"),
+    }
+}
+
+#[test]
+fn person_block_fenced_code_preserves_line_breaks_in_both_readers() {
+    for (kind, person_prefix, agent_prefix) in [(AgentKind::Claude, "❯ ", "● "), (AgentKind::Codex, "› ", "• ")]
+    {
+        let raw_lines = vec![
+            format!("{person_prefix}fix this:"),
+            "  ```".to_owned(),
+            "  let x = 1;".to_owned(),
+            "  let y = 2;".to_owned(),
+            "  let z = 3;".to_owned(),
+            "  ```".to_owned(),
+            String::new(),
+            format!("{agent_prefix}Done."),
+        ];
+        let input = TerminalLines::from_raw_lines(1, &raw_lines);
+        let doc = build(kind, &input, None);
+        let person = person_nodes(&doc);
+        assert_eq!(person.len(), 1, "{kind:?}: expected 1 person block");
+        assert_eq!(person[0].len(), 1, "{kind:?}: expected 1 paragraph in person block");
+        assert_eq!(
+            paragraph_text(&person[0][0]),
+            "fix this:\n```\nlet x = 1;\nlet y = 2;\nlet z = 3;\n```",
+            "{kind:?}: person fenced lines must keep line breaks"
+        );
+        let paged = build_paged_document(kind, &input, 4);
+        assert_eq!(paged.to_document().blocks, doc.blocks, "{kind:?}: paged parity");
+
+        // Fence starting directly on the person prompt marker line.
+        let start_fence_lines = vec![
+            format!("{person_prefix}```"),
+            "  let x = 1;".to_owned(),
+            "  let y = 2;".to_owned(),
+            "  let z = 3;".to_owned(),
+            "  ```".to_owned(),
+            String::new(),
+            format!("{agent_prefix}Done."),
+        ];
+        let start_input = TerminalLines::from_raw_lines(1, &start_fence_lines);
+        let start_doc = build(kind, &start_input, None);
+        let start_person = person_nodes(&start_doc);
+        assert_eq!(start_person.len(), 1, "{kind:?} start-fence: expected 1 person block");
+        assert_eq!(
+            paragraph_text(&start_person[0][0]),
+            "```\nlet x = 1;\nlet y = 2;\nlet z = 3;\n```",
+            "{kind:?} start-fence: person fenced lines must keep line breaks"
+        );
+    }
+}
+
+#[test]
+fn person_block_with_unclosed_fence_preserves_line_breaks() {
+    for (kind, person_prefix, agent_prefix) in [(AgentKind::Claude, "❯ ", "● "), (AgentKind::Codex, "› ", "• ")]
+    {
+        let raw_lines = vec![
+            format!("{person_prefix}check this snippet:"),
+            "  ```rust".to_owned(),
+            "  let x = 1;".to_owned(),
+            "  let y = 2;".to_owned(),
+            "  let z = 3;".to_owned(),
+            String::new(),
+            format!("{agent_prefix}Looks good."),
+        ];
+        let input = TerminalLines::from_raw_lines(1, &raw_lines);
+        let doc = build(kind, &input, None);
+        let person = person_nodes(&doc);
+        assert_eq!(person.len(), 1, "{kind:?}: expected 1 person block");
+        assert_eq!(
+            paragraph_text(&person[0][0]),
+            "check this snippet:\n```rust\nlet x = 1;\nlet y = 2;\nlet z = 3;",
+            "{kind:?}: unclosed fence in person block must preserve line breaks"
+        );
+    }
+}
+
+#[test]
+fn person_block_with_fence_followed_by_agent_code_block() {
+    for (kind, person_prefix, agent_prefix) in [(AgentKind::Claude, "❯ ", "● "), (AgentKind::Codex, "› ", "• ")]
+    {
+        let raw_lines = vec![
+            format!("{person_prefix}rewrite this:"),
+            "  ```".to_owned(),
+            "  let x = 1;".to_owned(),
+            "  let y = 2;".to_owned(),
+            "  let z = 3;".to_owned(),
+            "  ```".to_owned(),
+            String::new(),
+            format!("{agent_prefix}```rust"),
+            "  /// Adds three bindings.".to_owned(),
+            "  let sum = x + y + z;".to_owned(),
+            "  ```".to_owned(),
+            String::new(),
+            "  Summed all three values.".to_owned(),
+        ];
+        let input = TerminalLines::from_raw_lines(1, &raw_lines);
+        let doc = build(kind, &input, None);
+
+        let person = person_nodes(&doc);
+        assert_eq!(person.len(), 1, "{kind:?}: expected 1 person block");
+        assert_eq!(
+            paragraph_text(&person[0][0]),
+            "rewrite this:\n```\nlet x = 1;\nlet y = 2;\nlet z = 3;\n```",
+            "{kind:?}: person block keeps fenced lines verbatim"
+        );
+
+        let turns = agent_nodes(&doc);
+        assert_eq!(turns.len(), 1, "{kind:?}: expected 1 agent turn");
+        assert_eq!(
+            turns[0].len(),
+            2,
+            "{kind:?}: expected [Code, Paragraph], got {:?}",
+            turns[0]
+        );
+        match &turns[0][0] {
+            Node::Code { language, text, .. } => {
+                assert_eq!(language.as_deref(), Some("rust"), "{kind:?}: agent code language");
+                assert_eq!(
+                    text, "/// Adds three bindings.\nlet sum = x + y + z;",
+                    "{kind:?}: agent code first line stays inside code block"
+                );
+            }
+            other => panic!("{kind:?}: expected Node::Code for agent block, got {other:?}"),
+        }
+        assert_eq!(paragraph_text(&turns[0][1]), "Summed all three values.");
+    }
+}

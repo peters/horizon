@@ -556,12 +556,12 @@ impl ClaudeParserState {
             std::borrow::Cow::Borrowed(text)
         };
         let mut in_fence = None;
-        if !is_person {
-            update_fence(
-                &mut in_fence,
-                bounded.as_ref().trim_start_matches('\u{2063}').trim_start_matches(' '),
-            );
-        }
+        let fence_line = if is_person {
+            bounded.as_ref()
+        } else {
+            bounded.as_ref().trim_start_matches('\u{2063}').trim_start_matches(' ')
+        };
+        update_fence(&mut in_fence, fence_line);
         let para_text = if !is_person && in_fence.is_some() {
             ensure_code_mark(bounded.as_ref())
         } else {

@@ -155,19 +155,7 @@ impl ActiveBlock {
         } else {
             line
         };
-        let was_in_fence = in_fence.is_some();
-        if !*is_person && !quoted && !is_wrapped {
-            update_fence(
-                in_fence,
-                raw_text
-                    .strip_prefix(CODE_MARK)
-                    .unwrap_or(raw_text)
-                    .trim_start_matches(' '),
-            );
-        }
-        let opened_fence = !*is_person && !was_in_fence && in_fence.is_some();
-        let closed_fence = !*is_person && was_in_fence && in_fence.is_none();
-        let in_explicit_fence = !*is_person && (was_in_fence || in_fence.is_some());
+        let fence = FenceStep::advance(in_fence, raw_text, *is_person, quoted, is_wrapped);
         if quoted && raw_text.is_empty() {
             *new_para = true;
             *last_table = false;
@@ -176,25 +164,23 @@ impl ActiveBlock {
             return;
         }
         if raw_text.is_empty() {
-            if in_explicit_fence && let Some(last) = paragraphs.last_mut() {
+            if fence.in_explicit
+                && let Some(last) = paragraphs.last_mut()
+            {
                 last.append(RawParagraph::plain(""), "\n");
             }
             return;
         }
 
-        let is_table = !*is_person && !in_explicit_fence && !is_wrapped && !quoted && is_pipe_table_row(raw_text);
-        let bounded = normalize_prose_line(
-            raw_text,
-            is_table && table.is_none(),
-            FenceRole::from_transition(opened_fence, was_in_fence),
-        );
+        let is_table = !*is_person && !fence.in_explicit && !is_wrapped && !quoted && is_pipe_table_row(raw_text);
+        let bounded = normalize_prose_line(raw_text, is_table && table.is_none(), fence.role());
         let text = bounded.as_ref();
 
         let last_quoted = paragraphs.last().is_some_and(|p| p.text.starts_with(QUOTE_BAR));
         let last_code = paragraphs.last().is_some_and(|p| p.text.starts_with(CODE_MARK));
         let cur_code = !is_wrapped && text.starts_with(CODE_MARK);
-        let start_new = !was_in_fence
-            && (opened_fence
+        let start_new = !fence.was_in_agent
+            && (fence.opened
                 || *new_para
                 || (quoted != last_quoted)
                 || (cur_code != last_code)
@@ -229,7 +215,7 @@ impl ActiveBlock {
                 *last_len,
                 quoted,
                 is_wrapped,
-                was_in_fence || in_fence.is_some() || *last_table,
+                fence.force_newline || *last_table,
             );
             let continuation = table.cloned().unwrap_or_else(|| {
                 RawParagraph::new_with_kind(text, terminal_line, false, is_table, last.prose_color())
@@ -237,7 +223,7 @@ impl ActiveBlock {
             last.append(continuation, if use_newline { "\n" } else { " " });
         }
 
-        *new_para = closed_fence;
+        *new_para = fence.closed;
         *last_table = is_table;
         *last_len = text.chars().count();
     }
@@ -386,6 +372,50 @@ impl ActiveBlock {
                 }
             }
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FenceStep {
+    was_in_agent: bool,
+    opened: bool,
+    closed: bool,
+    in_explicit: bool,
+    force_newline: bool,
+}
+
+impl FenceStep {
+    fn advance(
+        in_fence: &mut Option<(char, usize)>,
+        raw_text: &str,
+        is_person: bool,
+        quoted: bool,
+        is_wrapped: bool,
+    ) -> Self {
+        let was_in_fence = in_fence.is_some();
+        if !quoted && !is_wrapped {
+            let fence_line = if is_person {
+                raw_text
+            } else {
+                raw_text
+                    .strip_prefix(CODE_MARK)
+                    .unwrap_or(raw_text)
+                    .trim_start_matches(' ')
+            };
+            update_fence(in_fence, fence_line);
+        }
+        let now_in_fence = in_fence.is_some();
+        Self {
+            was_in_agent: !is_person && was_in_fence,
+            opened: !is_person && !was_in_fence && now_in_fence,
+            closed: !is_person && was_in_fence && !now_in_fence,
+            in_explicit: !is_person && (was_in_fence || now_in_fence),
+            force_newline: was_in_fence || now_in_fence,
+        }
+    }
+
+    const fn role(self) -> FenceRole {
+        FenceRole::from_transition(self.opened, self.was_in_agent)
     }
 }
 

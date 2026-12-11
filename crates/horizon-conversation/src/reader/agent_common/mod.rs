@@ -171,11 +171,13 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
             None
         };
         let mut in_fence = None;
-        if !is_person && !quoted {
-            update_fence(
-                &mut in_fence,
-                bounded.as_ref().trim_start_matches('\u{2063}').trim_start_matches(' '),
-            );
+        if !quoted {
+            let fence_line = if is_person {
+                bounded.as_ref()
+            } else {
+                bounded.as_ref().trim_start_matches('\u{2063}').trim_start_matches(' ')
+            };
+            update_fence(&mut in_fence, fence_line);
         }
         let para_text = if !is_person && in_fence.is_some() {
             ensure_code_mark(bounded.as_ref())
@@ -241,7 +243,8 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
         } else {
             quote_line_text(plain, terminal_line, allow_ascii_quote, require_styled_thin_bar)
         };
-        let text = if in_fence {
+        let is_person_active = matches!(self.active, Some(ActiveBlock::Prose { is_person: true, .. }));
+        let text = if !is_person_active && in_fence {
             strip_left(plain, 2)
         } else {
             quoted.as_deref().unwrap_or_else(|| trim_spaces(plain))
