@@ -6,7 +6,7 @@ use super::chrome::{
     paint_status_line,
 };
 use super::style::ConversationMetrics;
-use super::viewport::block_layout_cache_key;
+use super::viewport::{block_layout_cache_key, scroll_viewport_height};
 use super::{ConversationView, ConversationViewOptions, EmbedPainter};
 
 pub(super) struct FrameRects {
@@ -90,8 +90,8 @@ impl ConversationView {
             }
         }
         let suppress_wheel_y = executing_explicit_jump || self.virtual_list.ignoring_stale_wheel_coast();
-        let current_max_scroll =
-            (self.virtual_list.total_height() + content_pad_y - base_scroll_rect.height().max(1.0)).max(0.0);
+        let base_viewport_height = scroll_viewport_height(base_scroll_rect);
+        let current_max_scroll = (self.virtual_list.total_height() + content_pad_y - base_viewport_height).max(0.0);
         let can_scroll_up =
             current_max_scroll > 1.0 && (self.virtual_list.scroll_offset_y() > 0.5 || self.virtual_list.is_animating());
         let scroll_intent = if options.pointer_interactive && !suppress_wheel_y {
@@ -143,8 +143,8 @@ impl ConversationView {
             metrics.scroll_pad_top,
         );
 
-        let can_scroll_base = self.virtual_list.total_height() + content_pad_y
-            > base_scroll_rect.height().max(1.0) + metrics.tail_threshold;
+        let can_scroll_base =
+            self.virtual_list.total_height() + content_pad_y > base_viewport_height + metrics.tail_threshold;
         let jump_strip_height =
             if can_scroll_base && !self.virtual_list.is_following_tail() && !self.virtual_list.is_animating_to_bottom()
             {

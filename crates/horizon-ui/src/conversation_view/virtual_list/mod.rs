@@ -103,6 +103,16 @@ pub struct BlockSlot {
     pub embed_height_sum: f32,
 }
 
+/// Snapshot of the last scroll pass where an explicit pending scroll could not
+/// reach its target and stalled at the scroll area's reported offset.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct StalledScrollClamp {
+    pub(super) actual_scroll_y: f32,
+    pub(super) actual_content_height: f32,
+    pub(super) total_height: f32,
+    pub(super) viewport_height: f32,
+}
+
 /// Persistent virtual-list geometry and scroll state for one [`super::ConversationView`].
 ///
 /// [`LayoutInputs`] is the sole layout-context identity; no width or zoom field
@@ -117,16 +127,19 @@ pub struct VirtualListState {
     scrollbar_estimate: HistoryScrollbarEstimate,
     last_layout_inputs: Option<LayoutInputs>,
     last_scroll_pad_top: f32,
-    last_viewport_height: f32,
+    last_viewport_height: Option<f32>,
     last_hide_trailing_question: bool,
     last_expand_tool_runs_by_default: bool,
     loaded_height: f32,
     follow_tail: bool,
     scroll_offset_y: f32,
+    last_actual_scroll_y: Option<f32>,
     pending_scroll_offset: Option<f32>,
     pending_scroll_to_bottom: bool,
     pending_explicit_jump: bool,
     applied_scroll_to_bottom_this_frame: bool,
+    applied_scroll_target_this_frame: Option<f32>,
+    stalled_scroll_clamp: Option<StalledScrollClamp>,
     user_scrolled_up_this_frame: bool,
     user_moved_scroll_this_frame: bool,
     offsets_dirty: bool,
@@ -147,16 +160,19 @@ impl Default for VirtualListState {
             scrollbar_estimate: HistoryScrollbarEstimate::default(),
             last_layout_inputs: None,
             last_scroll_pad_top: 0.0,
-            last_viewport_height: 0.0,
+            last_viewport_height: None,
             last_hide_trailing_question: false,
             last_expand_tool_runs_by_default: false,
             loaded_height: 0.0,
             follow_tail: true,
             scroll_offset_y: 0.0,
+            last_actual_scroll_y: None,
             pending_scroll_offset: None,
             pending_scroll_to_bottom: false,
             pending_explicit_jump: false,
             applied_scroll_to_bottom_this_frame: false,
+            applied_scroll_target_this_frame: None,
+            stalled_scroll_clamp: None,
             user_scrolled_up_this_frame: false,
             user_moved_scroll_this_frame: false,
             offsets_dirty: false,
