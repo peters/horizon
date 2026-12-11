@@ -16,6 +16,7 @@ fn record_panel_rect(app: &mut HorizonApp, id: horizon_core::PanelId, clipped: R
             ssh_label_width: None,
             session_id_width: None,
             history_width: None,
+            text_size_full_width: None,
             show_cast: true,
             row2_tabs_right: 0.0,
             mirror: None,

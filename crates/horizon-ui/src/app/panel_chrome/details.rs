@@ -14,7 +14,7 @@ use crate::typeface::{self, Weight};
 use super::super::util::format_compact_count;
 use super::context::CONTEXT_DETAILS_TOOLTIP;
 use super::head::PanelHead;
-use super::tool::{HeadToolStyle, TOOL_PAD_X, paint_head_tool, paint_more_glyph};
+use super::tool::{HeadToolStyle, TOOL_PAD_X, head_tool_hover_fill, paint_head_tool, paint_more_glyph};
 
 const DRAWER_PAD_Y: f32 = 10.0;
 const PAIR_GAP_X: f32 = 28.0;
@@ -52,14 +52,15 @@ pub(in crate::app) fn show_details_tool(
         .accesskit_node_builder(response.id, |node| node.set_expanded(is_open));
 
     let hovered = interactive && response.hovered();
+    let focused = interactive && response.has_focus();
     let color = if is_open {
         theme::ACCENT()
-    } else if hovered {
+    } else if hovered || focused {
         theme::FG()
     } else {
         theme::FG_SOFT()
     };
-    let bg_fill = hovered.then(|| theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.08));
+    let bg_fill = hovered.then(head_tool_hover_fill);
 
     paint_head_tool(
         &ui.painter_at(rect),
@@ -69,6 +70,7 @@ pub(in crate::app) fn show_details_tool(
             pad_x: TOOL_PAD_X,
             show_word,
             bg_fill,
+            focused,
             glyph_color: color,
             word_color: color,
         },
@@ -81,7 +83,7 @@ pub(in crate::app) fn show_details_tool(
 
     DetailsToolOutcome {
         toggled: interactive && response.clicked(),
-        has_focus: response.has_focus(),
+        has_focus: focused,
     }
 }
 

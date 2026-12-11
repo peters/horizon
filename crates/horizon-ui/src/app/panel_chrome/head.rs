@@ -38,6 +38,8 @@ pub(in crate::app) const CAST_HEIGHT: f32 = TOOL_HEIGHT;
 pub(in crate::app) const CAST_COMPACT_THRESHOLD: f32 = 420.0;
 /// Panel width below which the Details button shows only its glyph.
 pub(in crate::app) const DETAILS_COMPACT_THRESHOLD: f32 = CAST_COMPACT_THRESHOLD;
+/// Panel width below which the Text size tool shows only its compact `Aa` glyph.
+pub(in crate::app) const TEXT_SIZE_COMPACT_THRESHOLD: f32 = CAST_COMPACT_THRESHOLD;
 /// Gap between tools in the right-aligned tools cluster (history, Cast, mirror tools).
 pub(in crate::app) const TOOLS_GAP: f32 = 4.0;
 /// Gap between the title and the right-side status/tools cluster.
@@ -305,6 +307,8 @@ pub(in crate::app) struct HeadLayoutInput {
     pub ssh_label_width: Option<f32>,
     pub session_id_width: Option<f32>,
     pub history_width: Option<f32>,
+    /// Full canvas-point width of the row-2 Text size tool when Conversation view shows.
+    pub text_size_full_width: Option<f32>,
     pub show_cast: bool,
     /// Right edge of the view tabs in row 2 (only meaningful when `head.has_row2`).
     pub row2_tabs_right: f32,
@@ -339,6 +343,9 @@ pub(in crate::app) struct HeadLayout {
     pub cast_rect: Option<Rect>,
     #[cfg(any(target_os = "linux", test))]
     pub cast_show_word: bool,
+    /// Text size tool rect (in row 2 while Conversation view shows), if it fits.
+    pub text_size_rect: Option<Rect>,
+    pub text_size_show_word: bool,
     /// History readout rect (in row 2 when `head.has_row2`, else in row 1), if shown and fits.
     pub history_rect: Option<Rect>,
     /// Computed slots for mirrored panel head items in row 1.
@@ -355,6 +362,9 @@ impl HeadLayout {
         };
         let mut right = row2.max.x - self.head.pad_x;
         if let Some(rect) = self.history_rect {
+            right = right.min(rect.min.x - ROW2_TABS_TOOLS_GAP);
+        }
+        if let Some(rect) = self.text_size_rect {
             right = right.min(rect.min.x - ROW2_TABS_TOOLS_GAP);
         }
         #[cfg(any(target_os = "linux", test))]
@@ -463,6 +473,8 @@ impl HeadLayout {
             cast_rect: tools.cast_rect,
             #[cfg(any(target_os = "linux", test))]
             cast_show_word: tools.cast_show_word,
+            text_size_rect: tools.text_size_rect,
+            text_size_show_word: tools.text_size_show_word,
             history_rect: tools.history_rect,
             mirror,
         }

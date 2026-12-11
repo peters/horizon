@@ -1,16 +1,17 @@
 use egui::{Align, Color32, Context, Layout, Order, Pos2, Rect, Sense, UiBuilder, Vec2};
 use horizon_core::sync::{RemoteConversationStatus, SyncConversationFallbackReason};
 use horizon_core::{
-    AgentSessionBinding, Attention, ConversationFallback, PanelId, PanelKind, PanelView, SshConnectionStatus,
-    WorkspaceId,
+    AgentSessionBinding, Attention, ConversationFallback, ConversationTextSize, PanelId, PanelKind, PanelView,
+    SshConnectionStatus, WorkspaceId,
 };
 
 use super::super::theme;
 #[cfg(target_os = "linux")]
 use super::panel_chrome::{CastButtonSlot, cast_slot_to_screen};
 pub(super) use super::panel_chrome::{
-    PanelChrome, TITLE_FONT_SIZE, ViewToggleRects, layout_view_toggle, paint_panel_chrome, panel_chrome_accent,
-    panel_kind_icon, panel_title_content_rect, show_inline_rename_editor, show_view_toggle,
+    PanelChrome, TITLE_FONT_SIZE, TextSizeToolInput, ViewToggleRects, layout_view_toggle, paint_panel_chrome,
+    panel_chrome_accent, panel_kind_icon, panel_title_content_rect, show_inline_rename_editor, show_text_size_tool,
+    show_view_toggle,
 };
 use super::shortcut_inventory::global_shortcut_bindings;
 use super::view::canvas_scene_transform;
@@ -75,6 +76,7 @@ struct PanelSnapshot {
     insets: PanelBodyInsets,
     is_local_waiting: bool,
     view_toggle: Option<(PanelView, Option<ConversationFallback>)>,
+    conversation_text_size: ConversationTextSize,
 }
 
 #[derive(Default)]
@@ -103,6 +105,7 @@ struct PanelUiOutcome {
     command: Option<PanelCommand>,
     rename_action: RenameEditAction,
     set_view: Option<PanelView>,
+    set_text_size: Option<ConversationTextSize>,
     details: DetailsDrawerOutcome,
     #[cfg(target_os = "linux")]
     cast_slot: Option<CastButtonSlot>,
@@ -297,6 +300,7 @@ impl HorizonApp {
                     };
                     (panel.effective_view(true), fallback)
                 });
+                let conversation_text_size = panel.conversation_text_size();
 
                 Some(PanelSnapshot {
                     screen_rect: geometry.screen_rect,
@@ -318,6 +322,7 @@ impl HorizonApp {
                     insets,
                     is_local_waiting,
                     view_toggle,
+                    conversation_text_size,
                 })
             })
     }
@@ -470,6 +475,14 @@ impl HorizonApp {
                         rects.head,
                     )
                 });
+                let show_text_size = snapshot
+                    .view_toggle
+                    .is_some_and(|(view, fallback)| view == PanelView::Conversation && fallback.is_none());
+                let text_size_full_width = show_text_size.then(|| {
+                    self.panel_render_caches
+                        .text_size_widths
+                        .tool_width(ui.painter(), snapshot.conversation_text_size)
+                });
                 let chrome = PanelChrome {
                     kind: snapshot.kind,
                     attention: snapshot.attention,
@@ -486,6 +499,7 @@ impl HorizonApp {
                     session_id,
                     context,
                     row2_tabs_right: view_toggle_rects.map_or(0.0, ViewToggleRects::right_edge),
+                    text_size_full_width,
                     mirror: mirror_input,
                 };
                 let head_layout = paint_panel_chrome(ui, &chrome, &mut self.panel_render_caches.head_label_widths);
@@ -515,6 +529,48 @@ impl HorizonApp {
                     },
                     &mut outcome,
                 );
+
+                if let Some(text_size_rect) = head_layout.text_size_rect {
+                    let text_size_tool = show_text_size_tool(
+                        ui,
+                        TextSizeToolInput {
+                            panel_id,
+                            rect: text_size_rect,
+                            panel_rect: rects.panel,
+                            view_width: rects.body.width(),
+                            show_word: head_layout.text_size_show_word,
+                            current: snapshot.conversation_text_size,
+                            interactive,
+                        },
+                        &mut self.panel_render_caches.open_text_size_menu,
+                    );
+                    if let Some(selected) = text_size_tool.selected {
+                        outcome.set_text_size = Some(selected);
+                        outcome.request_focus();
+                    }
+                    if text_size_tool.has_focus {
+                        self.terminal_keyboard_events.retain(|entry| {
+                            !matches!(
+                                entry.event,
+                                egui::Event::Key {
+                                    key: egui::Key::Enter | egui::Key::Space,
+                                    ..
+                                }
+                            )
+                        });
+                    }
+                    if text_size_tool.escape_consumed {
+                        self.terminal_keyboard_events.retain(|entry| {
+                            !matches!(
+                                entry.event,
+                                egui::Event::Key {
+                                    key: egui::Key::Escape,
+                                    ..
+                                }
+                            )
+                        });
+                    }
+                }
 
                 if snapshot.attention == Attention::NeedsYou
                     && let Some(chip_rect) = head_layout.attention_rect
@@ -774,6 +830,8 @@ mod conversation_paging_tests;
 mod conversation_pty_width_tests;
 #[cfg(test)]
 mod conversation_tests;
+#[cfg(test)]
+mod conversation_text_size_tests;
 #[cfg(test)]
 mod conversation_view_prefs_tests;
 #[cfg(test)]

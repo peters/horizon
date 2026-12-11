@@ -225,6 +225,7 @@ pub(super) fn show_conversation_body(
     }
 
     let mut conv_options = ConversationViewOptions {
+        zoom: panel.conversation_text_size().factor(),
         hide_trailing_question: question.is_some(),
         pointer_interactive,
         history: super::conversation_paging::history_extent_input(panel, is_remote),

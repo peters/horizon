@@ -142,6 +142,7 @@ impl StaticPanelSeed {
             starting: false,
             conversation: super::conversation::ConversationSource::new(self.id, kind),
             view_override: None,
+            conversation_text_size: None,
             conversation_view_entered: false,
         }
     }

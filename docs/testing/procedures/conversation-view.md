@@ -455,6 +455,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   `https` link on the second wrapped row at each automatic body size (15, 16,
   17 and 18 points). Result: the underline sits 3 to 4.5 points below the text
   baseline on both the first row and the second row.
+- **CV-84** Open a Conversation panel at a view width of 936 points. Click the
+  **Text size** tool in row 2 of the panel head, select **150 %**, and verify
+  the body and composer text grow immediately while the terminal keeps its rows
+  and columns and receives no input. Close Horizon and start it again with the
+  same private home: the panel keeps **150 %** and a second Conversation panel
+  stays at **Auto**. Narrow the panel to 300 points: the readout hides first,
+  then the **Text size** tool hides while **Cast** and **Details** stay and
+  **150 %** stays applied. Hold `Ctrl` and turn the wheel over the conversation
+  text: the canvas zooms and the text size of the panel stays unchanged.
 - **CV-76** Do the checks of the session plan in the why strip:
   1. Start the candidate binary on an isolated desktop with a synthetic agent
      session.

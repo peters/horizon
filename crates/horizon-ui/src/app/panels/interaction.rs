@@ -196,6 +196,9 @@ impl HorizonApp {
         if let Some(view) = outcome.set_view {
             self.set_panel_conversation_view(ctx, panel_id, view);
         }
+        if let Some(text_size) = outcome.set_text_size {
+            self.set_panel_conversation_text_size(ctx, panel_id, text_size);
+        }
         self.apply_details_drawer_outcome(ctx, panel_id, &outcome.details);
         match outcome.command {
             Some(PanelCommand::CreateWorkspace) => self.workspace_creates.push(panel_id),
