@@ -818,7 +818,7 @@ fn check_remote_permission_guard(
         let lines = snapshot.into_terminal_lines();
         horizon_conversation::document::build(agent_kind, &lines, None)
     });
-    let state = crate::derive_agent_state(doc.as_ref(), t.is_live(), alt);
+    let state = crate::derive_agent_state(doc.as_ref(), t.process_life(), alt);
     let err = crate::validate_remote_raw_bytes(state, remote_kind).err()?;
     let detail = err.to_string();
     if let Some(ClientInputPayload::RawBytes(bytes)) = &inp.payload {

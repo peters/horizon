@@ -818,3 +818,169 @@ fn i4_publisher_wire_bytes_match_with_and_without_source_pages_loaded() {
     assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
     assert!(term.shutdown_with_timeout(Duration::from_secs(2)));
 }
+
+fn spawn_live_claude_test_terminal(dir: &std::path::Path, transcript: &str) -> Terminal {
+    let term = Terminal::spawn(TerminalSpawnOptions {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), "stty -echo raw; exec cat".into()],
+        cwd: Some(dir.to_path_buf()),
+        rows: 24,
+        cols: 100,
+        cell_width: 8,
+        cell_height: 16,
+        scrollback_limit: crate::panel::PANEL_SCROLLBACK_LIMIT,
+        window_id: 2,
+        replay_bytes: Vec::new(),
+        env: HashMap::new(),
+        kitty_keyboard: false,
+    })
+    .expect("spawn cat terminal");
+    term.feed_test_bytes(transcript.as_bytes());
+    term
+}
+
+fn wait_for_full_document(
+    publisher: &mut ConversationPublisher,
+    reg: &SyncPanelRegistration,
+    wake: &crate::panel::conversation::RepaintHook,
+    now: &mut Instant,
+    rx: &mut RemoteConversationState,
+) -> u64 {
+    let panels = vec![reg];
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        *now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out, _) = publisher.step(NODE_ID, &panels, wake, *now);
+        for payload in out {
+            if let EnvelopePayload::ConversationFull(full) = payload {
+                let epoch = full.stream_epoch;
+                assert!(rx.apply_full(full).expect("apply ConversationFull"));
+                return epoch;
+            }
+        }
+        assert!(Instant::now() < deadline, "publisher must emit ConversationFull");
+        std::thread::yield_now();
+    }
+}
+
+fn doc_contains_text(doc: &ConversationDocument, needle: &str) -> bool {
+    doc.blocks.iter().any(|block| match &block.body {
+        BlockBody::Person(nodes) | BlockBody::Agent(nodes) => nodes.iter().any(|node| match node {
+            Node::Paragraph(inlines) => inlines.iter().any(|inline| inline.text.contains(needle)),
+            _ => false,
+        }),
+        _ => false,
+    })
+}
+
+#[test]
+fn restart_to_not_started_emits_unavailable_fallback_and_resumes_document_when_alive() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let wake: crate::panel::conversation::RepaintHook = Arc::new(|| {});
+    let mut publisher = ConversationPublisher::default();
+    let mut rx = RemoteConversationState::default();
+    let mut now = Instant::now();
+
+    // First start: starting placeholder emits Unavailable (not AgentExited).
+    let initial_starting = Terminal::new_starting(24, 100, 1000, false, b"Starting agent...\r\n");
+    let reg_initial = SyncPanelRegistration::new(
+        "p-restart",
+        "ws-1",
+        "p-restart",
+        SyncPanelKind::Claude,
+        Some(initial_starting.sync_handle()),
+    );
+    assert!(
+        publisher
+            .handle_subscribe(
+                NODE_ID,
+                &ConversationSubscribe {
+                    node_id: NODE_ID.into(),
+                    panel_id: "p-restart".into(),
+                    last_revision: 0,
+                    subscriber_id: 7,
+                    stream_epoch: 0,
+                },
+                &[&reg_initial],
+            )
+            .is_empty()
+    );
+    now += CONVERSATION_MIN_UPDATE_INTERVAL;
+    let (out_first_start, _) = publisher.step(NODE_ID, &[&reg_initial], &wake, now);
+    match out_first_start.as_slice() {
+        [EnvelopePayload::ConversationFallback(fb)] => {
+            assert_eq!(fb.panel_id, "p-restart");
+            assert_eq!(fb.subscriber_id, 7);
+            assert_eq!(fb.reason, ConversationFallbackReason::Unavailable as i32);
+            rx.apply_fallback(ConversationFallbackReason::Unavailable);
+        }
+        other => panic!("expected Unavailable fallback on first start, got {other:?}"),
+    }
+    assert!(rx.document().is_none());
+    assert_eq!(rx.fallback_reason(), Some(ConversationFallbackReason::Unavailable));
+
+    // Live agent #1: publisher emits ConversationFull and subscriber holds a live Document.
+    let mut term1 = spawn_live_claude_test_terminal(dir.path(), "❯ First run\r\n\r\n● First reply.\r\n");
+    let reg_live1 = SyncPanelRegistration::new(
+        "p-restart",
+        "ws-1",
+        "p-restart",
+        SyncPanelKind::Claude,
+        Some(term1.sync_handle()),
+    );
+    let epoch1 = wait_for_full_document(&mut publisher, &reg_live1, &wake, &mut now, &mut rx);
+    assert_eq!(rx.fallback_reason(), None);
+    let doc1 = rx.document().expect("live document #1");
+    assert!(doc_contains_text(&doc1, "First reply."));
+
+    // Restart at home: handle becomes a new_starting placeholder (NotStarted).
+    // Publisher must clear the stale live Document on away subscribers with Unavailable (not AgentExited).
+    let restarting = Terminal::new_starting(24, 100, 1000, false, b"Restarting agent...\r\n");
+    let reg_restarting = SyncPanelRegistration::new(
+        "p-restart",
+        "ws-1",
+        "p-restart",
+        SyncPanelKind::Claude,
+        Some(restarting.sync_handle()),
+    );
+    now += CONVERSATION_MIN_UPDATE_INTERVAL;
+    let (out_restart, _) = publisher.step(NODE_ID, &[&reg_restarting], &wake, now);
+    match out_restart.as_slice() {
+        [EnvelopePayload::ConversationFallback(fb)] => {
+            assert_eq!(fb.panel_id, "p-restart");
+            assert_eq!(fb.subscriber_id, 7);
+            assert_eq!(fb.reason, ConversationFallbackReason::Unavailable as i32);
+            rx.apply_fallback(ConversationFallbackReason::Unavailable);
+        }
+        other => panic!("expected Unavailable fallback on restart, got {other:?}"),
+    }
+    assert!(
+        rx.document().is_none(),
+        "away receiver must drop stale Document on restart"
+    );
+    assert_eq!(rx.fallback_reason(), Some(ConversationFallbackReason::Unavailable));
+
+    // Repeated ticks while still NotStarted must not loop fallbacks.
+    now += CONVERSATION_MIN_UPDATE_INTERVAL;
+    let (out_steady, _) = publisher.step(NODE_ID, &[&reg_restarting], &wake, now);
+    assert!(out_steady.is_empty(), "steady NotStarted must not repeat fallback");
+
+    // Live agent #2 after restart: publisher resumes ConversationFull with a new epoch.
+    let mut term2 = spawn_live_claude_test_terminal(dir.path(), "❯ Second run\r\n\r\n● Second reply.\r\n");
+    let reg_live2 = SyncPanelRegistration::new(
+        "p-restart",
+        "ws-1",
+        "p-restart",
+        SyncPanelKind::Claude,
+        Some(term2.sync_handle()),
+    );
+    let epoch2 = wait_for_full_document(&mut publisher, &reg_live2, &wake, &mut now, &mut rx);
+    assert_ne!(epoch2, epoch1, "restarted terminal must publish on a new stream_epoch");
+    assert_eq!(rx.fallback_reason(), None);
+    let doc2 = rx.document().expect("live document #2");
+    assert!(doc_contains_text(&doc2, "Second reply."));
+    assert!(!doc_contains_text(&doc2, "First reply."));
+
+    assert!(term1.shutdown_with_timeout(Duration::from_secs(2)));
+    assert!(term2.shutdown_with_timeout(Duration::from_secs(2)));
+}

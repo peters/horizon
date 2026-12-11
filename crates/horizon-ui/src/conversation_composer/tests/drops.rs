@@ -271,7 +271,7 @@ fn host_drop_refusals_over_limits_keep_draft() {
 
     // Disabled composer refuses drops and keeps draft intact.
     let mut ended = ComposerProps::new("panel-drop-limits");
-    ended.live_agent = false;
+    ended.process_life = horizon_core::AgentProcessLife::Ended;
     let _ = run_frame(&ctx, RawInput::default(), &mut state, &ended);
     assert_eq!(
         state.offer_dropped_files(&[DroppedFileOffer::from_path("/home/demo/ok.png")]),

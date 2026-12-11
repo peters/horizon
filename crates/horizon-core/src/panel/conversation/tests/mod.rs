@@ -12,6 +12,7 @@ mod paging;
 mod paging_class_model;
 mod paging_interleaving;
 mod paging_model;
+mod process_life;
 mod stop_recovery;
 mod transitions;
 mod why;

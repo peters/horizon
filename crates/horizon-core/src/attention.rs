@@ -477,6 +477,7 @@ impl Panel {
             | PanelAgentState::WaitingForInput
             | PanelAgentState::Working
             | PanelAgentState::OverlayOpen
+            | PanelAgentState::Starting
             | PanelAgentState::Exited
             | PanelAgentState::AlternateScreen => {
                 self.idle_confirm = IdleConfirm::None;
@@ -506,6 +507,7 @@ impl Panel {
                 | PanelAgentState::QuestionOpen(_)
                 | PanelAgentState::PermissionOpen(_)
                 | PanelAgentState::OverlayOpen
+                | PanelAgentState::Starting
                 | PanelAgentState::Exited
                 | PanelAgentState::AlternateScreen,
                 _,

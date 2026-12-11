@@ -569,7 +569,7 @@ fn claude_stop_before_reply_recovery_and_attention_reconcile_do_not_fight() {
     );
     assert_eq!(source.interrupt_marker(), None);
     let doc = source.current().expect("conversation document built");
-    let panel_state = derive_agent_state(Some(&doc), true, source.is_alternate_screen());
+    let panel_state = derive_agent_state(Some(&doc), crate::AgentProcessLife::Alive, source.is_alternate_screen());
     assert_eq!(panel_state, PanelAgentState::WaitingForInput);
 
     // Stop recovery sees the restored prompt and begins bounded Ctrl-U clearing.

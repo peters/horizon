@@ -132,7 +132,7 @@ pub const fn plan_composer_key_rule(key: ComposerKeyClass, state: PanelAgentStat
         PanelAgentState::PermissionOpen(form) => rule_permission_open(key, form),
         PanelAgentState::OverlayOpen => rule_overlay_open(key),
         PanelAgentState::QuestionOpen(form) => rule_question_open(key, form),
-        PanelAgentState::Exited => rule_exited(key),
+        PanelAgentState::Starting | PanelAgentState::Exited => rule_inactive(key),
         PanelAgentState::AlternateScreen => rule_alternate_screen(key),
     }
 }
@@ -312,7 +312,7 @@ const fn rule_structured_question(
     }
 }
 
-const fn rule_exited(key: ComposerKeyClass) -> ComposerKeyRule {
+const fn rule_inactive(key: ComposerKeyClass) -> ComposerKeyRule {
     match key {
         ComposerKeyClass::SubmitText => ComposerKeyRule::new(ComposerKeyWrite::Refuse, true, false),
         ComposerKeyClass::ShiftEnterEmpty

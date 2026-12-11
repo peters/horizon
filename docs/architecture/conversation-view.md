@@ -1020,8 +1020,13 @@ by the reader's live `AgentInputField` observation
 | `MultiSelect` (no free text or `> 9`) | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | Space | `\x1b[A` / `\x1b[B` | Blocked | Refused (`QuestionRequiresChoice`) |
 | `Review` | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | No write | `\x1b[A` / `\x1b[B` | Blocked | Refused (`QuestionRequiresChoice`) |
 | `Fallback` | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | No write | No write | No write | No write | No write | Blocked | Refused (`QuestionRequiresChoice`) |
+| `Starting` | Refused (`AgentStarting`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AgentStarting`) |
 | `Exited` | Refused (`AgentExited`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AgentExited`) |
 | `AlternateScreen` | Refused (`AlternateScreenActive`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AlternateScreenActive`) |
+
+A panel without a conversation document shows Terminal view rather than the
+composer; `Starting` is the total-function composer state for the short window
+where a document exists without a running process (`AgentProcessLife::NotStarted`).
 
 #### Composer key consumption and draft-change rules
 
@@ -1066,6 +1071,7 @@ write zero PTY bytes, including `Esc` while `Working`.
 | `MultiSelect` (no free text or `> 9`) | `R/C/N` | `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `W/C/N` if `tabs > 1`, else `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `-/C/N` | `-/P/D` |
 | `Review` | `R/C/N` | `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `W/C/N` if `tabs > 1`, else `-/C/N` | `W/C/N` | `-/C/N` | `W/C/N` | `-/C/N` | `-/P/D` |
 | `Fallback` | `R/C/N` | `-/C/N` | `-/P/D` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
+| `Starting` | `R/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` |
 | `Exited` | `R/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` |
 | `AlternateScreen` | `R/C/N` | `-/C/D` | `-/P/D` | `-/C/N` | `-/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
 

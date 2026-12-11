@@ -296,7 +296,7 @@ fn desktop_stop_while_question_open_does_not_start_recovery() {
     });
 
     let doc = app.board.panel(panel_id).expect("panel").conversation().current();
-    let state = horizon_core::derive_agent_state(doc.as_deref(), true, false);
+    let state = horizon_core::derive_agent_state(doc.as_deref(), horizon_core::AgentProcessLife::Alive, false);
     assert!(matches!(state, PanelAgentState::QuestionOpen(_)));
 
     // Clicking Stop while the question is open sends Esc to cancel the card,
@@ -616,7 +616,7 @@ fn desktop_stop_with_draft_during_streaming_footer_only_leads_to_recovery_banner
     assert_eq!(
         horizon_core::derive_agent_state_with_status(
             doc.as_deref(),
-            panel.conversation().is_process_alive(),
+            panel.conversation().process_life(),
             panel.conversation().is_alternate_screen(),
             panel.agent_status(),
         ),
