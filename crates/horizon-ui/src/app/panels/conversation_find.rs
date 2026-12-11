@@ -14,6 +14,8 @@ use crate::conversation_composer::ComposerWidgetState;
 use crate::conversation_view::find::{
     FindGalleyCache, FindMatchTarget, FindPaint, FindScope, Occurrence, ScrollbarFindMarks,
 };
+#[cfg(test)]
+use crate::conversation_view::find_bar::OlderHistoryNotice;
 use crate::conversation_view::find_bar::{
     FindBarIds, FindBarInput, find_bar_height, is_find_bar_narrow, show_find_bar,
 };
@@ -58,7 +60,9 @@ pub(crate) struct ConversationFindState {
     #[cfg(test)]
     last_list_rect: Option<Rect>,
     #[cfg(test)]
-    last_older_history_drawn: bool,
+    last_older_history_notice: OlderHistoryNotice,
+    #[cfg(test)]
+    last_chips_drawn_count: usize,
     #[cfg(test)]
     last_painted_highlight_count: usize,
     #[cfg(test)]
@@ -96,7 +100,9 @@ impl Default for ConversationFindState {
             #[cfg(test)]
             last_list_rect: None,
             #[cfg(test)]
-            last_older_history_drawn: false,
+            last_older_history_notice: OlderHistoryNotice::None,
+            #[cfg(test)]
+            last_chips_drawn_count: 0,
             #[cfg(test)]
             last_painted_highlight_count: 0,
             #[cfg(test)]
@@ -224,7 +230,17 @@ impl ConversationFindState {
 
     #[cfg(test)]
     pub(crate) const fn older_history_drawn(&self) -> bool {
-        self.last_older_history_drawn
+        !matches!(self.last_older_history_notice, OlderHistoryNotice::None)
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn older_history_notice(&self) -> OlderHistoryNotice {
+        self.last_older_history_notice
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn chips_drawn_count(&self) -> usize {
+        self.last_chips_drawn_count
     }
 
     #[cfg(test)]
@@ -542,7 +558,8 @@ pub(super) fn run_find_pre_show(
         state.last_well_rect = Some(bar_out.well_rect);
         state.last_close_rect = Some(bar_out.close_rect);
         state.last_list_rect = Some(transcript_rect);
-        state.last_older_history_drawn = bar_out.older_history_drawn;
+        state.last_older_history_notice = bar_out.older_history_notice;
+        state.last_chips_drawn_count = bar_out.chips_drawn_count;
     }
 
     if bar_out.close_clicked {

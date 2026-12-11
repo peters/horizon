@@ -39,7 +39,30 @@ const BUTTON_RADIUS: u8 = 7;
 const CASE_BTN_HEIGHT: f32 = 22.0;
 const CASE_BTN_WIDTH: f32 = 26.0;
 const CASE_BTN_RADIUS: u8 = 5;
-const OLDER_HISTORY_TEXT: &str = "Older messages are not searched";
+const OLDER_HISTORY_TEXT_FULL: &str = "Older messages are not searched";
+const OLDER_HISTORY_TEXT_SHORT: &str = "Older not searched";
+
+/// Which form of the older-history notice fits after the scope chips.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OlderHistoryNotice {
+    #[default]
+    None,
+    Short,
+    Full,
+}
+
+/// Choose full, short, or no older-history notice from the remaining horizontal
+/// room after the scope chips and the measured widths of both forms.
+#[must_use]
+pub fn choose_older_history_notice(available_width: f32, full_width: f32, short_width: f32) -> OlderHistoryNotice {
+    if full_width <= available_width + 0.5 {
+        OlderHistoryNotice::Full
+    } else if short_width <= available_width + 0.5 {
+        OlderHistoryNotice::Short
+    } else {
+        OlderHistoryNotice::None
+    }
+}
 
 /// Stable widget IDs for every interactive control in one panel's find bar.
 #[derive(Clone, Copy, Debug)]
@@ -169,7 +192,9 @@ pub struct FindBarOutput {
     pub well_rect: Rect,
     #[cfg(test)]
     pub close_rect: Rect,
-    pub older_history_drawn: bool,
+    #[cfg(test)]
+    pub chips_drawn_count: usize,
+    pub older_history_notice: OlderHistoryNotice,
 }
 
 impl FindBarOutput {
@@ -189,9 +214,26 @@ impl FindBarOutput {
             well_rect: Rect::NOTHING,
             #[cfg(test)]
             close_rect: Rect::NOTHING,
-            older_history_drawn: false,
+            #[cfg(test)]
+            chips_drawn_count: 0,
+            older_history_notice: OlderHistoryNotice::None,
         }
     }
+}
+
+fn layout_older_history_galleys(painter: &Painter) -> (Arc<Galley>, Arc<Galley>) {
+    (
+        painter.layout_no_wrap(
+            OLDER_HISTORY_TEXT_FULL.to_owned(),
+            FontId::proportional(11.5),
+            theme::FG_DIM(),
+        ),
+        painter.layout_no_wrap(
+            OLDER_HISTORY_TEXT_SHORT.to_owned(),
+            FontId::proportional(11.5),
+            theme::FG_DIM(),
+        ),
+    )
 }
 
 /// Render the docked find bar inside `rect`.
@@ -235,13 +277,9 @@ pub fn show_find_bar(
         out.close_rect = close_rect;
     }
 
-    let older_galley = input.older_history_unsearched.then(|| {
-        ui.painter().layout_no_wrap(
-            OLDER_HISTORY_TEXT.to_owned(),
-            FontId::proportional(11.5),
-            theme::FG_DIM(),
-        )
-    });
+    let older_galleys = input
+        .older_history_unsearched
+        .then(|| layout_older_history_galleys(ui.painter()));
 
     let nav_pair_w = WELL_NAV_GAP + FIND_BUTTON_SIZE + NAV_BTN_GAP + FIND_BUTTON_SIZE;
     let available_row1 = (close_rect.min.x - 8.0 - left_x).max(80.0);
@@ -259,7 +297,9 @@ pub fn show_find_bar(
                 if idx > 0 { w + CHIP_GAP } else { w }
             })
             .sum();
-        let older_w = older_galley.as_ref().map_or(0.0, |g| CHIP_GAP + 6.0 + g.size().x);
+        let older_w = older_galleys
+            .as_ref()
+            .map_or(0.0, |(full, _)| CHIP_GAP + 6.0 + full.size().x);
         let reserve_right = NAV_CHIPS_GAP + chips_total_w + older_w;
         let preferred = (available_row1 - reserve_right).max(260.0);
         available_row1.min(preferred).min(FIND_WELL_AND_NAV_MAX_WIDTH)
@@ -304,7 +344,7 @@ pub fn show_find_bar(
         chips_top_y,
         chips_max_x,
         scope,
-        older_galley,
+        older_galleys,
         input,
         &mut out,
     );
@@ -327,7 +367,7 @@ fn show_scope_chips_and_history_note(
     top_y: f32,
     max_x: f32,
     scope: FindScope,
-    older_galley: Option<Arc<Galley>>,
+    older_galleys: Option<(Arc<Galley>, Arc<Galley>)>,
     input: &FindBarInput<'_>,
     out: &mut FindBarOutput,
 ) {
@@ -351,16 +391,27 @@ fn show_scope_chips_and_history_note(
         {
             out.scope_changed = Some(candidate);
         }
+        #[cfg(test)]
+        {
+            out.chips_drawn_count += 1;
+        }
         chip_cursor = chip_rect.max.x + CHIP_GAP;
     }
 
-    if let Some(galley) = older_galley {
+    if let Some((full_galley, short_galley)) = older_galleys {
         let text_x = chip_cursor + 6.0;
-        if text_x + galley.size().x <= max_x + 0.5 {
+        let available_w = (max_x - text_x).max(0.0);
+        let choice = choose_older_history_notice(available_w, full_galley.size().x, short_galley.size().x);
+        out.older_history_notice = choice;
+        let chosen = match choice {
+            OlderHistoryNotice::Full => Some(full_galley),
+            OlderHistoryNotice::Short => Some(short_galley),
+            OlderHistoryNotice::None => None,
+        };
+        if let Some(galley) = chosen {
             let text_y = top_y + (CHIP_HEIGHT - galley.size().y) * 0.5;
             ui.painter_at(bar_rect)
                 .galley(pos2(text_x, text_y), galley, Color32::TRANSPARENT);
-            out.older_history_drawn = true;
         }
     }
 }

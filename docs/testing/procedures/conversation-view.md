@@ -1052,7 +1052,11 @@ board for the run before and the run after.
   frame of the key press, the counter shows `N of M` (or `No matches` for
   `zebra`), `Enter` and `Shift+Enter` wrap around and scroll to each match,
   scrolling away stays put, and the long code line scrolls sideways without
-  moving the conversation vertically.
+  moving the conversation vertically. When older history is unloaded on a local
+  panel, the bar shows "Older messages are not searched" when it fits after the
+  chips, "Older not searched" when only the short form fits (for example at
+  476 pt with three-digit counts), and nothing when neither fits, without
+  pushing out or cutting any chip.
 - **CV-93** Open a Conversation view panel with a working agent, an open
   permission card, and an empty draft. Press `Ctrl+F` and type `1`, `2`, `y`,
   `Enter`, `Enter`, `x`, and `Escape`. Focus the composer while the bar is open

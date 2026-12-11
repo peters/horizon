@@ -620,4 +620,130 @@ fn find_bar_edge_to_edge_geometry_and_head_alignment_at_380_476_936() {
         "view width 515 (< 520) must use two-row bar even when band width is 529, got {}",
         bar_thresh.height()
     );
+
+    assert_older_history_notice_full_short_none_across_widths();
+}
+
+fn measure_chips_and_older_notices(ctx: &egui::Context, counts: &FindCounts) -> (f32, f32, f32) {
+    use egui::{Color32, FontId};
+
+    ctx.fonts_mut(|fonts| {
+        let mut total_chips_w = 0.0_f32;
+        for (idx, &scope) in FindScope::ALL.iter().enumerate() {
+            let label_w = fonts
+                .layout_no_wrap(scope.label().to_owned(), FontId::proportional(12.5), Color32::WHITE)
+                .size()
+                .x;
+            let count_w = fonts
+                .layout_no_wrap(
+                    scope.total_count(counts).to_string(),
+                    FontId::proportional(10.5),
+                    Color32::WHITE,
+                )
+                .size()
+                .x;
+            let single_w = (20.0 + label_w + 6.0 + count_w).ceil();
+            if idx > 0 {
+                total_chips_w += 6.0;
+            }
+            total_chips_w += single_w;
+        }
+        let full_w = fonts
+            .layout_no_wrap(
+                "Older messages are not searched".to_owned(),
+                FontId::proportional(11.5),
+                Color32::WHITE,
+            )
+            .size()
+            .x;
+        let short_w = fonts
+            .layout_no_wrap(
+                "Older not searched".to_owned(),
+                FontId::proportional(11.5),
+                Color32::WHITE,
+            )
+            .size()
+            .x;
+        (total_chips_w, full_w, short_w)
+    })
+}
+
+fn assert_older_history_notice_full_short_none_across_widths() {
+    use egui::{Rect, pos2, vec2};
+
+    use crate::app::panel_chrome::PanelHead;
+    use crate::conversation_view::find_bar::OlderHistoryNotice;
+
+    let (_temp, ctx, mut app, panel_id, mut clock) = setup_paged_find_app(420);
+    let _ = step_frame(&ctx, &mut app, &mut clock, vec![key_press(Key::F, linux_ctrl())]);
+    app.panel_render_caches
+        .conversation_finds
+        .get_mut(&panel_id)
+        .expect("find")
+        .set_query_for_test("g");
+    let _ = step_frame(&ctx, &mut app, &mut clock, Vec::new());
+    settle_find_worker(&ctx, &mut app, &mut clock);
+
+    let counts = app.panel_render_caches.conversation_finds[&panel_id]
+        .counts()
+        .expect("counts")
+        .clone();
+    assert!(
+        FindScope::All.total_count(&counts) >= 100
+            && FindScope::Person.total_count(&counts) >= 100
+            && FindScope::Agent.total_count(&counts) >= 100,
+        "fixture must produce three-digit scope counts, got {:?}",
+        counts.by_role
+    );
+
+    // Measure chip row and full/short notice widths independently from fonts and constants
+    // (never calling choose_older_history_notice).
+    let (chips_row_w, full_notice_w, short_notice_w) = measure_chips_and_older_notices(&ctx, &counts);
+
+    for (panel_w, expected) in [
+        (936.0_f32, OlderHistoryNotice::Full),
+        (476.0_f32, OlderHistoryNotice::Short),
+        (380.0_f32, OlderHistoryNotice::None),
+    ] {
+        app.board.panel_mut(panel_id).expect("panel").layout.size = [panel_w, 620.0];
+        let _ = step_frame(&ctx, &mut app, &mut clock, Vec::new());
+
+        let panel = app.board.panel(panel_id).expect("panel");
+        let panel_rect = Rect::from_min_size(
+            pos2(panel.layout.position[0], panel.layout.position[1]),
+            vec2(panel.layout.size[0], panel.layout.size[1]),
+        );
+        let head = PanelHead::for_rect(panel_rect, true);
+        if panel_w < 520.0 {
+            let content_w = panel_rect.width() - head.pad_x * 2.0;
+            let remaining_after_chips = (content_w - chips_row_w - 12.0).max(0.0);
+            match expected {
+                OlderHistoryNotice::Short => {
+                    assert!(
+                        full_notice_w > remaining_after_chips + 0.5 && short_notice_w <= remaining_after_chips + 0.5,
+                        "width={panel_w}: expected short notice fit (remaining={remaining_after_chips}, full={full_notice_w}, short={short_notice_w})"
+                    );
+                }
+                OlderHistoryNotice::None => {
+                    assert!(
+                        short_notice_w > remaining_after_chips + 0.5,
+                        "width={panel_w}: expected neither notice to fit (remaining={remaining_after_chips}, short={short_notice_w})"
+                    );
+                }
+                OlderHistoryNotice::Full => {}
+            }
+        }
+
+        let find_state = &app.panel_render_caches.conversation_finds[&panel_id];
+        assert_eq!(
+            find_state.chips_drawn_count(),
+            FindScope::ALL.len(),
+            "width={panel_w}: older-history notice must never push out or cut a scope chip"
+        );
+        assert_eq!(
+            find_state.older_history_notice(),
+            expected,
+            "width={panel_w}: unexpected older-history notice variant"
+        );
+    }
 }
