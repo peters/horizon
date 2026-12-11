@@ -301,6 +301,49 @@ fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'
         });
 }
 
+fn cached_background_notice_galleys(
+    ui: &Ui,
+    call: &ToolCall,
+    ctx: &mut BlockRenderCtx<'_, '_>,
+    result_color: egui::Color32,
+) -> (std::sync::Arc<egui::Galley>, std::sync::Arc<egui::Galley>) {
+    let body = ctx.metrics.body_size;
+    let icon_w = 0.78 * body;
+    let gap = 0.5 * body;
+    let result_text = call.preview.first().map_or("", String::as_str);
+    let result_font = FontId::monospace(0.72 * body);
+    let result_galley = ctx
+        .pool
+        .next_or_layout(ui, || {
+            (
+                egui::text::LayoutJob::single_section(
+                    result_text.to_owned(),
+                    egui::TextFormat::simple(result_font, result_color),
+                ),
+                Vec::new(),
+            )
+        })
+        .galley;
+
+    let label_max_w = (ctx.column_width - icon_w - gap * 3.0 - result_galley.size().x).max(60.0);
+    let label_font = FontId::proportional(0.83 * body);
+    let label_color = theme::FG_SOFT();
+    let label_galley = ctx
+        .pool
+        .next_or_layout(ui, || {
+            let mut job = egui::text::LayoutJob::single_section(
+                call.argument.clone(),
+                egui::TextFormat::simple(label_font, label_color),
+            );
+            job.wrap.max_width = label_max_w;
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            (job, Vec::new())
+        })
+        .galley;
+    (label_galley, result_galley)
+}
+
 fn render_background_notice_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'_, '_>) {
     ui.vertical(|ui| {
         ui.set_max_width(ctx.column_width);
@@ -310,41 +353,10 @@ fn render_background_notice_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRen
         let muted = muted_text(ctx.metrics.theme);
         let failed = is_background_notice_failure(call);
         let result_color = if failed { theme::PALETTE_RED() } else { muted };
-        let result_text = call.preview.first().map_or("", String::as_str);
+        let (label_galley, result_galley) = cached_background_notice_galleys(ui, call, ctx, result_color);
 
         let icon_w = 0.78 * body;
         let gap = 0.5 * body;
-        let result_font = FontId::monospace(0.72 * body);
-        let result_galley = ctx
-            .pool
-            .next_or_layout(ui, || {
-                (
-                    egui::text::LayoutJob::single_section(
-                        result_text.to_owned(),
-                        egui::TextFormat::simple(result_font, result_color),
-                    ),
-                    Vec::new(),
-                )
-            })
-            .galley;
-
-        let label_max_w = (ctx.column_width - icon_w - gap * 3.0 - result_galley.size().x).max(60.0);
-        let label_font = FontId::proportional(0.83 * body);
-        let label_color = theme::FG_SOFT();
-        let label_galley = ctx
-            .pool
-            .next_or_layout(ui, || {
-                let mut job = egui::text::LayoutJob::single_section(
-                    call.argument.clone(),
-                    egui::TextFormat::simple(label_font, label_color),
-                );
-                job.wrap.max_width = label_max_w;
-                job.wrap.max_rows = 1;
-                job.wrap.break_anywhere = true;
-                (job, Vec::new())
-            })
-            .galley;
-
         let natural_w = icon_w + gap + label_galley.size().x + gap + result_galley.size().x + gap;
         let hit_w = natural_w.min(ctx.column_width);
         let (hit_rect, hit_response) =
@@ -371,7 +383,7 @@ fn render_background_notice_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRen
             ui.painter()
                 .galley_with_override_text_color(label_pos, label_galley.clone(), theme::FG());
         } else {
-            ui.painter().galley(label_pos, label_galley.clone(), label_color);
+            ui.painter().galley(label_pos, label_galley.clone(), theme::FG_SOFT());
         }
 
         let result_x = label_x + label_galley.size().x + gap;
