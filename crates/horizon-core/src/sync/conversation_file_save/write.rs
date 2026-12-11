@@ -4,6 +4,7 @@
 //! `O_NOFOLLOW`) inside an opened directory handle (`O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`),
 //! flushes with `sync_all`, reserves the first free final name (`name.ext`, `name (2).ext`, ...,
 //! up to 1000 tries, `create_new`, mode `0600`), and renames the part file over that reservation.
+//! On macOS the part file gets the download mark (`com.apple.quarantine`) before the first byte.
 //! Cleans up `.part` files (and any empty reservation) on failure, cancel, or drop, and prunes
 //! stale `.horizon-<uuid>.part` regular files older than one day (scanning at most 64 entries)
 //! at the start of each save.
@@ -182,6 +183,14 @@ impl PartFileWriter {
             drop(fd);
             let _ = unlinkat(&dir_fd, part_name.as_str(), AtFlags::empty());
             return Err(ErrorKind::InvalidInput);
+        }
+        // A file system without extended attributes must not stop the save.
+        #[cfg(target_os = "macos")]
+        if let Err(err) = super::quarantine::mark_downloaded(&fd, now) {
+            tracing::warn!(
+                kind = ?errno_to_kind(err),
+                "could not set the download mark on a conversation file save"
+            );
         }
 
         Ok(Self {

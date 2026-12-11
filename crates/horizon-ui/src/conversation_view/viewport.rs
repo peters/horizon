@@ -388,7 +388,7 @@ impl ConversationView {
         actions: &mut Vec<ConversationAction>,
         mut find_paint: Option<&mut FindPaint<'_>>,
     ) -> (Option<Rect>, f32) {
-        let expanded = self.is_tool_run_expanded(block.id, options.expand_tool_runs_by_default);
+        let expanded = self.is_tool_run_drawn_expanded(block.id, options.expand_tool_runs_by_default);
         let cache_key = block_layout_cache_key(
             block.id,
             content_hash,
