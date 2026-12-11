@@ -107,13 +107,19 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   reader drops borders, empty prompts, and timed progress markers. A progress
   marker starts with `▸`, `▾`, `○`, or `●` and then `thought for` or
   `worked for` with a digit. It also drops Agy heavy-rail blocks with
-  `esc to dismiss` and Grok `╶╶ ` or `▾ ` lines. In Codex, a submitted person
-  turn is recognized only by the structure real Codex draws in history (`› `
-  with `BOLD` and `DIM` and default foreground on a neutral or default band, or
-  unstyled plain text without live chrome), never by a `BOLD`-only live input
-  box or a chromatic popup row, and its continuation rows stop when the
-  background leaves that submitted turn band (`CONV-73`). Codex also skips
-  startup welcome commands before the first real marker, drops
+  `esc to dismiss` and Grok `╶╶ ` or `▾ ` lines. In Codex, submitted status is
+  decided once at the first row of the turn by the structure only a submitted
+  turn has (`› ` with `BOLD` and `DIM` and default foreground on a neutral or
+  default background across dark truecolor, light truecolor, 256-color, 16-color,
+  and `NO_COLOR=1`, never a `BOLD`-only live input box or a chromatic popup row),
+  including prompts whose first paragraph starts with a numbered list item. After
+  that first row, the submitted turn runs in every color mode until the next row
+  that starts something else (an agent marker row, a tool row, a chrome row, or
+  the live input box); a blank row never ends a submitted person turn by itself,
+  and the background band where shown is extra evidence for extent, never the
+  only evidence (`CONV-73`). Codex also skips
+  startup welcome commands before the first real marker, strips `esc again to
+  edit` footers, drops
   `Worked for <duration> • <clock>` (or `·`) only when the line is all dim
   (`DIM` or `Ansi(8)`) and alone (between blank lines or window edges, with at
   most 2 leading spaces), parses tool headers (`• Explored`, `• Ran`,
@@ -122,9 +128,17 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   sentences as agent prose, and keeping `└` hooks out of code blocks), and
   recognizes live `esc to interrupt` footers strictly below the live composer
   footer boundary so draft text containing `esc to interrupt` never sets active
-  working status. Stated limit: on an ambiguous half-drawn frame caught mid-redraw,
-  the reader emits nothing for that region and waits for the next frame so a
-  false turn cannot switch views or steal keys.
+  working status. Stated limits: on an ambiguous half-drawn frame caught
+  mid-redraw, the reader emits nothing for that region and waits for the next
+  frame so a false turn cannot switch views or steal keys; in completely
+  unstyled plain text (`!has_ansi()`), no structure separates a submitted prompt
+  from a live draft, so an unstyled Codex tail without borders, a footer, or a
+  following marker fails closed to zero turns and an unstyled `› 1. ...` /
+  `  2. ...` prompt stays indistinguishable from an embedded cursor menu (real
+  Horizon panels never run Codex in unstyled plain text because `open_pty`
+  initializes the PTY environment with `alacritty_terminal::tty::setup_env()`,
+  real Codex keeps `BOLD` and `DIM` vs `BOLD`-only even under `TERM=xterm` and
+  `NO_COLOR=1`, and real Codex refuses `TERM=dumb`).
 - **Claude Code and boxed-format body.** Claude Code drops borders, empty
   prompts, `●` or `⏺` background notices, and footer hint lines when no block
   is active. Immediately after a proved Claude Code startup or redrawn banner

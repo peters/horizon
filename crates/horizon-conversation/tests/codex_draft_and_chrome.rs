@@ -649,22 +649,45 @@ fn real_claude_code_step0_drafts_slash_popup_and_working_states_never_leak() {
 }
 
 /// Render a typed prefix into real Codex 120-column input-box rows using the
-/// recorded cell styles of dark truecolor, light truecolor, or half-drawn frames.
-fn render_codex_draft_frame(prefix: &str, bg_sgr: &str, include_bottom_pad: bool, footer: &[&str]) -> TerminalLines {
-    let mut lines: Vec<String> = vec![
-        String::new(),
-        "  \x1b[0;38;2;99;168;248m>_ \x1b[0;1mOpenAI Codex\x1b[0;2m (v0.176.0)\x1b[0m".to_owned(),
-        "     \x1b[0;2m/home/demo/tide-pool\x1b[0m".to_owned(),
-        String::new(),
-        "\x1b[0;2m  To get started, describe a task or try one of these commands:\x1b[0m".to_owned(),
-        String::new(),
-        "  /init\x1b[0;2m - create an AGENTS.md file with instructions for Codex\x1b[0m".to_owned(),
-        "  /status\x1b[0;2m - show current session configuration\x1b[0m".to_owned(),
-        String::new(),
-    ];
+/// recorded cell styles of dark truecolor, light truecolor, 16-color, no-color,
+/// plain-text, or half-drawn frames.
+fn render_codex_draft_frame(
+    prefix: &str,
+    bg_sgr: Option<&str>,
+    styled: bool,
+    include_bottom_pad: bool,
+    footer: &[&str],
+) -> TerminalLines {
+    let mut lines: Vec<String> = if styled {
+        vec![
+            String::new(),
+            "  \x1b[0;38;2;99;168;248m>_ \x1b[0;1mOpenAI Codex\x1b[0;2m (v0.176.0)\x1b[0m".to_owned(),
+            "     \x1b[0;2m/home/demo/tide-pool\x1b[0m".to_owned(),
+            String::new(),
+            "\x1b[0;2m  To get started, describe a task or try one of these commands:\x1b[0m".to_owned(),
+            String::new(),
+            "  /init\x1b[0;2m - create an AGENTS.md file with instructions for Codex\x1b[0m".to_owned(),
+            "  /status\x1b[0;2m - show current session configuration\x1b[0m".to_owned(),
+            String::new(),
+        ]
+    } else {
+        vec![
+            String::new(),
+            "  >_ OpenAI Codex (v0.176.0)".to_owned(),
+            "     /home/demo/tide-pool".to_owned(),
+            String::new(),
+            "  To get started, describe a task or try one of these commands:".to_owned(),
+            String::new(),
+            "  /init - create an AGENTS.md file with instructions for Codex".to_owned(),
+            "  /status - show current session configuration".to_owned(),
+            String::new(),
+        ]
+    };
 
-    let pad_row = format!("\x1b[0;{bg_sgr}m{:120}\x1b[0m", "");
-    lines.push(pad_row.clone());
+    let pad_row = bg_sgr.map(|bg| format!("\x1b[0;{bg}m{:120}\x1b[0m", ""));
+    if let Some(pad) = &pad_row {
+        lines.push(pad.clone());
+    }
 
     let mut visual_rows: Vec<String> = Vec::new();
     for para in prefix.split('\n') {
@@ -693,22 +716,65 @@ fn render_codex_draft_frame(prefix: &str, bg_sgr: &str, include_bottom_pad: bool
 
     for (i, row) in visual_rows.iter().enumerate() {
         if i == 0 {
-            let pad = 118usize.saturating_sub(row.len());
-            lines.push(format!("\x1b[0;1;{bg_sgr}m›\x1b[0;{bg_sgr}m {row}{:pad$}\x1b[0m", ""));
+            if let Some(bg) = bg_sgr {
+                let pad = 118usize.saturating_sub(row.len());
+                lines.push(format!("\x1b[0;1;{bg}m›\x1b[0;{bg}m {row}{:pad$}\x1b[0m", ""));
+            } else if styled {
+                lines.push(format!("\x1b[0;1m›\x1b[0m {row}"));
+            } else {
+                lines.push(format!("› {row}"));
+            }
         } else if row.is_empty() {
-            lines.push(pad_row.clone());
-        } else {
+            lines.push(pad_row.clone().unwrap_or_default());
+        } else if let Some(bg) = bg_sgr {
             let pad = 118usize.saturating_sub(row.len());
-            lines.push(format!("\x1b[0;{bg_sgr}m  {row}{:pad$}\x1b[0m", ""));
+            lines.push(format!("\x1b[0;{bg}m  {row}{:pad$}\x1b[0m", ""));
+        } else {
+            lines.push(format!("  {row}"));
         }
     }
-    if include_bottom_pad {
-        lines.push(pad_row);
+    if include_bottom_pad && let Some(pad) = pad_row {
+        lines.push(pad);
     }
     for f in footer {
         lines.push((*f).to_owned());
     }
     TerminalLines::from_raw_lines(0, lines)
+}
+
+struct PrefixVariant<'a> {
+    label: &'a str,
+    bg_sgr: Option<&'a str>,
+    styled: bool,
+    bottom_pad: bool,
+    footer: &'a [&'a str],
+}
+
+fn assert_codex_prefix_variant(prompt: &str, char_boundaries: &[usize], v: &PrefixVariant<'_>) {
+    for &end_byte in char_boundaries {
+        let prefix = &prompt[..end_byte];
+        let frame = render_codex_draft_frame(prefix, v.bg_sgr, v.styled, v.bottom_pad, v.footer);
+        let doc = build(AgentKind::Codex, &frame, None);
+        assert!(
+            !doc.has_conversation_form,
+            "variant={} prefix_len={end_byte}: switched to conversation view mid-typing (blocks={:?})",
+            v.label, doc.blocks
+        );
+        assert_eq!(
+            person_texts(&doc).len(),
+            0,
+            "variant={} prefix_len={end_byte}: emitted false person turn",
+            v.label
+        );
+        assert!(
+            doc.blocks.is_empty(),
+            "variant={} prefix_len={end_byte}: emitted blocks {:?}",
+            v.label,
+            doc.blocks
+        );
+        assert!(doc.permission_prompt.is_none());
+        assert!(doc.status.is_none());
+    }
 }
 
 #[test]
@@ -722,105 +788,430 @@ fn codex_three_paragraph_every_keystroke_prefix_has_zero_person_turns() {
         "  \x1b[0;38;2;246;226;183mgpt-5.4-nano default\x1b[0;38;2;140;145;155m · \x1b[0;38;2;171;223;167m/home/demo/tide-pool\x1b[0m",
         "                                                                                               \x1b[0;38;2;140;145;155m⚠ \x1b[0;38;2;196;167;103m1 warning\x1b[0;38;2;140;145;155m · \x1b[0;1;38;2;224;230;241mf2\x1b[0;38;2;140;145;155m to view\x1b[0m",
     ];
-    let variants: &[(&str, &str, bool, &[&str])] = &[
-        ("dark-warning", "48;2;43;47;55", true, &footer_with_warning),
-        ("dark-model-only", "48;2;43;47;55", true, &footer_model_only),
-        ("light-warning", "48;2;232;234;237", true, &footer_with_warning),
-        ("half-drawn-no-footer", "48;2;43;47;55", false, &[]),
+    let footer_16_color = [
+        "  \x1b[0;38;5;6mgpt-5.4-nano default\x1b[0m · \x1b[0;38;5;2m/home/demo/tide-pool\x1b[0m",
+        "                                                                                               ⚠ 1 warning · \x1b[0;1mf2\x1b[0m to view",
+    ];
+    let footer_no_color = [
+        "  gpt-5.4-nano default · /home/demo/tide-pool",
+        "                                                                                               ⚠ 1 warning · \x1b[0;1mf2\x1b[0m to view",
+    ];
+    let footer_plain = [
+        "  gpt-5.4-nano default · /home/demo/tide-pool",
+        "                                                                                               ⚠ 1 warning · f2 to view",
+    ];
+    let variants = [
+        PrefixVariant {
+            label: "dark-warning",
+            bg_sgr: Some("48;2;43;47;55"),
+            styled: true,
+            bottom_pad: true,
+            footer: &footer_with_warning,
+        },
+        PrefixVariant {
+            label: "dark-model-only",
+            bg_sgr: Some("48;2;43;47;55"),
+            styled: true,
+            bottom_pad: true,
+            footer: &footer_model_only,
+        },
+        PrefixVariant {
+            label: "light-warning",
+            bg_sgr: Some("48;2;232;234;237"),
+            styled: true,
+            bottom_pad: true,
+            footer: &footer_with_warning,
+        },
+        PrefixVariant {
+            label: "half-drawn-no-footer",
+            bg_sgr: Some("48;2;43;47;55"),
+            styled: true,
+            bottom_pad: false,
+            footer: &[],
+        },
+        PrefixVariant {
+            label: "16-color-warning",
+            bg_sgr: None,
+            styled: true,
+            bottom_pad: false,
+            footer: &footer_16_color,
+        },
+        PrefixVariant {
+            label: "16-color-no-footer",
+            bg_sgr: None,
+            styled: true,
+            bottom_pad: false,
+            footer: &[],
+        },
+        PrefixVariant {
+            label: "no-color-warning",
+            bg_sgr: None,
+            styled: true,
+            bottom_pad: false,
+            footer: &footer_no_color,
+        },
+        PrefixVariant {
+            label: "plain-warning",
+            bg_sgr: None,
+            styled: false,
+            bottom_pad: false,
+            footer: &footer_plain,
+        },
+        PrefixVariant {
+            label: "plain-no-footer",
+            bg_sgr: None,
+            styled: false,
+            bottom_pad: false,
+            footer: &[],
+        },
     ];
 
     let char_boundaries: Vec<usize> = prompt.char_indices().map(|(idx, ch)| idx + ch.len_utf8()).collect();
     assert!(char_boundaries.len() > 300);
 
-    for &(label, bg_sgr, bottom_pad, footer) in variants {
-        for &end_byte in &char_boundaries {
-            let prefix = &prompt[..end_byte];
-            let frame = render_codex_draft_frame(prefix, bg_sgr, bottom_pad, footer);
-            let doc = build(AgentKind::Codex, &frame, None);
-            assert!(
-                !doc.has_conversation_form,
-                "variant={label} prefix_len={end_byte}: switched to conversation view mid-typing (blocks={:?})",
-                doc.blocks
-            );
-            assert_eq!(
-                person_texts(&doc).len(),
-                0,
-                "variant={label} prefix_len={end_byte}: emitted false person turn"
-            );
-            assert!(
-                doc.blocks.is_empty(),
-                "variant={label} prefix_len={end_byte}: emitted blocks {:?}",
-                doc.blocks
-            );
-            assert!(doc.permission_prompt.is_none());
-            assert!(doc.status.is_none());
+    for variant in &variants {
+        assert_codex_prefix_variant(prompt, &char_boundaries, variant);
+    }
+}
+
+struct ThemeSpec {
+    name: &'static str,
+    sub_bg: Option<&'static str>,
+    draft_bg: Option<&'static str>,
+    styled: bool,
+    footer: &'static [&'static str],
+}
+
+fn format_theme_turn(rows: &[&str], bg: Option<&str>, styled: bool, submitted: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let pad = bg.map(|b| format!("\x1b[0;{b}m{:120}\x1b[0m", ""));
+    if let Some(p) = &pad {
+        out.push(p.clone());
+    }
+    for (i, r) in rows.iter().enumerate() {
+        if i == 0 {
+            if !styled {
+                out.push(format!("› {r}"));
+            } else if let Some(b) = bg {
+                let tail = 118usize.saturating_sub(r.chars().count());
+                if submitted {
+                    out.push(format!("\x1b[0;1;2;{b}m› \x1b[0;{b}m{r}{:tail$}\x1b[0m", ""));
+                } else {
+                    out.push(format!("\x1b[0;1;{b}m›\x1b[0;{b}m {r}{:tail$}\x1b[0m", ""));
+                }
+            } else if submitted {
+                out.push(format!("\x1b[0;1;2m› \x1b[0m{r}"));
+            } else {
+                out.push(format!("\x1b[0;1m›\x1b[0m {r}"));
+            }
+        } else if r.is_empty() {
+            out.push(pad.clone().unwrap_or_default());
+        } else if let Some(b) = bg {
+            let tail = 118usize.saturating_sub(r.chars().count());
+            out.push(format!("\x1b[0;{b}m  {r}{:tail$}\x1b[0m", ""));
+        } else {
+            out.push(format!("  {r}"));
         }
     }
+    if let Some(p) = pad {
+        out.push(p);
+    }
+    out
+}
+
+fn assert_theme_mode(mode: &ThemeSpec) {
+    let sub_multi = ["First submitted paragraph.", "", "Second submitted paragraph."];
+    let draft_multi = ["Unsent draft paragraph one.", "", "Unsent draft paragraph two."];
+    let bullet = if mode.styled {
+        "\x1b[0;2m• \x1b[0mDone."
+    } else {
+        "• Done."
+    };
+
+    // 1. Bare single-line and multi-paragraph drafts (with and without footer) emit zero turns.
+    for (tag, draft_rows) in [
+        ("one-line", &["Unsent follow-up draft."][..]),
+        ("multi-para", &draft_multi[..]),
+    ] {
+        let mut with_footer = format_theme_turn(draft_rows, mode.draft_bg, mode.styled, false);
+        with_footer.extend(mode.footer.iter().map(|s| (*s).to_owned()));
+        let d_ftr = build(AgentKind::Codex, &TerminalLines::from_raw_lines(0, with_footer), None);
+        assert!(
+            !d_ftr.has_conversation_form && d_ftr.blocks.is_empty(),
+            "{} {tag} draft+footer must produce zero turns: {:?}",
+            mode.name,
+            d_ftr.blocks
+        );
+
+        let bare = format_theme_turn(draft_rows, mode.draft_bg, mode.styled, false);
+        let d_bare = build(AgentKind::Codex, &TerminalLines::from_raw_lines(0, bare), None);
+        assert!(
+            !d_bare.has_conversation_form && d_bare.blocks.is_empty(),
+            "{} {tag} bare draft must produce zero turns: {:?}",
+            mode.name,
+            d_bare.blocks
+        );
+    }
+
+    // 2. Single-line submitted + reply + one-line draft.
+    let mut single_lines = format_theme_turn(&["Summarize tide-pool."], mode.sub_bg, mode.styled, true);
+    single_lines.push(String::new());
+    single_lines.push(bullet.to_owned());
+    single_lines.push(String::new());
+    single_lines.extend(format_theme_turn(
+        &["Unsent follow-up draft."],
+        mode.draft_bg,
+        mode.styled,
+        false,
+    ));
+    single_lines.extend(mode.footer.iter().map(|s| (*s).to_owned()));
+    let single_doc = build(AgentKind::Codex, &TerminalLines::from_raw_lines(0, single_lines), None);
+    assert!(single_doc.has_conversation_form, "{}: single submitted", mode.name);
+    assert_eq!(person_texts(&single_doc), vec!["Summarize tide-pool."], "{}", mode.name);
+    assert_no_forbidden_substrings(&single_doc, mode.name, &["Unsent follow-up draft"]);
+
+    // 3. Multi-paragraph submitted + reply + multi-paragraph draft.
+    let mut multi_lines = format_theme_turn(&sub_multi, mode.sub_bg, mode.styled, true);
+    multi_lines.push(String::new());
+    multi_lines.push(bullet.to_owned());
+    multi_lines.push(String::new());
+    multi_lines.extend(format_theme_turn(&draft_multi, mode.draft_bg, mode.styled, false));
+    multi_lines.extend(mode.footer.iter().map(|s| (*s).to_owned()));
+    let multi_doc = build(AgentKind::Codex, &TerminalLines::from_raw_lines(0, multi_lines), None);
+    assert!(multi_doc.has_conversation_form, "{}: multi submitted", mode.name);
+    assert_eq!(
+        person_texts(&multi_doc),
+        vec!["First submitted paragraph.\n\nSecond submitted paragraph."],
+        "{}: multi-paragraph submitted must stay one complete person turn",
+        mode.name
+    );
+    let agent_count = multi_doc
+        .blocks
+        .iter()
+        .filter(|b| matches!(b.body, BlockBody::Agent(_)))
+        .count();
+    assert_eq!(agent_count, 1, "{}: only the real agent reply may appear", mode.name);
+    assert_no_forbidden_substrings(&multi_doc, mode.name, &["Unsent draft paragraph"]);
+
+    // 4. Hard cell: multi-paragraph submitted DIRECTLY above live multi-paragraph draft + footer.
+    let mut hard_lines = format_theme_turn(&sub_multi, mode.sub_bg, mode.styled, true);
+    hard_lines.push(String::new());
+    hard_lines.extend(format_theme_turn(&draft_multi, mode.draft_bg, mode.styled, false));
+    hard_lines.extend(mode.footer.iter().map(|s| (*s).to_owned()));
+    let hard_doc = build(AgentKind::Codex, &TerminalLines::from_raw_lines(0, hard_lines), None);
+    assert!(hard_doc.has_conversation_form, "{}: hard cell + footer", mode.name);
+    assert_eq!(
+        person_texts(&hard_doc),
+        vec!["First submitted paragraph.\n\nSecond submitted paragraph."],
+        "{}: hard cell + footer must keep submitted turn and drop draft",
+        mode.name
+    );
+    assert_eq!(
+        hard_doc.blocks.len(),
+        1,
+        "{}: hard cell must produce only the submitted person turn",
+        mode.name
+    );
+    assert_no_forbidden_substrings(&hard_doc, mode.name, &["Unsent draft paragraph"]);
 }
 
 #[test]
 fn codex_submitted_turn_recognized_across_dark_light_256_and_16_color_while_drafts_rejected() {
     let modes = [
-        (
-            "dark-truecolor",
-            "\x1b[0;48;2;53;56;64m",
-            "\x1b[0;1;2;48;2;53;56;64m› \x1b[0;48;2;53;56;64m",
-            "\x1b[0;1;48;2;43;47;55m›\x1b[0;48;2;43;47;55m ",
-        ),
-        (
-            "light-truecolor",
-            "\x1b[0;48;2;239;240;242m",
-            "\x1b[0;1;2;48;2;239;240;242m› \x1b[0;48;2;239;240;242m",
-            "\x1b[0;1;48;2;232;234;237m›\x1b[0;48;2;232;234;237m ",
-        ),
-        (
-            "dark-256",
-            "\x1b[0;48;5;238m",
-            "\x1b[0;1;2;48;5;238m› \x1b[0;48;5;238m",
-            "\x1b[0;1;48;5;236m›\x1b[0;48;5;236m ",
-        ),
-        ("dark-16", "", "\x1b[0;1;2m› \x1b[0m", "\x1b[0;1m›\x1b[0m "),
+        ThemeSpec {
+            name: "dark-truecolor",
+            sub_bg: Some("48;2;53;56;64"),
+            draft_bg: Some("48;2;43;47;55"),
+            styled: true,
+            footer: &[
+                "  \x1b[0;38;2;246;226;183mgpt-5.4-nano default\x1b[0;38;2;140;145;155m · \x1b[0;38;2;171;223;167m/home/demo/tide-pool\x1b[0m",
+            ],
+        },
+        ThemeSpec {
+            name: "light-truecolor",
+            sub_bg: Some("48;2;239;240;242"),
+            draft_bg: Some("48;2;234;235;237"),
+            styled: true,
+            footer: &[
+                "  \x1b[0;38;2;152;102;34mgpt-5.4-nano default\x1b[0;38;2;110;112;117m · \x1b[0;38;2;59;127;44m/home/demo/tide-pool\x1b[0m",
+            ],
+        },
+        ThemeSpec {
+            name: "dark-256",
+            sub_bg: Some("48;5;237"),
+            draft_bg: Some("48;5;236"),
+            styled: true,
+            footer: &[
+                "  \x1b[0;38;5;223mgpt-5.4-nano default\x1b[0;38;5;246m · \x1b[0;38;5;151m/home/demo/tide-pool\x1b[0m",
+            ],
+        },
+        ThemeSpec {
+            name: "dark-16",
+            sub_bg: None,
+            draft_bg: None,
+            styled: true,
+            footer: &["  \x1b[0;38;5;6mgpt-5.4-nano default\x1b[0m · \x1b[0;38;5;2m/home/demo/tide-pool\x1b[0m"],
+        },
+        ThemeSpec {
+            name: "no-color",
+            sub_bg: None,
+            draft_bg: None,
+            styled: true,
+            footer: &["  gpt-5.4-nano default · /home/demo/tide-pool"],
+        },
+        ThemeSpec {
+            name: "plain-text",
+            sub_bg: None,
+            draft_bg: None,
+            styled: false,
+            footer: &["  gpt-5.4-nano default · /home/demo/tide-pool"],
+        },
     ];
 
-    for (name, band_prefix, submitted_lead, draft_lead) in modes {
-        let pad = if band_prefix.is_empty() {
-            String::new()
-        } else {
-            format!("{band_prefix}{:120}\x1b[0m", "")
-        };
-        let submitted_row = format!("{submitted_lead}Summarize tide-pool.{:98}\x1b[0m", "");
-        let draft_row = format!("{draft_lead}Unsent follow-up draft.{:95}\x1b[0m", "");
+    for mode in &modes {
+        assert_theme_mode(mode);
+    }
+}
 
-        let draft_only = TerminalLines::from_raw_lines(0, [draft_row.as_str()]);
-        let draft_doc = build(AgentKind::Codex, &draft_only, None);
-        assert!(
-            !draft_doc.has_conversation_form && draft_doc.blocks.is_empty(),
-            "{name}: bare draft must produce zero turns"
-        );
-
-        let submitted = TerminalLines::from_raw_lines(
-            0,
+#[test]
+fn codex_reviewer_case_unbanded_multi_paragraph_submitted_stays_one_person_turn() {
+    let cases = [
+        (
+            "16-color",
             [
-                pad.as_str(),
-                submitted_row.as_str(),
-                pad.as_str(),
+                "\x1b[0;1;2m› \x1b[0mCheck parser.py for height_m decoding.",
+                "",
+                "  Then check export.py for CSV and JSON drift.",
                 "",
                 "\x1b[0;2m• \x1b[0mDone.",
-                "",
-                draft_row.as_str(),
             ],
-        );
-        let doc = build(AgentKind::Codex, &submitted, None);
-        assert!(
-            doc.has_conversation_form,
-            "{name}: submitted turn must show conversation"
-        );
+        ),
+        (
+            "plain-text",
+            [
+                "› Check parser.py for height_m decoding.",
+                "",
+                "  Then check export.py for CSV and JSON drift.",
+                "",
+                "• Done.",
+            ],
+        ),
+    ];
+
+    for (label, rows) in cases {
+        let doc = build(AgentKind::Codex, &TerminalLines::from_raw_lines(0, rows), None);
+        assert!(doc.has_conversation_form, "{label}: expected conversation form");
         assert_eq!(
             person_texts(&doc),
-            vec!["Summarize tide-pool."],
-            "{name}: only submitted turn may appear"
+            vec!["Check parser.py for height_m decoding.\n\nThen check export.py for CSV and JSON drift."],
+            "{label}: both paragraphs must stay in one person turn"
         );
-        assert_no_forbidden_substrings(&doc, name, &["Unsent follow-up draft"]);
+        let agent_texts: Vec<String> = doc
+            .blocks
+            .iter()
+            .filter_map(|b| match &b.body {
+                BlockBody::Agent(nodes) => Some(nodes_plain_text(nodes)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            agent_texts,
+            vec!["Done."],
+            "{label}: paragraph 2 must never leak into an agent block"
+        );
+    }
+}
+
+#[test]
+fn real_codex_16_color_no_color_and_dark_numbered_fixtures_preserve_full_turns_and_reject_drafts() {
+    let three_para = "I want to understand how the tide-pool project turns raw buoy readings into the daily harbour summary. Start with the parser: read the module that decodes a reading.\n\nThen look at the export step. It writes a CSV file and a JSON file for each station, and I think the two files do not always agree.\n\nDo not change any file yet. Give me a short list of what you found.";
+    let special_text = "Check these lines and reply with OK only:\n\nindented two spaces on its own\n\n• dash item line\n\n| col_a | col_b |\n\n> quote line\n\n1. numbered item";
+
+    // New-session drafts in 16-color, NO_COLOR=1, and dark-truecolor numbered-start.
+    for (file, expected_lines) in [
+        ("codex-14-xterm16-three-para-draft.txt", 7usize),
+        ("codex-19-xterm16-paste-marker-draft.txt", 1),
+        ("codex-20-nocolor-three-para-draft.txt", 7),
+        ("codex-23-darktc-nump1-draft.txt", 2),
+    ] {
+        let input = load_draft_fixture(file);
+        let doc = build(AgentKind::Codex, &input, None);
+        assert!(
+            !doc.has_conversation_form && doc.blocks.is_empty() && doc.permission_prompt.is_none(),
+            "{file}: draft must emit zero blocks and no permission prompt, got blocks={:?} perm={:?}",
+            doc.blocks,
+            doc.permission_prompt
+        );
+        assert_eq!(
+            extract_agent_input_field(AgentKind::Codex, &input).line_count(),
+            expected_lines,
+            "{file}: input field line count mismatch"
+        );
+    }
+
+    // Submitted multi-paragraph and special-prefix turns in 16-color, NO_COLOR=1, and dark truecolor.
+    for (file, expected_person, expect_working, expected_field_lines) in [
+        (
+            "codex-15-xterm16-three-para-submitted-working.txt",
+            three_para,
+            true,
+            0usize,
+        ),
+        (
+            "codex-16-xterm16-three-para-after-esc-plus-draft.txt",
+            three_para,
+            false,
+            3,
+        ),
+        ("codex-17-xterm16-special-submitted.txt", special_text, false, 0),
+        (
+            "codex-18-xterm16-special-submitted-plus-draft.txt",
+            special_text,
+            false,
+            3,
+        ),
+        ("codex-21-nocolor-three-para-submitted-working.txt", three_para, true, 0),
+        (
+            "codex-22-nocolor-special-submitted-plus-draft.txt",
+            special_text,
+            false,
+            3,
+        ),
+        (
+            "codex-24-darktc-nump1-submitted.txt",
+            "1. Check parser.py\n2. Check export.py",
+            false,
+            0,
+        ),
+        ("codex-25-darktc-special-esc-edit-footer.txt", special_text, false, 0),
+    ] {
+        let input = load_draft_fixture(file);
+        let doc = build(AgentKind::Codex, &input, None);
+        assert!(doc.has_conversation_form, "{file}: expected conversation form");
+        assert_eq!(
+            person_texts(&doc),
+            vec![expected_person],
+            "{file}: submitted prompt must stay one complete person turn"
+        );
+        assert_eq!(doc.status.is_some(), expect_working, "{file}: status mismatch");
+        assert!(doc.permission_prompt.is_none(), "{file}: unexpected permission prompt");
+        assert_no_forbidden_substrings(
+            &doc,
+            file,
+            &[
+                "Second draft first paragraph",
+                "Second draft second paragraph",
+                "Ask Codex to do anything",
+                "esc again to edit previous message",
+                "gpt-5.4-nano default",
+                "f2 to view",
+            ],
+        );
+        assert_eq!(
+            extract_agent_input_field(AgentKind::Codex, &input).line_count(),
+            expected_field_lines,
+            "{file}: input field mismatch"
+        );
     }
 }
 
@@ -1085,6 +1476,15 @@ fn real_draft_chrome_fixtures_match_one_shot_under_incremental_and_paged_join() 
         (AgentKind::Codex, "codex-10-working-queued-via-tab.txt"),
         (AgentKind::Codex, "codex-11-slash-popup-model-after-history.txt"),
         (AgentKind::Codex, "codex-13-status-overlay-after-submit.txt"),
+        (AgentKind::Codex, "codex-14-xterm16-three-para-draft.txt"),
+        (AgentKind::Codex, "codex-15-xterm16-three-para-submitted-working.txt"),
+        (AgentKind::Codex, "codex-16-xterm16-three-para-after-esc-plus-draft.txt"),
+        (AgentKind::Codex, "codex-18-xterm16-special-submitted-plus-draft.txt"),
+        (AgentKind::Codex, "codex-20-nocolor-three-para-draft.txt"),
+        (AgentKind::Codex, "codex-21-nocolor-three-para-submitted-working.txt"),
+        (AgentKind::Codex, "codex-22-nocolor-special-submitted-plus-draft.txt"),
+        (AgentKind::Codex, "codex-24-darktc-nump1-submitted.txt"),
+        (AgentKind::Codex, "codex-25-darktc-special-esc-edit-footer.txt"),
         (AgentKind::Claude, "claude-02-multiline-draft-new-session.txt"),
         (AgentKind::Claude, "claude-03-slash-popup-new-session.txt"),
         (AgentKind::Claude, "claude-04b-working-multiline-draft.txt"),

@@ -16,9 +16,10 @@
 //!   are chrome and never become transcript blocks.
 
 use crate::AgentKind;
-use crate::reader::common::{is_border, trim_spaces};
+use crate::reader::common::{is_border, trim_spaces, update_fence};
 use crate::reader::input::{CellAttributes, StyleRun, TerminalColor, TerminalLine};
 use crate::reader::live_status::is_live_status_line;
+use crate::reader::permission::is_prompt_option_line_in_list;
 
 use super::tail::{is_agent_empty_prompt, is_agent_footer_hint};
 use super::{full_row_band_bg, is_dim_placeholder};
@@ -48,6 +49,16 @@ pub(crate) struct CodexComposerSpan {
     /// Exclusive end row of the entire composer box (including bottom padding
     /// band or bottom rule). Footer lines sit at `box_end..`.
     pub box_end: usize,
+}
+
+/// Result of trimming trailing Codex chrome (composer box, popups, queued
+/// inputs, bottom-band overlays, and footers).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CodexTailTrim {
+    /// Exclusive end index of the transcript body above trailing Codex chrome.
+    pub body_end: usize,
+    /// `true` when a live Codex composer box or Codex footer was stripped below `body_end`.
+    pub stripped_composer_or_footer: bool,
 }
 
 /// Return `true` when `plain` + `terminal_line` match a proved submitted Codex
@@ -83,6 +94,10 @@ pub(crate) fn is_proved_codex_person_line(plain: &str, terminal_line: &TerminalL
 /// placeholder, never a chromatic popup/picker selection row).
 #[must_use]
 pub(crate) fn is_codex_live_composer_prompt(plain: &str, terminal_line: &TerminalLine) -> bool {
+    is_codex_live_composer_prompt_row(plain, terminal_line, false)
+}
+
+fn is_codex_live_composer_prompt_row(plain: &str, terminal_line: &TerminalLine, allow_numbered: bool) -> bool {
     if is_proved_codex_person_line(plain, terminal_line) {
         return false;
     }
@@ -91,20 +106,22 @@ pub(crate) fn is_codex_live_composer_prompt(plain: &str, terminal_line: &Termina
     if !is_empty && !has_prompt_prefix {
         return false;
     }
-    if has_prompt_prefix && is_numbered_picker_row(plain) {
+    if !allow_numbered && has_prompt_prefix && is_numbered_picker_row(plain) {
         return false;
     }
     if !terminal_line.has_ansi() {
         return is_empty;
     }
     if is_empty || is_dim_placeholder(terminal_line) {
-        return run_at_byte(terminal_line, 0).is_none_or(|run| !is_chromatic_color(run.bg));
+        return run_at_byte(terminal_line, 0)
+            .is_none_or(|run| run.fg == TerminalColor::DefaultForeground && !is_chromatic_color(run.bg));
     }
     let Some(chevron_run) = run_at_byte(terminal_line, 0) else {
         return false;
     };
     chevron_run.attributes.contains(CellAttributes::BOLD)
         && !chevron_run.attributes.contains(CellAttributes::DIM)
+        && chevron_run.fg == TerminalColor::DefaultForeground
         && !is_chromatic_color(chevron_run.bg)
 }
 
@@ -131,7 +148,7 @@ pub(crate) fn is_codex_footer_line(plain: &str, terminal_line: &TerminalLine) ->
     if lower.ends_with("· f2 to view") || (trimmed.contains('⚠') && lower.contains("f2 to view")) {
         return true;
     }
-    if lower.starts_with("← for agents") {
+    if lower.starts_with("← for agents") || lower.contains("esc again to edit") {
         return true;
     }
     trimmed.contains(" · ")
@@ -177,15 +194,25 @@ pub(crate) fn codex_footer_start(terminal_slice: &[TerminalLine], plain_slice: &
 /// (such as `/status` Session status).
 #[must_use]
 pub(crate) fn drop_codex_tail(terminal_slice: &[TerminalLine], plain_slice: &[String]) -> usize {
+    drop_codex_tail_with_info(terminal_slice, plain_slice).body_end
+}
+
+/// Drop trailing Codex chrome and report whether a live composer box or Codex
+/// footer was present below the returned `body_end`.
+#[must_use]
+pub(crate) fn drop_codex_tail_with_info(terminal_slice: &[TerminalLine], plain_slice: &[String]) -> CodexTailTrim {
     let tail = trim_blanks_ignoring_band(plain_slice, plain_slice.len());
     if tail == 0 {
-        return 0;
+        return CodexTailTrim {
+            body_end: 0,
+            stripped_composer_or_footer: false,
+        };
     }
     let (footer_start, dropped_footer) = strip_codex_footer_rows(terminal_slice, plain_slice, tail);
+    let composer = locate_codex_composer_above_footer(terminal_slice, plain_slice, footer_start, dropped_footer);
+    let stripped_composer_or_footer = composer.is_some() || dropped_footer;
 
-    let mut cut = if let Some(composer) =
-        locate_codex_composer_above_footer(terminal_slice, plain_slice, footer_start, dropped_footer)
-    {
+    let mut cut = if let Some(composer) = composer {
         let mut above = composer.box_start;
         above = strip_codex_popup_above_composer(
             terminal_slice,
@@ -210,6 +237,53 @@ pub(crate) fn drop_codex_tail(terminal_slice: &[TerminalLine], plain_slice: &[St
     };
 
     cut = trim_blanks_ignoring_band(plain_slice, cut);
+    CodexTailTrim {
+        body_end: cut,
+        stripped_composer_or_footer,
+    }
+}
+
+/// Strip unproved trailing plain-text Codex `› ` blocks when no ANSI style,
+/// live composer box, Codex footer, or subsequent non-person marker separates
+/// them from a bare live draft.
+#[must_use]
+pub(crate) fn strip_unproved_plain_codex_tail(
+    terminal_slice: &[TerminalLine],
+    plain_slice: &[String],
+    body_end: usize,
+) -> usize {
+    if body_end == 0 {
+        return 0;
+    }
+    let mut in_fence_at = vec![false; body_end];
+    let mut fence: Option<(char, usize)> = None;
+    for idx in 0..body_end {
+        in_fence_at[idx] = fence.is_some();
+        update_fence(&mut fence, trim_spaces(&plain_slice[idx]));
+    }
+
+    let mut cut = body_end;
+    while cut > 0 {
+        let Some(last_non_empty) = (0..cut).rev().find(|&i| !plain_slice[i].is_empty()) else {
+            break;
+        };
+        if terminal_slice[last_non_empty].has_ansi() {
+            break;
+        }
+        let min_idx = last_non_empty.saturating_sub(MAX_CODEX_COMPOSER_SCAN_LINES);
+        let mut lead = last_non_empty;
+        while lead > min_idx && (plain_slice[lead].is_empty() || plain_slice[lead].starts_with("  ")) {
+            lead -= 1;
+        }
+        if terminal_slice[lead].has_ansi()
+            || in_fence_at[lead]
+            || codex_prompt_prefix_len(&plain_slice[lead]).is_none()
+            || is_prompt_option_line_in_list(plain_slice, lead, cut, &['›', '❯'])
+        {
+            break;
+        }
+        cut = trim_blanks_ignoring_band(plain_slice, lead);
+    }
     cut
 }
 
@@ -299,7 +373,7 @@ fn locate_codex_composer_above_footer(
     if let Some(span) = locate_bordered_composer(terminal_slice, plain_slice, footer_start) {
         return Some(span);
     }
-    if let Some(span) = locate_styled_unbanded_composer(terminal_slice, plain_slice, footer_start) {
+    if let Some(span) = locate_styled_unbanded_composer(terminal_slice, plain_slice, footer_start, dropped_footer) {
         return Some(span);
     }
     if dropped_footer {
@@ -331,7 +405,7 @@ fn locate_banded_composer(
         band_start -= 1;
     }
     let first_text = (band_start..=last_idx).find(|&i| !plain_slice[i].is_empty())?;
-    if !is_codex_live_composer_prompt(&plain_slice[first_text], &terminal_slice[first_text]) {
+    if !is_codex_live_composer_prompt_row(&plain_slice[first_text], &terminal_slice[first_text], true) {
         return None;
     }
     let last_text = (first_text..=last_idx).rev().find(|&i| !plain_slice[i].is_empty())?;
@@ -389,11 +463,12 @@ fn locate_bordered_composer(
 
 /// Detector C: styled `BOLD`-only `›` composer without full-row band (covers
 /// older `.txt` fixtures where top pad had empty text with `\x1b[48;2;...m`
-/// and 16-color `TERM=xterm` live Codex).
+/// and 16-color `TERM=xterm` / `NO_COLOR=1` live Codex).
 fn locate_styled_unbanded_composer(
     terminal_slice: &[TerminalLine],
     plain_slice: &[String],
     end: usize,
+    dropped_footer: bool,
 ) -> Option<CodexComposerSpan> {
     let last_non_empty = (0..end).rev().find(|&i| !plain_slice[i].is_empty())?;
     let min_idx = last_non_empty.saturating_sub(MAX_CODEX_COMPOSER_SCAN_LINES);
@@ -406,7 +481,15 @@ fn locate_styled_unbanded_composer(
         }
         break;
     }
-    if !terminal_slice[lead].has_ansi() || !is_codex_live_composer_prompt(&plain_slice[lead], &terminal_slice[lead]) {
+    if !terminal_slice[lead].has_ansi()
+        || !is_codex_live_composer_prompt_row(&plain_slice[lead], &terminal_slice[lead], true)
+    {
+        return None;
+    }
+    if !dropped_footer
+        && is_numbered_picker_row(&plain_slice[lead])
+        && is_prompt_option_line_in_list(plain_slice, lead, end, &['›', '❯'])
+    {
         return None;
     }
     let mut box_start = lead;
@@ -422,7 +505,8 @@ fn locate_styled_unbanded_composer(
 }
 
 /// Detector D: unstyled plain-text draft directly above a stripped Codex footer
-/// (for plain-text fixtures such as `c18-codex-draft.txt`).
+/// (for plain-text fixtures such as `c18-codex-draft.txt`, including
+/// multi-paragraph drafts separated by blank rows).
 fn locate_plain_draft_above_footer(
     terminal_slice: &[TerminalLine],
     plain_slice: &[String],
@@ -434,15 +518,14 @@ fn locate_plain_draft_above_footer(
     }
     let min_idx = last_non_empty.saturating_sub(MAX_CODEX_COMPOSER_SCAN_LINES);
     let mut lead = last_non_empty;
-    while lead > min_idx && plain_slice[lead].starts_with("  ") {
+    while lead > min_idx && (plain_slice[lead].is_empty() || plain_slice[lead].starts_with("  ")) {
         lead -= 1;
     }
     if terminal_slice[lead].has_ansi() {
         return None;
     }
     let p = &plain_slice[lead];
-    let is_plain_prompt =
-        is_agent_empty_prompt(p) || (codex_prompt_prefix_len(p).is_some() && !is_numbered_picker_row(p));
+    let is_plain_prompt = is_agent_empty_prompt(p) || codex_prompt_prefix_len(p).is_some();
     if !is_plain_prompt {
         return None;
     }
@@ -694,7 +777,7 @@ fn run_at_byte(line: &TerminalLine, byte_offset: usize) -> Option<&StyleRun> {
 /// Return `true` when every cell on `line` has a non-default background and
 /// its outer padding runs match `band_bg` (allowing inner accent pills such as
 /// active tab badges inside a Codex overlay band).
-fn row_belongs_to_band_bg(line: &TerminalLine, band_bg: TerminalColor) -> bool {
+pub(crate) fn row_belongs_to_band_bg(line: &TerminalLine, band_bg: TerminalColor) -> bool {
     if full_row_band_bg(line) == Some(band_bg) {
         return true;
     }

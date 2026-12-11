@@ -104,16 +104,30 @@ workstation. The receiver examines the block again.
   and footer chrome), paired composer borders (Agy, Grok, Pi), or the `╹▀▀▀▀`
   bottom edge (`OpenCode`, Kilo Code). Answer text above that box stays in the
   conversation. A person turn exists only when the program shows it as
-  submitted (`CONV-73`): in Codex, styled `› ` lines qualify only with
-  `BOLD | DIM` and default foreground on a neutral or default band (never
-  `BOLD`-only live drafts or chromatic popup highlights), continuation lines
-  stay inside that band, and startup welcome commands before the first real
-  marker are skipped; in Claude Code, styled unshaded `❯\u{00A0}` live drafts
-  are rejected, and an open live input box (in Claude Code or Codex) suppresses
-  trailing question and permission detectors. Stated limit: when a frame is
-  ambiguous (caught in the middle of a redraw), the reader emits nothing for
-  that region and waits for the next frame so an unsubmitted draft or popup
-  never switches a panel out of Terminal view or steals keyboard focus.
+  submitted (`CONV-73`): in Codex, submitted status is decided once at the first
+  row of the turn by the structure only a submitted turn has (`› ` with
+  `BOLD | DIM` and default foreground on a neutral or default background across
+  dark truecolor, light truecolor, 256-color, 16-color, and `NO_COLOR=1`, never
+  `BOLD`-only live drafts or chromatic popup highlights, and keeping numbered
+  `1. ` submitted prompts intact). After that first row, the turn runs in every
+  color mode until the next row that starts an agent marker, tool row, chrome
+  row, or live input box; a blank row never ends a submitted person turn by
+  itself, and the background band where present is extra extent evidence rather
+  than the only evidence. Startup welcome commands before the first real marker
+  and `esc again to edit` footers are stripped. In Claude Code, styled unshaded
+  `❯\u{00A0}` live drafts are rejected, and an open live input box (in Claude
+  Code or Codex) suppresses trailing question and permission detectors. Stated
+  limits: (1) when a frame is ambiguous (caught mid-redraw), the reader emits
+  nothing for that region and waits for the next frame so an unsubmitted draft
+  or popup never switches a panel out of Terminal view or steals keyboard focus;
+  (2) in completely unstyled plain text (`!has_ansi()`), no structure separates
+  a submitted prompt from a live draft, so an unstyled Codex tail without paired
+  borders, a Codex footer, or a following marker emits zero turns and an
+  unstyled `› 1. ...` / `  2. ...` prompt stays indistinguishable from an
+  embedded cursor menu (Horizon panels never see unstyled plain text because
+  `open_pty` calls `alacritty_terminal::tty::setup_env()`, real Codex emits
+  `BOLD | DIM` vs `BOLD`-only under `TERM=xterm` and `NO_COLOR=1`, and refuses
+  `TERM=dumb`).
   Inside the body, fenced code blocks and quoted lines keep literal chrome text
   in line-format and boxed-format readers. When an unlabeled code block carries
   ANSI/SGR colors, those runs map to bounded `TokenClass` tokens capped at
@@ -217,9 +231,12 @@ workstation. The receiver examines the block again.
     or `+ Thought` line, or a boxed startup banner.
   The Terminal view stays the source of truth.
 - It does not guarantee immediate emission on a half-drawn or ambiguous redraw
-  frame: when a screen region lacks positive submitted-turn proof or an input
-  box is caught mid-redraw, the reader emits nothing for that region and waits
-  for the next frame.
+  frame, or on completely unstyled plain-text Codex recordings (`!has_ansi()`)
+  that lack paired borders, a Codex footer, and any following agent or tool
+  marker (or that start with `› 1. ...` above `  2. ...`): when a screen region
+  lacks positive submitted-turn proof or an input box is caught mid-redraw, the
+  reader fails closed and emits nothing for that region so a draft never becomes
+  a false turn.
 - It does not hide secrets that an agent prints. The conversation shows what
   the terminal shows.
 - It does not protect the files that the panel file path serves. That is the
