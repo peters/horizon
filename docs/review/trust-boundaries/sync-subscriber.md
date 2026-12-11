@@ -1172,3 +1172,20 @@ decides when an embed saves automatically. Nothing calls this module yet.
 - **Not guaranteed.** The save engine does not scan file content for malware
   and never opens or runs a saved file. A person who opens a saved file opens
   untrusted content.
+
+## Conversation older history receiver (`conversation-history-v1`)
+
+- **Untrusted input.** `ConversationHistoryPage` frames and history extent
+  fields on `ConversationFull` and `ConversationDelta` from the home.
+- **Guarantees.** When `conversation-history-v1` is absent, the away device
+  sends zero history requests and keeps the live tail. When active,
+  `SyncSubscriber` keeps at most one in-flight history request per
+  `(node_id, panel_id)` with a 15-second timeout (`CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS`),
+  matches `(request_id, stream_epoch)` strictly so late pages from superseded,
+  ended, or stale-epoch requests are dropped with zero state change, validates
+  and reassembles chunked pages with bounded memory, prepends only blocks
+  strictly below the oldest loaded line, caps resident older pages at
+  `MAX_LOADED_HISTORY_PAGES`, releases older pages on return to live bottom, and
+  never blocks loaded content on network replies.
+- **Limits.** Older pages are dropped on stream epoch change, fallback, or
+  `/clear` divider arrival.

@@ -1,9 +1,12 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use horizon_conversation::{AssetRef, Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, Node};
+use horizon_conversation::{
+    AssetRef, Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, MAX_LOADED_HISTORY_PAGES, Node,
+};
 use horizon_sync_protocol::{
     ConversationDelta, ConversationFallbackReason, ConversationFull, ConversationFullReassembler,
+    ConversationHistoryOutcome, ConversationHistoryPage, ConversationHistoryPageReassembler,
     MAX_CONVERSATION_FULL_CHUNKS, ProtocolValidationError, conversation_block_into_model,
     conversation_status_into_model, sanitize_conversation_delta,
 };
@@ -25,6 +28,25 @@ pub struct RemoteConversationSnapshot {
     pub status: RemoteConversationStatus,
     pub stream_epoch: u64,
     pub needs_resync: bool,
+    /// Worker-composed document combining loaded older pages with the live tail,
+    /// or `None` when no older history pages are loaded.
+    pub history_document: Option<Arc<ConversationDocument>>,
+    /// Monotonic generation bumped on older-page load, release, or epoch change.
+    pub history_generation: u64,
+    /// Whether older history remains unloaded above the oldest loaded block.
+    pub has_more_above: bool,
+    /// Physical scrollback rows remaining unloaded above the oldest loaded block.
+    pub unloaded_older_rows: usize,
+    /// Physical rows covered by the currently loaded document (older pages + tail).
+    pub loaded_history_rows: usize,
+    /// Whether an older-history page request is currently in flight for this panel.
+    pub loading_older: bool,
+}
+
+#[derive(Clone, Debug)]
+struct RemoteOlderPage {
+    blocks: Vec<Block>,
+    rows: u32,
 }
 
 /// Outcome of applying an incremental [`ConversationDelta`] to [`RemoteConversationState`].
@@ -51,6 +73,15 @@ pub struct RemoteConversationState {
     reassembler: ConversationFullReassembler,
     total_embeds: usize,
     needs_resync: bool,
+    older_pages: Vec<RemoteOlderPage>,
+    composed_doc: Option<Arc<ConversationDocument>>,
+    history_generation: u64,
+    tail_has_more_above: bool,
+    tail_unloaded_older_rows: u32,
+    tail_loaded_rows: u32,
+    has_more_above: bool,
+    unloaded_older_rows: u32,
+    history_reassembler: ConversationHistoryPageReassembler,
 }
 
 impl Default for RemoteConversationState {
@@ -69,17 +100,176 @@ impl RemoteConversationState {
             reassembler: ConversationFullReassembler::new(),
             total_embeds: 0,
             needs_resync: false,
+            older_pages: Vec::new(),
+            composed_doc: None,
+            history_generation: 0,
+            tail_has_more_above: false,
+            tail_unloaded_older_rows: 0,
+            tail_loaded_rows: 0,
+            has_more_above: false,
+            unloaded_older_rows: 0,
+            history_reassembler: ConversationHistoryPageReassembler::new(),
         }
     }
 
     /// Current immutable snapshot of this panel's conversation state.
     #[must_use]
     pub fn snapshot(&self) -> RemoteConversationSnapshot {
+        self.snapshot_with_loading(false)
+    }
+
+    /// Current immutable snapshot of this panel's conversation state with in-flight flag.
+    #[must_use]
+    pub fn snapshot_with_loading(&self, loading_older: bool) -> RemoteConversationSnapshot {
+        let older_rows: usize = self.older_pages.iter().map(|p| p.rows as usize).sum();
         RemoteConversationSnapshot {
             status: self.status.clone(),
             stream_epoch: self.stream_epoch.unwrap_or(0),
             needs_resync: self.needs_resync,
+            history_document: self.composed_doc.clone(),
+            history_generation: self.history_generation,
+            has_more_above: self.has_more_above,
+            unloaded_older_rows: self.unloaded_older_rows as usize,
+            loaded_history_rows: (self.tail_loaded_rows as usize).saturating_add(older_rows),
+            loading_older,
         }
+    }
+
+    /// Oldest block line currently loaded across older pages and the live tail.
+    #[must_use]
+    pub fn oldest_loaded_line(&self) -> Option<u64> {
+        if let Some(first_older) = self.older_pages.first().and_then(|p| p.blocks.first()) {
+            return Some(first_older.id.line());
+        }
+        self.document().and_then(|d| d.blocks.first().map(|b| b.id.line()))
+    }
+
+    /// Whether older history remains unloaded above the oldest loaded block.
+    #[must_use]
+    pub const fn has_more_above(&self) -> bool {
+        self.has_more_above
+    }
+
+    /// Discard any in-progress multi-chunk older-history page assembly without disturbing
+    /// committed state.
+    pub fn clear_partial_history(&mut self) {
+        self.history_reassembler.clear();
+    }
+
+    /// Release all loaded older history pages (for example on return to live bottom).
+    pub fn release_older_pages(&mut self) -> bool {
+        if self.older_pages.is_empty() && self.composed_doc.is_none() {
+            return false;
+        }
+        self.older_pages.clear();
+        self.composed_doc = None;
+        self.history_reassembler.clear();
+        self.has_more_above = self.tail_has_more_above;
+        self.unloaded_older_rows = self.tail_unloaded_older_rows;
+        self.history_generation = self.history_generation.saturating_add(1);
+        true
+    }
+
+    /// Apply one [`ConversationHistoryPage`] chunk from the home.
+    ///
+    /// Returns `Ok(Some(outcome))` when the page assembly finishes or `Ok(None)` when
+    /// waiting for remaining chunks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProtocolValidationError`] on malformed wire input or reassembly bound violations.
+    pub fn apply_history_page(
+        &mut self,
+        msg: ConversationHistoryPage,
+    ) -> Result<Option<ConversationHistoryOutcome>, ProtocolValidationError> {
+        let Some(assembled) = self.history_reassembler.push(msg)? else {
+            return Ok(None);
+        };
+        if self.stream_epoch != Some(assembled.stream_epoch) {
+            return Ok(Some(assembled.outcome));
+        }
+        match assembled.outcome {
+            ConversationHistoryOutcome::Ok => {
+                let oldest_now = self.oldest_loaded_line().unwrap_or(u64::MAX);
+                let had_wire_blocks = !assembled.blocks.is_empty();
+                let blocks: Vec<Block> = assembled
+                    .blocks
+                    .into_iter()
+                    .filter(|b| b.id.line() < oldest_now)
+                    .collect();
+                if had_wire_blocks && blocks.is_empty() {
+                    return Ok(Some(assembled.outcome));
+                }
+                if !blocks.is_empty() {
+                    self.older_pages.insert(
+                        0,
+                        RemoteOlderPage {
+                            blocks,
+                            rows: assembled.page_rows,
+                        },
+                    );
+                    while self.older_pages.len() > MAX_LOADED_HISTORY_PAGES {
+                        self.older_pages.pop();
+                    }
+                }
+                self.has_more_above = assembled.has_more_above;
+                self.unloaded_older_rows = if assembled.has_more_above {
+                    assembled.unloaded_older_rows
+                } else {
+                    0
+                };
+                self.rebuild_composed_doc();
+                self.history_generation = self.history_generation.saturating_add(1);
+            }
+            ConversationHistoryOutcome::NoMoreHistory => {
+                self.has_more_above = false;
+                self.unloaded_older_rows = 0;
+                self.history_generation = self.history_generation.saturating_add(1);
+            }
+            ConversationHistoryOutcome::StaleEpoch | ConversationHistoryOutcome::Unavailable => {}
+        }
+        Ok(Some(assembled.outcome))
+    }
+
+    fn rebuild_composed_doc(&mut self) {
+        if self.older_pages.is_empty() {
+            self.composed_doc = None;
+            return;
+        }
+        let RemoteConversationStatus::Document(tail_doc) = &self.status else {
+            self.composed_doc = None;
+            return;
+        };
+        let tail_first = tail_doc.blocks.first().map_or(u64::MAX, |b| b.id.line());
+        let total_blocks = self
+            .older_pages
+            .iter()
+            .map(|p| p.blocks.len())
+            .sum::<usize>()
+            .saturating_add(tail_doc.blocks.len());
+        let mut combined = Vec::with_capacity(total_blocks);
+        let mut prev_id: Option<BlockId> = None;
+        for page in &self.older_pages {
+            for block in &page.blocks {
+                if block.id.line() < tail_first && prev_id.is_none_or(|p| block.id > p) {
+                    prev_id = Some(block.id);
+                    combined.push(block.clone());
+                }
+            }
+        }
+        for block in &tail_doc.blocks {
+            if prev_id.is_none_or(|p| block.id > p) {
+                prev_id = Some(block.id);
+                combined.push(block.clone());
+            }
+        }
+        self.composed_doc = Some(Arc::new(ConversationDocument::from_parts(
+            tail_doc.has_conversation_form,
+            combined,
+            tail_doc.status.clone(),
+            tail_doc.revision,
+            tail_doc.agent_sent_files.clone(),
+        )));
     }
 
     /// Latest applied conversation document, if active.
@@ -181,12 +371,13 @@ impl RemoteConversationState {
         }
 
         let incoming_epoch = msg.stream_epoch;
+        let extent = (msg.has_more_above, msg.unloaded_older_rows, msg.loaded_history_rows);
         if msg.chunk_index == 0 {
             self.clear_partial_full();
         }
 
         match self.reassembler.push(msg) {
-            Ok(Some(doc)) => self.commit_full_document(incoming_epoch, doc),
+            Ok(Some(doc)) => self.commit_full_document(incoming_epoch, doc, extent),
             Ok(None) => Ok(false),
             Err(err) => {
                 self.clear_partial_full();
@@ -200,23 +391,45 @@ impl RemoteConversationState {
         &mut self,
         stream_epoch: u64,
         doc: ConversationDocument,
+        extent: (bool, u32, u32),
     ) -> Result<bool, ProtocolValidationError> {
         doc.validate().map_err(|_| {
             self.clear_partial_full();
             self.needs_resync = true;
             ProtocolValidationError::InvalidPayload("conversation_full.validate")
         })?;
-        if self.stream_epoch == Some(stream_epoch) {
+        let epoch_changed = self.stream_epoch != Some(stream_epoch);
+        if !epoch_changed {
             let cur_rev = self.last_revision();
             // Stale or already-applied full of the SAME epoch: drop without a reply.
             if doc.revision < cur_rev || (doc.revision == cur_rev && !self.needs_resync) {
                 return Ok(false);
             }
         }
+        let has_clear = doc
+            .blocks
+            .iter()
+            .any(|b| matches!(&b.body, BlockBody::Divider(label) if label == "Conversation cleared"));
+        self.tail_has_more_above = extent.0 && !has_clear;
+        self.tail_unloaded_older_rows = if self.tail_has_more_above { extent.1 } else { 0 };
+        self.tail_loaded_rows = extent.2;
         self.total_embeds = doc.blocks.iter().map(count_block_embeds).sum();
         self.stream_epoch = Some(stream_epoch);
         self.status = RemoteConversationStatus::Document(Arc::new(doc));
         self.needs_resync = false;
+        if epoch_changed || has_clear {
+            self.older_pages.clear();
+            self.composed_doc = None;
+            self.history_reassembler.clear();
+            self.has_more_above = self.tail_has_more_above;
+            self.unloaded_older_rows = self.tail_unloaded_older_rows;
+            self.history_generation = self.history_generation.saturating_add(1);
+        } else if self.older_pages.is_empty() {
+            self.has_more_above = self.tail_has_more_above;
+            self.unloaded_older_rows = self.tail_unloaded_older_rows;
+        } else {
+            self.rebuild_composed_doc();
+        }
         Ok(true)
     }
 
@@ -286,6 +499,7 @@ impl RemoteConversationState {
             .agent_sent_files
             .map(|sent| sent.files.into_iter().map(AssetRef::new).collect::<Vec<_>>());
 
+        let delta_extent = (msg.has_more_above, msg.unloaded_older_rows, msg.loaded_history_rows);
         let removed: HashSet<BlockId> = msg.removed_block_ids.into_iter().map(BlockId::new).collect();
         let next_revision = msg.revision;
 
@@ -313,10 +527,35 @@ impl RemoteConversationState {
             next_agent_sent_files,
         );
 
+        let has_clear = doc_arc
+            .blocks
+            .iter()
+            .any(|b| matches!(&b.body, BlockBody::Divider(label) if label == "Conversation cleared"));
+        self.apply_delta_tail_extent(delta_extent, has_clear);
+
         self.total_embeds = next_embeds;
         self.clear_partial_full();
         self.needs_resync = false;
         Ok(DeltaApplyOutcome::Applied)
+    }
+
+    fn apply_delta_tail_extent(&mut self, delta_extent: (bool, u32, u32), has_clear: bool) {
+        self.tail_has_more_above = delta_extent.0 && !has_clear;
+        self.tail_unloaded_older_rows = if self.tail_has_more_above { delta_extent.1 } else { 0 };
+        self.tail_loaded_rows = delta_extent.2;
+        if has_clear {
+            self.older_pages.clear();
+            self.composed_doc = None;
+            self.history_reassembler.clear();
+            self.has_more_above = false;
+            self.unloaded_older_rows = 0;
+            self.history_generation = self.history_generation.saturating_add(1);
+        } else if self.older_pages.is_empty() {
+            self.has_more_above = self.tail_has_more_above;
+            self.unloaded_older_rows = self.tail_unloaded_older_rows;
+        } else {
+            self.rebuild_composed_doc();
+        }
     }
 
     /// Record a fallback state from the home or hub.
@@ -325,6 +564,15 @@ impl RemoteConversationState {
         self.stream_epoch = None;
         self.total_embeds = 0;
         self.needs_resync = false;
+        self.older_pages.clear();
+        self.composed_doc = None;
+        self.history_reassembler.clear();
+        self.tail_has_more_above = false;
+        self.tail_unloaded_older_rows = 0;
+        self.tail_loaded_rows = 0;
+        self.has_more_above = false;
+        self.unloaded_older_rows = 0;
+        self.history_generation = self.history_generation.saturating_add(1);
         self.status = RemoteConversationStatus::Fallback(reason);
     }
 }

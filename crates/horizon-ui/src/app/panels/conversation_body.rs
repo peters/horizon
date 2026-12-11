@@ -215,23 +215,39 @@ pub(super) fn show_conversation_body(
 ) -> ConversationBodyOutcome {
     let is_remote = remote_sync.is_some();
     let remote_conversation_active = remote_sync.is_some_and(|(sub, _, _)| sub.hub_supports_conversation());
+    let remote_snap = remote_sync
+        .filter(|(sub, _, _)| sub.hub_supports_conversation())
+        .and_then(|(sub, node_id, remote_panel_id)| sub.remote_conversation(node_id, remote_panel_id));
     let selected_docs = match why_goal.prepared_doc {
-        PreparedConversationDoc::RemoteSnapshot(snap) => {
-            snap.map(|(doc, stream_epoch)| (Arc::clone(&doc), doc, stream_epoch, 0))
-        }
+        PreparedConversationDoc::RemoteSnapshot(snap) => snap.map(|(doc, stream_epoch)| {
+            let (render_doc, history_gen) = remote_snap.as_ref().map_or_else(
+                || (Arc::clone(&doc), 0),
+                |rs| {
+                    (
+                        rs.history_document.clone().unwrap_or_else(|| Arc::clone(&doc)),
+                        rs.history_generation,
+                    )
+                },
+            );
+            (doc, render_doc, stream_epoch, history_gen)
+        }),
         PreparedConversationDoc::LocalUpdated => {
             super::conversation_paging::select_local_conversation_doc(panel, conversation_view)
                 .map(|docs| (docs.tail_doc, docs.render_doc, 0, docs.history_generation))
         }
         PreparedConversationDoc::Unchecked => {
-            if let Some((sub, node_id, remote_panel_id)) = remote_sync
-                && sub.hub_supports_conversation()
-            {
-                sub.remote_conversation(node_id, remote_panel_id)
-                    .and_then(|snap| match snap.status {
-                        RemoteConversationStatus::Document(doc) => Some((Arc::clone(&doc), doc, snap.stream_epoch, 0)),
-                        RemoteConversationStatus::Fallback(_) | RemoteConversationStatus::Loading => None,
-                    })
+            if let Some(rs) = remote_snap.as_ref() {
+                match &rs.status {
+                    RemoteConversationStatus::Document(doc) => Some((
+                        Arc::clone(doc),
+                        rs.history_document.clone().unwrap_or_else(|| Arc::clone(doc)),
+                        rs.stream_epoch,
+                        rs.history_generation,
+                    )),
+                    RemoteConversationStatus::Fallback(_) | RemoteConversationStatus::Loading => None,
+                }
+            } else if remote_conversation_active {
+                None
             } else {
                 panel
                     .conversation_mut()
@@ -325,11 +341,18 @@ pub(super) fn show_conversation_body(
         composer.request_focus();
     }
 
+    let remote_history_supported = remote_sync.is_some_and(|(sub, _, _)| sub.hub_supports_conversation_history());
+    let history_paging_supported = super::conversation_paging::history_paging_supported_for_panel(
+        is_remote,
+        remote_history_supported,
+        remote_snap.as_ref(),
+    );
     let mut conv_options = ConversationViewOptions {
         zoom: panel.conversation_text_size().factor(),
         hide_trailing_question: question.is_some(),
         pointer_interactive,
-        history: super::conversation_paging::history_extent_input(panel, is_remote),
+        history: super::conversation_paging::history_extent_input(panel, remote_snap.as_ref(), is_remote),
+        history_paging_supported,
         lane_rows: why_goal.why_strip_enabled,
         ..ConversationViewOptions::default()
     };
@@ -480,7 +503,7 @@ pub(super) fn show_conversation_body(
         conversation_view,
         &render_doc,
         &conv_output,
-        is_remote,
+        remote_sync,
         find_state.hold_older_pages(),
     );
     let why_claims_keyboard = why_frame.show_sheet_and_apply_jump(ui, conversation_view);

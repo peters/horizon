@@ -29,9 +29,9 @@ use super::super::test_support::{
 use super::conversation_paging::{drive_conversation_paging_post_show, history_extent_input};
 use crate::conversation_view::{ConversationViewOutput, HistoryExtentInput};
 
-const VIEWPORT: [f32; 2] = [1280.0, 820.0];
+pub(super) const VIEWPORT: [f32; 2] = [1280.0, 820.0];
 
-fn build_synthetic_claude_history(prefix: &str, start_turn: usize, count: usize) -> Vec<u8> {
+pub(super) fn build_synthetic_claude_history(prefix: &str, start_turn: usize, count: usize) -> Vec<u8> {
     let mut out = String::with_capacity(count * 260);
     for turn in start_turn..start_turn + count {
         let _ = write!(
@@ -47,7 +47,7 @@ fn build_synthetic_claude_history(prefix: &str, start_turn: usize, count: usize)
     out.into_bytes()
 }
 
-fn setup_paged_app(turns: usize, cols: u16) -> (tempfile::TempDir, egui::Context, HorizonApp, PanelId) {
+pub(super) fn setup_paged_app(turns: usize, cols: u16) -> (tempfile::TempDir, egui::Context, HorizonApp, PanelId) {
     let mut cfg = fixture_config();
     cfg.features.conversation_view = true;
     cfg.features.conversation_pty_width = ConversationPtyWidthMode::Fixed;
@@ -82,7 +82,7 @@ fn step_app_frame(ctx: &egui::Context, app: &mut HorizonApp, clock: &mut f64, ev
     run_app_frame_with_input(ctx, app, input)
 }
 
-fn settle_paged_app(ctx: &egui::Context, app: &mut HorizonApp, panel_id: PanelId, clock: &mut f64) {
+pub(super) fn settle_paged_app(ctx: &egui::Context, app: &mut HorizonApp, panel_id: PanelId, clock: &mut f64) {
     // Drain any in-flight page jobs and reflow restores first.
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -167,7 +167,7 @@ fn assert_app_idle_zero_repaints(
     );
 }
 
-fn scroll_to_top_and_wait_for_all_pages(
+pub(super) fn scroll_to_top_and_wait_for_all_pages(
     ctx: &egui::Context,
     app: &mut HorizonApp,
     panel_id: PanelId,
@@ -521,7 +521,7 @@ fn user_scroll_cancels_in_flight_width_reflow_restore() {
 }
 
 #[test]
-fn remote_sync_away_panel_ignores_local_paging_and_top_reserve() {
+fn remote_sync_away_panel_without_history_capability_ignores_paging_and_top_reserve() {
     let (_temp, ctx, mut app, panel_id) = setup_paged_app(240, 100);
     let mut clock = 1.0_f64;
 
@@ -530,9 +530,9 @@ fn remote_sync_away_panel_ignores_local_paging_and_top_reserve() {
     let panel = app.board.panel(panel_id).expect("panel");
     assert!(panel.conversation().has_more_history_above());
     assert_eq!(
-        history_extent_input(panel, true),
+        history_extent_input(panel, None, true),
         HistoryExtentInput::default(),
-        "remote/away panel must not expose local top reserve"
+        "remote/away panel without a synced history snapshot must not expose local top reserve"
     );
 
     let gen_before = panel.conversation().history_generation();
@@ -552,12 +552,29 @@ fn remote_sync_away_panel_ignores_local_paging_and_top_reserve() {
             &mut view,
             &doc,
             &fake_out,
-            true,
+            None,
             false,
         );
     });
+    // Without remote_sync, drive_conversation_paging_post_show drives local paging; with a remote
+    // snapshot that has has_more_above = false, history_extent_input exposes zero top reserve.
+    let no_more_snap = horizon_core::sync::RemoteConversationSnapshot {
+        status: horizon_core::sync::RemoteConversationStatus::Document(doc),
+        stream_epoch: 1,
+        needs_resync: false,
+        history_document: None,
+        history_generation: 0,
+        has_more_above: false,
+        unloaded_older_rows: 0,
+        loaded_history_rows: 0,
+        loading_older: false,
+    };
     let panel_after = app.board.panel(panel_id).expect("panel");
-    assert!(!panel_after.conversation().is_page_job_in_flight());
+    assert_eq!(
+        history_extent_input(panel_after, Some(&no_more_snap), true),
+        HistoryExtentInput::default(),
+        "remote/away panel without older history must not expose local top reserve"
+    );
     assert_eq!(panel_after.conversation().history_generation(), gen_before);
 }
 

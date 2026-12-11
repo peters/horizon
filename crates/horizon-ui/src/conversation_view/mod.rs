@@ -136,6 +136,9 @@ pub struct ConversationViewOptions {
     pub pointer_interactive: bool,
     /// Paged-history extent metadata for the current frame (`default` for unpaged/remote views).
     pub history: HistoryExtentInput,
+    /// Whether this panel's source supports paging older history (`true` for local panels;
+    /// `true` on an away panel only when both hub and home support `conversation-history-v1`).
+    pub history_paging_supported: bool,
     pub lane_rows: bool,
 }
 
@@ -148,6 +151,7 @@ impl Default for ConversationViewOptions {
             hide_trailing_question: false,
             pointer_interactive: true,
             history: HistoryExtentInput::default(),
+            history_paging_supported: false,
             lane_rows: true,
         }
     }

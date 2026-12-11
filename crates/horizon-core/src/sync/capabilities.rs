@@ -68,6 +68,7 @@ pub(crate) fn sub_hello_capabilities(browser_video: bool, conversation_sync: boo
         caps.push(CAPABILITY_CONVERSATION_EPOCH_V1.into());
         caps.push(CAPABILITY_CONVERSATION_PICTURES_V1.into());
         caps.push(CAPABILITY_CONVERSATION_FILES_V1.into());
+        caps.push(CAPABILITY_CONVERSATION_HISTORY_V1.into());
     }
     caps
 }
@@ -151,6 +152,6 @@ mod tests {
         assert!(on.len() <= horizon_sync_protocol::MAX_CAPABILITIES);
         assert!(on.iter().any(|cap| cap == CAPABILITY_CONVERSATION_PICTURES_V1));
         assert!(on.iter().any(|cap| cap == CAPABILITY_CONVERSATION_FILES_V1));
-        assert!(!on.iter().any(|cap| cap == CAPABILITY_CONVERSATION_HISTORY_V1));
+        assert!(on.iter().any(|cap| cap == CAPABILITY_CONVERSATION_HISTORY_V1));
     }
 }

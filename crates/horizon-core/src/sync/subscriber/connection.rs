@@ -14,8 +14,8 @@ use tungstenite::{Error as WsErr, Message};
 
 use super::browser_video::{BrowserVideoRuntime, SessionBrowserVideo, apply_browser_frame};
 use super::conversation::{
-    apply_conversation_delta, apply_conversation_fallback, apply_conversation_full, apply_conversation_picture_chunk,
-    flush_conversation_outbound,
+    apply_conversation_delta, apply_conversation_fallback, apply_conversation_full, apply_conversation_history_page,
+    apply_conversation_picture_chunk, flush_conversation_outbound,
 };
 use super::conversation_files::apply_conversation_file_chunk;
 use super::dead_link::{DeadLinkAction, DeadLinkProbe, DeadLinkReason, ack_probe_after};
@@ -536,6 +536,7 @@ fn read_inbound(ctx: &mut SubRun<'_>, video_rt: &BrowserVideoRuntime, rx: &mut I
                     Some(EnvelopePayload::ConversationFallback(msg)) => apply_conversation_fallback(ctx, &msg),
                     Some(EnvelopePayload::ConversationPictureChunk(msg)) => apply_conversation_picture_chunk(ctx, &msg),
                     Some(EnvelopePayload::ConversationFileChunk(msg)) => apply_conversation_file_chunk(ctx, msg),
+                    Some(EnvelopePayload::ConversationHistoryPage(msg)) => apply_conversation_history_page(ctx, msg),
                     Some(EnvelopePayload::Error(err)) => {
                         let mut m = ctx.2.lock();
                         m.last_failure = Some(classify_protocol_error(&err.code, &err.message));

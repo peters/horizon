@@ -1114,6 +1114,16 @@ board for the run before and the run after.
   terminal mirror as before.
 - **CV-63** Send three lines from the composer of the away device. Result: the
   agent gets the same paste as in `CV-31`.
+- **CV-96** Open a long synthetic conversation (600 turns, well above the first
+  page) in four setups: a local panel and a synced away mirror panel, each with
+  an idle agent and with an agent that keeps producing output. In each setup,
+  move to the top of loaded content by scrollbar drag, mouse wheel, `Home`, and
+  `PageUp`. Result: each input loads older history once through the single
+  scroll-position trigger path, loaded content never waits for the network, the
+  view keeps its anchor when older blocks arrive, the top shows
+  `"Loading earlier messages…"` while older history remains or loads, the top
+  shows `"Start of conversation"` when no older history exists, and steady
+  frames after loading request zero repaints.
 
 ### 6.8 Find bar
 
