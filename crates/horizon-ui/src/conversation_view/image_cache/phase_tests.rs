@@ -82,6 +82,7 @@ enum Phase {
     WaitingForBudget,
     RetryWait,
     Missing(u8),
+    SubmitRefused(ImageLoadFailure),
     Failed(FinalFailure),
 }
 
@@ -253,6 +254,7 @@ impl Rig {
             EntryJobState::WaitingForBudget => Phase::WaitingForBudget,
             EntryJobState::RetryWait { .. } => Phase::RetryWait,
             EntryJobState::Missing { missing_retries, .. } => Phase::Missing(missing_retries),
+            EntryJobState::SubmitRefused { failure, .. } => Phase::SubmitRefused(failure),
             EntryJobState::Failed(failure) => Phase::Failed(failure),
         }
     }

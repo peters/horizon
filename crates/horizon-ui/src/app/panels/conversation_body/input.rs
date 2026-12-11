@@ -9,7 +9,7 @@ use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::{Panel, PanelId};
 
 use super::images::{ConversationEmbedOpener, PanelConversationImageCache, local_panel_asset_roots};
-use crate::conversation_view::{ConversationAction, classify_nav_key};
+use crate::conversation_view::{ConversationAction, EmbedOpenPolicy, classify_nav_key, embed_open_disabled_reason};
 use crate::input::{KittyFunctionalKey, TerminalInputEvent};
 use crate::terminal_widget::open_terminal_target;
 
@@ -33,7 +33,13 @@ pub(super) fn handle_conversation_actions(
             ConversationAction::LinkClicked(url) => open_terminal_target(ui.ctx(), panel, &url),
             ConversationAction::CopyCode { text, .. } => ui.ctx().copy_text(text),
             ConversationAction::EmbedOpenRequested { asset, .. } => {
-                if !is_remote {
+                if is_remote {
+                    tracing::debug!(
+                        asset = %asset.as_str(),
+                        reason = embed_open_disabled_reason(EmbedOpenPolicy::RemoteHomeOnly).unwrap_or_default(),
+                        "ignoring embed open on mirrored panel"
+                    );
+                } else {
                     let roots = image_caches.get(&panel.id).map_or_else(
                         || local_panel_asset_roots(panel, render_doc, local_node_id),
                         |s| s.cache.roots().clone(),

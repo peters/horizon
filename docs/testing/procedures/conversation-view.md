@@ -1028,6 +1028,28 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   appears. Run `cargo nextest run -p horizon-conversation --test sent_file_markers`
   and `cargo nextest run -p horizon-conversation --test paged_document -- sent_file`.
   Result: all tests pass.
+- **CV-97** Examine picture cards at rest and the **Open** control on local and
+  mirrored panels (`CONV-93`):
+  1. On a mirrored panel, exercise each stopped-request state: exhausted
+     transient retries (`home is busy`), refused backend submit (`request
+     refused`), home without `conversation-pictures-v1` (`home does not send
+     pictures`), and unready stream (`stream not ready`).
+     Result: each card renders as a compact failed row with its typed reason
+     (never a bare static placeholder), requests zero repaints at rest, and is
+     replaced when a later request succeeds (new stream or scroll back into
+     view).
+  2. Put a missing bare file name (`NotFound`) in view and let time and
+     document revisions advance.
+     Result: the cache stops re-probing after `MAX_MISSING_REPROBES` (`4`)
+     re-probes (`5` probes total) and stays at rest with zero repaints until a
+     reconnect or wake.
+  3. On a mirrored away panel, inspect **Open** on an unknown-kind file row, a
+     ready picture tile, and a failed row that permits open (`TooLarge` or
+     `DecodeError`). Hover over **Open** and click it. Repeat on a local panel.
+     Result: on the mirrored away panel, **Open** is drawn disabled (not as an
+     active link), shows `"This file is on the home device"` on hover and in
+     assistive text, and clicking **Open** or the picture body opens nothing.
+     On the local panel, **Open** stays active and opens the resolved file.
 
 ### 6.6 Performance
 

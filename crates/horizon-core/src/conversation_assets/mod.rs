@@ -272,8 +272,16 @@ pub enum ImageLoadFailure {
     Refused,
     TooLarge,
     DecodeError,
-    /// Temporary transport or peer-busy failure; keep any reserved box and retry.
+    /// Temporary transport or peer-busy failure; keep any reserved box while
+    /// retrying, then show a compact failed row once retries are exhausted.
     Transient,
+    /// Backend refused to start the request (for example transport unavailable
+    /// or per-subscriber cap exhausted with no other in-flight request).
+    RequestRefused,
+    /// The paired home device does not advertise `conversation-pictures-v1`.
+    UnsupportedByHome,
+    /// The mirrored conversation stream is not ready to serve pictures yet.
+    StreamNotReady,
 }
 
 impl ImageLoadFailure {
@@ -291,7 +299,10 @@ impl ImageLoadFailure {
             Self::Refused => "File refused",
             Self::TooLarge => "Image too large",
             Self::DecodeError => "Could not decode image",
-            Self::Transient => "Loading image…",
+            Self::Transient => "Picture not loaded: home is busy",
+            Self::RequestRefused => "Picture not loaded: request refused",
+            Self::UnsupportedByHome => "Picture not loaded: home does not send pictures",
+            Self::StreamNotReady => "Picture not loaded: stream not ready",
         }
     }
 }

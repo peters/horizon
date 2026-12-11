@@ -56,7 +56,30 @@ pub const SKELETON_SHIMMER_MIN_BLEND: f32 = 0.03;
 /// Upper bound of the subtle loading shimmer blend on `PANEL_BG_ALT` toward `FG`.
 pub const SKELETON_SHIMMER_MAX_BLEND: f32 = 0.09;
 
-/// User-facing status label for an embed failure.
+/// Whether **Open** on conversation file and picture cards can open the file
+/// on this device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EmbedOpenPolicy {
+    /// Local panel: **Open** opens the resolved file with the OS viewer.
+    #[default]
+    Local,
+    /// Synced away mirror panel: the file lives on the home device and cannot
+    /// be opened locally.
+    RemoteHomeOnly,
+}
+
+/// Disabled-reason text for an **Open** control, or `None` when local open is
+/// available. One total function over [`EmbedOpenPolicy`].
+#[must_use]
+pub const fn embed_open_disabled_reason(policy: EmbedOpenPolicy) -> Option<&'static str> {
+    match policy {
+        EmbedOpenPolicy::Local => None,
+        EmbedOpenPolicy::RemoteHomeOnly => Some("This file is on the home device"),
+    }
+}
+
+/// User-facing status label for an embed failure. One total function over
+/// [`ImageLoadFailure`].
 ///
 /// `Missing` and `Refused` intentionally display the exact same text so the UI
 /// never reveals whether a path outside allowed roots exists on disk.
@@ -66,7 +89,10 @@ pub const fn embed_failure_label(failure: ImageLoadFailure) -> &'static str {
         ImageLoadFailure::Missing | ImageLoadFailure::Refused => "Image unavailable",
         ImageLoadFailure::TooLarge => "Image too large",
         ImageLoadFailure::DecodeError => "Could not decode image",
-        ImageLoadFailure::Transient => "Loading image…",
+        ImageLoadFailure::Transient => "Picture not loaded: home is busy",
+        ImageLoadFailure::RequestRefused => "Picture not loaded: request refused",
+        ImageLoadFailure::UnsupportedByHome => "Picture not loaded: home does not send pictures",
+        ImageLoadFailure::StreamNotReady => "Picture not loaded: stream not ready",
     }
 }
 
@@ -269,7 +295,15 @@ pub fn measure_image_embed_height(
                     .invisible(),
             );
             child.set_clip_rect(Rect::NOTHING);
-            let _ = paint_failed_embed(&mut child, BlockId(0), embed, failure, max_width, metrics);
+            let _ = paint_failed_embed(
+                &mut child,
+                BlockId(0),
+                embed,
+                failure,
+                max_width,
+                metrics,
+                EmbedOpenPolicy::Local,
+            );
             child.min_rect().height()
         }
     }
@@ -358,6 +392,27 @@ pub fn paint_image_embed_with_visibility(
     paint_image_embed_with_on_visible(ui, block_id, embed, max_width, metrics, state, || default_visual)
 }
 
+/// Paint an [`EmbedKind::Image`] block in placeholder, decoded, or failure
+/// state with an explicit [`EmbedOpenPolicy`].
+pub fn paint_image_embed_with_policy(
+    ui: &mut Ui,
+    block_id: BlockId,
+    embed: &Embed,
+    max_width: f32,
+    metrics: &ConversationMetrics,
+    state: ImageEmbedPaintState,
+    open_policy: EmbedOpenPolicy,
+) -> Option<ConversationAction> {
+    let default_visual = match state {
+        ImageEmbedPaintState::Placeholder { visual, .. } => visual,
+        ImageEmbedPaintState::Ready { .. } | ImageEmbedPaintState::Failed(_) => PlaceholderVisual::Static,
+    };
+    paint_image_embed_with_on_visible_and_policy(ui, block_id, embed, max_width, metrics, state, open_policy, || {
+        default_visual
+    })
+    .action
+}
+
 /// Paint an [`EmbedKind::Image`] block, resolving the placeholder visual via
 /// `resolve_visible_visual` only when the placeholder body intersects the
 /// active clip rectangle on screen.
@@ -370,9 +425,35 @@ pub fn paint_image_embed_with_on_visible(
     state: ImageEmbedPaintState,
     resolve_visible_visual: impl FnOnce() -> PlaceholderVisual,
 ) -> ImageEmbedPaintOutput {
+    paint_image_embed_with_on_visible_and_policy(
+        ui,
+        block_id,
+        embed,
+        max_width,
+        metrics,
+        state,
+        EmbedOpenPolicy::Local,
+        resolve_visible_visual,
+    )
+}
+
+/// Paint an [`EmbedKind::Image`] block with an explicit [`EmbedOpenPolicy`],
+/// resolving the placeholder visual via `resolve_visible_visual` only when the
+/// placeholder body intersects the active clip rectangle on screen.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_image_embed_with_on_visible_and_policy(
+    ui: &mut Ui,
+    block_id: BlockId,
+    embed: &Embed,
+    max_width: f32,
+    metrics: &ConversationMetrics,
+    state: ImageEmbedPaintState,
+    open_policy: EmbedOpenPolicy,
+    resolve_visible_visual: impl FnOnce() -> PlaceholderVisual,
+) -> ImageEmbedPaintOutput {
     if let ImageEmbedPaintState::Failed(failure) = state {
         return ImageEmbedPaintOutput {
-            action: paint_failed_embed(ui, block_id, embed, failure, max_width, metrics),
+            action: paint_failed_embed(ui, block_id, embed, failure, max_width, metrics, open_policy),
             body_visible: false,
         };
     }
@@ -408,23 +489,22 @@ pub fn paint_image_embed_with_on_visible(
         ui.set_width(layout.inner_width);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-        let sense = if texture.is_some() {
-            Sense::click()
-        } else {
-            Sense::hover()
-        };
+        let can_open_body = texture.is_some() && embed_open_disabled_reason(open_policy).is_none();
+        let sense = if can_open_body { Sense::click() } else { Sense::hover() };
         let (body_rect, body_resp) = ui.allocate_exact_size(Vec2::new(layout.inner_width, layout.body_height), sense);
         body_visible = ui.is_rect_visible(body_rect);
 
         if let Some(texture_id) = texture {
-            if exact_hovered(&body_resp, body_rect) {
-                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-            }
-            if exact_clicked(&body_resp, body_rect) {
-                action = Some(ConversationAction::EmbedOpenRequested {
-                    block_id,
-                    asset: embed.asset.clone(),
-                });
+            if can_open_body {
+                if exact_hovered(&body_resp, body_rect) {
+                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                }
+                if exact_clicked(&body_resp, body_rect) {
+                    action = Some(ConversationAction::EmbedOpenRequested {
+                        block_id,
+                        asset: embed.asset.clone(),
+                    });
+                }
             }
             let img_rect = Rect::from_center_size(body_rect.center(), layout.fitted_size);
             let top_radius = if (img_rect.width() - body_rect.width()).abs() <= 1.5
@@ -467,6 +547,7 @@ pub fn paint_image_embed_with_on_visible(
             layout.inner_width,
             layout.caption_height,
             metrics,
+            open_policy,
         ) {
             action = Some(cap_action);
         }
@@ -551,9 +632,10 @@ fn paint_image_caption_bar(
     inner_width: f32,
     cap_h: f32,
     metrics: &ConversationMetrics,
+    open_policy: EmbedOpenPolicy,
 ) -> Option<ConversationAction> {
     let mut action = None;
-    let (cap_rect, _) = ui.allocate_exact_size(Vec2::new(inner_width, cap_h), Sense::hover());
+    let (cap_rect, _) = ui.allocate_exact_size(Vec2::new(inner_width, cap_h), Sense::empty());
     ui.painter().line_segment(
         [
             pos2(cap_rect.min.x, cap_rect.min.y),
@@ -585,7 +667,7 @@ fn paint_image_caption_bar(
         theme::FG_SOFT(),
     );
     cap_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if embed_open_button(ui, FontId::monospace(10.5 * metrics.zoom)) {
+        if embed_open_button(ui, FontId::monospace(10.5 * metrics.zoom), open_policy) {
             action = Some(ConversationAction::EmbedOpenRequested {
                 block_id,
                 asset: embed.asset.clone(),
@@ -602,6 +684,7 @@ fn paint_failed_embed(
     failure: ImageLoadFailure,
     max_width: f32,
     metrics: &ConversationMetrics,
+    open_policy: EmbedOpenPolicy,
 ) -> Option<ConversationAction> {
     let mut action = None;
     let inner_width = (max_width - 2.0).max(40.0);
@@ -629,7 +712,7 @@ fn paint_failed_embed(
             );
             if failure.allows_open() {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if embed_open_button(ui, FontId::proportional(11.5 * metrics.zoom)) {
+                    if embed_open_button(ui, FontId::proportional(11.5 * metrics.zoom), open_policy) {
                         action = Some(ConversationAction::EmbedOpenRequested {
                             block_id,
                             asset: embed.asset.clone(),
@@ -648,9 +731,30 @@ pub fn paint_unknown_embed(
     ui: &mut Ui,
     block_id: BlockId,
     embed: &Embed,
+    kind_name: &str,
+    max_width: f32,
+    metrics: &ConversationMetrics,
+) -> Option<ConversationAction> {
+    paint_unknown_embed_with_policy(
+        ui,
+        block_id,
+        embed,
+        kind_name,
+        max_width,
+        metrics,
+        EmbedOpenPolicy::Local,
+    )
+}
+
+/// Paint an embed of an unknown kind with an explicit [`EmbedOpenPolicy`].
+pub fn paint_unknown_embed_with_policy(
+    ui: &mut Ui,
+    block_id: BlockId,
+    embed: &Embed,
     _kind_name: &str,
     max_width: f32,
     metrics: &ConversationMetrics,
+    open_policy: EmbedOpenPolicy,
 ) -> Option<ConversationAction> {
     let mut action = None;
     let inner_width = (max_width - 2.0).max(40.0);
@@ -677,7 +781,7 @@ pub fn paint_unknown_embed(
             };
             let _ = paint_mono_label(ui, label, FontId::monospace(12.0 * metrics.zoom), theme::FG_SOFT());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if embed_open_button(ui, FontId::proportional(12.0 * metrics.zoom)) {
+                if embed_open_button(ui, FontId::proportional(12.0 * metrics.zoom), open_policy) {
                     action = Some(ConversationAction::EmbedOpenRequested {
                         block_id,
                         asset: embed.asset.clone(),
@@ -689,14 +793,28 @@ pub fn paint_unknown_embed(
     action
 }
 
-fn embed_open_button(ui: &mut Ui, font: FontId) -> bool {
-    let galley = ui.painter().layout_no_wrap("Open".to_owned(), font, theme::ACCENT());
-    let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::click());
-    if exact_hovered(&response, rect) {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+fn embed_open_button(ui: &mut Ui, font: FontId, policy: EmbedOpenPolicy) -> bool {
+    match embed_open_disabled_reason(policy) {
+        None => {
+            let galley = ui.painter().layout_no_wrap("Open".to_owned(), font, theme::ACCENT());
+            let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::click());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Open"));
+            if exact_hovered(&response, rect) {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            ui.painter().galley(rect.min, galley, theme::ACCENT());
+            exact_clicked(&response, rect)
+        }
+        Some(reason) => {
+            let color = theme::FG_DIM();
+            let galley = ui.painter().layout_no_wrap("Open".to_owned(), font, color);
+            let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::hover());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, false, format!("Open: {reason}")));
+            ui.painter().galley(rect.min, galley, color);
+            let _ = response.on_hover_text(reason);
+            false
+        }
     }
-    ui.painter().galley(rect.min, galley, theme::ACCENT());
-    exact_clicked(&response, rect)
 }
 
 fn format_byte_size(bytes: u64) -> String {
@@ -738,5 +856,64 @@ impl EmbedPainter for PlaceholderEmbedPainter {
         metrics: &ConversationMetrics,
     ) -> Option<ConversationAction> {
         paint_default_embed_placeholder(ui, block_id, embed, max_width, metrics)
+    }
+}
+
+/// Embed painter for a mirrored panel whose picture requests cannot run yet
+/// (for example an older home without `conversation-pictures-v1` or an unready
+/// remote stream). Paints image embeds as a compact failed row with the typed
+/// reason instead of a bare resting placeholder.
+#[derive(Clone, Copy, Debug)]
+pub struct UnavailableEmbedPainter {
+    reason: ImageLoadFailure,
+    open_policy: EmbedOpenPolicy,
+}
+
+impl UnavailableEmbedPainter {
+    #[must_use]
+    pub const fn new(reason: ImageLoadFailure, open_policy: EmbedOpenPolicy) -> Self {
+        Self { reason, open_policy }
+    }
+}
+
+impl EmbedPainter for UnavailableEmbedPainter {
+    fn measure_embed_height(
+        &self,
+        ui: &mut Ui,
+        embed: &Embed,
+        max_width: f32,
+        metrics: &ConversationMetrics,
+    ) -> Option<f32> {
+        let height = match &embed.kind {
+            EmbedKind::Image => {
+                measure_image_embed_height(ui, embed, max_width, metrics, ImageEmbedPaintState::Failed(self.reason))
+            }
+            EmbedKind::Other(kind_name) => measure_unknown_embed_height(ui, embed, kind_name, max_width, metrics),
+        };
+        Some(height)
+    }
+
+    fn paint_embed(
+        &mut self,
+        ui: &mut Ui,
+        block_id: BlockId,
+        embed: &Embed,
+        max_width: f32,
+        metrics: &ConversationMetrics,
+    ) -> Option<ConversationAction> {
+        match &embed.kind {
+            EmbedKind::Image => paint_image_embed_with_policy(
+                ui,
+                block_id,
+                embed,
+                max_width,
+                metrics,
+                ImageEmbedPaintState::Failed(self.reason),
+                self.open_policy,
+            ),
+            EmbedKind::Other(kind_name) => {
+                paint_unknown_embed_with_policy(ui, block_id, embed, kind_name, max_width, metrics, self.open_policy)
+            }
+        }
     }
 }

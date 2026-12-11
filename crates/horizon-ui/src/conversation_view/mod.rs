@@ -43,6 +43,8 @@ mod contract_tests;
 #[cfg(test)]
 mod details_tests;
 #[cfg(test)]
+mod embed_open_tests;
+#[cfg(test)]
 mod hit_test_tests;
 #[cfg(test)]
 mod idle_hash_tests;
@@ -86,7 +88,8 @@ use viewport::block_layout_cache_key;
 use virtual_list::{ScrollFrameFinish, VirtualListState};
 
 pub use cache::{DEFAULT_CACHE_CAPACITY, DEFAULT_CACHE_MAX_BYTES, LayoutCacheStats};
-pub use embed::PlaceholderEmbedPainter;
+#[allow(unused_imports)]
+pub use embed::{EmbedOpenPolicy, PlaceholderEmbedPainter, UnavailableEmbedPainter, embed_open_disabled_reason};
 #[allow(unused_imports)]
 pub use nav_keys::{
     NavKeyChord, NavKeyContext, NavKeyFrameActions, NavKeyKind, NavKeyModifier, NavKeyOwner, NavPageInputs,

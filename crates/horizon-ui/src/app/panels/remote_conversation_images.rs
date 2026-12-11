@@ -717,6 +717,16 @@ impl ImageDecodeBackend for RemoteConversationImageBackend {
     fn supports_non_budget_shrink(&self) -> bool {
         false
     }
+
+    fn submit_refusal_reason(&self, asset: &AssetRef) -> ImageLoadFailure {
+        if !self.client.is_supported() {
+            ImageLoadFailure::UnsupportedByHome
+        } else if self.stream_epoch == 0 || self.embed_position(asset).is_none() {
+            ImageLoadFailure::StreamNotReady
+        } else {
+            ImageLoadFailure::RequestRefused
+        }
+    }
 }
 
 fn accept_panel_outcome(

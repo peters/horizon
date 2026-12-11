@@ -462,3 +462,102 @@ fn conversation_body_wires_why_strip_flag_to_lane_rows_and_settles_idle() {
         "lane row must not render when features.conversation_why_strip is false"
     );
 }
+
+#[test]
+fn away_unavailable_and_disabled_open_render_typed_reasons_with_zero_idle_repaints() {
+    use horizon_conversation::{
+        AssetRef, Block, BlockBody, BlockId, ConversationDocumentBuilder, Embed, EmbedKind, Node,
+    };
+    use horizon_core::conversation_assets::ConversationImageWorker;
+    use horizon_core::{Panel, PanelId, PanelKind, RepaintHook, Terminal};
+
+    let mut builder = ConversationDocumentBuilder::new(1).has_conversation_form(true);
+    builder
+        .push_block(Block {
+            id: BlockId::new(1),
+            body: BlockBody::Agent(vec![
+                Node::Embed(Embed {
+                    kind: EmbedKind::Image,
+                    asset: AssetRef::new("/home/demo/tide-pool/chart.gif"),
+                    width: 0,
+                    height: 0,
+                    fallback: "4.0 KB".to_owned(),
+                }),
+                Node::Embed(Embed {
+                    kind: EmbedKind::Other("pdf".to_owned()),
+                    asset: AssetRef::new("/home/demo/tide-pool/notes.pdf"),
+                    width: 0,
+                    height: 0,
+                    fallback: "18 KB".to_owned(),
+                }),
+            ]),
+        })
+        .expect("valid block");
+    let doc = builder.build();
+
+    let ctx = egui::Context::default();
+    let mut init = ctx.run_ui(egui::RawInput::default(), |_| {});
+    init.textures_delta.clear();
+
+    let (mirror_term, _handle) = Terminal::spawn_synced_mirror(24, 80, 1000);
+    let panel = Panel::from_content(
+        PanelId(77),
+        horizon_core::WorkspaceId(1),
+        PanelKind::Claude,
+        horizon_core::PanelContent::Terminal(mirror_term),
+    );
+    let mut conv_view = crate::conversation_view::ConversationView::new(77);
+    let mut image_caches = std::collections::HashMap::new();
+    let image_worker = ConversationImageWorker::new();
+    let repaint_hook: RepaintHook = std::sync::Arc::new(|| {});
+
+    let mut full = None;
+    for frame_idx in 1..=3u64 {
+        let mut out = ctx.run_ui(raw_input([900.0, 640.0], None), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = super::images::show_conversation_list_with_images(
+                    ui,
+                    &panel,
+                    &mut conv_view,
+                    &doc,
+                    crate::conversation_view::ConversationViewOptions::default(),
+                    0,
+                    None,
+                    &mut image_caches,
+                    &image_worker,
+                    &repaint_hook,
+                    frame_idx,
+                    None,
+                    0,
+                );
+            });
+        });
+        out.textures_delta.clear();
+        full = Some(out);
+    }
+    let full = full.expect("settled frame");
+
+    let texts = drawn_texts(&full);
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.text.contains("Picture not loaded: stream not ready")),
+        "mirrored panel without ready stream must paint typed stream-not-ready reason, got: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.text.contains("notes.pdf")),
+        "unknown-kind file row must paint its file name, got: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.text == "Open"),
+        "unknown-kind file row must still paint disabled Open, got: {texts:?}"
+    );
+    let delay = full
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .map_or(Duration::MAX, |vp| vp.repaint_delay);
+    assert!(
+        delay >= Duration::from_secs(60),
+        "unavailable away panel at rest must request zero repaints, got {delay:?}"
+    );
+}

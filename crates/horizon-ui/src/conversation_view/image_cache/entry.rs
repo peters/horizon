@@ -95,6 +95,15 @@ use horizon_core::picture::PreviewPicture;
 use super::super::embed::{ImageEmbedPaintState, PlaceholderVisual, SHIMMER_REPAINT_INTERVAL};
 use super::super::image_budget::{MAX_REDECODES_PER_IMAGE_PER_WINDOW, REDECODE_WINDOW};
 
+/// A transient failure asks for its own repaint at the retry time only this
+/// many times in sequence. Once reached, requests stop and the card paints the
+/// compact failed row with a typed reason instead of a bare resting placeholder.
+pub const MAX_SELF_SCHEDULED_TRANSIENT_RETRIES: u8 = 6;
+
+/// Maximum number of re-probes for a missing (`NotFound`) picture per stream
+/// or reconnect wake (initial probe + 4 re-probes = 5 probes total).
+pub const MAX_MISSING_REPROBES: u8 = 4;
+
 /// Delay before showing the loading picture skeleton so fast loads (< 120 ms)
 /// never flash.
 pub const LOADING_SHOW_DELAY_SECS: f64 = 0.120;
@@ -566,6 +575,9 @@ pub(super) enum FinalFailure {
     Refused,
     TooLarge,
     DecodeError,
+    RequestRefused,
+    UnsupportedByHome,
+    StreamNotReady,
 }
 
 impl FinalFailure {
@@ -574,6 +586,9 @@ impl FinalFailure {
             Self::Refused => ImageLoadFailure::Refused,
             Self::TooLarge => ImageLoadFailure::TooLarge,
             Self::DecodeError => ImageLoadFailure::DecodeError,
+            Self::RequestRefused => ImageLoadFailure::RequestRefused,
+            Self::UnsupportedByHome => ImageLoadFailure::UnsupportedByHome,
+            Self::StreamNotReady => ImageLoadFailure::StreamNotReady,
         }
     }
 }
@@ -593,6 +608,9 @@ pub(super) const fn classify_failure(failure: ImageLoadFailure) -> FailureClass 
         ImageLoadFailure::Refused => FailureClass::Final(FinalFailure::Refused),
         ImageLoadFailure::TooLarge => FailureClass::Final(FinalFailure::TooLarge),
         ImageLoadFailure::DecodeError => FailureClass::Final(FinalFailure::DecodeError),
+        ImageLoadFailure::RequestRefused => FailureClass::Final(FinalFailure::RequestRefused),
+        ImageLoadFailure::UnsupportedByHome => FailureClass::Final(FinalFailure::UnsupportedByHome),
+        ImageLoadFailure::StreamNotReady => FailureClass::Final(FinalFailure::StreamNotReady),
     }
 }
 
@@ -629,6 +647,13 @@ pub(super) enum EntryJobState {
         retry_at: Instant,
         failed_at_revision: u64,
         missing_retries: u8,
+    },
+    /// Backend refused to start a request with no other in-flight job to wake
+    /// it. Paints a compact failed row with `failure` at rest and retries on a
+    /// new document revision, reconnect wake, or scroll back into view.
+    SubmitRefused {
+        failure: ImageLoadFailure,
+        failed_at_revision: u64,
     },
     Failed(FinalFailure),
 }
@@ -690,7 +715,8 @@ impl ImageEntry {
                 | EntryJobState::Decoding { .. }
                 | EntryJobState::ReadyToUpload { .. }
                 | EntryJobState::WaitingForBudget
-                | EntryJobState::RetryWait { .. },
+                | EntryJobState::RetryWait { .. }
+                | EntryJobState::SubmitRefused { .. },
                 Some(uploaded),
             ) => PictureVisualState::Ready {
                 texture: uploaded.texture.id(),
@@ -706,7 +732,24 @@ impl ImageEntry {
             (EntryJobState::Decoding { .. }, None) => PictureVisualState::Decoding { gate, dims, motion },
             (EntryJobState::ReadyToUpload { .. }, None) => PictureVisualState::HandoffFrame { gate, dims, motion },
             (EntryJobState::WaitingForBudget, None) => PictureVisualState::WaitingForBudget { gate, dims, motion },
-            (EntryJobState::RetryWait { .. }, None) => PictureVisualState::RetryWait { gate, dims, motion },
+            (EntryJobState::RetryWait { .. }, None) => {
+                if self.transient_attempts >= MAX_SELF_SCHEDULED_TRANSIENT_RETRIES {
+                    PictureVisualState::Failed {
+                        failure: ImageLoadFailure::Transient,
+                        gate,
+                        dims,
+                        motion,
+                    }
+                } else {
+                    PictureVisualState::RetryWait { gate, dims, motion }
+                }
+            }
+            (EntryJobState::SubmitRefused { failure, .. }, None) => PictureVisualState::Failed {
+                failure: *failure,
+                gate,
+                dims,
+                motion,
+            },
         }
     }
 
@@ -776,6 +819,7 @@ impl ImageEntry {
             | EntryJobState::WaitingForBudget
             | EntryJobState::RetryWait { .. }
             | EntryJobState::Missing { .. }
+            | EntryJobState::SubmitRefused { .. }
             | EntryJobState::Failed(_) => None,
         }
     }
@@ -784,11 +828,14 @@ impl ImageEntry {
         self.in_flight_cancel().is_some()
     }
 
-    /// `true` for `RetryWait`, `Missing` and `Failed`: phases that scheduling does not leave
-    /// except through `RetryDue`, `Wake` or `Refetch`.
+    /// `true` for `RetryWait`, `Missing`, `SubmitRefused` and `Failed`: phases
+    /// that scheduling does not leave except through `RetryDue`, `Wake` or `Refetch`.
     pub(super) const fn is_failure_phase(&self) -> bool {
         match self.job {
-            EntryJobState::RetryWait { .. } | EntryJobState::Missing { .. } | EntryJobState::Failed(_) => true,
+            EntryJobState::RetryWait { .. }
+            | EntryJobState::Missing { .. }
+            | EntryJobState::SubmitRefused { .. }
+            | EntryJobState::Failed(_) => true,
             EntryJobState::Idle
             | EntryJobState::Probing { .. }
             | EntryJobState::ReprobingMissing { .. }
@@ -826,6 +873,72 @@ impl ImageEntry {
         self.prune_expired_decodes(now);
         if let Some(slot) = self.recent_decodes.iter_mut().find(|s| s.is_none()) {
             *slot = Some(now);
+        }
+    }
+
+    /// Apply one failed outcome to this entry and return any dropped texture.
+    pub(super) fn apply_failure(
+        &mut self,
+        class: FailureClass,
+        now: Instant,
+        doc_revision: u64,
+    ) -> Option<UploadedTexture> {
+        match class {
+            FailureClass::Transient => {
+                match self.job {
+                    EntryJobState::Probing { .. } | EntryJobState::Decoding { .. } => {
+                        self.transient_attempts = self.transient_attempts.saturating_add(1);
+                        if self.transient_attempts >= MAX_SELF_SCHEDULED_TRANSIENT_RETRIES {
+                            self.loading_gate.reset();
+                        }
+                        self.job = EntryJobState::RetryWait {
+                            retry_at: super::retry_time(now, self.transient_attempts),
+                            failed_at_revision: doc_revision,
+                        };
+                    }
+                    EntryJobState::ReprobingMissing { missing_retries, .. } => {
+                        self.job = EntryJobState::Missing {
+                            retry_at: super::retry_time(now, missing_retries),
+                            failed_at_revision: doc_revision,
+                            missing_retries,
+                        };
+                    }
+                    EntryJobState::Idle
+                    | EntryJobState::ReadyToUpload { .. }
+                    | EntryJobState::WaitingForBudget
+                    | EntryJobState::RetryWait { .. }
+                    | EntryJobState::Missing { .. }
+                    | EntryJobState::SubmitRefused { .. }
+                    | EntryJobState::Failed(_) => {}
+                }
+                None
+            }
+            FailureClass::Missing => {
+                let missing_retries = match self.job {
+                    EntryJobState::ReprobingMissing { missing_retries, .. }
+                    | EntryJobState::Missing { missing_retries, .. } => missing_retries,
+                    EntryJobState::Idle
+                    | EntryJobState::Probing { .. }
+                    | EntryJobState::Decoding { .. }
+                    | EntryJobState::ReadyToUpload { .. }
+                    | EntryJobState::WaitingForBudget
+                    | EntryJobState::RetryWait { .. }
+                    | EntryJobState::SubmitRefused { .. }
+                    | EntryJobState::Failed(_) => 0,
+                };
+                self.job = EntryJobState::Missing {
+                    retry_at: super::retry_time(now, missing_retries),
+                    failed_at_revision: doc_revision,
+                    missing_retries,
+                };
+                self.loading_gate.reset();
+                self.uploaded.take()
+            }
+            FailureClass::Final(failure) => {
+                self.job = EntryJobState::Failed(failure);
+                self.loading_gate.reset();
+                self.uploaded.take()
+            }
         }
     }
 }

@@ -13,12 +13,10 @@ use super::super::image_budget::{
     MAX_DECODE_REQUESTS_PER_FRAME, PlannedImageTarget, VisibleImageDemand, plan_visible_targets,
     should_redecode_for_target,
 };
-use super::entry::{MotionMode, PictureDimensions, repaint_policy_for};
+use super::entry::{
+    MAX_MISSING_REPROBES, MAX_SELF_SCHEDULED_TRANSIENT_RETRIES, MotionMode, PictureDimensions, repaint_policy_for,
+};
 use super::{ConversationImageCache, EntryJobState, ImageEntry, MAX_IN_FLIGHT_DECODES};
-
-/// A transient failure asks for its own repaint at the retry time only this many times in
-/// sequence. After that, the retry waits for a frame that another cause paints.
-const MAX_SELF_SCHEDULED_TRANSIENT_RETRIES: u8 = 6;
 
 impl ConversationImageCache {
     /// Upload ready decoded textures for visible assets after the full visible set
@@ -71,7 +69,9 @@ impl ConversationImageCache {
                         to_remove.push(asset.clone());
                     }
                 }
-                EntryJobState::ReadyToUpload { .. } | EntryJobState::WaitingForBudget => {
+                EntryJobState::ReadyToUpload { .. }
+                | EntryJobState::WaitingForBudget
+                | EntryJobState::SubmitRefused { .. } => {
                     entry.job = EntryJobState::Idle;
                 }
                 EntryJobState::Idle => {
@@ -134,24 +134,25 @@ impl ConversationImageCache {
                     .entries
                     .get(&asset)
                     .is_some_and(|e| e.known_size.is_none() && matches!(e.job, EntryJobState::Idle));
-                if entry_needs_probe
-                    && can_probe
-                    && let Some(cancel) = self.backend.submit(
+                if entry_needs_probe && can_probe {
+                    if let Some(cancel) = self.backend.submit(
                         self.generation,
                         asset.clone(),
                         self.roots.clone(),
                         ImageLoadPhase::ProbeHeader,
-                    )
-                {
-                    if let Some(entry) = self.entries.get_mut(&asset) {
-                        entry.job = EntryJobState::Probing {
-                            cancel,
-                            requested_max_side: self.backend.max_deliverable_side(),
-                        };
+                    ) {
+                        if let Some(entry) = self.entries.get_mut(&asset) {
+                            entry.job = EntryJobState::Probing {
+                                cancel,
+                                requested_max_side: self.backend.max_deliverable_side(),
+                            };
+                        }
+                        self.stats.header_probes = self.stats.header_probes.saturating_add(1);
+                        self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
+                        *in_flight = in_flight.saturating_add(1);
+                    } else if *in_flight == 0 {
+                        self.mark_submit_refused(&asset, doc_revision, req.painted_on_screen);
                     }
-                    self.stats.header_probes = self.stats.header_probes.saturating_add(1);
-                    self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
-                    *in_flight = in_flight.saturating_add(1);
                 } else {
                     self.retry_failed_entry_if_due(&asset, now, doc_revision, in_flight);
                 }
@@ -167,19 +168,29 @@ impl ConversationImageCache {
             } else {
                 self.evict_entry_if_full();
                 if self.entries.len() < self.max_entries {
-                    let job = if self.probe_budget_allows(*in_flight)
-                        && let Some(cancel) = self.backend.submit(
+                    let mut refused = false;
+                    let job = if self.probe_budget_allows(*in_flight) {
+                        if let Some(cancel) = self.backend.submit(
                             self.generation,
                             asset.clone(),
                             self.roots.clone(),
                             ImageLoadPhase::ProbeHeader,
                         ) {
-                        self.stats.header_probes = self.stats.header_probes.saturating_add(1);
-                        self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
-                        *in_flight = in_flight.saturating_add(1);
-                        EntryJobState::Probing {
-                            cancel,
-                            requested_max_side: self.backend.max_deliverable_side(),
+                            self.stats.header_probes = self.stats.header_probes.saturating_add(1);
+                            self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
+                            *in_flight = in_flight.saturating_add(1);
+                            EntryJobState::Probing {
+                                cancel,
+                                requested_max_side: self.backend.max_deliverable_side(),
+                            }
+                        } else if *in_flight == 0 {
+                            refused = true;
+                            EntryJobState::SubmitRefused {
+                                failure: self.backend.submit_refusal_reason(&asset),
+                                failed_at_revision: doc_revision,
+                            }
+                        } else {
+                            EntryJobState::Idle
                         }
                     } else {
                         // No probe slot free yet: keep an entry queued for probe
@@ -188,13 +199,44 @@ impl ConversationImageCache {
                         EntryJobState::Idle
                     };
                     self.entries.insert(asset, ImageEntry::new(None, job, frame));
+                    if refused && req.painted_on_screen {
+                        self.request_settle_repaint();
+                    }
                 }
             }
         }
     }
 
-    /// `RetryDue`: retry a visible `RetryWait` or `Missing` entry when its wait ended or the
-    /// document revision advanced.
+    fn request_settle_repaint(&mut self) {
+        if let Some(ctx) = &self.frame_ctx {
+            self.stats.repaint_requests = self.stats.repaint_requests.saturating_add(1);
+            ctx.request_repaint();
+        }
+    }
+
+    fn mark_submit_refused(&mut self, asset: &AssetRef, doc_revision: u64, painted_on_screen: bool) {
+        let failure = self.backend.submit_refusal_reason(asset);
+        let transitioned = if let Some(entry) = self.entries.get_mut(asset) {
+            let was_refused = matches!(
+                entry.job,
+                EntryJobState::SubmitRefused { failure: prev, .. } if prev == failure
+            );
+            entry.job = EntryJobState::SubmitRefused {
+                failure,
+                failed_at_revision: doc_revision,
+            };
+            entry.loading_gate.reset();
+            !was_refused
+        } else {
+            false
+        };
+        if transitioned && painted_on_screen {
+            self.request_settle_repaint();
+        }
+    }
+
+    /// `RetryDue`: retry a visible `RetryWait`, `Missing` or `SubmitRefused`
+    /// entry when its wait ended or the document revision advanced.
     fn retry_failed_entry_if_due(&mut self, asset: &AssetRef, now: Instant, doc_revision: u64, in_flight: &mut usize) {
         if !self.probe_budget_allows(*in_flight) {
             return;
@@ -211,7 +253,19 @@ impl ConversationImageCache {
                 retry_at,
                 failed_at_revision,
                 missing_retries,
-            } => (retry_at, failed_at_revision, Some(missing_retries)),
+            } => {
+                if missing_retries >= MAX_MISSING_REPROBES {
+                    return;
+                }
+                (retry_at, failed_at_revision, Some(missing_retries))
+            }
+            EntryJobState::SubmitRefused { failed_at_revision, .. } => {
+                if doc_revision == failed_at_revision {
+                    return;
+                }
+                entry.job = EntryJobState::Idle;
+                return;
+            }
             EntryJobState::Idle
             | EntryJobState::Probing { .. }
             | EntryJobState::ReprobingMissing { .. }
@@ -243,6 +297,13 @@ impl ConversationImageCache {
             self.roots.clone(),
             ImageLoadPhase::ProbeHeader,
         ) else {
+            if *in_flight == 0 && missing_retries.is_none() {
+                let on_screen = self
+                    .visible_this_frame
+                    .get(asset)
+                    .is_some_and(|req| req.painted_on_screen);
+                self.mark_submit_refused(asset, doc_revision, on_screen);
+            }
             return;
         };
         entry.record_decode_started(now);
@@ -517,6 +578,13 @@ impl ConversationImageCache {
                 max_side: target_max_side,
             },
         ) else {
+            if *in_flight == 0 {
+                let on_screen = self
+                    .visible_this_frame
+                    .get(asset)
+                    .is_some_and(|req| req.painted_on_screen);
+                self.mark_submit_refused(asset, self.doc_revision, on_screen);
+            }
             return false;
         };
         entry.record_decode_started(now);

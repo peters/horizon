@@ -564,9 +564,14 @@ untrusted input.
   `resolve_asset_for_open` (enforcing syntax, no network/URL, root confinement,
   symlink safety, and regular-file checks without blocking the UI thread) before
   invoking the application's non-blocking system opener (`horizon_core::open_url`).
-- Clicking **Open** emits `ConversationAction::EmbedOpenRequested` as pure data;
-  the panel integration validates the path through `resolve_asset_for_open` on
-  the image worker thread before launching an external viewer.
+- Clicking **Open** on a local panel emits `ConversationAction::EmbedOpenRequested`
+  as pure data; the panel integration validates the path through
+  `resolve_asset_for_open` on the image worker thread before launching an
+  external viewer. On a mirrored away panel (`EmbedOpenPolicy::RemoteHomeOnly`),
+  the shared `embed_open_button` helper draws **Open** disabled with hover and
+  assistive text `"This file is on the home device"` and emits no
+  `EmbedOpenRequested` action, while `handle_conversation_actions` also keeps
+  its `is_remote` guard.
 
 ## Device Sync (`conversation-v1`)
 

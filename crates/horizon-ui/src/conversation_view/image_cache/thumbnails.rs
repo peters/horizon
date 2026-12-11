@@ -67,7 +67,10 @@ impl ConversationImageCache {
             Some(entry)
                 if matches!(
                     entry.job,
-                    EntryJobState::Failed(_) | EntryJobState::Missing { .. } | EntryJobState::ReprobingMissing { .. }
+                    EntryJobState::Failed(_)
+                        | EntryJobState::Missing { .. }
+                        | EntryJobState::ReprobingMissing { .. }
+                        | EntryJobState::SubmitRefused { .. }
                 ) =>
             {
                 ThumbnailCacheState::Failed
