@@ -231,17 +231,12 @@ pub(crate) fn is_claude_collapsed_thinking_line(
     }
 
     // Form 2: Standalone 2-space-indented muted `Thought for <duration>` row.
-    if allow_bare_thought_for
+    allow_bare_thought_for
         && plain.starts_with("  ")
         && !plain.starts_with("   ")
         && terminal_line.has_ansi()
         && is_thought_for_duration(trimmed)
         && all_visible_runs_match(terminal_line, 2, plain.len(), |run| is_muted_fg(run.fg, run.attributes))
-    {
-        return true;
-    }
-
-    false
 }
 
 /// Return `true` when `plain` + `terminal_line` match Claude Code's muted

@@ -390,7 +390,7 @@ impl ClaudeParserState {
         });
     }
 
-    fn push_background_notice(&mut self, line_no: u64, label: String, result: String) {
+    fn push_background_notice(&mut self, line_no: u64, label: String, result: &str) {
         self.flush();
         self.latest_status = None;
         self.latest_status_idx = None;
@@ -405,8 +405,8 @@ impl ClaudeParserState {
         if !result.is_empty() {
             self.active_start_line = line_no;
             self.active = Some(ActiveBlock::Result {
-                plain: vec![clamp_utf8(&result, ReaderLimits::MAX_TEXT_BYTES).to_owned()],
-                raw: vec![clamp_utf8(&result, ReaderLimits::MAX_TEXT_BYTES).to_owned()],
+                plain: vec![clamp_utf8(result, ReaderLimits::MAX_TEXT_BYTES).to_owned()],
+                raw: vec![clamp_utf8(result, ReaderLimits::MAX_TEXT_BYTES).to_owned()],
             });
             self.flush();
         }
@@ -833,36 +833,15 @@ fn parse_claude_body(
         state.push_divider(window_base.saturating_add(clear_idx as u64), CONVERSATION_CLEARED_LABEL);
     }
 
-    let mut pending_background_notice_idx: Option<usize> = None;
-    let mut idx = body_start;
-    while idx < body_end {
-        let terminal_line = &terminal_slice[idx];
-        let line_no = window_base.saturating_add(idx as u64);
-        if prepass.is_orphaned_local_command_result(idx) {
-            state.pending_redraw_seam = true;
-        }
-        if prepass.is_redrawn_banner_start(idx) {
-            state.flush();
-            state.latest_status = None;
-            state.pending_redraw_seam = true;
-        }
-        if prepass.fallback_compact_divider_idx == Some(idx) {
-            state.push_divider(line_no, CONVERSATION_COMPACTED_LABEL);
-            idx += 1;
-            continue;
-        }
-        let in_fence = state.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
-        if let Some(notice) = parse_claude_background_notice(plain_slice, terminal_slice, idx, body_end, in_fence) {
-            state.push_background_notice(line_no, notice.label, notice.result);
-            idx = notice.next_idx;
-            continue;
-        }
-        if !in_fence && is_claude_background_notice_pending_at_tail(plain_slice, terminal_slice, idx, body_end) {
-            pending_background_notice_idx = Some(pending_background_notice_idx.map_or(idx, |cur| cur.min(idx)));
-        }
-        state.process_body_line(idx, line_no, terminal_line, blank_marker_idx, &ctx, &mut on_answer);
-        idx += 1;
-    }
+    let pending_background_notice_idx = scan_claude_body_lines(
+        &mut state,
+        terminal_slice,
+        body_start,
+        window_base,
+        blank_marker_idx,
+        &ctx,
+        &mut on_answer,
+    );
 
     let has_open_fence = state.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
     let last_active_start_line = state.active.as_ref().map(|_| state.active_start_line);
@@ -902,6 +881,51 @@ fn parse_claude_body(
         has_open_fence,
         has_early_option_lookback,
     }
+}
+
+fn scan_claude_body_lines(
+    state: &mut ClaudeParserState,
+    terminal_slice: &[TerminalLine],
+    body_start: usize,
+    window_base: u64,
+    blank_marker_idx: Option<usize>,
+    ctx: &ClaudeBodyCtx<'_>,
+    on_answer: &mut Option<&mut dyn FnMut(AnswerLine)>,
+) -> Option<usize> {
+    let mut pending_background_notice_idx: Option<usize> = None;
+    let mut idx = body_start;
+    while idx < ctx.body_end {
+        let terminal_line = &terminal_slice[idx];
+        let line_no = window_base.saturating_add(idx as u64);
+        if ctx.prepass.is_orphaned_local_command_result(idx) {
+            state.pending_redraw_seam = true;
+        }
+        if ctx.prepass.is_redrawn_banner_start(idx) {
+            state.flush();
+            state.latest_status = None;
+            state.pending_redraw_seam = true;
+        }
+        if ctx.prepass.fallback_compact_divider_idx == Some(idx) {
+            state.push_divider(line_no, CONVERSATION_COMPACTED_LABEL);
+            idx += 1;
+            continue;
+        }
+        let in_fence = state.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
+        if let Some(notice) =
+            parse_claude_background_notice(ctx.plain_slice, terminal_slice, idx, ctx.body_end, in_fence)
+        {
+            state.push_background_notice(line_no, notice.label, &notice.result);
+            idx = notice.next_idx;
+            continue;
+        }
+        if !in_fence && is_claude_background_notice_pending_at_tail(ctx.plain_slice, terminal_slice, idx, ctx.body_end)
+        {
+            pending_background_notice_idx = Some(pending_background_notice_idx.map_or(idx, |cur| cur.min(idx)));
+        }
+        state.process_body_line(idx, line_no, terminal_line, blank_marker_idx, ctx, on_answer);
+        idx += 1;
+    }
+    pending_background_notice_idx
 }
 
 fn detect_early_option_lookback(plain_slice: &[String], body_start: usize, body_end: usize) -> bool {
