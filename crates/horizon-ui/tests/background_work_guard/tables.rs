@@ -72,7 +72,7 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
         "Linux casting frame scaler worker (pending worker migration)",
     ),
     (
-        "crates/horizon-ui/src/app/conversation_composer.rs",
+        "crates/horizon-ui/src/app/conversation_attachment_stager.rs",
         "impl ComposerAttachmentStager / fn enqueue",
         2,
         "composer attachment validation worker (pending worker migration)",
