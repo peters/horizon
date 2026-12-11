@@ -310,7 +310,10 @@ fn visible_line_range_and_anchor_agree_at_exact_loaded_origin_seam_and_hidden_sl
     assert!(loaded_origin > f64::from(viewport_h) + 50.0);
 
     #[allow(clippy::cast_possible_truncation)]
-    let exact_seam_y = (loaded_origin - f64::from(viewport_h)) as f32;
+    let mut exact_seam_y = (loaded_origin - f64::from(viewport_h)) as f32;
+    if f64::from(exact_seam_y) + f64::from(viewport_h) > loaded_origin {
+        exact_seam_y = exact_seam_y.next_down();
+    }
     list.set_scroll_offset_y(exact_seam_y);
     assert_eq!(
         list.capture_anchor_at_viewport(exact_seam_y, viewport_h, metrics.scroll_pad_top),
@@ -401,8 +404,8 @@ fn premeasure_clears_stale_pending_offset_when_measured_page_matches_reserve() {
     // Prepend 2 narrow-'i' paragraphs: estimated ~2 * 12 * 22.4 + 28 = ~565 pt > reserve_before,
     // actual measured height ~240 pt < reserve_before.
     let mut blocks = vec![
-        make_overestimated_narrow_block(498, 960),
-        make_overestimated_narrow_block(499, 960),
+        make_overestimated_narrow_block(498, 720),
+        make_overestimated_narrow_block(499, 720),
     ];
     blocks.extend(tail_doc.blocks.iter().cloned());
     let next_doc = make_doc(blocks, 1);
@@ -633,14 +636,14 @@ fn page_up_while_straddling_deep_reserve_never_jumps_downward() {
         history: HistoryExtentInput {
             history_generation: 0,
             loaded_rows: 300,
-            unloaded_older_rows: 20,
+            unloaded_older_rows: 14,
             has_more_above: true,
             loading_older: false,
         },
         ..ConversationViewOptions::default()
     };
     let _ = capture_default(&ctx, &mut clock, size, &mut short_view, &doc, short_opts);
-    let short_origin = short_view.top_reserve_height() + 18.0;
+    let short_origin = short_view.top_reserve_height() + 24.0;
     short_view.set_scroll_offset_y(short_origin + 80.0);
     let _ = capture_default(&ctx, &mut clock, size, &mut short_view, &doc, short_opts);
     let _ = capture_default(&ctx, &mut clock, size, &mut short_view, &doc, short_opts);

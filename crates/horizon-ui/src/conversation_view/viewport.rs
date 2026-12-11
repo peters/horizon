@@ -109,6 +109,8 @@ impl ConversationView {
         let mut rendered_height_delta = 0.0_f64;
         let mut first_column_rect: Option<Rect> = None;
         let pixels_per_point = ui.ctx().pixels_per_point();
+        let loaded_origin_screen_y =
+            f64::from(origin_pos.y) + f64::from(metrics.scroll_pad_top) + subpixel_residual + f64::from(top_reserve);
 
         for idx in visible {
             let (Some(block), Some(slot)) = (doc.blocks.get(idx), self.virtual_list.slots().get(idx).copied()) else {
@@ -121,7 +123,12 @@ impl ConversationView {
                 continue;
             }
             if rendered_any {
-                ui.allocate_exact_size(Vec2::new(full_w, metrics.block_gap), Sense::hover());
+                let target_slot_y = loaded_origin_screen_y + f64::from(slot.y_start) + rendered_height_delta;
+                #[allow(clippy::cast_possible_truncation)]
+                let gap = (target_slot_y - f64::from(ui.cursor().top())).max(0.0) as f32;
+                if gap > 0.0 {
+                    ui.allocate_exact_size(Vec2::new(full_w, gap), Sense::hover());
+                }
             }
             let (col_rect, measured_h) = self.render_visible_block_slot(
                 ui,
