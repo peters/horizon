@@ -158,9 +158,14 @@ pub(super) fn show_conversation_body(
     let body_rect = ui.available_rect_before_wrap();
     let clicked = pointer_interactive && primary_press_inside(ui, body_rect);
 
+    let process_alive = if is_remote {
+        !panel.child_exited()
+    } else {
+        panel.conversation().is_process_alive()
+    };
     let raw_agent_state = derive_agent_state_with_status(
         Some(&doc),
-        panel.conversation().is_process_alive(),
+        process_alive,
         panel.conversation().is_alternate_screen(),
         panel.agent_status(),
     );
