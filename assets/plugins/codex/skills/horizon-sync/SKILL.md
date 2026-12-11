@@ -60,9 +60,12 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   **Show in folder**. The row has the button only when the home declares
   `conversation-files-v1` and the away desktop has **Full access**. A file
   above 256 MiB shows **Too large to download**, and a picture keeps its
-  picture card. Nothing is saved or opened without a click; there is no
-  automatic save. If the row has no **Download**, update Horizon on the home
-  and pair the away desktop with **Full access**.
+  picture card. A file of at most 25 MiB that arrives while the Conversation
+  view is open saves without a click. An older row, a larger file and a file
+  whose automatic save failed keep **Download**. **Settings > Agents > Save
+  sent files automatically** turns the automatic save off. Horizon never opens
+  a saved file without a click. If the row has no **Download**, update Horizon
+  on the home and pair the away desktop with **Full access**.
 - **Each away device pairs with the home itself.** The address is the MagicDNS
   name of the home and the port of `horizon home` (`8787` by default). Do not
   give an away device the address of a separate `horizon-hub` service.

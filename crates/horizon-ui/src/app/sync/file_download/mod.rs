@@ -18,10 +18,13 @@
 //!   reconciling, polling handles, or requesting repaints when nothing is live.
 
 mod actions;
+mod auto;
 mod error;
 mod handle;
 mod painter;
 
+#[cfg(test)]
+mod auto_tests;
 #[cfg(test)]
 mod tests;
 
@@ -33,6 +36,7 @@ use std::time::{Duration, Instant};
 use horizon_conversation::{Embed, parse_sent_file_size_bytes};
 use horizon_core::PanelId;
 use horizon_core::sync::{
+    AutoSavePanelKey, CONVERSATION_FILE_AUTO_SAVE_MAX_BYTES, ConversationFileAutoSaveState,
     ConversationFileFetchRequest, ConversationFileSaveError, ConversationFileSaveEvent, ConversationFileSaveWake,
     MAX_CONVERSATION_FILE_BYTES,
 };
@@ -40,6 +44,8 @@ use horizon_core::sync::{
 use crate::conversation_view::{SentFileFailure, SentFileRowState};
 
 pub(in crate::app) use self::actions::PendingSentFileAction;
+pub(in crate::app) use self::auto::AutoSaveCandidate;
+use self::auto::AutoSaveTracker;
 #[cfg(test)]
 pub(crate) use self::error::classify_fetch_error;
 pub(crate) use self::error::{SaveErrorOutcome, classify_save_error};
@@ -47,7 +53,7 @@ pub(crate) use self::handle::{
     DownloadsFolderFn, OpenDispatcher, OpenOutcome, OpenRequest, SaveHandle, default_downloads_folder,
     default_open_dispatcher,
 };
-pub(in crate::app) use self::painter::{MirroredSentFilePainter, find_sent_file_embed};
+pub(in crate::app) use self::painter::{MirroredSentFilePainter, find_sent_file_embed, mirrored_sent_files_supported};
 
 /// Maximum tracked download rows per mirrored panel.
 pub const MAX_ROWS_PER_PANEL: usize = 64;
@@ -109,6 +115,9 @@ impl DownloadPollOutcome {
 
 enum RowPhase {
     BusyReady,
+    ReadyKnownSize {
+        total_size: u64,
+    },
     Waiting {
         handle: Box<dyn SaveHandle>,
     },
@@ -151,7 +160,14 @@ impl RowPhase {
 
     const fn to_row_state(&self) -> SentFileRowState {
         match self {
-            Self::BusyReady => SentFileRowState::Ready { busy: true },
+            Self::BusyReady => SentFileRowState::Ready {
+                busy: true,
+                known_size: None,
+            },
+            Self::ReadyKnownSize { total_size } => SentFileRowState::Ready {
+                busy: false,
+                known_size: Some(*total_size),
+            },
             Self::Waiting { .. } => SentFileRowState::Waiting,
             Self::Saving { received, total, .. } => SentFileRowState::Saving {
                 received: *received,
@@ -170,6 +186,7 @@ impl RowPhase {
         match self {
             Self::Waiting { handle } | Self::Saving { handle, .. } => handle.cancel(),
             Self::BusyReady
+            | Self::ReadyKnownSize { .. }
             | Self::Saved { .. }
             | Self::SavedMissing { .. }
             | Self::Failed(_)
@@ -180,6 +197,7 @@ impl RowPhase {
 
 struct RowEntry {
     seq: u64,
+    auto_panel: Option<AutoSavePanelKey>,
     phase: RowPhase,
 }
 
@@ -233,6 +251,8 @@ pub(in crate::app) struct ConversationFileDownloads {
     counters: RowCounters,
     downloads_folder: DownloadsFolderFn,
     opener: OpenDispatcher,
+    auto_save_state: ConversationFileAutoSaveState,
+    auto_tracker: AutoSaveTracker,
 }
 
 impl Default for ConversationFileDownloads {
@@ -243,6 +263,8 @@ impl Default for ConversationFileDownloads {
             counters: RowCounters::default(),
             downloads_folder: default_downloads_folder(),
             opener: default_open_dispatcher(),
+            auto_save_state: ConversationFileAutoSaveState::new(),
+            auto_tracker: AutoSaveTracker::default(),
         }
     }
 }
@@ -271,6 +293,11 @@ impl ConversationFileDownloads {
     }
 
     #[must_use]
+    pub(crate) fn has_row(&self, key: &DownloadRowKey) -> bool {
+        self.rows.contains_key(key)
+    }
+
+    #[must_use]
     pub(crate) fn tracked_panels(&self) -> Vec<PanelId> {
         let mut seen = HashSet::new();
         for key in self.rows.keys() {
@@ -291,10 +318,13 @@ impl ConversationFileDownloads {
         {
             return SentFileRowState::TooLarge { total_size: bytes };
         }
-        SentFileRowState::Ready { busy: false }
+        SentFileRowState::Ready {
+            busy: false,
+            known_size: None,
+        }
     }
 
-    /// Start a download for `key`, enforcing the hard size limit and map bounds.
+    /// Start a manual download for `key`, enforcing the hard size limit and map bounds.
     ///
     /// Returns `true` when the row state changed and needs a repaint.
     pub(crate) fn start_download<F>(
@@ -312,31 +342,80 @@ impl ConversationFileDownloads {
             ConversationFileSaveWake,
         ) -> Result<Box<dyn SaveHandle>, ConversationFileSaveError>,
     {
+        self.start_download_inner(key, None, request, wake, starter)
+    }
+
+    /// Start an automatic download for `key`, enforcing the automatic size limit and quiet failure.
+    pub(crate) fn start_automatic_download<F>(
+        &mut self,
+        key: DownloadRowKey,
+        auto_panel: AutoSavePanelKey,
+        request: ConversationFileFetchRequest,
+        wake: ConversationFileSaveWake,
+        starter: F,
+    ) -> bool
+    where
+        F: FnOnce(
+            ConversationFileFetchRequest,
+            PathBuf,
+            &str,
+            ConversationFileSaveWake,
+        ) -> Result<Box<dyn SaveHandle>, ConversationFileSaveError>,
+    {
+        self.start_download_inner(key, Some(auto_panel), request, wake, starter)
+    }
+
+    fn start_download_inner<F>(
+        &mut self,
+        key: DownloadRowKey,
+        auto_panel: Option<AutoSavePanelKey>,
+        request: ConversationFileFetchRequest,
+        wake: ConversationFileSaveWake,
+        starter: F,
+    ) -> bool
+    where
+        F: FnOnce(
+            ConversationFileFetchRequest,
+            PathBuf,
+            &str,
+            ConversationFileSaveWake,
+        ) -> Result<Box<dyn SaveHandle>, ConversationFileSaveError>,
+    {
+        let automatic = auto_panel.is_some();
+        let size_limit = if automatic {
+            CONVERSATION_FILE_AUTO_SAVE_MAX_BYTES
+        } else {
+            MAX_CONVERSATION_FILE_BYTES
+        };
         if let Some(bytes) = parse_sent_file_size_bytes(&key.size_text)
-            && bytes > MAX_CONVERSATION_FILE_BYTES
+            && bytes > size_limit
         {
             return false;
         }
-        if let Some(existing) = self.rows.get(&key)
+        if automatic {
+            if self.rows.contains_key(&key) {
+                return false;
+            }
+        } else if let Some(existing) = self.rows.get(&key)
             && (existing.phase.is_active_save() || matches!(existing.phase, RowPhase::TooLarge { .. }))
         {
             return false;
         }
         self.observe_panel_stream_epoch(key.panel_id, key.stream_epoch);
         let Some(target_dir) = (self.downloads_folder)() else {
-            self.insert_row(key, RowPhase::Failed(SentFileFailure::CouldNotSave));
+            if automatic {
+                return false;
+            }
+            self.insert_row(key, None, RowPhase::Failed(SentFileFailure::CouldNotSave));
             return true;
         };
         let asset_text = key.asset.clone();
         match starter(request, target_dir, &asset_text, wake) {
             Ok(handle) => {
-                self.insert_row(key, RowPhase::Waiting { handle });
+                self.insert_row(key, auto_panel, RowPhase::Waiting { handle });
                 true
             }
-            Err(error) => {
-                self.apply_error_outcome(key, classify_save_error(error));
-                true
-            }
+            Err(error) => self.apply_error_outcome(key, auto_panel, classify_save_error(error)),
         }
     }
 
@@ -416,7 +495,7 @@ impl ConversationFileDownloads {
             match &mut entry.phase {
                 RowPhase::Waiting { handle } => {
                     if let Some(next) = poll_waiting_handle(handle.as_ref(), &mut outcome) {
-                        transitions.push((key.clone(), next.into_transition()));
+                        transitions.push((key.clone(), next.into_transition(entry.auto_panel.is_some())));
                     }
                 }
                 RowPhase::Saving {
@@ -425,7 +504,7 @@ impl ConversationFileDownloads {
                     total,
                 } => {
                     if let Some(term) = poll_saving_handle(handle.as_ref(), received, total, &mut outcome) {
-                        transitions.push((key.clone(), term.into_transition()));
+                        transitions.push((key.clone(), term.into_transition(entry.auto_panel.is_some())));
                     }
                 }
                 RowPhase::Saved { pending_open, .. } => {
@@ -461,15 +540,18 @@ impl ConversationFileDownloads {
                         });
                     }
                 }
-                RowPhase::BusyReady | RowPhase::Failed(_) | RowPhase::TooLarge { .. } => {}
+                RowPhase::BusyReady
+                | RowPhase::ReadyKnownSize { .. }
+                | RowPhase::Failed(_)
+                | RowPhase::TooLarge { .. } => {}
             }
         }
 
-        self.apply_poll_transitions(transitions);
+        self.apply_poll_transitions(transitions, now);
         outcome
     }
 
-    fn apply_poll_transitions(&mut self, transitions: Vec<(DownloadRowKey, PollTransition)>) {
+    fn apply_poll_transitions(&mut self, transitions: Vec<(DownloadRowKey, PollTransition)>, now: Instant) {
         for (key, transition) in transitions {
             match transition {
                 PollTransition::ToSaving { received, total } => {
@@ -484,6 +566,20 @@ impl ConversationFileDownloads {
                         } else {
                             entry.phase = old;
                         }
+                    }
+                }
+                PollTransition::Saved { path, total_size } => {
+                    if let Some(entry) = self.rows.get_mut(&key) {
+                        if let Some(panel_key) = entry.auto_panel.as_ref() {
+                            self.auto_save_state.record_auto_save_bytes(panel_key, total_size, now);
+                        }
+                        let next_phase = RowPhase::Saved {
+                            path,
+                            pending_open: None,
+                        };
+                        self.counters.decrement(&entry.phase);
+                        self.counters.increment(&next_phase);
+                        entry.phase = next_phase;
                     }
                 }
                 PollTransition::Replace(next_phase) => {
@@ -502,9 +598,10 @@ impl ConversationFileDownloads {
         }
     }
 
-    /// Cancel all running saves for `panel_id` and drop its rows (on panel close or unsubscribe).
+    /// Cancel all running saves for `panel_id`, drop its rows, and drop its auto-save watch.
     pub(crate) fn clear_panel(&mut self, panel_id: PanelId) {
         self.drop_matching(|key| key.panel_id == panel_id);
+        self.auto_tracker.clear_panel(panel_id);
     }
 
     /// When a panel advances to a new `stream_epoch`, cancel running saves from older epochs
@@ -522,33 +619,52 @@ impl ConversationFileDownloads {
         }
     }
 
-    /// Cancel every running save across the app and drop all rows.
+    /// Cancel every running save across the app, drop all rows, and clear all auto-save watches.
     pub(crate) fn clear_all(&mut self) {
         for entry in self.rows.values_mut() {
             entry.phase.cancel_if_active();
         }
         self.rows.clear();
         self.counters.clear();
+        self.auto_tracker.clear_all();
     }
 
-    fn apply_error_outcome(&mut self, key: DownloadRowKey, outcome: SaveErrorOutcome) {
+    fn apply_error_outcome(
+        &mut self,
+        key: DownloadRowKey,
+        auto_panel: Option<AutoSavePanelKey>,
+        outcome: SaveErrorOutcome,
+    ) -> bool {
+        if auto_panel.is_some() {
+            if let SaveErrorOutcome::TooLarge { total_size } = outcome
+                && total_size > 0
+            {
+                self.insert_row(key, auto_panel, RowPhase::ReadyKnownSize { total_size });
+                return true;
+            }
+            return self.cancel_or_dismiss(&key);
+        }
         match outcome {
-            SaveErrorOutcome::Busy => self.insert_row(key, RowPhase::BusyReady),
-            SaveErrorOutcome::TooLarge { total_size } => self.insert_row(key, RowPhase::TooLarge { total_size }),
+            SaveErrorOutcome::Busy => self.insert_row(key, None, RowPhase::BusyReady),
+            SaveErrorOutcome::TooLarge { total_size } => {
+                self.insert_row(key, None, RowPhase::TooLarge { total_size });
+            }
             SaveErrorOutcome::Cancelled => {
                 let _ = self.cancel_or_dismiss(&key);
             }
-            SaveErrorOutcome::Failed(failure) => self.insert_row(key, RowPhase::Failed(failure)),
+            SaveErrorOutcome::Failed(failure) => self.insert_row(key, None, RowPhase::Failed(failure)),
         }
+        true
     }
 
-    fn insert_row(&mut self, key: DownloadRowKey, mut phase: RowPhase) {
+    fn insert_row(&mut self, key: DownloadRowKey, auto_panel: Option<AutoSavePanelKey>, mut phase: RowPhase) {
         if let Some(existing) = self.rows.get_mut(&key) {
             existing.phase.cancel_if_active();
             self.counters.decrement(&existing.phase);
             self.counters.increment(&phase);
             self.next_seq = self.next_seq.saturating_add(1);
             existing.seq = self.next_seq;
+            existing.auto_panel = auto_panel;
             existing.phase = phase;
             return;
         }
@@ -562,6 +678,7 @@ impl ConversationFileDownloads {
             key,
             RowEntry {
                 seq: self.next_seq,
+                auto_panel,
                 phase,
             },
         );
@@ -613,30 +730,40 @@ impl ConversationFileDownloads {
 
 enum PollTransition {
     ToSaving { received: u64, total: u64 },
+    Saved { path: PathBuf, total_size: u64 },
     Replace(RowPhase),
     Remove,
 }
 
 enum NextFromActive {
     Saving { received: u64, total: u64 },
-    Saved(PathBuf),
+    Saved { path: PathBuf, total_size: u64 },
     Error(SaveErrorOutcome),
 }
 
 impl NextFromActive {
-    fn into_transition(self) -> PollTransition {
+    fn into_transition(self, automatic: bool) -> PollTransition {
         match self {
             Self::Saving { received, total } => PollTransition::ToSaving { received, total },
-            Self::Saved(path) => PollTransition::Replace(RowPhase::Saved {
-                path,
-                pending_open: None,
-            }),
-            Self::Error(err_outcome) => match err_outcome {
-                SaveErrorOutcome::Cancelled => PollTransition::Remove,
-                SaveErrorOutcome::Busy => PollTransition::Replace(RowPhase::BusyReady),
-                SaveErrorOutcome::TooLarge { total_size } => PollTransition::Replace(RowPhase::TooLarge { total_size }),
-                SaveErrorOutcome::Failed(failure) => PollTransition::Replace(RowPhase::Failed(failure)),
-            },
+            Self::Saved { path, total_size } => PollTransition::Saved { path, total_size },
+            Self::Error(err_outcome) => {
+                if automatic {
+                    if let SaveErrorOutcome::TooLarge { total_size } = err_outcome
+                        && total_size > 0
+                    {
+                        return PollTransition::Replace(RowPhase::ReadyKnownSize { total_size });
+                    }
+                    return PollTransition::Remove;
+                }
+                match err_outcome {
+                    SaveErrorOutcome::Cancelled => PollTransition::Remove,
+                    SaveErrorOutcome::Busy => PollTransition::Replace(RowPhase::BusyReady),
+                    SaveErrorOutcome::TooLarge { total_size } => {
+                        PollTransition::Replace(RowPhase::TooLarge { total_size })
+                    }
+                    SaveErrorOutcome::Failed(failure) => PollTransition::Replace(RowPhase::Failed(failure)),
+                }
+            }
         }
     }
 }
@@ -653,8 +780,8 @@ fn poll_waiting_handle(handle: &dyn SaveHandle, outcome: &mut DownloadPollOutcom
                     total: total.max(total_size),
                 });
             }
-            ConversationFileSaveEvent::Saved { path, .. } => {
-                next_phase = Some(NextFromActive::Saved(path));
+            ConversationFileSaveEvent::Saved { path, total_size } => {
+                next_phase = Some(NextFromActive::Saved { path, total_size });
                 break;
             }
             ConversationFileSaveEvent::Failed(error) => {
@@ -679,8 +806,8 @@ fn poll_saving_handle(
             ConversationFileSaveEvent::Started { total_size } => {
                 *total = (*total).max(total_size);
             }
-            ConversationFileSaveEvent::Saved { path, .. } => {
-                terminal = Some(NextFromActive::Saved(path));
+            ConversationFileSaveEvent::Saved { path, total_size } => {
+                terminal = Some(NextFromActive::Saved { path, total_size });
                 break;
             }
             ConversationFileSaveEvent::Failed(error) => {

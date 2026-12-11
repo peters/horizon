@@ -34,12 +34,12 @@ struct FakeHandleInner {
 }
 
 #[derive(Clone, Default)]
-struct FakeHandleController {
+pub(super) struct FakeHandleController {
     inner: Arc<FakeHandleInner>,
 }
 
 impl FakeHandleController {
-    fn push(&self, event: ConversationFileSaveEvent) {
+    pub(super) fn push(&self, event: ConversationFileSaveEvent) {
         self.inner
             .events
             .lock()
@@ -47,12 +47,12 @@ impl FakeHandleController {
             .push_back(event);
     }
 
-    fn set_progress(&self, received: u64, total: u64) {
+    pub(super) fn set_progress(&self, received: u64, total: u64) {
         self.inner.received.store(received, Ordering::Release);
         self.inner.total.store(total, Ordering::Release);
     }
 
-    fn is_cancelled(&self) -> bool {
+    pub(super) fn is_cancelled(&self) -> bool {
         self.inner.cancelled.load(Ordering::Acquire)
     }
 
@@ -60,7 +60,7 @@ impl FakeHandleController {
         self.inner.poll_calls.load(Ordering::Acquire)
     }
 
-    fn handle(&self) -> Box<dyn SaveHandle> {
+    pub(super) fn handle(&self) -> Box<dyn SaveHandle> {
         Box::new(FakeSaveHandle {
             inner: Arc::clone(&self.inner),
         })
@@ -94,11 +94,11 @@ impl SaveHandle for FakeSaveHandle {
     }
 }
 
-fn noop_wake() -> ConversationFileSaveWake {
+pub(super) fn noop_wake() -> ConversationFileSaveWake {
     Arc::new(|| {})
 }
 
-fn sample_embed(asset: &str, size_text: &str) -> Embed {
+pub(super) fn sample_embed(asset: &str, size_text: &str) -> Embed {
     Embed {
         kind: EmbedKind::Other("pdf".to_owned()),
         asset: AssetRef::new(asset),
@@ -108,7 +108,7 @@ fn sample_embed(asset: &str, size_text: &str) -> Embed {
     }
 }
 
-fn sample_req(stream_epoch: u64, block_id: u64, embed_index: u32) -> ConversationFileFetchRequest {
+pub(super) fn sample_req(stream_epoch: u64, block_id: u64, embed_index: u32) -> ConversationFileFetchRequest {
     ConversationFileFetchRequest {
         node_id: "home-node".to_owned(),
         panel_id: "remote-panel".to_owned(),
@@ -120,7 +120,7 @@ fn sample_req(stream_epoch: u64, block_id: u64, embed_index: u32) -> Conversatio
     }
 }
 
-fn temp_downloads_seams(
+pub(super) fn temp_downloads_seams(
     dir: PathBuf,
     recorded_opens: Arc<Mutex<Vec<OpenRequest>>>,
     file_exists: Arc<AtomicBool>,
@@ -163,7 +163,10 @@ fn download_flow_waiting_saving_progress_and_saved_with_standin_handle() {
 
     assert_eq!(
         downloads.row_state(panel, 3, &embed),
-        SentFileRowState::Ready { busy: false }
+        SentFileRowState::Ready {
+            busy: false,
+            known_size: None,
+        }
     );
 
     let started = downloads.start_download(key, sample_req(3, 1, 0), noop_wake(), |req, target_dir, _, _| {
@@ -228,7 +231,10 @@ fn cancel_in_waiting_and_saving_cancels_handle_and_returns_to_ready() {
     assert!(ctrl_wait.is_cancelled());
     assert_eq!(
         downloads.row_state(panel, 1, &embed),
-        SentFileRowState::Ready { busy: false }
+        SentFileRowState::Ready {
+            busy: false,
+            known_size: None,
+        }
     );
 
     // Cancel in Saving
@@ -248,7 +254,10 @@ fn cancel_in_waiting_and_saving_cancels_handle_and_returns_to_ready() {
     assert!(ctrl_save.is_cancelled());
     assert_eq!(
         downloads.row_state(panel, 1, &embed),
-        SentFileRowState::Ready { busy: false }
+        SentFileRowState::Ready {
+            busy: false,
+            known_size: None,
+        }
     );
 }
 
@@ -386,7 +395,10 @@ fn busy_keeps_row_ready_and_too_large_error_uses_real_size() {
     );
     assert_eq!(
         downloads.row_state(panel, 1, &embed),
-        SentFileRowState::Ready { busy: true }
+        SentFileRowState::Ready {
+            busy: true,
+            known_size: None,
+        }
     );
 
     let ctrl = FakeHandleController::default();
@@ -491,7 +503,10 @@ fn open_and_show_in_folder_reach_open_seam_and_missing_file_recovers_on_click_or
     assert!(poll_after.request_repaint);
     assert_eq!(
         downloads.row_state(panel, 1, &embed),
-        SentFileRowState::Ready { busy: false }
+        SentFileRowState::Ready {
+            busy: false,
+            known_size: None,
+        }
     );
 
     // Missing notice also clears immediately on click (cancel_or_dismiss)
@@ -512,7 +527,10 @@ fn open_and_show_in_folder_reach_open_seam_and_missing_file_recovers_on_click_or
     assert!(downloads.cancel_or_dismiss(&key));
     assert_eq!(
         downloads.row_state(panel, 1, &embed),
-        SentFileRowState::Ready { busy: false }
+        SentFileRowState::Ready {
+            busy: false,
+            known_size: None,
+        }
     );
 }
 
@@ -617,7 +635,10 @@ fn map_bounds_evict_oldest_non_active_row_at_64_per_panel_and_512_total() {
     assert_eq!(downloads.row_state(panel, 1, &active_embed), SentFileRowState::Waiting);
     assert_eq!(
         downloads.row_state(panel, 1, &sample_embed("/home/demo/file-1.pdf", "1 kB")),
-        SentFileRowState::Ready { busy: false }
+        SentFileRowState::Ready {
+            busy: false,
+            known_size: None,
+        }
     );
 
     // Fill across multiple panels past MAX_ROWS_TOTAL (512) and verify cap holds.
@@ -659,7 +680,10 @@ fn panel_close_stream_epoch_change_and_unsubscribe_cancel_active_saves_and_drop_
     assert!(c1.is_cancelled());
     assert_eq!(
         downloads.row_state(p1, 1, &embed),
-        SentFileRowState::Ready { busy: false }
+        SentFileRowState::Ready {
+            busy: false,
+            known_size: None,
+        }
     );
 
     // Stream epoch change
@@ -671,7 +695,10 @@ fn panel_close_stream_epoch_change_and_unsubscribe_cancel_active_saves_and_drop_
     assert!(c2.is_cancelled());
     assert_eq!(
         downloads.row_state(p2, 1, &embed),
-        SentFileRowState::Ready { busy: false }
+        SentFileRowState::Ready {
+            busy: false,
+            known_size: None,
+        }
     );
 }
 
@@ -744,7 +771,10 @@ fn advance_if_live_does_no_work_with_only_passive_rows_and_reconciles_live_epoch
     ));
     assert_eq!(
         downloads.row_state(panel, 1, &saved_embed),
-        SentFileRowState::Ready { busy: false },
+        SentFileRowState::Ready {
+            busy: false,
+            known_size: None,
+        },
         "older-epoch passive row must be dropped when a new-epoch download starts"
     );
     assert!(downloads.has_live_rows());
@@ -830,7 +860,10 @@ fn no_support_local_older_home_and_view_only_role_keep_base_row_and_action() {
     let supported_painter = MirroredSentFilePainter::new(&mut inner2, &downloads, PanelId(50), 1, &doc, true);
     assert_eq!(
         supported_painter.sent_file_row_state(&embed),
-        Some(SentFileRowState::Ready { busy: false })
+        Some(SentFileRowState::Ready {
+            busy: false,
+            known_size: None,
+        })
     );
     assert_eq!(supported_painter.sent_file_row_state(&image_embed), None);
 
@@ -893,7 +926,13 @@ fn hostile_asset_name_uses_save_engine_disk_name_and_sanitized_display_name() {
     assert!(!disk_name.contains('\x07'));
 
     let embed = sample_embed(hostile, "4 kB");
-    let display = crate::conversation_view::sent_file_row_label(&embed, &SentFileRowState::Ready { busy: false });
+    let display = crate::conversation_view::sent_file_row_label(
+        &embed,
+        &SentFileRowState::Ready {
+            busy: false,
+            known_size: None,
+        },
+    );
     assert!(!display.contains('\u{202E}'));
     assert!(!display.contains('\x07'));
 }

@@ -23,7 +23,7 @@ use crate::theme;
 
 use super::super::HorizonApp;
 use super::super::shortcut_inventory::{global_shortcut_bindings, ssh_reconnect_shortcut_conflicts};
-use super::super::sync::file_download::{ConversationFileDownloads, PendingSentFileAction};
+use super::super::sync::file_download::{AutoSaveCandidate, ConversationFileDownloads, PendingSentFileAction};
 use super::conversation_body::{
     ConversationBodyOutcome, ConversationEmbedOpener, PanelComposerAttachmentImageCache, PanelConversationImageCache,
     show_conversation_body,
@@ -68,6 +68,7 @@ pub(super) struct PanelBodyContext<'a> {
 pub(super) struct PendingComposerFrameActions {
     pub(super) actions: Vec<ComposerAction>,
     pub(super) sent_file_actions: Vec<PendingSentFileAction>,
+    pub(super) auto_save_candidates: Vec<AutoSaveCandidate>,
     pub(super) preview_attachment: Option<ComposerAttachment>,
     pub(super) agent_state: PanelAgentState,
 }
@@ -94,7 +95,8 @@ pub(super) struct ConversationBodyContext<'a> {
     pub(super) why_goal: WhyGoalFrame,
     pub(super) started_with: Option<&'a str>,
     pub(super) remote_sync: Option<(&'a horizon_core::sync::SyncSubscriber, &'a str, &'a str)>,
-    pub(super) sent_file_downloads: &'a ConversationFileDownloads,
+    pub(super) sent_file_downloads: &'a mut ConversationFileDownloads,
+    pub(super) auto_save_files_enabled: bool,
 }
 
 fn show_sync_placeholder_body(ui: &mut egui::Ui, panel_name: &str, placeholder: &horizon_core::SyncPlaceholderState) {
@@ -164,6 +166,7 @@ pub(super) fn show_panel_body_contents(
                     clicked,
                     composer_actions,
                     sent_file_actions,
+                    auto_save_candidates,
                     preview_attachment,
                     agent_state,
                 } = show_conversation_body(
@@ -193,6 +196,7 @@ pub(super) fn show_panel_body_contents(
                     conv.started_with,
                     conv.remote_sync,
                     conv.sent_file_downloads,
+                    conv.auto_save_files_enabled,
                     body_context.terminal_scrollbar_bottom_clearance,
                     body_context.terminal_resize_locked,
                     body_context.conversation_pty_policy,
@@ -202,10 +206,15 @@ pub(super) fn show_panel_body_contents(
                 if let Some(scroll_state) = body_context.terminal_scroll_state {
                     scroll_state.note_non_terminal_view();
                 }
-                if !composer_actions.is_empty() || !sent_file_actions.is_empty() || preview_attachment.is_some() {
+                if !composer_actions.is_empty()
+                    || !sent_file_actions.is_empty()
+                    || !auto_save_candidates.is_empty()
+                    || preview_attachment.is_some()
+                {
                     *conv.pending_actions = Some(PendingComposerFrameActions {
                         actions: composer_actions,
                         sent_file_actions,
+                        auto_save_candidates,
                         preview_attachment,
                         agent_state,
                     });
@@ -418,7 +427,7 @@ impl HorizonApp {
                             let conversation_image_worker = &self.conversation_image_worker;
                             let conversation_embed_opener = &self.conversation_embed_opener;
                             let remote_sync_key = self.sync.remote_panel_key(panel_id);
-                            let remote_sync_sub = self.sync.subscriber();
+                            let auto_save_files_enabled = self.template_config.features.conversation_auto_save_files;
                             let conversation = conversation_repaint.as_ref().and_then(|repaint_hook| {
                                 (panel.effective_view(true) == PanelView::Conversation).then(|| {
                                     let is_local = remote_sync_key.is_none();
@@ -440,6 +449,12 @@ impl HorizonApp {
                                     let model_read_only = remote_sync_key
                                         .as_ref()
                                         .is_some_and(|(node_id, _)| self.sync.is_remote_model_read_only(node_id));
+                                    let (remote_sync_sub, remote_brief, sent_file_downloads) =
+                                        self.sync.conversation_body_downloads_parts(panel_id);
+                                    let started_with =
+                                        Self::panel_brief_from_remote(remote_brief, &self.attention, &panel.local_id)
+                                            .map(|brief| brief.goal.as_str())
+                                            .filter(|goal| !goal.is_empty());
                                     ConversationBodyContext {
                                         view: self
                                             .panel_render_caches
@@ -472,18 +487,12 @@ impl HorizonApp {
                                         pending_actions: &mut pending_composer_actions,
                                         frame_index: conversation_frame_index,
                                         why_goal,
-                                        started_with: Self::panel_brief_by_parts(
-                                            &self.sync,
-                                            &self.attention,
-                                            panel_id,
-                                            &panel.local_id,
-                                        )
-                                        .map(|brief| brief.goal.as_str())
-                                        .filter(|goal| !goal.is_empty()),
+                                        started_with,
                                         remote_sync: remote_sync_sub
                                             .zip(remote_sync_key.as_ref())
                                             .map(|(sub, key)| (sub, key.0.as_str(), key.1.as_str())),
-                                        sent_file_downloads: &self.sync.file_downloads,
+                                        sent_file_downloads,
+                                        auto_save_files_enabled,
                                     }
                                 })
                             });
@@ -529,6 +538,13 @@ impl HorizonApp {
                             }
                             if !pending.sent_file_actions.is_empty() {
                                 self.handle_sent_file_download_actions(ui.ctx(), panel_id, pending.sent_file_actions);
+                            }
+                            if !pending.auto_save_candidates.is_empty() {
+                                self.handle_sent_file_auto_save_candidates(
+                                    ui.ctx(),
+                                    panel_id,
+                                    &pending.auto_save_candidates,
+                                );
                             }
                             if let Some(attachment) = pending.preview_attachment {
                                 self.open_composer_attachment_preview(ui.ctx(), panel_id, attachment);

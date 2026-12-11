@@ -51,8 +51,11 @@ impl SentFileFailure {
 /// Carries no handles and no local filesystem paths.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SentFileRowState {
-    /// Ready to download on click. `busy` is `true` when the engine queue was full on the last click.
-    Ready { busy: bool },
+    /// Ready to download on click.
+    ///
+    /// `busy` is `true` when the engine queue was full on the last manual click.
+    /// `known_size` carries the real byte size reported by `TOO_LARGE` after a quiet automatic-save refusal.
+    Ready { busy: bool, known_size: Option<u64> },
     /// Queued in the away client engine, waiting for `Started`.
     Waiting,
     /// Streaming bytes to disk.
@@ -107,12 +110,18 @@ fn format_mib_tenths(bytes: u64) -> String {
 fn sent_file_row_parts(embed: &Embed, state: &SentFileRowState) -> (String, Option<String>) {
     let file_name = sanitized_file_name(embed);
     let suffix = match state {
-        SentFileRowState::Ready { .. } => {
-            let fallback = sanitize_embed_display_text(&embed.fallback, MAX_EMBED_DISPLAY_TEXT_CHARS);
-            if fallback.is_empty() || fallback == file_name {
-                None
+        SentFileRowState::Ready { known_size, .. } => {
+            if let Some(bytes) = known_size
+                && *bytes > 0
+            {
+                Some(format!(" · {}", format_byte_size(*bytes)))
             } else {
-                Some(format!(" · {fallback}"))
+                let fallback = sanitize_embed_display_text(&embed.fallback, MAX_EMBED_DISPLAY_TEXT_CHARS);
+                if fallback.is_empty() || fallback == file_name {
+                    None
+                } else {
+                    Some(format!(" · {fallback}"))
+                }
             }
         }
         SentFileRowState::Waiting => Some(" · Waiting".to_owned()),
@@ -270,7 +279,7 @@ fn paint_sent_file_row_buttons(
     zoom: f32,
 ) -> Option<ConversationAction> {
     match state {
-        SentFileRowState::Ready { busy } => {
+        SentFileRowState::Ready { busy, .. } => {
             let a11y = format!("Download {file_name}");
             let hover = busy.then_some(BUSY_DOWNLOAD_HOVER_TEXT);
             row_action_button(ui, "Download", &a11y, btn_font, hover).then(|| {

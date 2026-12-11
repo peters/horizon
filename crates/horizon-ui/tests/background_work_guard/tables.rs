@@ -839,8 +839,8 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 199;
-pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 335;
+pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 200;
+pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 337;
 
 /// Wall-clock hits in the G3-guarded files that are not periodic starters of
 /// ticketed work: `(file, site, hits, reason)`. A periodic starter migrates to
@@ -1793,6 +1793,12 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
         "fn effective_prompt_detail_for_publish",
         4,
         "sync outbound prompt-detail republish rate limit",
+    ),
+    (
+        "crates/horizon-ui/src/app/sync/file_download/auto.rs",
+        "impl AutoSaveTracker / fn observe",
+        2,
+        "2 s live-observation age check for automatic sent-file save",
     ),
     (
         "crates/horizon-ui/src/app/sync/file_download/mod.rs",

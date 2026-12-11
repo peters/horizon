@@ -6,6 +6,7 @@
 //! terminal state. A read runs at most every [`INTERVAL`], and the worker asks
 //! for a repaint only when its read differs from the previous one.
 
+mod brief_source;
 mod worker;
 
 use std::collections::{HashMap, HashSet};
@@ -24,6 +25,7 @@ use horizon_core::{
 
 use crate::theme;
 
+pub(in crate::app) use self::brief_source::MirroredBrief;
 use self::worker::AttentionWorker;
 use super::HorizonApp;
 use super::panel_chrome::{ContextReadout, context_readouts};
@@ -825,27 +827,6 @@ impl HorizonApp {
     /// and watched remote agent `tmux` sessions attached via `PanelKind::Ssh`.
     pub(in crate::app) fn panel_attention_of(&self, panel: &horizon_core::Panel) -> Attention {
         self.panel_attention_and_since(panel).0
-    }
-
-    /// Cached in-memory agent brief looked up from disjoint sync and attention
-    /// references so panel-body render closures can borrow it without borrowing
-    /// `self.board`.
-    pub(in crate::app) fn panel_brief_by_parts<'a>(
-        sync: &'a super::sync::SyncController,
-        attention: &'a AttentionState,
-        panel_id: PanelId,
-        local_id: &str,
-    ) -> Option<&'a AgentBrief> {
-        if let Some(remote) = sync.remote_state(panel_id) {
-            return (!remote.brief.is_empty()).then_some(&remote.brief);
-        }
-        attention.brief(local_id).filter(|brief| !brief.is_empty())
-    }
-
-    /// Cached in-memory agent brief for `panel`, using synced values for a
-    /// mirrored panel on an away device.
-    pub(in crate::app) fn panel_brief(&self, panel: &horizon_core::Panel) -> Option<&AgentBrief> {
-        Self::panel_brief_by_parts(&self.sync, &self.attention, panel.id, &panel.local_id)
     }
 
     pub(in crate::app) fn panel_attention_and_since(&self, panel: &horizon_core::Panel) -> (Attention, i64) {

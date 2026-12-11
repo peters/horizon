@@ -9,6 +9,7 @@
 //! preservation and keyboard-ownership flags.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use egui::{Rect, Ui, Vec2, pos2};
 use horizon_conversation::{BlockId, ConversationDocument, StatusLine, WhySummary};
@@ -19,6 +20,14 @@ use super::super::HorizonApp;
 use super::layout::{panel_head_band_rect, panel_head_band_top};
 use crate::conversation_view::{BlockAlign, ConversationView, ScrollToBlock, why_strip};
 
+/// Remote conversation snapshot fields reused between Goal-row preparation and body paint.
+pub(super) struct PreparedRemoteDoc {
+    pub doc: Arc<ConversationDocument>,
+    pub stream_epoch: u64,
+    pub full_generation: u64,
+    pub unobserved_since: Option<Instant>,
+}
+
 /// Per-frame snapshot of whether [`HorizonApp::prepare_panel_goal_and_why`]
 /// already updated or snapshotted the panel's conversation document before
 /// deciding Goal-row suppression.
@@ -28,7 +37,7 @@ pub(super) enum PreparedConversationDoc {
     /// Local `panel.update_conversation` already ran once in this frame.
     LocalUpdated,
     /// Remote conversation snapshot was already read once in this frame.
-    RemoteSnapshot(Option<(Arc<ConversationDocument>, u64)>),
+    RemoteSnapshot(Option<PreparedRemoteDoc>),
 }
 
 /// Per-frame Goal-row suppression and Conversation body geometry handoff.
@@ -103,11 +112,16 @@ impl HorizonApp {
             let remote_doc = sub
                 .remote_conversation(&node_id, &remote_panel_id)
                 .and_then(|snap| match snap.status {
-                    RemoteConversationStatus::Document(doc) => Some((doc, snap.stream_epoch)),
+                    RemoteConversationStatus::Document(doc) => Some(PreparedRemoteDoc {
+                        doc,
+                        stream_epoch: snap.stream_epoch,
+                        full_generation: snap.full_generation,
+                        unobserved_since: snap.unobserved_since,
+                    }),
                     RemoteConversationStatus::Fallback(_) | RemoteConversationStatus::Loading => None,
                 });
-            let summary = remote_doc.as_ref().and_then(|(doc, stream_epoch)| {
-                let agent_active = doc.status.as_ref().is_some_and(StatusLine::is_active_work);
+            let summary = remote_doc.as_ref().and_then(|prepared| {
+                let agent_active = prepared.doc.status.as_ref().is_some_and(StatusLine::is_active_work);
                 let view = self
                     .panel_render_caches
                     .conversation_views
@@ -116,8 +130,8 @@ impl HorizonApp {
                 let resolved = view.why_strip_mut().resolve_remote_summary(
                     &node_id,
                     &remote_panel_id,
-                    *stream_epoch,
-                    doc,
+                    prepared.stream_epoch,
+                    &prepared.doc,
                     agent_active,
                 );
                 (!resolved.is_empty()).then_some(resolved)

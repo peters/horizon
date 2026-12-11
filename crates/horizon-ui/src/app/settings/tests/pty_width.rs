@@ -347,3 +347,53 @@ fn settings_window_open_and_closed_request_zero_idle_repaints_with_default_fixed
 
     end_board_programs(&mut app);
 }
+
+#[test]
+fn agents_section_renders_auto_save_files_only_when_conversation_view_on_and_persists() {
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    app.initial_pan_done = true;
+    app.root_viewport_stabilizer = None;
+    let viewport = [1440.0_f32, 1100.0];
+
+    assert!(
+        app.template_config.features.conversation_auto_save_files,
+        "conversation_auto_save_files must default to true"
+    );
+
+    app.toggle_settings();
+    if let Some(editor) = app.settings.as_mut() {
+        editor.active_tab = SettingsTab::Agents;
+    }
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let output = window_frame(&ctx, &mut app, viewport, Vec::new());
+
+    let why_label = find_text(&output, "Show why strip").expect("Show why strip row");
+    let auto_label =
+        find_text(&output, "Save sent files automatically").expect("Save sent files automatically row must render");
+    assert!(
+        auto_label.min.y > why_label.max.y,
+        "Save sent files automatically row must sit below Show why strip"
+    );
+
+    let auto_sw = find_switch_near_label(&output, "Save sent files automatically");
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(auto_sw));
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    assert!(!app.template_config.features.conversation_auto_save_files);
+    app.save_settings();
+    app.wait_for_settings_io();
+
+    let reloaded =
+        Config::load(Some(&app.config_path)).expect("reload store after turning off conversation_auto_save_files");
+    assert!(
+        !reloaded.features.conversation_auto_save_files,
+        "turning off Save sent files automatically must persist explicit false across reloads"
+    );
+
+    let conv_sw = find_switch_near_label(&output, "Conversation view for agent panels");
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(conv_sw));
+    let output_conv_off = window_frame(&ctx, &mut app, viewport, Vec::new());
+    assert!(
+        find_text(&output_conv_off, "Save sent files automatically").is_none(),
+        "Save sent files automatically must hide when conversation_view is off"
+    );
+}

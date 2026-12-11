@@ -39,6 +39,10 @@ pub struct FeaturesConfig {
     /// [`Self::conversation_view`] is enabled.
     #[serde(default = "default_true")]
     pub conversation_why_strip: bool,
+    /// Automatically save non-picture files that an agent sends to `Downloads/Horizon`
+    /// while a mirrored Conversation panel is open.
+    #[serde(default = "default_true")]
+    pub conversation_auto_save_files: bool,
     /// PTY sizing policy for agent panels when [`Self::conversation_view`] is enabled.
     #[serde(default)]
     pub conversation_pty_width: ConversationPtyWidthMode,
@@ -66,6 +70,7 @@ impl Default for FeaturesConfig {
             watch_machine_sessions: true,
             conversation_view: true,
             conversation_why_strip: true,
+            conversation_auto_save_files: true,
             conversation_pty_width: ConversationPtyWidthMode::default(),
             conversation_views: BTreeMap::new(),
         }
@@ -164,5 +169,22 @@ mod tests {
         let encoded = serde_yaml::to_string(&disabled).expect("serialize features");
         let reparsed: FeaturesConfig = serde_yaml::from_str(&encoded).expect("reparse features");
         assert!(!reparsed.conversation_why_strip);
+    }
+
+    #[test]
+    fn conversation_auto_save_files_defaults_to_true_and_round_trips_false() {
+        assert!(FeaturesConfig::default().conversation_auto_save_files);
+
+        let absent: FeaturesConfig = serde_yaml::from_str("conversation_view: true\n").expect("parse absent flag");
+        assert!(absent.conversation_auto_save_files);
+
+        let disabled: FeaturesConfig =
+            serde_yaml::from_str("conversation_view: true\nconversation_auto_save_files: false\n")
+                .expect("parse disabled flag");
+        assert!(!disabled.conversation_auto_save_files);
+
+        let encoded = serde_yaml::to_string(&disabled).expect("serialize features");
+        let reparsed: FeaturesConfig = serde_yaml::from_str(&encoded).expect("reparse features");
+        assert!(!reparsed.conversation_auto_save_files);
     }
 }

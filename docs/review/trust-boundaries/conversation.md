@@ -606,17 +606,28 @@ to a subscribed `DeviceRole::Full` away device. On a mirrored panel where the ho
 device holds `DeviceRole::Full`,
 `crates/horizon-ui/src/conversation_view/embed_download.rs` and
 `crates/horizon-ui/src/app/sync/file_download/` draw non-picture sent-file
-rows with a **Download** button. Both the file name and the size text come
-from untrusted transcript input and pass through
-`sanitize_embed_display_text`. This change guarantees that nothing is saved
-without a click on **Download**, nothing is opened without a click on
+rows with a **Download** button and, when
+`features.conversation_auto_save_files` (default `true`) is on, save newly
+arrived non-picture sent files up to `25 MiB` automatically while the
+Conversation view is open. The document, the asset text, the size text, the
+revision order, and the times of arrival all come from the home and are
+untrusted; both the file name and the size text pass through
+`sanitize_embed_display_text`. This change guarantees that no older row saves
+automatically (each full document is baselined and a delta is live only within
+`2 s` of `unobserved_since`), automatic saves are bounded to at most `20` files
+and `256 MiB` per panel in a run and `25 MiB` per file (enforced by the home
+through `max_bytes` and again by the save engine), every automatic-save failure
+is quiet and leaves **Download**, nothing is opened or run without a click on
 **Open**, the file name on disk comes only from the save engine
 (`sanitize_conversation_file_name`), the saved file has mode `0600` and no
 execute bit, and **Open** checks off the UI thread that the path is a regular
 file before calling `horizon_core::open_url`. This change does not guarantee
-what the default program of the system does with the content of the file, and
-the saved file has no quarantine mark. See
-`docs/review/trust-boundaries/sync-protocol.md`, `sync-hub.md`,
+what the default program of the system does with the content of the file; a
+home with **Full access** pairing can send up to those bounds of unwanted files
+into `Downloads/Horizon` while the Conversation view is open (the setting
+`features.conversation_auto_save_files` turns automatic save off), and Linux
+has no OS quarantine mark (macOS sets `com.apple.quarantine` on best effort).
+See `docs/review/trust-boundaries/sync-protocol.md`, `sync-hub.md`,
 `sync-publisher.md`, and `sync-subscriber.md`.
 
 ## Untrusted: composer input, dropped file names, and clipboard images

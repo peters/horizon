@@ -333,6 +333,7 @@ impl ConversationSubState {
         let prev_epoch = entry.stream_epoch();
         match entry.apply_full(msg) {
             Ok(true) => {
+                entry.note_applied(now);
                 let new_epoch = entry.stream_epoch();
                 if new_epoch != prev_epoch {
                     self.pictures.on_panel_epoch_changed(&key.0, &key.1, new_epoch);
@@ -364,6 +365,7 @@ impl ConversationSubState {
                 self.queue_resync(key, 0, 0, now);
             }
             Ok(DeltaApplyOutcome::Applied) => {
+                entry.note_applied(now);
                 let new_epoch = entry.stream_epoch();
                 if new_epoch != prev_epoch {
                     self.pictures.on_panel_epoch_changed(&key.0, &key.1, new_epoch);
@@ -390,6 +392,12 @@ impl ConversationSubState {
         self.states
             .get(&(node_id.to_owned(), panel_id.to_owned()))
             .map(RemoteConversationState::snapshot)
+    }
+
+    pub(super) fn mark_observed(&mut self, node_id: &str, panel_id: &str, stream_epoch: u64, revision: u64) {
+        if let Some(state) = self.states.get_mut(&(node_id.to_owned(), panel_id.to_owned())) {
+            state.mark_observed(stream_epoch, revision);
+        }
     }
 }
 
@@ -424,6 +432,14 @@ impl SyncSubscriber {
     #[must_use]
     pub fn remote_conversation(&self, node_id: &str, panel_id: &str) -> Option<RemoteConversationSnapshot> {
         self.0.lock().conversation.snapshot(node_id, panel_id)
+    }
+
+    /// Mark `(stream_epoch, revision)` of `(node_id, panel_id)` as observed by the view.
+    pub fn mark_conversation_observed(&self, node_id: &str, panel_id: &str, stream_epoch: u64, revision: u64) {
+        self.0
+            .lock()
+            .conversation
+            .mark_observed(node_id, panel_id, stream_epoch, revision);
     }
 }
 
@@ -942,5 +958,141 @@ mod tests {
                 run_interleave_trial(scenario_idx, trial, scenario, &mut rng, &caps, base_now);
             }
         }
+    }
+
+    #[test]
+    fn subscriber_notes_applied_timestamps_and_clears_only_on_matching_mark_observed() {
+        use horizon_sync_protocol::conversation_full_chunks_from_document;
+
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_secs(3);
+        let t2 = t0 + Duration::from_secs(5);
+        let caps = conversation_caps();
+        let mut st = ConversationSubState::default();
+        st.connected(true, &caps, false);
+        assert!(st.set_desired(vec![PanelRef {
+            node_id: "node-home".into(),
+            panel_id: "pa-1".into(),
+        }]));
+        let _ = st.take_outbound(t0);
+
+        let doc = horizon_conversation::ConversationDocument {
+            has_conversation_form: true,
+            blocks: Vec::new(),
+            status: None,
+            revision: 1,
+            agent_sent_files: Vec::new(),
+            permission_prompt: None,
+        };
+        let chunks = conversation_full_chunks_from_document("node-home", "pa-1", 0, 50, &doc).expect("chunks");
+        st.apply_full(chunks[0].clone(), t0);
+        let snap = st.snapshot("node-home", "pa-1").expect("snapshot");
+        assert_ne!(snap.full_generation, 0);
+        assert_eq!(snap.unobserved_since, Some(t0));
+
+        let delta2 = ConversationDelta {
+            node_id: "node-home".into(),
+            panel_id: "pa-1".into(),
+            subscriber_id: 0,
+            base_revision: 1,
+            revision: 2,
+            removed_block_ids: Vec::new(),
+            upsert_blocks: Vec::new(),
+            status: None,
+            stream_epoch: 50,
+            agent_sent_files: None,
+            ..Default::default()
+        };
+        st.apply_delta(delta2, t1);
+        let snap = st.snapshot("node-home", "pa-1").expect("snapshot");
+        assert_eq!(snap.unobserved_since, Some(t0));
+
+        // Stale mark_observed (revision 1 while revision 2 is held) leaves unobserved_since intact.
+        st.mark_observed("node-home", "pa-1", 50, 1);
+        assert_eq!(
+            st.snapshot("node-home", "pa-1").expect("snapshot").unobserved_since,
+            Some(t0)
+        );
+
+        // Matching mark_observed clears it.
+        st.mark_observed("node-home", "pa-1", 50, 2);
+        assert_eq!(
+            st.snapshot("node-home", "pa-1").expect("snapshot").unobserved_since,
+            None
+        );
+
+        // Subsequent delta records its own timestamp.
+        let delta3 = ConversationDelta {
+            node_id: "node-home".into(),
+            panel_id: "pa-1".into(),
+            subscriber_id: 0,
+            base_revision: 2,
+            revision: 3,
+            removed_block_ids: Vec::new(),
+            upsert_blocks: Vec::new(),
+            status: None,
+            stream_epoch: 50,
+            agent_sent_files: None,
+            ..Default::default()
+        };
+        st.apply_delta(delta3, t2);
+        assert_eq!(
+            st.snapshot("node-home", "pa-1").expect("snapshot").unobserved_since,
+            Some(t2)
+        );
+    }
+
+    #[test]
+    fn resubscribed_panel_gets_a_new_full_generation_for_the_same_stream_epoch() {
+        use horizon_sync_protocol::conversation_full_chunks_from_document;
+
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_secs(120);
+        let caps = conversation_caps();
+        let panel = || PanelRef {
+            node_id: "node-home".into(),
+            panel_id: "pa-1".into(),
+        };
+        let full = |revision: u64| {
+            let doc = horizon_conversation::ConversationDocument {
+                has_conversation_form: true,
+                blocks: Vec::new(),
+                status: None,
+                revision,
+                agent_sent_files: Vec::new(),
+                permission_prompt: None,
+            };
+            conversation_full_chunks_from_document("node-home", "pa-1", 0, 50, &doc).expect("chunks")[0].clone()
+        };
+
+        let mut st = ConversationSubState::default();
+        st.connected(true, &caps, false);
+        assert!(st.set_desired(vec![panel()]));
+        let _ = st.take_outbound(t0);
+        st.apply_full(full(10), t0);
+        let before = st.snapshot("node-home", "pa-1").expect("snapshot");
+        st.mark_observed("node-home", "pa-1", 50, 10);
+
+        // The panel leaves the subscription set (for example, it is not drawn) and comes back.
+        assert!(st.set_desired(Vec::new()));
+        let _ = st.take_outbound(t0);
+        assert!(st.snapshot("node-home", "pa-1").is_none());
+        assert!(st.set_desired(vec![panel()]));
+        let _ = st.take_outbound(t1);
+
+        // The home keeps stream epoch 50 and sends a full document with a later revision.
+        st.apply_full(full(15), t1);
+        let after = st.snapshot("node-home", "pa-1").expect("snapshot");
+        assert_eq!(after.stream_epoch, before.stream_epoch);
+        assert_ne!(after.full_generation, 0);
+        assert_ne!(after.full_generation, before.full_generation);
+
+        // A store change also drops the state; the next full document is again a new generation.
+        st.connected(true, &caps, true);
+        let _ = st.take_outbound(t1);
+        st.apply_full(full(15), t1);
+        let reconnected = st.snapshot("node-home", "pa-1").expect("snapshot");
+        assert_ne!(reconnected.full_generation, after.full_generation);
+        assert_ne!(reconnected.full_generation, before.full_generation);
     }
 }
