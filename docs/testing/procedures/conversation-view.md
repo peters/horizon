@@ -1114,7 +1114,7 @@ board for the run before and the run after.
   last line (`CONV-91`):
   1. Run
      `cargo nextest run --locked -p horizon-conversation --test code_fence_first_line`.
-     Result: all 9 tests pass.
+     Result: all 13 tests pass.
   2. Start the candidate binary on an isolated desktop with a private home and
      an agent session in the synthetic `tide-pool` folder.
   3. Ask the agent for code blocks covering:

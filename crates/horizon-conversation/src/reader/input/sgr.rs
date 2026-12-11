@@ -311,6 +311,10 @@ pub(crate) struct LineSgrSummary {
     pub prose_words: usize,
     pub default_words: usize,
     pub all_bold: bool,
+    pub uncolored_non_space: usize,
+    pub has_uncolored_code_syntax: bool,
+    pub ends_with_uncolored_sentence_stop: bool,
+    pub ends_with_uncolored_colon: bool,
 }
 
 /// Inspect foreground/background colors across up to `max_cols` display columns
@@ -339,6 +343,10 @@ pub(crate) fn inspect_line_runs_from(
     let mut in_word = false;
     let mut saw_non_space = false;
     let mut all_bold = true;
+    let mut uncolored_non_space = 0usize;
+    let mut has_uncolored_code_syntax = false;
+    let mut prev_was_non_space = false;
+    let mut last_non_space: Option<(char, bool)> = None;
 
     'runs: for run in &line.runs {
         if run.end <= skip_bytes {
@@ -348,6 +356,7 @@ pub(crate) fn inspect_line_runs_from(
         let Some(slice) = line.text.get(start..run.end) else {
             continue;
         };
+        let is_uncolored = run.fg == prose_color || run.fg == TerminalColor::DefaultForeground;
         for ch in slice.chars() {
             if is_zero_width(ch) {
                 continue;
@@ -371,19 +380,26 @@ pub(crate) fn inspect_line_runs_from(
                 }
             }
             in_word = letter;
-            if ch != ' ' {
+            if ch == ' ' {
+                prev_was_non_space = false;
+            } else {
                 saw_non_space = true;
                 if !run.attributes.contains(CellAttributes::BOLD) {
                     all_bold = false;
                 }
-            }
-            if ch != ' ' && run.fg != prose_color && run.fg != TerminalColor::DefaultForeground {
-                if first_extra.is_none() {
+                if is_uncolored {
+                    uncolored_non_space += 1;
+                    if matches!(ch, '=' | '{' | '}' | '[' | ']' | ';') || (ch == '(' && prev_was_non_space) {
+                        has_uncolored_code_syntax = true;
+                    }
+                } else if first_extra.is_none() {
                     first_extra = Some(run.fg);
                     extra_color_count = 1;
                 } else if first_extra != Some(run.fg) {
                     extra_color_count = 2;
                 }
+                last_non_space = Some((ch, is_uncolored));
+                prev_was_non_space = true;
             }
             col += width;
         }
@@ -391,6 +407,8 @@ pub(crate) fn inspect_line_runs_from(
 
     let is_full_row_band =
         col >= 20 && all_same_bg && first_bg.is_some_and(|bg| bg != TerminalColor::DefaultBackground);
+    let ends_with_uncolored_sentence_stop = matches!(last_non_space, Some(('.' | '?' | '!', true)));
+    let ends_with_uncolored_colon = matches!(last_non_space, Some((':', true)));
 
     LineSgrSummary {
         is_full_row_band,
@@ -398,6 +416,10 @@ pub(crate) fn inspect_line_runs_from(
         prose_words,
         default_words,
         all_bold: saw_non_space && all_bold,
+        uncolored_non_space,
+        has_uncolored_code_syntax,
+        ends_with_uncolored_sentence_stop,
+        ends_with_uncolored_colon,
     }
 }
 

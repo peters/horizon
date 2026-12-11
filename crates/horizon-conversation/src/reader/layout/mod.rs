@@ -206,6 +206,8 @@ struct CodeRunItem {
     marker_prefix: Option<usize>,
     color_count: usize,
     prose_words: usize,
+    is_code_colored: bool,
+    is_whole_row_colored: bool,
     is_blank: bool,
     is_answer: bool,
 }
@@ -217,10 +219,31 @@ fn agent_marker_prefix_len(line: &str) -> Option<usize> {
         .map(|prefix| prefix.len())
 }
 
+fn is_whole_row_code_colored(summary: &LineSgrSummary) -> bool {
+    let count = summary.extra_color_count;
+    count > 0
+        && !(summary.all_bold && count <= 1)
+        && summary.prose_words == 0
+        && summary.default_words == 0
+        && summary.uncolored_non_space == 0
+}
+
 fn is_code_colored(summary: &LineSgrSummary) -> bool {
     let count = summary.extra_color_count;
+    if count == 0 || (summary.all_bold && count <= 1) {
+        return false;
+    }
+    if is_whole_row_code_colored(summary) {
+        return true;
+    }
+    if summary.ends_with_uncolored_sentence_stop {
+        return false;
+    }
+    if summary.ends_with_uncolored_colon && !summary.has_uncolored_code_syntax {
+        return false;
+    }
     let prose_words = summary.prose_words.max(summary.default_words);
-    count > 0 && !(summary.all_bold && count <= 1) && (count >= 2 || prose_words < 3)
+    prose_words == 0 || (count >= 2 && prose_words < 3) || (prose_words < 3 && summary.has_uncolored_code_syntax)
 }
 
 #[derive(Default)]
@@ -235,14 +258,21 @@ impl CodeRunState {
         let colored_count = self
             .items
             .iter()
-            .filter(|item| !item.is_blank && item.color_count > 0)
+            .filter(|item| !item.is_blank && item.is_code_colored)
             .count();
         colored_count >= 2
-            || self.items.iter().any(|item| {
-                !item.is_blank
-                    && ((item.color_count >= 2 && item.prose_words < 3)
-                        || (item.color_count >= 1 && item.prose_words == 0))
-            })
+            || self
+                .items
+                .iter()
+                .any(|item| !item.is_blank && item.is_code_colored && item.color_count >= 2 && item.prose_words < 3)
+    }
+
+    fn can_bridge_blank(&self) -> bool {
+        self.is_confirmed()
+            || self
+                .items
+                .iter()
+                .any(|item| !item.is_blank && item.is_whole_row_colored)
     }
 
     fn last_idx(&self) -> Option<usize> {
@@ -262,7 +292,7 @@ impl CodeRunState {
             || self
                 .items
                 .iter()
-                .any(|item| !item.is_blank && item.color_count >= 2 && item.prose_words < 3);
+                .any(|item| !item.is_blank && item.is_code_colored && item.color_count >= 2 && item.prose_words < 3);
         if should_mark {
             let indent = self
                 .items
@@ -294,11 +324,14 @@ impl CodeRunState {
         let prose_words = summary.map_or(0, |s| s.prose_words.max(s.default_words));
         let is_heading_styled = summary.is_some_and(|s| s.all_bold && s.extra_color_count <= 1);
         let colored = summary.is_some_and(is_code_colored);
+        let whole_row_colored = summary.is_some_and(is_whole_row_code_colored);
         let item = CodeRunItem {
             idx,
             marker_prefix: None,
             color_count: count,
             prose_words,
+            is_code_colored: colored,
+            is_whole_row_colored: whole_row_colored,
             is_blank: false,
             is_answer,
         };
@@ -311,22 +344,37 @@ impl CodeRunState {
             return;
         }
 
+        let marker_unconfirmed =
+            self.items.first().is_some_and(|first| first.marker_prefix.is_some()) && !self.is_confirmed();
+
         if self.pending_blanks.is_empty() {
-            if (count > 0 && !is_heading_styled) || (is_answer && self.last_is_answer() && self.is_confirmed()) {
+            let accept_colored = if marker_unconfirmed {
+                colored
+            } else {
+                count > 0 && !is_heading_styled
+            };
+            if accept_colored || (is_answer && self.last_is_answer() && self.is_confirmed()) {
                 self.items.push(item);
                 if count > 0 {
                     self.block_indent = Some(self.block_indent.map_or(line_indent, |b| b.min(line_indent)));
                 }
             } else {
                 self.flush(out, in_code);
+                if marker_unconfirmed && count > 0 && !is_heading_styled {
+                    self.items.push(item);
+                    self.block_indent = Some(line_indent);
+                }
             }
-        } else if is_answer && (colored || self.block_indent.is_some_and(|b| line_indent > b)) {
+        } else if is_answer && (colored || (self.is_confirmed() && self.block_indent.is_some_and(|b| line_indent > b)))
+        {
             for blank_idx in self.pending_blanks.drain(..) {
                 self.items.push(CodeRunItem {
                     idx: blank_idx,
                     marker_prefix: None,
                     color_count: 0,
                     prose_words: 0,
+                    is_code_colored: false,
+                    is_whole_row_colored: false,
                     is_blank: true,
                     is_answer: true,
                 });
@@ -399,6 +447,8 @@ fn classify_marker_code_line(
         marker_prefix: Some(marker_len),
         color_count: summary.extra_color_count,
         prose_words,
+        is_code_colored: true,
+        is_whole_row_colored: is_whole_row_code_colored(&summary),
         is_blank: false,
         is_answer: true,
     })
@@ -440,7 +490,7 @@ fn mark_code(
         let line_indent = line.len() - body.len();
         let Some(head) = body.chars().next() else {
             after_codex_hook_indent = None;
-            if run.last_is_answer() && run.is_confirmed() {
+            if run.last_is_answer() && run.can_bridge_blank() {
                 run.pending_blanks.push(i);
             } else {
                 run.flush(&mut out, &mut in_code);

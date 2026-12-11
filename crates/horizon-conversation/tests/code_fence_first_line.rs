@@ -814,3 +814,201 @@ fn person_block_with_fence_followed_by_agent_code_block() {
         assert_eq!(paragraph_text(&turns[0][1]), "Summed all three values.");
     }
 }
+
+fn styled_person_line(kind: AgentKind, text: &str) -> String {
+    match kind {
+        AgentKind::Claude => format!("\x1b[0;38;5;246;48;5;237m❯ \x1b[0;38;5;231;48;5;237m{text}\x1b[0m"),
+        _ => format!("\x1b[1;2m› \x1b[0m{text}"),
+    }
+}
+
+#[test]
+fn marker_prose_with_inline_code_span_stays_paragraph_in_both_readers() {
+    for (kind, marker) in [(AgentKind::Claude, "●"), (AgentKind::Codex, "•")] {
+        let raw_lines = vec![
+            styled_person_line(kind, "Update config."),
+            String::new(),
+            format!("\x1b[0;38;5;231m{marker}\x1b[0m Updated \x1b[0;38;5;153mconfig.rs\x1b[0m:"),
+            "  \x1b[0;38;5;153mmax_retries\x1b[0m now defaults to 5.".to_owned(),
+            "  The old value caused early timeouts.".to_owned(),
+        ];
+        let input = TerminalLines::from_raw_lines(1, &raw_lines);
+        let doc = build(kind, &input, None);
+        let turns = agent_nodes(&doc);
+        assert_eq!(turns.len(), 1, "{kind:?}: expected 1 agent turn");
+        assert!(
+            turns[0].iter().all(|node| !matches!(node, Node::Code { .. })),
+            "{kind:?}: prose with inline code span must stay Paragraph, got {:?}",
+            turns[0]
+        );
+        let paged = build_paged_document(kind, &input, 4);
+        assert_eq!(paged.to_document().blocks, doc.blocks, "{kind:?}: paged parity");
+
+        // Marker sentence with one inline code span and no trailing punctuation.
+        let no_punct_lines = vec![
+            styled_person_line(kind, "Check config."),
+            String::new(),
+            format!("\x1b[0;38;5;231m{marker}\x1b[0m Check \x1b[0;38;5;153mconfig.rs\x1b[0m next"),
+            "  \x1b[0;38;5;153mmax_retries\x1b[0m now defaults to 5.".to_owned(),
+            "  The old value caused early timeouts.".to_owned(),
+        ];
+        let no_punct_doc = build(kind, &TerminalLines::from_raw_lines(1, &no_punct_lines), None);
+        let no_punct_turns = agent_nodes(&no_punct_doc);
+        assert_eq!(no_punct_turns.len(), 1, "{kind:?} no-punct: expected 1 agent turn");
+        assert!(
+            no_punct_turns[0].iter().all(|node| !matches!(node, Node::Code { .. })),
+            "{kind:?} no-punct: prose with inline span must stay Paragraph, got {:?}",
+            no_punct_turns[0]
+        );
+    }
+}
+
+#[test]
+fn marker_prose_with_multiple_inline_spans_and_solo_span_stay_paragraph() {
+    for (kind, marker) in [(AgentKind::Claude, "●"), (AgentKind::Codex, "•")] {
+        let cases: &[(&str, Vec<String>)] = &[
+            (
+                "two_same_color_spans",
+                vec![
+                    styled_person_line(kind, "Compare keys."),
+                    String::new(),
+                    format!(
+                        "\x1b[0;38;5;231m{marker}\x1b[0m Changed \x1b[0;38;5;153mfoo\x1b[0m to \x1b[0;38;5;153mbar\x1b[0m."
+                    ),
+                    "  \x1b[0;38;5;153mbar\x1b[0m is used by all callers.".to_owned(),
+                    "  No migration step is required.".to_owned(),
+                ],
+            ),
+            (
+                "two_distinct_color_spans_sentence",
+                vec![
+                    styled_person_line(kind, "Compare keys."),
+                    String::new(),
+                    format!("\x1b[0;38;5;231m{marker}\x1b[0m Replaced \x1b[0;36mfoo\x1b[0m with \x1b[0;33mbar\x1b[0m."),
+                    "  All existing callers still work.".to_owned(),
+                ],
+            ),
+            (
+                "solo_inline_span_alone",
+                vec![
+                    styled_person_line(kind, "Which command?"),
+                    String::new(),
+                    format!("\x1b[0;38;5;231m{marker}\x1b[0m \x1b[0;38;5;153mcargo test\x1b[0m"),
+                ],
+            ),
+            (
+                "solo_inline_span_with_uncolored_prose",
+                vec![
+                    styled_person_line(kind, "Which command?"),
+                    String::new(),
+                    format!("\x1b[0;38;5;231m{marker}\x1b[0m \x1b[0;38;5;153mcargo test\x1b[0m"),
+                    "  This runs the full test suite.".to_owned(),
+                ],
+            ),
+            (
+                "solo_inline_span_with_inline_prose",
+                vec![
+                    styled_person_line(kind, "Which command?"),
+                    String::new(),
+                    format!("\x1b[0;38;5;231m{marker}\x1b[0m \x1b[0;38;5;153mcargo test\x1b[0m"),
+                    "  \x1b[0;38;5;153mmax_retries\x1b[0m now defaults to 5.".to_owned(),
+                    "  The old value caused early timeouts.".to_owned(),
+                ],
+            ),
+        ];
+
+        for (label, raw_lines) in cases {
+            let doc = build(kind, &TerminalLines::from_raw_lines(1, raw_lines), None);
+            let turns = agent_nodes(&doc);
+            assert_eq!(turns.len(), 1, "{kind:?} {label}: expected 1 agent turn");
+            assert!(
+                turns[0].iter().all(|node| !matches!(node, Node::Code { .. })),
+                "{kind:?} {label}: must stay Paragraph, got {:?}",
+                turns[0]
+            );
+        }
+    }
+}
+
+#[test]
+fn marker_sentence_ending_in_colon_followed_by_code_block_splits_cleanly() {
+    for (kind, marker) in [(AgentKind::Claude, "●"), (AgentKind::Codex, "•")] {
+        for with_blank in [false, true] {
+            let mut raw_lines = vec![
+                styled_person_line(kind, "Show the update."),
+                String::new(),
+                format!("\x1b[0;38;5;231m{marker}\x1b[0m Updated \x1b[0;38;5;153mconfig.rs\x1b[0m:"),
+            ];
+            if with_blank {
+                raw_lines.push(String::new());
+            }
+            raw_lines.extend([
+                "  \x1b[0;38;5;12mpub\x1b[0m \x1b[0;38;5;12mfn\x1b[0m \x1b[0;38;5;3mmax_retries\x1b[0m() -> \x1b[0;2;38;5;6mu32\x1b[0m {".to_owned(),
+                "      \x1b[0;38;5;2m5\x1b[0m".to_owned(),
+                "  }".to_owned(),
+            ]);
+
+            let doc = build(kind, &TerminalLines::from_raw_lines(1, &raw_lines), None);
+            let turns = agent_nodes(&doc);
+            assert_eq!(turns.len(), 1, "{kind:?} blank={with_blank}: expected 1 agent turn");
+            assert_eq!(
+                turns[0].len(),
+                2,
+                "{kind:?} blank={with_blank}: expected [Paragraph, Code], got {:?}",
+                turns[0]
+            );
+            assert_eq!(paragraph_text(&turns[0][0]), "Updated config.rs:");
+            match &turns[0][1] {
+                Node::Code { text, .. } => {
+                    assert_eq!(text, "pub fn max_retries() -> u32 {\n    5\n}");
+                }
+                other => panic!("{kind:?} blank={with_blank}: expected Code second, got {other:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn indented_prose_with_inline_spans_does_not_confirm_code_run() {
+    for (kind, marker) in [(AgentKind::Claude, "●"), (AgentKind::Codex, "•")] {
+        // Single indented prose row carrying multiple inline spans followed by uncolored indented prose
+        // must stay Paragraph (never Node::Code).
+        let multi_span_row = vec![
+            styled_person_line(kind, "Explain settings."),
+            String::new(),
+            format!("\x1b[0;38;5;231m{marker}\x1b[0m Summary of the configuration changes:"),
+            String::new(),
+            "  The \x1b[0;36mmax_retries\x1b[0m and \x1b[0;33mtimeout_ms\x1b[0m values were updated.".to_owned(),
+            "  Existing callers keep working without edits.".to_owned(),
+        ];
+        let multi_doc = build(kind, &TerminalLines::from_raw_lines(1, &multi_span_row), None);
+        let multi_turns = agent_nodes(&multi_doc);
+        assert_eq!(multi_turns.len(), 1, "{kind:?} multi-span: expected 1 agent turn");
+        assert!(
+            multi_turns[0].iter().all(|node| !matches!(node, Node::Code { .. })),
+            "{kind:?} multi-span: indented prose with multiple inline spans must stay Paragraph, got {:?}",
+            multi_turns[0]
+        );
+
+        // Two indented prose rows that each carry only an inline code span must not confirm a code run
+        // that absorbs a following uncolored indented prose row.
+        let two_span_rows = vec![
+            styled_person_line(kind, "Explain settings."),
+            String::new(),
+            format!("\x1b[0;38;5;231m{marker}\x1b[0m Summary of the configuration changes:"),
+            String::new(),
+            "  The \x1b[0;38;5;153mmax_retries\x1b[0m setting now defaults to 5.".to_owned(),
+            "  The \x1b[0;38;5;153mtimeout_ms\x1b[0m value was raised to 3000.".to_owned(),
+            "  Existing callers keep working without edits.".to_owned(),
+        ];
+        let two_doc = build(kind, &TerminalLines::from_raw_lines(1, &two_span_rows), None);
+        let two_turns = agent_nodes(&two_doc);
+        assert_eq!(two_turns.len(), 1, "{kind:?} two-span: expected 1 agent turn");
+        assert_eq!(
+            paragraph_text(two_turns[0].last().expect("non-empty turn")),
+            "Existing callers keep working without edits.",
+            "{kind:?} two-span: uncolored prose row after inline-span rows must stay Paragraph, got {:?}",
+            two_turns[0]
+        );
+    }
+}
