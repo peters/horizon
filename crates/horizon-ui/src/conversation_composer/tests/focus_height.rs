@@ -12,11 +12,9 @@ use horizon_conversation::{
     Question, QuestionOption,
 };
 
-use super::super::focus_height::{
-    FIELD_LINE_HEIGHT, FOCUSED_MIN_FIELD_HEIGHT, MAX_FIELD_HEIGHT, MAX_PANEL_HEIGHT_SHARE, REST_FIELD_HEIGHT,
-};
+use super::super::focus_height::MAX_PANEL_HEIGHT_SHARE;
 use super::super::{
-    ComposerFrameLayout, ComposerLayoutInput, ComposerOutput, ComposerProps, ComposerWidgetState, show,
+    ComposerFrameLayout, ComposerLayoutInput, ComposerOutput, ComposerProps, ComposerWidgetState, FieldText, show,
 };
 use super::run_frame;
 use crate::conversation_view::{ConversationView, ConversationViewOptions};
@@ -129,191 +127,215 @@ fn rect_eq(a: Rect, b: Rect) -> bool {
         && (a.max.y - b.max.y).abs() < 0.01
 }
 
+const TEST_BODY_SIZES: [f32; 2] = [15.0, 18.0];
+
 #[test]
 fn focus_in_focus_out_and_blur_with_draft_in_dark_and_light() {
-    for theme in [ResolvedTheme::Dark, ResolvedTheme::Light] {
-        let _guard = with_theme(theme);
-        let ctx = egui::Context::default();
-        let mut clock = 0.0;
-        let mut state = ComposerWidgetState::new();
-        state.release_focus(&ctx);
-        let mut props = ComposerProps::new("focus_in_out");
-        props.active = false;
-        props.panel_height = Some(600.0);
+    for body_size in TEST_BODY_SIZES {
+        let field_text = FieldText::for_body_size(body_size);
+        let rest_h = field_text.line_height;
+        let focused_min_h = 3.0 * field_text.line_height;
+        for theme in [ResolvedTheme::Dark, ResolvedTheme::Light] {
+            let _guard = with_theme(theme);
+            let ctx = egui::Context::default();
+            let mut clock = 0.0;
+            let mut state = ComposerWidgetState::new();
+            state.release_focus(&ctx);
+            let mut props = ComposerProps::new("focus_in_out");
+            props.active = false;
+            props.panel_height = Some(800.0);
+            props.field_text = field_text;
 
-        // At rest (unfocused, empty): 1 line and zero repaint scheduled once settled.
-        let (rest, rest_delay) = settle_frames(&ctx, &mut clock, [720.0, 600.0], &mut state, &props);
-        assert!(
-            (rest.field_height - REST_FIELD_HEIGHT).abs() < 0.5,
-            "{theme:?}: expected rest height {REST_FIELD_HEIGHT}, got {}",
-            rest.field_height
-        );
-        assert!(!rest.has_focus);
-        assert!(!rest.is_scrolling);
-        assert_eq!(rest_delay, Duration::MAX, "{theme:?}: idle unfocused must not repaint");
+            // At rest (unfocused, empty): 1 line and zero repaint scheduled once settled.
+            let (rest, rest_delay) = settle_frames(&ctx, &mut clock, [720.0, 800.0], &mut state, &props);
+            assert!(
+                (rest.field_height - rest_h).abs() < 0.5,
+                "{theme:?} body={body_size}: expected rest height {rest_h}, got {}",
+                rest.field_height
+            );
+            assert!(!rest.has_focus);
+            assert!(!rest.is_scrolling);
+            assert_eq!(rest_delay, Duration::MAX, "{theme:?}: idle unfocused must not repaint");
 
-        // Focus in: grows immediately to 3 lines on the first focused frame (no animation loop).
-        props.active = true;
-        state.request_focus();
-        clock += 0.25;
-        let (focused, _) =
-            run_frame_with_repaint(&ctx, input_at(clock, [720.0, 600.0], Vec::new()), &mut state, &props);
-        assert!(focused.has_focus);
-        assert!(
-            (focused.field_height - FOCUSED_MIN_FIELD_HEIGHT).abs() < 0.5,
-            "{theme:?}: expected focused min {FOCUSED_MIN_FIELD_HEIGHT}, got {}",
-            focused.field_height
-        );
-        let (_, focused_delay) = settle_frames(&ctx, &mut clock, [720.0, 600.0], &mut state, &props);
-        assert!(
-            !focused_delay.is_zero(),
-            "{theme:?}: settled focused composer must not spin immediate repaints"
-        );
-        let rest_btn_h = rest.primary_button_rect.expect("rest btn").height();
-        let focused_btn_h = focused.primary_button_rect.expect("focused btn").height();
-        assert!(
-            (rest_btn_h - focused_btn_h).abs() < 0.5,
-            "{theme:?}: action row height must stay fixed"
-        );
+            // Focus in: grows immediately to 3 lines on the first focused frame (no animation loop).
+            props.active = true;
+            state.request_focus();
+            clock += 0.25;
+            let (focused, _) =
+                run_frame_with_repaint(&ctx, input_at(clock, [720.0, 800.0], Vec::new()), &mut state, &props);
+            assert!(focused.has_focus);
+            assert!(
+                (focused.field_height - focused_min_h).abs() < 0.5,
+                "{theme:?} body={body_size}: expected focused min {focused_min_h}, got {}",
+                focused.field_height
+            );
+            let (_, focused_delay) = settle_frames(&ctx, &mut clock, [720.0, 800.0], &mut state, &props);
+            assert!(
+                !focused_delay.is_zero(),
+                "{theme:?}: settled focused composer must not spin immediate repaints"
+            );
+            let rest_btn_h = rest.primary_button_rect.expect("rest btn").height();
+            let focused_btn_h = focused.primary_button_rect.expect("focused btn").height();
+            assert!(
+                (rest_btn_h - focused_btn_h).abs() < 0.5,
+                "{theme:?}: action row height must stay fixed"
+            );
 
-        // Focus out while empty: returns immediately to 1 line and stops repainting.
-        state.release_focus(&ctx);
-        props.active = false;
-        clock += 0.25;
-        let (blurred_now, _) =
-            run_frame_with_repaint(&ctx, input_at(clock, [720.0, 600.0], Vec::new()), &mut state, &props);
-        assert!(
-            (blurred_now.field_height - REST_FIELD_HEIGHT).abs() < 0.5,
-            "{theme:?}: empty blur must return immediately to 1 line, got {}",
-            blurred_now.field_height
-        );
-        let (blurred_empty, empty_delay) = settle_frames(&ctx, &mut clock, [720.0, 600.0], &mut state, &props);
-        assert!(!blurred_empty.has_focus);
-        assert_eq!(empty_delay, Duration::MAX, "{theme:?}: settled blur must not repaint");
+            // Focus out while empty: returns immediately to 1 line and stops repainting.
+            state.release_focus(&ctx);
+            props.active = false;
+            clock += 0.25;
+            let (blurred_now, _) =
+                run_frame_with_repaint(&ctx, input_at(clock, [720.0, 800.0], Vec::new()), &mut state, &props);
+            assert!(
+                (blurred_now.field_height - rest_h).abs() < 0.5,
+                "{theme:?} body={body_size}: empty blur must return immediately to 1 line, got {}",
+                blurred_now.field_height
+            );
+            let (blurred_empty, empty_delay) = settle_frames(&ctx, &mut clock, [720.0, 800.0], &mut state, &props);
+            assert!(!blurred_empty.has_focus);
+            assert_eq!(empty_delay, Duration::MAX, "{theme:?}: settled blur must not repaint");
 
-        // Focus in, write 1-line draft, then blur: keeps grown 3-line height.
-        props.active = true;
-        state.request_focus();
-        state.draft.set_text("keep this draft").expect("valid");
-        let _ = settle_frames(&ctx, &mut clock, [720.0, 600.0], &mut state, &props);
-        state.release_focus(&ctx);
-        props.active = false;
-        let (blurred_draft, draft_delay) = settle_frames(&ctx, &mut clock, [720.0, 600.0], &mut state, &props);
-        assert!(!blurred_draft.has_focus);
-        assert!(
-            (blurred_draft.field_height - FOCUSED_MIN_FIELD_HEIGHT).abs() < 0.5,
-            "{theme:?}: blur with 1-line draft must keep grown height {FOCUSED_MIN_FIELD_HEIGHT}, got {}",
-            blurred_draft.field_height
-        );
-        assert_eq!(
-            draft_delay,
-            Duration::MAX,
-            "{theme:?}: blurred draft must settle with zero repaints"
-        );
+            // Focus in, write 1-line draft, then blur: keeps grown 3-line height.
+            props.active = true;
+            state.request_focus();
+            state.draft.set_text("keep this draft").expect("valid");
+            let _ = settle_frames(&ctx, &mut clock, [720.0, 800.0], &mut state, &props);
+            state.release_focus(&ctx);
+            props.active = false;
+            let (blurred_draft, draft_delay) = settle_frames(&ctx, &mut clock, [720.0, 800.0], &mut state, &props);
+            assert!(!blurred_draft.has_focus);
+            assert!(
+                (blurred_draft.field_height - focused_min_h).abs() < 0.5,
+                "{theme:?} body={body_size}: blur with 1-line draft must keep grown height {focused_min_h}, got {}",
+                blurred_draft.field_height
+            );
+            assert_eq!(
+                draft_delay,
+                Duration::MAX,
+                "{theme:?}: blurred draft must settle with zero repaints"
+            );
 
-        // Blur with 5-line draft: keeps full 5-line height.
-        state.draft.set_text("1\n2\n3\n4\n5").expect("valid");
-        let (blurred_five, _) = settle_frames(&ctx, &mut clock, [720.0, 600.0], &mut state, &props);
-        assert!(
-            (blurred_five.field_height - 5.0 * FIELD_LINE_HEIGHT).abs() < 0.5,
-            "{theme:?}: blur with 5-line draft must keep 5 lines, got {}",
-            blurred_five.field_height
-        );
+            // Blur with 5-line draft: keeps full 5-line height.
+            state.draft.set_text("1\n2\n3\n4\n5").expect("valid");
+            let (blurred_five, _) = settle_frames(&ctx, &mut clock, [720.0, 800.0], &mut state, &props);
+            assert!(
+                (blurred_five.field_height - 5.0 * field_text.line_height).abs() < 0.5,
+                "{theme:?} body={body_size}: blur with 5-line draft must keep 5 lines, got {}",
+                blurred_five.field_height
+            );
 
-        // Clear draft while unfocused: collapses back to 1 line.
-        state.draft.text.clear();
-        let (collapsed, collapsed_delay) = settle_frames(&ctx, &mut clock, [720.0, 600.0], &mut state, &props);
-        assert!(
-            (collapsed.field_height - REST_FIELD_HEIGHT).abs() < 0.5,
-            "{theme:?}: cleared unfocused field must return to 1 line, got {}",
-            collapsed.field_height
-        );
-        assert_eq!(
-            collapsed_delay,
-            Duration::MAX,
-            "{theme:?}: collapsed unfocused field must not repaint"
-        );
+            // Clear draft while unfocused: collapses back to 1 line.
+            state.draft.text.clear();
+            let (collapsed, collapsed_delay) = settle_frames(&ctx, &mut clock, [720.0, 800.0], &mut state, &props);
+            assert!(
+                (collapsed.field_height - rest_h).abs() < 0.5,
+                "{theme:?} body={body_size}: cleared unfocused field must return to 1 line, got {}",
+                collapsed.field_height
+            );
+            assert_eq!(
+                collapsed_delay,
+                Duration::MAX,
+                "{theme:?}: collapsed unfocused field must not repaint"
+            );
+        }
     }
 }
 
 #[test]
 fn draft_grows_to_panel_share_and_eight_line_maximum_then_scrolls() {
-    let ctx = egui::Context::default();
-    let mut state = ComposerWidgetState::new();
-    let mut props = ComposerProps::new("draft_max");
-    props.panel_height = Some(600.0);
+    for body_size in TEST_BODY_SIZES {
+        let field_text = FieldText::for_body_size(body_size);
+        let max_h = 8.0 * field_text.line_height;
+        let ctx = egui::Context::default();
+        let mut state = ComposerWidgetState::new();
+        let mut props = ComposerProps::new("draft_max");
+        props.panel_height = Some(800.0);
+        props.field_text = field_text;
 
-    // Tall panel: 5 lines -> 105 pt, 8 lines -> 168 pt (not scrolling), 9 lines -> 168 pt (scrolling).
-    state.draft.set_text("1\n2\n3\n4\n5").expect("valid");
-    let five = run_frame(&ctx, input_with_size([720.0, 600.0], Vec::new()), &mut state, &props);
-    assert!((five.field_height - 5.0 * FIELD_LINE_HEIGHT).abs() < 0.5);
-    assert!(!five.is_scrolling);
+        // Tall panel (800 pt): 5 lines -> 5 * lh, 8 lines -> 8 * lh (not scrolling), 9 lines -> 8 * lh (scrolling).
+        state.draft.set_text("1\n2\n3\n4\n5").expect("valid");
+        let five = run_frame(&ctx, input_with_size([720.0, 800.0], Vec::new()), &mut state, &props);
+        assert!((five.field_height - 5.0 * field_text.line_height).abs() < 0.5);
+        assert!(!five.is_scrolling);
 
-    let eight_lines = (1..=8).map(|n| format!("Line {n}")).collect::<Vec<_>>().join("\n");
-    state.draft.set_text(eight_lines).expect("valid");
-    let eight = run_frame(&ctx, input_with_size([720.0, 600.0], Vec::new()), &mut state, &props);
-    assert!((eight.field_height - MAX_FIELD_HEIGHT).abs() < 0.5);
-    assert!(!eight.is_scrolling);
+        let eight_lines = (1..=8).map(|n| format!("Line {n}")).collect::<Vec<_>>().join("\n");
+        state.draft.set_text(eight_lines).expect("valid");
+        let eight = run_frame(&ctx, input_with_size([720.0, 800.0], Vec::new()), &mut state, &props);
+        assert!((eight.field_height - max_h).abs() < 0.5);
+        assert!(!eight.is_scrolling);
 
-    let nine_lines = (1..=9).map(|n| format!("Line {n}")).collect::<Vec<_>>().join("\n");
-    state.draft.set_text(nine_lines).expect("valid");
-    let nine = run_frame(&ctx, input_with_size([720.0, 600.0], Vec::new()), &mut state, &props);
-    assert!((nine.field_height - MAX_FIELD_HEIGHT).abs() < 0.5);
-    assert!(nine.is_scrolling, "9 lines on tall panel must scroll");
+        let nine_lines = (1..=9).map(|n| format!("Line {n}")).collect::<Vec<_>>().join("\n");
+        state.draft.set_text(nine_lines).expect("valid");
+        let nine = run_frame(&ctx, input_with_size([720.0, 800.0], Vec::new()), &mut state, &props);
+        assert!((nine.field_height - max_h).abs() < 0.5);
+        assert!(nine.is_scrolling, "body={body_size}: 9 lines on tall panel must scroll");
 
-    // Medium panel (350 pt): capped at 30% (105 pt = 5 lines); 6 lines scrolls.
-    props.panel_height = Some(350.0);
-    state.draft.set_text("1\n2\n3\n4\n5").expect("valid");
-    let med_five = run_frame(&ctx, input_with_size([720.0, 350.0], Vec::new()), &mut state, &props);
-    assert!((med_five.field_height - 350.0 * MAX_PANEL_HEIGHT_SHARE).abs() < 0.5);
-    assert!(!med_five.is_scrolling);
+        // Medium panel sized so 30% share equals 5 lines; 6 lines scrolls.
+        let five_lines_h = 5.0 * field_text.line_height;
+        let medium_h = five_lines_h / MAX_PANEL_HEIGHT_SHARE;
+        props.panel_height = Some(medium_h);
+        state.draft.set_text("1\n2\n3\n4\n5").expect("valid");
+        let med_five = run_frame(&ctx, input_with_size([720.0, medium_h], Vec::new()), &mut state, &props);
+        assert!((med_five.field_height - five_lines_h).abs() < 0.5);
+        assert!(!med_five.is_scrolling);
 
-    state.draft.set_text("1\n2\n3\n4\n5\n6").expect("valid");
-    let med_six = run_frame(&ctx, input_with_size([720.0, 350.0], Vec::new()), &mut state, &props);
-    assert!((med_six.field_height - 350.0 * MAX_PANEL_HEIGHT_SHARE).abs() < 0.5);
-    assert!(med_six.is_scrolling, "6 lines on 350 pt panel must scroll");
+        state.draft.set_text("1\n2\n3\n4\n5\n6").expect("valid");
+        let med_six = run_frame(&ctx, input_with_size([720.0, medium_h], Vec::new()), &mut state, &props);
+        assert!((med_six.field_height - five_lines_h).abs() < 0.5);
+        assert!(
+            med_six.is_scrolling,
+            "body={body_size}: 6 lines on medium panel must scroll"
+        );
+    }
 }
 
 #[test]
 fn very_short_panel_clamps_focused_and_draft_height_safely() {
-    for theme in [ResolvedTheme::Dark, ResolvedTheme::Light] {
-        let _guard = with_theme(theme);
-        let ctx = egui::Context::default();
-        let mut state = ComposerWidgetState::new();
-        state.release_focus(&ctx);
-        let mut props = ComposerProps::new("short_panel");
-        props.active = false;
-        props.panel_height = Some(140.0);
+    for body_size in TEST_BODY_SIZES {
+        let field_text = FieldText::for_body_size(body_size);
+        let rest_h = field_text.line_height;
+        let focused_min_h = 3.0 * field_text.line_height;
+        for theme in [ResolvedTheme::Dark, ResolvedTheme::Light] {
+            let _guard = with_theme(theme);
+            let ctx = egui::Context::default();
+            let mut state = ComposerWidgetState::new();
+            state.release_focus(&ctx);
+            let mut props = ComposerProps::new("short_panel");
+            props.active = false;
+            props.panel_height = Some(140.0);
+            props.field_text = field_text;
 
-        let expected_cap = 140.0 * MAX_PANEL_HEIGHT_SHARE; // 42.0 < 63.0 focused min
-        let rest = run_frame(&ctx, input_with_size([500.0, 140.0], Vec::new()), &mut state, &props);
-        assert!((rest.field_height - REST_FIELD_HEIGHT).abs() < 0.5);
-        assert!(!rest.is_scrolling);
+            let expected_cap = 140.0 * MAX_PANEL_HEIGHT_SHARE;
+            let rest = run_frame(&ctx, input_with_size([500.0, 140.0], Vec::new()), &mut state, &props);
+            assert!((rest.field_height - rest_h).abs() < 0.5);
+            assert!(!rest.is_scrolling);
 
-        props.active = true;
-        state.request_focus();
-        let focused = run_frame(&ctx, input_with_size([500.0, 140.0], Vec::new()), &mut state, &props);
-        assert!(
-            (focused.field_height - expected_cap).abs() < 0.5,
-            "{theme:?}: very short panel must clamp focused height to {expected_cap}, got {}",
-            focused.field_height
-        );
-        assert!(focused.field_height < FOCUSED_MIN_FIELD_HEIGHT);
-        assert!(
-            !focused.is_scrolling,
-            "empty focused field on short panel must not scroll"
-        );
+            props.active = true;
+            state.request_focus();
+            let focused = run_frame(&ctx, input_with_size([500.0, 140.0], Vec::new()), &mut state, &props);
+            assert!(
+                (focused.field_height - expected_cap).abs() < 0.5,
+                "{theme:?} body={body_size}: very short panel must clamp focused height to {expected_cap}, got {}",
+                focused.field_height
+            );
+            assert!(focused.field_height < focused_min_h);
+            assert!(
+                !focused.is_scrolling,
+                "empty focused field on short panel must not scroll"
+            );
 
-        state.draft.set_text("1\n2\n3\n4\n5").expect("valid");
-        let draft = run_frame(&ctx, input_with_size([500.0, 140.0], Vec::new()), &mut state, &props);
-        assert!((draft.field_height - expected_cap).abs() < 0.5);
-        assert!(draft.is_scrolling);
+            state.draft.set_text("1\n2\n3\n4\n5").expect("valid");
+            let draft = run_frame(&ctx, input_with_size([500.0, 140.0], Vec::new()), &mut state, &props);
+            assert!((draft.field_height - expected_cap).abs() < 0.5);
+            assert!(draft.is_scrolling);
 
-        // Degenerate tiny panel (40 pt) floors safely at 1 line.
-        props.panel_height = Some(40.0);
-        let tiny = run_frame(&ctx, input_with_size([500.0, 140.0], Vec::new()), &mut state, &props);
-        assert!((tiny.field_height - REST_FIELD_HEIGHT).abs() < 0.5);
-        assert!(tiny.is_scrolling);
+            // Degenerate tiny panel (40 pt) floors safely at 1 line.
+            props.panel_height = Some(40.0);
+            let tiny = run_frame(&ctx, input_with_size([500.0, 140.0], Vec::new()), &mut state, &props);
+            assert!((tiny.field_height - rest_h).abs() < 0.5);
+            assert!(tiny.is_scrolling);
+        }
     }
 }
 
@@ -362,6 +384,7 @@ fn run_split_frame_with(
                         panel_height: body.height(),
                         composer_width: body.width(),
                         file_drop_hovered: props.file_drop_hovered,
+                        field_text: props.field_text,
                     },
                 );
                 let reserved_h = (planned.predicted_composer_height + TOP_GAP + BOTTOM_MARGIN).min(body.height());
@@ -650,9 +673,9 @@ fn press_release_on_stop_and_send_never_moves_control_mid_click() {
                 // After release, unfocused empty composer settles cleanly back to 1 line.
                 let after = run_frame(&ctx, input_with_size([720.0, 600.0], Vec::new()), &mut state, &props);
                 let expected_after = if start_focused {
-                    FOCUSED_MIN_FIELD_HEIGHT
+                    3.0 * props.field_text.line_height
                 } else {
-                    REST_FIELD_HEIGHT
+                    props.field_text.line_height
                 };
                 assert!((after.field_height - expected_after).abs() < 0.5);
             }
@@ -766,38 +789,43 @@ impl SplitHarness {
 
 #[test]
 fn unfocused_pending_focus_request_has_stable_split_and_zero_repaints_over_sixty_frames() {
-    let mut h = SplitHarness::new(101, 20);
-    assert!(h.composer.wants_focus());
-    let mut props = ComposerProps::new("pending_unfocused");
-    props.active = false;
+    for body_size in TEST_BODY_SIZES {
+        let field_text = FieldText::for_body_size(body_size);
+        let rest_h = field_text.line_height;
+        let mut h = SplitHarness::new(101, 20);
+        assert!(h.composer.wants_focus());
+        let mut props = ComposerProps::new("pending_unfocused");
+        props.active = false;
+        props.field_text = field_text;
 
-    let first = h.step([744.0, 560.0], Vec::new(), &mut props);
-    assert!(h.composer.wants_focus() && !first.output.has_focus);
-    assert!((first.planned.field.height - REST_FIELD_HEIGHT).abs() < 0.01);
-    assert!((first.output.field_height - first.planned.field.height).abs() < 0.01);
-    assert!((first.actual_reserved - first.reserved_h).abs() < 0.5);
-    assert!((first.body_rect.max.y - first.comp_rect.max.y - 12.0).abs() < 0.5);
+        let first = h.step([744.0, 560.0], Vec::new(), &mut props);
+        assert!(h.composer.wants_focus() && !first.output.has_focus);
+        assert!((first.planned.field.height - rest_h).abs() < 0.01);
+        assert!((first.output.field_height - first.planned.field.height).abs() < 0.01);
+        assert!((first.actual_reserved - first.reserved_h).abs() < 0.5);
+        assert!((first.body_rect.max.y - first.comp_rect.max.y - 12.0).abs() < 0.5);
 
-    // Let ConversationView finish measuring initial blocks, then assert 60 zero-repaint idle frames.
-    let settled = h.settle_view([744.0, 560.0], &mut props);
-    assert_eq!(settled.repaint_delay, Duration::MAX, "view must settle within 8 frames");
-    for frame_idx in 0..60 {
-        let res = h.step([744.0, 560.0], Vec::new(), &mut props);
-        assert!(h.composer.wants_focus() && !res.output.has_focus);
-        assert!((res.planned.field.height - REST_FIELD_HEIGHT).abs() < 0.01);
-        assert!((res.output.field_height - res.planned.field.height).abs() < 0.01);
-        assert!((res.actual_reserved - res.reserved_h).abs() < 0.5);
-        assert!(rect_eq(res.conv_rect, settled.conv_rect), "split moved on {frame_idx}");
-        assert!(rect_eq(res.comp_rect, settled.comp_rect), "comp moved on {frame_idx}");
-        assert_eq!(
-            res.repaint_delay,
-            Duration::MAX,
-            "idle repaint on frame {frame_idx}: causes={:?}",
-            h.ctx.repaint_causes()
-        );
+        // Let ConversationView finish measuring initial blocks, then assert 60 zero-repaint idle frames.
+        let settled = h.settle_view([744.0, 560.0], &mut props);
+        assert_eq!(settled.repaint_delay, Duration::MAX, "view must settle within 8 frames");
+        for frame_idx in 0..60 {
+            let res = h.step([744.0, 560.0], Vec::new(), &mut props);
+            assert!(h.composer.wants_focus() && !res.output.has_focus);
+            assert!((res.planned.field.height - rest_h).abs() < 0.01);
+            assert!((res.output.field_height - res.planned.field.height).abs() < 0.01);
+            assert!((res.actual_reserved - res.reserved_h).abs() < 0.5);
+            assert!(rect_eq(res.conv_rect, settled.conv_rect), "split moved on {frame_idx}");
+            assert!(rect_eq(res.comp_rect, settled.comp_rect), "comp moved on {frame_idx}");
+            assert_eq!(
+                res.repaint_delay,
+                Duration::MAX,
+                "idle repaint on frame {frame_idx}: causes={:?}",
+                h.ctx.repaint_causes()
+            );
+        }
+        assert_eq!(h.composer.reservation_settle_repaint_count(), 0);
+        assert_eq!(h.composer.field_settle_repaint_count(), 0);
     }
-    assert_eq!(h.composer.reservation_settle_repaint_count(), 0);
-    assert_eq!(h.composer.field_settle_repaint_count(), 0);
 }
 
 fn assert_card_and_overlay_transitions(h: &mut SplitHarness) {
@@ -920,9 +948,11 @@ fn wrapped_lines_ime_preedit_attachments_and_cards_agree_same_frame_and_bound_re
     props.active = true;
     props.live_agent = false;
     let exited_before = h.composer.reservation_settle_repaint_count();
+    let rest_h = props.field_text.line_height;
+    let focused_min_h = 3.0 * props.field_text.line_height;
     for idx in 0..10 {
         let exited = h.step([640.0, 560.0], Vec::new(), &mut props);
-        assert!((exited.output.field_height - REST_FIELD_HEIGHT).abs() < 0.01);
+        assert!((exited.output.field_height - rest_h).abs() < 0.01);
         assert!((exited.output.field_height - exited.planned.field.height).abs() < 0.01);
         assert!((exited.actual_reserved - exited.reserved_h).abs() < 0.5);
         assert_eq!(exited.repaint_delay, Duration::MAX, "exited idle repaint on {idx}");
@@ -942,7 +972,7 @@ fn wrapped_lines_ime_preedit_attachments_and_cards_agree_same_frame_and_bound_re
     assert!((preedit_frame.actual_reserved - preedit_frame.reserved_h).abs() < 0.5);
     assert!(h.composer.field_settle_repaint_count() - field_before <= 1);
     let grown = h.step([280.0, 560.0], Vec::new(), &mut props);
-    assert!(grown.output.field_height > FOCUSED_MIN_FIELD_HEIGHT);
+    assert!(grown.output.field_height > focused_min_h);
     assert!((grown.output.field_height - grown.planned.field.height).abs() < 0.01);
     assert!((grown.actual_reserved - grown.reserved_h).abs() < 0.5);
     let settles_settled = h.composer.field_settle_repaint_count();

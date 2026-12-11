@@ -1,4 +1,5 @@
 mod drops;
+mod field_text;
 mod focus_height;
 mod key_sequences;
 mod model_picker;
@@ -14,10 +15,8 @@ use horizon_conversation::{
     AgentState, AssetRef, ComposerAction, ComposerAttachment, ComposerLimits, Question, QuestionOption,
 };
 
-use super::{
-    ComposerDropRefusal, ComposerOutput, ComposerProps, ComposerWidgetState, DroppedFileOffer, max_field_height, paint,
-    show,
-};
+use super::focus_height::MAX_FIELD_LINES;
+use super::{ComposerDropRefusal, ComposerOutput, ComposerProps, ComposerWidgetState, DroppedFileOffer, paint, show};
 use crate::test_egui::{DiscardTextures as _, with_theme};
 use crate::theme::ResolvedTheme;
 
@@ -187,7 +186,8 @@ fn field_grows_up_to_eight_lines_then_scrolls() {
     let twelve_lines = (1..=12).map(|n| format!("Line {n}")).collect::<Vec<_>>().join("\n");
     state.draft.set_text(twelve_lines).expect("valid");
     let twelve = run_frame(&ctx, RawInput::default(), &mut state, &props);
-    assert!(twelve.field_height <= max_field_height());
+    let max_h = f32::from(u8::try_from(MAX_FIELD_LINES).expect("<= 8")) * props.field_text.line_height;
+    assert!(twelve.field_height <= max_h);
     assert!(twelve.field_height > four.field_height);
     assert!(twelve.is_scrolling);
 }
@@ -470,7 +470,7 @@ fn renders_in_night_and_day_themes_with_attachments_and_question() {
         props.question = Some(&question);
 
         let out = run_frame(&ctx, RawInput::default(), &mut state, &props);
-        assert!(out.field_height >= 21.0);
+        assert!(out.field_height >= props.field_text.line_height);
     }
 }
 

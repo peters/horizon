@@ -459,14 +459,18 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 
 ### 6.4 Composer
 
-- **CV-30** Examine the composer in the dark theme and the light theme:
+- **CV-30** Examine the composer in the dark theme and the light theme at view
+  widths 476 points (15-point body, 22.5-point line) and 936 points (18-point
+  body, 27-point line):
   1. Remove keyboard focus from the empty field.
-     Result: the field is 1 line tall (`21` points) and does not repaint when
-     idle.
+     Result: the hint text has the same size as the conversation text above it.
+     The field is 1 line tall (`22.5` points at 476 points wide; `27` points at
+     936 points wide) and does not repaint when idle. The buttons, tiles, chips,
+     and hint row keep their size.
   2. Click the field.
-     Result: the field grows at once to 3 lines (`63` points) with no animation
-     loop. The action row stays fixed, and the transcript stays at the last
-     line.
+     Result: the field grows at once to 3 lines (`67.5` points at 476 points
+     wide; `81` points at 936 points wide) with no animation loop. The action
+     row stays fixed, and the transcript stays at the last line.
   3. Scroll the transcript up.
      Result: the transcript stays at that scroll position.
   4. Remove keyboard focus from the field.
@@ -476,18 +480,20 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: the field grows to 3 lines, and the visible transcript text does
      not jump.
   6. Type five lines with `Shift+Enter`.
-     Result: the field grows to 5 lines.
+     Result: the typed text has the same size as the conversation text above it,
+     and the field grows to 5 lines.
   7. Remove keyboard focus from the field.
      Result: the field keeps its 5-line height.
   8. Click the field.
      Result: the field keeps its 5-line height.
   9. Type four more lines with `Shift+Enter`.
-     Result: the field stops at 8 lines (`168` points) and scrolls inside.
+     Result: the field stops at 8 lines (`180` points at 476 points wide; `216`
+     points at 936 points wide) and scrolls inside.
   10. Press `Enter`.
       Result: Horizon sends the message, and the field returns to 3 lines.
   11. Remove keyboard focus from the field.
       Result: the field returns at once to 1 line.
-  12. Resize the panel to 250 points in height.
+  12. Resize the panel to 140 points in height at the 18-point text size.
       Result: the panel stays open with the transcript and composer in view.
   13. Click the field.
       Result: the field height clamps to 30 % of the panel body height. The
@@ -501,6 +507,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       interrupts the agent.
   16. Move the pointer across the unfocused composer without a click.
       Result: Horizon runs no continuous repaint once the pointer stops.
+  17. With two lines of text in the field, widen the panel from 600 to 900
+      points.
+      Result: the field text changes size three times together with the
+      conversation text, wraps again at each new size, and the first visible
+      block of the conversation stays the first visible block.
 - **CV-31** Send one line, then three lines. Result: in the Terminal view, the
   agent got the one line, and then the three lines as one paste.
 - **CV-32** Attach a PNG with the picker, drop a PDF on the panel and paste an

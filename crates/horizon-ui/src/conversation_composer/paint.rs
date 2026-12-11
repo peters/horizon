@@ -22,8 +22,37 @@ pub(super) const COMPOSER_MARGIN: Margin = Margin {
     bottom: 8,
 };
 pub(super) const SECTION_GAP: f32 = 8.0;
-pub(super) const FIELD_FONT_SIZE: f32 = 14.0;
-pub(super) const FIELD_LINE_HEIGHT: f32 = 21.0;
+
+/// The text of the composer field for one frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FieldText {
+    pub size: f32,
+    pub line_height: f32,
+}
+
+impl FieldText {
+    pub const DEFAULT: Self = Self {
+        size: 14.0,
+        line_height: 21.0,
+    };
+
+    #[must_use]
+    pub fn for_body_size(body_size: f32) -> Self {
+        let size = if body_size.is_finite() && body_size >= 8.0 {
+            body_size
+        } else {
+            Self::DEFAULT.size
+        };
+        let line_height = (1.5 * size * 2.0).round() / 2.0;
+        Self { size, line_height }
+    }
+}
+
+impl Default for FieldText {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
 
 pub(super) const TILE_SIZE: f32 = 56.0;
 const TILE_RADIUS: u8 = 10;
