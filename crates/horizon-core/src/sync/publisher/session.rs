@@ -336,6 +336,21 @@ pub(super) fn handle_conversation_inbound(ctx: &mut SessionCtx<'_>, payload: &En
             ctx.rt.conversation.handle_picture_cancel(&ctx.cfg.node_id, cancel);
             true
         }
+        EnvelopePayload::ConversationFileRequest(req) if ctx.rt.conversation_files_usable => {
+            handle_conversation_file_request(ctx, req)
+        }
+        EnvelopePayload::ConversationFileChunkAck(ack) if ctx.rt.conversation_files_usable => {
+            let next = ctx
+                .rt
+                .conversation
+                .handle_file_chunk_ack(&ctx.cfg.node_id, ack, Instant::now());
+            next.into_iter().all(|p| send_payload(ctx.ws, p).is_ok())
+        }
+        EnvelopePayload::ConversationFileCancel(cancel) if ctx.rt.conversation_files_usable => {
+            tracing::debug!(request_id = cancel.request_id, "home received conversation file cancel");
+            ctx.rt.conversation.handle_file_cancel(&ctx.cfg.node_id, cancel);
+            true
+        }
         _ => true,
     }
 }
@@ -369,6 +384,32 @@ pub(super) fn handle_conversation_picture_request(ctx: &mut SessionCtx<'_>, req:
         ctx.rt
             .conversation
             .handle_picture_request(&ctx.cfg.node_id, req, &panels, Some(Arc::clone(ctx.sync_wake)));
+    immediate.into_iter().all(|p| send_payload(ctx.ws, p).is_ok())
+}
+
+pub(super) fn handle_conversation_file_request(
+    ctx: &mut SessionCtx<'_>,
+    req: &horizon_sync_protocol::ConversationFileRequest,
+) -> bool {
+    tracing::debug!(
+        request_id = req.request_id,
+        panel_id = %req.panel_id,
+        stream_epoch = req.stream_epoch,
+        revision = req.revision,
+        block_id = req.block_id,
+        embed_index = req.embed_index,
+        max_bytes = req.max_bytes,
+        "home received conversation file request"
+    );
+    let cat = ctx.slot.catalog_lock().clone();
+    let panels = cat.as_ref().map(super::clamp_panels).unwrap_or_default();
+    let immediate = ctx.rt.conversation.handle_file_request(
+        &ctx.cfg.node_id,
+        req,
+        &panels,
+        Some(Arc::clone(ctx.sync_wake)),
+        Instant::now(),
+    );
     immediate.into_iter().all(|p| send_payload(ctx.ws, p).is_ok())
 }
 

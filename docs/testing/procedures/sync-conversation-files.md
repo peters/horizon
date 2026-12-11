@@ -13,17 +13,18 @@ owner: peters
 ## 1. Purpose
 
 This procedure proves that the wire messages of `conversation-files-v1` obey
-their limits. `conversation-files-v1` is the transfer of a file that an agent
-sent in a conversation, from a home to an away device.
+their limits, and that a home serves only a file that an agent sent in a
+conversation and that passes the home checks. `conversation-files-v1` is the
+transfer of such a file from a home to an away device.
 
 ## 2. Applicability
 
-- Candidate: any build that changes the `conversation-files-v1` wire types or
-  their sanitizers.
+- Candidate: any build that changes the `conversation-files-v1` wire types,
+  their sanitizers, or the home file service.
 - Platforms: Linux and macOS. The tasks are automated checks.
-- This procedure does not test: the home file checks, the hub relay, the away
-  device, or a transfer between two computers. No build handles these
-  messages yet. The change that adds each part adds its tasks to this
+- This procedure does not test: the hub relay, the away device, or a transfer
+  between two computers. No hub relays these messages yet, so no away device
+  can start a transfer. The change that adds each part adds its tasks to this
   procedure.
 
 ## 3. Equipment and preconditions
@@ -69,10 +70,55 @@ sent in a conversation, from a home to an away device.
 
    Result: All tests pass.
 
+### 5.3 CONVO-FILE-03: Home file checks
+
+1. Run the unit tests of the home file service:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- sync_conversation_file
+   ```
+
+   Result: Nine tests run and all pass.
+
+2. Read the names of the tests in the output.
+
+   Result: The output shows a test for each of these: a file of one chunk at
+   the exact size limit, a file of more than one chunk with one ack for each
+   chunk, the refusals by document identity, the groups of the refuse list,
+   the refusals by the file checks (refuse list, owner, sizes), the idle and
+   total timeouts, the ends of a transfer (cancel, unsubscribe, reset, new
+   stream epoch, rate limit), a file that changes size between chunks, and a
+   peer without the capability.
+
+### 5.4 CONVO-FILE-04: Capability of the home and of the away desktop
+
+1. Run the capability tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- hello_capabilities
+   ```
+
+   Result: All tests pass. `node_hello_capabilities_retains_every_baseline_and_optional_token`
+   shows that a home declares `conversation-files-v1`.
+   `sub_hello_capabilities_leave_conversation_files_to_the_home` shows that an
+   away desktop does not declare it.
+
+### 5.5 CONVO-FILE-05: Thread of the file work
+
+1. Run the background work guard:
+
+   ```bash
+   cargo nextest run --locked -p horizon-ui --test background_work_guard
+   ```
+
+   Result: All tests pass. The table of the guard has an entry for
+   `ConversationFileService` with the class `NotWindow`: the file work of the
+   home does not run on the thread of a window.
+
 ## 6. Pass criteria
 
-- Each test of task 5.1 and task 5.2 passes.
-- The six tests of task 5.1 are in the output of step 1.
+- Each test of task 5.1 to task 5.5 passes.
+- The six tests of task 5.1 and the nine tests of task 5.3 are in the output.
 
 ## 7. Cleanup
 

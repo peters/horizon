@@ -1,5 +1,6 @@
 //! Home conversation publisher and away conversation receiver state for `conversation-v1`.
 
+mod files;
 mod pictures;
 mod publisher;
 mod receiver;

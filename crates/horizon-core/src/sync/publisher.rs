@@ -19,10 +19,11 @@ use horizon_sync_protocol::{
     InputStatus, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES, MAX_SYNC_PANELS_PER_WORKSPACE,
     MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary, NodePublish, PanelFileChunk,
     PanelFileChunkAck, PanelFileDiscard, PanelKind, PanelSummary, PanelSyncCursor, PendingRestart, Pong, Welcome,
-    WorkspaceSummary, clamp_machine_timestamp_ms, conversation_pictures_usable_on_connection,
-    conversation_usable_on_connection, decode_and_sanitize_envelope, effective_client_input_ttl_ms,
-    evaluate_node_input, sanitize_agent_context, sanitize_brief_field, sanitize_label, sanitize_path_display,
-    sanitize_prompt_detail, sanitize_prompt_tool, validate_machine_name, validate_machine_session, validate_sync_id,
+    WorkspaceSummary, clamp_machine_timestamp_ms, conversation_files_usable_on_connection,
+    conversation_pictures_usable_on_connection, conversation_usable_on_connection, decode_and_sanitize_envelope,
+    effective_client_input_ttl_ms, evaluate_node_input, sanitize_agent_context, sanitize_brief_field, sanitize_label,
+    sanitize_path_display, sanitize_prompt_detail, sanitize_prompt_tool, validate_machine_name,
+    validate_machine_session, validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
@@ -114,6 +115,7 @@ struct PublisherRuntime {
     conversation: ConversationPublisher,
     conversation_usable: bool,
     conversation_pictures_usable: bool,
+    conversation_files_usable: bool,
     panel_files: PanelFileNodeService,
     folder_lists: FolderListNodeService,
     repo_clones: RepoCloneNodeService,
@@ -136,6 +138,8 @@ impl PublisherRuntime {
         self.conversation_usable = conversation_usable_on_connection(enable_conversation_sync, &welcome.capabilities);
         self.conversation_pictures_usable =
             conversation_pictures_usable_on_connection(enable_conversation_sync, &welcome.capabilities);
+        self.conversation_files_usable =
+            conversation_files_usable_on_connection(enable_conversation_sync, &welcome.capabilities);
         self.encode_budget.reset();
         self.panel_files.clear();
         self.folder_lists.clear();
@@ -349,6 +353,7 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<Publish
                 rt.conversation.reset();
                 rt.conversation_usable = false;
                 rt.conversation_pictures_usable = false;
+                rt.conversation_files_usable = false;
                 rt.encode_budget.reset();
                 slot.set_online(false);
                 let _ = ws.close(None);
@@ -578,7 +583,10 @@ impl SessionCtx<'_> {
                             | EnvelopePayload::ConversationUnsubscribe(_)
                             | EnvelopePayload::ConversationResync(_)
                             | EnvelopePayload::ConversationPictureRequest(_)
-                            | EnvelopePayload::ConversationPictureCancel(_)),
+                            | EnvelopePayload::ConversationPictureCancel(_)
+                            | EnvelopePayload::ConversationFileRequest(_)
+                            | EnvelopePayload::ConversationFileChunkAck(_)
+                            | EnvelopePayload::ConversationFileCancel(_)),
                         ) => session::handle_conversation_inbound(self, &payload),
                         Some(EnvelopePayload::Error(err)) => {
                             let is_mismatch = err.code == "identity_mismatch";

@@ -1,9 +1,9 @@
 mod deferred;
+mod files;
 mod pictures;
 #[cfg(test)]
 mod test_support;
 
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -18,11 +18,13 @@ use horizon_sync_protocol::{
 };
 
 use self::deferred::DeferredSubscribes;
+use self::files::effective_asset_source;
 use self::pictures::PictureStampInput;
 #[cfg(test)]
 pub(crate) use self::test_support::SyntheticPanelState;
+use super::files::{ConversationFilePolicy, ConversationFileService};
 use super::pictures::{ConversationPictureService, PanelPictureStamps};
-use crate::conversation_assets::{PanelConversationAssetSource, PanelUploadScope};
+use crate::conversation_assets::PanelConversationAssetSource;
 use crate::panel::PanelId;
 use crate::panel::conversation::{
     BuildOutcome, BuildRequest, CONVERSATION_MIN_BUILD_INTERVAL, ConversationScrollTracker, ConversationWorker,
@@ -311,11 +313,14 @@ pub(crate) struct ConversationPublisher {
     subscriptions_per_subscriber: HashMap<u64, usize>,
     deferred: DeferredSubscribes,
     pictures: ConversationPictureService,
+    files: ConversationFileService,
     upload_policy: Option<PanelFilePolicy>,
 }
 
 impl ConversationPublisher {
     pub(crate) fn set_upload_policy(&mut self, policy: PanelFilePolicy) {
+        self.files
+            .set_policy(ConversationFilePolicy::from_panel_file_policy(&policy));
         self.upload_policy = Some(policy);
     }
 
@@ -329,7 +334,7 @@ impl ConversationPublisher {
     }
 
     pub(crate) fn has_active_subscriptions(&self) -> bool {
-        !self.panels.is_empty() || self.pictures.has_pending_work()
+        !self.panels.is_empty() || self.pictures.has_pending_work() || self.files.has_pending_work()
     }
 
     fn record_sub(&mut self, subscriber_id: u64) {
@@ -358,6 +363,7 @@ impl ConversationPublisher {
         if let Some(removed) = self.panels.remove(pid) {
             self.panel_order.retain(|id| id != pid);
             self.pictures.cancel_panel(pid);
+            self.files.cancel_panel(pid);
             if let Some(worker) = &self.worker {
                 worker.cancel_panel(removed.worker_id);
             }
@@ -383,6 +389,7 @@ impl ConversationPublisher {
         self.subscriptions_per_subscriber.clear();
         self.deferred.clear();
         self.pictures.reset();
+        self.files.reset();
     }
 
     pub(crate) fn handle_subscribe(
@@ -492,6 +499,7 @@ impl ConversationPublisher {
         self.deferred.remove(unsub.subscriber_id, &unsub.panel_id);
         self.pictures
             .cancel_subscriber_panel(unsub.subscriber_id, &unsub.panel_id);
+        self.files.cancel_subscriber_panel(unsub.subscriber_id, &unsub.panel_id);
         let (removed_sub, remove_panel) = if let Some(state) = self.panels.get_mut(&unsub.panel_id) {
             let removed_sub = state.subscribers.remove(&unsub.subscriber_id).is_some();
             (removed_sub, state.subscribers.is_empty())
@@ -553,14 +561,17 @@ impl ConversationPublisher {
         wake: &RepaintHook,
         now: Instant,
     ) -> (Vec<EnvelopePayload>, Option<Instant>) {
-        if self.panels.is_empty() && !self.pictures.has_pending_work() {
+        if self.panels.is_empty() && !self.pictures.has_pending_work() && !self.files.has_pending_work() {
             return (Vec::new(), None);
         }
         let panel_map: HashMap<&str, &SyncPanelRegistration> =
             panels.iter().map(|p| (p.summary.panel_id.as_str(), *p)).collect();
         let mut picture_out = self.poll_picture_results(node_id, &panel_map, now);
+        let mut file_out = self.files.poll(now);
+        let mut next_wake: Option<Instant> = self.files.next_deadline();
         if self.panels.is_empty() {
-            return (picture_out, None);
+            picture_out.append(&mut file_out);
+            return (picture_out, next_wake);
         }
         let _ = self.ensure_worker();
 
@@ -572,7 +583,6 @@ impl ConversationPublisher {
 
         let mut fallbacks_out = Vec::new();
         let mut data_out = Vec::new();
-        let mut next_wake: Option<Instant> = None;
         let mut closed_panels = Vec::new();
 
         for pid in &order {
@@ -598,6 +608,8 @@ impl ConversationPublisher {
                 &mut data_out,
                 &mut next_wake,
             );
+            let current_epoch = state.stream_epoch;
+            self.files.cancel_panel_stale_epoch(pid, current_epoch);
         }
 
         for pid in closed_panels {
@@ -605,37 +617,15 @@ impl ConversationPublisher {
         }
         self.shutdown_worker_if_idle();
 
-        // Emit terminal fallbacks (including PanelClosed) ahead of data frames and picture chunks.
+        if let Some(file_due) = self.files.next_deadline() {
+            next_wake = Some(next_wake.map_or(file_due, |prev| prev.min(file_due)));
+        }
+        // Emit terminal fallbacks (including PanelClosed) ahead of data frames and file/picture chunks.
         fallbacks_out.extend(data_out);
         fallbacks_out.append(&mut picture_out);
+        fallbacks_out.append(&mut file_out);
         (fallbacks_out, next_wake)
     }
-}
-
-pub(super) fn effective_asset_source<'a>(
-    upload_policy: Option<&PanelFilePolicy>,
-    node_id: &str,
-    reg: &'a SyncPanelRegistration,
-) -> Cow<'a, PanelConversationAssetSource> {
-    if !reg.conversation_assets.allow_local_resolution {
-        return Cow::Borrowed(&reg.conversation_assets);
-    }
-    let Some(policy) = upload_policy else {
-        return Cow::Borrowed(&reg.conversation_assets);
-    };
-    if reg
-        .conversation_assets
-        .panel_upload
-        .as_ref()
-        .is_some_and(|scope| scope.matches_policy(policy, node_id, &reg.summary.panel_id))
-    {
-        return Cow::Borrowed(&reg.conversation_assets);
-    }
-    let upload = PanelUploadScope::from_policy(policy, node_id, &reg.summary.panel_id);
-    if reg.conversation_assets.panel_upload == upload {
-        return Cow::Borrowed(&reg.conversation_assets);
-    }
-    Cow::Owned(reg.conversation_assets.clone().with_panel_upload(upload))
 }
 
 #[allow(clippy::too_many_arguments)]
