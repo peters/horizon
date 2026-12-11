@@ -421,6 +421,7 @@ impl ConversationView {
             column_width,
             pixels_per_point,
             expanded,
+            options.lane_rows,
             metrics,
         );
 
@@ -471,6 +472,7 @@ impl ConversationView {
                     column_width,
                     metrics,
                     tool_expanded: expanded,
+                    lane_rows: options.lane_rows,
                     pool: &mut pool,
                     embed_painter: &mut sizing_embed,
                     actions: &mut dummy_actions,

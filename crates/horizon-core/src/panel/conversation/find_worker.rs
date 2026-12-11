@@ -14,7 +14,7 @@ use super::worker::{CONVERSATION_WORKER_QUEUE_LIMIT, RepaintHook};
 use crate::panel::PanelId;
 
 #[cfg(test)]
-type CountFn = Arc<dyn Fn(&ConversationDocument, &FindQuery) -> FindCounts + Send + Sync>;
+type CountFn = Arc<dyn Fn(&ConversationDocument, &FindQuery, bool) -> FindCounts + Send + Sync>;
 
 /// Request submitted to [`ConversationFindWorker`] to count matches in a
 /// [`ConversationDocument`].
@@ -23,6 +23,7 @@ pub struct FindRequest {
     pub request_seq: u64,
     pub document: Arc<ConversationDocument>,
     pub query: FindQuery,
+    pub lane_rows: bool,
     pub reply_tx: Sender<FindOutcome>,
     pub repaint: Option<RepaintHook>,
 }
@@ -267,13 +268,13 @@ fn worker_loop(shared: &WorkerShared) {
         let counts = {
             #[cfg(test)]
             if let Some(custom) = &shared.custom_count_fn {
-                custom(&req.document, &req.query)
+                custom(&req.document, &req.query, req.lane_rows)
             } else {
-                count_matches(&req.document, &req.query)
+                count_matches(&req.document, &req.query, req.lane_rows)
             }
             #[cfg(not(test))]
             {
-                count_matches(&req.document, &req.query)
+                count_matches(&req.document, &req.query, req.lane_rows)
             }
         };
 

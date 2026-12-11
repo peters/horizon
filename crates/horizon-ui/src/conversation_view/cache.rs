@@ -36,6 +36,7 @@ pub const TAG_STATUS_LINE: u8 = 2;
 pub const TAG_LOADING_ROW: u8 = 3;
 pub const TAG_PARAGRAPH: u8 = 10;
 pub const TAG_HEADING: u8 = 11;
+pub const TAG_LANE_ROW: u8 = 12;
 pub const TAG_CODE_BODY: u8 = 14;
 pub const TAG_LIST_MARKER_ORDERED: u8 = 20;
 pub const TAG_LIST_MARKER_UNORDERED: u8 = 21;
@@ -52,6 +53,7 @@ pub const STYLE_FLAG_ITALIC: u32 = 1 << 3;
 pub const STYLE_FLAG_SINGLE_LINE_ELIDE: u32 = 1 << 4;
 pub const STYLE_FLAG_EXPANDED: u32 = 1 << 5;
 pub const STYLE_FLAG_ORDERED_LIST: u32 = 1 << 6;
+pub const STYLE_FLAG_LANE_ROWS: u32 = 1 << 7;
 
 /// Encode a typeface [`Weight`] into the low 3 bits of `style_flags`.
 #[must_use]

@@ -77,7 +77,7 @@ fn layout(ui: &egui::Ui, text: &str, format: TextFormat, max_width: f32) -> Arc<
 
 /// Secondary text that stays readable: a step under `FG_SOFT`, well above `FG_DIM`.
 pub(super) fn secondary() -> Color32 {
-    theme::blend(theme::FG_SOFT(), theme::BG_ELEVATED(), 0.14)
+    theme::secondary_text_color()
 }
 
 /// `text` with runs of whitespace, such as terminal column padding, folded to one space.
