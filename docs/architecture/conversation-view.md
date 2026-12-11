@@ -1149,7 +1149,15 @@ sizes a picture from its original pixel dimensions (`original_width` x
   the picture's own pixels at a scale of at most `2` screen pixels per file
   pixel (`max_fit = max(2.0 / pixels_per_point, 1.0)`), cap the window at `90 %`
   of the host window in each direction, and clamp the body aspect ratio to
-  `0.6..=2.4` so extreme pictures do not create extreme windows.
+  `0.6..=2.4` so extreme pictures do not create extreme windows. Staged composer
+  picture attachment tiles (fixed `56 x 56` pt, both local and away panels)
+  decode center-cropped thumbnails off the UI thread through the shared
+  `ConversationImageWorker` and `ConversationImageCache` with one total visual
+  function (`tile_visual_for`), zero layout shift, and zero repaints at rest;
+  clicking a picture tile outside its remove button opens this same preview
+  window (decoding the full picture through `ConversationImageWorker`), and
+  closing it with `Escape` or an outside click returns focus to the composer
+  field with the draft and attachments unchanged.
 
 ### 8. Tool calls stay closed
 

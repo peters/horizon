@@ -235,6 +235,7 @@ pub struct PanelRenderCaches {
     pub(crate) conversation_views: HashMap<PanelId, crate::conversation_view::ConversationView>,
     pub(crate) conversation_composers: HashMap<PanelId, crate::conversation_composer::ComposerWidgetState>,
     pub(crate) conversation_image_caches: HashMap<PanelId, panels::PanelConversationImageCache>,
+    pub(crate) composer_attachment_image_caches: HashMap<PanelId, panels::PanelComposerAttachmentImageCache>,
     pub(crate) conversation_frame_index: u64,
     pub(crate) browser_ui_state: HashMap<PanelId, crate::browser_widget::BrowserUiState>,
     pub(crate) device_ui_state: HashMap<PanelId, crate::device_widget::DeviceUiState>,
@@ -590,6 +591,7 @@ impl eframe::App for HorizonApp {
         }
         self.reconcile_conversation_views();
         self.reconcile_conversation_image_caches();
+        self.reconcile_composer_attachment_image_caches();
         self.complete_settled_device_reveals(ui.ctx());
         crate::desktop_profile::finish_ui(start, self.board.panels.len());
     }
