@@ -17,6 +17,7 @@ mod cache;
 mod chrome;
 mod code;
 mod embed;
+mod embed_download;
 pub mod find;
 pub mod find_bar;
 mod find_bar_chips;
@@ -50,6 +51,8 @@ mod decode_retry_tests;
 mod details_tests;
 #[cfg(test)]
 mod embed_card_tests;
+#[cfg(test)]
+mod embed_download_tests;
 #[cfg(test)]
 mod embed_open_tests;
 #[cfg(test)]
@@ -98,6 +101,12 @@ use virtual_list::{ScrollFrameFinish, VirtualListState};
 pub use cache::{DEFAULT_CACHE_CAPACITY, DEFAULT_CACHE_MAX_BYTES, LayoutCacheStats};
 #[allow(unused_imports)]
 pub use embed::{EmbedOpenPolicy, PlaceholderEmbedPainter, UnavailableEmbedPainter, embed_open_disabled_reason};
+#[cfg(test)]
+pub use embed_download::sent_file_row_label;
+#[allow(unused_imports)]
+pub use embed_download::{
+    BUSY_DOWNLOAD_HOVER_TEXT, SentFileFailure, SentFileRowState, measure_sent_file_row_height, paint_sent_file_row,
+};
 #[allow(unused_imports)]
 pub use nav_keys::{
     NavKeyChord, NavKeyContext, NavKeyFrameActions, NavKeyKind, NavKeyModifier, NavKeyOwner, NavPageInputs,
@@ -166,6 +175,14 @@ pub enum ConversationAction {
     QuestionOptionChosen { block_id: BlockId, option_index: usize },
     /// The person clicked **Open** on an embed placeholder.
     EmbedOpenRequested { block_id: BlockId, asset: AssetRef },
+    /// The person clicked **Download** or **Try again** on a mirrored sent-file row.
+    EmbedDownloadRequested { block_id: BlockId, asset: AssetRef },
+    /// The person clicked **Cancel** on an active mirrored sent-file download (or dismissed a missing-file notice).
+    EmbedDownloadCancelRequested { block_id: BlockId, asset: AssetRef },
+    /// The person clicked **Open** on a saved mirrored sent-file row.
+    EmbedSavedOpenRequested { block_id: BlockId, asset: AssetRef },
+    /// The person clicked **Show in folder** on a saved mirrored sent-file row.
+    EmbedShowInFolderRequested { block_id: BlockId, asset: AssetRef },
 }
 
 /// Frame output returned by [`ConversationView::show`].
@@ -213,6 +230,12 @@ pub trait EmbedPainter {
     /// `asset` from the embed cache (if probed or decoded), without mutating
     /// cache state or scheduling work.
     fn known_image_size(&self, _asset: &AssetRef) -> Option<[u32; 2]> {
+        None
+    }
+
+    /// Pure read-only sent-file download row state for a mirrored panel's
+    /// non-picture agent-sent file embed. Returning `None` paints the base row.
+    fn sent_file_row_state(&self, _embed: &Embed) -> Option<SentFileRowState> {
         None
     }
 

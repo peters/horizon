@@ -385,10 +385,20 @@ fn render_nodes(ui: &mut Ui, nodes: &[Node], layout: NodeLayoutCtx, ctx: &mut Bl
                 );
             }
             Node::Embed(embed) => {
-                if let Some(action) =
+                let action = if let Some(row_state) = ctx.embed_painter.sent_file_row_state(embed) {
+                    super::embed_download::paint_sent_file_row(
+                        ui,
+                        ctx.block_id,
+                        embed,
+                        &row_state,
+                        layout.wrap_width,
+                        ctx.metrics,
+                    )
+                } else {
                     ctx.embed_painter
                         .paint_embed(ui, ctx.block_id, embed, layout.wrap_width, ctx.metrics)
-                {
+                };
+                if let Some(action) = action {
                     ctx.actions.push(action);
                 }
             }

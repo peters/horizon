@@ -51,7 +51,14 @@ impl EmbedPainter for SizingEmbedPainter<'_> {
         max_width: f32,
         metrics: &ConversationMetrics,
     ) -> Option<ConversationAction> {
-        if let Some(height) = self.inner.measure_embed_height(ui, embed, max_width, metrics) {
+        let height = if let Some(row_state) = self.inner.sent_file_row_state(embed) {
+            Some(super::embed_download::measure_sent_file_row_height(
+                ui, embed, &row_state, max_width, metrics,
+            ))
+        } else {
+            self.inner.measure_embed_height(ui, embed, max_width, metrics)
+        };
+        if let Some(height) = height {
             self.embed_height_sum += height;
             ui.allocate_exact_size(Vec2::new(max_width, height), Sense::hover());
         } else {
@@ -540,7 +547,12 @@ fn measure_nodes_embed_heights(
     for node in nodes {
         match node {
             Node::Embed(embed) => {
-                total += embed_painter.measure_embed_height(ui, embed, wrap_width, metrics)?;
+                let height = if let Some(row_state) = embed_painter.sent_file_row_state(embed) {
+                    super::embed_download::measure_sent_file_row_height(ui, embed, &row_state, wrap_width, metrics)
+                } else {
+                    embed_painter.measure_embed_height(ui, embed, wrap_width, metrics)?
+                };
+                total += height;
             }
             Node::Quote(children) => {
                 if !can_descend_container(depth) {

@@ -23,6 +23,7 @@ use crate::theme;
 
 use super::super::HorizonApp;
 use super::super::shortcut_inventory::{global_shortcut_bindings, ssh_reconnect_shortcut_conflicts};
+use super::super::sync::file_download::{ConversationFileDownloads, PendingSentFileAction};
 use super::conversation_body::{
     ConversationBodyOutcome, ConversationEmbedOpener, PanelComposerAttachmentImageCache, PanelConversationImageCache,
     show_conversation_body,
@@ -66,6 +67,7 @@ pub(super) struct PanelBodyContext<'a> {
 
 pub(super) struct PendingComposerFrameActions {
     pub(super) actions: Vec<ComposerAction>,
+    pub(super) sent_file_actions: Vec<PendingSentFileAction>,
     pub(super) preview_attachment: Option<ComposerAttachment>,
     pub(super) agent_state: PanelAgentState,
 }
@@ -92,6 +94,7 @@ pub(super) struct ConversationBodyContext<'a> {
     pub(super) why_goal: WhyGoalFrame,
     pub(super) started_with: Option<&'a str>,
     pub(super) remote_sync: Option<(&'a horizon_core::sync::SyncSubscriber, &'a str, &'a str)>,
+    pub(super) sent_file_downloads: &'a ConversationFileDownloads,
 }
 
 fn show_sync_placeholder_body(ui: &mut egui::Ui, panel_name: &str, placeholder: &horizon_core::SyncPlaceholderState) {
@@ -160,6 +163,7 @@ pub(super) fn show_panel_body_contents(
                 && let ConversationBodyOutcome::Rendered {
                     clicked,
                     composer_actions,
+                    sent_file_actions,
                     preview_attachment,
                     agent_state,
                 } = show_conversation_body(
@@ -188,6 +192,7 @@ pub(super) fn show_panel_body_contents(
                     conv.why_goal,
                     conv.started_with,
                     conv.remote_sync,
+                    conv.sent_file_downloads,
                     body_context.terminal_scrollbar_bottom_clearance,
                     body_context.terminal_resize_locked,
                     body_context.conversation_pty_policy,
@@ -197,9 +202,10 @@ pub(super) fn show_panel_body_contents(
                 if let Some(scroll_state) = body_context.terminal_scroll_state {
                     scroll_state.note_non_terminal_view();
                 }
-                if !composer_actions.is_empty() || preview_attachment.is_some() {
+                if !composer_actions.is_empty() || !sent_file_actions.is_empty() || preview_attachment.is_some() {
                     *conv.pending_actions = Some(PendingComposerFrameActions {
                         actions: composer_actions,
+                        sent_file_actions,
                         preview_attachment,
                         agent_state,
                     });
@@ -477,6 +483,7 @@ impl HorizonApp {
                                         remote_sync: remote_sync_sub
                                             .zip(remote_sync_key.as_ref())
                                             .map(|(sub, key)| (sub, key.0.as_str(), key.1.as_str())),
+                                        sent_file_downloads: &self.sync.file_downloads,
                                     }
                                 })
                             });
@@ -517,7 +524,12 @@ impl HorizonApp {
                             );
                         }
                         if let Some(pending) = pending_composer_actions {
-                            self.execute_composer_actions(ui.ctx(), panel_id, pending.actions, pending.agent_state);
+                            if !pending.actions.is_empty() {
+                                self.execute_composer_actions(ui.ctx(), panel_id, pending.actions, pending.agent_state);
+                            }
+                            if !pending.sent_file_actions.is_empty() {
+                                self.handle_sent_file_download_actions(ui.ctx(), panel_id, pending.sent_file_actions);
+                            }
                             if let Some(attachment) = pending.preview_attachment {
                                 self.open_composer_attachment_preview(ui.ctx(), panel_id, attachment);
                             }

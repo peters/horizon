@@ -795,6 +795,7 @@ impl HorizonApp {
                                         remote_sync: remote_sync_sub
                                             .zip(remote_sync_key.as_ref())
                                             .map(|(sub, key)| (sub, key.0.as_str(), key.1.as_str())),
+                                        sent_file_downloads: &self.sync.file_downloads,
                                     }
                                 })
                             });
@@ -837,7 +838,12 @@ impl HorizonApp {
                             }
                         }
                         if let Some(pending) = pending_composer_actions {
-                            self.execute_composer_actions(ui.ctx(), panel_id, pending.actions, pending.agent_state);
+                            if !pending.actions.is_empty() {
+                                self.execute_composer_actions(ui.ctx(), panel_id, pending.actions, pending.agent_state);
+                            }
+                            if !pending.sent_file_actions.is_empty() {
+                                self.handle_sent_file_download_actions(ui.ctx(), panel_id, pending.sent_file_actions);
+                            }
                             if let Some(attachment) = pending.preview_attachment {
                                 self.open_composer_attachment_preview(ui.ctx(), panel_id, attachment);
                             }

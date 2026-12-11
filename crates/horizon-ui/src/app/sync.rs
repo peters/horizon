@@ -4,6 +4,7 @@ pub(super) mod actions;
 pub(super) mod away_ctrl;
 mod board_mode;
 mod catalog;
+pub(in crate::app) mod file_download;
 mod file_open;
 mod file_upload;
 pub(super) mod geometry_hold;
@@ -122,6 +123,7 @@ pub(super) struct SyncController {
     away_model_switches: HashMap<PanelId, actions::PendingAwayModelSwitch>,
     local_agent_models: Option<horizon_core::sync::AgentModelCache>,
     pub(in crate::app) local_model_changes: HashMap<PanelId, horizon_core::ModelChangeState>,
+    pub(in crate::app) file_downloads: file_download::ConversationFileDownloads,
     file_opens: file_open::MirrorFileOpens,
     file_uploads: file_upload::MirrorFileUploads,
     #[cfg(test)]
@@ -135,6 +137,12 @@ pub(super) struct SyncController {
 }
 
 impl SyncController {
+    pub(in crate::app::sync) fn subscriber_and_file_downloads(
+        &mut self,
+    ) -> (Option<&SyncSubscriber>, &mut file_download::ConversationFileDownloads) {
+        (self.pub_sub.1.as_ref(), &mut self.file_downloads)
+    }
+
     /// Cached list of locally available Sync v2 browser engine wire values,
     /// computed once per controller from `BackendKind::availability`.
     pub(in crate::app::sync) fn available_browser_engines(&mut self) -> Vec<i32> {
@@ -476,6 +484,7 @@ impl SyncController {
         self.remote_panel_sizes.clear();
         self.geometry_holds.clear();
         self.away_model_switches.clear();
+        self.file_downloads.clear_all();
         if had_remote {
             self.remote_attention_version = self.remote_attention_version.wrapping_add(1);
         }
@@ -891,6 +900,7 @@ impl HorizonApp {
         self.advance_pending_home_start(ctx, Instant::now(), None);
         self.advance_mirror_file_uploads(ctx);
         self.advance_mirror_file_opens(ctx);
+        self.advance_sent_file_downloads(ctx);
         if self.sync.notice.as_ref().is_some_and(|(_, u)| Instant::now() >= *u) {
             self.sync.notice = None;
         }
@@ -918,6 +928,7 @@ impl HorizonApp {
         self.sync.remote_owner_link_count = 0;
         self.sync.owner_links.clear();
         self.sync.owner_links_dirty = false;
+        self.sync.file_downloads.clear_all();
         self.sync.published_owners.clear();
         if had_remote {
             self.sync.remote_attention_version = self.sync.remote_attention_version.wrapping_add(1);

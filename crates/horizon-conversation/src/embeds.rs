@@ -686,33 +686,63 @@ fn try_parse_sent_file_marker_at(line: &str, start: usize, allow_without_chevron
     None
 }
 
-fn is_valid_sent_file_size(raw: &str) -> bool {
+/// Parse a sent-file size token (`"12.4 MB"`, `"512 KB"`, `"42 bytes"`, `"0 B"`)
+/// into its byte count using binary (`1024`-based) units, saturating at `u64::MAX`.
+///
+/// Accepts the exact grammar recognized by sent-file markers:
+/// - 1 to 12 integer digits followed by `" byte"` or `" bytes"` (ASCII case-insensitive), or
+/// - 1 to 12 integer digits, optional `.` and 1 to 6 fractional digits, optional single space,
+///   and `B`, `KB`, `MB`, or `GB` (ASCII case-insensitive).
+#[must_use]
+pub fn parse_sent_file_size_bytes(raw: &str) -> Option<u64> {
+    const KIB: u128 = 1024;
+    const MIB: u128 = 1024 * 1024;
+    const GIB: u128 = 1024 * 1024 * 1024;
+
     let after_int = raw.trim_start_matches(|ch: char| ch.is_ascii_digit());
     let int_len = raw.len() - after_int.len();
     if int_len == 0 || int_len > 12 {
-        return false;
+        return None;
     }
-    let (has_frac, rest) = if let Some(after_dot) = after_int.strip_prefix('.') {
+    let int_part: u128 = raw[..int_len].parse().ok()?;
+    let (has_frac, frac_part, frac_scale, rest) = if let Some(after_dot) = after_int.strip_prefix('.') {
         let after_frac = after_dot.trim_start_matches(|ch: char| ch.is_ascii_digit());
         let frac_len = after_dot.len() - after_frac.len();
         if frac_len == 0 || frac_len > 6 {
-            return false;
+            return None;
         }
-        (true, after_frac)
+        let frac_val: u128 = after_dot[..frac_len].parse().ok()?;
+        let scale = 10u128.pow(u32::try_from(frac_len).ok()?);
+        (true, frac_val, scale, after_frac)
     } else {
-        (false, after_int)
+        (false, 0u128, 1u128, after_int)
     };
-    if !has_frac
+    let mult = if !has_frac
         && let Some(word) = rest.strip_prefix(' ')
         && (word.eq_ignore_ascii_case("byte") || word.eq_ignore_ascii_case("bytes"))
     {
-        return true;
-    }
-    let unit = rest.strip_prefix(' ').unwrap_or(rest);
-    unit.eq_ignore_ascii_case("B")
-        || unit.eq_ignore_ascii_case("KB")
-        || unit.eq_ignore_ascii_case("MB")
-        || unit.eq_ignore_ascii_case("GB")
+        1u128
+    } else {
+        let unit = rest.strip_prefix(' ').unwrap_or(rest);
+        if unit.eq_ignore_ascii_case("B") {
+            1u128
+        } else if unit.eq_ignore_ascii_case("KB") {
+            KIB
+        } else if unit.eq_ignore_ascii_case("MB") {
+            MIB
+        } else if unit.eq_ignore_ascii_case("GB") {
+            GIB
+        } else {
+            return None;
+        }
+    };
+    let scaled_value = int_part.saturating_mul(frac_scale).saturating_add(frac_part);
+    let rounded = scaled_value.saturating_mul(mult).saturating_add(frac_scale / 2) / frac_scale;
+    Some(u64::try_from(rounded).unwrap_or(u64::MAX))
+}
+
+fn is_valid_sent_file_size(raw: &str) -> bool {
+    parse_sent_file_size_bytes(raw).is_some()
 }
 
 fn is_marker_terminator(ch: char) -> bool {
@@ -1012,5 +1042,21 @@ mod tests {
             embeds[DocumentLimits::MAX_EMBEDS_PER_BLOCK - 1].asset.as_str(),
             "~/work/out/shot-0015.png"
         );
+    }
+
+    #[test]
+    fn parse_sent_file_size_bytes_covers_all_units_and_hard_limit_boundary() {
+        assert_eq!(parse_sent_file_size_bytes("0 B"), Some(0));
+        assert_eq!(parse_sent_file_size_bytes("1 byte"), Some(1));
+        assert_eq!(parse_sent_file_size_bytes("42 bytes"), Some(42));
+        assert_eq!(parse_sent_file_size_bytes("512 B"), Some(512));
+        assert_eq!(parse_sent_file_size_bytes("4 KB"), Some(4 * 1024));
+        assert_eq!(parse_sent_file_size_bytes("4KB"), Some(4 * 1024));
+        assert_eq!(parse_sent_file_size_bytes("256 MB"), Some(256 * 1024 * 1024));
+        assert_eq!(parse_sent_file_size_bytes("310 MB"), Some(310 * 1024 * 1024));
+        assert_eq!(parse_sent_file_size_bytes("1 GB"), Some(1024 * 1024 * 1024));
+        assert_eq!(parse_sent_file_size_bytes("1.5 KB"), Some(1536));
+        assert_eq!(parse_sent_file_size_bytes("not a size"), None);
+        assert_eq!(parse_sent_file_size_bytes("1.5 bytes"), None);
     }
 }
