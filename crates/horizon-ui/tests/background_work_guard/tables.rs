@@ -35,8 +35,8 @@ pub(crate) const G3_EXTRA_CORE_FILES: &[&str] = &["crates/horizon-core/src/panel
 /// Raw-spawn hits of the registry file itself: `(site, hits)`.
 pub(crate) const REGISTRY_SPAWN_SITES: &[(&str, usize)] = &[("fn spawn_named", 2)];
 
-pub(crate) const G1_ALLOWLIST_EXPECTED_LEN: usize = 37;
-pub(crate) const G1_ALLOWLIST_EXPECTED_HITS: usize = 61;
+pub(crate) const G1_ALLOWLIST_EXPECTED_LEN: usize = 38;
+pub(crate) const G1_ALLOWLIST_EXPECTED_HITS: usize = 63;
 
 /// Raw thread starts in the guarded UI files that are not yet on the
 /// registry: `(file, site, hits, reason)`.
@@ -72,10 +72,16 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
         "Linux casting frame scaler worker (pending worker migration)",
     ),
     (
-        "crates/horizon-ui/src/app/conversation_attachment_stager.rs",
-        "impl ComposerAttachmentStager / fn enqueue",
+        "crates/horizon-ui/src/app/conversation_attachment_stager/stat_pool.rs",
+        "fn spawn_stat_worker",
         2,
-        "composer attachment validation worker (pending worker migration)",
+        "composer attachment stat worker (pending worker migration)",
+    ),
+    (
+        "crates/horizon-ui/src/app/conversation_attachment_stager/stat_pool.rs",
+        "fn spawn_watchdog",
+        2,
+        "composer attachment stat watchdog, alive only while a stat is queued or watched (pending worker migration)",
     ),
     (
         "crates/horizon-ui/src/app/device_request_pump.rs",
@@ -827,8 +833,8 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 194;
-pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 328;
+pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 196;
+pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 331;
 
 /// Wall-clock hits in the G3-guarded files that are not periodic starters of
 /// ticketed work: `(file, site, hits, reason)`. A periodic starter migrates to
@@ -1349,6 +1355,18 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
         "impl HorizonApp / fn apply_claimed_cast_request",
         1,
         "single MCP cast request deadline",
+    ),
+    (
+        "crates/horizon-ui/src/app/conversation_attachment_stager/stat_pool.rs",
+        "fn run_watchdog",
+        1,
+        "watchdog sleep until the next attachment stat limit",
+    ),
+    (
+        "crates/horizon-ui/src/app/conversation_attachment_stager/stat_pool.rs",
+        "impl StatPool / fn sweep",
+        2,
+        "slot grace and deadline of one attachment stat (worker-internal bound)",
     ),
     (
         "crates/horizon-ui/src/app/conversation_composer.rs",

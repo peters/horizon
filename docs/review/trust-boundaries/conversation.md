@@ -620,7 +620,11 @@ until validated.
 - **Untrusted file names and bounded attachments.** File paths from drops or
   the file picker have control characters stripped and shell-significant paths
   single-quoted by `format_attachment_ref`. At most 10 files of at most 20 MiB
-  each are accepted, and file size checks run off the UI thread. Clipboard
+  each are accepted, and file size checks run off the UI thread. A file size
+  check that hangs (for example on a network mount that does not answer)
+  costs only itself: it loses its worker slot after 100 ms, shows the inline
+  message that the file cannot be read after 10 s, and at 56 hung checks each
+  new file fails at once with that message (CONV-24). Clipboard
   images reuse `ClipboardImages` to write private PNGs off the UI thread.
   Picture attachment thumbnails and full previews decode off the UI thread
   through the shared `ConversationImageWorker`, confined strictly to the
