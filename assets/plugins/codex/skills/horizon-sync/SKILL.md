@@ -53,6 +53,16 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   `conversation-v1` with **Terminal** one click away in the title bar. When
   either side disables the flag or runs an older build without
   `conversation-v1`, Device Sync falls back to the terminal mirror automatically.
+- **A file that the agent sent downloads from a mirrored panel.** On an away
+  desktop, the Conversation view of a mirrored panel shows **Download** on the
+  row of a file that the agent sent. A click saves the file to
+  `Downloads/Horizon` on the away desktop, and the row then shows **Open** and
+  **Show in folder**. The row has the button only when the home declares
+  `conversation-files-v1` and the away desktop has **Full access**. A file
+  above 256 MiB shows **Too large to download**, and a picture keeps its
+  picture card. Nothing is saved or opened without a click; there is no
+  automatic save. If the row has no **Download**, update Horizon on the home
+  and pair the away desktop with **Full access**.
 - **Each away device pairs with the home itself.** The address is the MagicDNS
   name of the home and the port of `horizon home` (`8787` by default). Do not
   give an away device the address of a separate `horizon-hub` service.
