@@ -672,7 +672,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   top-level view state and pure-data `ConversationAction` output without
   mutating domain state; `frame.rs` splits frame rects, reconciles scroll
   intent, and paints the jump-to-live strip and status line; `viewport.rs`
-  builds the vertical `ScrollArea` and runs the visible-block viewport pass;
+  builds the vertical `ScrollArea`, steps scroll animation, and runs the
+  scroll-viewport and visible-block passes; `test_support.rs` holds the
+  `#[cfg(test)]` layout snapshot and test inspection accessors on
+  `ConversationView`;
   `premeasure.rs` owns the bounded off-screen pre-measure loop and
   post-viewport anchor reconciliation pass; `nav_keys.rs` owns single-owner
   Conversation view keyboard navigation routing (`PageUp`, `PageDown`, `Home`,
