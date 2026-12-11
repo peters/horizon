@@ -1,5 +1,6 @@
 //! Terminal conversation readers and shared layout passes.
 
+pub(crate) mod active_block;
 pub(crate) mod agent_common;
 pub mod boxed;
 pub mod claude;
