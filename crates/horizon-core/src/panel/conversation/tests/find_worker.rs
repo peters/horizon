@@ -41,10 +41,10 @@ fn thread_starts_lazily_with_expected_name_and_invokes_repaint_once_per_result()
 
     let worker = ConversationFindWorker::with_counter(
         CONVERSATION_WORKER_QUEUE_LIMIT,
-        Arc::new(move |doc, query| {
+        Arc::new(move |doc, query, lane_rows| {
             let name = std::thread::current().name().map(str::to_owned);
             *thread_name_worker.lock().unwrap_or_else(PoisonError::into_inner) = name;
-            count_matches(doc, query)
+            count_matches(doc, query, lane_rows)
         }),
     );
 
@@ -59,6 +59,7 @@ fn thread_starts_lazily_with_expected_name_and_invokes_repaint_once_per_result()
             request_seq: seq,
             document: doc_with_text(seq, "tide-pool hash tide-pool"),
             query: FindQuery::new("tide-pool", false).expect("valid query"),
+            lane_rows: true,
             reply_tx: reply_tx.clone(),
             repaint: Some(Arc::new(move || {
                 repaints_hook.fetch_add(1, Ordering::Release);
@@ -87,6 +88,7 @@ fn thread_starts_lazily_with_expected_name_and_invokes_repaint_once_per_result()
         request_seq: 4,
         document: doc_with_text(4, "tide-pool"),
         query: FindQuery::new("tide-pool", false).expect("valid query"),
+        lane_rows: true,
         reply_tx: dead_tx,
         repaint: Some(Arc::new(move || {
             dropped_hook.fetch_add(1, Ordering::Release);
@@ -109,14 +111,14 @@ fn newest_request_replaces_pending_request_for_same_panel() {
 
     let worker = ConversationFindWorker::with_counter(
         CONVERSATION_WORKER_QUEUE_LIMIT,
-        Arc::new(move |doc, query| {
+        Arc::new(move |doc, query, lane_rows| {
             let idx = calls_worker.fetch_add(1, Ordering::AcqRel);
             if idx == 0 {
                 let _ = started_tx.send(());
                 let rx = release_rx.lock().unwrap_or_else(PoisonError::into_inner);
                 let _ = rx.recv_timeout(Duration::from_secs(10));
             }
-            count_matches(doc, query)
+            count_matches(doc, query, lane_rows)
         }),
     );
     let (signal_tx, release_thread) = spawn_safety_release(release_tx);
@@ -127,6 +129,7 @@ fn newest_request_replaces_pending_request_for_same_panel() {
         request_seq: 1,
         document: doc_with_text(1, "alpha"),
         query: FindQuery::new("alpha", false).expect("valid query"),
+        lane_rows: true,
         reply_tx: reply_tx.clone(),
         repaint: None,
     }));
@@ -140,6 +143,7 @@ fn newest_request_replaces_pending_request_for_same_panel() {
         request_seq: 2,
         document: doc_with_text(2, "beta"),
         query: FindQuery::new("beta", false).expect("valid query"),
+        lane_rows: true,
         reply_tx: reply_tx.clone(),
         repaint: None,
     }));
@@ -148,6 +152,7 @@ fn newest_request_replaces_pending_request_for_same_panel() {
         request_seq: 3,
         document: doc_with_text(3, "gamma gamma"),
         query: FindQuery::new("gamma", false).expect("valid query"),
+        lane_rows: true,
         reply_tx,
         repaint: None,
     }));
@@ -177,14 +182,14 @@ fn cancel_panel_drops_pending_request() {
 
     let worker = ConversationFindWorker::with_counter(
         CONVERSATION_WORKER_QUEUE_LIMIT,
-        Arc::new(move |doc, query| {
+        Arc::new(move |doc, query, lane_rows| {
             let idx = calls_worker.fetch_add(1, Ordering::AcqRel);
             if idx == 0 {
                 let _ = started_tx.send(());
                 let rx = release_rx.lock().unwrap_or_else(PoisonError::into_inner);
                 let _ = rx.recv_timeout(Duration::from_secs(10));
             }
-            count_matches(doc, query)
+            count_matches(doc, query, lane_rows)
         }),
     );
     let (signal_tx, release_thread) = spawn_safety_release(release_tx);
@@ -196,6 +201,7 @@ fn cancel_panel_drops_pending_request() {
         request_seq: 1,
         document: doc_with_text(1, "hash"),
         query: FindQuery::new("hash", false).expect("valid query"),
+        lane_rows: true,
         reply_tx: tx1,
         repaint: None,
     }));
@@ -208,6 +214,7 @@ fn cancel_panel_drops_pending_request() {
         request_seq: 1,
         document: doc_with_text(1, "hash"),
         query: FindQuery::new("hash", false).expect("valid query"),
+        lane_rows: true,
         reply_tx: tx2,
         repaint: None,
     }));
@@ -233,13 +240,13 @@ fn shutdown_suppresses_in_flight_delivery_and_refuses_new_requests() {
 
     let worker = ConversationFindWorker::with_counter(
         CONVERSATION_WORKER_QUEUE_LIMIT,
-        Arc::new(move |doc, query| {
+        Arc::new(move |doc, query, lane_rows| {
             if first.swap(false, Ordering::AcqRel) {
                 let _ = started_tx.send(());
                 let rx = release_rx.lock().unwrap_or_else(PoisonError::into_inner);
                 let _ = rx.recv_timeout(Duration::from_secs(10));
             }
-            count_matches(doc, query)
+            count_matches(doc, query, lane_rows)
         }),
     );
     let (signal_tx, release_thread) = spawn_safety_release(release_tx);
@@ -252,6 +259,7 @@ fn shutdown_suppresses_in_flight_delivery_and_refuses_new_requests() {
         request_seq: 1,
         document: doc_with_text(1, "hash"),
         query: FindQuery::new("hash", false).expect("valid query"),
+        lane_rows: true,
         reply_tx: reply_tx.clone(),
         repaint: Some(Arc::new(move || {
             repainted_hook.store(true, Ordering::Release);
@@ -267,6 +275,7 @@ fn shutdown_suppresses_in_flight_delivery_and_refuses_new_requests() {
         request_seq: 1,
         document: doc_with_text(1, "hash"),
         query: FindQuery::new("hash", false).expect("valid query"),
+        lane_rows: true,
         reply_tx,
         repaint: None,
     }));
@@ -291,13 +300,13 @@ fn drop_signals_shutdown_without_blocking() {
 
     let worker = ConversationFindWorker::with_counter(
         CONVERSATION_WORKER_QUEUE_LIMIT,
-        Arc::new(move |doc, query| {
+        Arc::new(move |doc, query, lane_rows| {
             if first.swap(false, Ordering::AcqRel) {
                 let _ = started_tx.send(());
                 let rx = release_rx.lock().unwrap_or_else(PoisonError::into_inner);
                 let _ = rx.recv_timeout(Duration::from_secs(10));
             }
-            count_matches(doc, query)
+            count_matches(doc, query, lane_rows)
         }),
     );
     let (signal_tx, release_thread) = spawn_safety_release(release_tx);
@@ -308,6 +317,7 @@ fn drop_signals_shutdown_without_blocking() {
         request_seq: 1,
         document: doc_with_text(1, "hash"),
         query: FindQuery::new("hash", false).expect("valid query"),
+        lane_rows: true,
         reply_tx,
         repaint: None,
     }));
@@ -332,13 +342,13 @@ fn second_panel_is_not_blocked_by_pending_request_of_first_and_queue_limit_is_en
 
     let worker = ConversationFindWorker::with_counter(
         2,
-        Arc::new(move |doc, query| {
+        Arc::new(move |doc, query, lane_rows| {
             if first.swap(false, Ordering::AcqRel) {
                 let _ = started_tx.send(());
                 let rx = release_rx.lock().unwrap_or_else(PoisonError::into_inner);
                 let _ = rx.recv_timeout(Duration::from_secs(10));
             }
-            count_matches(doc, query)
+            count_matches(doc, query, lane_rows)
         }),
     );
     let (signal_tx, release_thread) = spawn_safety_release(release_tx);
@@ -353,6 +363,7 @@ fn second_panel_is_not_blocked_by_pending_request_of_first_and_queue_limit_is_en
         request_seq: 1,
         document: doc_with_text(1, "one"),
         query: FindQuery::new("one", false).expect("valid query"),
+        lane_rows: true,
         reply_tx: tx1.clone(),
         repaint: None,
     }));
@@ -366,6 +377,7 @@ fn second_panel_is_not_blocked_by_pending_request_of_first_and_queue_limit_is_en
         request_seq: 2,
         document: doc_with_text(2, "one one"),
         query: FindQuery::new("one", false).expect("valid query"),
+        lane_rows: true,
         reply_tx: tx1.clone(),
         repaint: None,
     }));
@@ -374,6 +386,7 @@ fn second_panel_is_not_blocked_by_pending_request_of_first_and_queue_limit_is_en
         request_seq: 10,
         document: doc_with_text(5, "two two two"),
         query: FindQuery::new("two", false).expect("valid query"),
+        lane_rows: true,
         reply_tx: tx2,
         repaint: None,
     }));
@@ -384,6 +397,7 @@ fn second_panel_is_not_blocked_by_pending_request_of_first_and_queue_limit_is_en
         request_seq: 3,
         document: doc_with_text(3, "one one one"),
         query: FindQuery::new("one", false).expect("valid query"),
+        lane_rows: true,
         reply_tx: tx1,
         repaint: None,
     }));
@@ -394,6 +408,7 @@ fn second_panel_is_not_blocked_by_pending_request_of_first_and_queue_limit_is_en
         request_seq: 1,
         document: doc_with_text(1, "three"),
         query: FindQuery::new("three", false).expect("valid query"),
+        lane_rows: true,
         reply_tx: tx3,
         repaint: None,
     }));
@@ -411,5 +426,41 @@ fn second_panel_is_not_blocked_by_pending_request_of_first_and_queue_limit_is_en
     assert_eq!(p1_latest.counts.by_role, [0, 3, 0]);
     assert_eq!(p2_out.request_seq, 10);
     assert_eq!(p2_out.counts.by_role, [0, 3, 0]);
+    assert!(worker.shutdown_and_wait(Duration::from_secs(5)));
+}
+
+#[test]
+fn worker_forwards_lane_rows_flag_to_match_counter() {
+    let worker = ConversationFindWorker::new();
+    let doc = doc_with_text(1, "[lane buoy-parser] working | next: run tests");
+    let (reply_tx, reply_rx) = mpsc::channel();
+
+    assert!(worker.submit(FindRequest {
+        panel_id: PanelId(20),
+        request_seq: 1,
+        document: Arc::clone(&doc),
+        query: FindQuery::new("Working", true).expect("valid query"),
+        lane_rows: true,
+        reply_tx: reply_tx.clone(),
+        repaint: None,
+    }));
+    let on_outcome = reply_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("lane_rows on outcome");
+    assert_eq!(on_outcome.counts.by_role, [0, 1, 0]);
+
+    assert!(worker.submit(FindRequest {
+        panel_id: PanelId(20),
+        request_seq: 2,
+        document: doc,
+        query: FindQuery::new("Working", true).expect("valid query"),
+        lane_rows: false,
+        reply_tx,
+        repaint: None,
+    }));
+    let off_outcome = reply_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("lane_rows off outcome");
+    assert_eq!(off_outcome.counts.by_role, [0, 0, 0]);
     assert!(worker.shutdown_and_wait(Duration::from_secs(5)));
 }

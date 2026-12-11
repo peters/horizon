@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::vte::ansi::{Color as TerminalColor, NamedColor, Rgb};
 use egui::{Color32, CornerRadius, Margin, Shadow, Stroke, Style, Theme, Vec2, Visuals};
-use horizon_core::AppearanceTheme;
+use horizon_core::{AppearanceTheme, Attention};
 
 struct ThemePalette {
     bg: Color32,
@@ -448,6 +448,62 @@ fn palette_for(theme: ResolvedTheme) -> &'static ThemePalette {
     }
 }
 
+/// Alpha for dark-theme [`Attention::Background`] marks and words.
+pub const ATTENTION_BACKGROUND_ALPHA_DARK: u8 = 150;
+
+/// Quiet secondary text color under the active theme: a step under `FG_SOFT`,
+/// well above `FG_DIM`.
+#[must_use]
+pub fn secondary_text_color() -> Color32 {
+    secondary_text_color_for(current_theme())
+}
+
+/// Quiet secondary text color under `theme`: a step under `fg_soft`, well
+/// above `fg_dim`.
+#[must_use]
+pub fn secondary_text_color_for(theme: ResolvedTheme) -> Color32 {
+    let palette = palette_for(theme);
+    blend(palette.fg_soft, palette.bg_elevated, 0.14)
+}
+
+/// Contrast-safe word color for an agent [`Attention`] state under the active theme.
+#[must_use]
+pub fn attention_word_color(attention: Attention) -> Color32 {
+    attention_word_color_for(current_theme(), attention)
+}
+
+/// Contrast-safe word color for an agent [`Attention`] state under `theme`.
+#[must_use]
+pub fn attention_word_color_for(theme: ResolvedTheme, attention: Attention) -> Color32 {
+    let palette = palette_for(theme);
+    let light = theme == ResolvedTheme::Light;
+    match attention {
+        Attention::NeedsYou => {
+            if light {
+                blend(palette.palette_yellow, palette.fg, 0.16)
+            } else {
+                palette.palette_yellow
+            }
+        }
+        Attention::Working => {
+            if light {
+                blend(palette.palette_green, palette.fg, 0.10)
+            } else {
+                palette.palette_green
+            }
+        }
+        Attention::Background => {
+            if light {
+                secondary_text_color_for(theme)
+            } else {
+                alpha(palette.palette_green, ATTENTION_BACKGROUND_ALPHA_DARK)
+            }
+        }
+        Attention::Done => palette.accent,
+        Attention::Idle => secondary_text_color_for(theme),
+    }
+}
+
 /// Theme-aware workspace accent for `color_idx` under the active theme.
 #[must_use]
 pub fn workspace_accent(color_idx: usize) -> Color32 {
@@ -637,11 +693,12 @@ fn contrast_ratio_impl(a: Color32, b: Color32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        ResolvedTheme, alpha, bg_for, composite_over, contrast_ratio, ensure_terminal_text_contrast, palette_for,
-        resolve_theme, workspace_accent_for,
+        ATTENTION_BACKGROUND_ALPHA_DARK, ResolvedTheme, alpha, attention_word_color_for, bg_for, composite_over,
+        contrast_ratio, ensure_terminal_text_contrast, palette_for, resolve_theme, secondary_text_color_for,
+        workspace_accent_for,
     };
     use egui::{Color32, Theme};
-    use horizon_core::AppearanceTheme;
+    use horizon_core::{AppearanceTheme, Attention};
 
     #[test]
     fn alpha_preserves_unmultiplied_color_channels() {
@@ -715,5 +772,26 @@ mod tests {
         let fg = alpha(Color32::from_rgb(92, 95, 119), 196);
 
         assert_eq!(composite_over(bg, fg), Color32::from_rgb(124, 127, 147));
+    }
+
+    #[test]
+    fn attention_word_colors_share_dark_background_alpha_and_secondary_text() {
+        assert_eq!(
+            attention_word_color_for(ResolvedTheme::Dark, Attention::Background),
+            alpha(
+                palette_for(ResolvedTheme::Dark).palette_green,
+                ATTENTION_BACKGROUND_ALPHA_DARK
+            )
+        );
+        assert_eq!(
+            attention_word_color_for(ResolvedTheme::Light, Attention::Background),
+            secondary_text_color_for(ResolvedTheme::Light)
+        );
+        for resolved in [ResolvedTheme::Dark, ResolvedTheme::Light] {
+            assert_eq!(
+                attention_word_color_for(resolved, Attention::Idle),
+                secondary_text_color_for(resolved)
+            );
+        }
     }
 }

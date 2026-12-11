@@ -7,7 +7,7 @@ use crate::typeface::Weight;
 
 use super::blocks::{BlockRenderCtx, render_block};
 use super::cache::{
-    CachedBlockLayout, LayoutCacheKey, LayoutInputs, LayoutKeyParams, STYLE_FLAG_EXPANDED,
+    CachedBlockLayout, LayoutCacheKey, LayoutInputs, LayoutKeyParams, STYLE_FLAG_EXPANDED, STYLE_FLAG_LANE_ROWS,
     STYLE_FLAG_SINGLE_LINE_ELIDE, TAG_BLOCK_LAYOUT, TAG_LOADING_ROW, hash_tagged_str, weight_style_bits,
 };
 use super::chrome::lookup_or_layout_status_galley;
@@ -276,7 +276,7 @@ impl ConversationView {
                 column_width,
                 pixels_per_point,
                 frame,
-                options.expand_tool_runs_by_default,
+                options,
                 metrics,
                 embed_painter,
                 actions,
@@ -344,18 +344,19 @@ impl ConversationView {
         column_width: f32,
         pixels_per_point: f32,
         frame: u64,
-        expand_tool_runs_by_default: bool,
+        options: ConversationViewOptions,
         metrics: &ConversationMetrics,
         embed_painter: &mut dyn EmbedPainter,
         actions: &mut Vec<ConversationAction>,
     ) -> (Option<Rect>, f32) {
-        let expanded = self.is_tool_run_expanded(block.id, expand_tool_runs_by_default);
+        let expanded = self.is_tool_run_expanded(block.id, options.expand_tool_runs_by_default);
         let cache_key = block_layout_cache_key(
             block.id,
             content_hash,
             column_width,
             pixels_per_point,
             expanded,
+            options.lane_rows,
             metrics,
         );
         let cached_hit = self.cache.get(&cache_key, frame);
@@ -382,6 +383,7 @@ impl ConversationView {
                     column_width,
                     metrics,
                     tool_expanded: expanded,
+                    lane_rows: options.lane_rows,
                     pool: &mut pool,
                     embed_painter,
                     actions,
@@ -518,9 +520,17 @@ pub(super) fn block_layout_cache_key(
     column_width: f32,
     pixels_per_point: f32,
     expanded: bool,
+    lane_rows: bool,
     metrics: &ConversationMetrics,
 ) -> LayoutCacheKey {
     let body_font = metrics.body_font();
+    let mut style_flags = 0u32;
+    if expanded {
+        style_flags |= STYLE_FLAG_EXPANDED;
+    }
+    if lane_rows {
+        style_flags |= STYLE_FLAG_LANE_ROWS;
+    }
     LayoutCacheKey {
         block_id,
         inputs: LayoutInputs::from_params(LayoutKeyParams {
@@ -536,7 +546,7 @@ pub(super) fn block_layout_cache_key(
             pixels_per_point,
             indent: 0.0,
             marker_width: 0.0,
-            style_flags: if expanded { STYLE_FLAG_EXPANDED } else { 0 },
+            style_flags,
         }),
     }
 }

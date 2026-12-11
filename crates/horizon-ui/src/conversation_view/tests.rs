@@ -7,13 +7,12 @@ use horizon_conversation::{
     Embed, EmbedKind, Inline, InlineStyle, ListItem, Node, Question, QuestionOption, StatusLine, TokenClass, ToolCall,
 };
 
-use crate::app::bootstrap::configure_fonts;
-use crate::test_egui::{DiscardTextures as _, with_theme};
-use crate::theme::ResolvedTheme;
-
 use super::style::ConversationMetrics;
 use super::virtual_list::VirtualListState;
 use super::{ConversationView, ConversationViewOptions, ConversationViewOutput};
+use crate::app::bootstrap::configure_fonts;
+use crate::test_egui::{DiscardTextures as _, with_theme};
+use crate::theme::ResolvedTheme;
 use horizon_conversation::links::is_allowed_link_target;
 
 pub(super) fn plain(text: &str) -> Inline {
@@ -412,7 +411,7 @@ fn scroll_position_compensates_when_block_above_viewport_grows() {
     };
 
     let mut list = VirtualListState::default();
-    let inputs = super::block_layout_cache_key(BlockId(0), 0, 720.0, 1.0, false, &metrics).inputs;
+    let inputs = super::block_layout_cache_key(BlockId(0), 0, 720.0, 1.0, false, true, &metrics).inputs;
     list.sync_document(&doc, inputs, false, &metrics);
     let old_h = list.slots()[0].height;
     let delta = list.record_measured_height(0, old_h + 60.0, 200.0);
@@ -699,6 +698,7 @@ fn all_framed_blocks_match_column_width_exactly() {
                                 column_width,
                                 metrics: &metrics,
                                 tool_expanded: true,
+                                lane_rows: true,
                                 pool: &mut pool,
                                 embed_painter: &mut embed_painter,
                                 actions: &mut actions,
