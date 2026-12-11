@@ -23,6 +23,7 @@ use crate::reader::live_status::{
 use crate::reader::permission::{
     extract_trailing_permission, is_prompt_option_line_in_list, strip_embedded_prompt_menus_for_kind,
 };
+use crate::reader::program_notices::strip_program_key_hint_plain_and_raw;
 use crate::reader::raw::{RawDocument, RawStatus};
 use crate::reader::stability::ReaderStability;
 use crate::reader::timing::{is_codex_timestamp_token, is_duration_token};
@@ -377,7 +378,9 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
         }
         if let Some(cut) = parse_result_hook(plain) {
             let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, self.builder.is_dry_run());
-            self.builder.append_result(plain_part, &raw_line, line_no);
+            let (clean_plain, clean_raw) =
+                strip_program_key_hint_plain_and_raw(plain_part, &raw_line, Some(terminal_line));
+            self.builder.append_result(clean_plain, &clean_raw, line_no);
             return true;
         }
         if self.kind == AgentKind::Grok
@@ -385,7 +388,9 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             && let Some(cut) = cut_line_prefix(plain, GROK_TOOL_RAIL_PREFIX)
         {
             let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, self.builder.is_dry_run());
-            self.builder.append_result(plain_part, &raw_line, line_no);
+            let (clean_plain, clean_raw) =
+                strip_program_key_hint_plain_and_raw(plain_part, &raw_line, Some(terminal_line));
+            self.builder.append_result(clean_plain, &clean_raw, line_no);
             return true;
         }
         if self.builder.active.as_ref().is_some_and(ActiveBlock::is_result)
@@ -393,7 +398,9 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             && let Some(cut) = cut_line_prefix(plain, LINE_RESULT_CONTINUATION_PREFIX)
         {
             let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, self.builder.is_dry_run());
-            self.builder.append_result(plain_part, &raw_line, line_no);
+            let (clean_plain, clean_raw) =
+                strip_program_key_hint_plain_and_raw(plain_part, &raw_line, Some(terminal_line));
+            self.builder.append_result(clean_plain, &clean_raw, line_no);
             return true;
         }
         if self.kind != AgentKind::Codex {

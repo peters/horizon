@@ -230,8 +230,8 @@ fn assert_visible_messages_for_cell(
     if refusal_active {
         assert_eq!(
             msgs.show_inline_refusal,
-            !matches!(state, PanelAgentState::Exited),
-            "active refusal must show inline refusal in live states (and stay suppressed on Exited to avoid duplicating placeholder) in {label}"
+            !matches!(state, PanelAgentState::Starting | PanelAgentState::Exited),
+            "active refusal must show inline refusal in live states (and stay suppressed on Starting/Exited to avoid duplicating placeholder) in {label}"
         );
         assert_eq!(
             msgs.card_notice, None,

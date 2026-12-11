@@ -4,7 +4,7 @@
 //! commands, model chip, Send/Stop), and optional question card above it.
 //!
 //! ## Focus contract
-//! - When [`ComposerProps::active`] and [`ComposerProps::live_agent`] are true,
+//! - When [`ComposerProps::active`] is true and [`ComposerProps::process_life`] is [`AgentProcessLife::Alive`],
 //!   the composer claims keyboard focus on first activation (or after
 //!   [`ComposerWidgetState::request_focus`]).
 //! - Pressing `Ctrl+Escape` while the composer is focused surrenders keyboard
@@ -316,6 +316,13 @@ impl ComposerWidgetState {
         self.last_model_chip_rect
     }
 
+    /// Last rendered action row rectangle in viewport-local egui points, or
+    /// `None` before the first frame.
+    #[must_use]
+    pub const fn last_action_row_rect(&self) -> Option<Rect> {
+        self.last_action_row_rect
+    }
+
     #[cfg(test)]
     #[must_use]
     pub(crate) const fn last_stop_button_screen_rect(&self) -> Option<Rect> {
@@ -450,8 +457,8 @@ pub struct ComposerProps<'a> {
     pub agent_state: AgentState,
     /// Whether the panel's write rule allows the slash-command popup to open.
     pub slash_popup_allowed: bool,
-    /// Whether the panel has a live agent. When `false`, the composer is disabled.
-    pub live_agent: bool,
+    /// Observed lifecycle of the underlying agent program.
+    pub process_life: horizon_core::AgentProcessLife,
     /// Whether a full-screen program is using the terminal's alternate screen buffer.
     pub alternate_screen: bool,
     /// Whether the conversation view is currently active and eligible for focus.
@@ -511,7 +518,7 @@ impl<'a> ComposerProps<'a> {
             agent_kind: None,
             agent_state: AgentState::Idle,
             slash_popup_allowed: true,
-            live_agent: true,
+            process_life: horizon_core::AgentProcessLife::Alive,
             alternate_screen: false,
             active: true,
             placeholder: None,
@@ -581,7 +588,7 @@ pub struct ComposerOutput {
 /// Render the conversation composer and collect [`ComposerAction`]s.
 pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<'_>) -> ComposerOutput {
     let mut output = ComposerOutput::default();
-    let enabled = props.live_agent;
+    let enabled = props.process_life == horizon_core::AgentProcessLife::Alive;
     state.accepts_input = enabled;
     let text_edit_id = composer_text_edit_id(props.id_salt);
     state.last_text_edit_id = Some(text_edit_id);

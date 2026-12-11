@@ -167,6 +167,8 @@ pub enum ModelSwitchRefusal {
     QuestionOpen,
     /// A card or overlay is open (explicit guard).
     CardOpen,
+    /// The agent program has not started yet.
+    AgentStarting,
     /// The agent process has exited.
     AgentExited,
     /// A full-screen program is using the terminal's alternate screen buffer.
@@ -196,6 +198,7 @@ impl ModelSwitchRefusal {
             Self::OverlayOpen => "Close the agent menu before changing the model.",
             Self::QuestionOpen => "Answer the open question before changing the model.",
             Self::CardOpen => "Finish the open prompt before changing the model.",
+            Self::AgentStarting => "Starting the agent.",
             Self::AgentExited => "This agent ended.",
             Self::AlternateScreenActive => "A full-screen program is active; switch to Terminal view to interact.",
             Self::StopClearInProgress => "Clearing the stopped prompt from the terminal; try again in a moment.",
@@ -220,6 +223,7 @@ impl ModelSwitchRefusal {
             | Self::OverlayOpen
             | Self::QuestionOpen
             | Self::CardOpen
+            | Self::AgentStarting
             | Self::AgentExited
             | Self::AlternateScreenActive
             | Self::StopClearInProgress
@@ -237,6 +241,7 @@ impl ModelSwitchRefusal {
             Self::UnknownPromptOpen => Some(ComposerError::UnknownPromptRequiresTerminal),
             Self::OverlayOpen => Some(ComposerError::OverlayRequiresTerminal),
             Self::QuestionOpen | Self::CardOpen => Some(ComposerError::QuestionRequiresChoice),
+            Self::AgentStarting => Some(ComposerError::AgentStarting),
             Self::AgentExited => Some(ComposerError::AgentExited),
             Self::AlternateScreenActive => Some(ComposerError::AlternateScreenActive),
             Self::StopClearInProgress => Some(ComposerError::StopClearInProgress),
@@ -289,6 +294,7 @@ pub const fn model_switch_state_refusal(state: PanelAgentState, card_open: bool)
             | QuestionCardForm::Review { .. }
             | QuestionCardForm::Fallback => Some(ModelSwitchRefusal::QuestionOpen),
         },
+        PanelAgentState::Starting => Some(ModelSwitchRefusal::AgentStarting),
         PanelAgentState::Exited => Some(ModelSwitchRefusal::AgentExited),
         PanelAgentState::AlternateScreen => Some(ModelSwitchRefusal::AlternateScreenActive),
     }
@@ -322,6 +328,7 @@ pub const fn model_switch_step_state_allowed(
             | QuestionCardForm::Review { .. }
             | QuestionCardForm::Fallback => Err(ModelSwitchRefusal::QuestionOpen),
         },
+        PanelAgentState::Starting => Err(ModelSwitchRefusal::AgentStarting),
         PanelAgentState::Exited => Err(ModelSwitchRefusal::AgentExited),
         PanelAgentState::AlternateScreen => Err(ModelSwitchRefusal::AlternateScreenActive),
     }

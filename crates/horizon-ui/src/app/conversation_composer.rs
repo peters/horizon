@@ -215,16 +215,17 @@ fn live_panel_agent_state_from_board(
 ) -> Option<PanelAgentState> {
     let panel = board.panel(panel_id)?;
     let current_doc = panel.conversation().current();
-    let process_alive = panel
-        .terminal()
-        .map_or_else(|| panel.conversation().is_process_alive(), |t| !t.child_exited());
+    let process_life = panel.terminal().map_or_else(
+        || panel.conversation().process_life(),
+        horizon_core::AgentProcessLife::from_terminal,
+    );
     let alternate_screen = panel.terminal().map_or_else(
         || panel.conversation().is_alternate_screen(),
         |t| t.mode().contains(TermMode::ALT_SCREEN),
     );
     let raw_state = derive_agent_state_with_status(
         current_doc.as_deref(),
-        process_alive,
+        process_life,
         alternate_screen,
         panel.agent_status(),
     );

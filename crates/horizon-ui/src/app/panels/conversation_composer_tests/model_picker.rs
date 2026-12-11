@@ -143,7 +143,7 @@ fn click_events(pos: Pos2) -> Vec<Event> {
     ]
 }
 
-fn blocked_panel_states() -> [(PanelAgentState, ModelSwitchRefusal); 7] {
+fn blocked_panel_states() -> [(PanelAgentState, ModelSwitchRefusal); 8] {
     [
         (PanelAgentState::Working, ModelSwitchRefusal::AgentBusy),
         (
@@ -168,6 +168,7 @@ fn blocked_panel_states() -> [(PanelAgentState, ModelSwitchRefusal); 7] {
             }),
             ModelSwitchRefusal::QuestionOpen,
         ),
+        (PanelAgentState::Starting, ModelSwitchRefusal::AgentStarting),
         (PanelAgentState::Exited, ModelSwitchRefusal::AgentExited),
         (
             PanelAgentState::AlternateScreen,

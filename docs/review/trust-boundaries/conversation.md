@@ -246,8 +246,13 @@ workstation. The receiver examines the block again.
     or an empty prompt.
   - A line-format timed progress marker, an Agy `esc to dismiss` rail block, or
     a Grok `╶╶ ` or `▾ ` line.
-  - A Claude Code `●` or `⏺` background notice, an `OpenCode` or Kilo Code `▣`
-    or `+ Thought` line, or a boxed startup banner.
+  - A Claude Code collapsed thinking preview (italic muted `(ctrl+o to expand)`
+    row, `∴` thinking preview, or standalone muted `Thought for <duration>`
+    row), muted `› Message from @... (ctrl+o to expand)` notice, program-
+    appended muted parenthesised key hints on tool headers/results, an
+    `OpenCode` or Kilo Code `▣` or `+ Thought` line, or a boxed startup banner.
+    Chromatic Claude Code `●` or `⏺` background completion notices become tool
+    events (`BlockBody::ToolRun`) rather than agent prose.
   The Terminal view stays the source of truth.
 - It does not guarantee immediate emission on a half-drawn or ambiguous redraw
   frame, or on completely unstyled plain-text Codex recordings (`!has_ansi()`)

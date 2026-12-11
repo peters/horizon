@@ -19,8 +19,8 @@ use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::sync::{RemoteConversationStatus, SyncAgentModelCatalog, SyncSubscriber};
 use horizon_core::{
-    ConversationWorker, ModelChangeState, Panel, PanelAgentState, PanelId, RepaintHook, active_permission,
-    active_question, active_status_text, derive_agent_state_with_status,
+    AgentProcessLife, ConversationWorker, ModelChangeState, Panel, PanelAgentState, PanelId, RepaintHook,
+    active_permission, active_question, active_status_text, derive_agent_state_with_status,
 };
 
 use super::super::HorizonApp;
@@ -110,7 +110,6 @@ pub(super) fn show_conversation_body(
     model_in_use: Option<&AgentModelInUse>,
     model_change: Option<&ModelChangeState>,
     model_read_only: bool,
-    remote_exited: Option<bool>,
     worker: &ConversationWorker,
     image_caches: &mut HashMap<PanelId, PanelConversationImageCache>,
     image_worker: &ConversationImageWorker,
@@ -125,6 +124,7 @@ pub(super) fn show_conversation_body(
     keyboard: TerminalKeyboardContext<'_>,
 ) -> ConversationBodyOutcome {
     let is_remote = remote_sync.is_some();
+    let remote_conversation_active = remote_sync.is_some_and(|(sub, _, _)| sub.hub_supports_conversation());
     let selected_docs = if let Some((sub, node_id, remote_panel_id)) = remote_sync
         && sub.hub_supports_conversation()
     {
@@ -155,20 +155,19 @@ pub(super) fn show_conversation_body(
     let body_rect = ui.available_rect_before_wrap();
     let clicked = pointer_interactive && primary_press_inside(ui, body_rect);
 
-    let process_alive = if is_remote {
-        !remote_exited.unwrap_or(false)
+    // When `conversation-v1` streams a remote document from the home, the home
+    // publisher only emits `Document` for a live, non-alt-screen agent (an
+    // exited or alternate-screen agent emits `ConversationFallback` instead).
+    let (process_life, alternate_screen) = if remote_conversation_active {
+        (AgentProcessLife::Alive, false)
     } else {
-        panel.conversation().is_process_alive()
-    };
-    let alternate_screen = if is_remote {
-        panel
-            .terminal()
-            .is_some_and(|t| t.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN))
-    } else {
-        panel.conversation().is_alternate_screen()
+        (
+            panel.conversation().process_life(),
+            panel.conversation().is_alternate_screen(),
+        )
     };
     let raw_agent_state =
-        derive_agent_state_with_status(Some(&doc), process_alive, alternate_screen, panel.agent_status());
+        derive_agent_state_with_status(Some(&doc), process_life, alternate_screen, panel.agent_status());
     let model_change_pending = model_change.is_some_and(ModelChangeState::is_pending);
     let raw_agent_state = if model_change_pending
         && matches!(

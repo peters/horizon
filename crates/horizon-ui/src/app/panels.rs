@@ -1,4 +1,5 @@
 use egui::{Align, Color32, Context, Layout, Order, Pos2, Rect, Sense, UiBuilder, Vec2};
+use horizon_core::sync::{RemoteConversationStatus, SyncConversationFallbackReason};
 use horizon_core::{
     AgentSessionBinding, Attention, ConversationFallback, PanelId, PanelKind, PanelView, SshConnectionStatus,
     WorkspaceId,
@@ -269,20 +270,28 @@ impl HorizonApp {
                 let insets = self.panel_body_insets(panel);
                 let is_local_waiting = !self.sync.is_mirror_panel(panel.id) && attention == Attention::NeedsYou;
                 let view_toggle = self.panel_has_row2(panel).then(|| {
-                    let fallback = if let Some((node_id, remote_panel_id)) = self.sync.remote_panel_key(panel.id) {
-                        self.sync
-                            .subscriber()
-                            .filter(|sub| sub.hub_supports_conversation())
-                            .and_then(|sub| sub.remote_conversation(&node_id, &remote_panel_id))
-                            .and_then(|snap| match snap.status {
-                                horizon_core::sync::RemoteConversationStatus::Document(_) => None,
-                                horizon_core::sync::RemoteConversationStatus::Loading => {
-                                    Some(horizon_core::ConversationFallback::NotBuiltYet)
-                                }
-                                horizon_core::sync::RemoteConversationStatus::Fallback(_) => {
-                                    Some(horizon_core::ConversationFallback::NoConversationForm)
-                                }
-                            })
+                    let fallback = if let Some((node_id, remote_panel_id)) = self.sync.remote_panel_key(panel_id)
+                        && let Some(sub) = self.sync.subscriber()
+                        && sub.hub_supports_conversation()
+                    {
+                        match sub
+                            .remote_conversation(&node_id, &remote_panel_id)
+                            .map(|snap| snap.status)
+                        {
+                            Some(RemoteConversationStatus::Document(_)) => None,
+                            Some(RemoteConversationStatus::Fallback(
+                                SyncConversationFallbackReason::AlternateScreen,
+                            )) => Some(ConversationFallback::AlternateScreen),
+                            Some(RemoteConversationStatus::Fallback(
+                                SyncConversationFallbackReason::NoConversationForm,
+                            )) => Some(ConversationFallback::NoConversationForm),
+                            Some(RemoteConversationStatus::Fallback(SyncConversationFallbackReason::NotAnAgent)) => {
+                                Some(ConversationFallback::NotAnAgent)
+                            }
+                            Some(RemoteConversationStatus::Loading | RemoteConversationStatus::Fallback(_)) | None => {
+                                Some(ConversationFallback::NotBuiltYet)
+                            }
+                        }
                     } else {
                         panel.conversation().fallback_reason()
                     };
@@ -661,9 +670,6 @@ impl HorizonApp {
                                     let model_read_only = remote_sync_key
                                         .as_ref()
                                         .is_some_and(|(node_id, _)| self.sync.is_remote_model_read_only(node_id));
-                                    let remote_exited = remote_sync_key
-                                        .as_ref()
-                                        .map(|_| self.sync.remote_state(panel_id).is_some_and(|remote| remote.exited));
                                     ConversationBodyContext {
                                         view: conversation_views
                                             .entry(panel_id)
@@ -675,7 +681,6 @@ impl HorizonApp {
                                         model_in_use,
                                         model_change,
                                         model_read_only,
-                                        remote_exited,
                                         worker: conversation_worker,
                                         image_caches: conversation_image_caches,
                                         image_worker: conversation_image_worker,

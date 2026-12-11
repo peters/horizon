@@ -75,7 +75,6 @@ pub(super) struct ConversationBodyContext<'a> {
     pub(super) model_in_use: Option<AgentModelInUse>,
     pub(super) model_change: Option<ModelChangeState>,
     pub(super) model_read_only: bool,
-    pub(super) remote_exited: Option<bool>,
     pub(super) worker: &'a ConversationWorker,
     pub(super) image_caches: &'a mut HashMap<PanelId, PanelConversationImageCache>,
     pub(super) image_worker: &'a ConversationImageWorker,
@@ -168,7 +167,6 @@ pub(super) fn show_panel_body_contents(
                     conv.model_in_use.as_ref(),
                     conv.model_change.as_ref(),
                     conv.model_read_only,
-                    conv.remote_exited,
                     conv.worker,
                     conv.image_caches,
                     conv.image_worker,
@@ -421,9 +419,6 @@ impl HorizonApp {
                                     let model_read_only = remote_sync_key
                                         .as_ref()
                                         .is_some_and(|(node_id, _)| self.sync.is_remote_model_read_only(node_id));
-                                    let remote_exited = remote_sync_key
-                                        .as_ref()
-                                        .map(|_| self.sync.remote_state(panel_id).is_some_and(|remote| remote.exited));
                                     ConversationBodyContext {
                                         view: self
                                             .panel_render_caches
@@ -441,7 +436,6 @@ impl HorizonApp {
                                         model_in_use,
                                         model_change,
                                         model_read_only,
-                                        remote_exited,
                                         worker: &self.conversation_worker,
                                         image_caches: conversation_image_caches,
                                         image_worker: conversation_image_worker,

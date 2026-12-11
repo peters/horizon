@@ -54,6 +54,8 @@ pub enum ComposerError {
     EmptySubmission,
     #[error("wait for the agent to finish or press Stop before sending")]
     AgentBusy,
+    #[error("starting the agent")]
+    AgentStarting,
     #[error("this agent ended")]
     AgentExited,
     #[error("a full-screen program is active in the terminal; switch to Terminal to interact")]

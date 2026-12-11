@@ -6,7 +6,9 @@ use egui::{Align, Id, Layout, Rect, Ui, UiBuilder, pos2};
 use horizon_conversation::{ModelInfo, PermissionPrompt, Question};
 use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::sync::SyncAgentModelCatalog;
-use horizon_core::{ModelChangeState, Panel, PanelAgentState, chip_state, current_label, effective_selection};
+use horizon_core::{
+    AgentProcessLife, ModelChangeState, Panel, PanelAgentState, chip_state, current_label, effective_selection,
+};
 
 use crate::conversation_composer::{
     self, ComposerFrameLayout, ComposerOutput, ComposerProps, ComposerWidgetState, FieldText,
@@ -62,6 +64,19 @@ pub(super) struct ComposerShowInput<'a> {
     pub(super) preserve_composer_focus: bool,
 }
 
+const fn process_life_for_state(state: PanelAgentState) -> AgentProcessLife {
+    match state {
+        PanelAgentState::Starting => AgentProcessLife::NotStarted,
+        PanelAgentState::Exited => AgentProcessLife::Ended,
+        PanelAgentState::WaitingForInput
+        | PanelAgentState::Working
+        | PanelAgentState::QuestionOpen(_)
+        | PanelAgentState::PermissionOpen(_)
+        | PanelAgentState::OverlayOpen
+        | PanelAgentState::AlternateScreen => AgentProcessLife::Alive,
+    }
+}
+
 pub(super) fn show_conversation_composer(
     ui: &mut Ui,
     panel: &mut Panel,
@@ -109,7 +124,7 @@ pub(super) fn show_conversation_composer(
         agent_kind: panel.kind.conversation_agent_kind(),
         agent_state: agent_state.composer_agent_state(),
         slash_popup_allowed: agent_state.allows_slash_popup(),
-        live_agent: composer_enabled,
+        process_life: process_life_for_state(agent_state),
         alternate_screen: agent_state == PanelAgentState::AlternateScreen,
         active: composer_active,
         placeholder: None,

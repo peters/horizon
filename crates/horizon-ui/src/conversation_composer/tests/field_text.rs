@@ -111,7 +111,7 @@ fn plan_and_paint_use_same_field_text_within_a_frame() {
                         ComposerLayoutInput {
                             id_salt: props.id_salt,
                             active: props.active,
-                            enabled: props.live_agent,
+                            enabled: props.process_life == horizon_core::AgentProcessLife::Alive,
                             panel_height: 800.0,
                             composer_width: ui.available_width(),
                             file_drop_hovered: false,
@@ -182,7 +182,7 @@ fn short_panel_140pt_keeps_action_row_in_view_at_18pt_body() {
                         ComposerLayoutInput {
                             id_salt: props.id_salt,
                             active: props.active,
-                            enabled: props.live_agent,
+                            enabled: props.process_life == horizon_core::AgentProcessLife::Alive,
                             panel_height: body_rect.height(),
                             composer_width: body_rect.width(),
                             file_drop_hovered: false,

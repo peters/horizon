@@ -316,7 +316,9 @@ pub use paging::{
 pub use scroll_tracker::{ConversationScrollTracker, TrackerTransition};
 #[cfg(test)]
 pub use source::MAX_PANEL_ATTACHED_FILES;
-pub use source::{CONVERSATION_MIN_BUILD_INTERVAL, ConversationFallback, ConversationSource, agent_kind_for_panel};
+pub use source::{
+    AgentProcessLife, CONVERSATION_MIN_BUILD_INTERVAL, ConversationFallback, ConversationSource, agent_kind_for_panel,
+};
 pub use stop_guard::{
     InterruptDecision, InterruptPath, OutgoingPanelAction, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, StopGuard,
     active_status_text, classify_interrupt_like_action, decide_interrupt, is_interrupt_like_terminal_bytes,

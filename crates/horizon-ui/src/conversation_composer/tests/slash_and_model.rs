@@ -175,18 +175,39 @@ fn slash_popup_typed_filter_and_escape_writes_nothing() {
 fn slash_popup_is_blocked_when_disallowed_or_not_idle() {
     let ctx = egui::Context::default();
     let cases = [
-        ("permission_or_alt_screen", true, AgentState::Idle, false),
-        ("working", true, AgentState::Working, true),
-        ("asking", true, AgentState::Asking, true),
-        ("exited", false, AgentState::Idle, true),
+        (
+            "permission_or_alt_screen",
+            horizon_core::AgentProcessLife::Alive,
+            AgentState::Idle,
+            false,
+        ),
+        (
+            "working",
+            horizon_core::AgentProcessLife::Alive,
+            AgentState::Working,
+            true,
+        ),
+        (
+            "asking",
+            horizon_core::AgentProcessLife::Alive,
+            AgentState::Asking,
+            true,
+        ),
+        (
+            "starting",
+            horizon_core::AgentProcessLife::NotStarted,
+            AgentState::Idle,
+            true,
+        ),
+        ("exited", horizon_core::AgentProcessLife::Ended, AgentState::Idle, true),
     ];
 
-    for (name, live_agent, agent_state, slash_popup_allowed) in cases {
+    for (name, process_life, agent_state, slash_popup_allowed) in cases {
         let mut state = ComposerWidgetState::new();
         state.draft.set_text("/").expect("set draft");
         let mut props = ComposerProps::new(name);
         props.agent_kind = Some(AgentKind::Claude);
-        props.live_agent = live_agent;
+        props.process_life = process_life;
         props.agent_state = agent_state;
         props.slash_popup_allowed = slash_popup_allowed;
 

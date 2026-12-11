@@ -84,6 +84,7 @@ fn interrupt_path_covers_every_agent_state() {
     let cases = [
         (PanelAgentState::Working, InterruptPath::ComposerWhileWorking),
         (PanelAgentState::WaitingForInput, InterruptPath::ComposerWhileIdle),
+        (PanelAgentState::Starting, InterruptPath::ComposerWhileIdle),
         (PanelAgentState::Exited, InterruptPath::ComposerWhileIdle),
         (PanelAgentState::AlternateScreen, InterruptPath::ComposerWhileIdle),
         (PanelAgentState::OverlayOpen, InterruptPath::CardOrOverlay),

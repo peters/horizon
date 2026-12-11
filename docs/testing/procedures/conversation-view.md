@@ -118,12 +118,19 @@ that names the design.
   lines.` Result: each of the six parts shows as its own block type.
 
 - **CV-17** In the checkout, run
-  `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial --test footer_chrome --test claude_history --test permission_prompts --test lane_reader`
-  and `cargo nextest run -p horizon-conversation --lib reader::timing`.
+  `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial --test footer_chrome --test claude_history --test permission_prompts --test lane_reader --test program_notices`,
+  `cargo nextest run -p horizon-conversation --lib reader::timing`, and
+  `cargo nextest run -p horizon-ui quiet_blocks_tests`.
   Result: the run passes. All recorded captures match with zero skipped,
-  adversarial marker and plain-versus-raw checks pass for every family, and
-  Claude Code history integrity checks verify start-screen notices (including
-  when the logo scrolls off in a long session and bounded unknown notices
+  adversarial marker and plain-versus-raw checks pass for every family,
+  program-authored background completion notices become tool events (joining
+  adjacent tool groups or rendering as a quiet one-line row with failure color
+  when alone), collapsed thinking previews and program-appended muted key hints
+  stay out of conversation prose while identical text in normal paragraphs and
+  fenced code blocks stays verbatim across one-shot, incremental, and paged
+  readers, and Claude Code history integrity checks verify start-screen notices
+  (including when the logo scrolls off in a long session and bounded unknown
+  notices
   between a redrawn banner and `/clear` or `/compact`), expanded `/model`
   confirmation and session-only redraw deduplication, Rewind overlay
   classification with differential preservation checks, Turn 1 numbered list
@@ -819,6 +826,28 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   left and the right edge of the composer frame align with the left and the
   right edge of the text column above it within 1 point. Typing three lines
   grows the composer upward and keeps its two edges aligned.
+- **CV-85** Verify agent startup, restore, and exit on both a local board and an
+  away desktop paired with a home:
+  1. **Local board:** Start Horizon with two restored agent panels. While panels
+     start or restore before a conversation document exists, confirm they show
+     Terminal view and no frame shows `This agent ended.`. Once live, confirm
+     both panels show Conversation view with `Message the agent`. Exit one agent
+     process for real. Result: only the exited panel shows `This agent ended.`,
+     while the other live panel stays ready for input.
+  2. **Away desktop paired with a home:** Open the home board on an away desktop
+     while two live agent panels run at the home. Confirm no frame shows
+     `This agent ended.` while connecting (panels show Terminal view until a
+     document arrives), and once connected both synced panels with a document
+     show Conversation view with `Message the agent`. Restart one live agent
+     panel at the home: confirm the home emits
+     `ConversationFallbackReason::Unavailable`, the away panel drops the stale
+     transcript and shows Terminal view (never `This agent ended.` and never a
+     stale live composer), and once the restarted agent is live again the away
+     panel returns to Conversation view with the new transcript. Then exit one
+     agent process at the home. Result: the home reports the exit
+     (`ConversationFallbackReason::AgentExited`) so only that away panel leaves
+     the live Conversation state, while the other synced panel stays in
+     Conversation view with `Message the agent`.
 
 ### 6.5 Images and embeds
 

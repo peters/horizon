@@ -514,7 +514,7 @@
               " ```rust",
               "fn cut_off() {",
               "// 01",
-              "… +14 lines (ctrl+o to expand)",
+              "… +14 lines",
               " Allowed by auto mode"
             ]
           }

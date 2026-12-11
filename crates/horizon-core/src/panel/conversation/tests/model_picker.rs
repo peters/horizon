@@ -29,7 +29,7 @@ const ALL_AGENT_KINDS: [AgentKind; 7] = [
     AgentKind::Grok,
 ];
 
-fn all_panel_states() -> [PanelAgentState; 13] {
+fn all_panel_states() -> [PanelAgentState; 14] {
     [
         PanelAgentState::WaitingForInput,
         PanelAgentState::Working,
@@ -74,6 +74,7 @@ fn all_panel_states() -> [PanelAgentState; 13] {
             has_cursor: true,
         }),
         PanelAgentState::QuestionOpen(QuestionCardForm::Fallback),
+        PanelAgentState::Starting,
         PanelAgentState::Exited,
         PanelAgentState::AlternateScreen,
     ]
@@ -504,6 +505,7 @@ fn every_refusal_reason_is_reachable_and_has_non_empty_message() {
         ModelSwitchRefusal::OverlayOpen,
         ModelSwitchRefusal::QuestionOpen,
         ModelSwitchRefusal::CardOpen,
+        ModelSwitchRefusal::AgentStarting,
         ModelSwitchRefusal::AgentExited,
         ModelSwitchRefusal::AlternateScreenActive,
         ModelSwitchRefusal::StopClearInProgress,

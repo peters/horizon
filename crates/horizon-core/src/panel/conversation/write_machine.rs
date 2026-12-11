@@ -64,6 +64,7 @@ impl ExpectedPanelStates {
                 | PanelAgentState::OverlayOpen
                 | PanelAgentState::WaitingForInput
                 | PanelAgentState::Working
+                | PanelAgentState::Starting
                 | PanelAgentState::Exited
                 | PanelAgentState::AlternateScreen => false,
             },
@@ -87,6 +88,7 @@ impl ExpectedPanelStates {
                 | PanelAgentState::OverlayOpen
                 | PanelAgentState::WaitingForInput
                 | PanelAgentState::Working
+                | PanelAgentState::Starting
                 | PanelAgentState::Exited
                 | PanelAgentState::AlternateScreen => false,
             },
@@ -104,6 +106,7 @@ impl ExpectedPanelStates {
             PanelAgentState::PermissionOpen(_)
             | PanelAgentState::OverlayOpen
             | PanelAgentState::Working
+            | PanelAgentState::Starting
             | PanelAgentState::Exited
             | PanelAgentState::AlternateScreen => Self::Exact(initial_state),
         }
@@ -260,6 +263,7 @@ pub fn validate_step(
         return DelayedWriteDecision::Write(bytes);
     }
     let reason = match current_state {
+        PanelAgentState::Starting => ComposerError::AgentStarting,
         PanelAgentState::Exited => ComposerError::AgentExited,
         PanelAgentState::Working => ComposerError::AgentBusy,
         PanelAgentState::AlternateScreen => ComposerError::AlternateScreenActive,
