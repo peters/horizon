@@ -22,7 +22,7 @@ use horizon_core::sync::{
 use horizon_core::{PanelId, WorkspaceId};
 
 pub(super) use self::fit_lease::{AwayFitLease, HomeFitLease, release_away_fit_leases_with_sub};
-pub(super) use self::model_switch::ModelSwitchJob;
+pub(super) use self::model_switch::{ModelSwitchJob, PendingAwayModelSwitch};
 use super::NOTICE_TTL;
 use crate::app::HorizonApp;
 

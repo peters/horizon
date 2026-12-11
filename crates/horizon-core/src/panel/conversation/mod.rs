@@ -15,6 +15,7 @@ mod find;
 mod find_worker;
 mod grid_copy;
 pub mod model_picker;
+mod model_switch_gate;
 mod paging;
 mod scroll_tracker;
 mod source;
@@ -315,11 +316,12 @@ pub use composer::{
     StopPromptRecovery, StopRecoveryStep, active_permission, active_question, check_input_field_for_composer_send,
     clear_bytes_for_lines, clear_presses_for_lines, derive_agent_state, derive_agent_state_with_status,
     field_text_is_sent_prefix, field_text_matches_sent, interrupt_bytes_for_agent, plan_composer_action,
-    plan_composer_action_with_context, plan_composer_action_with_prompt, plan_composer_key_rule,
-    plan_composer_messages, plan_forwarded_key, plan_panel_submit, plan_panel_submit_with_input_field,
-    plan_permission_option_bytes, plan_question_option_bytes, plan_question_skip_bytes, plan_question_submit_bytes,
-    plan_question_tab_switch_bytes, strip_bracketed_paste, validate_delayed_submit_write, validate_remote_raw_bytes,
-    validate_remote_raw_bytes_with_input_field, validate_step,
+    plan_composer_action_with_context, plan_composer_action_with_gate, plan_composer_action_with_prompt,
+    plan_composer_key_rule, plan_composer_messages, plan_forwarded_key, plan_panel_submit,
+    plan_panel_submit_with_input_field, plan_permission_option_bytes, plan_question_option_bytes,
+    plan_question_skip_bytes, plan_question_submit_bytes, plan_question_tab_switch_bytes, strip_bracketed_paste,
+    validate_delayed_submit_write, validate_remote_raw_bytes, validate_remote_raw_bytes_with_input_field,
+    validate_step,
 };
 pub use extract::{
     CONVERSATION_MAX_CELLS_PER_LINE, CONVERSATION_MAX_COMBINING_SCALARS, CONVERSATION_MAX_LINK_BYTES,
@@ -333,10 +335,12 @@ pub use find::{
 };
 pub use find_worker::{ConversationFindWorker, FindOutcome, FindRequest};
 pub use model_picker::{
-    EffortChoice, MAX_CATALOG_LABEL_CHARS, MAX_MODEL_LABEL_MATCH_CHARS, MODEL_CHANGE_FAILURE_WINDOW,
-    MODEL_CHANGE_SETTLE_WINDOW, ModelChangeState, ModelChipState, ModelPickerRequest, ModelRowAction, ModelSelection,
-    ModelSwitchDecision, ModelSwitchInput, ModelSwitchRefusal, chip_state, current_label, decide_model_switch,
-    effective_selection, effort_choices, effort_for_model_change, effort_name, main_models, match_current_label,
+    EffortChoice, MAX_CATALOG_LABEL_CHARS, MAX_MODEL_LABEL_MATCH_CHARS, MODEL_CATALOG_UNAVAILABLE_REASON,
+    MODEL_CHANGE_FAILURE_WINDOW, MODEL_CHANGE_SETTLE_WINDOW, MODEL_READ_ONLY_REASON, MODEL_UNSUPPORTED_REASON,
+    ModelChangeState, ModelChipClickState, ModelChipState, ModelPickerRequest, ModelRowAction, ModelSelection,
+    ModelSwitchComposerGate, ModelSwitchDecision, ModelSwitchInput, ModelSwitchRefusal,
+    agent_kind_supports_model_picker, chip_state, current_label, decide_model_switch, effective_selection,
+    effort_choices, effort_for_model_change, effort_name, main_models, match_current_label, model_chip_click_state,
     model_switch_state_refusal, model_switch_step_state_allowed, more_models, option_name, plain_effort_name,
     row_action,
 };

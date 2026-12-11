@@ -74,6 +74,8 @@ pub enum ComposerError {
     TerminalInputNotEmpty,
     #[error("clearing the stopped prompt from the terminal; send again in a moment")]
     StopClearInProgress,
+    #[error("A model change for this agent is already running.")]
+    ModelSwitchInFlight,
 }
 
 /// Exact parsed form of an active permission or approval prompt.

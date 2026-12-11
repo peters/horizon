@@ -942,10 +942,26 @@ The conversation view has a text field below the conversation.
   `effortLevel`) and Agy defaults off the UI thread so switches apply to that
   session only. Remote `SetAgentModel` actions from an away device use the same
   `decide_model_switch`, `model_switch_step_state_allowed`, and
-  `HorizonApp::write_composer_pty_bytes` path (`SYNC-70`). When no catalog is
-  loaded (or on a remote mirror panel), clicking the chip falls back to
-  `/model` through the same total write rule. Kinds without a recorded model
-  command show a read-only label when a model name is visible.
+  Remote `SetAgentModel` actions from an away device use the same
+  `decide_model_switch`, `model_switch_step_state_allowed`, and
+  `HorizonApp::write_composer_pty_bytes` path (`SYNC-70`). Away panels read the
+  home's `BoardSummary.agent_models` catalog and `PanelSummary.agent_model` /
+  `agent_effort`, and send `SetAgentModelAction` on selection. One pure total
+  function (`model_chip_click_state`) decides every model-chip click: when the
+  picker cannot open (no catalog yet, busy, open card or overlay, ended,
+  alternate screen, read-only away role, or unsupported kind), the chip is
+  drawn disabled with a plain hover reason and clicking it writes zero bytes
+  (Horizon never types `/model` as a side effect of opening the picker). While
+  a Horizon-started model switch is in flight, `ModelSwitchComposerGate::derive`
+  keeps Conversation view in place (`view_state`) while blocking all
+  user-originated composer writes (`block_composer_writes`, `CONV-83`) with one
+  typed refusal (`ComposerError::ModelSwitchInFlight` /
+  `ModelSwitchRefusal::SwitchInFlight`) and leaving the draft unchanged until
+  the switch ends; when the switch ends, any real permission prompt on screen
+  shows again in the same frame.
+  The chip keeps the last known model name on the panel once any source knows
+  it. Kinds without a supported picker show a read-only label when a model name
+  is visible.
 - An agent is in the working state from three sources: a position-verified live
   status row directly above the input box, a live `esc to interrupt` footer
   below the input box with no spinner row (in Claude Code or Codex when no
@@ -1021,9 +1037,10 @@ state again and drops the `\r` with an inline reason (restoring the draft) if
 the state changed (a question card or permission prompt opened, the card form
 changed, the agent started working or exited, or an alternate screen started).
 The **Model control** column below mirrors `plan_composer_action_with_prompt`
-(`OpenModelPicker` fallback when no catalog is loaded); catalog-backed choices
-from the anchored model picker and remote `SetAgentModel` actions route through
-`decide_model_switch`, `model_switch_step_state_allowed`, and
+for `SelectModel` refusals (`OpenModelPicker` always emits `NoWrite` so opening
+the picker never writes `/model` to the PTY); catalog-backed choices from the
+anchored model picker (local or away) and remote `SetAgentModel` actions route
+through `decide_model_switch`, `model_switch_step_state_allowed`, and
 `HorizonApp::write_composer_pty_bytes`.
 
 #### Stop restored-prompt recovery and non-empty input-field guard

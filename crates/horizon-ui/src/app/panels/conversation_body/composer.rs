@@ -48,6 +48,7 @@ pub(super) struct ComposerShowInput<'a> {
     pub(super) model_catalog: Option<&'a SyncAgentModelCatalog>,
     pub(super) model_in_use: Option<&'a AgentModelInUse>,
     pub(super) model_change: Option<&'a ModelChangeState>,
+    pub(super) model_read_only: bool,
     pub(super) question: Option<&'a Question>,
     pub(super) permission_prompt: Option<&'a PermissionPrompt>,
     pub(super) file_drop_hovered: bool,
@@ -77,73 +78,73 @@ const fn process_life_for_state(state: PanelAgentState) -> AgentProcessLife {
     }
 }
 
+fn resolve_combined_model_label(
+    panel: &Panel,
+    model_in_use: Option<&AgentModelInUse>,
+    model_catalog: Option<&SyncAgentModelCatalog>,
+) -> Option<String> {
+    let screen_model_label = panel.conversation().model_info().map(ModelInfo::display_label);
+    current_label(screen_model_label.as_deref(), model_in_use, model_catalog).or_else(|| {
+        panel
+            .conversation()
+            .last_known_model_info()
+            .map(ModelInfo::display_label)
+    })
+}
+
 pub(super) fn show_conversation_composer(
     ui: &mut Ui,
     panel: &mut Panel,
     composer: &mut ComposerWidgetState,
     input: &ComposerShowInput<'_>,
 ) -> ComposerOutput {
-    let &ComposerShowInput {
-        id_salt,
-        composer_kbd_id,
-        agent_state,
-        composer_active,
-        composer_enabled,
-        model_catalog,
-        model_in_use,
-        model_change,
-        question,
-        permission_prompt,
-        file_drop_hovered,
-        now,
-        body_rect,
-        composer_outer_rect,
-        composer_inner_x_min,
-        composer_inner_x_max,
-        reserved_h,
-        field_text,
-        planned_layout,
-        clicked_composer,
-        preserve_composer_focus,
-        attachment_thumbs,
-    } = input;
-    let screen_model_label = panel.conversation().model_info().map(ModelInfo::display_label);
-    let combined_model_label = current_label(screen_model_label.as_deref(), model_in_use, model_catalog);
-    let model_chip = chip_state(combined_model_label.as_deref(), model_change, model_catalog, now);
-    let model_selection =
-        model_catalog.map(|cat| effective_selection(combined_model_label.as_deref(), model_change, cat, now));
-    let model_change_pending = model_change.is_some_and(ModelChangeState::is_pending);
+    let combined_model_label = resolve_combined_model_label(panel, input.model_in_use, input.model_catalog);
+    let model_chip = chip_state(
+        combined_model_label.as_deref(),
+        input.model_change,
+        input.model_catalog,
+        input.now,
+    );
+    let model_selection = input
+        .model_catalog
+        .map(|cat| effective_selection(combined_model_label.as_deref(), input.model_change, cat, input.now));
+    let model_change_pending = input.model_change.is_some_and(ModelChangeState::is_pending);
     let composer_props = ComposerProps {
-        id_salt,
+        id_salt: input.id_salt,
         agent_kind: panel.kind.conversation_agent_kind(),
-        agent_state: agent_state.composer_agent_state(),
-        slash_popup_allowed: agent_state.allows_slash_popup(),
-        process_life: process_life_for_state(agent_state),
-        alternate_screen: agent_state == PanelAgentState::AlternateScreen,
-        active: composer_active,
+        agent_state: input.agent_state.composer_agent_state(),
+        slash_popup_allowed: input.agent_state.allows_slash_popup() && !model_change_pending,
+        process_life: process_life_for_state(input.agent_state),
+        alternate_screen: input.agent_state == PanelAgentState::AlternateScreen,
+        active: input.composer_active,
         placeholder: None,
         model_label: combined_model_label.as_deref(),
         model_chip: model_chip.as_ref(),
-        model_catalog,
+        model_catalog: input.model_catalog,
         model_selection: model_selection.as_ref(),
         model_change_pending,
-        question,
-        permission_prompt,
+        model_read_only: input.model_read_only,
+        question: input.question,
+        permission_prompt: input.permission_prompt,
         pasted_image: None,
-        file_drop_hovered,
-        send_click_blocked: panel.stop_guard().is_send_button_disabled(now),
-        enter_submit_blocked: panel.stop_guard().is_enter_submit_blocked(now),
-        panel_height: Some(body_rect.height()),
-        frame_layout: Some(planned_layout),
-        field_text,
-        attachment_thumbs,
+        file_drop_hovered: input.file_drop_hovered,
+        send_click_blocked: panel.stop_guard().is_send_button_disabled(input.now),
+        enter_submit_blocked: panel.stop_guard().is_enter_submit_blocked(input.now),
+        panel_height: Some(input.body_rect.height()),
+        frame_layout: Some(input.planned_layout),
+        field_text: input.field_text,
+        attachment_thumbs: input.attachment_thumbs,
     };
 
     let composer_inner_rect = Rect::from_min_max(
-        pos2(composer_inner_x_min, composer_outer_rect.min.y + COMPOSER_TOP_GAP),
         pos2(
-            composer_inner_x_max,
-            (composer_outer_rect.max.y - COMPOSER_BOTTOM_MARGIN).max(composer_outer_rect.min.y + COMPOSER_TOP_GAP),
+            input.composer_inner_x_min,
+            input.composer_outer_rect.min.y + COMPOSER_TOP_GAP,
+        ),
+        pos2(
+            input.composer_inner_x_max,
+            (input.composer_outer_rect.max.y - COMPOSER_BOTTOM_MARGIN)
+                .max(input.composer_outer_rect.min.y + COMPOSER_TOP_GAP),
         ),
     );
 
@@ -153,7 +154,7 @@ pub(super) fn show_conversation_composer(
                 .max_rect(composer_inner_rect)
                 .layout(Layout::top_down(Align::Min)),
             |ui| {
-                ui.set_clip_rect(ui.clip_rect().intersect(body_rect));
+                ui.set_clip_rect(ui.clip_rect().intersect(input.body_rect));
                 conversation_composer::show(ui, composer, &composer_props)
             },
         )
@@ -163,21 +164,21 @@ pub(super) fn show_conversation_composer(
         panel.stop_guard_mut().note_user_text_edit();
     }
 
-    if (clicked_composer || preserve_composer_focus)
-        && composer_enabled
+    if (input.clicked_composer || input.preserve_composer_focus)
+        && input.composer_enabled
         && !composer_output.has_focus
         && !composer_output.model_picker_active
     {
-        ui.memory_mut(|mem| mem.request_focus(composer_kbd_id));
+        ui.memory_mut(|mem| mem.request_focus(input.composer_kbd_id));
     }
 
     if let Some(actual_rect) = composer_output.drop_rect {
         let actual_reserved = clamp_reserved_composer_height(
             actual_rect.height() + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN,
-            body_rect.height(),
-            field_text.line_height,
+            input.body_rect.height(),
+            input.field_text.line_height,
         );
-        if composer.should_request_reservation_settle_repaint(reserved_h, actual_reserved) {
+        if composer.should_request_reservation_settle_repaint(input.reserved_h, actual_reserved) {
             ui.ctx().request_repaint();
         }
     }

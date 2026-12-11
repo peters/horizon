@@ -260,6 +260,7 @@ fn render_away_conversation_frame(
             None,
             None,
             None,
+            false,
             &worker,
             &mut image_caches,
             &mut composer_image_caches,

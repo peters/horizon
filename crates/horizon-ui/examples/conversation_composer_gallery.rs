@@ -27,7 +27,8 @@ use egui::{CornerRadius, FontData, FontDefinitions, FontFamily, Margin, RichText
 use horizon_conversation::{
     AgentKind, AgentState, AssetRef, ComposerAction, ComposerAttachment, ImageAttachmentData, Question, QuestionOption,
 };
-use horizon_core::{AgentProcessLife, AppearanceTheme};
+use horizon_core::sync::{SyncAgentEffortOption, SyncAgentModelCatalog, SyncAgentModelOption, SyncPanelKind};
+use horizon_core::{AgentProcessLife, AppearanceTheme, ModelChipState, ModelSelection};
 
 use conversation_composer::{ComposerProps, ComposerWidgetState, DroppedFileOffer, FieldText, show};
 
@@ -36,6 +37,11 @@ enum SinglePanelState {
     Starting,
     Live,
     Ended,
+    ModelRest,
+    ModelFocus,
+    ModelDisabled,
+    ModelPicker,
+    ModelPending,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -45,6 +51,7 @@ struct CliConfig {
     width: f32,
     height: f32,
     focus: bool,
+    print_rects: bool,
 }
 
 impl Default for CliConfig {
@@ -55,6 +62,7 @@ impl Default for CliConfig {
             width: 1240.0,
             height: 820.0,
             focus: false,
+            print_rects: false,
         }
     }
 }
@@ -70,8 +78,68 @@ struct GalleryApp {
     ended_state: ComposerWidgetState,
     multiline_state: ComposerWidgetState,
     question: Question,
+    model_catalog: SyncAgentModelCatalog,
+    rects_printed: bool,
+    frame_count: u32,
     simulated_drop_index: usize,
     simulate_drop_hover: bool,
+}
+
+fn synthetic_model_catalog() -> SyncAgentModelCatalog {
+    let efforts = vec!["low".to_owned(), "medium".to_owned(), "high".to_owned()];
+    let effort_options = vec![
+        SyncAgentEffortOption {
+            id: "low".to_owned(),
+            label: "Low".to_owned(),
+            badge: String::new(),
+            badge_warning: false,
+        },
+        SyncAgentEffortOption {
+            id: "medium".to_owned(),
+            label: "Medium".to_owned(),
+            badge: String::new(),
+            badge_warning: false,
+        },
+        SyncAgentEffortOption {
+            id: "high".to_owned(),
+            label: "High".to_owned(),
+            badge: String::new(),
+            badge_warning: false,
+        },
+    ];
+    SyncAgentModelCatalog {
+        node_id: "home-demo".to_owned(),
+        kind: SyncPanelKind::Claude as i32,
+        fetched_at_ms: 1,
+        models: vec![
+            SyncAgentModelOption {
+                id: "claude-opus-5-5".to_owned(),
+                label: "Opus 5.5".to_owned(),
+                description: "Deepest reasoning for complex tasks".to_owned(),
+                efforts: efforts.clone(),
+                default_effort: "high".to_owned(),
+                more: false,
+                badge: String::new(),
+                badge_warning: false,
+                notice: String::new(),
+                effort_options: effort_options.clone(),
+                effort_description: String::new(),
+            },
+            SyncAgentModelOption {
+                id: "claude-sonnet-5-5".to_owned(),
+                label: "Sonnet 5.5".to_owned(),
+                description: "Balanced speed and depth".to_owned(),
+                efforts,
+                default_effort: "medium".to_owned(),
+                more: false,
+                badge: String::new(),
+                badge_warning: false,
+                notice: String::new(),
+                effort_options,
+                effort_description: String::new(),
+            },
+        ],
+    }
 }
 
 impl GalleryApp {
@@ -80,7 +148,7 @@ impl GalleryApp {
         let _ = theme::apply(ctx, config.appearance);
 
         let mut single_composer = ComposerWidgetState::new();
-        if config.focus {
+        if config.focus || config.single_state == Some(SinglePanelState::ModelFocus) {
             single_composer.request_focus();
         } else {
             single_composer.release_focus(ctx);
@@ -169,6 +237,9 @@ impl GalleryApp {
             ended_state,
             multiline_state,
             question,
+            model_catalog: synthetic_model_catalog(),
+            rects_printed: false,
+            frame_count: 0,
             simulated_drop_index: 0,
             simulate_drop_hover: false,
         }
@@ -232,6 +303,11 @@ impl GalleryApp {
                 SinglePanelState::Starting => (AgentProcessLife::NotStarted, false),
                 SinglePanelState::Live => (AgentProcessLife::Alive, self.config.focus),
                 SinglePanelState::Ended => (AgentProcessLife::Ended, false),
+                SinglePanelState::ModelRest => (AgentProcessLife::Alive, false),
+                SinglePanelState::ModelFocus
+                | SinglePanelState::ModelDisabled
+                | SinglePanelState::ModelPicker
+                | SinglePanelState::ModelPending => (AgentProcessLife::Alive, true),
             };
             let enabled = process_life == AgentProcessLife::Alive;
 
@@ -270,16 +346,84 @@ impl GalleryApp {
                 egui::pos2(x_max, (body_rect.max.y - bottom_margin).max(split_y + top_gap)),
             );
             let mut composer_ui = ui.new_child(egui::UiBuilder::new().max_rect(composer_rect));
-            let mut props = ComposerProps::new("single-panel-composer");
-            props.agent_kind = Some(AgentKind::Claude);
-            props.process_life = process_life;
-            props.active = active;
-            props.model_label = Some("Opus 5.5 · high");
-            props.panel_height = Some(body_rect.height());
-            props.frame_layout = Some(planned);
-            props.field_text = field_text;
-            let _ = show(&mut composer_ui, &mut self.single_composer, &props);
+            self.show_single_panel_composer(
+                &mut composer_ui,
+                state,
+                process_life,
+                active,
+                body_rect.height(),
+                planned,
+                field_text,
+            );
         });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn show_single_panel_composer(
+        &mut self,
+        composer_ui: &mut egui::Ui,
+        state: SinglePanelState,
+        process_life: AgentProcessLife,
+        active: bool,
+        panel_height: f32,
+        planned: conversation_composer::ComposerFrameLayout,
+        field_text: FieldText,
+    ) {
+        let active_chip = ModelChipState {
+            model: "Opus 5.5".to_owned(),
+            effort: Some("High".to_owned()),
+            is_pending: false,
+            is_failed: false,
+        };
+        let pending_chip = ModelChipState {
+            model: "Sonnet 5.5".to_owned(),
+            effort: Some("Medium".to_owned()),
+            is_pending: true,
+            is_failed: false,
+        };
+        let active_selection = ModelSelection {
+            model_id: Some("claude-opus-5-5".to_owned()),
+            effort: Some("high".to_owned()),
+        };
+        let mut props = ComposerProps::new("single-panel-composer");
+        props.agent_kind = Some(AgentKind::Claude);
+        props.process_life = process_life;
+        props.active = active;
+        props.panel_height = Some(panel_height);
+        props.frame_layout = Some(planned);
+        props.field_text = field_text;
+        match state {
+            SinglePanelState::Starting | SinglePanelState::Live | SinglePanelState::Ended => {
+                props.model_label = Some("Opus 5.5 · high");
+            }
+            SinglePanelState::ModelRest | SinglePanelState::ModelFocus | SinglePanelState::ModelPicker => {
+                props.model_catalog = Some(&self.model_catalog);
+                props.model_chip = Some(&active_chip);
+                props.model_selection = Some(&active_selection);
+            }
+            SinglePanelState::ModelDisabled => {
+                props.model_catalog = Some(&self.model_catalog);
+                props.model_chip = Some(&active_chip);
+                props.model_selection = Some(&active_selection);
+                props.model_read_only = true;
+            }
+            SinglePanelState::ModelPending => {
+                props.model_catalog = Some(&self.model_catalog);
+                props.model_chip = Some(&pending_chip);
+                props.model_selection = Some(&active_selection);
+                props.model_change_pending = true;
+            }
+        }
+        let out = show(composer_ui, &mut self.single_composer, &props);
+        self.frame_count = self.frame_count.saturating_add(1);
+        if self.config.print_rects && (!self.rects_printed && self.frame_count >= 3 || out.model_picker_active) {
+            if !self.rects_printed && self.frame_count >= 3 {
+                self.rects_printed = true;
+            }
+            let row = self.single_composer.last_action_row_rect();
+            let chip = self.single_composer.last_model_chip_rect();
+            println!("RECTS picker={} row={row:?} chip={chip:?}", out.model_picker_active);
+        }
     }
 }
 
@@ -420,6 +564,11 @@ fn parse_args() -> CliConfig {
                         "starting" => Some(SinglePanelState::Starting),
                         "live" => Some(SinglePanelState::Live),
                         "ended" => Some(SinglePanelState::Ended),
+                        "model-rest" => Some(SinglePanelState::ModelRest),
+                        "model-focus" => Some(SinglePanelState::ModelFocus),
+                        "model-disabled" => Some(SinglePanelState::ModelDisabled),
+                        "model-picker" => Some(SinglePanelState::ModelPicker),
+                        "model-pending" => Some(SinglePanelState::ModelPending),
                         _ => None,
                     };
                 }
@@ -441,6 +590,7 @@ fn parse_args() -> CliConfig {
                 }
             }
             "--focus" => cfg.focus = true,
+            "--print-rects" => cfg.print_rects = true,
             _ => {}
         }
     }
