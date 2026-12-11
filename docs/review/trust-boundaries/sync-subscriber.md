@@ -1137,7 +1137,13 @@ decides when an embed saves automatically. Nothing calls this module yet.
   the first free final name (`name.ext`, `name (2).ext`, up to 1000 tries,
   `create_new`, mode `0600`, `O_NOFOLLOW`), and renames the part file over that
   reservation. It never replaces an existing file, symlink, or folder and never
-  sets an execute bit. Failure, cancel, or drop removes the part file and any
+  sets an execute bit. On macOS it sets the download mark
+  (`com.apple.quarantine`, value `0081;<hex seconds>;Horizon;`) on the part
+  file before the first byte, so macOS examines the saved file at its first
+  open, the same as a file that a browser downloads. The mark is not
+  guaranteed: a file system without extended attributes refuses it, the save
+  continues, and the log records only the error kind. Linux has no such mark.
+  Failure, cancel, or drop removes the part file and any
   empty reservation. At the start of a save, regular `.horizon-<uuid>.part`
   files older than one day are removed without following symlinks, examining at
   most 64 entries.

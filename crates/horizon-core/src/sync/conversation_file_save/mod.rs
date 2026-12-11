@@ -4,6 +4,7 @@
 //! worker thread without blocking the calling thread, without replacing existing files,
 //! without following symlinks, and without ever setting an execute bit or opening/running
 //! the saved file.
+//! On macOS the saved file carries the download mark (`com.apple.quarantine`).
 //!
 //! Thread bound: [`start_conversation_file_save`] requires an already-opened
 //! [`crate::sync::ConversationFileFetchHandle`]. The away client engine allows at most
@@ -13,6 +14,8 @@
 
 mod auto_save;
 mod name;
+#[cfg(any(target_os = "macos", test))]
+mod quarantine;
 mod worker;
 mod write;
 
