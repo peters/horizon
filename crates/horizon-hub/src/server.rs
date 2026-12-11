@@ -18,7 +18,7 @@ use crate::browser::{BrowserFrameCache, prune_browser_state};
 use crate::conversation::{
     ConversationRelayState, flush_all_pending_conversation_control,
     on_device_revoked as on_conversation_device_revoked, on_node_disconnect as on_conversation_node_disconnect,
-    prune_conversation_state, sweep_expired_picture_relays,
+    prune_conversation_state, sweep_expired_file_relays, sweep_expired_picture_relays,
 };
 use crate::device::{DeviceFrameCache, PanelKeyFrameState, prune_device_state};
 use crate::folder_list::{
@@ -736,6 +736,7 @@ pub(crate) fn flush_and_distribute(st: &mut HubState, now_ms: u64) -> Result {
     sweep_expired_repo_clones(st, now);
     sweep_expired_network_streams(st, now);
     sweep_expired_picture_relays(st, now);
+    sweep_expired_file_relays(st, now);
     flush_all_pending_conversation_control(st);
     Ok(())
 }

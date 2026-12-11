@@ -618,6 +618,69 @@ zero SQLite writes (skipping `touch_node_seen` on `ConversationPictureChunk`).
 - **Not guaranteed.** The hub does not decode image bytes or cache completed
   pictures.
 
+## Conversation sent-file relay (`conversation-files-v1`)
+
+`crates/horizon-hub/src/conversation/files.rs` relays
+`ConversationFileRequest` (field `107`), `ConversationFileChunk` (field `108`),
+`ConversationFileChunkAck` (field `109`), and `ConversationFileCancel` (field
+`110`) in RAM only. The hub writes zero bytes to disk or SQLite (skipping
+`touch_node_seen` on `ConversationFileChunk`) and never logs a file name or
+path (none exists on the wire).
+
+- **Untrusted input.** Every field of all four messages and every chunk byte
+  from both the away device and the home node are untrusted.
+- **Capability negotiation.** `negotiate_capabilities` includes
+  `CAPABILITY_CONVERSATION_FILES_V1` in `Welcome.capabilities` only when the
+  connecting peer declared `conversation-v1`, `conversation-epoch-v1`, and
+  `conversation-files-v1`.
+- **Five ordered `begin` checks.** `handle_conversation_file_request` checks in
+  exact order and answers failure with one terminal `ConversationFileChunk`:
+  1. Sender is an away device session (not a node session) with
+     `DeviceRole::Full`, else `NotAllowed`.
+  2. Away session declared `conversation-files-v1`, else `Unavailable`.
+  3. Away session holds an active conversation subscription for
+     `(node_id, panel_id)` (reusing `ConversationSlotState::has_subscription`),
+     else `NotAllowed`.
+  4. At most `1` active sent-file transfer and `20` requests per `60 s` per
+     authenticated `device_id` using isolated counters separate from panel file
+     fetch and conversation pictures, else `RateLimited`. The last chunk of an
+     ended transfer holds the slot of its session until the session writer
+     takes it: a new request from that session gets `RateLimited`, and the hub
+     never replaces a chunk that it did not send. A cancel for the ended
+     transfer drops that chunk.
+  5. Owner home node is connected and declared `conversation-files-v1`, else
+     `Unavailable`.
+
+  Each session holds at most `64` such answers that the away device did not
+  read yet. A request that the hub cannot answer because that lane is full is a
+  protocol error: the hub closes the away session and drops no answer silently.
+- **Stop-and-wait chunk validation and ownership.** The hub holds at most one
+  in-flight `Ok` chunk per transfer in `FileOutboundQueue`. Every inbound
+  `ConversationFileChunk` from the home must match an active transfer begun
+  toward that home, obey 1-in-flight pacing (a second chunk before the owner's
+  ack is a protocol error), match `expected_seq`, keep
+  `data.len() <= MAX_CONVERSATION_FILE_CHUNK_BYTES` (`256 KiB`), keep a stable
+  `total_size <= min(req.max_bytes, MAX_CONVERSATION_FILE_BYTES)` (`256 MiB`),
+  and place `last` at the exact byte where the running total equals
+  `total_size`. An empty file is exactly one `Ok` chunk (`seq == 0`,
+  `last == true`, empty `data`, `total_size == 0`); any other chunk with
+  `total_size == 0` breaks the protocol. Any violation ends the transfer with a
+  fatal protocol error toward the home and `Refused` toward the away device.
+  `ConversationFileChunkAck` is relayed only from the owning away session for
+  the in-flight `seq`. `ConversationFileCancel` from the owner ends the transfer
+  and is relayed to the home; a cancel from another device or for an unknown
+  transfer is dropped without an answer. A `ConversationFileChunkAck` or a
+  `ConversationFileCancel` from a node session is a protocol error.
+- **Sweeps and complete teardown.** `sweep_expired_file_relays` ends stalled
+  transfers after `30 s` idle or `30 min` total (`TimedOut` to away,
+  `ConversationFileCancel` to home). Home disconnect, away disconnect, device
+  revocation, conversation unsubscribe, fallback, and removed panels
+  (`prune_conversation_state`) each end affected transfers, free the per-device
+  slot and all map entries, and notify the remaining peer (deferring home
+  cancels if the home control queue is full).
+- **Not guaranteed.** The hub applies no byte-rate limit beyond 1-chunk
+  stop-and-wait pacing, and does not inspect, scan, or cache file contents.
+
 ## Repository clone relay (`repo-clone-v1`)
 
 `crates/horizon-hub/src/repo_clone/mod.rs` and
