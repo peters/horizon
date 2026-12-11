@@ -795,10 +795,7 @@ fn background_notice_renders_quiet_one_line_row_with_failure_color_and_zero_idle
             _ => None,
         })
         .expect("failure background notice result text");
-    assert_eq!(
-        fail_result.galley.job.sections[0].format.color,
-        theme::PALETTE_RED()
-    );
+    assert_eq!(fail_result.galley.job.sections[0].format.color, theme::PALETTE_RED());
 
     // Steady frame must request zero repaints.
     let _ = run_view_frame(&ctx, size, Vec::new(), &mut view, &doc, options);

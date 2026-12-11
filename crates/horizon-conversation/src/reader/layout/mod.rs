@@ -625,8 +625,7 @@ pub(crate) fn collapsed_tool(plain: &str) -> Option<(String, String)> {
     let body = trim_spaces(&t[..t.len() - suffix.len()]);
     let mut parts = body.splitn(2, ' ');
     let name = parts.next()?.trim();
-    let is_tool_head =
-        COLLAPSED_TOOL_VERBS.contains(&name) || crate::reader::claude::is_known_tool_name(name);
+    let is_tool_head = COLLAPSED_TOOL_VERBS.contains(&name) || crate::reader::claude::is_known_tool_name(name);
     if !is_tool_head {
         return None;
     }

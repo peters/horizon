@@ -283,7 +283,11 @@ fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'
                     let cached = ctx.pool.next_or_layout(ui, || {
                         let mut job = egui::text::LayoutJob::single_section(
                             line.clone(),
-                            typeface::format(&FontId::monospace(11.0 * ctx.metrics.zoom), preview_color, Weight::Regular),
+                            typeface::format(
+                                &FontId::monospace(11.0 * ctx.metrics.zoom),
+                                preview_color,
+                                Weight::Regular,
+                            ),
                         );
                         job.wrap.max_width = preview_w;
                         (job, Vec::new())

@@ -236,9 +236,7 @@ pub(crate) fn is_claude_collapsed_thinking_line(
         && !plain.starts_with("   ")
         && terminal_line.has_ansi()
         && is_thought_for_duration(trimmed)
-        && all_visible_runs_match(terminal_line, 2, plain.len(), |run| {
-            is_muted_fg(run.fg, run.attributes)
-        })
+        && all_visible_runs_match(terminal_line, 2, plain.len(), |run| is_muted_fg(run.fg, run.attributes))
     {
         return true;
     }
@@ -259,9 +257,7 @@ pub(crate) fn is_claude_muted_agent_message_notice(plain: &str, terminal_line: &
     if !trim_spaces(rest).ends_with("(ctrl+o to expand)") {
         return false;
     }
-    all_visible_runs_match(terminal_line, 0, plain.len(), |run| {
-        is_muted_fg(run.fg, run.attributes)
-    })
+    all_visible_runs_match(terminal_line, 0, plain.len(), |run| is_muted_fg(run.fg, run.attributes))
 }
 
 /// Strip a trailing program-appended parenthesised key hint (such as
