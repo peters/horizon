@@ -564,7 +564,10 @@ fn lane_rows_flag_change_marks_all_slots_unmeasured_and_remeasures_once_without_
     let _guard = with_theme(ResolvedTheme::Dark);
     let ctx = test_ctx();
     let mut clock = SteppedClock::new();
-    let size = Vec2::new(740.0, 500.0);
+    // 450 px keeps the same 7-slot tail window (`5..12`) visible in both ON and OFF modes
+    // while leaving `0..5` off-screen and unmeasured, so toggling ON -> OFF -> ON overwrites
+    // every visible slot's cache entry and exercises a full re-layout on the return toggle.
+    let size = Vec2::new(740.0, 450.0);
 
     let blocks: Vec<Block> = (1..=12u64)
         .map(|id| {
