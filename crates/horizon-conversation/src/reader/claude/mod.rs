@@ -2,12 +2,12 @@
 
 mod blank_marker;
 pub(crate) mod history;
+mod input_box;
 mod question;
 
 use std::ops::Range;
 
-use crate::model::{AgentKind, PermissionPromptKind};
-use crate::reader::agent_common::full_row_band_bg;
+use crate::model::{AgentKind, PermissionPrompt, PermissionPromptKind};
 use crate::reader::common::{
     ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, is_border, is_empty_prompt_line, is_hint_line,
     parse_tool_call, skip_leading_banner, trim_right, trim_spaces, update_fence,
@@ -31,17 +31,12 @@ use history::{
     CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, ClaudeLinePositions, ClaudeTurn,
     dedup_claude_redraw_turns, is_proved_compacted_saved_path_line, preprocess_claude_history,
 };
+use input_box::{MAX_INPUT_BOX_SCAN_LINES, is_input_box_line, is_styled_unshaded_claude_live_draft};
+pub(crate) use input_box::{drop_input_box_end, input_box_span};
 use question::extract_trailing_question;
 
 const MARKER_SEARCH_WINDOW: usize = 200;
 const MAX_RESULT_HOOK_INDENT: usize = 2;
-const MAX_INPUT_BOX_SCAN_LINES: usize = 64;
-
-/// Whether a trailing Claude Code interactive question card is present.
-#[must_use]
-pub(crate) fn extract_trailing_question_present(terminal_slice: &[TerminalLine], plain_slice: &[String]) -> bool {
-    extract_trailing_question(terminal_slice, plain_slice).is_some()
-}
 
 pub(crate) enum ClaudeMarker {
     Person(String),
@@ -84,25 +79,10 @@ pub(crate) fn read_with_stability(input: &TerminalLines) -> (RawDocument, Reader
     let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
     let positions = ClaudeLinePositions::classify(&plain_slice, terminal_slice, plain_slice.len());
 
-    let raw_question = extract_trailing_question(terminal_slice, &plain_slice);
-    let (trailing_question, trailing_permission) = match raw_question {
-        Some((start, RawQuestionState::Parsed(form))) => (Some((start, RawQuestionState::Parsed(form))), None),
-        other_question => match extract_trailing_permission_with_claude_positions(
-            AgentKind::Claude,
-            terminal_slice,
-            &plain_slice,
-            Some(&positions),
-        ) {
-            Some((start, prompt)) if prompt.kind != PermissionPromptKind::Unknown => (None, Some((start, prompt))),
-            unknown_perm => {
-                if other_question.is_some() {
-                    (other_question, None)
-                } else {
-                    (None, unknown_perm)
-                }
-            }
-        },
-    };
+    let ClaudeTrailingCard {
+        question: trailing_question,
+        permission: trailing_permission,
+    } = detect_claude_trailing_card(terminal_slice, &plain_slice, &positions);
 
     let body_end = if let Some((start_idx, _)) = &trailing_question {
         (0..*start_idx)
@@ -180,6 +160,55 @@ pub(crate) fn read_with_stability(input: &TerminalLines) -> (RawDocument, Reader
         layout,
     );
     (body_out.doc, stability)
+}
+
+struct ClaudeTrailingCard {
+    question: Option<(usize, RawQuestionState)>,
+    permission: Option<(usize, PermissionPrompt)>,
+}
+
+fn detect_claude_trailing_card(
+    terminal_slice: &[TerminalLine],
+    plain_slice: &[String],
+    positions: &ClaudeLinePositions,
+) -> ClaudeTrailingCard {
+    if input_box_span(plain_slice, terminal_slice).is_some() {
+        return ClaudeTrailingCard {
+            question: None,
+            permission: None,
+        };
+    }
+    let raw_question = extract_trailing_question(terminal_slice, plain_slice);
+    match raw_question {
+        Some((start, RawQuestionState::Parsed(form))) => ClaudeTrailingCard {
+            question: Some((start, RawQuestionState::Parsed(form))),
+            permission: None,
+        },
+        other_question => match extract_trailing_permission_with_claude_positions(
+            AgentKind::Claude,
+            terminal_slice,
+            plain_slice,
+            Some(positions),
+        ) {
+            Some((start, prompt)) if prompt.kind != PermissionPromptKind::Unknown => ClaudeTrailingCard {
+                question: None,
+                permission: Some((start, prompt)),
+            },
+            unknown_perm => {
+                if other_question.is_some() {
+                    ClaudeTrailingCard {
+                        question: other_question,
+                        permission: None,
+                    }
+                } else {
+                    ClaudeTrailingCard {
+                        question: None,
+                        permission: unknown_perm,
+                    }
+                }
+            }
+        },
+    }
 }
 
 fn promote_indented_tool_calls(plain_slice: &mut [String], body_end: usize) {
@@ -635,7 +664,8 @@ impl ClaudeParserState {
             && (is_live_status_row || !matches!(self.active, Some(ActiveBlock::Prose { is_person: false, .. })));
         let detected = detect_marker_at(plain, !in_fence, allow_completed_status, allow_live_status).filter(|marker| {
             !matches!(marker, ClaudeMarker::Person(_))
-                || !is_prompt_option_line_in_list(ctx.plain_slice, idx, ctx.body_end, &['❯'])
+                || (!is_styled_unshaded_claude_live_draft(plain, terminal_line)
+                    && !is_prompt_option_line_in_list(ctx.plain_slice, idx, ctx.body_end, &['❯']))
         });
         if self.active.is_none() && is_hint_line(plain, detected.is_some()) {
             return;
@@ -694,7 +724,10 @@ fn parse_claude_body(
         || trailing_question.is_some()
         || (search_start..body_end).any(|i| {
             let line = &plain_slice[i];
-            !line.is_empty() && !is_input_box_line(line) && detect_marker(line, true).is_some()
+            !line.is_empty()
+                && !is_input_box_line(line)
+                && !is_styled_unshaded_claude_live_draft(line, &terminal_slice[i])
+                && detect_marker(line, true).is_some()
         });
     if !found_marker {
         return ClaudeBodyOutput {
@@ -851,10 +884,6 @@ fn detect_marker_at(
     None
 }
 
-fn is_input_box_line(plain: &str) -> bool {
-    is_border(plain) || is_empty_prompt_line(plain) || is_hint_line(plain, detect_marker(plain, true).is_some())
-}
-
 fn is_background_notice(text: &str) -> bool {
     const PREFIXES: &[&str] = &["Background command \"", "Agent \"", "Monitor \""];
     const SUFFIXES: &[&str] = &[" completed", " failed", " was stopped", " exited"];
@@ -863,109 +892,6 @@ fn is_background_notice(text: &str) -> bool {
     }
     let parts: Vec<&str> = text.splitn(3, '"').collect();
     parts.len() == 3 && SUFFIXES.iter().any(|s| parts[2].starts_with(s))
-}
-
-pub(crate) fn drop_input_box_end(lines: &[String], terminal_slice: &[TerminalLine]) -> usize {
-    if let Some((upper, _lower)) = input_box_span(lines, terminal_slice) {
-        let mut end = upper;
-        while end > 0 {
-            let line = &lines[end - 1];
-            if line.is_empty() || is_border(line) {
-                end -= 1;
-            } else {
-                break;
-            }
-        }
-        return end;
-    }
-    let mut tail = lines.len();
-    while tail > 0 && lines[tail - 1].is_empty() {
-        tail -= 1;
-    }
-    if tail == 0 {
-        return 0;
-    }
-    if !is_input_box_line(&lines[tail - 1]) {
-        tail = strip_trailing_footer_after_border(lines, tail);
-    }
-
-    let mut cut = tail;
-    let mut idx = tail;
-    while idx > 0 {
-        idx -= 1;
-        let line = &lines[idx];
-        if line.is_empty() {
-            continue;
-        }
-        if is_input_box_line(line) {
-            cut = idx;
-            continue;
-        }
-        break;
-    }
-    let mut end = cut;
-    while end > 0 && lines[end - 1].is_empty() {
-        end -= 1;
-    }
-    end
-}
-
-/// Locate the `(upper_border, lower_border)` line indices of Claude Code's
-/// trailing `❯` input box, if present.
-#[must_use]
-pub(crate) fn input_box_span(lines: &[String], terminal_slice: &[TerminalLine]) -> Option<(usize, usize)> {
-    let mut non_empty_end = lines.len();
-    while non_empty_end > 0 && lines[non_empty_end - 1].is_empty() {
-        non_empty_end -= 1;
-    }
-    let min_lower = non_empty_end.saturating_sub(12);
-    let lower = (min_lower..non_empty_end).rev().find(|&i| is_border(&lines[i]))?;
-    if lower < 2 {
-        return None;
-    }
-    let min_upper = lower.saturating_sub(MAX_INPUT_BOX_SCAN_LINES);
-    for upper in (min_upper..=(lower - 2)).rev() {
-        if is_border(&lines[upper]) {
-            let draft = &lines[(upper + 1)..lower];
-            let first_is_active_prompt = draft.first().is_some_and(|l| l.starts_with('❯'))
-                && terminal_slice
-                    .get(upper + 1)
-                    .is_none_or(|tl| full_row_band_bg(tl).is_none());
-            let rest_is_draft = draft[1..]
-                .iter()
-                .all(|l| l.is_empty() || (!l.starts_with('❯') && !l.starts_with("● ") && !l.starts_with("⏺ ")));
-            return (first_is_active_prompt && rest_is_draft).then_some((upper, lower));
-        }
-    }
-    None
-}
-
-fn strip_trailing_footer_after_border(lines: &[String], tail: usize) -> usize {
-    let lower = tail.saturating_sub(4);
-    let mut border_idx = None;
-    for scan in (lower..tail).rev() {
-        if is_border(&lines[scan]) {
-            border_idx = Some(scan);
-            break;
-        }
-        if detect_marker(&lines[scan], true).is_some() {
-            return tail;
-        }
-    }
-    let Some(b) = border_idx else {
-        return tail;
-    };
-    let above_low = b.saturating_sub(6);
-    for scan in (above_low..b).rev() {
-        let line = &lines[scan];
-        if is_border(line) || is_empty_prompt_line(line) {
-            return b + 1;
-        }
-        if detect_marker(line, true).is_some() {
-            return tail;
-        }
-    }
-    tail
 }
 
 fn apply_claude_tail_busy(doc: &mut RawDocument, claude_tail_busy: bool) {

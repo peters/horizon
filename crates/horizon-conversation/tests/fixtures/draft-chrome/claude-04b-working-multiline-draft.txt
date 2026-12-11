@@ -1,0 +1,22 @@
+\x1b[0;38;5;174m ▐\x1b[0;38;5;174;48;5;16m▛███▛█\x1b[0m   \x1b[0;1mClaude\x1b[0m \x1b[0;1mCode\x1b[0m \x1b[0;38;5;246mv2.1.341\x1b[0m
+\x1b[0;38;5;174m▝▜\x1b[0;38;5;174;48;5;16m█████\x1b[0;38;5;174m█▀\x1b[0m  \x1b[0;38;5;246mHaiku\x1b[0m \x1b[0;38;5;246m5.5\x1b[0m \x1b[0;38;5;246mwith\x1b[0m \x1b[0;38;5;246mlow\x1b[0m \x1b[0;38;5;246meffort\x1b[0m \x1b[0;38;5;246m·\x1b[0m \x1b[0;38;5;246mAPI\x1b[0m \x1b[0;38;5;246mUsage\x1b[0m \x1b[0;38;5;246mBilling\x1b[0m
+\x1b[0;38;5;174m ▝▝\x1b[0m   \x1b[0;38;5;174m▝▝\x1b[0m   \x1b[0;38;5;246m/home/demo/tide-pool\x1b[0m
+
+\x1b[0;38;5;174m▎\x1b[0m \x1b[0;1mAuto\x1b[0m \x1b[0;1mmode\x1b[0m \x1b[0;1mis\x1b[0m \x1b[0;1mnow\x1b[0m \x1b[0;1mClaude\x1b[0m \x1b[0;1mCode's\x1b[0m \x1b[0;1mdefault\x1b[0m \x1b[0;1mpermission\x1b[0m \x1b[0;1mmode.\x1b[0m
+\x1b[0;38;5;174m▎\x1b[0m \x1b[0;38;5;246mAuto\x1b[0m \x1b[0;38;5;246mmode\x1b[0m \x1b[0;38;5;246mlets\x1b[0m \x1b[0;38;5;246mClaude\x1b[0m \x1b[0;38;5;246mhandle\x1b[0m \x1b[0;38;5;246mpermission\x1b[0m \x1b[0;38;5;246mprompts\x1b[0m \x1b[0;38;5;246mautomatically.\x1b[0m \x1b[0;38;5;246mClaude\x1b[0m \x1b[0;38;5;246mchecks\x1b[0m \x1b[0;38;5;246meach\x1b[0m \x1b[0;38;5;246mtool\x1b[0m \x1b[0;38;5;246mcall\x1b[0m \x1b[0;38;5;246mfor\x1b[0m \x1b[0;38;5;246mrisky\x1b[0m \x1b[0;38;5;246mactions\x1b[0m \x1b[0;38;5;246mand\x1b[0m
+\x1b[0;38;5;174m▎\x1b[0m \x1b[0;38;5;246mprompt\x1b[0m \x1b[0;38;5;246minjection\x1b[0m \x1b[0;38;5;246mbefore\x1b[0m \x1b[0;38;5;246mexecuting,\x1b[0m \x1b[0;38;5;246mruns\x1b[0m \x1b[0;38;5;246mthe\x1b[0m \x1b[0;38;5;246mones\x1b[0m \x1b[0;38;5;246mit\x1b[0m \x1b[0;38;5;246massesses\x1b[0m \x1b[0;38;5;246mas\x1b[0m \x1b[0;38;5;246mlower-risk,\x1b[0m \x1b[0;38;5;246mand\x1b[0m \x1b[0;38;5;246mblocks\x1b[0m \x1b[0;38;5;246mthe\x1b[0m \x1b[0;38;5;246mrest.\x1b[0m
+\x1b[0;38;5;174m▎\x1b[0m \x1b]8;;https://code.claude.com/docs/en/permission-modes\x1b\\x1b[0;38;5;246mhttps://code.claude.com/docs/en/permission-modes\x1b]8;;\x1b\\x1b[0m
+
+\x1b[0;38;5;246;48;5;237m❯ \x1b[0;38;5;231;48;5;237mRead README.md, parser.py, summary.py, and export.py, then write a 20-line explanation of tide-pool.\x1b[0;48;5;237m                  \x1b[0m
+
+\x1b[0;38;5;246m●\x1b[0m Reading \x1b[0;1m4\x1b[0m files… \x1b[0;38;5;246m(ctrl+o to expand)\x1b[0m
+\x1b[0;38;5;246m  ⎿  export.py\x1b[0m
+
+\x1b[0;38;5;174m·\x1b[0m \x1b[0;38;5;174mGen\x1b[0;38;5;216mera\x1b[0;38;5;174mting… \x1b[0;38;5;246m(2s · ↓\x1b[0m \x1b[0;38;5;246m236 tokens)\x1b[0m
+
+\x1b[0;38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\x1b[0m
+\x1b[0;38;5;246m❯ \x1b[0mAlso check whether height_m can be None.
+
+  Second line while working.\x1b[0;7m \x1b[0m
+\x1b[0;38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\x1b[0m
+  \x1b[0;38;5;220m⏵⏵\x1b[0m \x1b[0;38;5;220mauto\x1b[0m \x1b[0;38;5;220mmode\x1b[0m \x1b[0;38;5;220mon\x1b[0;38;5;246m (shift+tab\x1b[0m \x1b[0;38;5;246mto\x1b[0m \x1b[0;38;5;246mcycle)\x1b[0m                                                           \x1b[0;38;5;246mctrl+g\x1b[0m \x1b[0;38;5;246mto\x1b[0m \x1b[0;38;5;246medit\x1b[0m \x1b[0;38;5;246min\x1b[0m \x1b[0;38;5;246mVim\x1b[0m

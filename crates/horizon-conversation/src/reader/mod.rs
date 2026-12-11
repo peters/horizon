@@ -38,9 +38,22 @@ pub fn read(kind: AgentKind, input: &TerminalLines) -> RawDocument {
 /// reader's [`ReaderStability`] metadata for incremental document construction.
 #[must_use]
 pub(crate) fn read_with_stability(kind: AgentKind, input: &TerminalLines) -> (RawDocument, ReaderStability) {
+    read_with_stability_for_older_page(kind, input, false)
+}
+
+/// Same as [`read_with_stability`], marking a trailing boundary sentinel
+/// appended by older-page history parsing as already proved.
+#[must_use]
+pub(crate) fn read_with_stability_for_older_page(
+    kind: AgentKind,
+    input: &TerminalLines,
+    has_trailing_sentinel: bool,
+) -> (RawDocument, ReaderStability) {
     match kind {
         AgentKind::Claude => claude::read_with_stability(input),
-        AgentKind::Codex | AgentKind::Agy | AgentKind::Grok => line_format::read_with_stability(kind, input),
+        AgentKind::Codex | AgentKind::Agy | AgentKind::Grok => {
+            line_format::read_with_stability_for_older_page(kind, input, has_trailing_sentinel)
+        }
         AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi => boxed::read_with_stability(kind, input),
     }
 }
