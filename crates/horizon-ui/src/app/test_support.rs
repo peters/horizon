@@ -140,6 +140,10 @@ pub(in crate::app) fn settle_startup_background_work(
                 "timed out waiting for conversation worker to finish repaint hooks"
             );
             assert!(
+                app.conversation_image_worker.wait_until_idle(Duration::from_secs(5)),
+                "timed out waiting for conversation image worker to finish repaint hooks"
+            );
+            assert!(
                 app.attention.wait_until_idle(Duration::from_secs(5)),
                 "timed out waiting for attention worker to finish repaint hooks"
             );
@@ -181,6 +185,10 @@ pub(in crate::app) fn settle_startup_background_work(
             assert!(
                 app.conversation_worker.wait_until_idle(Duration::from_secs(5)),
                 "timed out waiting for conversation worker to finish repaint hooks"
+            );
+            assert!(
+                app.conversation_image_worker.wait_until_idle(Duration::from_secs(5)),
+                "timed out waiting for conversation image worker to finish repaint hooks"
             );
             assert!(
                 app.attention.wait_until_idle(Duration::from_secs(5)),

@@ -473,11 +473,14 @@ pub(super) fn assert_idle_steps_quiet(
         if let Some((prev_step, prev_delay)) = pending_short.take() {
             assert_only_background_host_poll(ctx, prev_step, prev_delay, label);
         }
-        assert!(
-            !delay.is_zero(),
-            "{label}: immediate repaint on idle step {step} (prev_causes={:?})",
-            ctx.repaint_causes()
-        );
+        if delay.is_zero() {
+            let prev_causes = ctx.repaint_causes();
+            let next_delay = run_idle_step(ctx, app, clock, viewport_focused);
+            let step_causes = ctx.repaint_causes();
+            panic!(
+                "{label}: immediate repaint on idle step {step} (prev_causes={prev_causes:?}, step_causes={step_causes:?}, next_delay={next_delay:?})"
+            );
+        }
         if delay < min_delay {
             pending_short = Some((step, delay));
         }
@@ -544,11 +547,14 @@ pub(super) fn assert_home_mode_idle_steps_quiet(
         if let Some((prev_step, prev_delay)) = prev.take() {
             assert_home_repaint_causes_quiet(&ctx.repaint_causes(), prev_step, prev_delay, label);
         }
-        assert!(
-            !delay.is_zero(),
-            "{label}: immediate repaint on idle step {step} (prev_causes={:?})",
-            ctx.repaint_causes()
-        );
+        if delay.is_zero() {
+            let prev_causes = ctx.repaint_causes();
+            let next_delay = run_idle_step(ctx, app, clock, viewport_focused);
+            let step_causes = ctx.repaint_causes();
+            panic!(
+                "{label}: immediate repaint on idle step {step} (prev_causes={prev_causes:?}, step_causes={step_causes:?}, next_delay={next_delay:?})"
+            );
+        }
         prev = Some((step, delay));
     }
     if let Some((prev_step, prev_delay)) = prev {

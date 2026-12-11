@@ -865,10 +865,27 @@ fn pump_panel_images_until(
     mut done: impl FnMut(&HorizonApp) -> bool,
 ) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !done(app) {
-        let _ = super::focus_height::run_idle_step(ctx, app, clock, false);
+    loop {
+        while !done(app) {
+            let _ = super::focus_height::run_idle_step(ctx, app, clock, false);
+            assert!(Instant::now() < deadline, "timed out waiting for {label}");
+            std::thread::yield_now();
+        }
+        assert!(
+            app.conversation_image_worker.wait_until_idle(Duration::from_secs(5)),
+            "timed out waiting for conversation image worker to finish wake hooks ({label})"
+        );
+        // Drain two trailing frames so any completion-frame `request_repaint()`
+        // (which arms egui's two-pass `outstanding` counter) finishes before
+        // steady-state idle assertions begin.
+        for _ in 0..2 {
+            let _ = super::focus_height::run_idle_step(ctx, app, clock, false);
+        }
+        if done(app) && app.conversation_image_worker.wait_until_idle(Duration::from_secs(5)) {
+            app.frame_stats = crate::app::frame_stats::FrameStats::default();
+            return;
+        }
         assert!(Instant::now() < deadline, "timed out waiting for {label}");
-        std::thread::yield_now();
     }
 }
 

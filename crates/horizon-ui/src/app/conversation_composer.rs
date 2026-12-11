@@ -44,12 +44,10 @@ struct AttachmentStageRequest {
 
 fn validate_attachment_file(path: &Path) -> Result<usize, String> {
     match std::fs::metadata(path) {
-        Ok(meta) if meta.is_file() => usize::try_from(meta.len()).map_err(|_| {
-            format!(
-                "attachment size exceeds limit of {} bytes",
-                ComposerLimits::MAX_ATTACHMENT_BYTES
-            )
-        }),
+        Ok(meta) if meta.is_file() => {
+            let max = ComposerLimits::MAX_ATTACHMENT_BYTES;
+            usize::try_from(meta.len()).map_err(|_| format!("attachment size exceeds limit of {max} bytes"))
+        }
         Ok(_) => Err("only regular files can be attached".to_owned()),
         Err(err) => Err(format!("cannot read attachment: {err}")),
     }
@@ -64,16 +62,19 @@ pub(in crate::app) struct ComposerAttachmentStager {
     rx: Receiver<StagedAttachmentResult>,
 }
 
-impl Default for ComposerAttachmentStager {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl ComposerAttachmentStager {
     pub(in crate::app) fn new() -> Self {
         let (tx, rx) = mpsc::channel();
         Self { work_tx: None, tx, rx }
+    }
+
+    fn send_error(&self, ctx: &Context, panel_id: PanelId, message: String) {
+        let _ = self.tx.send(StagedAttachmentResult {
+            panel_id,
+            path: PathBuf::new(),
+            outcome: Err(message),
+        });
+        ctx.request_repaint();
     }
 
     pub(in crate::app) fn enqueue(&mut self, ctx: &Context, panel_id: PanelId, path: PathBuf) {
@@ -97,31 +98,19 @@ impl ComposerAttachmentStager {
                 Ok(_) => self.work_tx = Some(work_tx),
                 Err(err) => {
                     tracing::warn!(%err, "failed to spawn composer attachment worker");
-                    let _ = self.tx.send(StagedAttachmentResult {
-                        panel_id,
-                        path: PathBuf::new(),
-                        outcome: Err(format!("cannot validate attachment: {err}")),
-                    });
-                    ctx.request_repaint();
+                    self.send_error(ctx, panel_id, format!("cannot validate attachment: {err}"));
                     return;
                 }
             }
         }
-        let request = AttachmentStageRequest {
+        let req = AttachmentStageRequest {
             panel_id,
             path,
             repaint_ctx: ctx.clone(),
         };
-        if let Some(work_tx) = &self.work_tx
-            && work_tx.send(request).is_err()
-        {
+        if self.work_tx.as_ref().is_some_and(|tx| tx.send(req).is_err()) {
             self.work_tx = None;
-            let _ = self.tx.send(StagedAttachmentResult {
-                panel_id,
-                path: PathBuf::new(),
-                outcome: Err("composer attachment worker stopped unexpectedly".to_owned()),
-            });
-            ctx.request_repaint();
+            self.send_error(ctx, panel_id, "attachment worker stopped unexpectedly".to_owned());
         }
     }
 

@@ -840,9 +840,9 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
     (
         "crates/horizon-core/src/conversation_assets/worker.rs",
-        "impl ConversationImageWorker / fn shutdown_and_wait",
+        "impl ConversationImageWorker / fn wait_while_locked",
         1,
-        "bounded worker shutdown wait",
+        "bounded worker shutdown and idle wait",
     ),
     (
         "crates/horizon-core/src/dir_search/checkouts.rs",
