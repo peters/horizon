@@ -106,7 +106,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
 - **Line-format body (Codex, Agy, Grok).** Outside fenced code and quotes, the
   reader drops borders, empty prompts, and timed progress markers. A progress
   marker starts with `▸`, `▾`, `○`, or `●` and then `thought for` or
-  `worked for` with a digit. It also drops Agy heavy-rail blocks with
+  `worked for` with an exact duration token (`<1s`, milliseconds, seconds,
+  minutes and seconds, or hours). It also drops Agy heavy-rail blocks with
   `esc to dismiss` and Grok `╶╶ ` or `▾ ` lines. In Codex, submitted status is
   decided once at the first row of the turn by the structure only a submitted
   turn has (`› ` with `BOLD` and `DIM` and default foreground on a neutral or
@@ -120,7 +121,9 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   only evidence (`CONV-73`). Codex also skips
   startup welcome commands before the first real marker, strips `esc again to
   edit` footers, drops
-  `Worked for <duration> • <clock>` (or `·`) only when the line is all dim
+  `Worked for <duration>` (including `<1s`, seconds, minutes and seconds, and
+  hours, with or without a `•` or `·` 12-hour, 24-hour, or date-prefixed clock
+  timestamp) only when the line is all dim
   (`DIM` or `Ansi(8)`) and alone (between blank lines or window edges, with at
   most 2 leading spaces), parses tool headers (`• Explored`, `• Ran`,
   `• Running`, `• Edited`) into tool rows when followed by a `└` result hook or

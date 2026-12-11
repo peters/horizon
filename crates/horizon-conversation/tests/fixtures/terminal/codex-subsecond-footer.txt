@@ -1,0 +1,21 @@
+
+
+  \x1b[38;2;99;168;248m>_ \x1b[1m\x1b[39mOpenAI Codex\x1b[0;2m (v0.175.0)\x1b[0m
+     \x1b[2m/home/demo/tide-pool\x1b[0m
+
+  \x1b[1m\x1b[38;2;243;139;168mTip:\x1b[0m Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower cost.
+
+\x1b[48;2;66;66;79m
+\x1b[1;2m› \x1b[0m\x1b[48;2;66;66;79mReply with only: [lane demo-task] done | 3 done
+
+
+\x1b[2m\x1b[49m• \x1b[0m[lane demo-task] done | 3 done
+
+\x1b[2m  Worked for <1s • 4:45 AM\x1b[0m
+
+\x1b[48;2;57;57;71m
+\x1b[1m›\x1b[0m\x1b[48;2;57;57;71m \x1b[2mAsk Codex to do anything\x1b[0m\x1b[48;2;57;57;71m
+
+\x1b[49m  \x1b[38;2;246;226;183mgpt-5.4-mini default\x1b[38;2;135;140;164m · \x1b[38;2;171;223;167m/home/demo/tide-pool\x1b[38;2;135;140;164m · \x1b[38;2;116;199;236mReply with only\x1b[39m
+  \x1b[1m\x1b[38;2;205;214;244m←\x1b[0m\x1b[38;2;135;140;164m for agents · \x1b[1m\x1b[38;2;205;214;244m?\x1b[0m\x1b[38;2;135;140;164m for shortcuts\x1b[39m                                                              \x1b[38;2;135;140;164m⚠ \x1b[38;2;196;167;103m2 warnings\x1b[38;2;135;140;164m · \x1b[1m\x1b[38;2;205;214;244mf2\x1b[0m\x1b[38;2;135;140;164m to view\x1b[39m
+

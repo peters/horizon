@@ -281,3 +281,60 @@ fn reader_mid_sentence_mention_four_occurrences_and_split_prefix() {
         "split prefix",
     );
 }
+
+#[test]
+fn codex_subsecond_worked_footer_keeps_lane_line_as_last_node() {
+    for footer in [
+        "\x1b[2m  Worked for <1s • 3:38 AM\x1b[0m",
+        "\x1b[2m  Worked for <1s · 3:38 AM\x1b[0m",
+        "\x1b[2m  Worked for <1s • 03:38\x1b[0m",
+        "\x1b[2m  Worked for <1s\x1b[0m",
+    ] {
+        let lines = [
+            "\x1b[1;2m› \x1b[0mEnd your reply with a lane line for demo-task with done and 3 done.",
+            "",
+            "\x1b[2m• \x1b[0m[lane demo-task] done | 3 done",
+            "",
+            footer,
+        ];
+        let input = TerminalLines::from_raw_lines_cols(0, 120, &lines);
+        let doc = build(AgentKind::Codex, &input, None);
+
+        let lane =
+            last_agent_lane(&doc).expect("lane_line_in_block must find the lane line after stripping <1s footer");
+        assert_eq!(lane.slug, "demo-task");
+        assert_eq!(lane.state, LaneState::Done);
+        assert_eq!(
+            lane.marks,
+            vec![LaneStepMark {
+                step: 3,
+                mark: LaneMark::Done,
+                note: None,
+            }]
+        );
+
+        let summary = derive_lane_summary(&doc).expect("derive_lane_summary must produce summary");
+        assert_eq!(summary.state, LaneState::Done);
+        assert!(summary.fresh);
+    }
+
+    // Real recorded Codex `<1s` fixture must also strip the footer and surface the lane line.
+    let raw_fixture = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/terminal/codex-subsecond-footer.txt"),
+    )
+    .expect("read codex-subsecond-footer.txt");
+    let decoded = raw_fixture.replace("\\x1b", "\x1b");
+    let input = TerminalLines::from_raw_lines_cols(0, 120, decoded.lines());
+    let doc = build(AgentKind::Codex, &input, None);
+    let lane = last_agent_lane(&doc).expect("real <1s fixture must expose trailing lane line");
+    assert_eq!(lane.slug, "demo-task");
+    assert_eq!(lane.state, LaneState::Done);
+    assert_eq!(
+        lane.marks,
+        vec![LaneStepMark {
+            step: 3,
+            mark: LaneMark::Done,
+            note: None,
+        }]
+    );
+}

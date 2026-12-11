@@ -177,7 +177,9 @@ workstation. The receiver examines the block again.
   multi-turn replay after a redraw seam), never deleting genuine repeated user
   turns. In Codex, an agent cannot hide arbitrary answer text with a dim style
   alone. A dropped Codex dim line must have `DIM` or `Ansi(8)` on every visible
-  character and match `Worked for <duration> • <clock>` (or `·`). It must also
+  character and match `Worked for <duration>` (including `<1s`, seconds,
+  minutes and seconds, and hours, with or without a `•` or `·` 12-hour,
+  24-hour, or date-prefixed clock timestamp). It must also
   sit outside fenced code and quotes, stand alone between blank lines or window
   edges, with at most 2 spaces before it. In all supported readers
   (`horizon_conversation::reader::live_status`), working state is derived only
@@ -190,7 +192,8 @@ workstation. The receiver examines the block again.
   ended by a blank or column-0 row, and accepting ASCII `*` when it carries a
   Unicode ellipsis `…` and either ends there or carries a parenthesised timer,
   token, interrupt, thinking, or hook clause), and a completed turn marker
-  (`Worked for <duration> • <clock>` / `· <clock>`, `▸ Worked for ...`,
+  (`Worked for <duration>` with optional `•` or `·` timestamp,
+  `▸ Worked for ...`,
   `✻ Worked for ...`, `▸ Thought for ...`, `○ Thought for ...`, `▣ ...`) or
   idle `? for shortcuts` footer below it always wins. Stated limit: a bare
   column-0 `* Loading…` (Unicode ellipsis with no parenthesised clause) or
@@ -223,7 +226,8 @@ workstation. The receiver examines the block again.
   in form and position. At the tail, a fake composer box or footer-hint lines
   can hide text below them. Outside fenced code blocks, a hostile screen can
   also drop lines that match an in-body chrome rule:
-  - A lone dim Codex `Worked for <duration> • <clock>` (or `·`) line, a border,
+  - A lone dim Codex `Worked for <duration>` line (with or without a `•` or `·`
+    timestamp), a border,
     or an empty prompt.
   - A line-format timed progress marker, an Agy `esc to dismiss` rail block, or
     a Grok `╶╶ ` or `▾ ` line.
