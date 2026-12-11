@@ -37,7 +37,7 @@ pub use self::worker::{
     SAVE_PROGRESS_WAKE_MIN_INTERVAL, start_conversation_file_save,
 };
 pub use self::write::{MAX_FINAL_NAME_TRIES, MAX_STALE_PART_SCAN_ENTRIES, STALE_PART_MAX_AGE};
-pub use horizon_sync_protocol::{find_block_embed_by_index, find_embed_index_in_block};
+pub use horizon_sync_protocol::{find_block_embed_by_index, find_embed_index_in_block, for_each_block_embed};
 
 const CONVERSATION_FILES_SUBFOLDER: &str = "Horizon";
 

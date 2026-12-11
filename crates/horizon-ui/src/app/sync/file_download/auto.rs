@@ -9,13 +9,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{
-    AssetRef, Block, BlockBody, BlockId, ConversationDocument, Embed, Node, parse_sent_file_size_bytes,
-};
+use horizon_conversation::{AssetRef, BlockId, ConversationDocument, parse_sent_file_size_bytes};
 use horizon_core::PanelId;
 use horizon_core::sync::{
     AutoSaveDecision, AutoSaveInput, AutoSavePanelKey, CONVERSATION_FILE_AUTO_SAVE_MAX_BYTES,
-    ConversationFileFetchRequest, ConversationFileSaveError, ConversationFileSaveWake,
+    ConversationFileFetchRequest, ConversationFileSaveError, ConversationFileSaveWake, for_each_block_embed,
 };
 
 use super::actions::build_sent_file_fetch_request;
@@ -139,7 +137,7 @@ impl AutoSaveTracker {
             let mut known = HashSet::new();
             self.record_scan();
             for block in &doc.blocks {
-                visit_block_embeds(block, &mut |_, embed| {
+                for_each_block_embed(block, |_, embed| {
                     if is_non_picture_sent_file(doc, embed) && known.len() < MAX_KNOWN_PAIRS_PER_PANEL {
                         known.insert(pair_hash(embed.asset.as_str(), &embed.fallback));
                     }
@@ -171,7 +169,7 @@ impl AutoSaveTracker {
             watch.last_touched = now;
             let start_idx = doc.blocks.partition_point(|b| b.id < watch.tail_block_id);
             for block in &doc.blocks[start_idx..] {
-                visit_block_embeds(block, &mut |embed_index, embed| {
+                for_each_block_embed(block, |embed_index, embed| {
                     if !is_non_picture_sent_file(doc, embed) {
                         return;
                     }
@@ -374,39 +372,4 @@ fn pair_hash(asset_text: &str, size_text: &str) -> u64 {
         hash = hash.wrapping_mul(PRIME);
     }
     hash
-}
-
-/// Visit every [`Embed`] inside `block` in the same deterministic depth-first pre-order as
-/// [`horizon_core::sync::find_block_embed_by_index`].
-fn visit_block_embeds<'a, F>(block: &'a Block, visit: &mut F)
-where
-    F: FnMut(u32, &'a Embed),
-{
-    let (BlockBody::Person(nodes) | BlockBody::Agent(nodes)) = &block.body else {
-        return;
-    };
-    let mut current = 0u32;
-    visit_nodes_embeds(nodes, &mut current, visit);
-}
-
-fn visit_nodes_embeds<'a, F>(nodes: &'a [Node], current: &mut u32, visit: &mut F)
-where
-    F: FnMut(u32, &'a Embed),
-{
-    for node in nodes {
-        match node {
-            Node::Embed(embed) => {
-                let idx = *current;
-                *current = current.saturating_add(1);
-                visit(idx, embed);
-            }
-            Node::Quote(children) => visit_nodes_embeds(children, current, visit),
-            Node::List { items, .. } => {
-                for item in items {
-                    visit_nodes_embeds(&item.nodes, current, visit);
-                }
-            }
-            Node::Paragraph(_) | Node::Heading { .. } | Node::Code { .. } | Node::Table { .. } => {}
-        }
-    }
 }
