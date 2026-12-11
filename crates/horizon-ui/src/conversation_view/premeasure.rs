@@ -115,6 +115,8 @@ impl ConversationView {
             {
                 if scroll_area_y.is_none_or(|y| (target - y).abs() > OFFSET_EPSILON) {
                     self.virtual_list.set_pending_scroll_offset(target);
+                } else {
+                    self.virtual_list.clear_pending_scroll_offset(target);
                 }
                 self.virtual_list.clear_active_pin();
                 return target;
@@ -123,7 +125,10 @@ impl ConversationView {
         }
 
         let local_anchor = (!self.virtual_list.is_following_tail() && !self.virtual_list.has_active_pin())
-            .then(|| self.virtual_list.capture_anchor_at(paint_y, scroll_pad_top))
+            .then(|| {
+                self.virtual_list
+                    .capture_anchor_at_viewport(paint_y, viewport_height, scroll_pad_top)
+            })
             .flatten();
 
         let mut any_unmeasurable_embed = false;
@@ -262,6 +267,8 @@ impl ConversationView {
         {
             if scroll_area_y.is_none_or(|y| (target - y).abs() > OFFSET_EPSILON) {
                 self.virtual_list.set_pending_scroll_offset(target);
+            } else {
+                self.virtual_list.clear_pending_scroll_offset(target);
             }
             return target;
         }
@@ -494,8 +501,11 @@ fn visible_range_at(
     scroll_pad_top: f32,
     overscan: f32,
 ) -> std::ops::Range<usize> {
-    let adj_min = (paint_y - scroll_pad_top).max(0.0);
-    let adj_max = (paint_y - scroll_pad_top + viewport_height).max(adj_min);
+    let loaded_origin = list.loaded_origin_y(scroll_pad_top);
+    #[allow(clippy::cast_possible_truncation)]
+    let adj_min = (f64::from(paint_y) - loaded_origin) as f32;
+    #[allow(clippy::cast_possible_truncation)]
+    let adj_max = (f64::from(paint_y) + f64::from(viewport_height) - loaded_origin) as f32;
     list.visible_range(adj_min, adj_max, overscan)
 }
 

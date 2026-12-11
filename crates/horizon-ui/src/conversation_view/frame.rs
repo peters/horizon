@@ -110,6 +110,14 @@ impl ConversationView {
             | TranscriptScrollIntent::HorizontalDominant
             | TranscriptScrollIntent::DownwardVertical => {}
         }
+        if options.pointer_interactive
+            && self.virtual_list.is_animating()
+            && self
+                .last_scroll_area_id
+                .is_some_and(|scroll_id| vertical_scrollbar_drag_active(ui, scroll_id))
+        {
+            self.virtual_list.cancel_scroll_animation();
+        }
         let column_width = metrics.column_width;
         let viewport_inputs =
             block_layout_cache_key(BlockId(0), 0, column_width, ui.ctx().pixels_per_point(), false, metrics).inputs;
@@ -202,6 +210,21 @@ fn split_view_rects(full_rect: Rect, jump_strip_height: f32, status_height: f32)
         .then(|| Rect::from_min_max(pos2(full_rect.min.x, scroll_bottom), pos2(full_rect.max.x, status_top)));
     let status_rect = Rect::from_min_max(pos2(full_rect.min.x, status_top), full_rect.max);
     (scroll_rect, jump_strip_rect, status_rect)
+}
+
+/// Return `true` when the vertical scrollbar (`d == 1`) is actively pressed or
+/// dragged with a pointer button currently held down (safe to query before
+/// `ScrollArea::show_viewport` without reading a prior pass's released click).
+fn vertical_scrollbar_drag_active(ui: &Ui, scroll_area_id: egui::Id) -> bool {
+    if !ui.input(|input| input.pointer.any_down()) {
+        return false;
+    }
+    let v_bar_id = scroll_area_id.with(1usize);
+    ui.ctx().is_being_dragged(v_bar_id)
+        || ui
+            .ctx()
+            .read_response(v_bar_id)
+            .is_some_and(|resp| resp.is_pointer_button_down_on())
 }
 
 #[cfg(test)]

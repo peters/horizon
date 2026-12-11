@@ -257,11 +257,8 @@ fn all_block_kinds_render_without_panic_in_dark_and_light() {
         let mut view = ConversationView::new(1);
         for expand in [false, true] {
             let options = ConversationViewOptions {
-                zoom: 1.0,
                 expand_tool_runs_by_default: expand,
-                show_status_line: true,
-                hide_trailing_question: false,
-                pointer_interactive: true,
+                ..ConversationViewOptions::default()
             };
             let out = run_frame(&ctx, Vec2::new(1280.0, 900.0), &mut view, &doc, options);
             assert!(out.visible_block_count > 0);

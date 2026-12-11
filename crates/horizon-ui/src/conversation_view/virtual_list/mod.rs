@@ -30,6 +30,11 @@ use horizon_conversation::BlockId;
 
 use super::cache::LayoutInputs;
 use super::scroll_anim::ScrollAnimation;
+use super::scrollbar_estimate::{HistoryExtentInput, HistoryScrollbarEstimate};
+
+/// Distance from the top of loaded content (in multiples of viewport height) at
+/// which older-history prefetch triggers once per page.
+pub const PREFETCH_OLDER_VIEWPORTS: f32 = 2.5;
 
 /// Screen-pixel anchor identifying the top visible block in the virtual list.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -106,12 +111,16 @@ pub struct VirtualListState {
     slots: Vec<BlockSlot>,
     scratch_slots: Vec<BlockSlot>,
     synced_revision: Option<u64>,
+    synced_history_generation: Option<u64>,
+    staged_history: HistoryExtentInput,
+    synced_history: HistoryExtentInput,
+    scrollbar_estimate: HistoryScrollbarEstimate,
     last_layout_inputs: Option<LayoutInputs>,
     last_scroll_pad_top: f32,
     last_viewport_height: f32,
     last_hide_trailing_question: bool,
     last_expand_tool_runs_by_default: bool,
-    total_height: f32,
+    loaded_height: f32,
     follow_tail: bool,
     scroll_offset_y: f32,
     pending_scroll_offset: Option<f32>,
@@ -119,6 +128,7 @@ pub struct VirtualListState {
     pending_explicit_jump: bool,
     applied_scroll_to_bottom_this_frame: bool,
     user_scrolled_up_this_frame: bool,
+    user_moved_scroll_this_frame: bool,
     offsets_dirty: bool,
     active_pin: Option<ScrollPin>,
     scroll_anim: ScrollAnimation,
@@ -131,12 +141,16 @@ impl Default for VirtualListState {
             slots: Vec::new(),
             scratch_slots: Vec::new(),
             synced_revision: None,
+            synced_history_generation: None,
+            staged_history: HistoryExtentInput::default(),
+            synced_history: HistoryExtentInput::default(),
+            scrollbar_estimate: HistoryScrollbarEstimate::default(),
             last_layout_inputs: None,
             last_scroll_pad_top: 0.0,
             last_viewport_height: 0.0,
             last_hide_trailing_question: false,
             last_expand_tool_runs_by_default: false,
-            total_height: 0.0,
+            loaded_height: 0.0,
             follow_tail: true,
             scroll_offset_y: 0.0,
             pending_scroll_offset: None,
@@ -144,6 +158,7 @@ impl Default for VirtualListState {
             pending_explicit_jump: false,
             applied_scroll_to_bottom_this_frame: false,
             user_scrolled_up_this_frame: false,
+            user_moved_scroll_this_frame: false,
             offsets_dirty: false,
             active_pin: None,
             scroll_anim: ScrollAnimation::default(),
@@ -153,6 +168,11 @@ impl Default for VirtualListState {
 }
 
 impl VirtualListState {
+    /// Stage paged-history metadata for the current frame before `sync_document`.
+    pub fn stage_history_inputs(&mut self, history: HistoryExtentInput) {
+        self.staged_history = history;
+    }
+
     #[must_use]
     pub const fn is_following_tail(&self) -> bool {
         self.follow_tail
@@ -195,9 +215,93 @@ impl VirtualListState {
         self.active_pin.is_some()
     }
 
+    /// Virtual height reserved above loaded blocks for unloaded older history.
     #[must_use]
-    pub const fn total_height(&self) -> f32 {
-        self.total_height
+    pub const fn top_reserve_height(&self) -> f32 {
+        self.scrollbar_estimate.top_reserve_height()
+    }
+
+    /// Virtual height of the loaded block slots alone (excluding top reserve).
+    #[must_use]
+    pub const fn loaded_height(&self) -> f32 {
+        self.loaded_height
+    }
+
+    /// Combined virtual content height (`top_reserve_height + loaded_height`).
+    #[must_use]
+    pub fn total_height(&self) -> f32 {
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            (f64::from(self.top_reserve_height()) + f64::from(self.loaded_height)) as f32
+        }
+    }
+
+    /// Virtual Y coordinate inside the `ScrollArea` where the first loaded block
+    /// (`slot.y_start == 0.0`) begins.
+    #[must_use]
+    pub fn loaded_origin_y(&self, scroll_pad_top: f32) -> f64 {
+        f64::from(scroll_pad_top) + f64::from(self.top_reserve_height())
+    }
+
+    /// Return whether the viewport is scrolled up within
+    /// [`PREFETCH_OLDER_VIEWPORTS`] of the top of loaded content while older
+    /// scrollback remains above.
+    #[must_use]
+    pub fn should_prefetch_older(&self, scroll_pad_top: f32, viewport_height: f32) -> bool {
+        if self.follow_tail || self.scroll_anim.is_targeting_bottom() || !self.synced_history.has_more_above {
+            return false;
+        }
+        let threshold = f64::from(viewport_height.max(1.0)) * f64::from(PREFETCH_OLDER_VIEWPORTS);
+        let distance_from_loaded_top = f64::from(self.scroll_offset_y) - self.loaded_origin_y(scroll_pad_top);
+        distance_from_loaded_top <= threshold
+    }
+
+    /// Return the half-open absolute line range currently intersecting the
+    /// scroll viewport (excluding overscan), or `None` when no loaded block is
+    /// visible on screen.
+    #[must_use]
+    pub fn visible_line_range(
+        &self,
+        scroll_pad_top: f32,
+        viewport_height: f32,
+    ) -> Option<horizon_conversation::LineRange> {
+        let visible = self.visible_loaded_slot_range(self.scroll_offset_y, viewport_height, scroll_pad_top);
+        if visible.is_empty() {
+            return None;
+        }
+        let start_line = self.slots.get(visible.start)?.id.line();
+        let end_line = self.slots.get(visible.end - 1)?.id.line().saturating_add(1);
+        Some(horizon_conversation::LineRange::new(start_line, end_line))
+    }
+
+    /// Return whether the scroll viewport is within [`PREFETCH_OLDER_VIEWPORTS`]
+    /// of the seam block starting at or after `seam_start_line`.
+    #[must_use]
+    pub fn is_near_line_seam(&self, seam_start_line: u64, scroll_pad_top: f32, viewport_height: f32) -> bool {
+        if self.slots.is_empty() {
+            return false;
+        }
+        let idx = self.slots.partition_point(|slot| slot.id.line() < seam_start_line);
+        let Some(slot) = self.slots.get(idx) else {
+            return false;
+        };
+        let seam_y = self.loaded_origin_y(scroll_pad_top) + f64::from(slot.y_start);
+        let view_top = f64::from(self.scroll_offset_y);
+        let view_bottom = view_top + f64::from(viewport_height.max(1.0));
+        let distance = if view_bottom < seam_y {
+            seam_y - view_bottom
+        } else if view_top > seam_y {
+            view_top - seam_y
+        } else {
+            0.0
+        };
+        let threshold = f64::from(viewport_height.max(1.0)) * f64::from(PREFETCH_OLDER_VIEWPORTS);
+        distance <= threshold
+    }
+
+    /// Consume whether the person scrolled or dragged the transcript this frame.
+    pub fn take_user_moved_scroll_this_frame(&mut self) -> bool {
+        std::mem::take(&mut self.user_moved_scroll_this_frame)
     }
 
     #[must_use]
@@ -209,5 +313,11 @@ impl VirtualListState {
     #[must_use]
     pub fn slots(&self) -> &[BlockSlot] {
         &self.slots
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub const fn scrollbar_estimate(&self) -> &HistoryScrollbarEstimate {
+        &self.scrollbar_estimate
     }
 }

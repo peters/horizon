@@ -347,6 +347,26 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   least 4.5:1, `PageUp` steps of one visible list viewport minus one body line
   with the strip on and with the flag off, and zero idle layout or repaint
   requests.
+- **CV-73** Start a real agent (Claude Code and Codex) in Conversation view on a
+  synthetic workspace and produce more than 6,000 lines of real history (header
+  meter at or above `6.0k/24k`). Scroll up with the mouse wheel through multiple
+  page loads, then drag the scrollbar thumb smoothly to the top of the track
+  until Turn 1 appears, then click **Jump to live** to return to the bottom.
+  Repeat the full scroll-to-top and return-to-live cycle a second time while
+  recording process `VmRSS`. Also run
+  `cargo test --locked -p horizon-ui conversation_paging`,
+  `cargo test --locked -p horizon-ui scrollbar_estimate`,
+  `cargo test --locked -p horizon-ui paged_history`, and
+  `cargo test --locked -p horizon-ui wheel_over_unloaded_top_reserve`. Result:
+  scrolling loaded content stays live without blocking; each arriving older page
+  moves zero visible pixels; wheel scrolling over the unloaded top reserve never
+  pans the canvas; the static loading row paints inside the top reserve without
+  overlapping blocks or requesting idle repaints; dragging the thumb to the top
+  reaches Turn 1 on both cycles; returning to live bottom releases older pages
+  and scrolling back reloads them; `VmRSS` reaches a plateau between cycles; and
+  every automated test passes (including preserved-coordinate and
+  broken-coordinate PTY width-reflow restore, user-scroll cancel of reflow
+  restore, 20-page window enforcement and gap reload, and away-panel isolation).
 - **CV-26** Select text from one block into the next and copy it. Click
   **Copy** on a code block. Result: the clipboard has the selected text, then
   the code only.
