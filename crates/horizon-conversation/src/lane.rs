@@ -565,28 +565,38 @@ fn flatten_paragraph_tail(inlines: &[Inline]) -> (Cow<'_, str>, bool) {
     (Cow::Owned(tail), false)
 }
 
+/// The largest number of trailing paragraphs of one agent message that can
+/// render as lane rows.
+///
+/// The limit keeps the work for one message constant: each candidate examines
+/// the nodes after it, so an unlimited trailing run of lane paragraphs in
+/// untrusted output would cost quadratic time on each layout miss.
+pub const LANE_ROW_MAX_TRAILING_PARAGRAPHS: usize = 8;
+
 /// Zero-allocation candidate check for whether top-level agent node
 /// `nodes[idx]` may render as a lane row.
 ///
-/// Checks `nodes[idx]` first so an ordinary prose paragraph exits in one
-/// prefix comparison, then confirms every later node through the end of
-/// `nodes` is also a paragraph whose first inline is plain text starting with
-/// `"[lane "`.
+/// Rejects in constant time a node that is not one of the last
+/// [`LANE_ROW_MAX_TRAILING_PARAGRAPHS`] nodes. Checks `nodes[idx]` first so an
+/// ordinary prose paragraph exits in one prefix comparison, then confirms
+/// every later node through the end of `nodes` is also a paragraph whose first
+/// inline is plain text starting with `"[lane "`.
 #[must_use]
 pub fn is_lane_row_candidate(nodes: &[Node], idx: usize) -> bool {
     let Some(tail) = nodes.get(idx..) else {
         return false;
     };
-    !tail.is_empty() && tail.iter().all(paragraph_has_lane_prefix)
+    !tail.is_empty() && tail.len() <= LANE_ROW_MAX_TRAILING_PARAGRAPHS && tail.iter().all(paragraph_has_lane_prefix)
 }
 
 /// Parse top-level agent node `nodes[idx]` as a lane row.
 ///
-/// Returns `Some` only when every node from `idx` to the end of `nodes` is a
-/// [`Node::Paragraph`] whose first inline is plain text (no style, no link)
-/// starting with `"[lane "` and whose entire flattened text (with each `'\n'`
-/// replaced by one ASCII space, bounded by [`LANE_LINE_MAX_BYTES`]) is
-/// accepted by [`parse_lane_line`].
+/// Returns `Some` only when `nodes[idx]` is one of the last
+/// [`LANE_ROW_MAX_TRAILING_PARAGRAPHS`] nodes and every node from `idx` to the
+/// end of `nodes` is a [`Node::Paragraph`] whose first inline is plain text
+/// (no style, no link) starting with `"[lane "` and whose entire flattened
+/// text (with each `'\n'` replaced by one ASCII space, bounded by
+/// [`LANE_LINE_MAX_BYTES`]) is accepted by [`parse_lane_line`].
 #[must_use]
 pub fn lane_row_at(nodes: &[Node], idx: usize) -> Option<LaneLine> {
     if !is_lane_row_candidate(nodes, idx) {
@@ -610,7 +620,14 @@ fn paragraph_has_lane_prefix(node: &Node) -> bool {
     first.style == InlineStyle::NONE && first.link.is_none() && first.text.starts_with("[lane ")
 }
 
+#[cfg(test)]
+thread_local! {
+    static LANE_ROW_PARAGRAPH_PARSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 fn parse_lane_row_paragraph(node: &Node) -> Option<LaneLine> {
+    #[cfg(test)]
+    LANE_ROW_PARAGRAPH_PARSES.with(|parses| parses.set(parses.get().saturating_add(1)));
     if !paragraph_has_lane_prefix(node) {
         return None;
     }

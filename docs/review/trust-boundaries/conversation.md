@@ -1120,7 +1120,11 @@ terminal output.
   at most three candidate starts. `lane_row_at` accepts only top-level trailing
   paragraphs whose first inline is plain text starting with `[lane ` and whose
   full flattened text parses through `parse_lane_line` within
-  `LANE_LINE_MAX_BYTES`. `derive_lane_summary` scans at most
+  `LANE_LINE_MAX_BYTES`. `is_lane_row_candidate` and `lane_row_at` examine only
+  the last `LANE_ROW_MAX_TRAILING_PARAGRAPHS` (8) nodes of a block and reject
+  each earlier node in constant time, so one block costs at most 36 paragraph
+  parses for each layout miss or find pass, whatever the length of its trailing
+  run of lane lines. `derive_lane_summary` scans at most
   `LANE_MAX_SCAN_BLOCKS` (4,096 blocks) and stops at `Conversation cleared` or
   the newest `plan:` line for the active slug. Every stored field has a fixed
   cap (slug 48 ASCII characters, title 120, at most 10 steps of 120, at most 10
@@ -1146,6 +1150,8 @@ terminal output.
   display text only, and the Terminal view stays the source of truth.
 - The quiet row shows only the state, the slug, and one detail text; title,
   plan, and step marks stay in the why strip.
+- Only the last 8 paragraphs of an agent message can be quiet rows. An earlier
+  lane paragraph of a longer trailing run shows as raw text.
 - Literal backticks and `**` inside a field lose their delimiter characters when
   the reader parses inline styles, and `[lane` split across two styled inlines
   gives no lane line.

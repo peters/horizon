@@ -802,6 +802,34 @@ fn lane_row_at_accepts_every_state_and_trailing_runs_of_lane_paragraphs() {
 }
 
 #[test]
+fn lane_row_at_examines_only_the_last_eight_paragraphs_with_a_bounded_parse_count() {
+    let max = LANE_ROW_MAX_TRAILING_PARAGRAPHS;
+    assert_eq!(max, 8);
+    let lane = "[lane buoy-parser] working | next: run tide-pool harbour offset checks";
+
+    let mut at_limit = vec![para("Prose.")];
+    at_limit.extend((0..max).map(|_| para(lane)));
+    assert_eq!(lane_row_at(&at_limit, 0), None);
+    for idx in 1..at_limit.len() {
+        assert!(lane_row_at(&at_limit, idx).is_some(), "row {idx} of a run at the limit");
+    }
+
+    // The longest run that the reader keeps in one block.
+    let run = 1_024;
+    let mut nodes = vec![para("Prose.")];
+    nodes.extend((0..run).map(|_| para(lane)));
+    LANE_ROW_PARAGRAPH_PARSES.with(|parses| parses.set(0));
+    for idx in 0..nodes.len() {
+        let in_last_eight = nodes.len() - idx <= max;
+        assert_eq!(is_lane_row_candidate(&nodes, idx), in_last_eight, "candidate {idx}");
+        assert_eq!(lane_row_at(&nodes, idx).is_some(), in_last_eight, "row {idx}");
+    }
+    let parses = LANE_ROW_PARAGRAPH_PARSES.with(std::cell::Cell::get);
+    let bound = u64::try_from(max * (max + 1) / 2).expect("bound fits u64");
+    assert_eq!(parses, bound, "paragraph parses for a run of {run} lane paragraphs");
+}
+
+#[test]
 fn lane_row_at_rejects_middle_non_trailing_inline_styled_invalid_and_overlong_paragraphs() {
     let valid_lane = "[lane buoy-parser] working | next: run tests";
 
