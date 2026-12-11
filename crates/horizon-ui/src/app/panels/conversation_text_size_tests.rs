@@ -412,8 +412,19 @@ fn text_size_tool_hides_before_it_overlaps_the_tabs() {
         find_exact_text_rect(&narrow, "125 %").is_none(),
         "narrow panel must not draw wide text size label"
     );
+    // The Cast tool exists on Linux only. Without it the head has room for the compact form at
+    // this width, so the rule that holds on each platform is that the tool never overlaps the tabs.
+    let narrow_aa = find_exact_text_rect(&narrow, "Aa");
+    if let Some(aa_rect) = narrow_aa {
+        let term_rect = find_exact_text_rect(&narrow, "Terminal").expect("Terminal tab");
+        assert!(
+            aa_rect.min.x > term_rect.max.x,
+            "compact Aa ({aa_rect:?}) must not overlap Terminal tab ({term_rect:?})"
+        );
+    }
+    #[cfg(target_os = "linux")]
     assert!(
-        find_exact_text_rect(&narrow, "Aa").is_none(),
+        narrow_aa.is_none(),
         "very narrow panel must hide compact Aa before overlapping tabs"
     );
     assert_eq!(
