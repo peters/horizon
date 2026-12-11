@@ -204,7 +204,7 @@ impl VirtualListState {
             return ScrollToBlock::NotLoaded;
         };
         let slot_h = slot.height.max(1.0);
-        let viewport_height = self.last_viewport_height.max(1.0);
+        let viewport_height = self.last_viewport_height.unwrap_or(0.0);
         let within_px = offset_in_block - 0.5 * viewport_height;
         let within_fraction = (within_px / slot_h).clamp(0.0, 1.0);
         self.scroll_anim.cancel();
