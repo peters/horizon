@@ -47,7 +47,12 @@ pub(super) fn handle_conversation_actions(
                     let _ = image_worker.open_asset(asset, roots, Arc::clone(embed_opener));
                 }
             }
-            ConversationAction::ToolRunToggled { .. } | ConversationAction::QuestionOptionChosen { .. } => {}
+            ConversationAction::ToolRunToggled { .. }
+            | ConversationAction::QuestionOptionChosen { .. }
+            | ConversationAction::EmbedDownloadRequested { .. }
+            | ConversationAction::EmbedDownloadCancelRequested { .. }
+            | ConversationAction::EmbedSavedOpenRequested { .. }
+            | ConversationAction::EmbedShowInFolderRequested { .. } => {}
         }
     }
 }
