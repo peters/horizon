@@ -539,8 +539,20 @@ fn mirrored_panel_first_summary_arrival_never_shows_both_or_neither() {
     }
     assert!(saw_strip, "mirrored why strip never arrived");
 
-    // Steady mirrored frames stay idle with zero rebuilds and zero repaint requests.
+    // A focused composer blinks its caret with a timed repaint. The composer
+    // holds the focus only when the mirrored document arrives before the first
+    // frame; otherwise the terminal holds it. Release the composer focus so the
+    // steady frames are the same in both orders.
+    fx.app
+        .panel_render_caches
+        .conversation_composers
+        .get_mut(&fx.mirror_id)
+        .expect("mirrored composer")
+        .release_focus(&fx.ctx);
     let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut clock);
+    let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut clock);
+
+    // Steady mirrored frames stay idle with zero rebuilds and zero repaint requests.
     let strip_builds = fx.app.panel_render_caches.conversation_views[&fx.mirror_id]
         .why_strip()
         .strip_layout_rebuilds();
@@ -560,7 +572,8 @@ fn mirrored_panel_first_summary_arrival_never_shows_both_or_neither() {
             .map_or(Duration::MAX, |vp| vp.repaint_delay);
         assert!(
             delay >= Duration::from_millis(900),
-            "steady mirrored frame {step} requested repaint (delay={delay:?})"
+            "steady mirrored frame {step} requested repaint (delay={delay:?}, causes={:?})",
+            fx.ctx.repaint_causes()
         );
     }
     assert_eq!(
