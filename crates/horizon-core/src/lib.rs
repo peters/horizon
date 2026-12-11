@@ -95,7 +95,7 @@ pub use machines_file::{MachineFacts, RegisteredMachine};
 pub use notify::{Change, ChangeKind, Notice, NotificationSetting};
 pub use open_files::{OpenFileLimit, raise_limit};
 pub use panel::conversation::{
-    BlockHits, BlockLines, CONVERSATION_MAX_CELLS_PER_LINE, CONVERSATION_MAX_COMBINING_SCALARS,
+    AgentProcessLife, BlockHits, BlockLines, CONVERSATION_MAX_CELLS_PER_LINE, CONVERSATION_MAX_COMBINING_SCALARS,
     CONVERSATION_MAX_LINK_BYTES, CONVERSATION_MAX_LINKS_PER_SNAPSHOT, CONVERSATION_MAX_LOCK_CELLS,
     CONVERSATION_MAX_SNAPSHOT_ROWS, CONVERSATION_MIN_BUILD_INTERVAL, CONVERSATION_PARSE_WINDOW,
     CONVERSATION_WORKER_QUEUE_LIMIT, CardNoticeTone, CheckedWriteSequence, CheckedWriteStep, ComposerKeyClass,

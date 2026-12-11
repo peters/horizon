@@ -980,7 +980,7 @@ fn wait_offscreen_question_open(app: &mut crate::app::HorizonApp, ctx: &egui::Co
         app.board
             .panel(claude)
             .and_then(|p| p.conversation().current())
-            .map(|doc| horizon_core::derive_agent_state(Some(&doc), true, false)),
+            .map(|doc| horizon_core::derive_agent_state(Some(&doc), horizon_core::AgentProcessLife::Alive, false)),
         Some(horizon_core::PanelAgentState::QuestionOpen(_))
     ) {
         assert!(

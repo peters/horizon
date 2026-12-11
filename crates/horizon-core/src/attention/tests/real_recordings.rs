@@ -29,7 +29,7 @@ fn hook(prompt: &str, name: &str, tool: Option<&str>, id: Option<&str>) -> HookE
 fn observe_screen(ansi_screen: &str, title: &str) -> TerminalStateObservation {
     let lines = TerminalLines::from_raw_lines(0, ansi_screen.lines());
     let doc = document::build(AgentKind::Claude, &lines, None);
-    let panel_state = derive_agent_state(Some(&doc), true, false);
+    let panel_state = derive_agent_state(Some(&doc), crate::AgentProcessLife::Alive, false);
     let terminal_working = lines
         .lines
         .iter()
