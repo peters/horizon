@@ -142,6 +142,30 @@ fn derive_agent_state_covers_all_five_states_and_precedence() {
         derive_agent_state(Some(&completed_claude_doc), true, false),
         PanelAgentState::WaitingForInput
     );
+    for done_status in [
+        "Cooked for 14m 0s · done 6:49 AM · 1 shell still running",
+        "Churned for 1m 12s · done 9:05 AM · 2 shells still running",
+        "Baked for 5.3s · done 8:15 AM",
+        "Brewed for 7s · done 6:11 AM",
+        "Worked for 8s • 6:14 AM",
+    ] {
+        let doc = doc_with(Vec::new(), Some(done_status));
+        assert_eq!(
+            derive_agent_state(Some(&doc), true, false),
+            PanelAgentState::WaitingForInput,
+            "completed turn must be idle: {done_status:?}"
+        );
+        assert_eq!(
+            crate::panel::conversation::composer::derive_agent_state_with_status(
+                Some(&doc),
+                true,
+                false,
+                crate::agents::AgentStatus::Working,
+            ),
+            PanelAgentState::WaitingForInput,
+            "completed turn must stay idle even with stale terminal working flag: {done_status:?}"
+        );
+    }
     assert_eq!(
         derive_agent_state(Some(&working_doc), true, false),
         PanelAgentState::Working

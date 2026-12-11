@@ -7,7 +7,10 @@ use horizon_conversation::{
     AgentKind, AgentState, ComposerAction, ComposerError, ForwardedKey, PermissionPrompt, PermissionPromptCode,
     PermissionPromptForm, PermissionPromptKind, PermissionPromptOption,
 };
-use horizon_core::{ComposerWriteOutcome, PanelAgentState, plan_composer_action_with_prompt, plan_composer_messages};
+use horizon_core::{
+    ComposerLastSendResult, ComposerWriteOutcome, PanelAgentState, plan_composer_action_with_prompt,
+    plan_composer_messages,
+};
 
 use super::{ComposerProps, ComposerWidgetState, run_frame};
 use crate::test_egui::{DiscardTextures as _, with_theme};
@@ -779,7 +782,7 @@ fn permission_card_renders_state_hint_and_never_enter_sends() {
             collect_painted_texts(&clipped.shape, &mut texts);
         }
 
-        let msgs = plan_composer_messages(expected_state, false, false);
+        let msgs = plan_composer_messages(expected_state, false, ComposerLastSendResult::None);
         let expected_message = msgs
             .action_row_hint
             .or_else(|| msgs.card_notice.map(|(text, _)| text))

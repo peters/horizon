@@ -13,8 +13,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
+use alacritty_terminal::term::TermMode;
 use egui::{Align, Layout, Rect, Ui, UiBuilder, pos2};
-use horizon_conversation::ComposerAction;
+use horizon_conversation::{ComposerAction, ConversationDocument};
 use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::sync::{RemoteConversationStatus, SyncAgentModelCatalog, SyncSubscriber};
@@ -24,6 +25,7 @@ use horizon_core::{
 };
 
 use super::super::HorizonApp;
+use super::super::sync::SyncController;
 use super::conversation_why::{WhyFrameInput, show_why_strip_row};
 use crate::conversation_composer::{self, ComposerLayoutInput, ComposerWidgetState, FieldText};
 use crate::conversation_view::style::text_layout;
@@ -45,6 +47,60 @@ use composer::{
 use images::show_conversation_list_with_images;
 pub(crate) use images::{ConversationEmbedOpener, PanelConversationImageCache, default_conversation_embed_opener};
 use input::{filter_terminal_nav_key_events, handle_conversation_actions, primary_press_inside};
+
+/// Return the live conversation document for `panel_id`, reading the synced
+/// remote document for an away panel and the local `ConversationSource`
+/// otherwise.
+pub(in crate::app) fn current_conversation_doc(
+    panel: &Panel,
+    sync: &SyncController,
+    panel_id: PanelId,
+) -> Option<Arc<ConversationDocument>> {
+    if let Some((node_id, remote_panel_id)) = sync.remote_panel_key(panel_id)
+        && let Some(sub) = sync.subscriber()
+        && sub.hub_supports_conversation()
+    {
+        return sub
+            .remote_conversation(&node_id, &remote_panel_id)
+            .and_then(|snap| match snap.status {
+                RemoteConversationStatus::Document(doc) => Some(doc),
+                RemoteConversationStatus::Fallback(_) | RemoteConversationStatus::Loading => None,
+            });
+    }
+    panel.conversation().current()
+}
+
+/// Derive the live effective [`PanelAgentState`] for `panel_id` at `now`,
+/// using the synced remote document for away panels and the local source for
+/// local panels.
+pub(in crate::app) fn live_panel_agent_state_from_board(
+    board: &horizon_core::Board,
+    sync: &SyncController,
+    panel_id: PanelId,
+    now: Instant,
+) -> Option<PanelAgentState> {
+    let panel = board.panel(panel_id)?;
+    let current_doc = current_conversation_doc(panel, sync, panel_id);
+    let process_alive = panel
+        .terminal()
+        .map_or_else(|| panel.conversation().is_process_alive(), |t| !t.child_exited());
+    let alternate_screen = panel.terminal().map_or_else(
+        || panel.conversation().is_alternate_screen(),
+        |t| t.mode().contains(TermMode::ALT_SCREEN),
+    );
+    let raw_state = derive_agent_state_with_status(
+        current_doc.as_deref(),
+        process_alive,
+        alternate_screen,
+        panel.agent_status(),
+    );
+    Some(panel.stop_guard().effective_agent_state(
+        raw_state,
+        panel.agent_status(),
+        active_status_text(current_doc.as_deref()),
+        now,
+    ))
+}
 
 impl HorizonApp {
     /// Reconcile per-panel conversation view layout caches after all viewports

@@ -94,7 +94,7 @@ pub(super) fn finalize_composer_frame(
             ui.ctx().request_repaint();
         }
     }
-    output.submit_error.clone_from(&state.submit_error);
+    output.submit_error = state.submit_error().map(str::to_owned);
 }
 
 #[expect(
@@ -267,10 +267,10 @@ pub(super) fn show_composer_frame(
         let frame_messages = plan_composer_messages(
             panel_state,
             !state.draft.is_empty_or_whitespace(),
-            state.submit_error.is_some(),
+            state.last_send_result(),
         );
         if frame_messages.show_inline_refusal
-            && let Some(error_text) = state.submit_error.as_deref()
+            && let Some(error_text) = state.submit_error()
         {
             ui.label(egui::RichText::new(error_text).size(11.5).color(theme::PALETTE_RED()));
         }
@@ -377,7 +377,7 @@ fn handle_action_row_clicks(
         if state.draft.attachments.len() < ComposerLimits::MAX_ATTACHMENTS {
             actions.push(ComposerAction::AttachImage(ImageAttachmentData::PickFile));
         } else {
-            state.submit_error = Some(
+            state.set_submit_error(
                 ComposerError::TooManyAttachments {
                     count: state.draft.attachments.len() + 1,
                     max: ComposerLimits::MAX_ATTACHMENTS,
@@ -388,7 +388,7 @@ fn handle_action_row_clicks(
     }
     if row_result.send_clicked && row_props.enabled {
         if let Some(err) = panel_state.send_blocked_error() {
-            state.set_state_submit_error(err.to_string(), panel_state);
+            state.set_send_refusal(err.to_string(), panel_state);
         } else {
             commit_submit(state, actions);
         }
@@ -421,7 +421,7 @@ fn handle_action_row_clicks(
         };
         match result {
             Ok(()) => clear_error_if_valid(state),
-            Err(err) => state.submit_error = Some(err.to_string()),
+            Err(err) => state.set_submit_error(err.to_string()),
         }
         ui.memory_mut(|mem| mem.request_focus(text_edit_id));
     }

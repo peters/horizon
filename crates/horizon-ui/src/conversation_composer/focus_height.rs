@@ -798,7 +798,7 @@ pub(super) fn show_multiline_field(
         state.history.reset_navigation();
     }
     if truncated {
-        state.submit_error = Some(format!(
+        state.set_submit_error(format!(
             "draft length exceeds limit of {} bytes; extra text was not inserted",
             ComposerLimits::MAX_DRAFT_BYTES
         ));

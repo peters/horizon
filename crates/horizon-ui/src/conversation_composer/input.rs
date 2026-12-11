@@ -375,7 +375,7 @@ pub(super) fn collect_clipboard_image_pastes(
             remaining_slots -= 1;
             actions.push(horizon_conversation::ComposerAction::AttachImage(image));
         } else {
-            state.submit_error = Some(
+            state.set_submit_error(
                 ComposerError::TooManyAttachments {
                     count: state.draft.attachments.len() + 1,
                     max: ComposerLimits::MAX_ATTACHMENTS,
@@ -389,7 +389,7 @@ pub(super) fn collect_clipboard_image_pastes(
         if remaining_slots > 0 {
             actions.push(horizon_conversation::ComposerAction::AttachImage(pasted.clone()));
         } else {
-            state.submit_error = Some(
+            state.set_submit_error(
                 ComposerError::TooManyAttachments {
                     count: state.draft.attachments.len() + 1,
                     max: ComposerLimits::MAX_ATTACHMENTS,

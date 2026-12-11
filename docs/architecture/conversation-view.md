@@ -982,8 +982,14 @@ already in the field). To prevent an accidental key from silently changing what
   option keys are off until the draft is cleared (while clicking an option
   button still answers), without repeating it in the composer action row; a
   refused `Enter` replaces that notice with the inline refusal reason until
-  the draft changes or is cleared. Clearing the draft (for example with
-  `Backspace`) turns option keys back on.
+  the panel state changes, the draft changes, or a send succeeds. One total
+  function (`plan_composer_messages`) maps `(PanelAgentState,
+  has_non_whitespace_draft, ComposerLastSendResult)` to visible guidance and
+  inline refusal so an empty field with no send attempt shows no refusal text
+  in any state, and a finished-turn summary (including one with a background
+  shell count such as `1 shell still running`) stays idle with a quiet dim dot
+  and accepts new messages on both local and away panels. Clearing the draft
+  (for example with `Backspace`) turns option keys back on.
 
 One total function (`plan_composer_key_rule`) states all three outcomes for
 each `(PanelAgentState, ComposerKeyClass)` cell as `write / consume / draft`

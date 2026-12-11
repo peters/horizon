@@ -278,17 +278,17 @@ impl Panel {
 
 pub use composer::{
     CardNoticeTone, CheckedWriteSequence, CheckedWriteStep, ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite,
-    ComposerVisibleMessages, ComposerWriteOutcome, DelayedTerminalWrites, DelayedWriteDecision, DueDelayedWrite,
-    ExpectedPanelStates, MAX_CLEAR_PRESSES_PER_ROUND, MAX_CLEAR_ROUNDS, PanelAgentState, RemoteTerminalInputKind,
-    STOP_CLEAR_BYTE, STOP_CLEAR_OBSERVE_STEP, STOP_RESTORE_OBSERVE_WINDOW, StepAdvanceOutcome, StopPromptRecovery,
-    StopRecoveryStep, active_permission, active_question, check_input_field_for_composer_send, clear_bytes_for_lines,
-    clear_presses_for_lines, derive_agent_state, derive_agent_state_with_status, field_text_is_sent_prefix,
-    field_text_matches_sent, interrupt_bytes_for_agent, plan_composer_action, plan_composer_action_with_context,
-    plan_composer_action_with_prompt, plan_composer_key_rule, plan_composer_messages, plan_forwarded_key,
-    plan_panel_submit, plan_panel_submit_with_input_field, plan_permission_option_bytes, plan_question_option_bytes,
-    plan_question_skip_bytes, plan_question_submit_bytes, plan_question_tab_switch_bytes, strip_bracketed_paste,
-    validate_delayed_submit_write, validate_remote_raw_bytes, validate_remote_raw_bytes_with_input_field,
-    validate_step,
+    ComposerLastSendResult, ComposerVisibleMessages, ComposerWriteOutcome, DelayedTerminalWrites, DelayedWriteDecision,
+    DueDelayedWrite, ExpectedPanelStates, MAX_CLEAR_PRESSES_PER_ROUND, MAX_CLEAR_ROUNDS, PanelAgentState,
+    RemoteTerminalInputKind, STOP_CLEAR_BYTE, STOP_CLEAR_OBSERVE_STEP, STOP_RESTORE_OBSERVE_WINDOW, StepAdvanceOutcome,
+    StopPromptRecovery, StopRecoveryStep, active_permission, active_question, check_input_field_for_composer_send,
+    clear_bytes_for_lines, clear_presses_for_lines, derive_agent_state, derive_agent_state_with_status,
+    field_text_is_sent_prefix, field_text_matches_sent, interrupt_bytes_for_agent, plan_composer_action,
+    plan_composer_action_with_context, plan_composer_action_with_prompt, plan_composer_key_rule,
+    plan_composer_messages, plan_forwarded_key, plan_panel_submit, plan_panel_submit_with_input_field,
+    plan_permission_option_bytes, plan_question_option_bytes, plan_question_skip_bytes, plan_question_submit_bytes,
+    plan_question_tab_switch_bytes, strip_bracketed_paste, validate_delayed_submit_write, validate_remote_raw_bytes,
+    validate_remote_raw_bytes_with_input_field, validate_step,
 };
 pub use extract::{
     CONVERSATION_MAX_CELLS_PER_LINE, CONVERSATION_MAX_COMBINING_SCALARS, CONVERSATION_MAX_LINK_BYTES,

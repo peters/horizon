@@ -202,13 +202,18 @@ pub(super) fn paint_status_line(
 
     let mark_r = 4.5 * metrics.zoom;
     let mark_center = pos2(inner.min.x + mark_r + 1.0, inner.center().y);
-    ui.painter().circle_stroke(
-        mark_center,
-        mark_r,
-        Stroke::new((1.5 * metrics.zoom).max(1.0), theme::PALETTE_GREEN()),
-    );
-    ui.painter()
-        .circle_filled(mark_center, (1.7 * metrics.zoom).max(1.0), theme::PALETTE_GREEN());
+    if status.is_active_work() {
+        ui.painter().circle_stroke(
+            mark_center,
+            mark_r,
+            Stroke::new((1.5 * metrics.zoom).max(1.0), theme::PALETTE_GREEN()),
+        );
+        ui.painter()
+            .circle_filled(mark_center, (1.7 * metrics.zoom).max(1.0), theme::PALETTE_GREEN());
+    } else {
+        ui.painter()
+            .circle_filled(mark_center, (3.5 * metrics.zoom).max(1.0), theme::FG_DIM());
+    }
 
     let text_x = inner.min.x + mark_r * 2.0 + 10.0 * metrics.zoom;
     let text_clip = Rect::from_min_max(pos2(text_x, inner.min.y), inner.max);

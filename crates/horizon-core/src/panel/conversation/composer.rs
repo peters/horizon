@@ -20,7 +20,9 @@ use horizon_conversation::{
 use crate::agents::AgentStatus;
 
 pub use super::composer_keys::{ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite, plan_composer_key_rule};
-pub use super::composer_messages::{CardNoticeTone, ComposerVisibleMessages, plan_composer_messages};
+pub use super::composer_messages::{
+    CardNoticeTone, ComposerLastSendResult, ComposerVisibleMessages, plan_composer_messages,
+};
 pub use super::stop_recovery::{
     MAX_CLEAR_PRESSES_PER_ROUND, MAX_CLEAR_ROUNDS, STOP_CLEAR_BYTE, STOP_CLEAR_OBSERVE_STEP,
     STOP_RESTORE_OBSERVE_WINDOW, StopPromptRecovery, StopRecoveryStep, check_input_field_for_composer_send,
