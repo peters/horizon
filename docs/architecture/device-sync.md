@@ -1202,6 +1202,24 @@ a refused or in-flight paste, Escape, arrow keys, and typed characters in the
 terminal mirror) and explicit `prompt_id`-bound `PromptAction::Approve` and
 `PromptAction::Reject` pass unchanged.
 
+### 19. Conversation sent-file transfer (`conversation-files-v1`)
+
+`horizon-sync-protocol` defines `CAPABILITY_CONVERSATION_FILES_V1`
+(`"conversation-files-v1"`), `ConversationFileOutcome`, and four envelope
+messages at fields `107` to `110`: `ConversationFileRequest`,
+`ConversationFileChunk`, `ConversationFileChunkAck`, and
+`ConversationFileCancel`. All four carry `subscriber_id` with the same routing
+rules as `conversation-pictures-v1`, and `ConversationFileRequest` carries
+document identity (`stream_epoch`, `revision`, `block_id`, `embed_index`,
+`max_bytes`) with no file path or file name. The protocol limits live in
+`crates/horizon-sync-protocol/src/conversation/files.rs`:
+`MAX_CONVERSATION_FILE_BYTES` (`256 MiB`), `MAX_CONVERSATION_FILE_CHUNK_BYTES`
+(`256 KiB`), `MAX_CONVERSATION_FILE_CHUNKS` (`1_024`),
+`CONVERSATION_FILE_AUTO_SAVE_MAX_BYTES` (`25 MiB`), and
+`MAX_CONVERSATION_FILE_TOO_LARGE_REPORTED_BYTES` (`256 MiB + 1`).
+
+No home, hub, or away device handles these messages yet; they are later changes.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the

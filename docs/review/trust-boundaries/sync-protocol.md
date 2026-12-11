@@ -474,6 +474,45 @@ validation and limits for `ConversationPictureRequest` (field `96`),
 - **Not guaranteed.** Protocol validation does not verify that encoded bytes
   decode cleanly; the receiver validates and decodes bytes on a worker thread.
 
+## Conversation sent files (`conversation-files-v1`)
+
+`crates/horizon-sync-protocol/src/conversation/files.rs` defines wire
+validation, limits, and error constructors for `ConversationFileRequest` (field
+`107`), `ConversationFileChunk` (field `108`), `ConversationFileChunkAck` (field
+`109`), and `ConversationFileCancel` (field `110`) under protocol version `2`
+capability `conversation-files-v1` (which requires `conversation-v1` and
+`conversation-epoch-v1`). No home, hub, or away device handles these messages
+yet; those are later changes.
+
+- **Untrusted input.** Every field of all four messages and every payload byte
+  is untrusted.
+- **Identity only, never a path.** `ConversationFileRequest` carries only
+  `(node_id, panel_id, request_id, subscriber_id, stream_epoch, revision,
+  block_id, embed_index, max_bytes)`. No file path or file name field exists on
+  the wire. `embed_index` is bounded to `< DocumentLimits::MAX_EMBEDS_PER_BLOCK`
+  (`16`), and `max_bytes == 0` is rejected.
+- **Bounded payload, chunking, and size reporting.** Each
+  `ConversationFileChunk` with outcome `Ok` carries `seq < MAX_CONVERSATION_FILE_CHUNKS`
+  (`1_024`), non-empty `data` of at most `MAX_CONVERSATION_FILE_CHUNK_BYTES`
+  (`262_144` bytes), and `total_size` in `1..=MAX_CONVERSATION_FILE_BYTES`
+  (`268_435_456` bytes, 256 MiB) with `data.len() <= total_size`.
+  `CONVERSATION_FILE_AUTO_SAVE_MAX_BYTES` (`26_214_400` bytes, 25 MiB) is
+  defined here as the single limit constant for later away-side automatic save.
+- **Strict outcomes and error shape.** `ConversationFileOutcome` carries `Ok`,
+  `NotAllowed`, `NotFound`, `NotASentFile`, `Refused`, `TooLarge`,
+  `Unavailable`, `RateLimited`, or `TimedOut`. `Unspecified` and unknown enum
+  numbers are rejected as protocol errors. Any non-`Ok` chunk must have
+  `seq == 0`, `last == true`, and empty `data`. Only `TooLarge` may carry a
+  non-zero `total_size`; senders clamp sizes above `MAX_CONVERSATION_FILE_BYTES`
+  to `MAX_CONVERSATION_FILE_TOO_LARGE_REPORTED_BYTES`
+  (`MAX_CONVERSATION_FILE_BYTES + 1`), and any larger value is rejected.
+- **Ack and cancel bounds.** `ConversationFileChunkAck` requires valid IDs,
+  non-zero `request_id`, and `seq < MAX_CONVERSATION_FILE_CHUNKS`.
+  `ConversationFileCancel` requires valid IDs and non-zero `request_id`.
+- **Not guaranteed.** Protocol validation does not inspect file contents, media
+  types, or per-transfer sequence continuity across frames; the home, hub, and
+  away engines enforce transfer state and policy.
+
 ## Repository clone (`repo-clone-v1`)
 
 `crates/horizon-sync-protocol/src/repo_clone.rs` defines wire validation and

@@ -5,6 +5,7 @@
 
 mod chunks;
 mod convert;
+mod files;
 mod pictures;
 mod validate;
 
@@ -14,6 +15,13 @@ pub use self::chunks::{
 pub use self::convert::{
     conversation_block_from_model, conversation_block_into_model, conversation_block_to_model,
     conversation_status_from_model, conversation_status_into_model, conversation_status_to_model,
+};
+pub use self::files::{
+    CONVERSATION_FILE_AUTO_SAVE_MAX_BYTES, MAX_CONVERSATION_FILE_BYTES, MAX_CONVERSATION_FILE_CHUNK_BYTES,
+    MAX_CONVERSATION_FILE_CHUNKS, MAX_CONVERSATION_FILE_TOO_LARGE_REPORTED_BYTES, conversation_file_error_chunk,
+    conversation_file_too_large_chunk, conversation_files_usable_on_connection, has_conversation_files_capabilities,
+    sanitize_conversation_file_cancel, sanitize_conversation_file_chunk, sanitize_conversation_file_chunk_ack,
+    sanitize_conversation_file_request,
 };
 pub use self::pictures::{
     CONVERSATION_PICTURE_CACHE_MAX_BYTES, CONVERSATION_PICTURE_CACHE_MAX_ENTRIES, CONVERSATION_PICTURE_CHUNK_BYTES,
