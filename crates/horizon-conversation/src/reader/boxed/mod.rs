@@ -20,6 +20,7 @@ use crate::reader::live_status::parse_boxed_live_status;
 use crate::reader::permission::{extract_trailing_permission, strip_embedded_prompt_menus};
 use crate::reader::raw::RawDocument;
 use crate::reader::stability::ReaderStability;
+use crate::reader::wrap::{WrapInfo, compute_wrap_info_with_min_width};
 
 /// Maximum leading spaces before an `OpenCode`/Kilo Code inline tool or footer marker.
 const MAX_OPEN_CODE_MARGIN: usize = 5;
@@ -62,7 +63,11 @@ struct BoxSpan {
 /// Parse an `OpenCode`, Kilo Code, or Pi terminal snapshot into a [`RawDocument`]
 /// together with its [`ReaderStability`] metadata.
 #[must_use]
-pub(crate) fn read_with_stability(kind: AgentKind, input: &TerminalLines) -> (RawDocument, ReaderStability) {
+pub(crate) fn read_with_stability_with_min_width(
+    kind: AgentKind,
+    input: &TerminalLines,
+    min_window_width: usize,
+) -> (RawDocument, ReaderStability) {
     if input.lines.is_empty() {
         return (RawDocument::no_conversation_form(), ReaderStability::default());
     }
@@ -87,8 +92,10 @@ pub(crate) fn read_with_stability(kind: AgentKind, input: &TerminalLines) -> (Ra
         return (RawDocument::no_conversation_form(), ReaderStability::default());
     }
 
-    let pending_model_echo = hide_model_command_echoes(&mut plain_slice, body_end);
-    let banner_open_fence = strip_embedded_banners(&mut plain_slice, body_end);
+    let pre_wrap =
+        compute_wrap_info_with_min_width(&plain_slice, terminal_slice, body_end, None, true, min_window_width);
+    let pending_model_echo = hide_model_command_echoes(&mut plain_slice, body_end, &pre_wrap);
+    let banner_open_fence = strip_embedded_banners(&mut plain_slice, body_end, &pre_wrap);
     let unstripped_menu_start = strip_embedded_prompt_menus(&mut plain_slice, body_end);
 
     let (mut body_out, layout) = mark_layout(
@@ -96,6 +103,8 @@ pub(crate) fn read_with_stability(kind: AgentKind, input: &TerminalLines) -> (Ra
         terminal_slice,
         body_end,
         window_base,
+        true,
+        min_window_width,
         |lines, colors, on_answer| {
             parse_boxed_format(terminal_slice, lines, body_end, window_base, kind, colors, on_answer)
         },
@@ -259,6 +268,7 @@ fn collect_boxes(
     body_end: usize,
     is_pi: bool,
     skip_raw: bool,
+    wrap: &WrapInfo,
 ) -> (HashMap<usize, BoxSpan>, Option<usize>, Option<usize>) {
     let mut boxes = HashMap::new();
     let band_bgs: Vec<Option<TerminalColor>> = if is_pi {
@@ -335,7 +345,9 @@ fn collect_boxes(
             scan = end + 1;
         } else {
             let fence_before = in_fence;
-            update_fence(&mut in_fence, trim_spaces(&plain_slice[scan]));
+            if !wrap.is_wrapped(scan) {
+                update_fence(&mut in_fence, trim_spaces(&plain_slice[scan]));
+            }
             if in_fence != fence_before {
                 open_fence_start = if in_fence.is_some() { Some(scan) } else { None };
             }
@@ -366,7 +378,7 @@ fn parse_boxed_format(
     let is_pi = kind == AgentKind::Pi;
     let skip_raw = on_answer.is_some();
     let (boxes, box_open_fence, trailing_box_start) =
-        collect_boxes(terminal_slice, plain_slice, body_end, is_pi, skip_raw);
+        collect_boxes(terminal_slice, plain_slice, body_end, is_pi, skip_raw, &colors.wrap);
     let search_start = body_end.saturating_sub(MARKER_SEARCH_WINDOW);
     let has_marker = boxes.values().any(|span| span.end >= search_start)
         || (!is_pi
@@ -411,7 +423,13 @@ fn parse_boxed_format(
         let trimmed = trim_spaces(plain);
         idx += 1;
 
-        if plain.is_empty() || is_border(plain) {
+        if plain.is_empty() {
+            if let Some(active) = builder.active.as_mut() {
+                active.append_blank();
+            }
+        } else if builder.active_prose_can_wrap() && colors.wrap.is_wrapped(cur_idx) {
+            builder.append_agent(plain, terminal_line, line_no, false, false);
+        } else if is_border(plain) {
             if let Some(active) = builder.active.as_mut() {
                 active.append_blank();
             }
