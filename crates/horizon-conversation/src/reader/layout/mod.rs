@@ -584,6 +584,36 @@ pub(crate) fn preferred_prose_color(words: &HashMap<TerminalColor, usize>) -> Op
     if tie_count == 1 { Some(best_color) } else { None }
 }
 
+const COLLAPSED_TOOL_VERBS: &[&str] = &[
+    "Analyzed",
+    "Called",
+    "Calling",
+    "Checked",
+    "Created",
+    "Deleted",
+    "Edited",
+    "Editing",
+    "Explored",
+    "Exploring",
+    "Fetched",
+    "Fetching",
+    "Found",
+    "Listed",
+    "Listing",
+    "Patched",
+    "Ran",
+    "Read",
+    "Reading",
+    "Running",
+    "Searched",
+    "Searching",
+    "Updated",
+    "Viewed",
+    "Waited",
+    "Writing",
+    "Wrote",
+];
+
 /// Detect a collapsed one-line tool summary such as `Read 1 file (ctrl+o to expand)`.
 #[must_use]
 pub(crate) fn collapsed_tool(plain: &str) -> Option<(String, String)> {
@@ -595,7 +625,8 @@ pub(crate) fn collapsed_tool(plain: &str) -> Option<(String, String)> {
     let body = trim_spaces(&t[..t.len() - suffix.len()]);
     let mut parts = body.splitn(2, ' ');
     let name = parts.next()?.trim();
-    if name.is_empty() || !name.chars().next().is_some_and(|ch| ch.is_ascii_alphabetic()) {
+    let is_tool_head = COLLAPSED_TOOL_VERBS.contains(&name) || crate::reader::claude::is_known_tool_name(name);
+    if !is_tool_head {
         return None;
     }
     let arg = parts.next().map_or_else(String::new, str::to_owned);

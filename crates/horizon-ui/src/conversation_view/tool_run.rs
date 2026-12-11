@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use egui::{CursorIcon, FontId, Frame, Margin, Rect, Sense, Stroke, Ui, Vec2, pos2};
-use horizon_conversation::ToolCall;
+use horizon_conversation::{ToolCall, is_background_notice_failure, is_background_notice_tool_call};
 
 use crate::theme;
 use crate::typeface::{self, Weight};
@@ -91,7 +91,15 @@ fn cached_tool_summary_galleys(
 
 /// Render a tool run as a collapsed `"N tool calls"` summary pill, expanding into
 /// a bordered list of calls with arguments and preview lines when toggled open.
+///
+/// A standalone background command or task completion notice is drawn as a quiet
+/// one-line row with the look of the tool group row (the label and its result,
+/// with failure in [`theme::PALETTE_RED`]).
 pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx<'_, '_>) {
+    if calls.len() == 1 && is_background_notice_tool_call(&calls[0]) {
+        render_background_notice_row(ui, &calls[0], ctx);
+        return;
+    }
     ui.vertical(|ui| {
         ui.set_max_width(ctx.column_width);
         // Keep item_spacing at zero so the pill hit rect does not bleed into the gap below.
@@ -264,14 +272,20 @@ fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'
                     }
                 });
 
+                let failure_notice = is_background_notice_tool_call(call) && is_background_notice_failure(call);
                 for line in &call.preview {
                     let preview_w = (ui.available_width() - 12.0 * ctx.metrics.zoom).max(40.0);
+                    let preview_color = if failure_notice {
+                        theme::PALETTE_RED()
+                    } else {
+                        muted_text(ctx.metrics.theme)
+                    };
                     let cached = ctx.pool.next_or_layout(ui, || {
                         let mut job = egui::text::LayoutJob::single_section(
                             line.clone(),
                             typeface::format(
                                 &FontId::monospace(11.0 * ctx.metrics.zoom),
-                                muted_text(ctx.metrics.theme),
+                                preview_color,
                                 Weight::Regular,
                             ),
                         );
@@ -285,6 +299,133 @@ fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'
                 }
             });
         });
+}
+
+fn cached_background_notice_galleys(
+    ui: &Ui,
+    call: &ToolCall,
+    ctx: &mut BlockRenderCtx<'_, '_>,
+    result_color: egui::Color32,
+) -> (std::sync::Arc<egui::Galley>, std::sync::Arc<egui::Galley>) {
+    let body = ctx.metrics.body_size;
+    let icon_w = 0.78 * body;
+    let gap = 0.5 * body;
+    let result_text = call.preview.first().map_or("", String::as_str);
+    let result_font = FontId::monospace(0.72 * body);
+    let result_galley = ctx
+        .pool
+        .next_or_layout(ui, || {
+            (
+                egui::text::LayoutJob::single_section(
+                    result_text.to_owned(),
+                    egui::TextFormat::simple(result_font, result_color),
+                ),
+                Vec::new(),
+            )
+        })
+        .galley;
+
+    let label_max_w = (ctx.column_width - icon_w - gap * 3.0 - result_galley.size().x).max(60.0);
+    let label_font = FontId::proportional(0.83 * body);
+    let label_color = theme::FG_SOFT();
+    let label_galley = ctx
+        .pool
+        .next_or_layout(ui, || {
+            let mut job = egui::text::LayoutJob::single_section(
+                call.argument.clone(),
+                egui::TextFormat::simple(label_font, label_color),
+            );
+            job.wrap.max_width = label_max_w;
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            (job, Vec::new())
+        })
+        .galley;
+    (label_galley, result_galley)
+}
+
+fn render_background_notice_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'_, '_>) {
+    ui.vertical(|ui| {
+        ui.set_max_width(ctx.column_width);
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+
+        let body = ctx.metrics.body_size;
+        let muted = muted_text(ctx.metrics.theme);
+        let failed = is_background_notice_failure(call);
+        let result_color = if failed { theme::PALETTE_RED() } else { muted };
+        let (label_galley, result_galley) = cached_background_notice_galleys(ui, call, ctx, result_color);
+
+        let icon_w = 0.78 * body;
+        let gap = 0.5 * body;
+        let natural_w = icon_w + gap + label_galley.size().x + gap + result_galley.size().x + gap;
+        let hit_w = natural_w.min(ctx.column_width);
+        let (hit_rect, hit_response) =
+            ui.allocate_exact_size(Vec2::new(hit_w, ctx.metrics.tool_summary_height), Sense::click());
+
+        let hovered = exact_hovered(&hit_response, hit_rect);
+        if hovered {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+
+        let chev_center = pos2(hit_rect.min.x + icon_w * 0.5, hit_rect.center().y);
+        let chev_color = if failed {
+            theme::PALETTE_RED()
+        } else if hovered {
+            theme::FG_SOFT()
+        } else {
+            muted
+        };
+        paint_chevron(ui, chev_center, ctx.metrics.zoom, ctx.tool_expanded, chev_color);
+
+        let label_x = hit_rect.min.x + icon_w + gap;
+        let label_pos = pos2(label_x, hit_rect.center().y - label_galley.size().y * 0.5);
+        if hovered {
+            ui.painter()
+                .galley_with_override_text_color(label_pos, label_galley.clone(), theme::FG());
+        } else {
+            ui.painter().galley(label_pos, label_galley.clone(), theme::FG_SOFT());
+        }
+
+        let result_x = label_x + label_galley.size().x + gap;
+        let result_clip = Rect::from_min_max(
+            pos2(result_x, hit_rect.min.y),
+            pos2((hit_rect.max.x - gap).max(result_x), hit_rect.max.y),
+        );
+        if result_clip.width() > 4.0 {
+            let origin = pos2(result_x, hit_rect.center().y - result_galley.size().y * 0.5);
+            let clipped_painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(result_clip));
+            let _ = reinforce_thin_mono_glyphs_on_painter(
+                ui.ctx(),
+                ui.layer_id(),
+                &clipped_painter,
+                origin,
+                &result_galley,
+                result_color,
+            );
+            clipped_painter.galley(origin, result_galley, result_color);
+        }
+
+        let col_right = hit_rect.min.x + ctx.column_width;
+        if col_right - hit_rect.max.x >= body {
+            let rule_y = hit_rect.center().y;
+            ui.painter().line_segment(
+                [pos2(hit_rect.max.x, rule_y), pos2(col_right, rule_y)],
+                Stroke::new(1.0, theme::BORDER_SUBTLE()),
+            );
+        }
+
+        if exact_clicked(&hit_response, hit_rect) {
+            ctx.actions.push(ConversationAction::ToolRunToggled {
+                block_id: ctx.block_id,
+                expanded: !ctx.tool_expanded,
+            });
+        }
+
+        if ctx.tool_expanded {
+            ui.add_space(6.0 * ctx.metrics.zoom);
+            render_expanded_tool_list(ui, std::slice::from_ref(call), ctx);
+        }
+    });
 }
 
 fn tool_run_summary_names(calls: &[ToolCall]) -> String {
