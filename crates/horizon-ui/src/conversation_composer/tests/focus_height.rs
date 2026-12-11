@@ -132,7 +132,7 @@ const TEST_BODY_SIZES: [f32; 2] = [15.0, 18.0];
 #[test]
 fn focus_in_focus_out_and_blur_with_draft_in_dark_and_light() {
     for body_size in TEST_BODY_SIZES {
-        let field_text = FieldText::for_body_size(body_size);
+        let field_text = FieldText::for_body_size(body_size, 1.0);
         let rest_h = field_text.line_height;
         let focused_min_h = 3.0 * field_text.line_height;
         for theme in [ResolvedTheme::Dark, ResolvedTheme::Light] {
@@ -245,7 +245,7 @@ fn focus_in_focus_out_and_blur_with_draft_in_dark_and_light() {
 #[test]
 fn draft_grows_to_panel_share_and_eight_line_maximum_then_scrolls() {
     for body_size in TEST_BODY_SIZES {
-        let field_text = FieldText::for_body_size(body_size);
+        let field_text = FieldText::for_body_size(body_size, 1.0);
         let max_h = 8.0 * field_text.line_height;
         let ctx = egui::Context::default();
         let mut state = ComposerWidgetState::new();
@@ -293,7 +293,7 @@ fn draft_grows_to_panel_share_and_eight_line_maximum_then_scrolls() {
 #[test]
 fn very_short_panel_clamps_focused_and_draft_height_safely() {
     for body_size in TEST_BODY_SIZES {
-        let field_text = FieldText::for_body_size(body_size);
+        let field_text = FieldText::for_body_size(body_size, 1.0);
         let rest_h = field_text.line_height;
         let focused_min_h = 3.0 * field_text.line_height;
         for theme in [ResolvedTheme::Dark, ResolvedTheme::Light] {
@@ -790,7 +790,7 @@ impl SplitHarness {
 #[test]
 fn unfocused_pending_focus_request_has_stable_split_and_zero_repaints_over_sixty_frames() {
     for body_size in TEST_BODY_SIZES {
-        let field_text = FieldText::for_body_size(body_size);
+        let field_text = FieldText::for_body_size(body_size, 1.0);
         let rest_h = field_text.line_height;
         let mut h = SplitHarness::new(101, 20);
         assert!(h.composer.wants_focus());

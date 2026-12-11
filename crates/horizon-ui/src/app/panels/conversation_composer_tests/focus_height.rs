@@ -16,30 +16,16 @@ use super::{
 use crate::app::frame_stats::FrameStats;
 use crate::app::keep_running::CloseAsk;
 use crate::app::test_support::{isolate_startup_background_workers, settle_startup_background_work};
-use crate::conversation_composer::{ComposerWidgetState, FieldText, composer_field_layout};
+use crate::conversation_composer::{ComposerWidgetState, FieldText};
 use crate::conversation_view::style::text_layout;
 
 const COMPOSER_TOP_GAP: f32 = 4.0;
 const COMPOSER_BOTTOM_MARGIN: f32 = 12.0;
 
-pub(super) fn panel_field_text(app: &HorizonApp, panel_id: PanelId) -> FieldText {
+pub(super) fn panel_field_text(ctx: &egui::Context, app: &HorizonApp, panel_id: PanelId) -> FieldText {
     let view = &app.panel_render_caches.conversation_views[&panel_id];
     let body_width = view.last_scroll_rect().width();
-    FieldText::for_body_size(text_layout(body_width, 1.0).body_size)
-}
-
-pub(super) fn panel_body_height(app: &HorizonApp, panel_id: PanelId) -> f32 {
-    let view = &app.panel_render_caches.conversation_views[&panel_id];
-    let body_top = view.why_strip().last_strip_rect().map_or_else(
-        || view.last_scroll_rect().min.y,
-        |rect| rect.min.y + crate::app::PANEL_PADDING,
-    );
-    let comp_bottom = app.panel_render_caches.conversation_composers[&panel_id]
-        .last_drop_rect()
-        .expect("comp")
-        .max
-        .y;
-    (comp_bottom + COMPOSER_BOTTOM_MARGIN) - body_top
+    FieldText::for_body_size(text_layout(body_width, 1.0).body_size, ctx.pixels_per_point())
 }
 
 fn long_claude_transcript() -> String {
@@ -324,7 +310,7 @@ fn unfocused_panel_with_pending_focus_request_has_stable_split_and_zero_idle_rep
     let list_before = app.panel_render_caches.conversation_views[&conv_id].last_scroll_rect();
     let settles_before = app.panel_render_caches.conversation_composers[&conv_id].reservation_settle_repaint_count();
 
-    let rest_height = panel_field_text(&app, conv_id).line_height;
+    let rest_height = panel_field_text(&ctx, &app, conv_id).line_height;
     let mut pending_short: Option<(usize, Duration)> = None;
     for idx in 0..60 {
         let delay = run_idle_step(&ctx, &mut app, &mut clock, true);
@@ -431,13 +417,15 @@ fn assert_matrix_cell(ctx: &egui::Context, app: &mut HorizonApp, clock: &mut f64
     let settles_before = pre_comp.reservation_settle_repaint_count();
     let _ = run_idle_step(ctx, app, clock, false);
 
-    let field_text = panel_field_text(app, cell.panel_id);
-    let expected_layout = composer_field_layout(
-        expected_focused,
-        cell.draft_lines,
-        cell.body_height,
-        field_text.line_height,
-    );
+    let field_text = panel_field_text(ctx, app, cell.panel_id);
+    let line_h = field_text.line_height;
+    let share_cap = (cell.body_height * 0.30).min(8.0 * line_h).max(line_h);
+    let expected_height = if !expected_focused && cell.draft_lines == 0 {
+        line_h
+    } else {
+        let desired_lines = f32::from(u8::try_from(cell.draft_lines.clamp(3, 8)).expect("<= 8"));
+        (desired_lines * line_h).min(share_cap).max(line_h)
+    };
     let comp = &app.panel_render_caches.conversation_composers[&cell.panel_id];
     let ctx_label = format!(
         "card={} focused={} interactive={} wants={} switched={} draft={}",
@@ -449,9 +437,8 @@ fn assert_matrix_cell(ctx: &egui::Context, app: &mut HorizonApp, clock: &mut f64
         cell.draft_label
     );
     assert!(
-        (comp.last_rendered_field_height() - expected_layout.height).abs() < 0.5,
-        "{ctx_label}: expected height {}, got {}",
-        expected_layout.height,
+        (comp.last_rendered_field_height() - expected_height).abs() < 0.5,
+        "{ctx_label}: expected height {expected_height}, got {}",
         comp.last_rendered_field_height()
     );
     assert_list_flush_above_composer(app, cell.panel_id, &ctx_label);
@@ -722,7 +709,7 @@ fn multiple_conversation_panels_with_one_focused_produce_zero_idle_repaints() {
     app.last_panel_output_at = None;
     app.frame_stats = FrameStats::default();
 
-    let rest_h = panel_field_text(&app, p3).line_height;
+    let rest_h = panel_field_text(&ctx, &app, p3).line_height;
     let focused_min_h = 3.0 * rest_h;
     // Verify exact focused/unfocused heights and no empty band under unfocused panels.
     let c3 = &app.panel_render_caches.conversation_composers[&p3];

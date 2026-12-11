@@ -695,14 +695,20 @@ The conversation view has a text field below the conversation.
   pure height rule (`composer_field_layout`) are evaluated once per frame via
   `ComposerWidgetState::plan_frame_layout` and passed to both the panel body
   height reservation and the composer widget, with no animation loop.
-  One `FieldText` per frame (from `text_layout` in `conversation_view::style`,
-  with `line_height` equal to `1.5` em of the body size rounded to half points)
-  sets the typed text, hint text, and line height of the field, while composer
-  controls keep their size. The field is 1 line tall when unfocused and empty
-  (including unfocused or non-interactive panels with a pending focus request).
-  When the field has focus or holds a draft, it starts at 3 lines and grows
-  line by line up to `min(8 lines, 30 % of panel body height)` (floored at 1
-  line on very short panels), then scrolls inside. Focus loss with a draft keeps
+  One `FieldText` per frame (from `text_layout` in `conversation_view::style`
+  and the frame's `pixels_per_point`, with `line_height` rounded to a whole
+  pixel via `round(1.5 * size * pixels_per_point) / pixels_per_point`, falling
+  back to `1.0` when `pixels_per_point` is not finite or not above `0`) sets the
+  typed text, hint text, and line height of the field, while composer controls
+  keep their size. The field is 1 line tall when unfocused and empty (including
+  unfocused or non-interactive panels with a pending focus request). When the
+  field has focus or holds a draft, it starts at 3 lines and grows line by line
+  up to `min(8 lines, 30 % of panel body height)` (floored at 1 line on very
+  short panels), then scrolls inside. Because the 30 % share stays fixed,
+  showing all 8 lines without scrolling requires a panel body at least 613
+  points tall at 15-point text (1 pixel per point) and 720 points tall at
+  18-point text; shorter panels clamp at 30 % and scroll inside. Focus loss with
+  a draft keeps
   the grown height until the field is empty and unfocused. The composer caches
   the wrapped line count by text, wrap width, font size, and font atlas epoch so
   pointer-only frames do no text shaping and request no repaints, and one-frame

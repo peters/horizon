@@ -905,30 +905,68 @@ mod tests {
 
     #[test]
     fn field_text_for_body_size_maps_valid_and_degenerate_inputs() {
-        for (body, expected_size, expected_line) in [
-            (15.0, 15.0, 22.5),
-            (16.0, 16.0, 24.0),
-            (17.0, 17.0, 25.5),
-            (18.0, 18.0, 27.0),
-            (8.0, 8.0, 12.0),
-            (7.9, 14.0, 21.0),
-            (0.0, 14.0, 21.0),
-            (-10.0, 14.0, 21.0),
-            (f32::NAN, 14.0, 21.0),
-            (f32::INFINITY, 14.0, 21.0),
+        for (body, ppp, expected_size, expected_line) in [
+            (15.0, 1.0, 15.0, 23.0),
+            (16.0, 1.0, 16.0, 24.0),
+            (17.0, 1.0, 17.0, 26.0),
+            (18.0, 1.0, 18.0, 27.0),
+            (15.0, 1.25, 15.0, 22.4),
+            (17.0, 1.25, 17.0, 25.6),
+            (15.0, 2.0, 15.0, 22.5),
+            (16.0, 2.0, 16.0, 24.0),
+            (17.0, 2.0, 17.0, 25.5),
+            (18.0, 2.0, 18.0, 27.0),
+            (8.0, 1.0, 8.0, 12.0),
+            (7.9, 1.0, 14.0, 21.0),
+            (0.0, 1.0, 14.0, 21.0),
+            (-10.0, 1.0, 14.0, 21.0),
+            (f32::NAN, 1.0, 14.0, 21.0),
+            (f32::INFINITY, 1.0, 14.0, 21.0),
+            (15.0, 0.0, 15.0, 23.0),
+            (15.0, -2.0, 15.0, 23.0),
+            (15.0, f32::NAN, 15.0, 23.0),
+            (15.0, f32::INFINITY, 15.0, 23.0),
         ] {
-            let ft = FieldText::for_body_size(body);
-            assert_close(ft.size, expected_size, &format!("size for {body}"));
-            assert_close(ft.line_height, expected_line, &format!("line_height for {body}"));
+            let ft = FieldText::for_body_size(body, ppp);
+            assert_close(ft.size, expected_size, &format!("size for body={body} ppp={ppp}"));
+            assert_close(
+                ft.line_height,
+                expected_line,
+                &format!("line_height for body={body} ppp={ppp}"),
+            );
         }
     }
 
     #[test]
+    fn panel_height_share_clamps_eight_line_draft_at_600_pt_and_fits_at_720_pt_for_18_pt_body() {
+        let ft = FieldText::for_body_size(18.0, 1.0);
+        assert_close(ft.line_height, 27.0, "18 pt line height at 1.0 ppp");
+
+        // 600 pt body: 30% share = 180 pt (< 8 * 27 = 216 pt), so an 8-line draft clamps to 180 pt and scrolls.
+        let clamped = composer_field_layout(true, 8, 600.0, ft.line_height);
+        assert_close(clamped.height, 180.0, "600 pt panel 8-line height");
+        assert_close(clamped.max_height, 180.0, "600 pt panel max height");
+        assert!(
+            clamped.is_scrolling,
+            "8-line draft at 18 pt must scroll in a 600 pt panel"
+        );
+
+        // 720 pt body: 30% share = 216 pt (= 8 * 27), so an 8-line draft fits without scrolling.
+        let exact = composer_field_layout(true, 8, 720.0, ft.line_height);
+        assert_close(exact.height, 216.0, "720 pt panel 8-line height");
+        assert_close(exact.max_height, 216.0, "720 pt panel max height");
+        assert!(
+            !exact.is_scrolling,
+            "8-line draft at 18 pt must not scroll in a 720 pt panel"
+        );
+    }
+
+    #[test]
     fn pure_height_rule_covers_rest_focus_draft_and_panel_share_exhaustively() {
-        // Tall panel (800 pt): share = 240 pt -> capped at 8 lines for both 15 pt (180 pt) and 18 pt (216 pt).
+        // Tall panel (800 pt): share = 240 pt -> capped at 8 lines for both 15 pt (184 pt) and 18 pt (216 pt).
         let tall = 800.0;
         for body in BODY_SIZES {
-            let ft = FieldText::for_body_size(body);
+            let ft = FieldText::for_body_size(body, 1.0);
             let rest_h = ft.line_height;
             let focused_min_h = 3.0 * ft.line_height;
             let max_h = 8.0 * ft.line_height;
@@ -971,7 +1009,7 @@ mod tests {
     #[test]
     fn pure_height_rule_clamps_by_panel_height_share_and_handles_short_and_degenerate_panels() {
         for body in BODY_SIZES {
-            let ft = FieldText::for_body_size(body);
+            let ft = FieldText::for_body_size(body, 1.0);
             let rest_h = ft.line_height;
             let max_h = 8.0 * ft.line_height;
 
@@ -1043,7 +1081,7 @@ mod tests {
         let line_counts = [0, 1, 2, 3, 4, 5, 7, 8, 9, 20, usize::MAX];
 
         for body in BODY_SIZES {
-            let ft = FieldText::for_body_size(body);
+            let ft = FieldText::for_body_size(body, 1.0);
             for &h in &panel_heights {
                 for &lines in &line_counts {
                     let unfocused = composer_field_layout(false, lines, h, ft.line_height);
@@ -1161,7 +1199,7 @@ mod tests {
         assert!(state.should_request_reservation_settle_repaint(93.0, 240.0));
         assert!(!state.should_request_reservation_settle_repaint(93.0, 240.0));
 
-        let lh = FieldText::for_body_size(18.0).line_height;
+        let lh = FieldText::for_body_size(18.0, 1.0).line_height;
         let mut field_fired = 0usize;
         for _ in 0..60 {
             if state.should_request_field_settle_repaint(3.0 * lh, lh, false) {

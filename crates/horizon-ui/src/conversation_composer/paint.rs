@@ -37,13 +37,18 @@ impl FieldText {
     };
 
     #[must_use]
-    pub fn for_body_size(body_size: f32) -> Self {
+    pub fn for_body_size(body_size: f32, pixels_per_point: f32) -> Self {
         let size = if body_size.is_finite() && body_size >= 8.0 {
             body_size
         } else {
             Self::DEFAULT.size
         };
-        let line_height = (1.5 * size * 2.0).round() / 2.0;
+        let ppp = if pixels_per_point.is_finite() && pixels_per_point > 0.0 {
+            pixels_per_point
+        } else {
+            1.0
+        };
+        let line_height = (1.5 * size * ppp).round() / ppp;
         Self { size, line_height }
     }
 }

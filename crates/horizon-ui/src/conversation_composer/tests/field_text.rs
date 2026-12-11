@@ -5,8 +5,8 @@
 use egui::{Pos2, RawInput, Rect, vec2};
 
 use super::super::{
-    ComposerLayoutInput, ComposerOutput, ComposerProps, ComposerWidgetState, FieldText, short_panel_composer_height,
-    show,
+    ComposerLayoutInput, ComposerOutput, ComposerProps, ComposerWidgetState, FieldText, composer_field_layout,
+    short_panel_composer_height, show,
 };
 use super::run_frame;
 use crate::test_egui::DiscardTextures as _;
@@ -52,7 +52,7 @@ fn draft_line_count_remeasures_when_only_font_size_changes() {
     let mut props = ComposerProps::new("font_size_cache");
     props.active = false;
     props.panel_height = Some(800.0);
-    props.field_text = FieldText::for_body_size(15.0);
+    props.field_text = FieldText::for_body_size(15.0, 1.0);
 
     let first = run_frame(&ctx, input_with_size([320.0, 800.0]), &mut state, &props);
     let after_first = state.line_measure_count();
@@ -68,7 +68,7 @@ fn draft_line_count_remeasures_when_only_font_size_changes() {
     assert!((second.field_height - first.field_height).abs() < 0.01);
 
     // Changing only font size (same text, same wrap width) must invalidate the cache and re-measure.
-    props.field_text = FieldText::for_body_size(18.0);
+    props.field_text = FieldText::for_body_size(18.0, 1.0);
     let grown = run_frame(&ctx, input_with_size([320.0, 800.0]), &mut state, &props);
     assert_eq!(
         state.line_measure_count(),
@@ -86,8 +86,8 @@ fn draft_line_count_remeasures_when_only_font_size_changes() {
 #[test]
 fn plan_and_paint_use_same_field_text_within_a_frame() {
     let ctx = egui::Context::default();
-    let planned_ft = FieldText::for_body_size(18.0);
-    let fallback_ft = FieldText::for_body_size(15.0);
+    let planned_ft = FieldText::for_body_size(18.0, 1.0);
+    let fallback_ft = FieldText::for_body_size(15.0, 1.0);
 
     for (label, draft_text, needle) in [
         ("hint", "", "Message the agent"),
@@ -150,7 +150,7 @@ fn plan_and_paint_use_same_field_text_within_a_frame() {
 #[test]
 fn short_panel_140pt_keeps_action_row_in_view_at_18pt_body() {
     let ctx = egui::Context::default();
-    let field_text = FieldText::for_body_size(18.0);
+    let field_text = FieldText::for_body_size(18.0, 1.0);
     let panel_h = 140.0;
     let body_size = [720.0, panel_h];
 
@@ -222,5 +222,80 @@ fn short_panel_140pt_keeps_action_row_in_view_at_18pt_body() {
             "{label}: action row button {btn:?} clipped outside 140 pt panel {body_rect:?}"
         );
         assert!(btn.height() >= 27.0, "{label}: action button height must stay intact");
+    }
+}
+
+fn find_shape_galley_height(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<f32> {
+    fn walk(shape: &egui::Shape, needle: &str) -> Option<f32> {
+        match shape {
+            egui::Shape::Text(text) if text.galley.text().contains(needle) => Some(text.galley.size().y),
+            egui::Shape::Vec(inner) => inner.iter().find_map(|s| walk(s, needle)),
+            _ => None,
+        }
+    }
+    shapes.iter().find_map(|c| walk(&c.shape, needle))
+}
+
+#[test]
+fn laid_out_draft_height_matches_field_height_across_pixel_scales() {
+    for body_size in [15.0_f32, 17.0] {
+        for ppp in [1.0_f32, 1.25, 2.0] {
+            for lines in 3..=8 {
+                let ctx = egui::Context::default();
+                let mut state = ComposerWidgetState::new();
+                let draft = (1..=lines)
+                    .map(|n| format!("Tide row {n}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                state.draft.set_text(draft).expect("valid");
+                let field_text = FieldText::for_body_size(body_size, ppp);
+                let mut props = ComposerProps::new("pixel_scale_match");
+                props.panel_height = Some(900.0);
+                props.field_text = field_text;
+
+                let mut input = input_with_size([720.0, 900.0]);
+                input
+                    .viewports
+                    .entry(egui::ViewportId::ROOT)
+                    .or_default()
+                    .native_pixels_per_point = Some(ppp);
+
+                let mut active_ppp = 0.0;
+                let mut out = ComposerOutput::default();
+                let full = ctx
+                    .run_ui(input, |ui| {
+                        active_ppp = ui.ctx().pixels_per_point();
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            out = show(ui, &mut state, &props);
+                        });
+                    })
+                    .discard_textures();
+
+                assert!(
+                    (active_ppp - ppp).abs() < 1e-4,
+                    "body={body_size} ppp={ppp} lines={lines}: expected active ppp {ppp}, got {active_ppp}"
+                );
+                let field_h = composer_field_layout(true, lines, 900.0, field_text.line_height).height;
+                let galley_h = find_shape_galley_height(&full.shapes, "Tide row 1")
+                    .unwrap_or_else(|| panic!("body={body_size} ppp={ppp} lines={lines}: missing draft galley"));
+                // `epaint` snaps row heights with `round_to_pixel`, then `round_output_to_gui()`
+                // rounds the galley rect to `GUI_ROUNDING` (1/32 pt), which can shift fractional-
+                // scale heights (e.g. 1.25 ppp) by at most `GUI_ROUNDING` (~0.023 px).
+                let diff_px = (field_h - galley_h) * ppp;
+                assert!(
+                    galley_h <= field_h + egui::emath::GUI_ROUNDING,
+                    "body={body_size} ppp={ppp} lines={lines}: laid-out draft ({galley_h} pt) exceeds field ({field_h} pt) by {:.3} px",
+                    (galley_h - field_h) * ppp
+                );
+                assert!(
+                    diff_px < 1.0,
+                    "body={body_size} ppp={ppp} lines={lines}: laid-out draft ({galley_h} pt) is {diff_px:.3} px lower than field ({field_h} pt)"
+                );
+                assert!(
+                    !out.is_scrolling,
+                    "body={body_size} ppp={ppp} lines={lines}: draft must not scroll"
+                );
+            }
+        }
     }
 }

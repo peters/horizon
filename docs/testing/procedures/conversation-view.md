@@ -460,17 +460,17 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 ### 6.4 Composer
 
 - **CV-30** Examine the composer in the dark theme and the light theme at view
-  widths 476 points (15-point body, 22.5-point line) and 936 points (18-point
-  body, 27-point line):
+  widths 476 points (15-point body, 23-point line at 1 pixel per point) and 936
+  points (18-point body, 27-point line):
   1. Remove keyboard focus from the empty field.
      Result: the hint text has the same size as the conversation text above it.
-     The field is 1 line tall (`22.5` points at 476 points wide; `27` points at
+     The field is 1 line tall (`23` points at 476 points wide; `27` points at
      936 points wide) and does not repaint when idle. The buttons, tiles, chips,
      and hint row keep their size.
   2. Click the field.
-     Result: the field grows at once to 3 lines (`67.5` points at 476 points
-     wide; `81` points at 936 points wide) with no animation loop. The action
-     row stays fixed, and the transcript stays at the last line.
+     Result: the field grows at once to 3 lines (`69` points at 476 points wide;
+     `81` points at 936 points wide) with no animation loop. The action row
+     stays fixed, and the transcript stays at the last line.
   3. Scroll the transcript up.
      Result: the transcript stays at that scroll position.
   4. Remove keyboard focus from the field.
@@ -486,18 +486,20 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: the field keeps its 5-line height.
   8. Click the field.
      Result: the field keeps its 5-line height.
-  9. Type four more lines with `Shift+Enter`.
-     Result: the field stops at 8 lines (`180` points at 476 points wide; `216`
+  9. In a panel at least 800 points tall, type four more lines with
+     `Shift+Enter`.
+     Result: the field stops at 8 lines (`184` points at 476 points wide; `216`
      points at 936 points wide) and scrolls inside.
   10. Press `Enter`.
       Result: Horizon sends the message, and the field returns to 3 lines.
   11. Remove keyboard focus from the field.
       Result: the field returns at once to 1 line.
-  12. Resize the panel to 140 points in height at the 18-point text size.
+  12. Resize the panel to its smallest height (220 points) at the 18-point text
+      size.
       Result: the panel stays open with the transcript and composer in view.
-  13. Click the field.
-      Result: the field height clamps to 30 % of the panel body height. The
-      transcript and the action row stay visible.
+  13. Click the field and type four lines with `Shift+Enter`.
+      Result: the field height clamps to 30 % of the panel body height and
+      scrolls inside. The transcript and the action row stay visible.
   14. Hold the primary pointer button on **Send** with a draft, then release it.
       Result: **Send** does not move between press and release, and release
       sends the draft.

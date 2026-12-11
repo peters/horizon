@@ -16,7 +16,7 @@ use horizon_core::{MAX_CATALOG_LABEL_CHARS, ModelChangeState, ModelSwitchRefusal
 
 use super::focus_height::{
     assert_home_mode_idle_steps_quiet, assert_home_repaint_causes_quiet, assert_idle_steps_quiet,
-    assert_list_above_composer, assert_list_flush_above_composer, panel_body_height, panel_field_text, pointer_step,
+    assert_list_above_composer, assert_list_flush_above_composer, panel_field_text, pointer_step,
     quiet_conversation_app, run_idle_step, wait_for_panels_settled,
 };
 use super::{
@@ -24,7 +24,6 @@ use super::{
     find_text_rect, frame, key_press, raw_input, run_app_frame_with_input, take_writes,
 };
 use crate::app::frame_stats::FrameStats;
-use crate::conversation_composer::composer_field_layout;
 use crate::terminal_widget::set_test_stop_guard_now;
 
 fn long_chip_claude_catalog() -> SyncAgentModelCatalog {
@@ -218,9 +217,8 @@ fn verify_idle_eight_line_long_chip(
         settles_before_8,
         "8-line chip click must not trigger reservation settle repaint"
     );
-    let line_h = panel_field_text(app, idle_id).line_height;
-    let body_h = panel_body_height(app, idle_id);
-    let expected_8_h = composer_field_layout(true, 8, body_h, line_h).height;
+    let line_h = panel_field_text(ctx, app, idle_id).line_height;
+    let expected_8_h = 8.0 * line_h;
     let popup_8 = assert_picker_panel_cell(
         ctx,
         app,
@@ -267,7 +265,7 @@ fn verify_idle_long_chip_heights(ctx: &egui::Context, app: &mut HorizonApp, cloc
         settles_before_1,
         "1-line chip click must not trigger reservation settle repaint"
     );
-    let rest_h = panel_field_text(app, idle_id).line_height;
+    let rest_h = panel_field_text(ctx, app, idle_id).line_height;
     let focused_min_h = 3.0 * rest_h;
     let popup_1 = assert_picker_panel_cell(
         ctx,
@@ -328,7 +326,7 @@ fn focus_height_matrix_with_model_picker_blocked_notice_and_longest_chip_agrees_
         PanelKind::Claude,
         long_idle_transcript,
         [20.0, 20.0],
-        [680.0, 660.0],
+        [680.0, 760.0],
     );
     let (working_id, _) = add_capturing_panel(
         &mut app,
@@ -338,6 +336,7 @@ fn focus_height_matrix_with_model_picker_blocked_notice_and_longest_chip_agrees_
         [520.0, 660.0],
     );
     wait_for_panels_settled(&ctx, &mut app, &[idle_id, working_id]);
+    app.canvas_view.pan_offset[1] -= 300.0;
 
     let mut clock = ctx.input(|i| i.time) + 1.0;
     for _ in 0..3 {
@@ -356,8 +355,8 @@ fn focus_height_matrix_with_model_picker_blocked_notice_and_longest_chip_agrees_
         .get_mut(&working_id)
         .expect("composer")
         .open_model_picker_for_test();
-    let working_ft = panel_field_text(&app, working_id);
-    let working_focused_min_h = composer_field_layout(true, 0, f32::INFINITY, working_ft.line_height).height;
+    let working_rest_h = panel_field_text(&ctx, &app, working_id).line_height;
+    let working_focused_min_h = 3.0 * working_rest_h;
     let _ = assert_picker_panel_cell(
         &ctx,
         &mut app,
@@ -396,8 +395,8 @@ fn narrow_question_card_picker_clamps_inside_panel_and_idles() {
         .get_mut(&question_id)
         .expect("composer")
         .open_model_picker_for_test();
-    let question_ft = panel_field_text(&app, question_id);
-    let question_focused_min_h = composer_field_layout(true, 0, f32::INFINITY, question_ft.line_height).height;
+    let question_rest_h = panel_field_text(&ctx, &app, question_id).line_height;
+    let question_focused_min_h = 3.0 * question_rest_h;
     let _ = assert_picker_panel_cell(
         &ctx,
         &mut app,
