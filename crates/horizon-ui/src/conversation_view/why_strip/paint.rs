@@ -14,6 +14,12 @@ use crate::theme::{self, ResolvedTheme};
 use super::super::style;
 use super::super::{exact_clicked, exact_hovered};
 use super::layout::{SheetLayoutCache, StripLayoutCache};
+#[cfg(test)]
+use super::plan::PlanSheetPaintProbe;
+use super::plan::{
+    CachedStripLaneRight, PlanPalette, SHEET_COL_GAP, STRIP_RIGHT_ITEM_GAP, STRIP_WORD_TEXT_GAP, TICK_RADIUS,
+    paint_plan_section,
+};
 use super::{
     EDGE_BAR_WIDTH, LABEL_GO_TO_MESSAGE, SHEET_HEADING_GAP, SHEET_PAD_X, SHEET_PAD_Y, SHEET_QUOTE_PAD_X,
     SHEET_QUOTE_PAD_Y, SHEET_QUOTE_RADIUS, SHEET_ROW_GAP, SHEET_ROW_PAD_X, SHEET_SECTION_GAP, STRIP_CHEVRON_BOX,
@@ -22,11 +28,25 @@ use super::{
 
 #[cfg(test)]
 #[derive(Default)]
+pub struct StripLanePaintProbe {
+    pub tick_rects: Vec<(Rect, Color32)>,
+    pub count_rect: Option<Rect>,
+    pub count_text: Option<String>,
+    pub word_rect: Option<Rect>,
+    pub word_text: Option<String>,
+    pub word_color: Option<Color32>,
+    pub text_rect: Option<Rect>,
+    pub text_value: Option<String>,
+}
+
+#[cfg(test)]
+#[derive(Default)]
 pub(super) struct StripPaintProbe {
     pub chevron_rect: Option<Rect>,
     pub left_text_rect: Option<Rect>,
     pub right_text_rect: Option<Rect>,
     pub left_elided: bool,
+    pub lane: StripLanePaintProbe,
 }
 
 #[cfg(test)]
@@ -35,11 +55,16 @@ pub(super) struct SheetPaintProbe {
     pub quote_box_rect: Option<Rect>,
     pub go_to_message_rect: Option<Rect>,
     pub earlier_rows: Vec<(BlockId, Rect, bool)>,
+    pub plan: PlanSheetPaintProbe,
+    pub two_columns: bool,
+    pub content_height: f32,
+    pub needs_scroll: bool,
 }
 
 pub(super) struct StripPaintCtx<'a> {
     pub strip_rect: Rect,
     pub palette: &'a WhyStripPalette,
+    pub plan_palette: PlanPalette,
     pub zoom: f32,
     pub open: bool,
     pub hovered: bool,
@@ -48,6 +73,7 @@ pub(super) struct StripPaintCtx<'a> {
 
 pub(super) struct SheetPaintCtx<'a> {
     pub palette: &'a WhyStripPalette,
+    pub plan_palette: PlanPalette,
     pub zoom: f32,
     pub id_salt: u64,
     pub interactive: bool,
@@ -64,30 +90,7 @@ pub(super) fn paint_strip(
     let strip_rect = ctx.strip_rect;
     let zoom = ctx.zoom;
     let painter = ui.painter_at(strip_rect);
-    let fill = if ctx.hovered {
-        ctx.palette.strip_hover_fill
-    } else {
-        ctx.palette.strip_fill
-    };
-    painter.rect_filled(strip_rect, CornerRadius::ZERO, fill);
-
-    let edge_w = (EDGE_BAR_WIDTH * zoom).max(2.0);
-    painter.rect_filled(
-        Rect::from_min_max(strip_rect.min, pos2(strip_rect.min.x + edge_w, strip_rect.max.y)),
-        CornerRadius::ZERO,
-        ctx.palette.edge,
-    );
-
-    paint_bottom_border(ui, strip_rect, ctx.palette.border);
-
-    if ctx.focused {
-        painter.rect_stroke(
-            strip_rect.shrink(1.0),
-            CornerRadius::ZERO,
-            Stroke::new(1.5, theme::FG()),
-            StrokeKind::Inside,
-        );
-    }
+    let edge_w = paint_strip_chrome(ui, &painter, ctx);
 
     let center_y = strip_rect.center().y;
     let why_x = strip_rect.min.x + edge_w + STRIP_PAD_X * zoom;
@@ -115,8 +118,27 @@ pub(super) fn paint_strip(
         pos2(strip_rect.min.x + cache.chevron_x_offset, strip_rect.min.y),
         vec2(STRIP_CHEVRON_BOX * zoom, strip_rect.height()),
     );
-    let right_end_x = chevron_rect.min.x - STRIP_CHEVRON_GAP * zoom;
-    let right_drawn_rect = paint_strip_asked(&painter, cache, strip_rect, left_clip.max.x, right_end_x, center_y);
+    let bounds = StripRightBounds {
+        left_end_x: left_clip.max.x,
+        right_end_x: chevron_rect.min.x - STRIP_CHEVRON_GAP * zoom,
+        center_y,
+    };
+    #[cfg(test)]
+    {
+        probe.lane = StripLanePaintProbe::default();
+    }
+    let right_drawn_rect = if let Some(lane_right) = &cache.lane_right {
+        paint_strip_lane_right(
+            &painter,
+            lane_right,
+            ctx,
+            bounds,
+            #[cfg(test)]
+            &mut probe.lane,
+        )
+    } else {
+        paint_strip_asked(&painter, cache, strip_rect, bounds)
+    };
 
     let chevron_color = if ctx.hovered {
         ctx.palette.quote_text
@@ -142,28 +164,60 @@ pub(super) fn paint_strip(
     let _ = right_drawn_rect;
 }
 
+fn paint_strip_chrome(ui: &Ui, painter: &egui::Painter, ctx: &StripPaintCtx<'_>) -> f32 {
+    let strip_rect = ctx.strip_rect;
+    let fill = if ctx.hovered {
+        ctx.palette.strip_hover_fill
+    } else {
+        ctx.palette.strip_fill
+    };
+    painter.rect_filled(strip_rect, CornerRadius::ZERO, fill);
+
+    let edge_w = (EDGE_BAR_WIDTH * ctx.zoom).max(2.0);
+    painter.rect_filled(
+        Rect::from_min_max(strip_rect.min, pos2(strip_rect.min.x + edge_w, strip_rect.max.y)),
+        CornerRadius::ZERO,
+        ctx.palette.edge,
+    );
+    paint_bottom_border(ui, strip_rect, ctx.palette.border);
+    if ctx.focused {
+        painter.rect_stroke(
+            strip_rect.shrink(1.0),
+            CornerRadius::ZERO,
+            Stroke::new(1.5, theme::FG()),
+            StrokeKind::Inside,
+        );
+    }
+    edge_w
+}
+
+#[derive(Clone, Copy)]
+struct StripRightBounds {
+    left_end_x: f32,
+    right_end_x: f32,
+    center_y: f32,
+}
+
 fn paint_strip_asked(
     painter: &egui::Painter,
     cache: &StripLayoutCache,
     strip_rect: Rect,
-    left_end_x: f32,
-    right_end_x: f32,
-    center_y: f32,
+    bounds: StripRightBounds,
 ) -> Option<Rect> {
     let asked_galley = cache.asked_galley.as_ref()?;
     if cache.right_max_width <= 1.0 {
         return None;
     }
     let drawn_w = asked_galley.size().x.min(cache.right_max_width);
-    let right_x = (right_end_x - drawn_w).max(left_end_x);
+    let right_x = (bounds.right_end_x - drawn_w).max(bounds.left_end_x);
     let right_clip = Rect::from_min_max(
         pos2(right_x, strip_rect.min.y),
-        pos2(right_end_x.max(right_x), strip_rect.max.y),
+        pos2(bounds.right_end_x.max(right_x), strip_rect.max.y),
     );
     if right_clip.width() <= 1.0 {
         return None;
     }
-    let right_pos = pos2(right_x, center_y - asked_galley.size().y * 0.5);
+    let right_pos = pos2(right_x, bounds.center_y - asked_galley.size().y * 0.5);
     painter
         .with_clip_rect(painter.clip_rect().intersect(right_clip))
         .galley(right_pos, Arc::clone(asked_galley), Color32::TRANSPARENT);
@@ -171,6 +225,124 @@ fn paint_strip_asked(
         right_pos,
         vec2(drawn_w.min(right_clip.width()), asked_galley.size().y),
     ))
+}
+
+fn paint_strip_lane_right(
+    painter: &egui::Painter,
+    right: &CachedStripLaneRight,
+    ctx: &StripPaintCtx<'_>,
+    bounds: StripRightBounds,
+    #[cfg(test)] probe: &mut StripLanePaintProbe,
+) -> Option<Rect> {
+    if right.total_width <= 0.5 || bounds.right_end_x <= bounds.left_end_x + 1.0 {
+        return None;
+    }
+
+    let zoom = ctx.zoom;
+    let item_gap = STRIP_RIGHT_ITEM_GAP * zoom;
+    let word_text_gap = STRIP_WORD_TEXT_GAP * zoom;
+    let start_x = (bounds.right_end_x - right.total_width).max(bounds.left_end_x);
+    let right_clip = Rect::from_min_max(
+        pos2(start_x, ctx.strip_rect.min.y),
+        pos2(bounds.right_end_x.max(start_x), ctx.strip_rect.max.y),
+    );
+    if right_clip.width() <= 1.0 {
+        return None;
+    }
+
+    let clipped = painter.with_clip_rect(painter.clip_rect().intersect(right_clip));
+    let mut cursor_x = start_x;
+    let mut had_prev = false;
+
+    if let Some(geom) = right.ticks_geom {
+        paint_strip_ticks(
+            &clipped,
+            &right.tick_marks,
+            geom,
+            pos2(cursor_x, bounds.center_y),
+            zoom,
+            &ctx.plan_palette,
+            #[cfg(test)]
+            probe,
+        );
+        cursor_x += geom.total_width;
+        had_prev = true;
+    }
+
+    if let Some(count) = &right.count_galley {
+        if had_prev {
+            cursor_x += item_gap;
+        }
+        let pos = pos2(cursor_x, bounds.center_y - count.size().y * 0.5);
+        clipped.galley(pos, Arc::clone(count), Color32::TRANSPARENT);
+        #[cfg(test)]
+        {
+            probe.count_rect = Some(Rect::from_min_size(pos, count.size()));
+            probe.count_text = Some(count.text().to_owned());
+        }
+        cursor_x += count.size().x;
+        had_prev = true;
+    }
+
+    if let Some(word) = &right.word_galley {
+        if had_prev {
+            cursor_x += item_gap;
+        }
+        let pos = pos2(cursor_x, bounds.center_y - word.size().y * 0.5);
+        clipped.galley(pos, Arc::clone(word), Color32::TRANSPARENT);
+        #[cfg(test)]
+        {
+            probe.word_rect = Some(Rect::from_min_size(pos, word.size()));
+            probe.word_text = Some(word.text().to_owned());
+            probe.word_color = right.word_color;
+        }
+        cursor_x += word.size().x;
+        had_prev = true;
+    }
+
+    if let Some(text) = &right.text_galley {
+        if had_prev {
+            cursor_x += word_text_gap;
+        }
+        let pos = pos2(cursor_x, bounds.center_y - text.size().y * 0.5);
+        clipped.galley(pos, Arc::clone(text), Color32::TRANSPARENT);
+        #[cfg(test)]
+        {
+            let avail_w = (bounds.right_end_x - cursor_x).max(0.0);
+            probe.text_rect = Some(Rect::from_min_size(
+                pos,
+                vec2(text.size().x.min(avail_w), text.size().y),
+            ));
+            probe.text_value = Some(text.text().to_owned());
+        }
+    }
+
+    Some(Rect::from_min_max(
+        pos2(start_x, ctx.strip_rect.min.y),
+        pos2(bounds.right_end_x, ctx.strip_rect.max.y),
+    ))
+}
+
+fn paint_strip_ticks(
+    painter: &egui::Painter,
+    marks: &[Option<horizon_conversation::LaneMark>],
+    geom: super::plan::TicksGeometry,
+    left_center: Pos2,
+    zoom: f32,
+    plan_palette: &PlanPalette,
+    #[cfg(test)] probe: &mut StripLanePaintProbe,
+) {
+    let radius = CornerRadius::same(style::scale_u8(TICK_RADIUS, zoom));
+    let top_y = left_center.y - geom.seg_height * 0.5;
+    for (idx, mark) in marks.iter().enumerate() {
+        let idx_f = u16::try_from(idx).map_or(f32::from(u16::MAX), f32::from);
+        let seg_x = left_center.x + idx_f * (geom.seg_width + geom.gap);
+        let seg_rect = Rect::from_min_size(pos2(seg_x, top_y), vec2(geom.seg_width, geom.seg_height));
+        let color = plan_palette.tick_color(*mark);
+        painter.rect_filled(seg_rect, radius, color);
+        #[cfg(test)]
+        probe.tick_rects.push((seg_rect, color));
+    }
 }
 
 pub(super) fn paint_bottom_border(ui: &Ui, rect: Rect, color: Color32) {
@@ -198,9 +370,84 @@ pub(super) fn paint_sheet_contents(
 
     let alloc_w = (cache.content_width + pad_x * 2.0).max(ui.available_width());
     let (canvas_rect, _) = ui.allocate_exact_size(vec2(alloc_w, cache.content_height), Sense::hover());
-    let painter = ui.painter();
     let x = canvas_rect.min.x + pad_x;
-    let mut y = canvas_rect.min.y + pad_y;
+    let mut y = paint_sheet_why_section(
+        ui,
+        cache,
+        pos2(x, canvas_rect.min.y + pad_y),
+        ctx,
+        outcome,
+        #[cfg(test)]
+        probe,
+    );
+
+    #[cfg(test)]
+    {
+        probe.two_columns = cache.two_columns;
+        probe.content_height = cache.content_height;
+    }
+
+    if !cache.two_columns
+        && let Some(plan) = &cache.plan_section
+    {
+        y += section_gap;
+        y = paint_plan_section(
+            ui.painter(),
+            plan,
+            pos2(x, y),
+            zoom,
+            &ctx.plan_palette,
+            #[cfg(test)]
+            &mut probe.plan,
+        );
+    }
+
+    if let Some(earlier_heading) = &cache.earlier_heading {
+        y += section_gap;
+        ui.painter()
+            .galley(pos2(x, y), Arc::clone(earlier_heading), Color32::TRANSPARENT);
+        y += earlier_heading.size().y + heading_gap;
+        paint_earlier_rows(
+            ui,
+            cache,
+            x,
+            y,
+            ctx,
+            outcome,
+            #[cfg(test)]
+            probe,
+        );
+    }
+
+    if cache.two_columns
+        && let Some(plan) = &cache.plan_section
+    {
+        let plan_x = x + cache.why_col_width + SHEET_COL_GAP * zoom;
+        let _ = paint_plan_section(
+            ui.painter(),
+            plan,
+            pos2(plan_x, canvas_rect.min.y + pad_y),
+            zoom,
+            &ctx.plan_palette,
+            #[cfg(test)]
+            &mut probe.plan,
+        );
+    }
+}
+
+fn paint_sheet_why_section(
+    ui: &mut Ui,
+    cache: &SheetLayoutCache,
+    origin: Pos2,
+    ctx: &SheetPaintCtx<'_>,
+    outcome: &mut WhySheetOutcome,
+    #[cfg(test)] probe: &mut SheetPaintProbe,
+) -> f32 {
+    let zoom = ctx.zoom;
+    let heading_gap = SHEET_HEADING_GAP * zoom;
+    let painter = ui.painter();
+    let x = origin.x;
+    let mut y = origin.y;
 
     painter.galley(pos2(x, y), Arc::clone(&cache.why_heading), Color32::TRANSPARENT);
     y += cache.why_heading.size().y + heading_gap;
@@ -249,23 +496,7 @@ pub(super) fn paint_sheet_contents(
             probe,
         );
     }
-
-    if let Some(earlier_heading) = &cache.earlier_heading {
-        y += section_gap;
-        ui.painter()
-            .galley(pos2(x, y), Arc::clone(earlier_heading), Color32::TRANSPARENT);
-        y += earlier_heading.size().y + heading_gap;
-        paint_earlier_rows(
-            ui,
-            cache,
-            x,
-            y,
-            ctx,
-            outcome,
-            #[cfg(test)]
-            probe,
-        );
-    }
+    y
 }
 
 fn paint_go_to_message_link(
@@ -329,7 +560,7 @@ fn paint_earlier_rows(
         if idx > 0 {
             y += row_gap;
         }
-        let row_rect = Rect::from_min_size(pos2(x, y), vec2(cache.content_width, row.row_height));
+        let row_rect = Rect::from_min_size(pos2(x, y), vec2(cache.why_col_width, row.row_height));
         #[cfg(test)]
         probe.earlier_rows.push((row.block, row_rect, row.loaded));
 
