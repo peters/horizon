@@ -3,11 +3,15 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    ConversationDelta, ConversationFallback, ConversationFallbackReason, ConversationFull, ConversationPictureChunk,
-    ConversationResync, ConversationSubscribe, ConversationUnsubscribe, EnvelopePayload,
+    ConversationDelta, ConversationFallback, ConversationFallbackReason, ConversationFileChunk, ConversationFull,
+    ConversationPictureChunk, ConversationResync, ConversationSubscribe, ConversationUnsubscribe, EnvelopePayload,
     MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, PanelRef, conversation_usable_on_connection, validate_sync_id,
 };
 
+use super::conversation_file_client::{
+    ConversationFileFetchError, ConversationFileFetchHandle, ConversationFileFetchRequest, ConversationFileWake,
+};
+use super::conversation_files::ConversationFileSubState;
 use super::conversation_pictures::{
     ConversationPictureDelivery, ConversationPictureFetchRequest, ConversationPictureSubState,
 };
@@ -62,6 +66,7 @@ pub(super) struct ConversationSubState {
     /// Per-panel in-flight resync backoff tracker so each gap asks ONCE and waits.
     in_flight_resyncs: HashMap<PanelKey, ResyncWaitState>,
     pictures: ConversationPictureSubState,
+    files: ConversationFileSubState,
 }
 
 impl ConversationSubState {
@@ -71,6 +76,22 @@ impl ConversationSubState {
 
     pub(super) fn pictures_supported(&self) -> bool {
         self.pictures.supported()
+    }
+
+    pub(super) fn files_supported(&self) -> bool {
+        self.files.supported()
+    }
+
+    pub(super) fn enqueue_file(
+        &mut self,
+        req: ConversationFileFetchRequest,
+        wake_io: Option<ConversationFileWake>,
+    ) -> Result<ConversationFileFetchHandle, ConversationFileFetchError> {
+        self.files.enqueue(req, wake_io)
+    }
+
+    pub(super) fn apply_file_chunk(&mut self, chunk: ConversationFileChunk, now: Instant) {
+        self.files.apply_chunk(chunk, now);
     }
 
     pub(super) fn pictures_session_epoch(&self) -> u64 {
@@ -105,6 +126,7 @@ impl ConversationSubState {
                     .values()
                     .any(|w| w.attempts < CONVERSATION_RESYNC_MAX_RETRIES && now >= w.next_retry_at)))
             || self.pictures.has_pending_work(now)
+            || self.files.has_pending_outbound(now)
     }
 
     pub(super) fn next_resync_wait(&self, now: Instant) -> Option<Duration> {
@@ -118,17 +140,14 @@ impl ConversationSubState {
             None
         };
         let pic_wait = self.pictures.next_timeout_wait(now);
-        match (resync_wait, pic_wait) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        }
+        let file_wait = self.files.next_timeout_wait(now);
+        [resync_wait, pic_wait, file_wait].into_iter().flatten().min()
     }
 
     pub(super) fn connected(&mut self, local_enabled: bool, caps: &[String], store_changed: bool) {
         self.hub_supported = conversation_usable_on_connection(local_enabled, caps);
         self.pictures.connected(local_enabled, caps);
+        self.files.connected(local_enabled, caps);
         self.sent.clear();
         self.clear_pending_resyncs();
         if store_changed {
@@ -144,6 +163,7 @@ impl ConversationSubState {
     pub(super) fn disconnected(&mut self) {
         self.hub_supported = false;
         self.pictures.disconnected();
+        self.files.disconnected();
         self.sent.clear();
         self.clear_pending_resyncs();
         for state in self.states.values_mut() {
@@ -160,6 +180,7 @@ impl ConversationSubState {
             let key = (r.node_id.clone(), r.panel_id.clone());
             if !wanted.contains(&key) {
                 self.pictures.on_panel_unsubscribed(&key.0, &key.1);
+                self.files.on_panel_unsubscribed(&key.0, &key.1);
             }
         }
         self.states.retain(|k, _| wanted.contains(k));
@@ -189,6 +210,7 @@ impl ConversationSubState {
                 self.sent.remove(&key);
                 self.clear_panel_resync(&key);
                 self.pictures.on_panel_unsubscribed(&key.0, &key.1);
+                self.files.on_panel_unsubscribed(&key.0, &key.1);
                 out.push(EnvelopePayload::ConversationUnsubscribe(ConversationUnsubscribe {
                     node_id: key.0,
                     panel_id: key.1,
@@ -225,6 +247,7 @@ impl ConversationSubState {
         }
         self.pictures.expire_timed_out(now);
         out.extend(self.pictures.take_outbound());
+        out.extend(self.files.take_outbound(now));
         out
     }
 

@@ -1252,8 +1252,16 @@ breaks a rule loses its session, and the away device gets `Refused`. The hub
 ends a transfer after `30 s` idle or `30 min` in total (`TimedOut`) and on
 disconnect, revoke, unsubscribe, or a removed panel.
 
-No away desktop declares `conversation-files-v1` yet. The away client engine
-and the save on the away device are later changes.
+On the away workstation, `SyncSubscriber` declares `conversation-files-v1` with
+`conversation-v1` and exposes `supports_conversation_files` and
+`request_conversation_file` (`crates/horizon-core/src/sync/subscriber/conversation_file_client.rs`,
+`crates/horizon-core/src/sync/subscriber/conversation_files.rs`). The engine
+never trusts the home or hub, keeps at most two chunks in memory by sending
+`ConversationFileChunkAck` only after the consumer takes each chunk, queues up
+to `8` waiting requests (`Busy` above `8`), enforces `45 s` idle and `30 min`
+total timeouts, sends `ConversationFileCancel` on `cancel()` or `Drop`, and
+never blocks the UI thread or writes to disk. Away-side file saving and
+Conversation UI rows are a later change.
 
 ## Consequences
 
