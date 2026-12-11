@@ -414,7 +414,7 @@ impl ConversationView {
         }
 
         let pixels_per_point = ui.ctx().pixels_per_point();
-        let expanded = self.is_tool_run_expanded(block.id, options.expand_tool_runs_by_default);
+        let expanded = self.is_tool_run_drawn_expanded(block.id, options.expand_tool_runs_by_default);
         let cache_key = block_layout_cache_key(
             block.id,
             slot.content_hash,

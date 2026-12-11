@@ -19,6 +19,7 @@ pub enum FindRole {
     Person,
     Agent,
     Code,
+    Tool,
 }
 
 impl FindRole {
@@ -29,6 +30,7 @@ impl FindRole {
             Self::Person => 0,
             Self::Agent => 1,
             Self::Code => 2,
+            Self::Tool => 3,
         }
     }
 }
@@ -101,7 +103,7 @@ pub struct BlockLines {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BlockHits {
     pub block_id: BlockId,
-    pub by_role: [u16; 3],
+    pub by_role: [u16; 4],
 }
 
 /// Per-block and total match counts for a [`ConversationDocument`].
@@ -111,7 +113,7 @@ pub struct BlockHits {
 pub struct FindCounts {
     pub revision: u64,
     pub blocks: Vec<BlockHits>,
-    pub by_role: [u32; 3],
+    pub by_role: [u32; 4],
 }
 
 /// Each searchable line of `block` with its role.
@@ -126,7 +128,18 @@ pub fn block_lines(block: &Block, lane_rows: bool, out: &mut BlockLines) {
     match &block.body {
         BlockBody::Person(nodes) => collect_nodes(nodes, FindRole::Person, 0, false, out),
         BlockBody::Agent(nodes) => collect_nodes(nodes, FindRole::Agent, 0, lane_rows, out),
-        BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) => {}
+        BlockBody::ToolRun(calls) => {
+            for call in calls {
+                push_split_lines(&call.name, FindRole::Tool, out);
+                if !call.argument.is_empty() {
+                    push_split_lines(&call.argument, FindRole::Tool, out);
+                }
+                for line in &call.preview {
+                    push_split_lines(line, FindRole::Tool, out);
+                }
+            }
+        }
+        BlockBody::Question(_) | BlockBody::Divider(_) => {}
     }
 }
 
@@ -140,7 +153,7 @@ pub fn count_matches(doc: &ConversationDocument, query: &FindQuery, lane_rows: b
     };
     let mut buf = BlockLines::default();
     let mut blocks = Vec::new();
-    let mut total_by_role = [0u32; 3];
+    let mut total_by_role = [0u32; 4];
 
     for block in &doc.blocks {
         block_lines(block, lane_rows, &mut buf);
@@ -152,7 +165,7 @@ pub fn count_matches(doc: &ConversationDocument, query: &FindQuery, lane_rows: b
             continue;
         }
 
-        let mut block_by_role = [0u16; 3];
+        let mut block_by_role = [0u16; 4];
         for hit in matches {
             if let Some(&role) = buf.roles.get(hit.line_index) {
                 let idx = role.index();

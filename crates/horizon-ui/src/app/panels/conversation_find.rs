@@ -19,9 +19,11 @@ use crate::conversation_view::find_bar::OlderHistoryNotice;
 use crate::conversation_view::find_bar::{
     FindBarIds, FindBarInput, find_bar_height, is_find_bar_narrow, show_find_bar,
 };
+use crate::conversation_view::find_tool_badge::ToolBadgeCache;
 use crate::conversation_view::{BlockAlign, ConversationView, ConversationViewOutput, ScrollToBlock};
 
 mod navigation;
+mod tool_open;
 
 use navigation::{
     compute_counter_text, drain_worker_outcomes, move_current_to_nearest_loaded,
@@ -32,6 +34,7 @@ pub(super) use navigation::{
     compute_counter_text as compute_counter_text_for_test, drain_worker_outcomes as drain_worker_outcomes_for_test,
     step_match as step_match_for_test, sync_worker_submission as sync_worker_submission_for_test,
 };
+use tool_open::FindToolOpenState;
 
 /// Non-reusable identity of the document last submitted to the find worker.
 ///
@@ -73,6 +76,8 @@ pub(crate) struct ConversationFindState {
     painted: HashMap<BlockId, u16>,
     reveal: Option<u8>,
     galley_cache: FindGalleyCache,
+    tool_badges: ToolBadgeCache,
+    tool_open: FindToolOpenState,
     last_atlas_epoch: u64,
     last_text_factor_bits: u32,
     focus_field_next_frame: bool,
@@ -92,6 +97,8 @@ pub(crate) struct ConversationFindState {
     last_chips_drawn_count: usize,
     #[cfg(test)]
     last_painted_highlight_count: usize,
+    #[cfg(test)]
+    last_painted_tool_badges: Vec<(BlockId, u16, bool)>,
     #[cfg(test)]
     worker_submits: u64,
 }
@@ -113,6 +120,8 @@ impl Default for ConversationFindState {
             painted: HashMap::new(),
             reveal: None,
             galley_cache: FindGalleyCache::default(),
+            tool_badges: ToolBadgeCache::default(),
+            tool_open: FindToolOpenState::default(),
             last_atlas_epoch: 0,
             last_text_factor_bits: 0,
             focus_field_next_frame: false,
@@ -132,6 +141,8 @@ impl Default for ConversationFindState {
             last_chips_drawn_count: 0,
             #[cfg(test)]
             last_painted_highlight_count: 0,
+            #[cfg(test)]
+            last_painted_tool_badges: Vec::new(),
             #[cfg(test)]
             worker_submits: 0,
         }
@@ -177,6 +188,8 @@ impl ConversationFindState {
         self.select_all_on_focus = false;
         self.painted.clear();
         self.galley_cache.clear();
+        self.tool_badges.clear();
+        self.tool_open.clear();
         self.counts = None;
         self.current = None;
         self.submitted_query = None;
@@ -196,6 +209,8 @@ impl ConversationFindState {
     pub(crate) fn set_query_for_test(&mut self, query: &str) {
         self.query = query.to_owned();
         self.galley_cache.clear();
+        self.tool_badges.clear();
+        self.tool_open.clear();
         self.painted.clear();
         self.current = None;
         self.counts = None;
@@ -206,8 +221,19 @@ impl ConversationFindState {
     pub(crate) fn set_scope_for_test(&mut self, scope: FindScope) {
         self.scope = scope;
         self.galley_cache.clear();
+        self.tool_open.clear_dismissal();
         self.painted.clear();
         reconcile_current_for_scope(self);
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn find_open_tool_run(&self) -> Option<BlockId> {
+        self.tool_open.find_open()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn painted_tool_badges(&self) -> &[(BlockId, u16, bool)] {
+        &self.last_painted_tool_badges
     }
 
     #[cfg(test)]
@@ -445,6 +471,8 @@ fn apply_find_bar_output(
 ) {
     if bar_out.query_changed || bar_out.case_toggled {
         state.galley_cache.clear();
+        state.tool_badges.clear();
+        state.tool_open.clear();
         state.painted.clear();
         state.current = None;
         state.counts = None;
@@ -453,6 +481,7 @@ fn apply_find_bar_output(
     if let Some(new_scope) = bar_out.scope_changed {
         state.scope = new_scope;
         state.galley_cache.clear();
+        state.tool_open.clear_dismissal();
         state.painted.clear();
         reconcile_current_for_scope(state);
     }
@@ -510,6 +539,17 @@ pub(super) fn update_native_image_paste_target(
     }
 }
 
+fn sync_find_cache_epochs(ctx: &egui::Context, state: &mut ConversationFindState, text_factor: f32) {
+    let atlas_epoch = crate::typeface::font_atlas_epoch(ctx);
+    let factor_bits = text_factor.to_bits();
+    if state.last_atlas_epoch != atlas_epoch || state.last_text_factor_bits != factor_bits {
+        state.galley_cache.clear();
+        state.tool_badges.clear_galleys();
+        state.last_atlas_epoch = atlas_epoch;
+        state.last_text_factor_bits = factor_bits;
+    }
+}
+
 /// Process find shortcuts (`Ctrl+F`, `Escape`, `Enter`/`Shift+Enter`/`Up`/`Down`),
 /// drain/submit worker requests, and render the docked find bar above the
 /// transcript list.
@@ -534,14 +574,7 @@ pub(super) fn run_find_pre_show(
         };
     }
 
-    // Invalidate galley highlight cache when font atlas or panel text size changes.
-    let atlas_epoch = crate::typeface::font_atlas_epoch(ui.ctx());
-    let factor_bits = input.text_factor.to_bits();
-    if state.last_atlas_epoch != atlas_epoch || state.last_text_factor_bits != factor_bits {
-        state.galley_cache.clear();
-        state.last_atlas_epoch = atlas_epoch;
-        state.last_text_factor_bits = factor_bits;
-    }
+    sync_find_cache_epochs(ui.ctx(), state, input.text_factor);
 
     // Drain any completed worker counts before rendering the bar counter.
     drain_worker_outcomes(state);
@@ -620,6 +653,13 @@ pub(super) fn run_find_pre_show(
         input.find_worker,
         input.repaint_hook,
     );
+    state.tool_open.sync(
+        state.open,
+        state.query.is_empty(),
+        state.scope,
+        state.counts.as_deref(),
+        state.current,
+    );
 
     let field_has_focus = ui.memory(|mem| mem.has_focus(ids.field));
     let bar_has_focus = ids.any_has_focus(ui.ctx());
@@ -658,6 +698,8 @@ pub(super) fn prepare_find_render<'a>(
         state.reveal.is_some(),
         &mut state.galley_cache,
         &mut state.painted,
+        &mut state.tool_badges,
+        state.tool_open.find_open(),
         list_rect,
         14.0,
     );
@@ -675,7 +717,7 @@ pub(super) fn active_find_query(state: &ConversationFindState) -> Option<FindQue
 
 /// Summary copied out of [`FindPaint`] before dropping its borrow of
 /// [`ConversationFindState`].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct FindPaintSummary {
     current_block_painted: bool,
     current_match_visible: bool,
@@ -683,6 +725,8 @@ pub(super) struct FindPaintSummary {
     resolved_last_index: Option<u16>,
     #[cfg(test)]
     painted_highlight_count: usize,
+    #[cfg(test)]
+    painted_tool_badges: Vec<(BlockId, u16, bool)>,
 }
 
 impl FindPaintSummary {
@@ -695,6 +739,8 @@ impl FindPaintSummary {
             resolved_last_index: paint.resolved_last_index,
             #[cfg(test)]
             painted_highlight_count: paint.painted_highlight_count,
+            #[cfg(test)]
+            painted_tool_badges: paint.painted_tool_badges.clone(),
         }
     }
 }
@@ -718,6 +764,7 @@ pub(super) fn finish_find_post_show(
     #[cfg(test)]
     {
         state.last_painted_highlight_count = paint.painted_highlight_count;
+        state.last_painted_tool_badges = paint.painted_tool_badges;
     }
 
     if let Some(last_idx) = resolved_last_index
@@ -725,6 +772,12 @@ pub(super) fn finish_find_post_show(
         && target.occurrence == Occurrence::Last
     {
         target.occurrence = Occurrence::Index(last_idx);
+    }
+
+    if state.tool_open.handle_actions(&conv_output.actions, state.current) {
+        state.reveal = None;
+        ui.ctx().request_repaint();
+        return;
     }
 
     let Some(remaining) = state.reveal else {
@@ -753,6 +806,16 @@ pub(super) fn finish_find_post_show(
     } else {
         // Painted count for this block is smaller than the target occurrence.
         reconcile_current_after_document_update(state);
+    }
+
+    if state.tool_open.sync(
+        state.open,
+        state.query.is_empty(),
+        state.scope,
+        state.counts.as_deref(),
+        state.current,
+    ) {
+        ui.ctx().request_repaint();
     }
 
     if remaining <= 1 {

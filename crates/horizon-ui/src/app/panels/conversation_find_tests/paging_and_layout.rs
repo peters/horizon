@@ -249,14 +249,14 @@ fn scrollbar_mark_with_top_reserve_1000_uses_loaded_origin_over_content_height()
         blocks: vec![
             BlockHits {
                 block_id: BlockId::new(10),
-                by_role: [1, 0, 0],
+                by_role: [1, 0, 0, 0],
             },
             BlockHits {
                 block_id: BlockId::new(20),
-                by_role: [0, 2, 0],
+                by_role: [0, 2, 0, 0],
             },
         ],
-        by_role: [1, 2, 0],
+        by_role: [1, 2, 0, 0],
     };
     let marks = ScrollbarFindMarks {
         counts: &counts,
@@ -702,7 +702,8 @@ fn assert_older_history_notice_full_short_none_across_widths() {
 
     for (panel_w, expected) in [
         (936.0_f32, OlderHistoryNotice::Full),
-        (476.0_f32, OlderHistoryNotice::Short),
+        (540.0_f32, OlderHistoryNotice::Short),
+        (476.0_f32, OlderHistoryNotice::None),
         (380.0_f32, OlderHistoryNotice::None),
     ] {
         app.board.panel_mut(panel_id).expect("panel").layout.size = [panel_w, 620.0];
@@ -714,7 +715,7 @@ fn assert_older_history_notice_full_short_none_across_widths() {
             vec2(panel.layout.size[0], panel.layout.size[1]),
         );
         let head = PanelHead::for_rect(panel_rect, true);
-        if panel_w < 520.0 {
+        if panel_w < crate::conversation_view::find_bar::FIND_BAR_NARROW_THRESHOLD {
             let content_w = panel_rect.width() - head.pad_x * 2.0;
             let remaining_after_chips = (content_w - chips_row_w - 12.0).max(0.0);
             match expected {
