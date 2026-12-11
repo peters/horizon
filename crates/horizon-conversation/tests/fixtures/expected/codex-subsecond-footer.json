@@ -1,0 +1,49 @@
+{
+  "blocks": [
+    {
+      "id": 8,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: [lane demo-task] done | 3 done"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: [lane demo-task] done | 3 done"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "[lane demo-task] done | 3 done"
+                }
+              ]
+            }
+          ],
+          "text": "[lane demo-task] done | 3 done"
+        }
+      ]
+    }
+  ],
+  "hasConversationForm": true,
+  "status": null
+}

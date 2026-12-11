@@ -422,7 +422,7 @@ fn disabled_state_blocks_input_and_ctrl_escape_releases_focus() {
     // Disabled panel ignores Enter even with text in draft.
     state.draft.set_text("hello").expect("valid");
     let mut ended = ComposerProps::new("panel-ended");
-    ended.live_agent = false;
+    ended.process_life = horizon_core::AgentProcessLife::Ended;
     let ended_out = run_frame(
         &ctx,
         RawInput {

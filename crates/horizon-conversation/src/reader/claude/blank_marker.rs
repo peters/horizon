@@ -1,10 +1,10 @@
 //! Recovery of blinking-blank markers at the tail of a Claude Code session.
 
 use crate::reader::common::{
-    ActiveBlock, is_border, is_empty_prompt_line, is_hint_line, parse_status, parse_tool_call,
+    ActiveBlock, is_border, is_empty_prompt_line, is_hint_line, parse_status, parse_tool_call, trim_spaces,
 };
 
-use super::{ClaudeMarker, detect_marker};
+use super::{ClaudeMarker, detect_marker, is_result_hook};
 
 const KNOWN_TOOL_NAMES: &[&str] = &[
     "Agent",
@@ -31,6 +31,33 @@ const KNOWN_TOOL_NAMES: &[&str] = &[
     "WebSearch",
     "Write",
 ];
+
+pub(crate) fn promote_indented_tool_calls(plain_slice: &mut [String], body_end: usize) {
+    for i in 1..body_end.max(1) {
+        if i >= body_end {
+            break;
+        }
+        if plain_slice[i - 1].is_empty()
+            && let Some(rest) = plain_slice[i].strip_prefix("  ")
+            && rest.chars().next().is_some_and(char::is_uppercase)
+        {
+            let wrap = ((i + 1)..body_end)
+                .find(|&j| !plain_slice[j].starts_with("   "))
+                .unwrap_or(body_end);
+            let last = &plain_slice[wrap - 1];
+            let next_raw = if wrap < body_end {
+                plain_slice[wrap].as_str()
+            } else {
+                ""
+            };
+            let next = trim_spaces(next_raw);
+            if parse_tool_call(rest).is_some() && (is_result_hook(next_raw) || (next.is_empty() && last.ends_with(')')))
+            {
+                plain_slice[i] = format!("● {rest}");
+            }
+        }
+    }
+}
 
 #[must_use]
 pub(crate) fn is_known_tool_name(name: &str) -> bool {

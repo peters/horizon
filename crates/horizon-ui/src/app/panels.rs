@@ -1,4 +1,5 @@
 use egui::{Align, Color32, Context, Layout, Order, Pos2, Rect, Sense, UiBuilder, Vec2};
+use horizon_core::sync::{RemoteConversationStatus, SyncConversationFallbackReason};
 use horizon_core::{
     AgentSessionBinding, Attention, ConversationFallback, PanelId, PanelKind, PanelView, SshConnectionStatus,
     WorkspaceId,
@@ -269,9 +270,34 @@ impl HorizonApp {
                 let attention = self.panel_attention_of(panel);
                 let insets = self.panel_body_insets(panel);
                 let is_local_waiting = !self.sync.is_mirror_panel(panel.id) && attention == Attention::NeedsYou;
-                let view_toggle = self
-                    .panel_has_row2(panel)
-                    .then(|| (panel.effective_view(true), panel.conversation().fallback_reason()));
+                let view_toggle = self.panel_has_row2(panel).then(|| {
+                    let fallback = if let Some((node_id, remote_panel_id)) = self.sync.remote_panel_key(panel_id)
+                        && let Some(sub) = self.sync.subscriber()
+                        && sub.hub_supports_conversation()
+                    {
+                        match sub
+                            .remote_conversation(&node_id, &remote_panel_id)
+                            .map(|snap| snap.status)
+                        {
+                            Some(RemoteConversationStatus::Document(_)) => None,
+                            Some(RemoteConversationStatus::Fallback(
+                                SyncConversationFallbackReason::AlternateScreen,
+                            )) => Some(ConversationFallback::AlternateScreen),
+                            Some(RemoteConversationStatus::Fallback(
+                                SyncConversationFallbackReason::NoConversationForm,
+                            )) => Some(ConversationFallback::NoConversationForm),
+                            Some(RemoteConversationStatus::Fallback(SyncConversationFallbackReason::NotAnAgent)) => {
+                                Some(ConversationFallback::NotAnAgent)
+                            }
+                            Some(RemoteConversationStatus::Loading | RemoteConversationStatus::Fallback(_)) | None => {
+                                Some(ConversationFallback::NotBuiltYet)
+                            }
+                        }
+                    } else {
+                        panel.conversation().fallback_reason()
+                    };
+                    (panel.effective_view(true), fallback)
+                });
 
                 Some(PanelSnapshot {
                     screen_rect: geometry.screen_rect,

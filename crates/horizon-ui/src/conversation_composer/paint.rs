@@ -8,7 +8,7 @@ use egui::{
     vec2,
 };
 use horizon_conversation::{AgentState, ComposerAction, Question};
-use horizon_core::{CardNoticeTone, ModelChipState};
+use horizon_core::{AgentProcessLife, CardNoticeTone, ModelChipState};
 
 use super::model_picker::{ModelChipPaintOptions, paint_model_chip, parse_fallback_chip};
 use crate::theme;
@@ -432,6 +432,7 @@ fn paint_option_indicator(painter: &egui::Painter, center: Pos2, selected: bool,
 /// Inputs for painting the bottom control row.
 pub(super) struct ActionRowProps<'a> {
     pub(super) agent_state: AgentState,
+    pub(super) process_life: AgentProcessLife,
     pub(super) has_draft: bool,
     pub(super) can_submit: bool,
     pub(super) enabled: bool,
@@ -519,7 +520,7 @@ pub(super) fn show_action_row(
             if props.agent_state == AgentState::Working {
                 stop_visible = true;
                 if props.has_draft {
-                    let (clicked, pressed, rect) = paint_send_button(ui, props.enabled, props.can_submit, true);
+                    let (clicked, pressed, rect) = paint_send_button(ui, props, true);
                     send_button_rect = Some(rect);
                     send_pressed = pressed;
                     if clicked {
@@ -534,7 +535,7 @@ pub(super) fn show_action_row(
                     actions.push(ComposerAction::Interrupt);
                 }
             } else {
-                let (clicked, pressed, rect) = paint_send_button(ui, props.enabled, props.can_submit, false);
+                let (clicked, pressed, rect) = paint_send_button(ui, props, false);
                 primary_button_rect = Some(rect);
                 send_button_rect = Some(rect);
                 send_pressed = pressed;
@@ -640,8 +641,8 @@ fn paint_icon_square_button(
     (clicked, rect)
 }
 
-fn paint_send_button(ui: &mut Ui, enabled: bool, can_submit: bool, agent_working: bool) -> (bool, bool, Rect) {
-    let active = enabled && can_submit;
+fn paint_send_button(ui: &mut Ui, props: &ActionRowProps<'_>, agent_working: bool) -> (bool, bool, Rect) {
+    let active = props.enabled && props.can_submit;
     let sense = if active { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(SEND_WIDTH, CTRL_SIZE), sense);
     if ui.is_rect_visible(rect) {
@@ -667,15 +668,7 @@ fn paint_send_button(ui: &mut Ui, enabled: bool, can_submit: bool, agent_working
     }
     let clicked = active && response.clicked();
     let pressed = active && (response.is_pointer_button_down_on() || clicked);
-    let tooltip = if active {
-        "Send"
-    } else if !enabled {
-        "This agent ended"
-    } else if agent_working {
-        "Agent is working; press Stop or wait to send"
-    } else {
-        "Type a message or attach a file to send"
-    };
+    let tooltip = super::input::send_button_tooltip(active, props.enabled, props.process_life, agent_working);
     let response = if active {
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {

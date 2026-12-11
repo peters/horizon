@@ -106,7 +106,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
 - **Line-format body (Codex, Agy, Grok).** Outside fenced code and quotes, the
   reader drops borders, empty prompts, and timed progress markers. A progress
   marker starts with `▸`, `▾`, `○`, or `●` and then `thought for` or
-  `worked for` with a digit. It also drops Agy heavy-rail blocks with
+  `worked for` with an exact duration token (`<1s`, milliseconds, seconds,
+  minutes and seconds, or hours). It also drops Agy heavy-rail blocks with
   `esc to dismiss` and Grok `╶╶ ` or `▾ ` lines. In Codex, submitted status is
   decided once at the first row of the turn by the structure only a submitted
   turn has (`› ` with `BOLD` and `DIM` and default foreground on a neutral or
@@ -120,7 +121,9 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   only evidence (`CONV-73`). Codex also skips
   startup welcome commands before the first real marker, strips `esc again to
   edit` footers, drops
-  `Worked for <duration> • <clock>` (or `·`) only when the line is all dim
+  `Worked for <duration>` (including `<1s`, seconds, minutes and seconds, and
+  hours, with or without a `•` or `·` 12-hour, 24-hour, or date-prefixed clock
+  timestamp) only when the line is all dim
   (`DIM` or `Ansi(8)`) and alone (between blank lines or window edges, with at
   most 2 leading spaces), parses tool headers (`• Explored`, `• Ran`,
   `• Running`, `• Edited`) into tool rows when followed by a `└` result hook or
@@ -140,8 +143,22 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   real Codex keeps `BOLD` and `DIM` vs `BOLD`-only even under `TERM=xterm` and
   `NO_COLOR=1`, and real Codex refuses `TERM=dumb`).
 - **Claude Code and boxed-format body.** Claude Code drops borders, empty
-  prompts, `●` or `⏺` background notices, and footer hint lines when no block
-  is active. Immediately after a proved Claude Code startup or redrawn banner
+  prompts, collapsed thinking previews (italic muted previews ending with
+  `(ctrl+o to expand)`, `∴` thinking previews, and standalone 2-space-indented
+  muted `Thought for <duration>` rows), muted `› Message from @... (ctrl+o to
+  expand)` notices, and footer hint lines when no block is active. Chromatic
+  `●` or `⏺` background command, agent, monitor, and task completion notices
+  (single-line or wrapped onto 2-space-indented continuation rows) become tool
+  events (`ToolCall` with `name = "Background"`, quoted label as `argument`,
+  and outcome in `preview`) so they join an adjacent tool group's count or
+  render as a quiet one-line row (with failure outcomes in the existing failure
+  color) when standing alone, never as agent prose or a person turn. Program-
+  appended muted parenthesised key hints (`(ctrl+o to expand)`,
+  `(↓ to manage)`, `(↓ to manage · ctrl+o to expand)`, `(^t to view
+  transcript)`, and similar `<key> to <action>` hints) are stripped from tool
+  arguments, tool result previews, and notices while identical text inside
+  normal agent paragraphs and fenced code blocks stays verbatim. Immediately
+  after a proved Claude Code startup or redrawn banner
   (column 0 or 1 with styled block-drawing logo cells, or column-0 boxed or
   leading banner before the next conversation marker), it drops proved banner
   notice lines (`⚠ ... · run /...` at column 0 with warning color, muted
@@ -453,7 +470,9 @@ conversation renderer:
 - **Same-frame convergence.** Before the `ScrollArea` paints,
   `premeasure::converge_visible_heights_before_paint` measures any unmeasured
   or embed-changed visible and overscan blocks off-screen in bounded passes
-  (at most `MAX_PREMEASURE_PASSES = 4`) and resolves the active pin. The
+  (at most `MAX_PREMEASURE_PASSES = 4`) and resolves the active pin. The height
+  estimate of a paragraph that is not measured comes from its byte length, the
+  wrap width and the body size. The
   embed-height probe calls the same pure width helpers and `MAX_RENDER_DEPTH`
   cutoff in `blocks.rs` as the paint path (person bubble, quote inset, list
   marker columns for plain, task, and ordered items, and depth cutoff), so the
@@ -993,8 +1012,13 @@ by the reader's live `AgentInputField` observation
 | `MultiSelect` (no free text or `> 9`) | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | Space | `\x1b[A` / `\x1b[B` | Blocked | Refused (`QuestionRequiresChoice`) |
 | `Review` | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | No write | `\x1b[A` / `\x1b[B` | Blocked | Refused (`QuestionRequiresChoice`) |
 | `Fallback` | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | No write | No write | No write | No write | No write | Blocked | Refused (`QuestionRequiresChoice`) |
+| `Starting` | Refused (`AgentStarting`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AgentStarting`) |
 | `Exited` | Refused (`AgentExited`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AgentExited`) |
 | `AlternateScreen` | Refused (`AlternateScreenActive`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AlternateScreenActive`) |
+
+A panel without a conversation document shows Terminal view rather than the
+composer; `Starting` is the total-function composer state for the short window
+where a document exists without a running process (`AgentProcessLife::NotStarted`).
 
 #### Composer key consumption and draft-change rules
 
@@ -1039,6 +1063,7 @@ write zero PTY bytes, including `Esc` while `Working`.
 | `MultiSelect` (no free text or `> 9`) | `R/C/N` | `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `W/C/N` if `tabs > 1`, else `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `-/C/N` | `-/P/D` |
 | `Review` | `R/C/N` | `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `W/C/N` if `tabs > 1`, else `-/C/N` | `W/C/N` | `-/C/N` | `W/C/N` | `-/C/N` | `-/P/D` |
 | `Fallback` | `R/C/N` | `-/C/N` | `-/P/D` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
+| `Starting` | `R/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` |
 | `Exited` | `R/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` |
 | `AlternateScreen` | `R/C/N` | `-/C/D` | `-/P/D` | `-/C/N` | `-/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
 

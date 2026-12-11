@@ -23,7 +23,7 @@ use super::super::{
 use super::{capture_with_events, primary_button, test_ctx};
 
 fn make_overestimated_narrow_block(id: u64, byte_len: usize) -> Block {
-    // Proportional 'i' glyphs are much narrower than the 80-byte-per-line
+    // Proportional 'i' glyphs are much narrower than the prose-width heuristic,
     // heuristic in `estimate.rs`, so the heuristic overestimates block height
     // before pre-measurement measures the exact wrapped galley.
     let body = format!("{} {}", marker(id), "i".repeat(byte_len));
@@ -132,7 +132,7 @@ fn empty_page_and_short_document_boundaries_preserve_anchor_rule() {
         history: HistoryExtentInput {
             history_generation: 0,
             loaded_rows: 300,
-            unloaded_older_rows: 20,
+            unloaded_older_rows: 14,
             has_more_above: true,
             loading_older: false,
         },
@@ -166,7 +166,7 @@ fn empty_page_and_short_document_boundaries_preserve_anchor_rule() {
         history: HistoryExtentInput {
             history_generation: 0,
             loaded_rows: 300,
-            unloaded_older_rows: 20,
+            unloaded_older_rows: 14,
             has_more_above: true,
             loading_older: false,
         },
@@ -227,7 +227,7 @@ fn page_up_uses_explicit_viewport_height_and_respects_padding_boundaries() {
     list.stage_history_inputs(HistoryExtentInput {
         history_generation: 0,
         loaded_rows: 200,
-        unloaded_older_rows: 34, // reserve ~= 500 pt (< 600, > 400)
+        unloaded_older_rows: 24, // reserve ~= 500 pt (< 600, > 400)
         has_more_above: true,
         loading_older: false,
     });
@@ -385,7 +385,7 @@ fn premeasure_clears_stale_pending_offset_when_measured_page_matches_reserve() {
         history: HistoryExtentInput {
             history_generation: 0,
             loaded_rows: 240,
-            unloaded_older_rows: 22,
+            unloaded_older_rows: 15,
             has_more_above: true,
             loading_older: true,
         },
@@ -403,9 +403,9 @@ fn premeasure_clears_stale_pending_offset_when_measured_page_matches_reserve() {
     let _ = capture_default(&ctx, &mut clock, size, &mut view, &tail_doc, opts);
     assert_eq!(view.scroll_offset_y(), 0.0);
 
-    // Prepend 2 narrow-'i' paragraphs whose 80-byte-per-line heuristic estimate
-    // exceeds `reserve_before`, while their actual measured height is smaller
-    // than `reserve_before`.
+    // Prepend 2 narrow-'i' paragraphs whose heuristic estimate exceeds
+    // `reserve_before`, while their actual measured height is smaller than
+    // `reserve_before`.
     let mut blocks = vec![
         make_overestimated_narrow_block(498, 720),
         make_overestimated_narrow_block(499, 720),
@@ -414,7 +414,7 @@ fn premeasure_clears_stale_pending_offset_when_measured_page_matches_reserve() {
     let next_doc = make_doc(blocks, 1);
     opts.history = HistoryExtentInput {
         history_generation: 1,
-        loaded_rows: 262,
+        loaded_rows: 255,
         unloaded_older_rows: 0,
         has_more_above: false,
         loading_older: false,
@@ -683,7 +683,7 @@ fn assert_page_arrival_during_stationary_thumb_drag(
         history: HistoryExtentInput {
             history_generation: 0,
             loaded_rows: 300,
-            unloaded_older_rows: 20,
+            unloaded_older_rows: 14,
             has_more_above: true,
             loading_older: true,
         },
@@ -721,7 +721,7 @@ fn assert_page_arrival_during_stationary_thumb_drag(
 
     opts.history = HistoryExtentInput {
         history_generation: 1,
-        loaded_rows: 320,
+        loaded_rows: 314,
         unloaded_older_rows: 0,
         has_more_above: false,
         loading_older: false,

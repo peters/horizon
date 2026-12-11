@@ -56,7 +56,7 @@ pub const fn plan_composer_messages(
     if refusal_active {
         return ComposerVisibleMessages {
             card_notice: None,
-            show_inline_refusal: !matches!(state, PanelAgentState::Exited),
+            show_inline_refusal: !matches!(state, PanelAgentState::Starting | PanelAgentState::Exited),
             action_row_hint: None,
             placeholder,
         };
@@ -92,7 +92,7 @@ pub const fn plan_composer_messages(
             None,
         ),
         PanelAgentState::QuestionOpen(form) => question_card_messages(form, has_non_whitespace_draft),
-        PanelAgentState::Exited => (None, None),
+        PanelAgentState::Starting | PanelAgentState::Exited => (None, None),
         PanelAgentState::AlternateScreen => (None, Some("Open Terminal view to interact")),
     };
 

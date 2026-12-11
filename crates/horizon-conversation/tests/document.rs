@@ -305,7 +305,31 @@ const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
     ),
     (
         "claude-resize-r18-term-62-orphan-wrap.json",
-        "Hides wrapped 61-col /model and /effort pairs and strips wrapped continuation lines of orphaned model confirmations so nothing appends to real prompts",
+        "Hides wrapped 61-col /model and /effort pairs, strips wrapped continuation lines of orphaned model confirmations, and strips program-appended (ctrl+o to expand) key hints from tool previews",
+    ),
+    (
+        "codex-effort-picker-open.json",
+        "Strips program-appended muted key hint (^t to view transcript) from tool result preview lines",
+    ),
+    (
+        "codex-model-confirmed.json",
+        "Strips program-appended muted key hint (^t to view transcript) from tool result preview lines",
+    ),
+    (
+        "codex-model-picker-open.json",
+        "Strips program-appended muted key hint (^t to view transcript) from tool result preview lines",
+    ),
+    (
+        "codex-perm-command-open.json",
+        "Strips program-appended muted key hint (^t to view transcript) from tool result preview lines",
+    ),
+    (
+        "codex-streaming-busy.json",
+        "Strips program-appended muted key hint (^t to view transcript) from tool result preview lines",
+    ),
+    (
+        "codex-tool-rows.json",
+        "Strips program-appended muted key hint (^t to view transcript) from tool result preview lines",
     ),
 ];
 

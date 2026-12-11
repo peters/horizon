@@ -85,6 +85,7 @@ pub const fn stop_recovery_allowed_in_state(state: PanelAgentState) -> bool {
         PanelAgentState::QuestionOpen(_)
         | PanelAgentState::PermissionOpen(_)
         | PanelAgentState::OverlayOpen
+        | PanelAgentState::Starting
         | PanelAgentState::Exited
         | PanelAgentState::AlternateScreen => false,
     }
