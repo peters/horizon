@@ -348,6 +348,35 @@ fn find_embed_in_nodes<'a>(nodes: &'a [Node], target: u32, current: &mut u32) ->
     None
 }
 
+/// Call `visit` with the `embed_index` and the [`Embed`] of every embed inside `block`, in the
+/// order that [`find_block_embed_by_index`] counts.
+pub fn for_each_block_embed<'a>(block: &'a Block, mut visit: impl FnMut(u32, &'a Embed)) {
+    let (BlockBody::Person(nodes) | BlockBody::Agent(nodes)) = &block.body else {
+        return;
+    };
+    let mut current = 0u32;
+    visit_embeds_in_nodes(nodes, &mut current, &mut visit);
+}
+
+fn visit_embeds_in_nodes<'a>(nodes: &'a [Node], current: &mut u32, visit: &mut impl FnMut(u32, &'a Embed)) {
+    for node in nodes {
+        match node {
+            Node::Embed(embed) => {
+                let index = *current;
+                *current = current.saturating_add(1);
+                visit(index, embed);
+            }
+            Node::Quote(children) => visit_embeds_in_nodes(children, current, visit),
+            Node::List { items, .. } => {
+                for item in items {
+                    visit_embeds_in_nodes(&item.nodes, current, visit);
+                }
+            }
+            Node::Paragraph(_) | Node::Heading { .. } | Node::Code { .. } | Node::Table { .. } => {}
+        }
+    }
+}
+
 /// Find the 0-based depth-first pre-order `embed_index` of the first [`Embed`] matching `asset`
 /// inside `block`.
 #[must_use]
@@ -568,5 +597,12 @@ mod tests {
         assert_eq!(find_block_embed_by_index(&block, 1).map(|e| &e.asset), Some(&b));
         assert_eq!(find_block_embed_by_index(&block, 2).map(|e| &e.asset), Some(&c));
         assert!(find_block_embed_by_index(&block, 3).is_none());
+
+        let mut visited = Vec::new();
+        for_each_block_embed(&block, |index, embed| visited.push((index, &embed.asset)));
+        assert_eq!(visited, vec![(0, &a), (1, &b), (2, &c)]);
+        for (index, asset) in visited {
+            assert_eq!(find_block_embed_by_index(&block, index).map(|e| &e.asset), Some(asset));
+        }
     }
 }

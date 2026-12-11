@@ -8,6 +8,7 @@ use horizon_conversation::ConversationDocument;
 use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::{Panel, PanelId};
 
+use super::super::super::sync::file_download::{PendingSentFileAction, find_sent_file_embed};
 use super::images::{ConversationEmbedOpener, PanelConversationImageCache, local_panel_asset_roots};
 use crate::conversation_view::{ConversationAction, EmbedOpenPolicy, classify_nav_key, embed_open_disabled_reason};
 use crate::input::{KittyFunctionalKey, TerminalInputEvent};
@@ -15,19 +16,21 @@ use crate::terminal_widget::open_terminal_target;
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "routes conversation view actions through link, clipboard, and embed opener paths"
+    reason = "routes conversation view actions through link, clipboard, embed opener, and sent-file download paths"
 )]
 pub(super) fn handle_conversation_actions(
     ui: &Ui,
     panel: &Panel,
     actions: Vec<ConversationAction>,
     is_remote: bool,
+    remote_stream_epoch: u64,
     render_doc: &ConversationDocument,
     local_node_id: Option<&str>,
     image_caches: &HashMap<PanelId, PanelConversationImageCache>,
     image_worker: &ConversationImageWorker,
     embed_opener: &ConversationEmbedOpener,
-) {
+) -> Vec<PendingSentFileAction> {
+    let mut sent_file_actions = Vec::new();
     for action in actions {
         match action {
             ConversationAction::LinkClicked(url) => open_terminal_target(ui.ctx(), panel, &url),
@@ -47,9 +50,27 @@ pub(super) fn handle_conversation_actions(
                     let _ = image_worker.open_asset(asset, roots, Arc::clone(embed_opener));
                 }
             }
+            ConversationAction::EmbedDownloadRequested { block_id, ref asset }
+            | ConversationAction::EmbedDownloadCancelRequested { block_id, ref asset }
+            | ConversationAction::EmbedSavedOpenRequested { block_id, ref asset }
+            | ConversationAction::EmbedShowInFolderRequested { block_id, ref asset } => {
+                if is_remote
+                    && remote_stream_epoch > 0
+                    && let Some((embed_index, embed)) = find_sent_file_embed(render_doc, block_id, asset)
+                {
+                    sent_file_actions.push(PendingSentFileAction {
+                        action,
+                        stream_epoch: remote_stream_epoch,
+                        revision: render_doc.revision,
+                        embed_index,
+                        size_text: embed.fallback.clone(),
+                    });
+                }
+            }
             ConversationAction::ToolRunToggled { .. } | ConversationAction::QuestionOptionChosen { .. } => {}
         }
     }
+    sent_file_actions
 }
 
 fn is_conversation_nav_terminal_event(event: &TerminalInputEvent, filter_escape: bool) -> bool {

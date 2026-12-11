@@ -16,6 +16,9 @@ use horizon_core::sync::{AwayPictureContent, ConversationPictureClientHandle, Sy
 use horizon_core::{Panel, PanelId, PanelView, RepaintHook};
 
 use super::super::super::HorizonApp;
+use super::super::super::sync::file_download::{
+    ConversationFileDownloads, MirroredSentFilePainter, mirrored_sent_files_supported,
+};
 use super::super::remote_conversation_images::{
     RemoteConversationImageBackend, RemoteDocEmbedMap, reconcile_remote_doc_update,
 };
@@ -480,59 +483,29 @@ pub(super) fn show_conversation_list_with_images(
     frame_index: u64,
     remote_sync: Option<(&SyncSubscriber, &str, &str)>,
     remote_stream_epoch: u64,
+    sent_file_downloads: &ConversationFileDownloads,
     find_paint: Option<&mut FindPaint<'_>>,
     find_marks: Option<ScrollbarFindMarks<'_>>,
 ) -> ConversationViewOutput {
     if conversation_view.document_has_embeds_for_generation(render_doc, history_generation) {
         if let Some((sub, node_id, remote_panel_id)) = remote_sync {
-            if sub.hub_supports_conversation_pictures() && remote_stream_epoch > 0 {
-                if image_caches
-                    .get(&panel.id)
-                    .is_some_and(|c| !c.matches_remote(sub, node_id, remote_panel_id, remote_stream_epoch))
-                {
-                    image_caches.remove(&panel.id);
-                }
-                let img_state = image_caches.entry(panel.id).or_insert_with(|| {
-                    PanelConversationImageCache::new_remote(
-                        sub,
-                        node_id,
-                        remote_panel_id,
-                        remote_stream_epoch,
-                        render_doc,
-                        repaint_hook,
-                        frame_index,
-                    )
-                });
-                img_state.sync_remote_doc_if_changed(remote_stream_epoch, render_doc);
-                img_state.last_rendered_frame = frame_index;
-                conversation_view.show_with_embeds_and_find(
-                    ui,
-                    render_doc,
-                    conv_options,
-                    &mut img_state.cache,
-                    find_paint,
-                    find_marks,
-                )
-            } else {
-                // Home lacks `conversation-pictures-v1` or remote stream is not
-                // ready yet: paint the compact failed row with the typed reason
-                // instead of a bare resting placeholder.
-                image_caches.remove(&panel.id);
-                let reason = if sub.hub_supports_conversation_pictures() {
-                    ImageLoadFailure::StreamNotReady
-                } else {
-                    ImageLoadFailure::UnsupportedByHome
-                };
-                let mut painter = UnavailableEmbedPainter::new(reason, EmbedOpenPolicy::RemoteHomeOnly);
-                conversation_view.show_with_embeds_and_find(
-                    ui,
-                    render_doc,
-                    conv_options,
-                    &mut painter,
-                    find_paint,
-                    find_marks,
-                )
-            }
+            show_remote_conversation_list(
+                ui,
+                panel.id,
+                conversation_view,
+                render_doc,
+                conv_options,
+                image_caches,
+                repaint_hook,
+                frame_index,
+                sub,
+                node_id,
+                remote_panel_id,
+                remote_stream_epoch,
+                sent_file_downloads,
+                find_paint,
+                find_marks,
+            )
         } else if panel.terminal().is_some_and(horizon_core::Terminal::is_synced_mirror) {
             image_caches.remove(&panel.id);
             let mut painter =
@@ -585,5 +558,79 @@ pub(super) fn show_conversation_list_with_images(
             find_paint,
             find_marks,
         )
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "renders the mirrored conversation list with remote picture and sent-file painters without borrowing HorizonApp"
+)]
+fn show_remote_conversation_list(
+    ui: &mut Ui,
+    panel_id: PanelId,
+    conversation_view: &mut ConversationView,
+    render_doc: &ConversationDocument,
+    conv_options: ConversationViewOptions,
+    image_caches: &mut HashMap<PanelId, PanelConversationImageCache>,
+    repaint_hook: &RepaintHook,
+    frame_index: u64,
+    sub: &SyncSubscriber,
+    node_id: &str,
+    remote_panel_id: &str,
+    remote_stream_epoch: u64,
+    sent_file_downloads: &ConversationFileDownloads,
+    find_paint: Option<&mut FindPaint<'_>>,
+    find_marks: Option<ScrollbarFindMarks<'_>>,
+) -> ConversationViewOutput {
+    let files_supported = mirrored_sent_files_supported(Some((sub, node_id, remote_panel_id)), remote_stream_epoch);
+    if sub.hub_supports_conversation_pictures() && remote_stream_epoch > 0 {
+        if image_caches
+            .get(&panel_id)
+            .is_some_and(|c| !c.matches_remote(sub, node_id, remote_panel_id, remote_stream_epoch))
+        {
+            image_caches.remove(&panel_id);
+        }
+        let img_state = image_caches.entry(panel_id).or_insert_with(|| {
+            PanelConversationImageCache::new_remote(
+                sub,
+                node_id,
+                remote_panel_id,
+                remote_stream_epoch,
+                render_doc,
+                repaint_hook,
+                frame_index,
+            )
+        });
+        img_state.sync_remote_doc_if_changed(remote_stream_epoch, render_doc);
+        img_state.last_rendered_frame = frame_index;
+        let mut painter = MirroredSentFilePainter::new(
+            &mut img_state.cache,
+            sent_file_downloads,
+            panel_id,
+            remote_stream_epoch,
+            render_doc,
+            files_supported,
+        );
+        conversation_view.show_with_embeds_and_find(ui, render_doc, conv_options, &mut painter, find_paint, find_marks)
+    } else {
+        // Home lacks `conversation-pictures-v1` or remote stream is not
+        // ready yet: paint the compact failed row with the typed reason
+        // instead of a bare resting placeholder.
+        image_caches.remove(&panel_id);
+        let reason = if sub.hub_supports_conversation_pictures() {
+            ImageLoadFailure::StreamNotReady
+        } else {
+            ImageLoadFailure::UnsupportedByHome
+        };
+        let mut unavailable = UnavailableEmbedPainter::new(reason, EmbedOpenPolicy::RemoteHomeOnly);
+        let mut painter = MirroredSentFilePainter::new(
+            &mut unavailable,
+            sent_file_downloads,
+            panel_id,
+            remote_stream_epoch,
+            render_doc,
+            files_supported,
+        );
+        conversation_view.show_with_embeds_and_find(ui, render_doc, conv_options, &mut painter, find_paint, find_marks)
     }
 }

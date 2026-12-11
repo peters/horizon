@@ -331,41 +331,63 @@ fn render_local_agents_card(ui: &mut Ui, config: &mut Config) -> bool {
         );
 
         if config.features.conversation_view {
-            scope.setting_row(
-                ui,
-                "Keep a wide terminal in agent panels",
-                "An agent panel keeps a terminal of at least 120 columns and 30 rows. A narrow panel shows \
-                 the terminal smaller and scrolls sideways when the text would get too small. Turn this off \
-                 to resize the terminal with the panel.",
-                None,
-                40.0,
-                |ui| {
-                    let mut keep_wide = config.features.conversation_pty_width == ConversationPtyWidthMode::Fixed;
-                    if widgets::toggle_switch(ui, &mut keep_wide, "Keep a wide terminal in agent panels").changed() {
-                        config.features.conversation_pty_width = if keep_wide {
-                            ConversationPtyWidthMode::Fixed
-                        } else {
-                            ConversationPtyWidthMode::FollowPanel
-                        };
-                        changed = true;
-                    }
-                },
-            );
-
-            scope.setting_row(
-                ui,
-                "Show why strip",
-                "Show the session why strip above the conversation in agent panels.",
-                None,
-                40.0,
-                |ui| {
-                    changed |=
-                        widgets::toggle_switch(ui, &mut config.features.conversation_why_strip, "Show why strip")
-                            .changed();
-                },
-            );
+            changed |= render_conversation_view_sub_rows(ui, scope, config);
         }
     });
+    changed
+}
+
+fn render_conversation_view_sub_rows(ui: &mut Ui, scope: &mut widgets::CardScope, config: &mut Config) -> bool {
+    let mut changed = false;
+    scope.setting_row(
+        ui,
+        "Keep a wide terminal in agent panels",
+        "An agent panel keeps a terminal of at least 120 columns and 30 rows. A narrow panel shows \
+         the terminal smaller and scrolls sideways when the text would get too small. Turn this off \
+         to resize the terminal with the panel.",
+        None,
+        40.0,
+        |ui| {
+            let mut keep_wide = config.features.conversation_pty_width == ConversationPtyWidthMode::Fixed;
+            if widgets::toggle_switch(ui, &mut keep_wide, "Keep a wide terminal in agent panels").changed() {
+                config.features.conversation_pty_width = if keep_wide {
+                    ConversationPtyWidthMode::Fixed
+                } else {
+                    ConversationPtyWidthMode::FollowPanel
+                };
+                changed = true;
+            }
+        },
+    );
+
+    scope.setting_row(
+        ui,
+        "Show why strip",
+        "Show the session why strip above the conversation in agent panels.",
+        None,
+        40.0,
+        |ui| {
+            changed |=
+                widgets::toggle_switch(ui, &mut config.features.conversation_why_strip, "Show why strip").changed();
+        },
+    );
+
+    scope.setting_row(
+        ui,
+        "Save sent files automatically",
+        "Save files that an agent sends to Downloads/Horizon while the conversation is open. Pictures and \
+         files above 25 MB are not saved automatically.",
+        None,
+        40.0,
+        |ui| {
+            changed |= widgets::toggle_switch(
+                ui,
+                &mut config.features.conversation_auto_save_files,
+                "Save sent files automatically",
+            )
+            .changed();
+        },
+    );
     changed
 }
 

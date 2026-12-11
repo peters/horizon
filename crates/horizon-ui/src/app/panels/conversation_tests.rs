@@ -933,7 +933,7 @@ fn alternate_screen_round_trip_falls_back_to_terminal_and_restores_same_ids() {
         None
     );
     assert!(
-        find_text_rect(&out, "offset_minutes").is_some(),
+        find_text_rect(&out, "Oslo tide table").is_some() && find_text_rect(&out, "Copy").is_some(),
         "conversation body must render again after exiting alternate screen"
     );
     let ids_after: Vec<_> = app

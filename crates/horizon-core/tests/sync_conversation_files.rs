@@ -525,7 +525,7 @@ fn sync_conversation_files_end_to_end_transfers_and_refusals() {
     );
 }
 
-fn send_raw_chunk(ws: &mut RawWs, req_id: u64, sub_id: u64, seq: u32, data: Vec<u8>, last: bool, total_size: u64) {
+fn raw_chunk_message(req_id: u64, sub_id: u64, seq: u32, data: Vec<u8>, last: bool, total_size: u64) -> Message {
     let env = SyncEnvelope {
         payload: Some(EnvelopePayload::ConversationFileChunk(ConversationFileChunk {
             node_id: "node-1".into(),
@@ -539,7 +539,11 @@ fn send_raw_chunk(ws: &mut RawWs, req_id: u64, sub_id: u64, seq: u32, data: Vec<
             outcome: ConversationFileOutcome::Ok as i32,
         })),
     };
-    let _ = ws.send(Message::Binary(encode_envelope(&env).expect("enc").into()));
+    Message::Binary(encode_envelope(&env).expect("enc").into())
+}
+
+fn send_raw_chunk(ws: &mut RawWs, req_id: u64, sub_id: u64, seq: u32, data: Vec<u8>, last: bool, total_size: u64) {
+    let _ = ws.send(raw_chunk_message(req_id, sub_id, seq, data, last, total_size));
 }
 
 fn raw_home_start_request(
@@ -625,8 +629,10 @@ fn sync_conversation_files_hostile_home_pacing_wrong_total_and_disconnect() {
     // Case A: Home breaks pacing (seq 0 and seq 1 without waiting for ack) -> Refused.
     let (mut ws_a, h_a, rid_a, sid_a) =
         raw_home_start_request(&ws_url, &home_tok, &caps, &subscriber, true, req.clone());
-    send_raw_chunk(&mut ws_a, rid_a, sid_a, 0, vec![1, 2, 3, 4], false, 8);
-    send_raw_chunk(&mut ws_a, rid_a, sid_a, 1, vec![5, 6, 7, 8], true, 8);
+    // Both chunks leave in one socket write, so the acknowledgement of seq 0 cannot arrive between them.
+    let _ = ws_a.write(raw_chunk_message(rid_a, sid_a, 0, vec![1, 2, 3, 4], false, 8));
+    let _ = ws_a.write(raw_chunk_message(rid_a, sid_a, 1, vec![5, 6, 7, 8], true, 8));
+    let _ = ws_a.flush();
     assert_eq!(collect_transfer(&h_a), Err(ConversationFileFetchError::Refused));
     drop(ws_a);
 

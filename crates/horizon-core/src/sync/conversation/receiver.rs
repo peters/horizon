@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use horizon_conversation::{
     AssetRef, Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, MAX_LOADED_HISTORY_PAGES, Node,
@@ -14,6 +16,12 @@ use horizon_sync_protocol::{
 /// Label of the divider that the receiver puts where lines between the loaded older pages and the
 /// live tail are in no loaded part.
 pub const CONVERSATION_HISTORY_HOLE_LABEL: &str = "Some messages are not loaded here";
+/// Source of [`RemoteConversationSnapshot::full_generation`] values.
+///
+/// The counter is process-wide because the subscriber drops the state of a panel on an
+/// unsubscribe or a store change and makes a new one, while the home keeps the stream epoch.
+/// A view that remembers a generation must not see that value again for a later full document.
+static NEXT_FULL_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 /// Current conversation state held by an away device for one remote panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +53,10 @@ pub struct RemoteConversationSnapshot {
     pub loaded_history_rows: usize,
     /// Whether an older-history page request is currently in flight for this panel.
     pub loading_older: bool,
+    /// Identity of the latest accepted full document: `0` before the first one, and a value
+    /// that no other full document of this process has, also across receiver states.
+    pub full_generation: u64,
+    pub unobserved_since: Option<Instant>,
 }
 
 #[derive(Clone, Debug)]
@@ -89,6 +101,8 @@ pub struct RemoteConversationState {
     has_more_above: bool,
     unloaded_older_rows: u32,
     history_reassembler: ConversationHistoryPageReassembler,
+    full_generation: u64,
+    unobserved_since: Option<Instant>,
 }
 
 impl Default for RemoteConversationState {
@@ -117,6 +131,8 @@ impl RemoteConversationState {
             has_more_above: false,
             unloaded_older_rows: 0,
             history_reassembler: ConversationHistoryPageReassembler::new(),
+            full_generation: 0,
+            unobserved_since: None,
         }
     }
 
@@ -140,6 +156,8 @@ impl RemoteConversationState {
             unloaded_older_rows: self.unloaded_older_rows as usize,
             loaded_history_rows: (self.tail_loaded_rows as usize).saturating_add(older_rows),
             loading_older,
+            full_generation: self.full_generation,
+            unobserved_since: self.unobserved_since,
         }
     }
 
@@ -372,6 +390,20 @@ impl RemoteConversationState {
         self.reassembler.buffered_blocks()
     }
 
+    /// Record the arrival time of the oldest accepted revision not yet observed by the view.
+    pub fn note_applied(&mut self, now: Instant) {
+        if self.unobserved_since.is_none() {
+            self.unobserved_since = Some(now);
+        }
+    }
+
+    /// Clear `unobserved_since` only when the held document still matches `(stream_epoch, revision)`.
+    pub fn mark_observed(&mut self, stream_epoch: u64, revision: u64) {
+        if self.stream_epoch() == stream_epoch && self.last_revision() == revision {
+            self.unobserved_since = None;
+        }
+    }
+
     /// Discard any in-progress multi-chunk full-document assembly without disturbing the
     /// committed document or fallback state.
     pub fn clear_partial_full(&mut self) {
@@ -471,6 +503,7 @@ impl RemoteConversationState {
         } else {
             self.rebuild_composed_doc();
         }
+        self.full_generation = NEXT_FULL_GENERATION.fetch_add(1, Ordering::Relaxed);
         Ok(true)
     }
 
@@ -616,6 +649,7 @@ impl RemoteConversationState {
         self.has_more_above = false;
         self.unloaded_older_rows = 0;
         self.history_generation = self.history_generation.saturating_add(1);
+        self.unobserved_since = None;
         self.status = RemoteConversationStatus::Fallback(reason);
     }
 }
@@ -1637,5 +1671,107 @@ mod tests {
             [(49_800, false), (49_900, true), (50_000, false)],
             "the dropped page leaves a hole from line 49900, so a divider must mark it"
         );
+    }
+
+    #[test]
+    fn receiver_tracks_full_generation_and_observation_timestamps() {
+        use std::time::Duration;
+
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_secs(1);
+        let t2 = t0 + Duration::from_secs(2);
+
+        let mut rx = RemoteConversationState::new();
+        let initial = rx.snapshot();
+        assert_eq!(initial.full_generation, 0);
+        assert_eq!(initial.unobserved_since, None);
+
+        let doc_r2 = ConversationDocument {
+            has_conversation_form: true,
+            blocks: vec![],
+            status: None,
+            revision: 2,
+            agent_sent_files: Vec::new(),
+            permission_prompt: None,
+        };
+        let chunks_r2 = conversation_full_chunks_from_document("n1", "p1", 0, 10, &doc_r2).expect("chunks r2");
+        assert!(rx.apply_full(chunks_r2[0].clone()).expect("apply full r2"));
+        rx.note_applied(t0);
+        let snap = rx.snapshot();
+        let first_generation = snap.full_generation;
+        assert_ne!(first_generation, 0);
+        assert_eq!(snap.unobserved_since, Some(t0));
+
+        // Duplicate / stale full of the same epoch is dropped and does not change full_generation.
+        let doc_r1 = ConversationDocument {
+            revision: 1,
+            ..doc_r2.clone()
+        };
+        let chunks_r1 = conversation_full_chunks_from_document("n1", "p1", 0, 10, &doc_r1).expect("chunks r1");
+        assert!(!rx.apply_full(chunks_r1[0].clone()).expect("stale full"));
+        assert!(!rx.apply_full(chunks_r2[0].clone()).expect("dup full"));
+        assert_eq!(rx.snapshot().full_generation, first_generation);
+
+        // note_applied keeps the oldest unobserved timestamp until observed.
+        let delta_r3 = ConversationDelta {
+            node_id: "n1".into(),
+            panel_id: "p1".into(),
+            subscriber_id: 0,
+            base_revision: 2,
+            revision: 3,
+            removed_block_ids: Vec::new(),
+            upsert_blocks: Vec::new(),
+            status: None,
+            stream_epoch: 10,
+            agent_sent_files: None,
+            ..Default::default()
+        };
+        assert_eq!(rx.apply_delta(delta_r3).expect("delta r3"), DeltaApplyOutcome::Applied);
+        rx.note_applied(t1);
+        let snap = rx.snapshot();
+        assert_eq!(snap.full_generation, first_generation);
+        assert_eq!(snap.unobserved_since, Some(t0));
+
+        // mark_observed ignores mismatched epoch or revision and clears only on exact match.
+        rx.mark_observed(9, 3);
+        assert_eq!(rx.snapshot().unobserved_since, Some(t0));
+        rx.mark_observed(10, 2);
+        assert_eq!(rx.snapshot().unobserved_since, Some(t0));
+        rx.mark_observed(10, 3);
+        assert_eq!(rx.snapshot().unobserved_since, None);
+
+        // Next accepted full (new epoch or higher revision) gets a new full_generation and a fresh timestamp.
+        let chunks_ep11 = conversation_full_chunks_from_document("n1", "p1", 0, 11, &doc_r1).expect("chunks ep11");
+        assert!(rx.apply_full(chunks_ep11[0].clone()).expect("apply full ep11"));
+        rx.note_applied(t2);
+        let snap = rx.snapshot();
+        assert!(snap.full_generation > first_generation);
+        assert_eq!(snap.unobserved_since, Some(t2));
+    }
+
+    #[test]
+    fn full_generation_does_not_repeat_across_receiver_states() {
+        let doc = ConversationDocument {
+            has_conversation_form: true,
+            blocks: vec![],
+            status: None,
+            revision: 2,
+            agent_sent_files: Vec::new(),
+            permission_prompt: None,
+        };
+        let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 10, &doc).expect("chunks");
+
+        let mut first = RemoteConversationState::new();
+        assert!(first.apply_full(chunks[0].clone()).expect("first full"));
+        let first_generation = first.snapshot().full_generation;
+
+        // A new state of the same panel gets the same epoch and revision from the home.
+        let mut second = RemoteConversationState::new();
+        assert_eq!(second.snapshot().full_generation, 0);
+        assert!(second.apply_full(chunks[0].clone()).expect("second full"));
+        let second_generation = second.snapshot().full_generation;
+
+        assert_ne!(second_generation, 0);
+        assert_ne!(second_generation, first_generation);
     }
 }

@@ -1109,6 +1109,18 @@ impl GalleryApp {
                 ConversationAction::EmbedOpenRequested { asset, .. } => {
                     self.last_action = format!("EmbedOpenRequested({})", asset.as_str());
                 }
+                ConversationAction::EmbedDownloadRequested { asset, .. } => {
+                    self.last_action = format!("EmbedDownloadRequested({})", asset.as_str());
+                }
+                ConversationAction::EmbedDownloadCancelRequested { asset, .. } => {
+                    self.last_action = format!("EmbedDownloadCancelRequested({})", asset.as_str());
+                }
+                ConversationAction::EmbedSavedOpenRequested { asset, .. } => {
+                    self.last_action = format!("EmbedSavedOpenRequested({})", asset.as_str());
+                }
+                ConversationAction::EmbedShowInFolderRequested { asset, .. } => {
+                    self.last_action = format!("EmbedShowInFolderRequested({})", asset.as_str());
+                }
             }
         }
     }

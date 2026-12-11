@@ -15,6 +15,7 @@ use horizon_core::picture::valid_picture_dims;
 
 use crate::theme;
 
+use super::embed_download::format_byte_size;
 use super::style::{self, ConversationMetrics};
 use super::why_strip::single_line_elide_job;
 use super::{ConversationAction, EmbedPainter, exact_clicked, exact_hovered};
@@ -847,21 +848,6 @@ fn embed_open_button(ui: &mut Ui, font: FontId, policy: EmbedOpenPolicy) -> bool
             let _ = response.on_hover_text(reason);
             false
         }
-    }
-}
-
-fn format_byte_size(bytes: u64) -> String {
-    const KIB: u64 = 1024;
-    const MIB: u64 = 1024 * 1024;
-    if bytes >= MIB {
-        #[allow(clippy::cast_precision_loss)]
-        let mb = (bytes as f64) / (MIB as f64);
-        format!("{mb:.1} MB")
-    } else if bytes >= KIB {
-        let kb = (bytes + KIB / 2) / KIB;
-        format!("{kb} kB")
-    } else {
-        format!("{bytes} B")
     }
 }
 

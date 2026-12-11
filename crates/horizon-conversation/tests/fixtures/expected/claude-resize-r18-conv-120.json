@@ -1105,29 +1105,8 @@
       "kind": "agent",
       "paragraphs": [
         {
-          "rows": [
-            {
-              "marker": null,
-              "runs": [
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "/model"
-                },
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": " "
-                },
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "/effort"
-                }
-              ]
-            }
-          ],
-          "text": "/model /effort"
+          "rows": null,
+          "text": "⁣/model\n⁣/effort"
         }
       ]
     },
@@ -1431,29 +1410,8 @@
       "kind": "agent",
       "paragraphs": [
         {
-          "rows": [
-            {
-              "marker": null,
-              "runs": [
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "/model"
-                },
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": " "
-                },
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "/effort"
-                }
-              ]
-            }
-          ],
-          "text": "/model /effort"
+          "rows": null,
+          "text": "⁣/model\n⁣/effort"
         }
       ]
     },

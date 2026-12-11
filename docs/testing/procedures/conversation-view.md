@@ -1180,6 +1180,31 @@ board for the run before and the run after.
   document, worker resubmission tracks the document identity value rather than
   its memory address, so the counter, scope chips, scrollbar marks, and `Enter`
   navigation follow the new blocks.
+- **CV-95** Examine fenced and syntax-colored code blocks from first line to
+  last line (`CONV-91`):
+  1. Run
+     `cargo nextest run --locked -p horizon-conversation --test code_fence_first_line`.
+     Result: all 13 tests pass.
+  2. Start the candidate binary on an isolated desktop with a private home and
+     an agent session in the synthetic `tide-pool` folder.
+  3. Ask the agent for code blocks covering:
+     - a `///` doc comment first line in Rust with a blank line inside and a
+       lone closing `}` before prose,
+     - a `//` comment first line in Rust,
+     - a `#` comment first line in Python and a multi-line call ending with a
+       lone `)`,
+     - a blank first line in Rust and a Lua function ending with `end`.
+     Result: every line from the first line through the closing line renders
+     inside its one code card during streaming and after the reply ends, and
+     the prose paragraph after the blank line renders below the card.
+  4. Switch the panel to **Terminal** view, then switch back to
+     **Conversation** view.
+     Result: every first line, interior blank line, and closing line stays
+     inside its code card.
+  5. Close Horizon normally and start Horizon again on the same session.
+     Result: every code card stays complete from first line to last line in the
+     restored view.
+
 - **CV-98** Open the find bar on a Conversation view panel that contains a
   closed run of 3 tool calls with 3 matches for `hash`, a run with no match, a
   background notice with `hash` in its result, and a run with a long list of

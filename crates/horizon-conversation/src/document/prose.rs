@@ -812,8 +812,9 @@ fn clamp_sgr_tokens(tokens: &[CodeToken], text: &str) -> Vec<CodeToken> {
 /// Markdown fence delimiter line (` ```lang ` or ` ~~~lang `). Never guesses a
 /// language from code content.
 fn extract_explicit_fence(code: &str) -> (Option<&str>, &str) {
-    let Some((first_line, rest)) = code.split_once('\n') else {
-        return (None, code);
+    let (first_line, rest_opt) = match code.split_once('\n') {
+        Some((first, rest)) => (first, Some(rest)),
+        None => (code, None),
     };
     let trimmed_first = first_line.trim();
     let Some(fence_ch) = trimmed_first.chars().next().filter(|&ch| ch == '`' || ch == '~') else {
@@ -828,6 +829,9 @@ fn extract_explicit_fence(code: &str) -> (Option<&str>, &str) {
         return (None, code);
     }
     let language = info.split_whitespace().next().filter(|s| !s.is_empty());
+    let Some(rest) = rest_opt else {
+        return (language, "");
+    };
 
     let body = if let Some((before_last, last_line)) = rest.rsplit_once('\n') {
         if is_closing_fence(last_line, fence_ch, fence_len) {

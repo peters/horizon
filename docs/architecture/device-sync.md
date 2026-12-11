@@ -1283,9 +1283,40 @@ files on failure, cancel, or drop, and removes stale regular part files older
 than one day (at most 64 entries) on start. `ConversationFileAutoSaveState`
 decides `SaveAutomatically`, `OfferDownload`, or `NoSupport` with no I/O,
 enforcing per-epoch `(asset, size)` deduplication and per-panel run limits of
-20 files and 256 MiB across at most 256 tracked panels. Nothing in `horizon-ui`
-calls the save engine yet; Conversation UI rows and the setting are a later
-change.
+20 files and 256 MiB across at most 256 tracked panels.
+
+In `horizon-ui`, `crates/horizon-ui/src/conversation_view/embed_download.rs`
+renders the downloadable sent-file row and
+`crates/horizon-ui/src/app/sync/file_download/` owns the away-side row state
+map keyed by `(panel_id, stream_epoch, asset_text, size_text)` (bounded to 64
+rows per panel and 512 total, dropping the oldest non-running row when full;
+panel close, stream epoch change, and unsubscribe cancel running saves and drop
+the panel's rows). A non-picture sent-file row shows **Download** only on a
+mirrored panel when the home declares `conversation-files-v1` and the away
+device holds `DeviceRole::Full`; older homes, lower roles, and local panels
+render the base row unchanged. Clicking **Download** requests up to
+`MAX_CONVERSATION_FILE_BYTES` (`256 MiB`) and saves into `Downloads/Horizon`.
+Row state lives in memory for the current run of the app and resets to Ready
+after a restart. Clicking **Open** or **Show in folder** checks existence and
+invokes `horizon_core::open_url` on a worker thread off the UI thread.
+
+When `features.conversation_auto_save_files` (default `true`, toggled in
+**Settings > Agents** as **Save sent files automatically**) is on, a mirrored
+Conversation panel also saves newly arrived non-picture agent-sent files up to
+`CONVERSATION_FILE_AUTO_SAVE_MAX_BYTES` (`25 MiB`) automatically while the view
+is open. `RemoteConversationState` tracks `full_generation` and
+`unobserved_since`. The generation comes from a process-wide counter, so a
+panel that leaves the subscription set and comes back gets a new value for
+its next full document, also when the home keeps the stream epoch.
+`AutoSaveTracker` (`file_download/auto.rs`) baselines
+each full document (older rows keep **Download**), returns immediately on
+unchanged revisions, and promotes unseen tail-block sent-file rows only when
+painted within `AUTO_SAVE_LIVE_WINDOW` (`2 s`). Each candidate passes through
+`ConversationFileAutoSaveState::decide` (`20` files and `256 MiB` per panel in
+a run, with `record_auto_save_bytes` called at `Saved`), uses the shared
+request builder with `max_bytes = 25 MiB`, fails quietly back to Ready with
+**Download** (updating the Ready size label when `TooLarge` reports the real
+size), and never opens or runs a file automatically.
 
 ## Consequences
 

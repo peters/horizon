@@ -35,8 +35,8 @@ pub(crate) const G3_EXTRA_CORE_FILES: &[&str] = &["crates/horizon-core/src/panel
 /// Raw-spawn hits of the registry file itself: `(site, hits)`.
 pub(crate) const REGISTRY_SPAWN_SITES: &[(&str, usize)] = &[("fn spawn_named", 2)];
 
-pub(crate) const G1_ALLOWLIST_EXPECTED_LEN: usize = 38;
-pub(crate) const G1_ALLOWLIST_EXPECTED_HITS: usize = 63;
+pub(crate) const G1_ALLOWLIST_EXPECTED_LEN: usize = 39;
+pub(crate) const G1_ALLOWLIST_EXPECTED_HITS: usize = 65;
 
 /// Raw thread starts in the guarded UI files that are not yet on the
 /// registry: `(file, site, hits, reason)`.
@@ -190,6 +190,12 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
         "impl AwayUiController / fn poll_saved_home_probes",
         2,
         "Device Sync away saved-home probe (sync subsystem; PR 3)",
+    ),
+    (
+        "crates/horizon-ui/src/app/sync/file_download/handle.rs",
+        "fn default_open_dispatcher",
+        2,
+        "Device Sync away saved sent-file existence check and opener worker",
     ),
     (
         "crates/horizon-ui/src/app/sync/file_open.rs",
@@ -833,8 +839,8 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 198;
-pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 333;
+pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 200;
+pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 337;
 
 /// Wall-clock hits in the G3-guarded files that are not periodic starters of
 /// ticketed work: `(file, site, hits, reason)`. A periodic starter migrates to
@@ -1787,6 +1793,18 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
         "fn effective_prompt_detail_for_publish",
         4,
         "sync outbound prompt-detail republish rate limit",
+    ),
+    (
+        "crates/horizon-ui/src/app/sync/file_download/auto.rs",
+        "impl AutoSaveTracker / fn observe",
+        2,
+        "2 s live-observation age check for automatic sent-file save",
+    ),
+    (
+        "crates/horizon-ui/src/app/sync/file_download/mod.rs",
+        "impl ConversationFileDownloads / fn poll",
+        2,
+        "4 s expiry of missing-file notice after clicking Open on a removed saved file",
     ),
     (
         "crates/horizon-ui/src/app/sync/file_open.rs",
