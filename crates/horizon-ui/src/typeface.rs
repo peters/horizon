@@ -58,6 +58,17 @@ pub(crate) fn format(font: &FontId, color: Color32, weight: Weight) -> TextForma
     }
 }
 
+/// The text format of `font` in `color` at `weight`, with the `opsz` axis set
+/// from the font size (clamped to the bundled UI face's 14 to 32 range).
+pub(crate) fn format_optical(font: &FontId, color: Color32, weight: Weight) -> TextFormat {
+    TextFormat {
+        font_id: font.clone(),
+        color,
+        coords: VariationCoords::new([(b"wght", weight.wght()), (b"opsz", font.size.clamp(14.0, 32.0))]),
+        ..TextFormat::default()
+    }
+}
+
 #[derive(Clone)]
 struct FontAtlasSentinel {
     pass_nr: u64,
@@ -105,10 +116,11 @@ pub(crate) fn font_atlas_epoch(ctx: &egui::Context) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use egui::text::LayoutJob;
+    use egui::epaint::text::VariationCoords;
+    use egui::text::{LayoutJob, TextFormat};
     use egui::{Color32, FontId};
 
-    use super::{Weight, format};
+    use super::{Weight, format, format_optical};
     use crate::app::bootstrap::configure_fonts;
     use crate::test_egui::DiscardTextures as _;
 
@@ -170,6 +182,61 @@ mod tests {
         assert_ne!(
             regular_picture.min, bold_picture.min,
             "the two weights should be rasterised apart, not share one atlas slot"
+        );
+    }
+
+    #[test]
+    fn format_optical_sets_wght_and_clamped_opsz() {
+        for (size, expected_opsz) in [(10.0, 14.0), (14.0, 14.0), (27.0, 27.0), (48.0, 32.0)] {
+            let fmt = format_optical(&FontId::proportional(size), Color32::WHITE, Weight::Bold);
+            let axes = fmt.coords.as_ref();
+            assert_eq!(axes.len(), 2);
+            assert_eq!(&axes[0].0.to_be_bytes(), b"wght");
+            assert!((axes[0].1 - Weight::Bold.wght()).abs() < f32::EPSILON);
+            assert_eq!(&axes[1].0.to_be_bytes(), b"opsz");
+            assert!((axes[1].1 - expected_opsz).abs() < f32::EPSILON);
+        }
+    }
+
+    /// Two coordinates (`wght` and `opsz`) in one `VariationCoords` both reach
+    /// the rasteriser: `opsz` 14 and `opsz` 32 at the same size and weight draw
+    /// different glyph pictures in the atlas.
+    #[test]
+    fn a_different_optical_size_draws_other_glyph_pictures() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(configure_fonts());
+
+        let layout_with_opsz = |opsz: f32| -> std::sync::Arc<egui::Galley> {
+            let fmt = TextFormat {
+                font_id: FontId::proportional(24.0),
+                color: Color32::WHITE,
+                coords: VariationCoords::new([(b"wght", Weight::Bold.wght()), (b"opsz", opsz)]),
+                ..TextFormat::default()
+            };
+            let job = LayoutJob::single_section("Hamburgefonstiv".to_owned(), fmt);
+            let mut galley = None;
+            let _ = ctx
+                .run_ui(egui::RawInput::default(), |ui| {
+                    galley = Some(ui.painter().layout_job(job.clone()));
+                })
+                .discard_textures();
+            galley.expect("one frame")
+        };
+
+        let text_opsz = layout_with_opsz(14.0);
+        let display_opsz = layout_with_opsz(32.0);
+
+        let text_picture = text_opsz.rows[0].row.glyphs[1].uv_rect;
+        let display_picture = display_opsz.rows[0].row.glyphs[1].uv_rect;
+        assert_ne!(
+            text_picture.min, display_picture.min,
+            "the two optical sizes should be rasterised apart, not share one atlas slot"
+        );
+        let text_ink = text_opsz.rows[0].visuals.mesh_bounds;
+        let display_ink = display_opsz.rows[0].visuals.mesh_bounds;
+        assert_ne!(
+            text_ink, display_ink,
+            "opsz 14 and opsz 32 should produce different glyph geometry: {text_ink:?} vs {display_ink:?}"
         );
     }
 

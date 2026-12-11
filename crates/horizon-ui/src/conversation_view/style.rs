@@ -10,8 +10,20 @@ use horizon_conversation::TokenClass;
 
 use crate::theme::{self, ResolvedTheme};
 
-/// Maximum width of the centered reading column at 100 % zoom (logical points).
-pub const MAX_COLUMN_WIDTH: f32 = 720.0;
+/// Reading column width in em of the body size.
+pub const COLUMN_EM: f32 = 40.0;
+
+/// Horizontal scroll padding on each side, in em of the body size.
+pub const SIDE_PAD_EM: f32 = 1.5;
+
+/// Minimum automatic body text size in points.
+pub const AUTO_BODY_MIN: f32 = 15.0;
+
+/// Maximum automatic body text size in points.
+pub const AUTO_BODY_MAX: f32 = 18.0;
+
+/// Body size that the `N * metrics.zoom` literals were drawn for.
+pub const DESIGN_BODY: f32 = 14.0;
 
 /// Minimum allowed zoom factor for conversation rendering.
 pub const MIN_ZOOM: f32 = 0.25;
@@ -47,13 +59,25 @@ pub struct TextLayout {
     pub column_width: f32,
 }
 
+/// The body size for a view `view_width` points wide, before the text size of the panel.
+#[must_use]
+pub fn auto_body_size(view_width: f32) -> f32 {
+    if !view_width.is_finite() {
+        return AUTO_BODY_MIN;
+    }
+    (view_width / (COLUMN_EM + 2.0 * SIDE_PAD_EM))
+        .floor()
+        .clamp(AUTO_BODY_MIN, AUTO_BODY_MAX)
+}
+
 /// Compute the body size and reading column geometry for `view_width` and `text_factor`.
 #[must_use]
 pub fn text_layout(view_width: f32, text_factor: f32) -> TextLayout {
-    let zoom = clamp_zoom(text_factor);
-    let body_size = 14.0 * zoom;
-    let side_pad = 20.0 * zoom;
-    let max_column_width = MAX_COLUMN_WIDTH * zoom;
+    let factor = clamp_zoom(text_factor);
+    let body_size = (auto_body_size(view_width) * factor * 2.0).round() / 2.0;
+    let zoom = body_size / DESIGN_BODY;
+    let side_pad = SIDE_PAD_EM * body_size;
+    let max_column_width = COLUMN_EM * body_size;
     let finite_width = if view_width.is_finite() { view_width } else { 0.0 };
     let column_width = (finite_width - 2.0 * side_pad).max(80.0).min(max_column_width);
     TextLayout {
@@ -65,9 +89,10 @@ pub fn text_layout(view_width: f32, text_factor: f32) -> TextLayout {
     }
 }
 
-/// Zoom-scaled metrics and resolved colors for one frame of conversation rendering.
+/// View-scaled metrics and resolved colors for one frame of conversation rendering.
 #[derive(Clone, Copy, Debug)]
 pub struct ConversationMetrics {
+    /// `body_size / DESIGN_BODY` (`14.0`): the factor for `N * metrics.zoom` literals.
     pub zoom: f32,
     pub picture_scale: f32,
     pub theme: ResolvedTheme,
@@ -118,6 +143,8 @@ impl ConversationMetrics {
         let layout = text_layout(view_width, picture_scale);
         let z = layout.zoom;
         let body_size = layout.body_size;
+        let em = |v: f32| v * body_size;
+        let code_size = em(0.78);
         Self {
             zoom: z,
             picture_scale,
@@ -127,32 +154,32 @@ impl ConversationMetrics {
             scroll_pad_top: 18.0 * z,
             scroll_pad_x: layout.side_pad,
             scroll_pad_bottom: 10.0 * z,
-            block_gap: 14.0 * z,
-            node_gap: 10.0 * z,
+            block_gap: em(1.1),
+            node_gap: em(0.75),
             body_size,
-            body_line_height: body_size * 1.6,
-            person_line_height: body_size * 1.5,
+            body_line_height: em(1.6),
+            person_line_height: em(1.5),
             person_max_width_ratio: 0.85,
-            bubble_radius: scale_u8(12.0, z),
-            bubble_pad_x: scale_i8(14.0, z),
-            bubble_pad_y: scale_i8(10.0, z),
-            block_radius: scale_u8(10.0, z),
+            bubble_radius: scale_u8(em(1.0), 1.0),
+            bubble_pad_x: scale_i8(em(0.95), 1.0),
+            bubble_pad_y: scale_i8(em(0.6), 1.0),
+            block_radius: scale_u8(em(0.67), 1.0),
             card_radius: scale_u8(12.0, z),
             chip_radius: scale_u8(8.0, z),
-            code_size: 12.5 * z,
-            code_line_height: 12.5 * 1.5 * z,
-            code_header_height: 28.0 * z,
-            inline_code_size: body_size * 0.88,
-            table_text_size: 13.0 * z,
+            code_size,
+            code_line_height: code_size * 1.6,
+            code_header_height: em(1.9),
+            inline_code_size: em(0.86),
+            table_text_size: em(0.9),
             table_cell_pad_x: 12.0 * z,
-            table_cell_pad_y: 7.0 * z,
-            list_indent: 22.0 * z,
-            list_item_gap: 4.0 * z,
+            table_cell_pad_y: em(0.5),
+            list_indent: em(1.45),
+            list_item_gap: em(0.3),
             task_checkbox_size: 15.0 * z,
             task_gap: 9.0 * z,
             quote_bar_width: (3.0 * z).max(1.5),
             quote_pad_left: 12.0 * z,
-            tool_summary_height: 30.0 * z,
+            tool_summary_height: em(1.75),
             tool_row_min_height: 32.0 * z,
             question_option_min_height: 32.0 * z,
             status_height: 28.0 * z,
@@ -184,15 +211,36 @@ impl ConversationMetrics {
 
     #[must_use]
     pub fn heading_font(&self, level: u8) -> FontId {
-        let base = match level {
-            1 => 20.0,
-            2 => 18.0,
-            3 => 16.0,
-            4 => 15.0,
-            5 => 14.0,
-            _ => 13.5,
+        let factor = match level {
+            1 => 1.5,
+            2 => 1.25,
+            3 => 1.1,
+            _ => 1.0,
         };
-        FontId::proportional(base * self.zoom)
+        FontId::proportional(self.body_size * factor)
+    }
+
+    #[must_use]
+    pub fn heading_line_height(&self, level: u8) -> f32 {
+        let font_size = self.heading_font(level).size;
+        let factor = match level {
+            1 => 1.25,
+            2 => 1.3,
+            3 => 1.4,
+            _ => 1.5,
+        };
+        font_size * factor
+    }
+
+    #[must_use]
+    pub fn heading_space_above(&self, level: u8) -> f32 {
+        let factor = match level {
+            1 => 0.95,
+            2 => 0.85,
+            3 => 0.7,
+            _ => 0.55,
+        };
+        self.body_size * factor
     }
 
     #[must_use]
@@ -344,42 +392,92 @@ pub fn scale_i8(base: f32, zoom: f32) -> i8 {
 
 #[cfg(test)]
 mod tests {
-    use super::{ConversationMetrics, MAX_COLUMN_WIDTH, muted_text, text_layout};
+    use super::{
+        AUTO_BODY_MAX, AUTO_BODY_MIN, COLUMN_EM, ConversationMetrics, DESIGN_BODY, SIDE_PAD_EM, auto_body_size,
+        muted_text, text_layout,
+    };
     use crate::test_egui::with_theme;
     use crate::theme::{self, ResolvedTheme};
 
     #[test]
-    fn text_layout_matches_current_column_and_handles_non_finite_width() {
-        let narrow = text_layout(476.0, 1.0);
-        assert_eq!(narrow.body_size, 14.0);
-        assert_eq!(narrow.zoom, 1.0);
-        assert_eq!(narrow.side_pad, 20.0);
-        assert_eq!(narrow.max_column_width, MAX_COLUMN_WIDTH);
-        assert_eq!(narrow.column_width, 436.0);
+    fn auto_body_size_steps_monotone_and_non_finite() {
+        assert_eq!(auto_body_size(476.0), 15.0);
+        assert_eq!(auto_body_size(687.0), 15.0);
+        assert_eq!(auto_body_size(688.0), 16.0);
+        assert_eq!(auto_body_size(730.0), 16.0);
+        assert_eq!(auto_body_size(731.0), 17.0);
+        assert_eq!(auto_body_size(773.0), 17.0);
+        assert_eq!(auto_body_size(774.0), 18.0);
+        assert_eq!(auto_body_size(1816.0), 18.0);
 
-        let medium = text_layout(700.0, 1.0);
-        assert_eq!(medium.column_width, 660.0);
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -100.0, 0.0] {
+            assert_eq!(auto_body_size(bad), AUTO_BODY_MIN);
+        }
 
-        let wide = text_layout(1280.0, 1.0);
-        assert_eq!(wide.column_width, MAX_COLUMN_WIDTH);
-
-        let tiny = text_layout(60.0, 1.0);
-        assert_eq!(tiny.column_width, 80.0);
-
-        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            let layout = text_layout(bad, 1.0);
-            assert_eq!(layout.column_width, 80.0);
+        let mut prev = AUTO_BODY_MIN;
+        for w in 0..=2400_u16 {
+            let size = auto_body_size(f32::from(w));
+            assert!(size >= prev, "width {w}: body size decreased from {prev} to {size}");
+            assert!((AUTO_BODY_MIN..=AUTO_BODY_MAX).contains(&size));
+            prev = size;
         }
     }
 
     #[test]
-    fn for_view_populates_column_width_and_picture_scale() {
-        let m = ConversationMetrics::for_view(476.0, 1.0, ResolvedTheme::Dark);
-        assert_eq!(m.column_width, 436.0);
+    fn text_layout_matches_design_table_and_column_never_exceeds_view_less_padding() {
+        for (width, expected_body, expected_col) in [
+            (476.0_f32, 15.0_f32, 431.0_f32),
+            (700.0, 16.0, 640.0),
+            (740.0, 17.0, 680.0),
+            (936.0, 18.0, 720.0),
+            (1816.0, 18.0, 720.0),
+        ] {
+            let layout = text_layout(width, 1.0);
+            assert_eq!(layout.body_size, expected_body, "width={width}");
+            assert_eq!(layout.zoom, expected_body / DESIGN_BODY, "width={width}");
+            assert_eq!(layout.side_pad, SIDE_PAD_EM * expected_body, "width={width}");
+            assert_eq!(layout.max_column_width, COLUMN_EM * expected_body, "width={width}");
+            assert_eq!(layout.column_width, expected_col, "width={width}");
+        }
+
+        let tiny = text_layout(60.0, 1.0);
+        assert_eq!(tiny.body_size, 15.0);
+        assert_eq!(tiny.column_width, 80.0);
+
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let layout = text_layout(bad, 1.0);
+            assert_eq!(layout.body_size, AUTO_BODY_MIN);
+            assert_eq!(layout.column_width, 80.0);
+        }
+
+        for w in 150..=2400_u16 {
+            let width = f32::from(w);
+            let layout = text_layout(width, 1.0);
+            assert!(
+                layout.column_width <= width - 2.0 * layout.side_pad + 1e-4,
+                "width={width}: column {} exceeded view less padding {}",
+                layout.column_width,
+                width - 2.0 * layout.side_pad
+            );
+            assert!(layout.column_width <= layout.max_column_width + 1e-4);
+        }
+    }
+
+    #[test]
+    fn for_view_populates_em_scale_and_picture_scale() {
+        let m = ConversationMetrics::for_view(936.0, 1.0, ResolvedTheme::Dark);
+        assert_eq!(m.body_size, 18.0);
+        assert_eq!(m.column_width, 720.0);
         assert_eq!(m.max_column_width, 720.0);
-        assert_eq!(m.scroll_pad_x, 20.0);
+        assert_eq!(m.scroll_pad_x, 27.0);
         assert_eq!(m.picture_scale, 1.0);
-        assert_eq!(m.zoom, 1.0);
+        assert!((m.zoom - 18.0 / 14.0).abs() < 1e-6);
+        assert!((m.heading_font(1).size - 27.0).abs() < 1e-4);
+        assert!((m.heading_line_height(1) - 27.0 * 1.25).abs() < 1e-4);
+        assert!((m.heading_space_above(1) - 18.0 * 0.95).abs() < 1e-4);
+        assert!((m.code_size - 18.0 * 0.78).abs() < 1e-4);
+        assert!((m.code_line_height - 18.0 * 0.78 * 1.6).abs() < 1e-4);
+        assert!((m.inline_code_size - 18.0 * 0.86).abs() < 1e-4);
 
         // embed_image_box_size scales by picture_scale, not zoom.
         let mut diverged = m;

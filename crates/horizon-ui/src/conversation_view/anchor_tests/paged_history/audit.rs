@@ -310,7 +310,10 @@ fn visible_line_range_and_anchor_agree_at_exact_loaded_origin_seam_and_hidden_sl
     assert!(loaded_origin > f64::from(viewport_h) + 50.0);
 
     #[allow(clippy::cast_possible_truncation)]
-    let exact_seam_y = (loaded_origin - f64::from(viewport_h)) as f32;
+    let mut exact_seam_y = (loaded_origin - f64::from(viewport_h)) as f32;
+    if f64::from(exact_seam_y) + f64::from(viewport_h) > loaded_origin {
+        exact_seam_y = exact_seam_y.next_down();
+    }
     list.set_scroll_offset_y(exact_seam_y);
     assert_eq!(
         list.capture_anchor_at_viewport(exact_seam_y, viewport_h, metrics.scroll_pad_top),
@@ -398,11 +401,12 @@ fn premeasure_clears_stale_pending_offset_when_measured_page_matches_reserve() {
     let _ = capture_default(&ctx, &mut clock, size, &mut view, &tail_doc, opts);
     assert_eq!(view.scroll_offset_y(), 0.0);
 
-    // Prepend 2 narrow-'i' paragraphs: estimated ~2 * 12 * 22.4 + 28 = ~565 pt > reserve_before,
-    // actual measured height ~240 pt < reserve_before.
+    // Prepend 2 narrow-'i' paragraphs whose 80-byte-per-line heuristic estimate
+    // exceeds `reserve_before`, while their actual measured height is smaller
+    // than `reserve_before`.
     let mut blocks = vec![
-        make_overestimated_narrow_block(498, 960),
-        make_overestimated_narrow_block(499, 960),
+        make_overestimated_narrow_block(498, 720),
+        make_overestimated_narrow_block(499, 720),
     ];
     blocks.extend(tail_doc.blocks.iter().cloned());
     let next_doc = make_doc(blocks, 1);
@@ -609,7 +613,12 @@ fn page_up_while_straddling_deep_reserve_never_jumps_downward() {
     };
 
     let _ = capture_default(&ctx, &mut clock, size, &mut view, &doc, deep_opts);
-    let loaded_origin = view.top_reserve_height() + 18.0;
+    let deep_metrics = ConversationMetrics::for_view(
+        view.last_layout().scroll_rect.width(),
+        deep_opts.zoom,
+        ResolvedTheme::Dark,
+    );
+    let loaded_origin = view.top_reserve_height() + deep_metrics.scroll_pad_top;
     let straddle_y = loaded_origin - 350.0;
     assert!(straddle_y > 1_000.0);
     view.set_scroll_offset_y(straddle_y);
@@ -633,14 +642,19 @@ fn page_up_while_straddling_deep_reserve_never_jumps_downward() {
         history: HistoryExtentInput {
             history_generation: 0,
             loaded_rows: 300,
-            unloaded_older_rows: 20,
+            unloaded_older_rows: 14,
             has_more_above: true,
             loading_older: false,
         },
         ..ConversationViewOptions::default()
     };
     let _ = capture_default(&ctx, &mut clock, size, &mut short_view, &doc, short_opts);
-    let short_origin = short_view.top_reserve_height() + 18.0;
+    let short_metrics = ConversationMetrics::for_view(
+        short_view.last_layout().scroll_rect.width(),
+        short_opts.zoom,
+        ResolvedTheme::Dark,
+    );
+    let short_origin = short_view.top_reserve_height() + short_metrics.scroll_pad_top;
     short_view.set_scroll_offset_y(short_origin + 80.0);
     let _ = capture_default(&ctx, &mut clock, size, &mut short_view, &doc, short_opts);
     let _ = capture_default(&ctx, &mut clock, size, &mut short_view, &doc, short_opts);

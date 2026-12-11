@@ -92,6 +92,10 @@ impl ConversationView {
         let top_spacer_f64 = f64::from(top_reserve) + f64::from(slot_top_spacer);
 
         let (combined_top, pad_bottom) = combined_vertical_padding(subpixel_residual, top_spacer_f64, metrics);
+        let expected_end_y = f64::from(origin_pos.y)
+            + f64::from(combined_top)
+            + (f64::from(loaded_height) - f64::from(slot_top_spacer))
+            + f64::from(pad_bottom);
         if combined_top > 0.0 {
             ui.allocate_exact_size(Vec2::new(full_w, combined_top), Sense::hover());
         }
@@ -101,10 +105,12 @@ impl ConversationView {
         let _ = loading_row_rect;
 
         let mut rendered_any = false;
-        let mut rendered_slot_bottom = slot_top_spacer;
         let mut any_height_changed = false;
+        let mut rendered_height_delta = 0.0_f64;
         let mut first_column_rect: Option<Rect> = None;
         let pixels_per_point = ui.ctx().pixels_per_point();
+        let loaded_origin_screen_y =
+            f64::from(origin_pos.y) + f64::from(metrics.scroll_pad_top) + subpixel_residual + f64::from(top_reserve);
 
         for idx in visible {
             let (Some(block), Some(slot)) = (doc.blocks.get(idx), self.virtual_list.slots().get(idx).copied()) else {
@@ -114,11 +120,15 @@ impl ConversationView {
                 && idx + 1 == doc.blocks.len()
                 && matches!(block.body, horizon_conversation::BlockBody::Question(_))
             {
-                rendered_slot_bottom = slot.y_start;
                 continue;
             }
             if rendered_any {
-                ui.allocate_exact_size(Vec2::new(full_w, metrics.block_gap), Sense::hover());
+                let target_slot_y = loaded_origin_screen_y + f64::from(slot.y_start) + rendered_height_delta;
+                #[allow(clippy::cast_possible_truncation)]
+                let gap = (target_slot_y - f64::from(ui.cursor().top())).max(0.0) as f32;
+                if gap > 0.0 {
+                    ui.allocate_exact_size(Vec2::new(full_w, gap), Sense::hover());
+                }
             }
             let (col_rect, measured_h) = self.render_visible_block_slot(
                 ui,
@@ -134,19 +144,16 @@ impl ConversationView {
                 actions,
             );
             first_column_rect = first_column_rect.or(col_rect);
-            any_height_changed |= self.virtual_list.record_slot_height(idx, measured_h);
+            let height_changed = self.virtual_list.record_slot_height(idx, measured_h);
+            any_height_changed |= height_changed;
+            if height_changed {
+                rendered_height_delta += f64::from(measured_h.max(1.0)) - f64::from(slot.height);
+            }
             rendered_any = true;
-            rendered_slot_bottom = slot.y_start + slot.height;
         }
 
         self.cache.trim_to_budget(frame);
-
-        #[allow(clippy::cast_possible_truncation)]
-        let remaining =
-            ((f64::from(loaded_height) - f64::from(rendered_slot_bottom)).max(0.0) + f64::from(pad_bottom)) as f32;
-        if remaining > 0.0 {
-            ui.allocate_exact_size(Vec2::new(full_w, remaining), Sense::hover());
-        }
+        allocate_bottom_spacer(ui, full_w, expected_end_y + rendered_height_delta);
 
         ViewportRenderOutcome {
             visible_count,
@@ -341,6 +348,17 @@ fn viewport_subpixel_residual(
     let max_residual = f64::from((1.0 / ui.ctx().pixels_per_point().max(1.0)).min(metrics.scroll_pad_top * 0.5));
     (f64::from(scroll_rect_min_y) - f64::from(viewport_min_y) - f64::from(actual_origin_y))
         .clamp(-max_residual, max_residual)
+}
+
+/// Allocate the trailing viewport spacer so `ScrollArea`'s content height matches
+/// `scroll_pad_top + total_height + scroll_pad_bottom` without 1/32 pt `block_gap`
+/// quantization drift clamping tail-follow offsets on the next frame.
+fn allocate_bottom_spacer(ui: &mut Ui, full_w: f32, expected_content_end_y: f64) {
+    #[allow(clippy::cast_possible_truncation)]
+    let remaining = (((expected_content_end_y - f64::from(ui.cursor().top())).max(0.0) * 32.0).ceil() / 32.0) as f32;
+    if remaining > 0.0 {
+        ui.allocate_exact_size(Vec2::new(full_w, remaining), Sense::hover());
+    }
 }
 
 /// `ScrollArea::begin` rounds `scroll_rect.min.y - state.offset.y` to physical

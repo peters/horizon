@@ -331,7 +331,7 @@ pub fn build_inlines_job(
             0.0,
             TextFormat {
                 line_height: Some(line_height),
-                ..typeface::format(base_font, base_color, base_weight)
+                ..typeface::format_optical(base_font, base_color, base_weight)
             },
         );
     }
@@ -356,7 +356,7 @@ fn text_format_for_inline(
     };
     let color = if is_link { theme::ACCENT() } else { base_color };
 
-    let mut fmt = typeface::format(&font_id, color, weight);
+    let mut fmt = typeface::format_optical(&font_id, color, weight);
     fmt.line_height = Some(line_height);
     if style.is_italic() {
         fmt.italics = true;

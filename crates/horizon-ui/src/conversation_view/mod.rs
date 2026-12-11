@@ -114,7 +114,7 @@ pub const MAX_TOGGLED_TOOL_RUNS: usize = 256;
 /// Configuration passed into [`ConversationView::show`].
 #[derive(Clone, Copy, Debug)]
 pub struct ConversationViewOptions {
-    /// Canvas or panel zoom scale (`1.0` = 100 %).
+    /// Text scale factor for the panel (`1.0` = automatic body size).
     pub zoom: f32,
     /// Whether tool runs start expanded instead of collapsed to `"N tool calls"`.
     pub expand_tool_runs_by_default: bool,
@@ -273,6 +273,7 @@ pub(super) struct LastLayoutSnapshot {
     pub status_elided: bool,
     pub jump_to_live_rect: Option<Rect>,
     pub jump_to_live_label: Option<&'static str>,
+    pub actual_content_height: f32,
     pub loading_row_rect: Option<Rect>,
 }
 
@@ -288,6 +289,7 @@ impl Default for LastLayoutSnapshot {
             status_elided: false,
             jump_to_live_rect: None,
             jump_to_live_label: None,
+            actual_content_height: 0.0,
             loading_row_rect: None,
         }
     }
@@ -756,6 +758,7 @@ impl ConversationView {
             pass_out.first_column_rect,
             pass_out.loading_row_rect,
             chrome,
+            pass_out.actual_content_height,
         );
         #[cfg(not(test))]
         let _ = (pass_out.first_column_rect, chrome);
@@ -953,6 +956,7 @@ impl ConversationView {
         first_column_rect: Option<Rect>,
         loading_row_rect: Option<Rect>,
         chrome: FrameChromeState,
+        actual_content_height: f32,
     ) {
         self.last_layout = LastLayoutSnapshot {
             full_rect,
@@ -963,6 +967,7 @@ impl ConversationView {
             status_elided: chrome.status_elided,
             jump_to_live_rect: chrome.jump_rect,
             jump_to_live_label: chrome.jump_rect.map(|_| JUMP_TO_LIVE_LABEL),
+            actual_content_height,
             loading_row_rect,
         };
     }

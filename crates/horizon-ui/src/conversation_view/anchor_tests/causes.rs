@@ -16,7 +16,7 @@ use crate::theme::ResolvedTheme;
 
 use super::super::image_cache::{ConversationImageCache, ImageDecodeBackend};
 use super::super::style::ConversationMetrics;
-use super::super::tests::test_ctx;
+use super::super::tests::{plain, test_ctx};
 use super::super::{ConversationAction, ConversationView, ConversationViewOptions, EmbedPainter};
 use super::{
     SteppedClock, assert_exact_y, assert_idle_zero_repaints, capture_default, capture_frame, find_text_y, make_block,
@@ -446,4 +446,125 @@ fn anchor_exact_zero_px_on_tool_run_expand_above_viewport() {
     let y_col_n = find_text_y(&col_n.shapes, &tag).expect("anchor visible after tool collapse");
     assert_exact_y(y_col_n, y_prev, "tool run collapse above viewport frame N");
     assert_idle_zero_repaints(&ctx, &mut clock, size, &mut view, &doc, collapsed, "after tool toggle");
+}
+
+struct LiveEmbedPainter {
+    height: f32,
+}
+
+impl EmbedPainter for LiveEmbedPainter {
+    fn paint_embed(
+        &mut self,
+        ui: &mut egui::Ui,
+        _block_id: BlockId,
+        _embed: &Embed,
+        max_width: f32,
+        _metrics: &ConversationMetrics,
+    ) -> Option<ConversationAction> {
+        let _ = ui.allocate_exact_size(Vec2::new(max_width, self.height), egui::Sense::hover());
+        None
+    }
+}
+
+#[test]
+fn visible_block_height_change_keeps_anchor_and_scrollbar_thumb_stable_over_two_frames() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let ctx = test_ctx();
+    let mut clock = SteppedClock::new();
+    let mut view = ConversationView::new(907);
+    let size = Vec2::new(760.0, 320.0);
+    let opts = ConversationViewOptions {
+        history: super::super::HistoryExtentInput {
+            history_generation: 0,
+            loaded_rows: 120,
+            unloaded_older_rows: 800,
+            has_more_above: true,
+            loading_older: false,
+        },
+        ..ConversationViewOptions::default()
+    };
+
+    let mut blocks: Vec<Block> = (0..30).map(|i| make_block(i, 1)).collect();
+    blocks[14] = Block {
+        id: BlockId::new(14),
+        body: BlockBody::Agent(vec![
+            Node::Paragraph(vec![plain(&format!("{} visible embed block", marker(14)))]),
+            Node::Embed(Embed {
+                kind: EmbedKind::Image,
+                asset: AssetRef::new("visible-change.png"),
+                width: 0,
+                height: 0,
+                fallback: "chart".to_owned(),
+            }),
+        ]),
+    };
+    let doc = make_doc(blocks, 1);
+
+    let mut painter = LiveEmbedPainter { height: 60.0 };
+    let _ = capture_frame(&ctx, &mut clock, size, &mut view, &doc, opts, &mut painter);
+    let top_reserve = view.top_reserve_height();
+    assert!(top_reserve > 500.0, "expected non-zero top reserve, got {top_reserve}");
+    // Scroll to block 12 inside the loaded region below the non-zero top reserve so block 14 is visible below it.
+    let anchor_y_start = view.virtual_list.slots()[12].y_start;
+    view.set_scroll_offset_y(top_reserve + anchor_y_start);
+    for _ in 0..3 {
+        let _ = capture_frame(&ctx, &mut clock, size, &mut view, &doc, opts, &mut painter);
+    }
+    let settled = capture_frame(&ctx, &mut clock, size, &mut view, &doc, opts, &mut painter);
+    let anchor_tag = marker(12);
+    let y_before = find_text_y(&settled.shapes, &anchor_tag).expect("anchor block 12 visible");
+    assert!(
+        find_text_y(&settled.shapes, &marker(14)).is_some(),
+        "block 14 must be visible in viewport"
+    );
+
+    // Grow visible block 14 by +180 px in one frame.
+    painter.height = 240.0;
+    let f_n = capture_frame(&ctx, &mut clock, size, &mut view, &doc, opts, &mut painter);
+    let content_h_n = view.last_layout().actual_content_height;
+    let y_n = find_text_y(&f_n.shapes, &anchor_tag).expect("anchor visible frame N");
+    assert_exact_y(y_n, y_before, "visible block grow frame N");
+
+    let f_n1 = capture_frame(&ctx, &mut clock, size, &mut view, &doc, opts, &mut painter);
+    let content_h_n1 = view.last_layout().actual_content_height;
+    let y_n1 = find_text_y(&f_n1.shapes, &anchor_tag).expect("anchor visible frame N+1");
+    assert_exact_y(y_n1, y_before, "visible block grow frame N+1");
+
+    let f_n2 = capture_frame(&ctx, &mut clock, size, &mut view, &doc, opts, &mut painter);
+    let content_h_n2 = view.last_layout().actual_content_height;
+    let y_n2 = find_text_y(&f_n2.shapes, &anchor_tag).expect("anchor visible frame N+2");
+    assert_exact_y(y_n2, y_before, "visible block grow frame N+2");
+
+    assert!(
+        (content_h_n - content_h_n1).abs() <= 0.5 && (content_h_n1 - content_h_n2).abs() <= 0.5,
+        "ScrollArea content height jumped across frames after visible block grow: N={content_h_n}, N+1={content_h_n1}, N+2={content_h_n2}"
+    );
+
+    // Shrink visible block 14 by -120 px in one frame.
+    painter.height = 120.0;
+    let s_n = capture_frame(&ctx, &mut clock, size, &mut view, &doc, opts, &mut painter);
+    let shrink_h_n = view.last_layout().actual_content_height;
+    assert_exact_y(
+        find_text_y(&s_n.shapes, &anchor_tag).expect("anchor visible shrink frame N"),
+        y_before,
+        "visible block shrink frame N",
+    );
+    let s_n1 = capture_frame(&ctx, &mut clock, size, &mut view, &doc, opts, &mut painter);
+    let shrink_h_n1 = view.last_layout().actual_content_height;
+    assert_exact_y(
+        find_text_y(&s_n1.shapes, &anchor_tag).expect("anchor visible shrink frame N+1"),
+        y_before,
+        "visible block shrink frame N+1",
+    );
+    let s_n2 = capture_frame(&ctx, &mut clock, size, &mut view, &doc, opts, &mut painter);
+    let shrink_h_n2 = view.last_layout().actual_content_height;
+    assert_exact_y(
+        find_text_y(&s_n2.shapes, &anchor_tag).expect("anchor visible shrink frame N+2"),
+        y_before,
+        "visible block shrink frame N+2",
+    );
+    assert!(
+        (shrink_h_n - shrink_h_n1).abs() <= 0.5 && (shrink_h_n1 - shrink_h_n2).abs() <= 0.5,
+        "ScrollArea content height jumped across frames after visible block shrink: N={shrink_h_n}, N+1={shrink_h_n1}, N+2={shrink_h_n2}"
+    );
 }

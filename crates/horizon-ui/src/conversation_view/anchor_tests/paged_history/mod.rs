@@ -301,10 +301,13 @@ fn prefetch_triggers_at_two_point_five_viewports_and_stays_off_while_following_t
     assert!(!far.output.is_at_bottom);
     assert!(!far.output.request_older_history);
 
-    // 2.4 viewports below loaded top (using the scrolled-up viewport height
-    // with the Jump-to-live strip visible): inside 2.5-viewport threshold -> prefetch fires.
+    // 2.2 viewports below loaded top (using the scrolled-up viewport height
+    // with the Jump-to-live strip visible): inside 2.5-viewport threshold even
+    // after the first-pass overscan measurement above the viewport shifts the
+    // offset by ~0.13 viewports -> prefetch fires.
     let scrolled_vp_h = far.output.scroll_viewport_height;
-    view.set_scroll_offset_y(loaded_origin + scrolled_vp_h * (PREFETCH_OLDER_VIEWPORTS - 0.1));
+    let live_loaded_origin = far.output.scroll_pad_top + view.top_reserve_height();
+    view.set_scroll_offset_y(live_loaded_origin + scrolled_vp_h * (PREFETCH_OLDER_VIEWPORTS - 0.3));
     let _ = capture_default(&ctx, &mut clock, size, &mut view, &doc, opts);
     let near = capture_default(&ctx, &mut clock, size, &mut view, &doc, opts);
     assert!(near.output.request_older_history);
@@ -619,7 +622,7 @@ fn short_top_reserve_at_offset_zero_keeps_visible_block_exact_px_on_page_arrival
     for (salt, zoom, unloaded_initial, unloaded_mid, start_offset, label) in [
         (508_u64, 1.0_f32, 20_usize, 10_usize, 0.0_f32, "1x offset=0"),
         (509_u64, 1.0_f32, 20_usize, 10_usize, 1.0_f32, "1x offset=1"),
-        (510_u64, 4.0_f32, 5_usize, 2_usize, 0.0_f32, "4x offset=0"),
+        (510_u64, 4.0_f32, 3_usize, 1_usize, 0.0_f32, "4x offset=0"),
     ] {
         assert_short_reserve_case(salt, zoom, unloaded_initial, unloaded_mid, start_offset, label);
     }

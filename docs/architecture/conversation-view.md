@@ -376,8 +376,12 @@ the full document in each frame and has no block model.
 - The renderer keeps the text layout of a block. The key is the block ID, the
   content, the wrap width, the zoom and the theme.
 - A panel that is not in view does no reader pass for the desktop.
-- The text column is at most 720 points wide and is in the center of the
-  panel.
+- The body text size comes from the view width only in four whole-point steps
+  (15 points below 688 points, then 16, 17 and 18 points from 688, 731 and 774
+  points), independent of canvas zoom. The text column is at most 40 em of the
+  body text size (at most 720 points at the automatic size) and is in the
+  center of the panel. The code text is 0.78 em of the body text size, so a
+  code line of 80 characters fits in a column of 40 em.
 - Ordered lists widen their marker column to fit multi-digit numbers (`10.`,
   `100.`) with a fixed clear gap after the period while 1-digit lists keep the
   default indent. Colored OSC 8 hyperlinks stay proportional prose links
@@ -971,10 +975,11 @@ sizes a picture from its original pixel dimensions (`original_width` x
 `original_height`), using one shared rule:
 
 - **Inline conversation embed box:** preserve the exact aspect ratio inside the
-  centered reading column (at most `720` logical points wide), never upscale
-  beyond `1` logical point per file pixel (at most `2` screen pixels per file
-  pixel on a 2x display), and bound the box height to `[64, 420]` logical
-  points (scaled by canvas zoom). One helper (`embed::image_embed_total_height`
+  centered reading column (at most 40 em of the body text size, 720 logical
+  points at the automatic size), never upscale beyond `1` logical point per file
+  pixel (at most `2` screen pixels per file pixel on a 2x display), and bound
+  the box height to `[64, 420]` logical points (scaled by the text size of the
+  panel). One helper (`embed::image_embed_total_height`
   with `IMAGE_CAPTION_HEIGHT = 26.0` pt and integer logical-point rounding) and
   the shared container width helpers in `blocks.rs` compute the exact height
   for the actual column width across `virtual_list/estimate.rs` (consulting
