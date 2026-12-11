@@ -157,7 +157,9 @@ transfer of such a file from a home to an away device.
    cargo nextest run --locked -p horizon-core -- downloads_folder_reads_xdg_user_dirs_and_falls_back_to_downloads
    ```
 
-   Result: All 23 tests pass. The output proves safe file name sanitization,
+   Result: All 24 tests pass on Linux and all 25 tests pass on macOS. The
+   output proves safe file name sanitization, the value of the macOS download
+   mark and, on macOS, the mark on a saved file,
    private `0600` part-file writes and `0700` folder creation, collision
    numbering without replacement of files, symlinks, or folders, stale part
    cleanup capped at 64 entries, refusal of symlink target folders, worker
@@ -169,8 +171,8 @@ transfer of such a file from a home to an away device.
 ## 6. Pass criteria
 
 - Each test of task 5.1 to task 5.7 passes.
-- The six tests of task 5.1, the nine tests of task 5.3, and the 23 tests of
-  task 5.7 are in the output.
+- The six tests of task 5.1, the nine tests of task 5.3, and the 24 tests
+  (25 on macOS) of task 5.7 are in the output.
 
 ## 7. Cleanup
 
