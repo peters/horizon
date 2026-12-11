@@ -915,20 +915,41 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   `features.conversation_why_strip` (default `true`) are on and the session
   summary from `horizon_conversation::why` is non-empty, a 34 px fixed row sits
   flush below the panel title bar (above the scrolled list, not part of it)
-  with a 3 px left edge bar (`ACCENT` when the agent asks, `PALETTE_GREEN`
-  while working, `BORDER_STRONG` otherwise), a 7 % tinted `PANEL_BG` fill, and
-  a 1 px `BORDER_SUBTLE` bottom rule. Left to right it shows `WHY` (monospace,
-  muted, at least 4.5:1 contrast), the newest person message in guillemets,
-  optional `to «question»` for short answers, optional right-aligned `Asked you`
-  (`ACCENT`) with the question, and a vector chevron. Clicking or activating it
-  opens an elevated overlay sheet (`BG_ELEVATED`, shadow, bottom border, max
-  60 % of body height, never pushing the list). The quote box spans the full
-  text column width with `blend(PANEL_BG_ALT, ACCENT, 0.10)` fill, a 1 px
+  with a 3 px left edge bar (`ACCENT` when the agent asks or a fresh lane is in
+  `needs_you`, `PALETTE_GREEN` while working or a fresh lane is in `working`,
+  `BORDER_STRONG` otherwise), a 7 % tinted `PANEL_BG` fill, and a 1 px
+  `BORDER_SUBTLE` bottom rule. Left to right it shows `WHY` (monospace, muted,
+  at least 4.5:1 contrast), the newest person message in guillemets, optional
+  `to «question»` for short answers, optional right-aligned status, and a vector
+  chevron. Without a lane summary, the right side shows `Asked you` (`ACCENT`)
+  and the active question. With `WhySummary::lane`, the right side shows plan
+  ticks (`16 x 5` px, radius 2.5, gap 3, capped at 110 px and at least 6 px per
+  segment; `PALETTE_GREEN` done, `ACCENT` working, `PALETTE_YELLOW` waits,
+  muted label at 42 % alpha over strip fill unmarked), mono `<done> of <steps>`
+  (11.5 px), sentence-case semibold state word (`ACCENT` for `Needs you`, `FG`
+  for `Working`, `Waiting`, `Parked`, `Done`), and elided `now_text()` in
+  `FG_SOFT`. A live permission prompt keeps ticks and count and shows `Asked
+  you`; a stale lane hides the state word and keeps ticks and count. The quote
+  keeps at least 40 % of the middle width and right items drop in order: text,
+  count, state word, ticks. Clicking or activating the strip opens an elevated
+  overlay sheet (`BG_ELEVATED`, shadow, bottom border, max 60 % of body height,
+  never pushing the list). The quote box spans the column width with
+  `blend(PANEL_BG_ALT, ACCENT, 0.10)` fill, a 1 px
   `blend(BORDER_SUBTLE, ACCENT, 0.28)` border, 9 px radius, and 10 x 13 px
   padding (vertical x horizontal), followed by optional `to «question»`,
   `Go to the message`, and up to 8 earlier single-line entries with jump links.
-  Panels with an empty summary or with the flag off omit the strip and keep
-  their exact layout.
+  When a lane is present, the sheet adds a `PLAN` section (`PLAN`, `from the
+  agent`, optional right-aligned elided title in `FG_SOFT`, 19 px step circles
+  with 1.5 px ring and a two-line vector `PALETTE_GREEN` check mark for done,
+  waits step digits darkened 10 % toward `FG` in light theme for 4.5:1 contrast,
+  wrapped semibold step text, optional 12.5 px `FG_SOFT` notes, a 10 % `ACCENT`
+  row fill at radius 8 with a mono 10.5 px pill of 28 % `ACCENT` fill and `FG`
+  text on `now_step()`, and a 1 px `BORDER_STRONG` radius-9 `NOW` box when
+  fresh). From 700 px content width the sheet splits into two columns (Why and
+  Earlier left, Plan right, ratio `1 : 1.15`, gap 30 px); below 700 px it uses
+  one column in order Why, Plan, Earlier. Plan rows are plain display text, not
+  links. Panels with an empty summary or with the flag off omit the strip and
+  keep their exact layout.
 - Waiting panel prompt bar: when an agent panel (local or away mirror) waits in
   `Needs you`, the panel adds a 1.5 px `PALETTE_YELLOW` outline and a bottom
   prompt bar (`blend(BG_ELEVATED, PALETTE_YELLOW, 0.08)` fill, 1 px

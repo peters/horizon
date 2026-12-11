@@ -493,3 +493,85 @@ fn page_up_step_matches_list_viewport_minus_one_line_with_strip_on_and_off() {
         step_off - step_on
     );
 }
+
+fn lane_claude_transcript() -> &'static [u8] {
+    b"\x1b[?2004h\
+      \xe2\x9d\xaf Inspect the tide-pool buoy parser offsets.\r\n\r\n\
+      \xe2\x8f\xba I opened the parser module and drafted a five-step plan.\r\n\
+      [lane buoy-parser] working | title: Tide offset fix | plan: read fixtures; edit decoder; run checks; verify export; write notes | 1 done | 2 working: editing parser | next: run harbour checks\r\n\r\n\
+      \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\r\n\
+      \xe2\x9d\xaf \r\n\
+      \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\r\n"
+}
+
+#[test]
+fn lane_idle_frames_have_zero_layout_rebuilds_and_zero_repaint_requests() {
+    let (_temp, ctx, mut app) = quiet_app(true);
+    let panel_id = add_agent_panel(&mut app, lane_claude_transcript());
+    let mut clock = 1.0;
+    settle_startup_background_work(&mut app, &[panel_id], |app| {
+        let _ = step_frame(&ctx, app, &mut clock, Vec::new());
+    });
+
+    app.panel_render_caches
+        .conversation_composers
+        .get_mut(&panel_id)
+        .expect("composer")
+        .release_focus(&ctx);
+    let _ = step_frame(&ctx, &mut app, &mut clock, Vec::new());
+    let _ = step_frame(&ctx, &mut app, &mut clock, Vec::new());
+
+    let why_closed = app.panel_render_caches.conversation_views[&panel_id].why_strip();
+    assert_eq!(why_closed.last_lane_strip().tick_rects.len(), 5);
+    assert_eq!(why_closed.last_lane_strip().count_text.as_deref(), Some("1 of 5"));
+    assert_eq!(why_closed.last_lane_strip().word_text.as_deref(), Some("Working"));
+
+    let assert_quiet_30 = |ctx: &egui::Context, app: &mut HorizonApp, clock: &mut f64, label: &str| {
+        let strip_builds = app.panel_render_caches.conversation_views[&panel_id]
+            .why_strip()
+            .strip_layout_rebuilds();
+        let sheet_builds = app.panel_render_caches.conversation_views[&panel_id]
+            .why_strip()
+            .sheet_layout_rebuilds();
+        for step in 0..30 {
+            let out = step_frame(ctx, app, clock, Vec::new());
+            let delay = out
+                .viewport_output
+                .get(&ViewportId::ROOT)
+                .map_or(Duration::MAX, |vp| vp.repaint_delay);
+            assert!(
+                delay >= Duration::from_millis(900),
+                "{label} step {step}: unexpected repaint request (delay={delay:?})"
+            );
+        }
+        let view = &app.panel_render_caches.conversation_views[&panel_id];
+        assert_eq!(view.why_strip().strip_layout_rebuilds(), strip_builds);
+        assert_eq!(view.why_strip().sheet_layout_rebuilds(), sheet_builds);
+    };
+
+    assert_quiet_30(&ctx, &mut app, &mut clock, "closed lane strip");
+
+    let strip_center = app.panel_render_caches.conversation_views[&panel_id]
+        .why_strip()
+        .last_strip_screen_rect()
+        .expect("strip rect")
+        .center();
+    let _ = click_pos(&ctx, &mut app, &mut clock, strip_center);
+    assert!(
+        app.panel_render_caches.conversation_views[&panel_id]
+            .why_strip()
+            .is_open()
+    );
+    let _ = step_frame(&ctx, &mut app, &mut clock, Vec::new());
+    let _ = step_frame(&ctx, &mut app, &mut clock, Vec::new());
+    assert_eq!(
+        app.panel_render_caches.conversation_views[&panel_id]
+            .why_strip()
+            .last_plan_sheet()
+            .step_rows
+            .len(),
+        5
+    );
+
+    assert_quiet_30(&ctx, &mut app, &mut clock, "open lane sheet");
+}
