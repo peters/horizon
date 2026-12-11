@@ -7,13 +7,13 @@ use std::time::Instant;
 use egui::Context;
 use horizon_conversation::{BlockId, parse_sent_file_size_bytes};
 use horizon_core::PanelId;
-use horizon_core::agent_work::AgentBrief;
 use horizon_core::sync::{
     ConversationFileFetchRequest, ConversationFileSaveError, ConversationFileSaveWake, MAX_CONVERSATION_FILE_BYTES,
     SyncSubscriber, start_conversation_file_save,
 };
 
 use crate::app::HorizonApp;
+use crate::app::attention::MirroredBrief;
 use crate::app::sync::SyncController;
 use crate::conversation_view::ConversationAction;
 
@@ -59,20 +59,18 @@ fn start_subscriber_save(
 
 impl SyncController {
     /// Split borrows of subscriber, remote brief, and file downloads for Conversation body rendering.
-    ///
-    /// The brief is `Some` for a mirrored panel, also when its synced brief is empty.
     pub(in crate::app) fn conversation_body_downloads_parts(
         &mut self,
         panel_id: PanelId,
     ) -> (
         Option<&SyncSubscriber>,
-        Option<Option<&AgentBrief>>,
+        MirroredBrief<'_>,
         &mut ConversationFileDownloads,
     ) {
         let remote_brief = self
             .remote_state
             .get(&panel_id)
-            .map(|r| (!r.brief.is_empty()).then_some(&r.brief));
+            .map_or(MirroredBrief::Local, |remote| MirroredBrief::synced(&remote.brief));
         (self.pub_sub.1.as_ref(), remote_brief, &mut self.file_downloads)
     }
 

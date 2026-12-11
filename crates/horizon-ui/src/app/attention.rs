@@ -53,6 +53,21 @@ pub(in crate::app) struct RestartSyncResult {
     pub foreign_claude_sessions: HashSet<String>,
 }
 
+/// Where the brief of a panel comes from.
+#[derive(Clone, Copy)]
+pub(in crate::app) enum MirroredBrief<'a> {
+    /// The panel is not a mirror: the local attention state holds its brief.
+    Local,
+    /// The panel mirrors a home panel: the synced brief wins, also when it is empty.
+    Synced(Option<&'a AgentBrief>),
+}
+
+impl<'a> MirroredBrief<'a> {
+    pub(in crate::app) fn synced(brief: &'a AgentBrief) -> Self {
+        Self::Synced((!brief.is_empty()).then_some(brief))
+    }
+}
+
 /// The attention states of the agent panels, the worker that reads their
 /// ledgers, and the look of the person.
 #[derive(Default)]
@@ -838,20 +853,19 @@ impl HorizonApp {
     ) -> Option<&'a AgentBrief> {
         let remote_brief = sync
             .remote_state(panel_id)
-            .map(|remote| (!remote.brief.is_empty()).then_some(&remote.brief));
+            .map_or(MirroredBrief::Local, |remote| MirroredBrief::synced(&remote.brief));
         Self::panel_brief_from_remote(remote_brief, attention, local_id)
     }
 
-    /// Brief of a panel from its already split parts. `remote_brief` is `Some` for a
-    /// mirrored panel: its synced brief wins, also when it is empty.
+    /// Brief of a panel from its already split parts.
     pub(in crate::app) fn panel_brief_from_remote<'a>(
-        remote_brief: Option<Option<&'a AgentBrief>>,
+        remote_brief: MirroredBrief<'a>,
         attention: &'a AttentionState,
         local_id: &str,
     ) -> Option<&'a AgentBrief> {
         match remote_brief {
-            Some(brief) => brief,
-            None => attention.brief(local_id).filter(|brief| !brief.is_empty()),
+            MirroredBrief::Synced(brief) => brief,
+            MirroredBrief::Local => attention.brief(local_id).filter(|brief| !brief.is_empty()),
         }
     }
 
