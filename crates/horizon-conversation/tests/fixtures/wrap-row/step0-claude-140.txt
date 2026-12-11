@@ -1,0 +1,75 @@
+\x1b[0;38;2;215;119;87m ▐\x1b[0;38;2;215;119;87;48;2;0;0;0m▛███▛█\x1b[0m   \x1b[0;1mClaude\x1b[0m \x1b[0;1mCode\x1b[0m \x1b[0;38;2;153;153;153mv2.1.341\x1b[0m
+\x1b[0;38;2;215;119;87m▝▜\x1b[0;38;2;215;119;87;48;2;0;0;0m█████\x1b[0;38;2;215;119;87m█▀\x1b[0m  \x1b[0;38;2;153;153;153mHaiku\x1b[0m \x1b[0;38;2;153;153;153m5.5\x1b[0m \x1b[0;38;2;153;153;153mwith\x1b[0m \x1b[0;38;2;153;153;153mlow\x1b[0m \x1b[0;38;2;153;153;153meffort\x1b[0m \x1b[0;38;2;153;153;153m·\x1b[0m \x1b[0;38;2;153;153;153mAPI\x1b[0m \x1b[0;38;2;153;153;153mUsage\x1b[0m \x1b[0;38;2;153;153;153mBilling\x1b[0m
+\x1b[0;38;2;215;119;87m ▝▝\x1b[0m   \x1b[0;38;2;215;119;87m▝▝\x1b[0m   \x1b[0;38;2;153;153;153m/home/demo/tide-pool\x1b[0m
+
+
+\x1b[0;38;2;153;153;153m∷\x1b[0m \x1b[0;3;38;2;153;153;153mAuto mode lets Claude handle permission prompts automatically - Claude checks each tool call for risky actions and prompt\x1b[0m
+  \x1b[0;3;38;2;153;153;153minjection before executing. Actions Claude identifies as safe are executed, while actions Claude identifies as risky are blocked\x1b[0m
+  \x1b[0;3;38;2;153;153;153mand Claude may try a different approach. Ideal for long-running tasks. Sessions are slightly more expensive. Claude can make\x1b[0m
+  \x1b[0;3;38;2;153;153;153mmistakes that allow harmful commands to run, it's recommended to only use in isolated environments. Shift+Tab to change mode.\x1b[0m
+
+\x1b[0;38;2;153;153;153;48;2;55;55;55m❯ \x1b[0;38;2;255;255;255;48;2;55;55;55mDo not use any tools. Reply with ONLY this exact single line of plain text verbatim, no code fence, no quotes, no commentary:\x1b[0;48;2;55;55;55m             \x1b[0m
+\x1b[0;48;2;55;55;55m  \x1b[0;38;2;255;255;255;48;2;55;55;55m[lane buoy-parser] needs_you | title: tide offset table ok | plan: parse data | next: check logs. | waits: PR #123 ok | 1 done in harbor.\x1b[0;48;2;55;55;55m \x1b[0m
+\x1b[0;48;2;55;55;55m  \x1b[0;38;2;255;255;255;48;2;55;55;55m| 2 working: editing src/buoy.rs for tide-pool release.\x1b[0;48;2;55;55;55m                                                                                   \x1b[0m
+
+\x1b[0;38;2;255;255;255m●\x1b[0m [lane buoy-parser] needs_you | title: tide offset table ok | plan: parse data | next: check logs. | waits: PR #123 ok | 1 done in harbor.
+  | 2 working: editing src/buoy.rs for tide-pool release.
+
+\x1b[0;38;2;153;153;153m✻\x1b[0m \x1b[0;38;2;153;153;153mCrunched for 1s · done 2:20 AM\x1b[0m
+
+\x1b[0;38;2;153;153;153;48;2;55;55;55m❯ \x1b[0;38;2;255;255;255;48;2;55;55;55mDo not use any tools. Reply with ONLY this exact single line of plain text verbatim, no code fence, no quotes, no commentary:\x1b[0;48;2;55;55;55m             \x1b[0m
+\x1b[0;48;2;55;55;55m  \x1b[0;38;2;255;255;255;48;2;55;55;55mThe tide-pool buoy report tracks every coastal station now - north cove gauge 1. depth log values > baseline threshold # note south \x1b[0;48;2;55;55;55m      \x1b[0m
+\x1b[0;48;2;55;55;55m  \x1b[0;38;2;255;255;255;48;2;55;55;55mharbor - east reef sensor 1. swell peak > high tide # buoy-ok.\x1b[0;48;2;55;55;55m                                                                            \x1b[0m
+
+\x1b[0;38;2;255;255;255m●\x1b[0m The tide-pool buoy report tracks every coastal station now - north cove gauge 1. depth log values > baseline threshold # note south harbor
+  - east reef sensor 1. swell peak > high tide # buoy-ok.
+
+\x1b[0;38;2;153;153;153m✻\x1b[0m \x1b[0;38;2;153;153;153mCrunched for 1s · done 2:20 AM\x1b[0m
+
+\x1b[0;38;2;153;153;153;48;2;55;55;55m❯ \x1b[0;38;2;255;255;255;48;2;55;55;55mDo not use any tools. Reply with ONLY the following Markdown verbatim (rendered as normal Markdown, NOT inside a code fence, no extra \x1b[0;48;2;55;55;55m    \x1b[0m
+\x1b[0;48;2;55;55;55m  \x1b[0;38;2;255;255;255;48;2;55;55;55mcommentary):\x1b[0;48;2;55;55;55m                                                                                                                              \x1b[0m
+\x1b[0;48;2;55;55;55m  \x1b[0;38;2;255;255;255;48;2;55;55;55mKey stations:\x1b[0;48;2;55;55;55m                                                                                                                             \x1b[0m
+\x1b[0;48;2;55;55;55m  \x1b[0;38;2;255;255;255;48;2;55;55;55m- North cove buoy tracks low tide and swells across the rocky inlet channel\x1b[0;48;2;55;55;55m                                                               \x1b[0m
+\x1b[0;48;2;55;55;55m  \x1b[0;38;2;255;255;255;48;2;55;55;55m- South harbor pier logs hourly water temperature and salinity drift\x1b[0;48;2;55;55;55m                                                                      \x1b[0m
+\x1b[0;48;2;55;55;55m                                                                                                                                            \x1b[0m
+\x1b[0;48;2;55;55;55m  \x1b[0;1;38;2;255;255;255;48;2;55;55;55mTide Survey\x1b[0;48;2;55;55;55m                                                                                                                               \x1b[0m
+\x1b[0;48;2;55;55;55m                                                                                                                                            \x1b[0m
+\x1b[0;48;2;55;55;55m  \x1b[0;38;2;255;255;255;48;2;55;55;55m1. Check the tide chart before walking out to the reef\x1b[0;48;2;55;55;55m                                                                                    \x1b[0m
+\x1b[0;48;2;55;55;55m  \x1b[0;38;2;255;255;255;48;2;55;55;55m2. Record water depth and salinity at each marker\x1b[0;48;2;55;55;55m                                                                                         \x1b[0m
+\x1b[0;48;2;55;55;55m                                                                                                                                            \x1b[0m
+\x1b[0;48;2;55;55;55m  \x1b[0;38;2;255;255;255;48;2;55;55;55m> Low tide exposes the rocky pools along the outer reef.\x1b[0;48;2;55;55;55m                                                                                  \x1b[0m
+\x1b[0;48;2;55;55;55m                                                                                                                                            \x1b[0m
+\x1b[0;48;2;55;55;55m  \x1b[0;38;2;255;255;255;48;2;55;55;55m| Zone | Species |\x1b[0;48;2;55;55;55m                                                                                                                        \x1b[0m
+\x1b[0;48;2;55;55;55m  \x1b[0;38;2;255;255;255;48;2;55;55;55m| --- | --- |\x1b[0;48;2;55;55;55m                                                                                                                             \x1b[0m
+\x1b[0;48;2;55;55;55m  \x1b[0;38;2;255;255;255;48;2;55;55;55m| Intertidal | Sea stars |\x1b[0;48;2;55;55;55m                                                                                                                \x1b[0m
+\x1b[0;48;2;55;55;55m  \x1b[0;38;2;255;255;255;48;2;55;55;55m| Subtidal | Kelp |\x1b[0;48;2;55;55;55m                                                                                                                       \x1b[0m
+\x1b[0;48;2;55;55;55m                                                                                                                                            \x1b[0m
+\x1b[0;48;2;55;55;55m  \x1b[0;38;2;255;255;255;48;2;55;55;55mSurvey complete.\x1b[0;48;2;55;55;55m                                                                                                                          \x1b[0m
+
+\x1b[0;38;2;255;255;255m●\x1b[0m Key stations:
+  - North cove buoy tracks low tide and swells across the rocky inlet channel
+  - South harbor pier logs hourly water temperature and salinity drift
+
+  \x1b[0;1mTide Survey\x1b[0m
+
+  1. Check the tide chart before walking out to the reef
+  2. Record water depth and salinity at each marker
+
+  \x1b[0;2m▎\x1b[0m \x1b[0;3mLow tide exposes the rocky pools along the outer reef.\x1b[0m
+
+  ┌────────────┬───────────┐
+  │    Zone    │  Species  │
+  ├────────────┼───────────┤
+  │ Intertidal │ Sea stars │
+  ├────────────┼───────────┤
+  │ Subtidal   │ Kelp      │
+  └────────────┴───────────┘
+
+  Survey complete.
+
+\x1b[0;38;2;153;153;153m✻\x1b[0m \x1b[0;38;2;153;153;153mCogitated\x1b[0m \x1b[0;38;2;153;153;153mfor\x1b[0m \x1b[0;38;2;153;153;153m1s\x1b[0m \x1b[0;38;2;153;153;153m·\x1b[0m \x1b[0;38;2;153;153;153mdone\x1b[0m \x1b[0;38;2;153;153;153m2:20\x1b[0m \x1b[0;38;2;153;153;153mAM\x1b[0m
+
+\x1b[0;38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\x1b[0m
+❯ \x1b[0;7m \x1b[0m
+\x1b[0;38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\x1b[0m
+  \x1b[0;38;2;255;193;7m⏵⏵\x1b[0m \x1b[0;38;2;255;193;7mauto\x1b[0m \x1b[0;38;2;255;193;7mmode\x1b[0m \x1b[0;38;2;255;193;7mon\x1b[0;38;2;153;153;153m (shift+tab\x1b[0m \x1b[0;38;2;153;153;153mto\x1b[0m \x1b[0;38;2;153;153;153mcycle)\x1b[0m                                                                                     \x1b[0;38;2;153;153;153m○\x1b[0m \x1b[0;38;2;153;153;153mlow\x1b[0m \x1b[0;38;2;153;153;153m·\x1b[0m \x1b[0;38;2;153;153;153m/effort\x1b[0m
