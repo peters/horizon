@@ -129,17 +129,11 @@ impl PlanPalette {
     }
 }
 
-/// Text color for a lane state word in the closed strip.
-///
-/// The sidebar state table (`app::sidebar::state_marks`) is private to the
-/// sidebar module, so the strip uses `FG` for standard states and `ACCENT` for
-/// `Needs you`.
+/// Text color for a lane state word in the closed strip, matching the shared
+/// lane state word-color table in [`crate::theme`].
 #[must_use]
 pub const fn lane_state_word_color(state: LaneState, palette: &WhyStripPalette) -> Color32 {
-    match state {
-        LaneState::NeedsYou => palette.accent,
-        LaneState::Working | LaneState::Waits | LaneState::Parked | LaneState::Done => palette.quote_text,
-    }
+    palette.lane_state_words.color(state)
 }
 
 #[derive(Clone, Copy, Debug)]

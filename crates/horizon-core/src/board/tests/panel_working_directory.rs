@@ -12,6 +12,7 @@ fn shell_panel_state(local_id: &str, cwd: Option<&std::path::Path>) -> PanelStat
         name_is_custom: None,
         kind: PanelKind::Shell,
         view: None,
+        text_size: None,
         command: Some("/bin/sh".to_string()),
         args: vec!["-c".to_string(), "exit".to_string()],
         cwd: cwd.map(|path| path.display().to_string()),

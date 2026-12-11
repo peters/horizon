@@ -1,5 +1,5 @@
 use super::{super::HorizonApp, Anchor, Picker};
-use crate::app::panel_chrome::{HeadToolStyle, TOOL_PAD_X, paint_head_tool};
+use crate::app::panel_chrome::{HeadToolStyle, TOOL_PAD_X, head_tool_hover_fill, paint_head_tool};
 use crate::theme;
 use egui::{Context, Id, Order, Pos2, Rect, Sense, Stroke, Vec2};
 use horizon_core::browser::manifest::cast::{CastOperation, CastOrientation, CastResolution, CastSource};
@@ -202,17 +202,19 @@ fn paint_panel_cast_button(
 ) -> egui::Response {
     let (button, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Cast panel or workspace"));
+    let hovered = response.hovered();
+    let focused = response.has_focus();
     let color = if active || selected {
         theme::ACCENT()
-    } else if response.hovered() {
+    } else if hovered || focused {
         theme::FG()
     } else {
         theme::FG_SOFT()
     };
     let bg_fill = if active || selected {
         Some(theme::alpha(theme::ACCENT(), 36))
-    } else if response.hovered() {
-        Some(theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.08))
+    } else if hovered {
+        Some(head_tool_hover_fill())
     } else {
         None
     };
@@ -224,6 +226,7 @@ fn paint_panel_cast_button(
             pad_x: TOOL_PAD_X,
             show_word,
             bg_fill,
+            focused,
             glyph_color: color,
             word_color: color,
         },

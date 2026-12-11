@@ -518,3 +518,19 @@ fn legacy_thread_marks_load_without_error_from_runtime_index_and_yaml() {
     assert_eq!(loaded.workspaces.len(), state.workspaces.len());
     assert_eq!(loaded.active_workspace_local_id, state.active_workspace_local_id);
 }
+
+#[test]
+fn panel_text_size_round_trips_through_runtime_index_without_schema_change() {
+    let fixture = Fixture::new();
+    let mut state = board();
+    state.workspaces[0].panels[1].text_size = Some(150);
+    let session = fixture.create(state.clone());
+
+    let from_index = indexed(&fixture.index(&session));
+    assert_eq!(from_index.workspaces[0].panels[1].text_size, Some(150));
+    assert_eq!(from_index.workspaces[0].panels[0].text_size, None);
+
+    let from_store = fixture.loaded(&session);
+    assert_eq!(from_store.workspaces[0].panels[1].text_size, Some(150));
+    assert_eq!(from_store.workspaces[0].panels[0].text_size, None);
+}

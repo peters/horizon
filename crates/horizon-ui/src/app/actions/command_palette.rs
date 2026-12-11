@@ -1,5 +1,5 @@
 use egui::Context;
-use horizon_core::{PanelId, PanelKind, PanelView};
+use horizon_core::{ConversationTextSize, PanelId, PanelKind, PanelView};
 
 use crate::app::HorizonApp;
 use crate::app::shortcuts::shortcut_pressed;
@@ -92,6 +92,15 @@ impl HorizonApp {
             CommandId::ToggleHud => self.hud_visible = !self.hud_visible,
             CommandId::ToggleMinimap => self.minimap_visible = !self.minimap_visible,
             CommandId::ToggleConversationView => self.toggle_focused_panel_conversation_view(ctx),
+            CommandId::ConversationTextSizeLarger => {
+                self.adjust_focused_panel_conversation_text_size(ctx, ConversationTextSize::larger);
+            }
+            CommandId::ConversationTextSizeSmaller => {
+                self.adjust_focused_panel_conversation_text_size(ctx, ConversationTextSize::smaller);
+            }
+            CommandId::ConversationTextSizeAuto => {
+                self.adjust_focused_panel_conversation_text_size(ctx, |_| ConversationTextSize::AUTO);
+            }
             CommandId::ToggleFullscreenWindow => {
                 let is_fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!is_fullscreen));
@@ -227,6 +236,46 @@ impl HorizonApp {
         self.mark_runtime_dirty();
         self.remember_conversation_view_for_kind(kind, view);
         ctx.request_repaint();
+    }
+
+    pub(in crate::app) fn set_panel_conversation_text_size(
+        &mut self,
+        ctx: &Context,
+        panel_id: PanelId,
+        size: ConversationTextSize,
+    ) {
+        if !self.template_config.features.conversation_view {
+            return;
+        }
+        let changed = self
+            .board
+            .panel_mut(panel_id)
+            .is_some_and(|panel| panel.set_conversation_text_size(size));
+        if !changed {
+            return;
+        }
+        self.mark_runtime_dirty();
+        ctx.request_repaint();
+    }
+
+    fn adjust_focused_panel_conversation_text_size(
+        &mut self,
+        ctx: &Context,
+        transform: impl FnOnce(ConversationTextSize) -> ConversationTextSize,
+    ) {
+        if !self.template_config.features.conversation_view {
+            return;
+        }
+        let Some(panel_id) = self.board.focused else {
+            return;
+        };
+        let Some(current) = self.board.panel(panel_id).and_then(|panel| {
+            (panel.effective_view(true) == PanelView::Conversation && panel.conversation().fallback_reason().is_none())
+                .then(|| panel.conversation_text_size())
+        }) else {
+            return;
+        };
+        self.set_panel_conversation_text_size(ctx, panel_id, transform(current));
     }
 
     pub(in crate::app) fn toggle_focused_panel_conversation_view(&mut self, ctx: &Context) {

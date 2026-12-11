@@ -9,6 +9,7 @@ pub(super) mod details;
 pub(super) mod head;
 pub(super) mod mirror;
 mod status;
+pub(super) mod text_size;
 mod titlebar;
 pub(super) mod tool;
 pub(super) mod view_toggle;
@@ -31,7 +32,11 @@ pub(super) use mirror::{
     LINKED_MAX_TEXT_WIDTH, MirrorHeadInput, MirrorHeadLayout, MirrorItemSlot, ORIGIN_MAX_TEXT_WIDTH,
     UPLOAD_MAX_TEXT_WIDTH,
 };
+pub(super) use text_size::{OpenTextSizeMenu, TextSizeLabelWidthCache, TextSizeToolInput, show_text_size_tool};
 pub(super) use titlebar::{TITLE_FONT_SIZE, panel_title_content_rect, show_inline_rename_editor};
+// The Cast tool is the only user outside this module, and it exists on Linux only.
+#[cfg(target_os = "linux")]
+pub(super) use tool::head_tool_hover_fill;
 pub(super) use tool::{
     HeadToolStyle, TOOL_FONT_SIZE, TOOL_PAD_X, TOOL_PASSIVE_PAD_X, head_tool_word_color, paint_device_glyph,
     paint_fit_glyph, paint_head_tool, paint_head_tool_galley, paint_head_tool_truncated, paint_link_glyph,
@@ -68,6 +73,8 @@ pub(super) struct PanelChrome<'a> {
     pub context: Option<ContextChip<'a>>,
     /// Right edge of the row-2 view tabs (or `0.0` when there is no row 2).
     pub row2_tabs_right: f32,
+    /// Full width of the row-2 Text size tool when Conversation view is active.
+    pub text_size_full_width: Option<f32>,
     /// Mirrored panel head items (`None` for local panels).
     pub mirror: Option<MirrorHeadInput>,
 }
@@ -206,6 +213,7 @@ pub(super) fn paint_panel_chrome(
             ssh_label_width,
             session_id_width,
             history_width,
+            text_size_full_width: chrome.text_size_full_width,
             show_cast: cfg!(target_os = "linux"),
             row2_tabs_right: chrome.row2_tabs_right,
             mirror: chrome.mirror,
@@ -300,6 +308,7 @@ mod tests {
                 ssh_label_width: None,
                 session_id_width,
                 history_width: Some(50.0),
+                text_size_full_width: None,
                 show_cast: cfg!(target_os = "linux"),
                 row2_tabs_right: 0.0,
                 mirror: None,
@@ -416,6 +425,7 @@ mod tests {
                                 session_id: None,
                                 context: None,
                                 row2_tabs_right: 0.0,
+                                text_size_full_width: None,
                                 mirror: None,
                             };
                             painted_layout = Some(paint_panel_chrome(ui, &chrome, &mut label_widths));
