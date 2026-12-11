@@ -1000,6 +1000,10 @@ by the reader's live `AgentInputField` observation
 | `Exited` | Refused (`AgentExited`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AgentExited`) |
 | `AlternateScreen` | Refused (`AlternateScreenActive`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AlternateScreenActive`) |
 
+A panel without a conversation document shows Terminal view rather than the
+composer; `Starting` is the total-function composer state for the short window
+where a document exists without a running process (`AgentProcessLife::NotStarted`).
+
 #### Composer key consumption and draft-change rules
 
 While a permission prompt or a choice-only question is open, a person can type

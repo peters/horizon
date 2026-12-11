@@ -816,12 +816,23 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   left and the right edge of the composer frame align with the left and the
   right edge of the text column above it within 1 point. Typing three lines
   grows the composer upward and keeps its two edges aligned.
-- **CV-85** Start Horizon with restored Claude Code and Codex panels on a local
-  board and on an away desktop paired with a home. Make sure no frame shows
-  `This agent ended.` while an agent starts, restores, or connects, and that a
-  live synced away panel shows an enabled composer. Then exit one agent program
-  for real. Result: only the exited panel shows `This agent ended.`, while the
-  other live panel stays ready for input.
+- **CV-85** Verify agent startup, restore, and exit on both a local board and an
+  away desktop paired with a home:
+  1. **Local board:** Start Horizon with two restored agent panels. While panels
+     start or restore before a conversation document exists, confirm they show
+     Terminal view and no frame shows `This agent ended.`. Once live, confirm
+     both panels show Conversation view with `Message the agent`. Exit one agent
+     process for real. Result: only the exited panel shows `This agent ended.`,
+     while the other live panel stays ready for input.
+  2. **Away desktop paired with a home:** Open the home board on an away desktop
+     while two live agent panels run at the home. Confirm no frame shows
+     `This agent ended.` while connecting (panels show Terminal view until a
+     document arrives), and once connected both synced panels with a document
+     show Conversation view with `Message the agent`. Exit one agent process at
+     the home. Result: the home reports the exit
+     (`ConversationFallbackReason::AgentExited`) so only that away panel leaves
+     the live Conversation state, while the other synced panel stays in
+     Conversation view with `Message the agent`.
 
 ### 6.5 Images and embeds
 
