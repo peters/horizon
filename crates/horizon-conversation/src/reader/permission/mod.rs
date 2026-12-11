@@ -11,7 +11,9 @@ use crate::model::{
     AgentKind, DocumentLimits, PermissionPrompt, PermissionPromptCode, PermissionPromptField, PermissionPromptKind,
     PermissionPromptOption,
 };
+use crate::reader::agent_common::codex::has_live_codex_composer;
 use crate::reader::claude::history::ClaudeLinePositions;
+use crate::reader::claude::input_box_span;
 use crate::reader::common::{STATUS_GLYPHS, is_border, is_hint_line, trim_spaces};
 use crate::reader::input::{ReaderLimits, TerminalLine, clamp_utf8};
 
@@ -57,6 +59,11 @@ pub(crate) fn extract_trailing_permission_with_claude_positions(
     let last_idx = plain_slice
         .iter()
         .rposition(|l| !l.trim().is_empty() && !is_border(l))?;
+    if (kind == AgentKind::Codex && has_live_codex_composer(terminal_slice, plain_slice))
+        || (kind == AgentKind::Claude && input_box_span(plain_slice, terminal_slice).is_some())
+    {
+        return None;
+    }
     let lower_last = plain_slice[last_idx].to_lowercase();
     if lower_last.contains("? for shortcuts") || lower_last.contains("ctrl+p commands") {
         return None;
@@ -647,10 +654,10 @@ fn parse_codex_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPrompt
     }
 
     let last_opt_idx = options.last()?.line_idx;
-    if tail[last_opt_idx + 1..last_idx]
-        .iter()
-        .any(|l| !trim_spaces(l).is_empty() && !is_border(l))
-    {
+    if tail[last_opt_idx + 1..last_idx].iter().any(|l| {
+        let trimmed = trim_spaces(l);
+        !trimmed.is_empty() && !is_border(l) && !matches!(trimmed, "↓" | "↑")
+    }) {
         return None;
     }
 

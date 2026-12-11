@@ -1,6 +1,7 @@
 //! Shared builder, status, quote, and row-style helpers for line-format and
 //! boxed-format terminal conversation readers.
 
+pub(crate) mod codex;
 pub(crate) mod tail;
 
 use std::collections::BTreeMap;

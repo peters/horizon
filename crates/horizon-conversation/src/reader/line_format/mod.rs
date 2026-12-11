@@ -2,6 +2,7 @@
 //! (Codex, Agy, and Grok).
 
 use crate::model::{AgentKind, PermissionPromptKind};
+use crate::reader::agent_common::codex::{is_proved_codex_person_line, skip_codex_welcome_commands};
 use crate::reader::agent_common::{
     AGENT_TOOL_VERBS, MARKER_SEARCH_WINDOW, MAX_RAIL_INDENT, TranscriptBuilder, drop_agent_tail, full_row_band_bg,
     has_bold_text, is_agent_empty_prompt, is_heavy_rail, parse_result_hook, split_verb_arg,
@@ -67,7 +68,7 @@ pub(crate) fn read_with_stability(kind: AgentKind, input: &TerminalLines) -> (Ra
 
     let codex_tail_busy = kind == AgentKind::Codex
         && trailing_permission.is_none()
-        && has_codex_interrupt_footer(&plain_slice[body_end..]);
+        && has_codex_interrupt_footer(terminal_slice, &plain_slice, body_end);
 
     let agy_trailing_rail_start = if kind == AgentKind::Agy {
         strip_agy_dismiss_tips(&mut plain_slice, body_end)
@@ -108,8 +109,9 @@ pub(crate) fn read_with_stability(kind: AgentKind, input: &TerminalLines) -> (Ra
         }
     }
 
+    let tail_margin = if kind == AgentKind::Codex { 40 } else { 26 };
     let mut stability = ReaderStability {
-        stable_before_line: Some(window_base.saturating_add(body_end.saturating_sub(26) as u64)),
+        stable_before_line: Some(window_base.saturating_add(body_end.saturating_sub(tail_margin) as u64)),
         layout,
         invalidates_prefix: body_out.has_early_option_lookback,
         has_open_fence: banner_open_fence.is_some() || body_out.has_open_fence,
@@ -199,6 +201,21 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
         let trimmed = trim_spaces(plain);
 
         if plain.is_empty() {
+            if self.kind == AgentKind::Codex && is_person_active(self.builder.active.as_ref()) {
+                if let Some(bg) = self.person_band_bg {
+                    if full_row_band_bg(terminal_line) == Some(bg) {
+                        if let Some(active) = self.builder.active.as_mut() {
+                            active.append_blank();
+                        }
+                    } else {
+                        self.builder.flush();
+                        self.person_band_bg = None;
+                    }
+                } else {
+                    self.builder.flush();
+                }
+                return;
+            }
             if self.kind == AgentKind::Grok
                 && is_person_active(self.builder.active.as_ref())
                 && let Some(bg) = self.person_band_bg
@@ -225,7 +242,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             return;
         }
         if let Some(body) = parse_line_person(plain, terminal_line, plain_slice, idx, body_end, self.kind) {
-            self.person_band_bg = if self.kind == AgentKind::Grok {
+            self.person_band_bg = if matches!(self.kind, AgentKind::Grok | AgentKind::Codex) {
                 full_row_band_bg(terminal_line)
             } else {
                 None
@@ -322,6 +339,17 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             return false;
         };
         if self.kind == AgentKind::Codex {
+            let continues = if let Some(bg) = self.person_band_bg {
+                full_row_band_bg(terminal_line) == Some(bg)
+            } else {
+                !new_para && plain.starts_with("  ")
+            };
+            if continues {
+                self.builder.append_person_continuation(trimmed, terminal_line, idx);
+                return true;
+            }
+            self.builder.flush();
+            self.person_band_bg = None;
             return false;
         }
         let band_continues = if self.kind == AgentKind::Grok {
@@ -379,6 +407,51 @@ fn ends_with_line_format_completed_marker(
     is_timed_progress_chrome(trimmed)
 }
 
+fn find_line_format_body_start(
+    kind: AgentKind,
+    terminal_slice: &[TerminalLine],
+    plain_slice: &[String],
+    body_end: usize,
+    tail_live_status: Option<usize>,
+) -> usize {
+    if kind == AgentKind::Codex {
+        let first_marker = (0..body_end)
+            .find(|&idx| {
+                parse_line_person(
+                    &plain_slice[idx],
+                    &terminal_slice[idx],
+                    plain_slice,
+                    idx,
+                    body_end,
+                    AgentKind::Codex,
+                )
+                .is_some()
+                    || parse_line_bullet(
+                        &plain_slice[idx],
+                        &terminal_slice[idx],
+                        plain_slice,
+                        idx,
+                        body_end,
+                        AgentKind::Codex,
+                    )
+                    .is_some()
+                    || tail_live_status == Some(idx)
+            })
+            .unwrap_or(body_end);
+        let after_banner = skip_leading_banner(plain_slice, first_marker, |_| false);
+        return skip_codex_welcome_commands(plain_slice, after_banner, first_marker);
+    }
+    skip_leading_banner(plain_slice, body_end, |p| {
+        if kind == AgentKind::Agy {
+            is_agy_person_start(p)
+                || parse_line_bullet(p, &TerminalLine::from_raw(""), &[], 0, 0, AgentKind::Agy).is_some()
+        } else {
+            let lead = strip_left(p, MAX_RAIL_INDENT);
+            lead.starts_with("❯ ") || parse_grok_tool(p).is_some() || p.starts_with("> ")
+        }
+    })
+}
+
 fn parse_line_format(
     terminal_slice: &[TerminalLine],
     plain_slice: &[String],
@@ -423,23 +496,7 @@ fn parse_line_format(
         };
     }
 
-    let body_start = skip_leading_banner(plain_slice, body_end, |p| match kind {
-        AgentKind::Codex => {
-            p.starts_with("› ")
-                || p.starts_with("›\u{00A0}")
-                || p.starts_with("• ")
-                || p.starts_with("● ")
-                || parse_line_format_live_status(AgentKind::Codex, p).is_some()
-        }
-        AgentKind::Agy => {
-            is_agy_person_start(p)
-                || parse_line_bullet(p, &TerminalLine::from_raw(""), &[], 0, 0, AgentKind::Agy).is_some()
-        }
-        _ => {
-            let lead = strip_left(p, MAX_RAIL_INDENT);
-            lead.starts_with("❯ ") || parse_grok_tool(p).is_some() || p.starts_with("> ")
-        }
-    });
+    let body_start = find_line_format_body_start(kind, terminal_slice, plain_slice, body_end, tail_live_status);
     let live_status_idx =
         line_format_live_status_index(kind, plain_slice, body_start, body_end, ended_with_completed_marker);
 
@@ -596,7 +653,10 @@ fn parse_line_person(
     if kind == AgentKind::Codex {
         let rest = plain.strip_prefix("› ").or_else(|| plain.strip_prefix("›\u{00A0}"))?;
         let body = trim_spaces(rest);
-        if body.is_empty() || is_prompt_option_line_in_list(plain_slice, idx, body_end, &['›', '❯']) {
+        if body.is_empty()
+            || !is_proved_codex_person_line(plain, terminal_line)
+            || is_prompt_option_line_in_list(plain_slice, idx, body_end, &['›', '❯'])
+        {
             return None;
         }
         return Some(body.to_owned());
