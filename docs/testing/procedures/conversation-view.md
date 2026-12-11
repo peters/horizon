@@ -835,8 +835,13 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      while two live agent panels run at the home. Confirm no frame shows
      `This agent ended.` while connecting (panels show Terminal view until a
      document arrives), and once connected both synced panels with a document
-     show Conversation view with `Message the agent`. Exit one agent process at
-     the home. Result: the home reports the exit
+     show Conversation view with `Message the agent`. Restart one live agent
+     panel at the home: confirm the home emits
+     `ConversationFallbackReason::Unavailable`, the away panel drops the stale
+     transcript and shows Terminal view (never `This agent ended.` and never a
+     stale live composer), and once the restarted agent is live again the away
+     panel returns to Conversation view with the new transcript. Then exit one
+     agent process at the home. Result: the home reports the exit
      (`ConversationFallbackReason::AgentExited`) so only that away panel leaves
      the live Conversation state, while the other synced panel stays in
      Conversation view with `Message the agent`.

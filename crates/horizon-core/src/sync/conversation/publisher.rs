@@ -677,8 +677,23 @@ fn step_panel(
         );
         return;
     };
+    let term_id = term.output_wake.instance_id();
+    if state.term_id != term_id || state.agent_kind != agent_kind {
+        state.reset_terminal(term_id, agent_kind, worker);
+    }
     match term.process_life() {
-        crate::AgentProcessLife::NotStarted => return,
+        crate::AgentProcessLife::NotStarted => {
+            emit_fallback_to_all(
+                node_id,
+                pid,
+                state,
+                ConversationFallbackReason::Unavailable,
+                now,
+                fallbacks_out,
+                next_wake,
+            );
+            return;
+        }
         crate::AgentProcessLife::Ended => {
             emit_fallback_to_all(
                 node_id,
@@ -704,10 +719,6 @@ fn step_panel(
             next_wake,
         );
         return;
-    }
-    let term_id = term.output_wake.instance_id();
-    if state.term_id != term_id || state.agent_kind != agent_kind {
-        state.reset_terminal(term_id, agent_kind, worker);
     }
 
     state.poll_worker_results(asset_source, pictures.issued_seq(), now);
