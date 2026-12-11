@@ -3,14 +3,14 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
 use alacritty_terminal::term::TermMode;
 use egui::{Color32, ColorImage, Context};
 use horizon_conversation::{
-    AgentInputField, AgentKind, AssetRef, ComposerAction, ComposerAttachment, ComposerError, ComposerLimits,
-    ConversationDocument, DocumentLimits, ImageAttachmentData, ModelInfo, SUPPORTED_IMAGE_EXTENSIONS,
+    AgentInputField, AgentKind, ComposerAction, ComposerError, ComposerLimits, ConversationDocument,
+    ImageAttachmentData, ModelInfo,
 };
 use horizon_core::browser::file_chooser::{DirectoryEntry, DirectoryListing, FilePickerState, read_directory};
 use horizon_core::{
@@ -27,72 +27,10 @@ use crate::terminal_widget::stop_guard_now;
 use crate::theme;
 
 use super::HorizonApp;
+pub(in crate::app) use super::conversation_attachment_stager::ComposerAttachmentStager;
+#[cfg(test)]
+pub(in crate::app) use super::conversation_attachment_stager::stage_ready_attachment;
 use super::panels::conversation_body::{current_conversation_doc, live_panel_agent_state_from_board};
-
-/// Result of off-UI-thread attachment sizing for one dropped or picked file.
-pub(in crate::app) struct StagedAttachmentResult {
-    panel_id: PanelId,
-    path: PathBuf,
-    outcome: Result<usize, String>,
-}
-
-/// Non-blocking file-size validator for composer attachments so the UI thread
-/// never performs `std::fs::metadata`.
-pub(in crate::app) struct ComposerAttachmentStager {
-    tx: Sender<StagedAttachmentResult>,
-    rx: Receiver<StagedAttachmentResult>,
-}
-
-impl Default for ComposerAttachmentStager {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ComposerAttachmentStager {
-    pub(in crate::app) fn new() -> Self {
-        let (tx, rx) = mpsc::channel();
-        Self { tx, rx }
-    }
-
-    pub(in crate::app) fn enqueue(&self, ctx: &Context, panel_id: PanelId, path: PathBuf) {
-        let tx = self.tx.clone();
-        let repaint_ctx = ctx.clone();
-        let spawned = std::thread::Builder::new()
-            .name("horizon-composer-attach".to_owned())
-            .spawn(move || {
-                let outcome = match std::fs::metadata(&path) {
-                    Ok(meta) if meta.is_file() => usize::try_from(meta.len()).map_err(|_| {
-                        format!(
-                            "attachment size exceeds limit of {} bytes",
-                            ComposerLimits::MAX_ATTACHMENT_BYTES
-                        )
-                    }),
-                    Ok(_) => Err("only regular files can be attached".to_owned()),
-                    Err(err) => Err(format!("cannot read attachment: {err}")),
-                };
-                let _ = tx.send(StagedAttachmentResult {
-                    panel_id,
-                    path,
-                    outcome,
-                });
-                repaint_ctx.request_repaint();
-            });
-        if let Err(err) = spawned {
-            tracing::warn!(%err, "failed to spawn composer attachment worker");
-            let _ = self.tx.send(StagedAttachmentResult {
-                panel_id,
-                path: PathBuf::new(),
-                outcome: Err(format!("cannot validate attachment: {err}")),
-            });
-            ctx.request_repaint();
-        }
-    }
-
-    pub(in crate::app) fn take_finished(&self) -> Vec<StagedAttachmentResult> {
-        self.rx.try_iter().collect()
-    }
-}
 
 /// Lightweight in-app file picker modal opened by the composer's `+` button.
 pub(in crate::app) struct ComposerFilePicker {
@@ -151,45 +89,6 @@ fn directory_query(dir: &Path) -> String {
         text.push(std::path::MAIN_SEPARATOR);
     }
     text
-}
-
-pub(in crate::app) fn stage_ready_attachment(
-    state: &mut ComposerWidgetState,
-    path: &Path,
-    byte_size: usize,
-) -> Result<(), ComposerError> {
-    let path_str = path.to_string_lossy();
-    if path_str.len() > DocumentLimits::MAX_ASSET_REF_BYTES {
-        let err = ComposerError::InvalidAttachmentRef {
-            len: path_str.len(),
-            max: DocumentLimits::MAX_ASSET_REF_BYTES,
-        };
-        state.set_submit_error(err.to_string());
-        return Err(err);
-    }
-    let name = path
-        .file_name()
-        .and_then(std::ffi::OsStr::to_str)
-        .unwrap_or("attachment")
-        .to_owned();
-    let is_image = path.extension().and_then(std::ffi::OsStr::to_str).is_some_and(|ext| {
-        SUPPORTED_IMAGE_EXTENSIONS
-            .iter()
-            .any(|allowed| ext.eq_ignore_ascii_case(allowed))
-    });
-    let attachment = ComposerAttachment {
-        asset: AssetRef::new(path_str.into_owned()),
-        name,
-        byte_size,
-        is_image,
-        upload_percent: None,
-    };
-    if let Err(err) = state.draft.push_attachment(attachment) {
-        state.set_submit_error(err.to_string());
-        return Err(err);
-    }
-    state.clear_submit_error();
-    Ok(())
 }
 
 fn rgba_to_color_image(width: u32, height: u32, pixels: &[u8]) -> Option<Arc<ColorImage>> {
@@ -276,7 +175,9 @@ impl HorizonApp {
             match action {
                 ComposerAction::RemoveAttachment { index } => {
                     if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
-                        let _ = composer.draft.remove_attachment(index);
+                        if composer.draft.remove_attachment(index).is_some() {
+                            self.composer_attachments.note_removed(panel_id, index);
+                        }
                         if composer.draft.is_empty() || composer.draft.validate_submit().is_ok() {
                             composer.clear_submit_error();
                         }
@@ -786,16 +687,10 @@ impl HorizonApp {
                 .conversation_composers
                 .get_mut(&result.panel_id)
             else {
+                self.composer_attachments.clear_panel(result.panel_id);
                 continue;
             };
-            match result.outcome {
-                Ok(byte_size) => {
-                    let _ = stage_ready_attachment(composer, &result.path, byte_size);
-                }
-                Err(message) => {
-                    composer.set_submit_error(message);
-                }
-            }
+            self.composer_attachments.apply_result(result, composer);
         }
     }
 
@@ -958,7 +853,9 @@ impl HorizonApp {
                 .entry(panel_id)
                 .or_default();
             if let Some(byte_size) = size {
-                let _ = stage_ready_attachment(composer, &path, byte_size);
+                let _ = self
+                    .composer_attachments
+                    .stage_direct(panel_id, composer, &path, byte_size);
             } else {
                 self.composer_attachments.enqueue(ctx, panel_id, path);
             }

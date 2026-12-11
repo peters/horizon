@@ -713,7 +713,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   opens with the full picture. Press `Esc` and then repeat with a click outside
   the modal. Result: the preview closes and focus returns to the composer field
   with the draft and tiles unchanged. Click the remove button on one tile.
-  Result: the tile is removed and the preview does not open.
+  Result: the tile is removed and the preview does not open. If a mount that
+  does not answer is available (for example a network mount whose server is
+  stopped), drop 9 files from it, and then drop one local file on this panel
+  and one on a second panel. Result: each local file shows its tile in less
+  than 1 second, and after 10 seconds the panel with the 9 files shows the
+  inline message `cannot read attachment`.
 - **CV-33** Send `What is in these files?` with the three files. Result: the
   agent reads each file.
 - **CV-34** Type `/`. Result: the command list of the agent opens. Choose one

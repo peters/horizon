@@ -13,9 +13,8 @@ use super::{
     add_capturing_panel, app_with_flag, find_text_rect, frame, raw_input, run_app_frame_with_input, take_writes,
     wait_for_doc,
 };
-use crate::app::frame_stats::FrameStats;
 use crate::app::keep_running::CloseAsk;
-use crate::app::test_support::{isolate_startup_background_workers, settle_startup_background_work};
+use crate::app::test_support::{enter_idle_rest, isolate_startup_background_workers, settle_startup_background_work};
 use crate::conversation_composer::{ComposerWidgetState, FieldText};
 use crate::conversation_view::style::text_layout;
 
@@ -301,8 +300,7 @@ fn unfocused_panel_with_pending_focus_request_has_stable_split_and_zero_idle_rep
     for _ in 0..3 {
         let _ = run_idle_step(&ctx, &mut app, &mut clock, true);
     }
-    app.last_panel_output_at = None;
-    app.frame_stats = FrameStats::default();
+    enter_idle_rest(&mut app);
 
     let comp_before = app.panel_render_caches.conversation_composers[&conv_id]
         .last_drop_rect()
@@ -467,17 +465,21 @@ pub(super) fn assert_idle_steps_quiet(
     min_delay: Duration,
     label: &str,
 ) {
+    enter_idle_rest(app);
     let mut pending_short: Option<(usize, Duration)> = None;
     for step in 0..steps {
         let delay = run_idle_step(ctx, app, clock, viewport_focused);
         if let Some((prev_step, prev_delay)) = pending_short.take() {
             assert_only_background_host_poll(ctx, prev_step, prev_delay, label);
         }
-        assert!(
-            !delay.is_zero(),
-            "{label}: immediate repaint on idle step {step} (prev_causes={:?})",
-            ctx.repaint_causes()
-        );
+        if delay.is_zero() {
+            let prev_causes = ctx.repaint_causes();
+            let next_delay = run_idle_step(ctx, app, clock, viewport_focused);
+            let step_causes = ctx.repaint_causes();
+            panic!(
+                "{label}: immediate repaint on idle step {step} (prev_causes={prev_causes:?}, step_causes={step_causes:?}, next_delay={next_delay:?})"
+            );
+        }
         if delay < min_delay {
             pending_short = Some((step, delay));
         }
@@ -538,17 +540,21 @@ pub(super) fn assert_home_mode_idle_steps_quiet(
     steps: usize,
     label: &str,
 ) {
+    enter_idle_rest(app);
     let mut prev: Option<(usize, Duration)> = None;
     for step in 0..steps {
         let delay = run_idle_step(ctx, app, clock, viewport_focused);
         if let Some((prev_step, prev_delay)) = prev.take() {
             assert_home_repaint_causes_quiet(&ctx.repaint_causes(), prev_step, prev_delay, label);
         }
-        assert!(
-            !delay.is_zero(),
-            "{label}: immediate repaint on idle step {step} (prev_causes={:?})",
-            ctx.repaint_causes()
-        );
+        if delay.is_zero() {
+            let prev_causes = ctx.repaint_causes();
+            let next_delay = run_idle_step(ctx, app, clock, viewport_focused);
+            let step_causes = ctx.repaint_causes();
+            panic!(
+                "{label}: immediate repaint on idle step {step} (prev_causes={prev_causes:?}, step_causes={step_causes:?}, next_delay={next_delay:?})"
+            );
+        }
         prev = Some((step, delay));
     }
     if let Some((prev_step, prev_delay)) = prev {
@@ -574,8 +580,6 @@ fn assert_matrix_cell_idle(
     for _ in 0..3 {
         let _ = run_idle_step(ctx, app, clock, idle_vp_focused);
     }
-    app.last_panel_output_at = None;
-    app.frame_stats = FrameStats::default();
     let settles_after_warmup =
         app.panel_render_caches.conversation_composers[&cell.panel_id].reservation_settle_repaint_count();
     assert_idle_steps_quiet(
@@ -706,8 +710,6 @@ fn multiple_conversation_panels_with_one_focused_produce_zero_idle_repaints() {
     for _ in 0..4 {
         let _ = run_idle_step(&ctx, &mut app, &mut clock, false);
     }
-    app.last_panel_output_at = None;
-    app.frame_stats = FrameStats::default();
 
     let rest_h = panel_field_text(&ctx, &app, p3).line_height;
     let focused_min_h = 3.0 * rest_h;
@@ -780,4 +782,46 @@ fn multiple_conversation_panels_with_one_focused_produce_zero_idle_repaints() {
     for id in [p1, p2, p3] {
         assert_list_flush_above_composer(&app, id, "after focus switch to panel 2");
     }
+}
+
+#[test]
+fn idle_assert_drains_armed_frame_stats_refresh_from_prior_activity() {
+    let (_temp, ctx, mut app) = quiet_conversation_app();
+    let (panel_id, _) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        IDLE_CLAUDE_TRANSCRIPT,
+        [40.0, 40.0],
+        [760.0, 520.0],
+    );
+    wait_for_panels_settled(&ctx, &mut app, &[panel_id]);
+    let mut clock = ctx.input(|i| i.time) + 1.0;
+    for _ in 0..2 {
+        let _ = run_idle_step(&ctx, &mut app, &mut clock, false);
+    }
+
+    // Arm `frame_stats.idle_refresh_after` as if a continuous scroll animation
+    // ended ~204 ms ago, so `1100 ms - since_run - 16.7 ms` lands under the
+    // 900 ms idle threshold on the very first idle step.
+    let now = std::time::Instant::now();
+    let run_start = now.checked_sub(Duration::from_millis(220)).unwrap_or(now);
+    let run_end = run_start + Duration::from_millis(16);
+    app.frame_stats.record_frame(run_start, false);
+    app.frame_stats.record_frame(run_end, true);
+    assert!(
+        app.frame_stats
+            .idle_refresh_after(now)
+            .is_some_and(|delay| delay < Duration::from_millis(900)),
+        "precondition: armed frame_stats refresh must be shorter than the 900 ms idle threshold"
+    );
+
+    assert_idle_steps_quiet(
+        &ctx,
+        &mut app,
+        &mut clock,
+        false,
+        24,
+        Duration::from_millis(900),
+        "after armed frame_stats refresh",
+    );
 }
