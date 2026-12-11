@@ -151,6 +151,10 @@ pub enum BlockBody {
     Divider(String),
 }
 
+/// Canonical [`ToolCall::name`] used for background command or task completion
+/// notices emitted by agent programs.
+pub const BACKGROUND_NOTICE_TOOL_NAME: &str = "Background";
+
 /// One tool invocation inside a [`BlockBody::ToolRun`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCall {
@@ -160,6 +164,35 @@ pub struct ToolCall {
     pub argument: String,
     /// Short preview lines from the tool output.
     pub preview: Vec<String>,
+}
+
+/// Return `true` when `call` represents a program-authored background command
+/// or task completion notice.
+#[must_use]
+pub fn is_background_notice_tool_call(call: &ToolCall) -> bool {
+    call.name == BACKGROUND_NOTICE_TOOL_NAME && !call.argument.is_empty() && !call.preview.is_empty()
+}
+
+/// Return `true` when a background notice [`ToolCall`] reports a failure
+/// outcome (for example `failed with exit code 1`, `was stopped`, `killed`,
+/// or a non-zero `exited with code N`).
+#[must_use]
+pub fn is_background_notice_failure(call: &ToolCall) -> bool {
+    let Some(result) = call.preview.first() else {
+        return false;
+    };
+    let lower = result.trim().to_ascii_lowercase();
+    if lower.starts_with("failed") || lower.starts_with("killed") || lower.starts_with("was stopped") {
+        return true;
+    }
+    if let Some(code) = lower
+        .strip_prefix("exited with code ")
+        .or_else(|| lower.strip_prefix("exited (exit code "))
+    {
+        let digits: String = code.chars().take_while(char::is_ascii_digit).collect();
+        return !digits.is_empty() && digits != "0";
+    }
+    false
 }
 
 /// Interactive question payload presented by an agent.

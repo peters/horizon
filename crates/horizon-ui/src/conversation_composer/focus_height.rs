@@ -177,7 +177,7 @@ pub struct ComposerLayoutInput<'a> {
     /// Whether the composer is active (`panel_focused && interactive`), matching
     /// [`super::ComposerProps::active`].
     pub active: bool,
-    /// Whether the agent is live, matching [`super::ComposerProps::live_agent`].
+    /// Whether the agent is live (`AgentProcessLife::Alive`).
     pub enabled: bool,
     /// Height of the enclosing panel body in logical points.
     pub panel_height: f32,

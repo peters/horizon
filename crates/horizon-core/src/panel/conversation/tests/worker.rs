@@ -60,7 +60,7 @@ fn agent_kind_mapping_and_fallback_states() {
         "expected NoConversationForm",
     );
     assert!(claude_source.current().is_none());
-    assert!(claude_source.is_process_alive());
+    assert_eq!(claude_source.process_life(), crate::AgentProcessLife::Alive);
 
     // Valid Claude conversation -> current() returns Some(doc), fallback_reason() is None.
     feed_lines(&terminal, &["", "❯ List files", "● Found 3 files in src."]);

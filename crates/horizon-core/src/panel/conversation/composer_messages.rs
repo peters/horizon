@@ -59,9 +59,9 @@ pub struct ComposerVisibleMessages {
 /// - With [`ComposerLastSendResult::None`], `show_inline_refusal` is `false`
 ///   in every state.
 /// - With [`ComposerLastSendResult::RefusedSend`], `show_inline_refusal` is
-///   `true` only when `has_non_whitespace_draft` is `true` and `state` is not
-///   [`PanelAgentState::Exited`]; with an empty field there is never a send
-///   refusal in any state.
+///   `true` only when `has_non_whitespace_draft` is `true` and `state` is
+///   neither [`PanelAgentState::Starting`] nor [`PanelAgentState::Exited`];
+///   with an empty field there is never a send refusal in any state.
 /// - When `show_inline_refusal` is `true`, the red inline refusal replaces
 ///   both `card_notice` and `action_row_hint`.
 /// - When a permission or question card is open with non-whitespace draft text
@@ -76,8 +76,10 @@ pub const fn plan_composer_messages(
     let placeholder = state.composer_placeholder();
     let show_inline_refusal = match last_send_result {
         ComposerLastSendResult::None => false,
-        ComposerLastSendResult::RefusedSend => has_non_whitespace_draft && !matches!(state, PanelAgentState::Exited),
-        ComposerLastSendResult::RefusedAction => !matches!(state, PanelAgentState::Exited),
+        ComposerLastSendResult::RefusedSend => {
+            has_non_whitespace_draft && !matches!(state, PanelAgentState::Starting | PanelAgentState::Exited)
+        }
+        ComposerLastSendResult::RefusedAction => !matches!(state, PanelAgentState::Starting | PanelAgentState::Exited),
     };
     if show_inline_refusal {
         return ComposerVisibleMessages {
@@ -118,7 +120,7 @@ pub const fn plan_composer_messages(
             None,
         ),
         PanelAgentState::QuestionOpen(form) => question_card_messages(form, has_non_whitespace_draft),
-        PanelAgentState::Exited => (None, None),
+        PanelAgentState::Starting | PanelAgentState::Exited => (None, None),
         PanelAgentState::AlternateScreen => (None, Some("Open Terminal view to interact")),
     };
 

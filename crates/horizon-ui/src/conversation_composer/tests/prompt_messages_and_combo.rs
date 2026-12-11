@@ -264,9 +264,14 @@ fn empty_field_never_shows_refusal_and_refused_send_clears_on_state_draft_or_sen
             p.alternate_screen = true;
             p
         }),
+        ("Starting", {
+            let mut p = ComposerProps::new("empty_starting");
+            p.process_life = horizon_core::AgentProcessLife::NotStarted;
+            p
+        }),
         ("Exited", {
             let mut p = ComposerProps::new("empty_exited");
-            p.live_agent = false;
+            p.process_life = horizon_core::AgentProcessLife::Ended;
             p
         }),
     ];

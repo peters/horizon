@@ -135,11 +135,11 @@ fn derive_agent_state_covers_all_five_states_and_precedence() {
     );
 
     assert_eq!(
-        derive_agent_state(Some(&idle_doc), true, false),
+        derive_agent_state(Some(&idle_doc), crate::AgentProcessLife::Alive, false),
         PanelAgentState::WaitingForInput
     );
     assert_eq!(
-        derive_agent_state(Some(&completed_claude_doc), true, false),
+        derive_agent_state(Some(&completed_claude_doc), crate::AgentProcessLife::Alive, false),
         PanelAgentState::WaitingForInput
     );
     for done_status in [
@@ -151,14 +151,14 @@ fn derive_agent_state_covers_all_five_states_and_precedence() {
     ] {
         let doc = doc_with(Vec::new(), Some(done_status));
         assert_eq!(
-            derive_agent_state(Some(&doc), true, false),
+            derive_agent_state(Some(&doc), crate::AgentProcessLife::Alive, false),
             PanelAgentState::WaitingForInput,
             "completed turn must be idle: {done_status:?}"
         );
         assert_eq!(
             crate::panel::conversation::composer::derive_agent_state_with_status(
                 Some(&doc),
-                true,
+                crate::AgentProcessLife::Alive,
                 false,
                 crate::agents::AgentStatus::Working,
             ),
@@ -167,16 +167,16 @@ fn derive_agent_state_covers_all_five_states_and_precedence() {
         );
     }
     assert_eq!(
-        derive_agent_state(Some(&working_doc), true, false),
+        derive_agent_state(Some(&working_doc), crate::AgentProcessLife::Alive, false),
         PanelAgentState::Working
     );
     assert_eq!(
-        derive_agent_state(Some(&working_codex_doc), true, false),
+        derive_agent_state(Some(&working_codex_doc), crate::AgentProcessLife::Alive, false),
         PanelAgentState::Working
     );
     // Question takes precedence over a status line and carries the exact card form.
     assert_eq!(
-        derive_agent_state(Some(&question_doc), true, false),
+        derive_agent_state(Some(&question_doc), crate::AgentProcessLife::Alive, false),
         PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
             option_count: 2,
             free_text_option: Some(3),
@@ -187,16 +187,30 @@ fn derive_agent_state_covers_all_five_states_and_precedence() {
     );
     // Alternate screen takes precedence over question and working.
     assert_eq!(
-        derive_agent_state(Some(&question_doc), true, true),
+        derive_agent_state(Some(&question_doc), crate::AgentProcessLife::Alive, true),
         PanelAgentState::AlternateScreen
     );
-    // Exited takes precedence over everything.
+    // NotStarted and Exited take precedence over everything.
     assert_eq!(
-        derive_agent_state(Some(&question_doc), false, true),
+        derive_agent_state(Some(&question_doc), crate::AgentProcessLife::NotStarted, true),
+        PanelAgentState::Starting
+    );
+    assert_eq!(
+        derive_agent_state(None, crate::AgentProcessLife::NotStarted, false),
+        PanelAgentState::Starting
+    );
+    assert_eq!(
+        derive_agent_state(Some(&question_doc), crate::AgentProcessLife::Ended, true),
         PanelAgentState::Exited
     );
-    assert_eq!(derive_agent_state(None, false, false), PanelAgentState::Exited);
-    assert_eq!(derive_agent_state(None, true, false), PanelAgentState::WaitingForInput);
+    assert_eq!(
+        derive_agent_state(None, crate::AgentProcessLife::Ended, false),
+        PanelAgentState::Exited
+    );
+    assert_eq!(
+        derive_agent_state(None, crate::AgentProcessLife::Alive, false),
+        PanelAgentState::WaitingForInput
+    );
 }
 
 #[test]

@@ -229,8 +229,10 @@ fn assert_visible_messages_for_cell(
 
     let expected_inline_refusal = match last_send_result {
         ComposerLastSendResult::None => false,
-        ComposerLastSendResult::RefusedSend => has_draft && !matches!(state, PanelAgentState::Exited),
-        ComposerLastSendResult::RefusedAction => !matches!(state, PanelAgentState::Exited),
+        ComposerLastSendResult::RefusedSend => {
+            has_draft && !matches!(state, PanelAgentState::Starting | PanelAgentState::Exited)
+        }
+        ComposerLastSendResult::RefusedAction => !matches!(state, PanelAgentState::Starting | PanelAgentState::Exited),
     };
     assert_eq!(
         msgs.show_inline_refusal, expected_inline_refusal,

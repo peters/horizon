@@ -17,6 +17,7 @@ use horizon_conversation::{
     model_command_for_agent, plan_submit_bytes,
 };
 
+use super::source::AgentProcessLife;
 use crate::agents::AgentStatus;
 
 pub use super::composer_keys::{ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite, plan_composer_key_rule};
@@ -36,6 +37,9 @@ pub use super::write_machine::{
 /// Derived runtime state of an agent panel for composer rules and chrome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PanelAgentState {
+    /// No agent program has been observed yet (starting, restoring,
+    /// restarting, connecting, or waiting for a home's first state).
+    Starting,
     /// The agent is alive and waiting for a new prompt.
     WaitingForInput,
     /// The agent is actively running a turn.
@@ -60,15 +64,15 @@ impl PanelAgentState {
         match self {
             Self::Working => AgentState::Working,
             Self::QuestionOpen(_) | Self::PermissionOpen(_) | Self::OverlayOpen => AgentState::Asking,
-            Self::WaitingForInput | Self::Exited | Self::AlternateScreen => AgentState::Idle,
+            Self::WaitingForInput | Self::Starting | Self::Exited | Self::AlternateScreen => AgentState::Idle,
         }
     }
 
-    /// Whether the underlying agent process is still running.
+    /// Whether the underlying agent process is observed as running.
     #[must_use]
     pub const fn is_live(self) -> bool {
         match self {
-            Self::Exited => false,
+            Self::Starting | Self::Exited => false,
             Self::WaitingForInput
             | Self::Working
             | Self::QuestionOpen(_)
@@ -84,7 +88,12 @@ impl PanelAgentState {
         match self {
             Self::WaitingForInput => true,
             Self::QuestionOpen(form) => form.accepts_free_text(),
-            Self::PermissionOpen(_) | Self::OverlayOpen | Self::Working | Self::Exited | Self::AlternateScreen => false,
+            Self::PermissionOpen(_)
+            | Self::OverlayOpen
+            | Self::Working
+            | Self::Starting
+            | Self::Exited
+            | Self::AlternateScreen => false,
         }
     }
 
@@ -108,6 +117,7 @@ impl PanelAgentState {
             | Self::QuestionOpen(_)
             | Self::PermissionOpen(_)
             | Self::OverlayOpen
+            | Self::Starting
             | Self::Exited
             | Self::AlternateScreen => false,
         }
@@ -128,6 +138,7 @@ impl PanelAgentState {
             | Self::QuestionOpen(_)
             | Self::PermissionOpen(_)
             | Self::OverlayOpen
+            | Self::Starting
             | Self::Exited
             | Self::AlternateScreen => false,
         }
@@ -139,6 +150,7 @@ impl PanelAgentState {
         match self {
             Self::WaitingForInput => None,
             Self::Working => Some(ComposerError::AgentBusy),
+            Self::Starting => Some(ComposerError::AgentStarting),
             Self::Exited => Some(ComposerError::AgentExited),
             Self::AlternateScreen => Some(ComposerError::AlternateScreenActive),
             Self::QuestionOpen(form) => {
@@ -160,6 +172,7 @@ impl PanelAgentState {
     #[must_use]
     pub const fn status_label(self) -> Option<&'static str> {
         match self {
+            Self::Starting => Some("Starting the agent"),
             Self::Exited => Some("This agent ended."),
             Self::QuestionOpen(_) => Some("Waiting for your answer"),
             Self::PermissionOpen(PermissionPromptForm::Parsed { .. }) => Some("Waiting for permission"),
@@ -188,6 +201,7 @@ impl PanelAgentState {
             | Self::QuestionOpen(QuestionCardForm::Fallback)
             | Self::WaitingForInput
             | Self::Working
+            | Self::Starting
             | Self::Exited
             | Self::AlternateScreen => false,
         }
@@ -218,6 +232,7 @@ impl PanelAgentState {
                 }
                 QuestionCardForm::Review { .. } | QuestionCardForm::Fallback => "Waiting for your answer",
             },
+            Self::Starting => "Starting the agent",
             Self::Exited => "This agent ended.",
             Self::AlternateScreen => "Full-screen program active",
         }
@@ -240,23 +255,26 @@ pub fn active_permission(doc: Option<&ConversationDocument>) -> Option<&Permissi
 }
 
 /// Derive the panel's [`PanelAgentState`] from its conversation document and
-/// terminal lifecycle flags.
+/// terminal lifecycle state.
 ///
 /// Precedence:
-/// 1. Exited process -> [`PanelAgentState::Exited`]
-/// 2. Alternate screen active -> [`PanelAgentState::AlternateScreen`]
-/// 3. Trailing [`PermissionPrompt`] -> [`PanelAgentState::PermissionOpen`]
-/// 4. Trailing [`BlockBody::Question`] block -> [`PanelAgentState::QuestionOpen`]
-/// 5. Active status line on the document -> [`PanelAgentState::Working`]
-/// 6. Otherwise -> [`PanelAgentState::WaitingForInput`]
+/// 1. Not started yet -> [`PanelAgentState::Starting`]
+/// 2. Exited process -> [`PanelAgentState::Exited`]
+/// 3. Alternate screen active -> [`PanelAgentState::AlternateScreen`]
+/// 4. Trailing [`PermissionPrompt`] -> [`PanelAgentState::PermissionOpen`]
+/// 5. Trailing [`BlockBody::Question`] block -> [`PanelAgentState::QuestionOpen`]
+/// 6. Active status line on the document -> [`PanelAgentState::Working`]
+/// 7. Otherwise -> [`PanelAgentState::WaitingForInput`]
 #[must_use]
 pub fn derive_agent_state(
     doc: Option<&ConversationDocument>,
-    process_alive: bool,
+    process_life: AgentProcessLife,
     alternate_screen: bool,
 ) -> PanelAgentState {
-    if !process_alive {
-        return PanelAgentState::Exited;
+    match process_life {
+        AgentProcessLife::NotStarted => return PanelAgentState::Starting,
+        AgentProcessLife::Ended => return PanelAgentState::Exited,
+        AgentProcessLife::Alive => {}
     }
     if alternate_screen {
         return PanelAgentState::AlternateScreen;
@@ -286,11 +304,11 @@ pub fn derive_agent_state(
 #[must_use]
 pub fn derive_agent_state_with_status(
     doc: Option<&ConversationDocument>,
-    process_alive: bool,
+    process_life: AgentProcessLife,
     alternate_screen: bool,
     panel_status: AgentStatus,
 ) -> PanelAgentState {
-    let base = derive_agent_state(doc, process_alive, alternate_screen);
+    let base = derive_agent_state(doc, process_life, alternate_screen);
     let has_completed_summary = doc
         .and_then(|d| d.status.as_ref())
         .is_some_and(StatusLine::is_completed_summary);
@@ -305,7 +323,7 @@ pub fn derive_agent_state_with_status(
 #[must_use]
 pub const fn interrupt_bytes_for_agent(kind: AgentKind, state: PanelAgentState) -> &'static [u8] {
     match state {
-        PanelAgentState::Exited | PanelAgentState::AlternateScreen => b"",
+        PanelAgentState::Starting | PanelAgentState::Exited | PanelAgentState::AlternateScreen => b"",
         PanelAgentState::Working
         | PanelAgentState::QuestionOpen(_)
         | PanelAgentState::PermissionOpen(_)
@@ -374,6 +392,7 @@ pub fn plan_panel_submit_with_input_field(
     clearing_stopped_prompt: bool,
 ) -> Result<TerminalWritePlan, ComposerError> {
     let prefix_digit = match state {
+        PanelAgentState::Starting => return Err(ComposerError::AgentStarting),
         PanelAgentState::Exited => return Err(ComposerError::AgentExited),
         PanelAgentState::Working => return Err(ComposerError::AgentBusy),
         PanelAgentState::AlternateScreen => return Err(ComposerError::AlternateScreenActive),
@@ -585,8 +604,47 @@ pub fn plan_model_picker_write(
             ComposerWriteOutcome::Refused(ComposerError::UnknownPromptRequiresTerminal)
         }
         PanelAgentState::OverlayOpen => ComposerWriteOutcome::Refused(ComposerError::OverlayRequiresTerminal),
+        PanelAgentState::Starting => ComposerWriteOutcome::Refused(ComposerError::AgentStarting),
         PanelAgentState::Exited => ComposerWriteOutcome::Refused(ComposerError::AgentExited),
         PanelAgentState::AlternateScreen => ComposerWriteOutcome::Refused(ComposerError::AlternateScreenActive),
+    }
+}
+
+fn plan_answer_question_outcome(
+    option: usize,
+    state: PanelAgentState,
+    active_prompt: Option<&PermissionPrompt>,
+) -> ComposerWriteOutcome {
+    match state {
+        PanelAgentState::QuestionOpen(form) => {
+            plan_question_option_bytes(form, option).map_or(ComposerWriteOutcome::NoWrite, ComposerWriteOutcome::Write)
+        }
+        PanelAgentState::PermissionOpen(form) => plan_permission_option_bytes(form, active_prompt, option)
+            .map_or(ComposerWriteOutcome::NoWrite, ComposerWriteOutcome::Write),
+        PanelAgentState::WaitingForInput
+        | PanelAgentState::Working
+        | PanelAgentState::OverlayOpen
+        | PanelAgentState::Starting
+        | PanelAgentState::Exited
+        | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
+    }
+}
+
+fn plan_answer_permission_outcome(
+    option: usize,
+    state: PanelAgentState,
+    active_prompt: Option<&PermissionPrompt>,
+) -> ComposerWriteOutcome {
+    match state {
+        PanelAgentState::PermissionOpen(form) => plan_permission_option_bytes(form, active_prompt, option)
+            .map_or(ComposerWriteOutcome::NoWrite, ComposerWriteOutcome::Write),
+        PanelAgentState::WaitingForInput
+        | PanelAgentState::Working
+        | PanelAgentState::QuestionOpen(_)
+        | PanelAgentState::OverlayOpen
+        | PanelAgentState::Starting
+        | PanelAgentState::Exited
+        | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
     }
 }
 
@@ -672,33 +730,8 @@ pub fn plan_composer_action_with_context(
             }
         }
         ComposerAction::ForwardKey(key) => plan_forwarded_key(*key, state),
-        ComposerAction::AnswerQuestion { option } => match state {
-            PanelAgentState::QuestionOpen(form) => match plan_question_option_bytes(form, *option) {
-                Some(plan) => ComposerWriteOutcome::Write(plan),
-                None => ComposerWriteOutcome::NoWrite,
-            },
-            PanelAgentState::PermissionOpen(form) => match plan_permission_option_bytes(form, active_prompt, *option) {
-                Some(plan) => ComposerWriteOutcome::Write(plan),
-                None => ComposerWriteOutcome::NoWrite,
-            },
-            PanelAgentState::WaitingForInput
-            | PanelAgentState::Working
-            | PanelAgentState::OverlayOpen
-            | PanelAgentState::Exited
-            | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
-        },
-        ComposerAction::AnswerPermission { option } => match state {
-            PanelAgentState::PermissionOpen(form) => match plan_permission_option_bytes(form, active_prompt, *option) {
-                Some(plan) => ComposerWriteOutcome::Write(plan),
-                None => ComposerWriteOutcome::NoWrite,
-            },
-            PanelAgentState::WaitingForInput
-            | PanelAgentState::Working
-            | PanelAgentState::QuestionOpen(_)
-            | PanelAgentState::OverlayOpen
-            | PanelAgentState::Exited
-            | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
-        },
+        ComposerAction::AnswerQuestion { option } => plan_answer_question_outcome(*option, state, active_prompt),
+        ComposerAction::AnswerPermission { option } => plan_answer_permission_outcome(*option, state, active_prompt),
         ComposerAction::SubmitQuestion => match state {
             PanelAgentState::QuestionOpen(form) => match plan_question_submit_bytes(form) {
                 Some(plan) => ComposerWriteOutcome::Write(plan),
@@ -708,6 +741,7 @@ pub fn plan_composer_action_with_context(
             | PanelAgentState::OverlayOpen
             | PanelAgentState::WaitingForInput
             | PanelAgentState::Working
+            | PanelAgentState::Starting
             | PanelAgentState::Exited
             | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
         },
@@ -720,6 +754,7 @@ pub fn plan_composer_action_with_context(
             | PanelAgentState::OverlayOpen
             | PanelAgentState::WaitingForInput
             | PanelAgentState::Working
+            | PanelAgentState::Starting
             | PanelAgentState::Exited
             | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
         },
@@ -732,6 +767,7 @@ pub fn plan_composer_action_with_context(
             | PanelAgentState::OverlayOpen
             | PanelAgentState::WaitingForInput
             | PanelAgentState::Working
+            | PanelAgentState::Starting
             | PanelAgentState::Exited
             | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
         },
@@ -810,6 +846,7 @@ pub const fn validate_remote_raw_bytes_with_input_field(
             PanelAgentState::WaitingForInput => {
                 check_input_field_for_composer_send(state, input_field, clearing_stopped_prompt)
             }
+            PanelAgentState::Starting => Err(ComposerError::AgentStarting),
             PanelAgentState::Working
             | PanelAgentState::QuestionOpen(_)
             | PanelAgentState::Exited

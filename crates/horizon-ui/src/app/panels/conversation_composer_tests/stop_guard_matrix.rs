@@ -73,7 +73,7 @@ fn expected_stop_control_bytes(kind: AgentKind, state: PanelAgentState) -> &'sta
             | AgentKind::Pi => b"\x1b",
             AgentKind::Grok => b"\x03",
         },
-        PanelAgentState::Exited | PanelAgentState::AlternateScreen => b"",
+        PanelAgentState::Starting | PanelAgentState::Exited | PanelAgentState::AlternateScreen => b"",
     }
 }
 

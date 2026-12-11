@@ -35,7 +35,7 @@ pub(super) fn parse_screen(kind: AgentKind, screen: &str) -> ConversationDocumen
 
 pub(super) fn state_from_screen(kind: AgentKind, screen: &str) -> PanelAgentState {
     let doc = parse_screen(kind, screen);
-    derive_agent_state(Some(&doc), true, false)
+    derive_agent_state(Some(&doc), crate::AgentProcessLife::Alive, false)
 }
 
 /// Build the transitional Claude question-card screen produced after the user
@@ -580,7 +580,7 @@ Do you want to proceed?
 
 Esc to cancel · Tab to amend";
     let claude_doc = parse_screen(AgentKind::Claude, claude_cmd);
-    let claude_state = derive_agent_state(Some(&claude_doc), true, false);
+    let claude_state = derive_agent_state(Some(&claude_doc), crate::AgentProcessLife::Alive, false);
     assert_eq!(
         claude_state,
         PanelAgentState::PermissionOpen(PermissionPromptForm::Parsed {
@@ -649,7 +649,7 @@ Esc to cancel · Tab to amend";
 
   Press enter to confirm or esc to cancel";
     let codex_doc = parse_screen(AgentKind::Codex, codex_cmd);
-    let codex_state = derive_agent_state(Some(&codex_doc), true, false);
+    let codex_state = derive_agent_state(Some(&codex_doc), crate::AgentProcessLife::Alive, false);
     let codex_prompt = active_permission(Some(&codex_doc)).expect("codex permission prompt");
     assert_eq!(codex_prompt.kind, PermissionPromptKind::Command);
     assert!(!codex_state.accepts_free_text());
@@ -689,7 +689,7 @@ fn unknown_prompt_never_accepts_free_text_or_enter() {
 ● Ready to deploy.
 Proceed with deployment? [y/N]";
     let doc = parse_screen(AgentKind::Claude, screen);
-    let state = derive_agent_state(Some(&doc), true, false);
+    let state = derive_agent_state(Some(&doc), crate::AgentProcessLife::Alive, false);
     assert_eq!(state, PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown));
     assert!(!state.accepts_free_text());
     assert_eq!(
@@ -738,7 +738,7 @@ fn open_model_picker_and_picked_commands_replay_through_total_write_rule_per_kin
   2. Yes, and don't ask again for rm commands
   3. No";
     let perm_doc = parse_screen(AgentKind::Claude, claude_perm);
-    let perm_state = derive_agent_state(Some(&perm_doc), true, false);
+    let perm_state = derive_agent_state(Some(&perm_doc), crate::AgentProcessLife::Alive, false);
     assert!(!perm_state.allows_slash_popup());
 
     for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy] {
@@ -835,7 +835,7 @@ fn open_model_picker_and_picked_commands_replay_through_total_write_rule_per_kin
 fn real_claude_ask_question_and_overlays_replay_safely_through_total_write_rule() {
     let q_raw = read_fixture_text("claude-question-ask-open.txt");
     let q_doc = parse_screen(AgentKind::Claude, &q_raw);
-    let q_state = derive_agent_state(Some(&q_doc), true, false);
+    let q_state = derive_agent_state(Some(&q_doc), crate::AgentProcessLife::Alive, false);
     assert_eq!(
         q_state,
         PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
@@ -866,7 +866,7 @@ fn real_claude_ask_question_and_overlays_replay_safely_through_total_write_rule(
     ] {
         let raw = read_fixture_text(fixture);
         let doc = parse_screen(AgentKind::Claude, &raw);
-        let state = derive_agent_state(Some(&doc), true, false);
+        let state = derive_agent_state(Some(&doc), crate::AgentProcessLife::Alive, false);
         assert_eq!(state, PanelAgentState::OverlayOpen, "{fixture} must derive OverlayOpen");
         assert!(!state.accepts_free_text());
         assert!(!state.allows_slash_popup());
@@ -912,7 +912,7 @@ fn real_claude_ask_question_and_overlays_replay_safely_through_total_write_rule(
 fn real_codex_streaming_busy_and_pickers_replay_safely_through_total_write_rule() {
     let busy_raw = read_fixture_text("codex-streaming-busy.txt");
     let busy_doc = parse_screen(AgentKind::Codex, &busy_raw);
-    let busy_state = derive_agent_state(Some(&busy_doc), true, false);
+    let busy_state = derive_agent_state(Some(&busy_doc), crate::AgentProcessLife::Alive, false);
     assert_eq!(
         busy_state,
         PanelAgentState::Working,
@@ -942,7 +942,7 @@ fn real_codex_streaming_busy_and_pickers_replay_safely_through_total_write_rule(
     for fixture in ["codex-model-picker-open.txt", "codex-effort-picker-open.txt"] {
         let raw = read_fixture_text(fixture);
         let doc = parse_screen(AgentKind::Codex, &raw);
-        let state = derive_agent_state(Some(&doc), true, false);
+        let state = derive_agent_state(Some(&doc), crate::AgentProcessLife::Alive, false);
         assert_eq!(state, PanelAgentState::OverlayOpen, "{fixture} must derive OverlayOpen");
         assert!(!state.accepts_free_text());
         assert!(!state.allows_slash_popup());
