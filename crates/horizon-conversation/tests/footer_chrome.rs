@@ -1790,7 +1790,7 @@ fn codex_timing_and_footer_text_stays_inside_code_quote_and_prose() {
 }
 
 #[test]
-fn codex_worked_timing_footer_forms_and_prose_counterexamples() {
+fn codex_worked_timing_footer_forms_are_stripped() {
     let valid_footers = [
         "\x1b[2m  Worked for <1s • 3:38 AM\x1b[0m",
         "\x1b[2m  Worked for <1s · 3:38 AM\x1b[0m",
@@ -1856,8 +1856,10 @@ fn codex_worked_timing_footer_forms_and_prose_counterexamples() {
         "live Codex working row must remain active status: {:?}",
         live_doc.status
     );
+}
 
-    // Prose counterexamples must stay visible agent text.
+#[test]
+fn codex_worked_timing_prose_counterexamples_stay_visible() {
     let prose_screen = [
         "\x1b[1;2m› \x1b[0mReport how long the check took.",
         "",

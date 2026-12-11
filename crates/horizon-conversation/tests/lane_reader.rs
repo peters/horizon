@@ -297,7 +297,7 @@ fn codex_subsecond_worked_footer_keeps_lane_line_as_last_node() {
             "",
             footer,
         ];
-        let input = TerminalLines::from_raw_lines_cols(0, 120, &lines);
+        let input = TerminalLines::from_raw_lines_cols(0, 120, lines);
         let doc = build(AgentKind::Codex, &input, None);
 
         let lane =
