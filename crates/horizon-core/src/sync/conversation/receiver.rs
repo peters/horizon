@@ -1136,6 +1136,7 @@ mod tests {
             agent_sent_files: Some(horizon_sync_protocol::ConversationAgentSentFiles {
                 files: vec!["/home/demo/\u{202E}gnp.exe".into()],
             }),
+            ..Default::default()
         };
         assert!(rx.apply_delta(bad_delta.clone()).is_err());
         assert!(rx.needs_resync());

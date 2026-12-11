@@ -121,6 +121,20 @@ fn conversation_panels_settled(app: &HorizonApp, conversation_panels: &[PanelId]
     })
 }
 
+/// Clears wall-clock post-activity hold timers (`last_panel_output_at` and
+/// `frame_stats`) when a test transitions from an active phase into a
+/// steady-state idle measurement window.
+///
+/// In production, `FrameStats::idle_refresh_after` schedules one bounded
+/// delayed repaint ~1.1 s after continuous rendering stops so the FPS meter
+/// returns to idle, then stops. Headless idle tests advance synthetic egui
+/// time without sleeping wall-clock time, so entering rest here drains that
+/// pending one-shot refresh without weakening idle repaint assertions.
+pub(in crate::app) fn enter_idle_rest(app: &mut HorizonApp) {
+    app.last_panel_output_at = None;
+    app.frame_stats = FrameStats::default();
+}
+
 /// Pumps frames via `step_frame` until every startup background worker on `app`
 /// and every conversation panel in `conversation_panels` has settled, including
 /// trailing `ConversationWorker` and `AttentionState` repaint hooks and queued
@@ -138,6 +152,10 @@ pub(in crate::app) fn settle_startup_background_work(
             assert!(
                 app.conversation_worker.wait_until_idle(Duration::from_secs(5)),
                 "timed out waiting for conversation worker to finish repaint hooks"
+            );
+            assert!(
+                app.conversation_image_worker.wait_until_idle(Duration::from_secs(5)),
+                "timed out waiting for conversation image worker to finish repaint hooks"
             );
             assert!(
                 app.attention.wait_until_idle(Duration::from_secs(5)),
@@ -183,13 +201,16 @@ pub(in crate::app) fn settle_startup_background_work(
                 "timed out waiting for conversation worker to finish repaint hooks"
             );
             assert!(
+                app.conversation_image_worker.wait_until_idle(Duration::from_secs(5)),
+                "timed out waiting for conversation image worker to finish repaint hooks"
+            );
+            assert!(
                 app.attention.wait_until_idle(Duration::from_secs(5)),
                 "timed out waiting for attention worker to finish repaint hooks"
             );
             app.settle_browser_host_io();
             let _ = app.browser_create_host.io.take_applied_news();
-            app.last_panel_output_at = None;
-            app.frame_stats = FrameStats::default();
+            enter_idle_rest(app);
             return;
         }
         assert!(

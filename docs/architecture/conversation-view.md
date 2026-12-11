@@ -400,7 +400,8 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
   stays the live tail document only. Composer cards, working state, and
   `ConversationPublisher` stay unchanged, and away devices receive identical
   wire bytes whether or not older pages are loaded locally. Find counts the
-  document that the view draws, on the find worker, and writes nothing to the
+  document that the view draws (prose, code, and tool call names, arguments, and
+  output previews), on the find worker, and writes nothing to the
   source, the worker state or the paging state; its one effect on paging is
   holding older pages at the live bottom while the find bar is open with a
   non-empty query.

@@ -561,6 +561,7 @@ mod tests {
             status: None,
             stream_epoch: 10,
             agent_sent_files: None,
+            ..Default::default()
         };
 
         // Trigger one resync on quiet panel, then 200 gap deltas on noisy panel.

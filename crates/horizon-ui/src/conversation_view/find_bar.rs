@@ -11,15 +11,18 @@ use horizon_core::{FIND_QUERY_MAX_CHARS, FindCounts};
 use crate::theme;
 
 use super::find::FindScope;
+use super::find_bar_chips::{ChipRowPlan, compute_well_and_nav_width, plan_chip_row};
 
 /// Bar height when the conversation view is at least [`FIND_BAR_NARROW_THRESHOLD`] pt wide.
 pub const FIND_BAR_HEIGHT_WIDE: f32 = 48.0;
 /// Bar height when the conversation view is narrower than [`FIND_BAR_NARROW_THRESHOLD`] pt.
 pub const FIND_BAR_HEIGHT_NARROW: f32 = 84.0;
 /// View width threshold below which the find bar wraps into two rows.
-pub const FIND_BAR_NARROW_THRESHOLD: f32 = 520.0;
+pub const FIND_BAR_NARROW_THRESHOLD: f32 = 620.0;
 /// Search well height in logical points (Menu search field recipe).
 pub const FIND_WELL_HEIGHT: f32 = 32.0;
+/// Minimum width of the search well in one-row mode.
+pub const FIND_WELL_MIN_WIDTH: f32 = 140.0;
 /// Square button size for Previous, Next, and Close.
 pub const FIND_BUTTON_SIZE: f32 = 28.0;
 /// Maximum combined width of the well and the Previous/Next buttons.
@@ -75,6 +78,7 @@ pub struct FindBarIds {
     pub scope_person: Id,
     pub scope_agent: Id,
     pub scope_code: Id,
+    pub scope_tools: Id,
     pub close: Id,
 }
 
@@ -91,13 +95,14 @@ impl FindBarIds {
             scope_person: Id::unique(("conv_find_scope_person", panel_id)),
             scope_agent: Id::unique(("conv_find_scope_agent", panel_id)),
             scope_code: Id::unique(("conv_find_scope_code", panel_id)),
+            scope_tools: Id::unique(("conv_find_scope_tools", panel_id)),
             close: Id::unique(("conv_find_close", panel_id)),
         }
     }
 
-    /// All nine interactive widget IDs of the bar.
+    /// All ten interactive widget IDs of the bar.
     #[must_use]
-    pub const fn all(self) -> [Id; 9] {
+    pub const fn all(self) -> [Id; 10] {
         [
             self.field,
             self.case_toggle,
@@ -107,6 +112,7 @@ impl FindBarIds {
             self.scope_person,
             self.scope_agent,
             self.scope_code,
+            self.scope_tools,
             self.close,
         ]
     }
@@ -119,6 +125,7 @@ impl FindBarIds {
             FindScope::Person => self.scope_person,
             FindScope::Agent => self.scope_agent,
             FindScope::Code => self.scope_code,
+            FindScope::Tools => self.scope_tools,
         }
     }
 
@@ -194,6 +201,8 @@ pub struct FindBarOutput {
     pub close_rect: Rect,
     #[cfg(test)]
     pub chips_drawn_count: usize,
+    #[cfg(test)]
+    pub chips_show_counts: bool,
     pub older_history_notice: OlderHistoryNotice,
 }
 
@@ -216,6 +225,8 @@ impl FindBarOutput {
             close_rect: Rect::NOTHING,
             #[cfg(test)]
             chips_drawn_count: 0,
+            #[cfg(test)]
+            chips_show_counts: false,
             older_history_notice: OlderHistoryNotice::None,
         }
     }
@@ -282,28 +293,28 @@ pub fn show_find_bar(
         .then(|| layout_older_history_galleys(ui.painter()));
 
     let nav_pair_w = WELL_NAV_GAP + FIND_BUTTON_SIZE + NAV_BTN_GAP + FIND_BUTTON_SIZE;
+    let min_well_and_nav_w = FIND_WELL_MIN_WIDTH + nav_pair_w;
     let available_row1 = (close_rect.min.x - 8.0 - left_x).max(80.0);
-    let well_and_nav_w = if narrow {
-        available_row1
+    let max_chips_w = if narrow {
+        (right_x - left_x).max(0.0)
     } else {
-        // Leave room for the measured chips and optional older-history notice
-        // when wide, while never exceeding FIND_WELL_AND_NAV_MAX_WIDTH (460 pt).
-        let chips_total_w: f32 = FindScope::ALL
-            .iter()
-            .enumerate()
-            .map(|(idx, &candidate)| {
-                let count = input.counts.map(|c| candidate.total_count(c));
-                let w = measure_scope_chip_width(ui.painter(), candidate, count);
-                if idx > 0 { w + CHIP_GAP } else { w }
-            })
-            .sum();
-        let older_w = older_galleys
-            .as_ref()
-            .map_or(0.0, |(full, _)| CHIP_GAP + 6.0 + full.size().x);
-        let reserve_right = NAV_CHIPS_GAP + chips_total_w + older_w;
-        let preferred = (available_row1 - reserve_right).max(260.0);
-        available_row1.min(preferred).min(FIND_WELL_AND_NAV_MAX_WIDTH)
+        (available_row1 - NAV_CHIPS_GAP - min_well_and_nav_w).max(0.0)
     };
+    let chip_plan = plan_chip_row(ui.painter(), input.counts, max_chips_w, CHIP_PAD_X, CHIP_GAP);
+    #[cfg(test)]
+    {
+        out.chips_show_counts = chip_plan.show_counts;
+    }
+    let well_and_nav_w = compute_well_and_nav_width(
+        narrow,
+        available_row1,
+        min_well_and_nav_w,
+        FIND_WELL_AND_NAV_MAX_WIDTH,
+        NAV_CHIPS_GAP,
+        CHIP_GAP,
+        chip_plan.total_width,
+        older_galleys.as_ref().map(|(full, _)| full.size().x),
+    );
     let well_w = (well_and_nav_w - nav_pair_w).max(60.0);
     let well_rect = Rect::from_min_size(pos2(left_x, row1_top), vec2(well_w, FIND_WELL_HEIGHT));
     #[cfg(test)]
@@ -344,6 +355,7 @@ pub fn show_find_bar(
         chips_top_y,
         chips_max_x,
         scope,
+        chip_plan,
         older_galleys,
         input,
         &mut out,
@@ -367,17 +379,19 @@ fn show_scope_chips_and_history_note(
     top_y: f32,
     max_x: f32,
     scope: FindScope,
+    chip_plan: ChipRowPlan,
     older_galleys: Option<(Arc<Galley>, Arc<Galley>)>,
     input: &FindBarInput<'_>,
     out: &mut FindBarOutput,
 ) {
     let mut chip_cursor = start_x;
-    for candidate in FindScope::ALL {
-        let count = input.counts.map(|c| candidate.total_count(c));
-        let chip_w = measure_scope_chip_width(ui.painter(), candidate, count);
-        if chip_cursor + chip_w > max_x + 0.5 {
-            break;
-        }
+    for (idx, candidate) in FindScope::ALL.into_iter().enumerate() {
+        let count = chip_plan
+            .show_counts
+            .then_some(input.counts)
+            .flatten()
+            .map(|c| candidate.total_count(c));
+        let chip_w = chip_plan.widths[idx];
         let chip_rect = Rect::from_min_size(pos2(chip_cursor, top_y), vec2(chip_w, CHIP_HEIGHT));
         if show_scope_chip(
             ui,
@@ -503,7 +517,7 @@ fn show_search_well(
 
     // TextEdit inside well: starts 28 from left, stops before counter.
     let text_min_x = well_rect.min.x + 28.0;
-    let text_max_x = (counter_right - counter_width).max(text_min_x + 24.0);
+    let text_max_x = (counter_right - counter_width).max(text_min_x);
     let text_rect = Rect::from_min_max(pos2(text_min_x, well_rect.min.y), pos2(text_max_x, well_rect.max.y));
 
     // Clicking padding/mark inside well (outside the Aa toggle) focuses the field.
@@ -644,16 +658,6 @@ fn show_nav_button(ui: &mut Ui, rect: Rect, id: Id, label: &str, up: bool, inter
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     interactive && response.clicked()
-}
-
-fn measure_scope_chip_width(painter: &Painter, scope: FindScope, count: Option<u32>) -> f32 {
-    let label_galley = painter.layout_no_wrap(scope.label().to_owned(), FontId::proportional(12.5), theme::FG());
-    let mut w = CHIP_PAD_X * 2.0 + label_galley.size().x;
-    if let Some(n) = count {
-        let count_galley = painter.layout_no_wrap(n.to_string(), FontId::proportional(10.5), theme::FG_DIM());
-        w += 6.0 + count_galley.size().x;
-    }
-    w.ceil()
 }
 
 fn show_scope_chip(

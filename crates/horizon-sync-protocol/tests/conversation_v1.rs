@@ -178,6 +178,9 @@ fn base_full() -> ConversationFull {
         status: None,
         stream_epoch: 7,
         agent_sent_files: Vec::new(),
+        has_more_above: false,
+        unloaded_older_rows: 0,
+        loaded_history_rows: 0,
     }
 }
 
@@ -318,6 +321,9 @@ fn golden_full_payload() -> EnvelopePayload {
         status: Some(ConversationStatusLine { text: "ok".into() }),
         stream_epoch: 7,
         agent_sent_files: Vec::new(),
+        has_more_above: false,
+        unloaded_older_rows: 0,
+        loaded_history_rows: 0,
     })
 }
 
@@ -382,6 +388,9 @@ fn conversation_messages_match_golden_bytes() {
             status: None,
             stream_epoch: 7,
             agent_sent_files: None,
+            has_more_above: false,
+            unloaded_older_rows: 0,
+            loaded_history_rows: 0,
         }),
         &[
             0xf2, 0x05, 0x11, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x01, 0x28, 0x02, 0x32, 0x01, 0x01,
@@ -433,6 +442,9 @@ fn conversation_agent_sent_files_match_golden_bytes() {
             agent_sent_files: Some(ConversationAgentSentFiles {
                 files: vec!["out/a.png".into()],
             }),
+            has_more_above: false,
+            unloaded_older_rows: 0,
+            loaded_history_rows: 0,
         }),
         &[
             0xf2, 0x05, 0x1e, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x01, 0x28, 0x02, 0x32, 0x01, 0x01,
@@ -452,6 +464,9 @@ fn conversation_agent_sent_files_match_golden_bytes() {
             status: None,
             stream_epoch: 7,
             agent_sent_files: Some(ConversationAgentSentFiles { files: Vec::new() }),
+            has_more_above: false,
+            unloaded_older_rows: 0,
+            loaded_history_rows: 0,
         }),
         &[
             0xf2, 0x05, 0x13, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x01, 0x28, 0x02, 0x32, 0x01, 0x01,
@@ -835,66 +850,21 @@ fn conversation_limits_deltas_fallback_and_styles() {
     m.stream_epoch = 0;
     assert_invalid(EnvelopePayload::ConversationFull(m), "full stream_epoch 0");
 
-    assert_invalid(
+    let mk_delta = |base_revision, revision, stream_epoch, removed_block_ids| {
         EnvelopePayload::ConversationDelta(ConversationDelta {
             node_id: "n1".into(),
             panel_id: "p1".into(),
-            subscriber_id: 0,
-            base_revision: 1,
-            revision: 2,
-            removed_block_ids: Vec::new(),
-            upsert_blocks: Vec::new(),
-            status: None,
-            stream_epoch: 0,
-            agent_sent_files: None,
-        }),
-        "delta stream_epoch 0",
-    );
-    assert_invalid(
-        EnvelopePayload::ConversationDelta(ConversationDelta {
-            node_id: "n1".into(),
-            panel_id: "p1".into(),
-            subscriber_id: 0,
-            base_revision: 0,
-            revision: 1,
-            removed_block_ids: Vec::new(),
-            upsert_blocks: Vec::new(),
-            status: None,
-            stream_epoch: 7,
-            agent_sent_files: None,
-        }),
-        "delta base_revision 0",
-    );
-    assert_invalid(
-        EnvelopePayload::ConversationDelta(ConversationDelta {
-            node_id: "n1".into(),
-            panel_id: "p1".into(),
-            subscriber_id: 0,
-            base_revision: 5,
-            revision: 5,
-            removed_block_ids: Vec::new(),
-            upsert_blocks: Vec::new(),
-            status: None,
-            stream_epoch: 7,
-            agent_sent_files: None,
-        }),
-        "delta revision <= base_revision",
-    );
-    assert_invalid(
-        EnvelopePayload::ConversationDelta(ConversationDelta {
-            node_id: "n1".into(),
-            panel_id: "p1".into(),
-            subscriber_id: 0,
-            base_revision: 1,
-            revision: 2,
-            removed_block_ids: vec![7, 7],
-            upsert_blocks: Vec::new(),
-            status: None,
-            stream_epoch: 7,
-            agent_sent_files: None,
-        }),
-        "delta duplicate removed_block_ids",
-    );
+            base_revision,
+            revision,
+            removed_block_ids,
+            stream_epoch,
+            ..ConversationDelta::default()
+        })
+    };
+    assert_invalid(mk_delta(1, 2, 0, Vec::new()), "delta stream_epoch 0");
+    assert_invalid(mk_delta(0, 1, 7, Vec::new()), "delta base_revision 0");
+    assert_invalid(mk_delta(5, 5, 7, Vec::new()), "delta revision <= base_revision");
+    assert_invalid(mk_delta(1, 2, 7, vec![7, 7]), "delta duplicate removed_block_ids");
     assert_invalid(
         EnvelopePayload::ConversationFallback(ConversationFallback {
             node_id: "n1".into(),
@@ -1429,6 +1399,9 @@ fn conversation_full_reassembler_enforces_chunk_byte_and_block_limits() {
         status: None,
         stream_epoch: 7,
         agent_sent_files: Vec::new(),
+        has_more_above: false,
+        unloaded_older_rows: 0,
+        loaded_history_rows: 0,
     };
     let c1 = ConversationFull {
         node_id: "n1".into(),
@@ -1446,6 +1419,9 @@ fn conversation_full_reassembler_enforces_chunk_byte_and_block_limits() {
         status: None,
         stream_epoch: 7,
         agent_sent_files: Vec::new(),
+        has_more_above: false,
+        unloaded_older_rows: 0,
+        loaded_history_rows: 0,
     };
     assert!(block_limit.push(c0).expect("chunk 0").is_none());
     let blocks_before = block_limit.buffered_blocks();
@@ -1542,6 +1518,9 @@ fn conversation_agent_sent_files_limits_and_sanitization() {
             status: None,
             stream_epoch: 7,
             agent_sent_files: Some(ConversationAgentSentFiles { files }),
+            has_more_above: false,
+            unloaded_older_rows: 0,
+            loaded_history_rows: 0,
         })
     };
 
@@ -1653,4 +1632,576 @@ fn conversation_wire_refuses_document_with_active_permission_prompt() {
             "conversation_delta.permission_prompt"
         ))
     );
+}
+
+#[test]
+fn older_away_client_decodes_conversation_full_and_delta_with_history_extent_fields() {
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct LegacyConversationFull {
+        #[prost(string, tag = "1")]
+        node_id: String,
+        #[prost(string, tag = "2")]
+        panel_id: String,
+        #[prost(uint64, tag = "3")]
+        subscriber_id: u64,
+        #[prost(uint64, tag = "4")]
+        revision: u64,
+        #[prost(uint32, tag = "5")]
+        chunk_index: u32,
+        #[prost(uint32, tag = "6")]
+        chunk_count: u32,
+        #[prost(bool, tag = "7")]
+        has_conversation_form: bool,
+        #[prost(message, repeated, tag = "8")]
+        blocks: Vec<ConversationBlock>,
+        #[prost(message, optional, tag = "9")]
+        status: Option<ConversationStatusLine>,
+        #[prost(uint64, tag = "10")]
+        stream_epoch: u64,
+        #[prost(string, repeated, tag = "11")]
+        agent_sent_files: Vec<String>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct LegacyConversationDelta {
+        #[prost(string, tag = "1")]
+        node_id: String,
+        #[prost(string, tag = "2")]
+        panel_id: String,
+        #[prost(uint64, tag = "3")]
+        subscriber_id: u64,
+        #[prost(uint64, tag = "4")]
+        base_revision: u64,
+        #[prost(uint64, tag = "5")]
+        revision: u64,
+        #[prost(uint64, repeated, tag = "6")]
+        removed_block_ids: Vec<u64>,
+        #[prost(message, repeated, tag = "7")]
+        upsert_blocks: Vec<ConversationBlock>,
+        #[prost(message, optional, tag = "8")]
+        status: Option<ConversationStatusLine>,
+        #[prost(uint64, tag = "9")]
+        stream_epoch: u64,
+        #[prost(message, optional, tag = "10")]
+        agent_sent_files: Option<horizon_sync_protocol::ConversationAgentSentFiles>,
+    }
+
+    let mut full = base_full();
+    full.has_more_above = true;
+    full.unloaded_older_rows = 2_400;
+    full.loaded_history_rows = 512;
+    let full_bytes = full.encode_to_vec();
+    let legacy_full = LegacyConversationFull::decode(full_bytes.as_slice()).expect("legacy full decode");
+    assert_eq!(legacy_full.node_id, full.node_id);
+    assert_eq!(legacy_full.panel_id, full.panel_id);
+    assert_eq!(legacy_full.revision, full.revision);
+    assert_eq!(legacy_full.stream_epoch, full.stream_epoch);
+    assert_eq!(legacy_full.blocks.len(), full.blocks.len());
+
+    let delta = ConversationDelta {
+        node_id: "node-1".into(),
+        panel_id: "panel-1".into(),
+        subscriber_id: 0,
+        base_revision: 1,
+        revision: 2,
+        removed_block_ids: vec![1],
+        upsert_blocks: vec![],
+        status: Some(ConversationStatusLine { text: "Working".into() }),
+        stream_epoch: 42,
+        agent_sent_files: None,
+        has_more_above: true,
+        unloaded_older_rows: 1_888,
+        loaded_history_rows: 512,
+    };
+    let delta_bytes = delta.encode_to_vec();
+    let legacy_delta = LegacyConversationDelta::decode(delta_bytes.as_slice()).expect("legacy delta decode");
+    assert_eq!(legacy_delta.node_id, delta.node_id);
+    assert_eq!(legacy_delta.panel_id, delta.panel_id);
+    assert_eq!(legacy_delta.base_revision, delta.base_revision);
+    assert_eq!(legacy_delta.revision, delta.revision);
+    assert_eq!(legacy_delta.removed_block_ids, delta.removed_block_ids);
+    assert_eq!(legacy_delta.stream_epoch, delta.stream_epoch);
+    assert_eq!(legacy_delta.status, delta.status);
+}
+
+#[test]
+fn conversation_history_envelope_roundtrip_and_rejects_malformed_or_out_of_order_chunks() {
+    use horizon_sync_protocol::{
+        CONVERSATION_HISTORY_MAX_ROWS, ConversationHistoryOutcome, ConversationHistoryPageReassembler,
+        ConversationHistoryRequest, SyncEnvelope, conversation_history_error_page,
+        conversation_history_page_chunks_from_blocks,
+    };
+
+    let req = ConversationHistoryRequest {
+        node_id: "node-1".into(),
+        panel_id: "panel-1".into(),
+        subscriber_id: 9,
+        request_id: 7,
+        stream_epoch: 42,
+        before_line: 3_000,
+    };
+    let req_bytes = encode_envelope(&SyncEnvelope {
+        payload: Some(EnvelopePayload::ConversationHistoryRequest(req.clone())),
+    })
+    .expect("encode request");
+    let decoded_req = decode_and_sanitize_envelope(&req_bytes).expect("request roundtrip");
+    assert_eq!(
+        decoded_req.payload,
+        Some(EnvelopePayload::ConversationHistoryRequest(req))
+    );
+
+    let blocks = vec![
+        Block {
+            id: BlockId::new(100),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![Inline {
+                text: "Older line 100".into(),
+                style: InlineStyle::NONE,
+                link: None,
+            }])]),
+        },
+        Block {
+            id: BlockId::new(120),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![Inline {
+                text: "Older line 120".into(),
+                style: InlineStyle::NONE,
+                link: None,
+            }])]),
+        },
+    ];
+    let chunks = conversation_history_page_chunks_from_blocks(
+        "node-1",
+        "panel-1",
+        9,
+        7,
+        42,
+        3_000,
+        &blocks,
+        true,
+        CONVERSATION_HISTORY_MAX_ROWS + 50,
+        512,
+    )
+    .expect("chunks");
+    assert_eq!(chunks.len(), 1);
+    let page_bytes = encode_envelope(&SyncEnvelope {
+        payload: Some(EnvelopePayload::ConversationHistoryPage(chunks[0].clone())),
+    })
+    .expect("encode page");
+    let decoded_page = decode_and_sanitize_envelope(&page_bytes).expect("page roundtrip");
+    let Some(EnvelopePayload::ConversationHistoryPage(page)) = decoded_page.payload else {
+        panic!("expected ConversationHistoryPage");
+    };
+    assert_eq!(page.unloaded_older_rows, CONVERSATION_HISTORY_MAX_ROWS);
+
+    let mut reassembler = ConversationHistoryPageReassembler::new();
+    let mut bad_before = page.clone();
+    bad_before.before_line = 120;
+    assert!(reassembler.push(bad_before).is_err());
+
+    let mut out_of_order = page.clone();
+    out_of_order.chunk_count = 2;
+    out_of_order.chunk_index = 1;
+    assert!(reassembler.push(out_of_order).is_err());
+
+    let mut err_with_blocks = conversation_history_error_page(
+        "node-1",
+        "panel-1",
+        9,
+        8,
+        42,
+        100,
+        ConversationHistoryOutcome::NoMoreHistory,
+    );
+    err_with_blocks.blocks = page.blocks.clone();
+    assert!(reassembler.push(err_with_blocks).is_err());
+
+    let ok = reassembler.push(page).expect("valid after errors").expect("complete");
+    assert_eq!(ok.blocks, blocks);
+    assert_eq!(ok.outcome, ConversationHistoryOutcome::Ok);
+}
+
+fn wire_embed_block(id: u64, embed_count: usize) -> ConversationBlock {
+    ConversationBlock {
+        id,
+        kind: ConversationBlockKind::Agent as i32,
+        nodes: (0..embed_count)
+            .map(|_| ConversationNode {
+                kind: ConversationNodeKind::Embed as i32,
+                embed: Some(ConversationEmbed {
+                    is_image: true,
+                    other_kind: String::new(),
+                    asset: "out/a.png".into(),
+                    width: 10,
+                    height: 10,
+                    fallback: "a".into(),
+                }),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    }
+}
+
+fn model_embed_block(id: u64, embed_count: usize) -> Block {
+    Block {
+        id: BlockId::new(id),
+        body: BlockBody::Agent(
+            (0..embed_count)
+                .map(|_| {
+                    Node::Embed(Embed {
+                        kind: EmbedKind::Image,
+                        asset: AssetRef::new("out/a.png"),
+                        width: 10,
+                        height: 10,
+                        fallback: "a".into(),
+                    })
+                })
+                .collect(),
+        ),
+    }
+}
+
+fn history_ok_chunk(
+    chunk_index: u32,
+    chunk_count: u32,
+    before_line: u64,
+    blocks: Vec<ConversationBlock>,
+) -> horizon_sync_protocol::ConversationHistoryPage {
+    horizon_sync_protocol::ConversationHistoryPage {
+        node_id: "node-1".into(),
+        panel_id: "panel-1".into(),
+        subscriber_id: 9,
+        request_id: 7,
+        stream_epoch: 42,
+        before_line,
+        outcome: horizon_sync_protocol::ConversationHistoryOutcome::Ok as i32,
+        chunk_index,
+        chunk_count,
+        blocks,
+        has_more_above: true,
+        unloaded_older_rows: 100,
+        page_rows: 50,
+    }
+}
+
+fn assert_history_reassembler_clean(reassembler: &horizon_sync_protocol::ConversationHistoryPageReassembler) {
+    assert!(reassembler.is_empty());
+    assert_eq!(reassembler.buffered_chunks(), 0);
+    assert_eq!(reassembler.buffered_bytes(), 0);
+    assert_eq!(reassembler.buffered_blocks(), 0);
+    assert_eq!(reassembler.buffered_embeds(), 0);
+}
+
+#[test]
+fn conversation_history_page_reassembler_rejects_multi_chunk_embed_overflow_and_clears_state() {
+    use horizon_sync_protocol::{ConversationHistoryPageReassembler, conversation_history_page_chunks_from_blocks};
+
+    // 32 blocks x 16 embeds = 512 embeds in chunk 0 (at per-chunk limit),
+    // plus 1 block x 1 embed in chunk 1 = 513 embeds across the whole page.
+    let blocks_per_full_embed_chunk = DocumentLimits::MAX_EMBEDS_PER_DOCUMENT / DocumentLimits::MAX_EMBEDS_PER_BLOCK;
+    assert_eq!(
+        blocks_per_full_embed_chunk * DocumentLimits::MAX_EMBEDS_PER_BLOCK,
+        DocumentLimits::MAX_EMBEDS_PER_DOCUMENT
+    );
+    let c0_blocks: Vec<ConversationBlock> = (1..=blocks_per_full_embed_chunk as u64)
+        .map(|id| wire_embed_block(id, DocumentLimits::MAX_EMBEDS_PER_BLOCK))
+        .collect();
+    let c1_blocks = vec![wire_embed_block(blocks_per_full_embed_chunk as u64 + 1, 1)];
+    let before_line = blocks_per_full_embed_chunk as u64 + 100;
+
+    let c0 = history_ok_chunk(0, 2, before_line, c0_blocks);
+    let c1 = history_ok_chunk(1, 2, before_line, c1_blocks);
+
+    let mut reassembler = ConversationHistoryPageReassembler::new();
+    assert!(reassembler.push(c0).expect("chunk 0 fits per-chunk limit").is_none());
+    assert!(!reassembler.is_empty());
+    assert_eq!(reassembler.buffered_chunks(), 1);
+    assert_eq!(reassembler.buffered_embeds(), DocumentLimits::MAX_EMBEDS_PER_DOCUMENT);
+
+    assert_eq!(
+        reassembler.push(c1),
+        Err(ProtocolValidationError::CountExceeded(
+            "conversation_history_page.embeds",
+            DocumentLimits::MAX_EMBEDS_PER_DOCUMENT + 1,
+            DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
+        ))
+    );
+    assert_history_reassembler_clean(&reassembler);
+
+    // Encoder also refuses a whole page that exceeds MAX_EMBEDS_PER_DOCUMENT.
+    let mut over_embed_model_blocks: Vec<Block> = (1..=blocks_per_full_embed_chunk as u64)
+        .map(|id| model_embed_block(id, DocumentLimits::MAX_EMBEDS_PER_BLOCK))
+        .collect();
+    over_embed_model_blocks.push(model_embed_block(blocks_per_full_embed_chunk as u64 + 1, 1));
+    assert_eq!(
+        conversation_history_page_chunks_from_blocks(
+            "node-1",
+            "panel-1",
+            9,
+            7,
+            42,
+            before_line,
+            &over_embed_model_blocks,
+            true,
+            100,
+            50,
+        ),
+        Err(ProtocolValidationError::CountExceeded(
+            "conversation_history_page.embeds",
+            DocumentLimits::MAX_EMBEDS_PER_DOCUMENT + 1,
+            DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
+        ))
+    );
+
+    // Same shared budget rejects multi-chunk embed overflow in ConversationFullReassembler too.
+    let mut full_reassembler = ConversationFullReassembler::new();
+    let mut f0 = base_full();
+    f0.chunk_count = 2;
+    f0.chunk_index = 0;
+    f0.blocks = (1..=blocks_per_full_embed_chunk as u64)
+        .map(|id| wire_embed_block(id, DocumentLimits::MAX_EMBEDS_PER_BLOCK))
+        .collect();
+    let mut f1 = base_full();
+    f1.chunk_count = 2;
+    f1.chunk_index = 1;
+    f1.blocks = vec![wire_embed_block(blocks_per_full_embed_chunk as u64 + 1, 1)];
+    assert!(full_reassembler.push(f0).expect("full chunk 0").is_none());
+    assert_eq!(
+        full_reassembler.buffered_embeds(),
+        DocumentLimits::MAX_EMBEDS_PER_DOCUMENT
+    );
+    assert_eq!(
+        full_reassembler.push(f1),
+        Err(ProtocolValidationError::CountExceeded(
+            "conversation.embeds_per_document",
+            DocumentLimits::MAX_EMBEDS_PER_DOCUMENT + 1,
+            DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
+        ))
+    );
+    assert_eq!(
+        full_reassembler.buffered_embeds(),
+        DocumentLimits::MAX_EMBEDS_PER_DOCUMENT
+    );
+
+    // Reassembler accepts a fresh valid page after clearing on error.
+    let valid = history_ok_chunk(0, 1, 100, vec![wire_embed_block(1, 1)]);
+    let assembled = reassembler
+        .push(valid)
+        .expect("fresh page after error")
+        .expect("complete");
+    assert_eq!(assembled.blocks.len(), 1);
+    assert_history_reassembler_clean(&reassembler);
+}
+
+#[test]
+fn conversation_history_page_reassembler_rejects_multi_chunk_block_overflow_and_clears_state() {
+    use horizon_sync_protocol::{ConversationHistoryPageReassembler, conversation_history_page_chunks_from_blocks};
+
+    let c0_blocks: Vec<ConversationBlock> = (1..=DocumentLimits::MAX_BLOCKS as u64)
+        .map(|id| ConversationBlock {
+            id,
+            kind: ConversationBlockKind::Agent as i32,
+            ..Default::default()
+        })
+        .collect();
+    let c1_blocks = vec![ConversationBlock {
+        id: DocumentLimits::MAX_BLOCKS as u64 + 1,
+        kind: ConversationBlockKind::Agent as i32,
+        ..Default::default()
+    }];
+    let before_line = DocumentLimits::MAX_BLOCKS as u64 + 10;
+
+    let mut reassembler = ConversationHistoryPageReassembler::new();
+    assert!(
+        reassembler
+            .push(history_ok_chunk(0, 2, before_line, c0_blocks))
+            .expect("chunk 0 fits per-chunk block limit")
+            .is_none()
+    );
+    assert_eq!(reassembler.buffered_blocks(), DocumentLimits::MAX_BLOCKS);
+
+    assert_eq!(
+        reassembler.push(history_ok_chunk(1, 2, before_line, c1_blocks)),
+        Err(ProtocolValidationError::CountExceeded(
+            "conversation_history_page.blocks",
+            DocumentLimits::MAX_BLOCKS + 1,
+            DocumentLimits::MAX_BLOCKS,
+        ))
+    );
+    assert_history_reassembler_clean(&reassembler);
+
+    let too_many_model_blocks: Vec<Block> = (1..=(DocumentLimits::MAX_BLOCKS as u64 + 1))
+        .map(|id| Block {
+            id: BlockId::new(id),
+            body: BlockBody::Agent(Vec::new()),
+        })
+        .collect();
+    assert_eq!(
+        conversation_history_page_chunks_from_blocks(
+            "node-1",
+            "panel-1",
+            9,
+            7,
+            42,
+            before_line,
+            &too_many_model_blocks,
+            true,
+            100,
+            50,
+        ),
+        Err(ProtocolValidationError::CountExceeded(
+            "conversation_history_page.blocks",
+            DocumentLimits::MAX_BLOCKS + 1,
+            DocumentLimits::MAX_BLOCKS,
+        ))
+    );
+}
+
+#[test]
+fn conversation_history_page_reassembler_rejects_multi_chunk_total_bytes_and_chunk_count_and_clears_state() {
+    use horizon_sync_protocol::{ConversationHistoryPageReassembler, conversation_history_page_chunks_from_blocks};
+
+    let pad = "h".repeat(180_000);
+    let blocks: Vec<Block> = (1..=6u64)
+        .map(|id| Block {
+            id: BlockId::new(id),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain_inline(&pad)])]),
+        })
+        .collect();
+    let chunks =
+        conversation_history_page_chunks_from_blocks("node-1", "panel-1", 9, 7, 42, 100, &blocks, true, 500, 128)
+            .expect("pack 3-chunk history page");
+    assert_eq!(chunks.len(), 3);
+
+    // Chunk-count cap enforced before accepting chunk 0.
+    let mut tight_chunks = ConversationHistoryPageReassembler::with_limits(2, MAX_CONVERSATION_FULL_BYTES);
+    assert_eq!(
+        tight_chunks.push(chunks[0].clone()),
+        Err(ProtocolValidationError::InvalidPayload(
+            "conversation_history_page.chunk_count"
+        ))
+    );
+    assert_history_reassembler_clean(&tight_chunks);
+
+    // Cumulative byte cap enforced across chunks and state cleared on refusal.
+    let tight_cap = chunks[0].encoded_len() + 10;
+    let mut tight_bytes = ConversationHistoryPageReassembler::with_limits(MAX_CONVERSATION_FULL_CHUNKS, tight_cap);
+    assert!(tight_bytes.push(chunks[0].clone()).expect("chunk 0 fits cap").is_none());
+    assert_eq!(tight_bytes.buffered_bytes(), chunks[0].encoded_len());
+    assert_eq!(
+        tight_bytes.push(chunks[1].clone()),
+        Err(ProtocolValidationError::FieldTooLong(
+            "conversation_history_page.total_bytes",
+            tight_cap,
+        ))
+    );
+    assert_history_reassembler_clean(&tight_bytes);
+
+    // Full multi-chunk roundtrip succeeds and leaves reassembler clean.
+    let mut full = ConversationHistoryPageReassembler::new();
+    assert!(full.push(chunks[0].clone()).expect("chunk 0").is_none());
+    assert!(full.push(chunks[1].clone()).expect("chunk 1").is_none());
+    let done = full.push(chunks[2].clone()).expect("chunk 2").expect("complete");
+    assert_eq!(done.blocks, blocks);
+    assert_history_reassembler_clean(&full);
+}
+
+#[test]
+fn conversation_history_page_reassembler_rejects_cross_chunk_header_order_and_block_id_violations_and_clears_state() {
+    use horizon_sync_protocol::{
+        CONVERSATION_HISTORY_MAX_ROWS, ConversationHistoryPage, ConversationHistoryPageReassembler,
+    };
+
+    let chunk_with_id = |idx: u32, id: u64| {
+        history_ok_chunk(
+            idx,
+            3,
+            100,
+            vec![ConversationBlock {
+                id,
+                kind: ConversationBlockKind::Agent as i32,
+                ..Default::default()
+            }],
+        )
+    };
+    let c0 = chunk_with_id(0, 10);
+    let c1 = chunk_with_id(1, 20);
+    let mut c2 = chunk_with_id(2, 30);
+    c2.unloaded_older_rows = CONVERSATION_HISTORY_MAX_ROWS + 99;
+    c2.page_rows = CONVERSATION_HISTORY_MAX_ROWS + 42;
+
+    // 1. Header mismatches on node_id, panel_id, request_id, stream_epoch, before_line, chunk_count.
+    let header_mutations: [fn(&mut ConversationHistoryPage); 6] = [
+        |m| m.node_id = "node-other".into(),
+        |m| m.panel_id = "panel-other".into(),
+        |m| m.request_id += 1,
+        |m| m.stream_epoch += 1,
+        |m| m.before_line += 1,
+        |m| m.chunk_count = 2,
+    ];
+    for mutate in header_mutations {
+        let mut r = ConversationHistoryPageReassembler::new();
+        assert!(r.push(c0.clone()).expect("chunk 0").is_none());
+        let mut bad = c1.clone();
+        mutate(&mut bad);
+        assert_eq!(
+            r.push(bad),
+            Err(ProtocolValidationError::IdentityConflict(
+                "conversation_history_page.chunk_header"
+            ))
+        );
+        assert_history_reassembler_clean(&r);
+    }
+
+    // 2. Duplicate chunk 0 of same request and skipped chunk 2 are rejected and clear state.
+    for bad in [c0.clone(), c2.clone()] {
+        let mut r = ConversationHistoryPageReassembler::new();
+        assert!(r.push(c0.clone()).expect("chunk 0").is_none());
+        assert_eq!(
+            r.push(bad),
+            Err(ProtocolValidationError::InvalidPayload(
+                "conversation_history_page.chunk_order"
+            ))
+        );
+        assert_history_reassembler_clean(&r);
+    }
+
+    // 3. Cross-chunk duplicate or descending block ID is rejected and clears state.
+    for bad_id in [10u64, 5u64] {
+        let mut r = ConversationHistoryPageReassembler::new();
+        assert!(r.push(c0.clone()).expect("chunk 0").is_none());
+        let mut bad = c1.clone();
+        bad.blocks[0].id = bad_id;
+        assert_eq!(
+            r.push(bad),
+            Err(ProtocolValidationError::InvalidPayload(
+                "conversation_history_page.blocks"
+            ))
+        );
+        assert_history_reassembler_clean(&r);
+    }
+
+    // 4. Per-chunk DocumentLimits failure on chunk 1 clears buffered chunk 0 state.
+    let mut r = ConversationHistoryPageReassembler::new();
+    assert!(r.push(c0.clone()).expect("chunk 0").is_none());
+    let mut bad_text = c1.clone();
+    bad_text.blocks[0].nodes = vec![ConversationNode {
+        kind: ConversationNodeKind::Paragraph as i32,
+        inlines: vec![ConversationInline {
+            text: "x".repeat(DocumentLimits::MAX_TEXT_BYTES + 1),
+            style_bits: 0,
+            link: None,
+        }],
+        ..Default::default()
+    }];
+    assert!(r.push(bad_text).is_err());
+    assert_history_reassembler_clean(&r);
+
+    // 5. Valid 3-chunk page completes with row counts clamped to CONVERSATION_HISTORY_MAX_ROWS.
+    assert!(r.push(c0).expect("chunk 0").is_none());
+    assert!(r.push(c1).expect("chunk 1").is_none());
+    let done = r.push(c2).expect("chunk 2").expect("complete");
+    assert_eq!(done.blocks.len(), 3);
+    assert_eq!(done.unloaded_older_rows, CONVERSATION_HISTORY_MAX_ROWS);
+    assert_eq!(done.page_rows, CONVERSATION_HISTORY_MAX_ROWS);
+    assert_history_reassembler_clean(&r);
 }

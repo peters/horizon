@@ -11,6 +11,8 @@ use horizon_core::{BlockHits, FindCounts, FindQuery, FindRole, text_matches};
 
 use crate::theme;
 
+use super::find_tool_badge::ToolBadgeCache;
+
 /// Maximum matches counted and highlighted in a single block (matches
 /// `horizon_terminal::MAX_MATCHES`).
 pub const FIND_MAX_BLOCK_MATCHES: u16 = 200;
@@ -26,11 +28,12 @@ pub enum FindScope {
     Person,
     Agent,
     Code,
+    Tools,
 }
 
 impl FindScope {
-    /// All four scope choices in bar display order.
-    pub const ALL: [Self; 4] = [Self::All, Self::Person, Self::Agent, Self::Code];
+    /// All five scope choices in bar display order.
+    pub const ALL: [Self; 5] = [Self::All, Self::Person, Self::Agent, Self::Code, Self::Tools];
 
     /// Display label for the chip.
     #[must_use]
@@ -40,6 +43,7 @@ impl FindScope {
             Self::Person => "You",
             Self::Agent => "Agent",
             Self::Code => "Code",
+            Self::Tools => "Tools",
         }
     }
 
@@ -51,6 +55,7 @@ impl FindScope {
             Self::Person => matches!(role, FindRole::Person),
             Self::Agent => matches!(role, FindRole::Agent),
             Self::Code => matches!(role, FindRole::Code),
+            Self::Tools => matches!(role, FindRole::Tool),
         }
     }
 
@@ -60,10 +65,12 @@ impl FindScope {
         match self {
             Self::All => counts.by_role[0]
                 .saturating_add(counts.by_role[1])
-                .saturating_add(counts.by_role[2]),
+                .saturating_add(counts.by_role[2])
+                .saturating_add(counts.by_role[3]),
             Self::Person => counts.by_role[FindRole::Person.index()],
             Self::Agent => counts.by_role[FindRole::Agent.index()],
             Self::Code => counts.by_role[FindRole::Code.index()],
+            Self::Tools => counts.by_role[FindRole::Tool.index()],
         }
     }
 
@@ -73,10 +80,12 @@ impl FindScope {
         match self {
             Self::All => hits.by_role[0]
                 .saturating_add(hits.by_role[1])
-                .saturating_add(hits.by_role[2]),
+                .saturating_add(hits.by_role[2])
+                .saturating_add(hits.by_role[3]),
             Self::Person => hits.by_role[FindRole::Person.index()],
             Self::Agent => hits.by_role[FindRole::Agent.index()],
             Self::Code => hits.by_role[FindRole::Code.index()],
+            Self::Tools => hits.by_role[FindRole::Tool.index()],
         }
     }
 }
@@ -184,11 +193,14 @@ pub struct FindPaint<'a> {
     pub reveal_active: bool,
     pub galley_cache: &'a mut FindGalleyCache,
     pub painted_counts: &'a mut HashMap<BlockId, u16>,
+    pub tool_badges: &'a mut ToolBadgeCache,
+    pub find_open: Option<BlockId>,
     pub list_viewport_rect: Rect,
     pub em_px: f32,
     active_block_id: Option<BlockId>,
     active_block_top_y: f32,
     block_running_count: u16,
+    suppress_painted_count: bool,
     /// Screen rect of the current match if painted in this frame.
     pub current_match_rect: Option<Rect>,
     /// Whether the current match rect is inside its clip rect and >= 3 em from
@@ -202,6 +214,9 @@ pub struct FindPaint<'a> {
     pub current_block_painted: bool,
     /// Total highlights painted in this frame (for tests).
     pub painted_highlight_count: usize,
+    /// Closed tool-run badges painted in this frame `(block_id, count, is_current)` (for tests).
+    #[cfg(test)]
+    pub painted_tool_badges: Vec<(BlockId, u16, bool)>,
 }
 
 impl<'a> FindPaint<'a> {
@@ -218,6 +233,8 @@ impl<'a> FindPaint<'a> {
         reveal_active: bool,
         galley_cache: &'a mut FindGalleyCache,
         painted_counts: &'a mut HashMap<BlockId, u16>,
+        tool_badges: &'a mut ToolBadgeCache,
+        find_open: Option<BlockId>,
         list_viewport_rect: Rect,
         em_px: f32,
     ) -> Self {
@@ -229,17 +246,22 @@ impl<'a> FindPaint<'a> {
             reveal_active,
             galley_cache,
             painted_counts,
+            tool_badges,
+            find_open,
             list_viewport_rect,
             em_px,
             active_block_id: None,
             active_block_top_y: 0.0,
             block_running_count: 0,
+            suppress_painted_count: false,
             current_match_rect: None,
             current_match_visible: false,
             current_match_offset_in_block: None,
             resolved_last_index: None,
             current_block_painted: false,
             painted_highlight_count: 0,
+            #[cfg(test)]
+            painted_tool_badges: Vec::new(),
         }
     }
 
@@ -248,9 +270,16 @@ impl<'a> FindPaint<'a> {
         self.active_block_id = Some(block_id);
         self.active_block_top_y = block_top_y;
         self.block_running_count = 0;
+        self.suppress_painted_count = false;
         if self.current.is_some_and(|target| target.block_id == block_id) {
             self.current_block_painted = true;
         }
+    }
+
+    /// Mark the active block (a closed tool run) as not painting searchable text
+    /// so [`Self::finish_block`] leaves the worker count as the authority.
+    pub fn suppress_painted_count_for_active_block(&mut self) {
+        self.suppress_painted_count = true;
     }
 
     /// Finish painting the active block and record its exact painted count.
@@ -258,6 +287,10 @@ impl<'a> FindPaint<'a> {
         let Some(block_id) = self.active_block_id.take() else {
             return;
         };
+        if self.suppress_painted_count {
+            self.suppress_painted_count = false;
+            return;
+        }
         let total = self.block_running_count;
         self.painted_counts.insert(block_id, total);
         if let Some(target) = self.current
@@ -391,7 +424,12 @@ pub fn paint_galley_with_find<R>(
             // highlight it immediately.
             Some(Occurrence::Last) => find
                 .active_block_id
-                .and_then(|id| find.painted_counts.get(&id).copied())
+                .and_then(|id| {
+                    find.painted_counts
+                        .get(&id)
+                        .copied()
+                        .or_else(|| find.tool_badges.count_for(id))
+                })
                 .and_then(|n| n.checked_sub(1)),
             None => None,
         }

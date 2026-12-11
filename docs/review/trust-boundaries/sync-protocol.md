@@ -541,3 +541,31 @@ bounds for `RepoSearchRequest` (field `100`), `RepoSearchReply` (field `101`),
   fields that do not match the active variant. An older peer that does not know
   fields `100` to `106` decodes `WireCodecError::EmptyEnvelope`. See
   `docs/review/trust-boundaries/sync-repo-clone.md`.
+
+## Conversation older history (`conversation-history-v1`)
+
+Protocol version `2` adds capability `conversation-history-v1` (requiring
+`conversation-v1` and `conversation-epoch-v1`), optional proto3 history extent
+fields on `ConversationFull` and `ConversationDelta` (`has_more_above`,
+`unloaded_older_rows`, `loaded_history_rows`), and two `SyncEnvelope` messages:
+`ConversationHistoryRequest` (field `111`) and `ConversationHistoryPage` (field
+`112`).
+
+- **Untrusted input.** Every inbound `ConversationHistoryRequest` and
+  `ConversationHistoryPage` from a remote peer.
+- **Guarantees.** `sanitize_conversation_history_request` and
+  `sanitize_conversation_history_page` reject invalid identifiers, zero
+  `request_id`, zero `stream_epoch` on requests or `Ok` pages, invalid chunk
+  bounds (`1..=MAX_CONVERSATION_FULL_CHUNKS`), oversized payloads
+  (`MAX_CONVERSATION_MESSAGE_BYTES`), non-ascending block IDs, blocks at or
+  above `before_line`, non-empty blocks on non-`Ok` outcomes, and limit
+  violations under `DocumentLimits`. Row counts clamp to
+  `CONVERSATION_HISTORY_MAX_ROWS`. `ConversationHistoryPageReassembler` enforces
+  the same whole-document limits as `ConversationFullReassembler` across all
+  chunks of one page (chunk bounds and order, header equality, cumulative
+  encoded bytes, `DocumentLimits::MAX_BLOCKS`,
+  `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT`, and cross-chunk ascending block
+  IDs) and clears partial state on any error. Older peers that do not know the
+  new optional extent fields ignore them on `ConversationFull` and
+  `ConversationDelta` under proto3 rules.
+- **Limits.** History row counts are estimates reported by the home workstation.

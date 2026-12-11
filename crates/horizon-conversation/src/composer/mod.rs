@@ -501,6 +501,16 @@ impl ComposerDraft {
     ///
     /// Returns [`ComposerError`] if any limit in [`ComposerLimits`] is exceeded.
     pub fn push_attachment(&mut self, attachment: ComposerAttachment) -> Result<(), ComposerError> {
+        self.insert_attachment(self.attachments.len(), attachment)
+    }
+
+    /// Insert a staged attachment at `index` (clamped to `attachments.len()`)
+    /// after checking count, byte size, and asset-ref bounds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ComposerError`] if any limit in [`ComposerLimits`] is exceeded.
+    pub fn insert_attachment(&mut self, index: usize, attachment: ComposerAttachment) -> Result<(), ComposerError> {
         let next_count = self.attachments.len() + 1;
         if next_count > ComposerLimits::MAX_ATTACHMENTS {
             return Err(ComposerError::TooManyAttachments {
@@ -520,7 +530,8 @@ impl ComposerDraft {
                 max: DocumentLimits::MAX_ASSET_REF_BYTES,
             });
         }
-        self.attachments.push(attachment);
+        let slot = index.min(self.attachments.len());
+        self.attachments.insert(slot, attachment);
         Ok(())
     }
 

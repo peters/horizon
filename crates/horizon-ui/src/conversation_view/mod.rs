@@ -19,6 +19,8 @@ mod code;
 mod embed;
 pub mod find;
 pub mod find_bar;
+mod find_bar_chips;
+pub mod find_tool_badge;
 mod frame;
 pub mod image_budget;
 pub mod image_cache;
@@ -259,6 +261,7 @@ pub struct ConversationView {
     paging_state: ConversationPagingState,
     why_strip: why_strip::WhyStripState,
     toggled_tool_runs: HashSet<BlockId>,
+    find_open_tool_run: Option<BlockId>,
     cached_status: Option<CachedStatusGalley>,
     cached_loading_row: Option<CachedStatusGalley>,
     frame_counter: u64,
@@ -303,6 +306,7 @@ impl ConversationView {
             paging_state: ConversationPagingState::default(),
             why_strip: why_strip::WhyStripState::default(),
             toggled_tool_runs: HashSet::new(),
+            find_open_tool_run: None,
             cached_status: None,
             cached_loading_row: None,
             frame_counter: 0,
@@ -527,10 +531,33 @@ impl ConversationView {
         )
     }
 
-    /// Return whether a tool run block is currently expanded.
+    /// Return whether a tool run block is currently expanded by user choice.
     #[must_use]
     pub fn is_tool_run_expanded(&self, block_id: BlockId, default_expanded: bool) -> bool {
         default_expanded ^ self.toggled_tool_runs.contains(&block_id)
+    }
+
+    /// Return whether a tool run block is drawn expanded (either by user choice
+    /// or temporarily held open by find navigation).
+    #[must_use]
+    pub(super) fn is_tool_run_drawn_expanded(&self, block_id: BlockId, default_expanded: bool) -> bool {
+        self.is_tool_run_expanded(block_id, default_expanded) || self.find_open_tool_run == Some(block_id)
+    }
+
+    /// Update the tool run temporarily held open by find navigation,
+    /// invalidating the cached height of the old and new blocks on change.
+    pub fn set_find_open_tool_run(&mut self, block_id: Option<BlockId>, scroll_pad_top: f32) {
+        let old = self.find_open_tool_run;
+        if old == block_id {
+            return;
+        }
+        self.find_open_tool_run = block_id;
+        if let Some(id) = old {
+            self.virtual_list.invalidate_block_height(id, scroll_pad_top);
+        }
+        if let Some(id) = block_id {
+            self.virtual_list.invalidate_block_height(id, scroll_pad_top);
+        }
     }
 
     /// Render `doc` using the default [`PlaceholderEmbedPainter`].
@@ -557,6 +584,18 @@ impl ConversationView {
         self.show_with_embeds_and_find(ui, doc, options, embed_painter, None, None)
     }
 
+    fn begin_frame_pass(&mut self, pass_index: usize) -> u64 {
+        if pass_index == 0 {
+            self.frame_counter = self.frame_counter.saturating_add(1);
+            #[cfg(test)]
+            {
+                self.last_frame_shaped_galleys = 0;
+                self.last_frame_offscreen_premeasures = 0;
+            }
+        }
+        self.frame_counter
+    }
+
     /// Render `doc` with a custom [`EmbedPainter`] and optional find highlight
     /// / scrollbar-mark pass.
     pub fn show_with_embeds_and_find(
@@ -569,15 +608,7 @@ impl ConversationView {
         find_marks: Option<find::ScrollbarFindMarks<'_>>,
     ) -> ConversationViewOutput {
         let pass_index = ui.ctx().current_pass_index();
-        if pass_index == 0 {
-            self.frame_counter = self.frame_counter.saturating_add(1);
-            #[cfg(test)]
-            {
-                self.last_frame_shaped_galleys = 0;
-                self.last_frame_offscreen_premeasures = 0;
-            }
-        }
-        let frame = self.frame_counter;
+        let frame = self.begin_frame_pass(pass_index);
         let atlas_epoch = crate::typeface::font_atlas_epoch(ui.ctx());
         let resolved_theme = theme::current_theme();
         let full_rect = ui.available_rect_before_wrap();
@@ -591,6 +622,7 @@ impl ConversationView {
         embed_painter.set_document_revision(doc.revision);
 
         let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
+        self.set_find_open_tool_run(find_paint.as_ref().and_then(|fp| fp.find_open), metrics.scroll_pad_top);
         self.virtual_list.stage_history_inputs(options.history);
         let rects = self.prepare_frame_rects(ui, full_rect, doc, options, &metrics, embed_painter, content_pad_y);
         let scroll_rect = rects.scroll_rect;
@@ -618,7 +650,12 @@ impl ConversationView {
         embed_painter.end_frame();
 
         if options.pointer_interactive {
-            self.apply_pointer_tool_run_toggles(&actions, doc, metrics.scroll_pad_top);
+            self.apply_pointer_tool_run_toggles(
+                &actions,
+                doc,
+                options.expand_tool_runs_by_default,
+                metrics.scroll_pad_top,
+            );
         }
         self.virtual_list.flush_offsets(metrics.block_gap);
         let user_scroll_delta = pass_out.actual_scroll_y - pass_out.painted_y;
@@ -675,11 +712,22 @@ impl ConversationView {
         &mut self,
         actions: &[ConversationAction],
         doc: &ConversationDocument,
+        default_expanded: bool,
         scroll_pad_top: f32,
     ) {
-        self.apply_tool_run_toggles(actions, doc);
         for action in actions {
-            if let ConversationAction::ToolRunToggled { block_id, .. } = action {
+            if let ConversationAction::ToolRunToggled { block_id, expanded } = action {
+                if !*expanded
+                    && self.find_open_tool_run == Some(*block_id)
+                    && !self.is_tool_run_expanded(*block_id, default_expanded)
+                {
+                    self.find_open_tool_run = None;
+                } else {
+                    if !*expanded && self.find_open_tool_run == Some(*block_id) {
+                        self.find_open_tool_run = None;
+                    }
+                    self.toggle_tool_run_choice(*block_id, doc);
+                }
                 self.virtual_list.invalidate_block_height(*block_id, scroll_pad_top);
             }
         }
@@ -710,23 +758,28 @@ impl ConversationView {
         }
     }
 
+    #[cfg(test)]
     fn apply_tool_run_toggles(&mut self, actions: &[ConversationAction], doc: &ConversationDocument) {
         for action in actions {
-            if let ConversationAction::ToolRunToggled { block_id, .. } = action
-                && !self.toggled_tool_runs.remove(block_id)
-            {
-                if self.toggled_tool_runs.len() >= MAX_TOGGLED_TOOL_RUNS {
-                    self.toggled_tool_runs
-                        .retain(|id| doc.blocks.iter().any(|block| block.id == *id));
-                    while self.toggled_tool_runs.len() >= MAX_TOGGLED_TOOL_RUNS {
-                        let Some(&oldest) = self.toggled_tool_runs.iter().min_by_key(|id| id.line()) else {
-                            break;
-                        };
-                        self.toggled_tool_runs.remove(&oldest);
-                    }
-                }
-                self.toggled_tool_runs.insert(*block_id);
+            if let ConversationAction::ToolRunToggled { block_id, .. } = action {
+                self.toggle_tool_run_choice(*block_id, doc);
             }
+        }
+    }
+
+    fn toggle_tool_run_choice(&mut self, block_id: BlockId, doc: &ConversationDocument) {
+        if !self.toggled_tool_runs.remove(&block_id) {
+            if self.toggled_tool_runs.len() >= MAX_TOGGLED_TOOL_RUNS {
+                self.toggled_tool_runs
+                    .retain(|id| doc.blocks.iter().any(|block| block.id == *id));
+                while self.toggled_tool_runs.len() >= MAX_TOGGLED_TOOL_RUNS {
+                    let Some(&oldest) = self.toggled_tool_runs.iter().min_by_key(|id| id.line()) else {
+                        break;
+                    };
+                    self.toggled_tool_runs.remove(&oldest);
+                }
+            }
+            self.toggled_tool_runs.insert(block_id);
         }
     }
 }

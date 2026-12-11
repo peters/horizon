@@ -80,6 +80,7 @@ struct WorkerState {
     queued: VecDeque<QueuedWork>,
     capacity_waiters: Vec<WakeHook>,
     running: bool,
+    busy: bool,
     shutdown: bool,
 }
 
@@ -399,21 +400,14 @@ impl ConversationImageWorker {
         self.shared.changed.notify_all();
     }
 
-    /// Signal shutdown and wait up to `timeout` for the worker thread to exit.
-    /// Returns `true` when no worker thread is running.
-    #[must_use]
-    pub fn shutdown_and_wait(&self, timeout: Duration) -> bool {
+    fn wait_while_locked(
+        &self,
+        mut state: MutexGuard<'_, WorkerState>,
+        timeout: Duration,
+        mut pred: impl FnMut(&WorkerState) -> bool,
+    ) -> bool {
         let deadline = Instant::now() + timeout;
-        self.shared.shutdown_flag.store(true, Ordering::Release);
-        let mut state = self.shared.lock();
-        state.shutdown = true;
-        state.capacity_waiters.clear();
-        for work in state.queued.drain(..) {
-            work.cancel();
-        }
-        self.shared.changed.notify_all();
-
-        while state.running {
+        while pred(&state) {
             let Some(left) = deadline.checked_duration_since(Instant::now()) else {
                 return false;
             };
@@ -425,6 +419,28 @@ impl ConversationImageWorker {
             state = next;
         }
         true
+    }
+
+    /// Signal shutdown and wait up to `timeout` for the worker thread to exit.
+    /// Returns `true` when no worker thread is running.
+    #[must_use]
+    pub fn shutdown_and_wait(&self, timeout: Duration) -> bool {
+        self.shared.shutdown_flag.store(true, Ordering::Release);
+        let mut state = self.shared.lock();
+        state.shutdown = true;
+        for work in state.queued.drain(..) {
+            work.cancel();
+        }
+        self.shared.changed.notify_all();
+        self.wait_while_locked(state, timeout, |s| s.running)
+    }
+
+    /// Wait up to `timeout` until every queued image job has finished,
+    /// including its trailing wake hook. Returns `true` when the worker is idle.
+    #[must_use]
+    pub fn wait_until_idle(&self, timeout: Duration) -> bool {
+        let state = self.shared.lock();
+        self.wait_while_locked(state, timeout, |s| s.running && (!s.queued.is_empty() || s.busy))
     }
 
     #[cfg(test)]
@@ -474,6 +490,7 @@ impl Drop for RunningGuard<'_> {
     fn drop(&mut self) {
         let mut state = self.shared.lock();
         state.running = false;
+        state.busy = false;
         drop(state);
         self.shared.changed.notify_all();
     }
@@ -485,6 +502,10 @@ fn worker_loop(shared: &WorkerShared) {
     loop {
         let (work, waiters) = {
             let mut state = shared.lock();
+            if state.busy {
+                state.busy = false;
+                shared.changed.notify_all();
+            }
             loop {
                 if state.shutdown {
                     return;
@@ -499,6 +520,7 @@ fn worker_loop(shared: &WorkerShared) {
                         state = shared.lock();
                         continue;
                     }
+                    state.busy = true;
                     break (work, waiters);
                 }
                 state = shared.changed.wait(state).unwrap_or_else(PoisonError::into_inner);

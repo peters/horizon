@@ -47,12 +47,21 @@ pub(crate) fn refused_canonical_path_group(canonical_path: &Path, home_dir: Opti
 }
 
 fn refuse_open(params: &OpenFileParams, reason: &'static str) -> ReadyConversationFileOpen {
+    error_open(params, ConversationFileOutcome::Refused, reason)
+}
+
+fn error_open(
+    params: &OpenFileParams,
+    outcome: ConversationFileOutcome,
+    reason: &'static str,
+) -> ReadyConversationFileOpen {
     tracing::debug!(
         panel_id = %params.panel_id,
         request_id = params.request_id,
         subscriber_id = params.subscriber_id,
+        ?outcome,
         reason,
-        "refused conversation sent-file transfer"
+        "ended conversation sent-file transfer before the first chunk"
     );
     ReadyConversationFileOpen {
         subscriber_id: params.subscriber_id,
@@ -62,7 +71,7 @@ fn refuse_open(params: &OpenFileParams, reason: &'static str) -> ReadyConversati
             params.panel_id.clone(),
             params.request_id,
             params.subscriber_id,
-            ConversationFileOutcome::Refused,
+            outcome,
         ),
         open: None,
     }
@@ -145,6 +154,10 @@ pub(super) fn open_and_read_first_chunk(
         Ok(opened) => opened,
         Err(AssetResolveError::TooLarge { bytes, .. }) => {
             return Some(too_large_open(params, bytes, "resolver_too_large"));
+        }
+        // The picture transfer gives the same answer for a path with no file.
+        Err(AssetResolveError::Missing) => {
+            return Some(error_open(params, ConversationFileOutcome::NotFound, "missing"));
         }
         Err(_) => return Some(refuse_open(params, "resolve_failed")),
     };

@@ -1201,6 +1201,9 @@ message ConversationFull {
   ConversationStatusLine status = 9;
   uint64 stream_epoch = 10;
   repeated string agent_sent_files = 11;
+  bool has_more_above = 12;
+  uint32 unloaded_older_rows = 13;
+  uint32 loaded_history_rows = 14;
 }
 
 // Incremental block delta from `base_revision` to `revision` sent from home to away.
@@ -1217,6 +1220,9 @@ message ConversationDelta {
   ConversationStatusLine status = 8;
   uint64 stream_epoch = 9;
   ConversationAgentSentFiles agent_sent_files = 10;
+  bool has_more_above = 11;
+  uint32 unloaded_older_rows = 12;
+  uint32 loaded_history_rows = 13;
 }
 
 // No-conversation state with fallback reason sent from home (or hub) to away.
@@ -1227,6 +1233,41 @@ message ConversationFallback {
   uint64 subscriber_id = 3;
   ConversationFallbackReason reason = 4;
   uint64 stream_epoch = 5;
+}
+
+// Delivery outcome carried on `ConversationHistoryPage`.
+enum ConversationHistoryOutcome {
+  CONVERSATION_HISTORY_OUTCOME_OK = 0;
+  CONVERSATION_HISTORY_OUTCOME_NO_MORE_HISTORY = 1;
+  CONVERSATION_HISTORY_OUTCOME_STALE_EPOCH = 2;
+  CONVERSATION_HISTORY_OUTCOME_UNAVAILABLE = 3;
+}
+
+// Request from an away device for one older conversation page ending strictly before `before_line`.
+message ConversationHistoryRequest {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 subscriber_id = 3;
+  uint64 request_id = 4;
+  uint64 stream_epoch = 5;
+  uint64 before_line = 6;
+}
+
+// One ordered chunk of an older conversation history page (or a terminal error outcome) sent from home to away.
+message ConversationHistoryPage {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 subscriber_id = 3;
+  uint64 request_id = 4;
+  uint64 stream_epoch = 5;
+  uint64 before_line = 6;
+  ConversationHistoryOutcome outcome = 7;
+  uint32 chunk_index = 8;
+  uint32 chunk_count = 9;
+  repeated ConversationBlock blocks = 10;
+  bool has_more_above = 11;
+  uint32 unloaded_older_rows = 12;
+  uint32 page_rows = 13;
 }
 
 // Re-encoded raster picture format carried in `ConversationPictureChunk`.
@@ -1577,5 +1618,8 @@ message SyncEnvelope {
     ConversationFileChunk conversation_file_chunk = 108;
     ConversationFileChunkAck conversation_file_chunk_ack = 109;
     ConversationFileCancel conversation_file_cancel = 110;
+
+    ConversationHistoryRequest conversation_history_request = 111;
+    ConversationHistoryPage conversation_history_page = 112;
   }
 }
