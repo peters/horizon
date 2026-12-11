@@ -1305,7 +1305,10 @@ When `features.conversation_auto_save_files` (default `true`, toggled in
 Conversation panel also saves newly arrived non-picture agent-sent files up to
 `CONVERSATION_FILE_AUTO_SAVE_MAX_BYTES` (`25 MiB`) automatically while the view
 is open. `RemoteConversationState` tracks `full_generation` and
-`unobserved_since`, and `AutoSaveTracker` (`file_download/auto.rs`) baselines
+`unobserved_since`. The generation comes from a process-wide counter, so a
+panel that leaves the subscription set and comes back gets a new value for
+its next full document, also when the home keeps the stream epoch.
+`AutoSaveTracker` (`file_download/auto.rs`) baselines
 each full document (older rows keep **Download**), returns immediately on
 unchanged revisions, and promotes unseen tail-block sent-file rows only when
 painted within `AUTO_SAVE_LIVE_WINDOW` (`2 s`). Each candidate passes through

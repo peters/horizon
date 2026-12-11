@@ -987,7 +987,7 @@ mod tests {
         let chunks = conversation_full_chunks_from_document("node-home", "pa-1", 0, 50, &doc).expect("chunks");
         st.apply_full(chunks[0].clone(), t0);
         let snap = st.snapshot("node-home", "pa-1").expect("snapshot");
-        assert_eq!(snap.full_generation, 1);
+        assert_ne!(snap.full_generation, 0);
         assert_eq!(snap.unobserved_since, Some(t0));
 
         let delta2 = ConversationDelta {
@@ -1040,5 +1040,59 @@ mod tests {
             st.snapshot("node-home", "pa-1").expect("snapshot").unobserved_since,
             Some(t2)
         );
+    }
+
+    #[test]
+    fn resubscribed_panel_gets_a_new_full_generation_for_the_same_stream_epoch() {
+        use horizon_sync_protocol::conversation_full_chunks_from_document;
+
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_secs(120);
+        let caps = conversation_caps();
+        let panel = || PanelRef {
+            node_id: "node-home".into(),
+            panel_id: "pa-1".into(),
+        };
+        let full = |revision: u64| {
+            let doc = horizon_conversation::ConversationDocument {
+                has_conversation_form: true,
+                blocks: Vec::new(),
+                status: None,
+                revision,
+                agent_sent_files: Vec::new(),
+                permission_prompt: None,
+            };
+            conversation_full_chunks_from_document("node-home", "pa-1", 0, 50, &doc).expect("chunks")[0].clone()
+        };
+
+        let mut st = ConversationSubState::default();
+        st.connected(true, &caps, false);
+        assert!(st.set_desired(vec![panel()]));
+        let _ = st.take_outbound(t0);
+        st.apply_full(full(10), t0);
+        let before = st.snapshot("node-home", "pa-1").expect("snapshot");
+        st.mark_observed("node-home", "pa-1", 50, 10);
+
+        // The panel leaves the subscription set (for example, it is not drawn) and comes back.
+        assert!(st.set_desired(Vec::new()));
+        let _ = st.take_outbound(t0);
+        assert!(st.snapshot("node-home", "pa-1").is_none());
+        assert!(st.set_desired(vec![panel()]));
+        let _ = st.take_outbound(t1);
+
+        // The home keeps stream epoch 50 and sends a full document with a later revision.
+        st.apply_full(full(15), t1);
+        let after = st.snapshot("node-home", "pa-1").expect("snapshot");
+        assert_eq!(after.stream_epoch, before.stream_epoch);
+        assert_ne!(after.full_generation, 0);
+        assert_ne!(after.full_generation, before.full_generation);
+
+        // A store change also drops the state; the next full document is again a new generation.
+        st.connected(true, &caps, true);
+        let _ = st.take_outbound(t1);
+        st.apply_full(full(15), t1);
+        let reconnected = st.snapshot("node-home", "pa-1").expect("snapshot");
+        assert_ne!(reconnected.full_generation, after.full_generation);
+        assert_ne!(reconnected.full_generation, before.full_generation);
     }
 }
