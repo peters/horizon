@@ -21,6 +21,7 @@
 //! - a viewport height change (composer growth or panel resize).
 
 mod estimate;
+mod scroll_pins;
 mod scroll_state;
 mod slots;
 
@@ -257,6 +258,13 @@ impl VirtualListState {
     #[must_use]
     pub fn loaded_origin_y(&self, scroll_pad_top: f32) -> f64 {
         f64::from(scroll_pad_top) + f64::from(self.top_reserve_height())
+    }
+
+    /// Virtual Y start of `block_id` relative to the first loaded block, or
+    /// `None` if `block_id` is not in the loaded slots.
+    #[must_use]
+    pub fn slot_y_start(&self, block_id: BlockId) -> Option<f32> {
+        self.find_slot(block_id).map(|slot| slot.y_start)
     }
 
     /// Return whether the viewport is scrolled up within

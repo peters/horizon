@@ -397,9 +397,13 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
   `HistoryViewKey { tail_revision, history_generation }` so `history_view()`
   never invents a synthetic `ConversationDocument::revision`.
 - **Tail isolation for sync and cards (I4).** `ConversationSource::current()`
-  stays the live tail document only. Composer cards, working state, find, and
+  stays the live tail document only. Composer cards, working state, and
   `ConversationPublisher` stay unchanged, and away devices receive identical
-  wire bytes whether or not older pages are loaded locally.
+  wire bytes whether or not older pages are loaded locally. Find counts the
+  document that the view draws, on the find worker, and writes nothing to the
+  source, the worker state or the paging state; its one effect on paging is
+  holding older pages at the live bottom while the find bar is open with a
+  non-empty query.
 - **Bounded memory and top reachability (I5).** `release_outside(keep_range)`
   and `enforce_history_window(keep_range, max_older_pages)` release far older
   pages through `PagedDocument::enforce_window`. The live tail is never
@@ -519,13 +523,24 @@ variants in Conversation view:
   existing key forwarding unchanged, and `StopGuard` keeps its `Escape` and
   `Ctrl+C` path unchanged.
 - **Single-owner table.** `resolve_nav_key_owner` checks context in strict
-  order: inactive panel, open model picker, open permission or question card,
-  other focused widget (such as the toolbar search bar), and focused composer.
-  When the composer holds focus, plain `Home` and `End` stay with the composer
-  to move its caret, while `PageUp`, `PageDown`, `Ctrl+PageUp`,
-  `Ctrl+PageDown`, `Ctrl+Home`, and `Ctrl+End` scroll the conversation. When
-  the composer is unfocused and no overlay or other widget owns focus, all
-  eight navigation keys scroll the conversation.
+  order: inactive panel, focused find field (`find_field_focused`), other
+  focused widget (such as the toolbar search bar), open model picker, open
+  permission or question card, and focused composer. When the composer or the
+  find field holds focus, plain `Home` and `End` stay with that field to move
+  its caret, while `PageUp`, `PageDown`, `Ctrl+PageUp`, `Ctrl+PageDown`,
+  `Ctrl+Home`, and `Ctrl+End` scroll the conversation. When neither field is
+  focused and no overlay or other widget owns focus, all eight navigation keys
+  scroll the conversation.
+- **Find bar shortcuts.** `Ctrl+F` (`Cmd+F` on macOS, without `Shift` or `Alt`)
+  opens or re-focuses the docked find bar in Conversation view and writes zero
+  bytes to the PTY (it no longer forwards `0x06` to the agent program in
+  Conversation view; Terminal view keeps forwarding `0x06`). While the find bar
+  is open and no higher overlay (details drawer, Text size menu, why strip
+  sheet, slash popup, or model picker) is open, the first `Escape` closes the
+  find bar and writes zero bytes to the PTY, even when the composer has focus.
+  In the find field, `Enter` and `Down` move to the next match, and
+  `Shift+Enter` and `Up` move to the previous match, keeping keyboard focus in
+  the find field.
 - **Anchor-only scrolling.** `dispatch_conversation_nav_actions` applies every
   move strictly through the unified scroll anchor (`scroll_by_page_anchor` for
   instant `PageUp` and `PageDown` by one viewport minus one body line of

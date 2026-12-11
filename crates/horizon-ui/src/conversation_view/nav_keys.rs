@@ -87,6 +87,8 @@ pub struct NavKeyContext {
     pub panel_active: bool,
     /// The panel's conversation composer text field holds egui keyboard focus.
     pub composer_focused: bool,
+    /// The panel's conversation find field holds egui keyboard focus.
+    pub find_field_focused: bool,
     /// The composer's anchored model picker popup is open.
     pub model_picker_open: bool,
     /// A permission, agent-overlay, or question card is active above the composer.
@@ -170,6 +172,12 @@ pub const fn classify_nav_key(key: Key, modifiers: Modifiers) -> Option<NavKeyCh
 pub const fn resolve_nav_key_owner(chord: NavKeyChord, ctx: NavKeyContext) -> NavKeyOwner {
     if !ctx.panel_active {
         return NavKeyOwner::Inactive;
+    }
+    if ctx.find_field_focused
+        && matches!(chord.modifier, NavKeyModifier::Plain)
+        && matches!(chord.kind, NavKeyKind::Home | NavKeyKind::End)
+    {
+        return NavKeyOwner::ExternalFocus;
     }
     if ctx.other_widget_focused {
         return NavKeyOwner::ExternalFocus;
@@ -372,7 +380,7 @@ mod tests {
     fn ownership_table_assigns_single_owner_across_all_contexts() {
         type OwnerExpectation = fn(NavKeyChord) -> NavKeyOwner;
 
-        let cases: [(&str, NavKeyContext, OwnerExpectation); 6] = [
+        let cases: [(&str, NavKeyContext, OwnerExpectation); 7] = [
             ("inactive", NavKeyContext::default(), |_| NavKeyOwner::Inactive),
             (
                 "unfocused composer",
@@ -400,6 +408,23 @@ mod tests {
                 },
             ),
             (
+                "focused find field",
+                NavKeyContext {
+                    panel_active: true,
+                    find_field_focused: true,
+                    ..NavKeyContext::default()
+                },
+                |chord| {
+                    if chord.modifier == NavKeyModifier::Plain
+                        && matches!(chord.kind, NavKeyKind::Home | NavKeyKind::End)
+                    {
+                        NavKeyOwner::ExternalFocus
+                    } else {
+                        NavKeyOwner::Conversation
+                    }
+                },
+            ),
+            (
                 "model picker open",
                 NavKeyContext {
                     panel_active: true,
@@ -420,7 +445,7 @@ mod tests {
                 |_| NavKeyOwner::OpenCard,
             ),
             (
-                "find bar focused",
+                "other widget focused",
                 NavKeyContext {
                     panel_active: true,
                     composer_focused: false,

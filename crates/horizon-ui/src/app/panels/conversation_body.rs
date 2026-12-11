@@ -20,17 +20,19 @@ use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::sync::{RemoteConversationStatus, SyncAgentModelCatalog, SyncSubscriber};
 use horizon_core::{
-    AgentProcessLife, ConversationWorker, ModelChangeState, ModelSwitchComposerGate, Panel, PanelAgentState, PanelId,
-    RepaintHook, active_permission, active_question, active_status_text, derive_agent_state_with_status,
+    AgentProcessLife, ConversationFindWorker, ConversationWorker, ModelChangeState, ModelSwitchComposerGate, Panel,
+    PanelAgentState, PanelId, RepaintHook, active_permission, active_question, active_status_text,
+    derive_agent_state_with_status,
 };
 
 use super::super::HorizonApp;
 use super::super::sync::SyncController;
+use super::conversation_find::{self, ConversationFindState, FindPaintSummary, FindPreShowInput};
 use super::conversation_why::{PreparedConversationDoc, WhyFrameInput, WhyGoalFrame, show_why_strip_row};
 use crate::conversation_composer::{self, ComposerLayoutInput, ComposerWidgetState, FieldText};
 use crate::conversation_view::style::text_layout;
 use crate::conversation_view::{
-    ConversationView, ConversationViewOptions, NavKeyContext, NavPageInputs, dispatch_conversation_nav_actions,
+    ConversationView, ConversationViewOptions, NavPageInputs, dispatch_conversation_nav_actions,
     take_conversation_nav_actions,
 };
 use crate::terminal_widget::stop_guard_now;
@@ -49,6 +51,7 @@ pub(crate) use images::{
     default_conversation_embed_opener,
 };
 use images::{resolve_composer_attachment_thumbs, show_conversation_list_with_images};
+pub(super) use input::primary_press_inside as primary_press_inside_rect;
 use input::{filter_terminal_nav_key_events, handle_conversation_actions, primary_press_inside};
 
 /// Return the live conversation document for `panel_id`, reading the synced
@@ -137,6 +140,7 @@ impl HorizonApp {
     ///   Terminal view, releases its cached galleys while preserving scroll
     ///   offset and measured heights.
     pub(in crate::app) fn reconcile_conversation_views(&mut self) {
+        self.reconcile_conversation_finds();
         if self.panel_render_caches.conversation_views.is_empty() {
             return;
         }
@@ -185,6 +189,7 @@ pub(super) fn show_conversation_body(
     interactive: bool,
     pointer_interactive: bool,
     conversation_view: &mut ConversationView,
+    find_state: &mut ConversationFindState,
     composer: &mut ComposerWidgetState,
     file_drop_hovered: bool,
     local_node_id: Option<&str>,
@@ -193,6 +198,7 @@ pub(super) fn show_conversation_body(
     model_change: Option<&ModelChangeState>,
     model_read_only: bool,
     worker: &ConversationWorker,
+    find_worker: &ConversationFindWorker,
     image_caches: &mut HashMap<PanelId, PanelConversationImageCache>,
     composer_image_caches: &mut HashMap<PanelId, PanelComposerAttachmentImageCache>,
     image_worker: &ConversationImageWorker,
@@ -390,16 +396,35 @@ pub(super) fn show_conversation_body(
 
     conv_options.pointer_interactive = pointer_interactive && !why_frame.pointer_in_sheet();
     let terminal_kbd_id = ui.make_persistent_id(("terminal", panel.id.0));
-    let focused_widget = ui.memory(egui::Memory::focused);
     let window_focused = ui.input(|input| input.viewport().focused.unwrap_or(true));
+    let panel_active = is_focused && interactive && window_focused;
+    let find_in = FindPreShowInput::new(
+        panel,
+        &render_doc,
+        history_generation,
+        remote_stream_epoch,
+        body_rect,
+        why_frame.list_rect,
+        why_frame.strip_bottom_y(),
+        panel_active,
+        pointer_interactive,
+        is_remote,
+        conv_options,
+        find_worker,
+        repaint_hook,
+    );
+    let find_pre = conversation_find::run_find_pre_show(ui, find_state, conversation_view, composer, &find_in);
     let question_open = matches!(agent_state, PanelAgentState::QuestionOpen(_)) && question.is_some();
-    let nav_ctx = NavKeyContext {
-        panel_active: is_focused && interactive && window_focused,
-        composer_focused: focused_widget == Some(composer_kbd_id),
-        model_picker_open: picker_open,
-        card_open: permission_prompt.is_some() || question_open,
-        other_widget_focused: focused_widget.is_some_and(|id| id != composer_kbd_id && id != terminal_kbd_id),
-    };
+    let nav_ctx = conversation_find::build_nav_key_context(
+        ui,
+        panel.id,
+        panel_active,
+        composer_kbd_id,
+        terminal_kbd_id,
+        picker_open,
+        permission_prompt.is_some() || question_open,
+        &find_pre,
+    );
     let nav_actions = take_conversation_nav_actions(ui.ctx(), nav_ctx);
     if !nav_actions.is_empty() {
         dispatch_conversation_nav_actions(
@@ -409,17 +434,20 @@ pub(super) fn show_conversation_body(
             worker,
             is_remote,
             NavPageInputs {
-                conv_rect: why_frame.list_rect,
+                conv_rect: find_pre.list_rect,
                 doc: &render_doc,
                 options: conv_options,
             },
         );
     }
     conversation_view.mark_rendered_in(frame_index);
+    let active_query = conversation_find::active_find_query(find_state);
+    let (mut find_paint, find_marks) =
+        conversation_find::prepare_find_render(find_state, active_query.as_ref(), find_pre.list_rect);
     let conv_output = ui
         .scope_builder(
             UiBuilder::new()
-                .max_rect(why_frame.list_rect)
+                .max_rect(find_pre.list_rect)
                 .layout(Layout::top_down(Align::Min)),
             |ui| {
                 show_conversation_list_with_images(
@@ -436,10 +464,14 @@ pub(super) fn show_conversation_body(
                     frame_index,
                     remote_sync,
                     remote_stream_epoch,
+                    find_paint.as_mut(),
+                    find_marks,
                 )
             },
         )
         .inner;
+    let find_summary = find_paint.as_ref().map(FindPaintSummary::from_paint);
+    conversation_find::finish_find_post_show(ui, find_state, conversation_view, &conv_output, find_summary);
 
     super::conversation_paging::drive_conversation_paging_post_show(
         ui,
@@ -449,6 +481,7 @@ pub(super) fn show_conversation_body(
         &render_doc,
         &conv_output,
         is_remote,
+        find_state.hold_older_pages(),
     );
     let why_claims_keyboard = why_frame.show_sheet_and_apply_jump(ui, conversation_view);
 
@@ -520,13 +553,15 @@ pub(super) fn show_conversation_body(
         || preserve_composer_focus
         || (is_focused && interactive && agent_state.is_live() && composer_wanted_focus);
     let composer_has_panel_focus = is_focused && (composer_output.has_focus || composer_claims_focus);
+    let panel_input_has_focus = composer_has_panel_focus || (is_focused && find_pre.bar_has_focus);
     let terminal_active = is_focused
         && !composer_claims_focus
+        && !find_pre.claims_keyboard()
         && !why_claims_keyboard
         && permission_prompt.is_none()
         && !switch_gate.block_composer_writes;
     let terminal_interactive = interactive && terminal_active;
-    let filtered_keyboard_events = filter_terminal_nav_key_events(keyboard.keyboard_events);
+    let filtered_keyboard_events = filter_terminal_nav_key_events(keyboard.keyboard_events, find_pre.escape_consumed);
     let terminal_keyboard = match filtered_keyboard_events.as_deref() {
         Some(filtered) => TerminalKeyboardContext {
             keyboard_events: filtered,
@@ -549,21 +584,23 @@ pub(super) fn show_conversation_body(
             why_goal.pty_body_size,
             ConversationTerminalSync {
                 is_active_panel: terminal_active,
-                composer_has_panel_focus,
+                panel_input_has_focus,
                 interactive: terminal_interactive,
                 preserve_copy_for_selection: preserve_copy,
             },
             terminal_keyboard,
         );
 
-    if composer_has_panel_focus {
-        let target_id = egui::Id::unique(("native_image_paste_target", ui.ctx().viewport_id()));
-        ui.ctx()
-            .data_mut(|data| data.insert_temp(target_id, (panel.id, composer_kbd_id)));
-    }
+    conversation_find::update_native_image_paste_target(
+        ui.ctx(),
+        panel.id,
+        composer_kbd_id,
+        composer_has_panel_focus,
+        find_pre.bar_has_focus,
+    );
 
     ConversationBodyOutcome::Rendered {
-        clicked: clicked || why_frame.press_in_ui(),
+        clicked: clicked || why_frame.press_in_ui() || find_pre.clicked_bar,
         composer_actions: composer_output.actions,
         preview_attachment: composer_output.preview_attachment,
         agent_state: raw_effective_state,

@@ -13,8 +13,9 @@ use super::cache::{
     hash_tagged_str, hash_tagged_u64, heading_level_style_bits, list_depth_style_bits, weight_style_bits,
 };
 use super::code::render_code_block;
+use super::find::FindPaint;
 use super::inline::{
-    GalleyPool, PARAGRAPH_CHUNK_LINES, build_inlines_job, count_inline_newlines, paint_selectable_galley,
+    GalleyPool, PARAGRAPH_CHUNK_LINES, build_inlines_job, count_inline_newlines, paint_selectable_galley_with_find,
     split_inlines_into_line_chunks,
 };
 use super::lane_row::render_lane_row_candidate;
@@ -119,7 +120,7 @@ pub(super) struct ListMarkerInputs {
 }
 
 /// Context passed into per-block rendering.
-pub struct BlockRenderCtx<'a, 'b> {
+pub struct BlockRenderCtx<'a, 'b, 'c> {
     pub block_id: BlockId,
     pub column_width: f32,
     pub metrics: &'a ConversationMetrics,
@@ -128,10 +129,11 @@ pub struct BlockRenderCtx<'a, 'b> {
     pub pool: &'a mut GalleyPool<'b>,
     pub embed_painter: &'a mut dyn EmbedPainter,
     pub actions: &'a mut Vec<ConversationAction>,
+    pub find: Option<&'a mut FindPaint<'c>>,
 }
 
 /// Render one conversation [`Block`] inside the centered reading column.
-pub fn render_block(ui: &mut Ui, block: &Block, ctx: &mut BlockRenderCtx<'_, '_>) {
+pub fn render_block(ui: &mut Ui, block: &Block, ctx: &mut BlockRenderCtx<'_, '_, '_>) {
     match &block.body {
         BlockBody::Person(nodes) => render_person_block(ui, nodes, ctx),
         BlockBody::Agent(nodes) => render_agent_block(ui, nodes, ctx),
@@ -141,7 +143,7 @@ pub fn render_block(ui: &mut Ui, block: &Block, ctx: &mut BlockRenderCtx<'_, '_>
     }
 }
 
-fn render_divider(ui: &mut Ui, label: &str, ctx: &mut BlockRenderCtx<'_, '_>) {
+fn render_divider(ui: &mut Ui, label: &str, ctx: &mut BlockRenderCtx<'_, '_, '_>) {
     let font = egui::FontId::proportional((11.5 * ctx.metrics.zoom).max(8.5));
     let label_color = theme::FG_SOFT();
     let rule_color = ConversationMetrics::quote_bar_color();
@@ -186,7 +188,7 @@ fn render_divider(ui: &mut Ui, label: &str, ctx: &mut BlockRenderCtx<'_, '_>) {
     ui.painter().galley(pos2(label_x, label_y), cached.galley, label_color);
 }
 
-fn render_person_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_, '_>) {
+fn render_person_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_, '_, '_>) {
     let (pad_x, inner_max_width) = person_bubble_horizontal_metrics(ctx.column_width, ctx.metrics);
     let node_layout = NodeLayoutCtx {
         wrap_width: inner_max_width,
@@ -196,6 +198,7 @@ fn render_person_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_,
         marker_width: 0.0,
         depth: 0,
         allow_lane_rows: false,
+        find_role: horizon_core::FindRole::Person,
     };
 
     let only_text_nodes = nodes
@@ -230,6 +233,7 @@ fn render_person_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_,
                 pool: &mut hit_pool,
                 embed_painter: ctx.embed_painter,
                 actions: ctx.actions,
+                find: ctx.find.as_deref_mut(),
             };
             paint_person_bubble_frame(ui, frame, pad_x, content_width, nodes, node_layout, &mut replay_ctx);
         }
@@ -245,7 +249,7 @@ fn paint_person_bubble_frame(
     content_width: f32,
     nodes: &[Node],
     node_layout: NodeLayoutCtx,
-    ctx: &mut BlockRenderCtx<'_, '_>,
+    ctx: &mut BlockRenderCtx<'_, '_, '_>,
 ) {
     let bubble_width = (content_width + pad_x).min(ctx.column_width);
     let left_space = (ctx.column_width - bubble_width).max(0.0);
@@ -264,7 +268,7 @@ fn paint_person_bubble_frame(
     });
 }
 
-fn preshape_person_text_nodes(ui: &Ui, nodes: &[Node], layout: NodeLayoutCtx, ctx: &mut BlockRenderCtx<'_, '_>) {
+fn preshape_person_text_nodes(ui: &Ui, nodes: &[Node], layout: NodeLayoutCtx, ctx: &mut BlockRenderCtx<'_, '_, '_>) {
     let body_font = ctx.metrics.body_font();
     for node in nodes {
         match node {
@@ -288,7 +292,7 @@ fn preshape_person_text_nodes(ui: &Ui, nodes: &[Node], layout: NodeLayoutCtx, ct
     }
 }
 
-fn render_agent_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_, '_>) {
+fn render_agent_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_, '_, '_>) {
     ui.vertical(|ui| {
         ui.set_width(ctx.column_width);
         ui.spacing_mut().item_spacing = Vec2::new(0.0, ctx.metrics.node_gap);
@@ -303,6 +307,7 @@ fn render_agent_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_, 
                 marker_width: 0.0,
                 depth: 0,
                 allow_lane_rows: ctx.lane_rows,
+                find_role: horizon_core::FindRole::Agent,
             },
             ctx,
         );
@@ -318,9 +323,10 @@ struct NodeLayoutCtx {
     marker_width: f32,
     depth: usize,
     allow_lane_rows: bool,
+    find_role: horizon_core::FindRole,
 }
 
-fn render_nodes(ui: &mut Ui, nodes: &[Node], layout: NodeLayoutCtx, ctx: &mut BlockRenderCtx<'_, '_>) {
+fn render_nodes(ui: &mut Ui, nodes: &[Node], layout: NodeLayoutCtx, ctx: &mut BlockRenderCtx<'_, '_, '_>) {
     if !can_render_nodes(layout.depth) {
         return;
     }
@@ -360,6 +366,7 @@ fn render_nodes(ui: &mut Ui, nodes: &[Node], layout: NodeLayoutCtx, ctx: &mut Bl
                     ctx.metrics,
                     ctx.pool,
                     ctx.actions,
+                    ctx.find.as_deref_mut(),
                 );
             }
             Node::Table { head, rows } => {
@@ -373,6 +380,8 @@ fn render_nodes(ui: &mut Ui, nodes: &[Node], layout: NodeLayoutCtx, ctx: &mut Bl
                     ctx.metrics,
                     ctx.pool,
                     ctx.actions,
+                    layout.find_role,
+                    ctx.find.as_deref_mut(),
                 );
             }
             Node::Embed(embed) => {
@@ -391,7 +400,7 @@ fn render_paragraph(
     ui: &mut Ui,
     inlines: &[horizon_conversation::Inline],
     layout: NodeLayoutCtx,
-    ctx: &mut BlockRenderCtx<'_, '_>,
+    ctx: &mut BlockRenderCtx<'_, '_, '_>,
 ) {
     if let Some(chunk_count) = ctx.pool.peek_hit_chunk_count() {
         if chunk_count > 1 {
@@ -399,7 +408,8 @@ fn render_paragraph(
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
                 for _ in 0..chunk_count {
                     if let Some(cached) = ctx.pool.next_hit_galley() {
-                        let (_, clicked) = paint_selectable_galley(ui, &cached);
+                        let (_, clicked) =
+                            paint_selectable_galley_with_find(ui, &cached, layout.find_role, ctx.find.as_deref_mut());
                         if let Some(url) = clicked {
                             ctx.actions.push(ConversationAction::LinkClicked(url));
                         }
@@ -407,7 +417,8 @@ fn render_paragraph(
                 }
             });
         } else if let Some(cached) = ctx.pool.next_hit_galley() {
-            let (_, clicked) = paint_selectable_galley(ui, &cached);
+            let (_, clicked) =
+                paint_selectable_galley_with_find(ui, &cached, layout.find_role, ctx.find.as_deref_mut());
             if let Some(url) = clicked {
                 ctx.actions.push(ConversationAction::LinkClicked(url));
             }
@@ -436,7 +447,7 @@ fn shape_paragraph_chunk(
     inlines: &[horizon_conversation::Inline],
     font: &egui::FontId,
     layout: NodeLayoutCtx,
-    ctx: &mut BlockRenderCtx<'_, '_>,
+    ctx: &mut BlockRenderCtx<'_, '_, '_>,
 ) -> super::cache::CachedTextGalley {
     let pixels_per_point = ui.ctx().pixels_per_point();
     ctx.pool.next_or_layout_keyed(
@@ -477,10 +488,10 @@ fn render_paragraph_chunk(
     inlines: &[horizon_conversation::Inline],
     font: &egui::FontId,
     layout: NodeLayoutCtx,
-    ctx: &mut BlockRenderCtx<'_, '_>,
+    ctx: &mut BlockRenderCtx<'_, '_, '_>,
 ) {
     let cached = shape_paragraph_chunk(ui, inlines, font, layout, ctx);
-    let (_, clicked) = paint_selectable_galley(ui, &cached);
+    let (_, clicked) = paint_selectable_galley_with_find(ui, &cached, layout.find_role, ctx.find.as_deref_mut());
     if let Some(url) = clicked {
         ctx.actions.push(ConversationAction::LinkClicked(url));
     }
@@ -491,7 +502,7 @@ fn shape_heading(
     level: u8,
     text: &[horizon_conversation::Inline],
     layout: NodeLayoutCtx,
-    ctx: &mut BlockRenderCtx<'_, '_>,
+    ctx: &mut BlockRenderCtx<'_, '_, '_>,
 ) -> super::cache::CachedTextGalley {
     let font = ctx.metrics.heading_font(level);
     let color = ConversationMetrics::heading_color(level);
@@ -526,10 +537,10 @@ fn render_heading(
     level: u8,
     text: &[horizon_conversation::Inline],
     layout: NodeLayoutCtx,
-    ctx: &mut BlockRenderCtx<'_, '_>,
+    ctx: &mut BlockRenderCtx<'_, '_, '_>,
 ) {
     let cached = shape_heading(ui, level, text, layout, ctx);
-    let (_, clicked) = paint_selectable_galley(ui, &cached);
+    let (_, clicked) = paint_selectable_galley_with_find(ui, &cached, layout.find_role, ctx.find.as_deref_mut());
     if let Some(url) = clicked {
         ctx.actions.push(ConversationAction::LinkClicked(url));
     }
@@ -540,7 +551,7 @@ fn render_list(
     start: u64,
     items: &[ListItem],
     layout: NodeLayoutCtx,
-    ctx: &mut BlockRenderCtx<'_, '_>,
+    ctx: &mut BlockRenderCtx<'_, '_, '_>,
 ) {
     if !can_descend_container(layout.depth) {
         return;
@@ -607,6 +618,7 @@ fn render_list(
                             marker_width: marker_col,
                             depth: layout.depth + 1,
                             allow_lane_rows: false,
+                            find_role: layout.find_role,
                         },
                         ctx,
                     );
@@ -625,7 +637,7 @@ fn paint_list_marker(
     marker_col: f32,
     marker_gap: f32,
     layout: NodeLayoutCtx,
-    ctx: &mut BlockRenderCtx<'_, '_>,
+    ctx: &mut BlockRenderCtx<'_, '_, '_>,
 ) {
     let font = ctx.metrics.body_font();
     let marker_color = muted_text(ctx.metrics.theme);
@@ -864,7 +876,7 @@ pub(super) fn paint_task_checkbox(ui: &Ui, box_rect: Rect, checked: bool, metric
     }
 }
 
-fn render_quote(ui: &mut Ui, children: &[Node], layout: NodeLayoutCtx, ctx: &mut BlockRenderCtx<'_, '_>) {
+fn render_quote(ui: &mut Ui, children: &[Node], layout: NodeLayoutCtx, ctx: &mut BlockRenderCtx<'_, '_, '_>) {
     if !can_descend_container(layout.depth) {
         return;
     }
@@ -887,6 +899,7 @@ fn render_quote(ui: &mut Ui, children: &[Node], layout: NodeLayoutCtx, ctx: &mut
                     marker_width: 0.0,
                     depth: layout.depth + 1,
                     allow_lane_rows: false,
+                    find_role: layout.find_role,
                 },
                 ctx,
             );

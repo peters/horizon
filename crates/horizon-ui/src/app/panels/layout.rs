@@ -75,6 +75,39 @@ pub(super) fn panel_content_layout(content_rect: Rect, insets: PanelBodyInsets) 
     }
 }
 
+/// Inset from the panel outer edge so docked head bands stay inside the 1 px
+/// panel outline.
+pub(super) const PANEL_BAND_OUTLINE_INSET: f32 = 1.0;
+
+/// Top y-coordinate of a full-width band docked flush below the panel head
+/// (and any goal row above `body_rect`).
+#[must_use]
+pub(super) fn panel_head_band_top(body_rect: Rect) -> f32 {
+    body_rect.min.y - PANEL_PADDING
+}
+
+/// Full-width docked band rect inside the 1 px panel outline, starting at
+/// `top_y` with height `height` clamped to `max_y`.
+#[must_use]
+pub(super) fn panel_head_band_rect(body_rect: Rect, top_y: f32, height: f32, max_y: f32) -> Rect {
+    let left = body_rect.min.x - PANEL_PADDING + PANEL_BAND_OUTLINE_INSET;
+    let right = (body_rect.max.x + PANEL_PADDING - PANEL_BAND_OUTLINE_INSET).max(left);
+    let bottom = (top_y + height).min(max_y).max(top_y);
+    Rect::from_min_max(Pos2::new(left, top_y), Pos2::new(right, bottom))
+}
+
+/// Horizontal content bounds `(left_x, right_x)` inside a docked head band,
+/// aligned with the panel head's own `pad_x` (tab word left edge and Details
+/// tool right edge).
+#[must_use]
+pub(super) fn panel_head_band_content_x(body_rect: Rect) -> (f32, f32) {
+    let panel_left = body_rect.min.x - PANEL_PADDING;
+    let panel_right = body_rect.max.x + PANEL_PADDING;
+    let pad_x = PanelHead::pad_x_for_width(panel_right - panel_left);
+    let left = panel_left + pad_x;
+    (left, (panel_right - pad_x).max(left))
+}
+
 pub(in crate::app) fn panel_body_size_for_panel_size(
     panel_size: Vec2,
     has_row2: bool,

@@ -1195,3 +1195,46 @@ terminal output.
   the reader parses inline styles, `[lane` split across two styled inlines
   gives no lane line, and a lane line directly after a sentence with no empty
   line before it gives no row and no strip update.
+
+## Conversation find bar (UI)
+
+### Untrusted and trusted inputs
+
+- **Untrusted:** the conversation document text rendered in the view.
+- **Trusted:** the literal query string typed by the person in the find field.
+
+### Guarantees
+
+- **Zero PTY bytes and zero draft mutation.** No key that the find bar handles
+  and no key typed into the find field reaches the PTY or changes the composer
+  draft, including while the agent works, while a permission card is open, while
+  the draft is empty, or while DECSET 1004 focus reporting is active. A picture
+  pasted while a widget of the find bar has focus does not target the composer.
+- **Bounded query and transient state.** The query is at most 256 characters,
+  contains no line breaks, and is not saved, logged, or synced.
+- **Literal matching and bounded work.** Matching is literal (no regular
+  expressions). On the UI thread, only galleys painted in the current frame are
+  matched and cached (capped at 512 entries per panel, cleared on query, case,
+  scope, font-atlas, or text-size changes). On the worker thread, counts are
+  capped at 200 matches per block and the newest request per panel wins.
+- **Visual-only highlights.** A highlight draws rectangles behind painted text
+  and repaints the current match glyphs in `PANEL_BG` inside a clip rect; no
+  text is parsed again or shown in a new location.
+
+### What conversation find does not guarantee
+
+- Counts above 200 in a single block.
+- Matches across a line break.
+- Matches in scrollback history that is not loaded (a local panel shows "Older
+  messages are not searched" when older history is unloaded or has gaps; a
+  remote panel does not show that statement).
+
+### Stated behaviour changes
+
+1. `Ctrl+F` (`Cmd+F` on macOS) in Conversation view opens or focuses the find
+   bar instead of forwarding byte `0x06` to the agent program when the composer
+   is not focused. Terminal view keeps forwarding `0x06` as before.
+2. While the find bar is open (and no details drawer, Text size menu, why strip
+   sheet, slash popup, or model picker is open), the first `Escape` closes the
+   find bar and writes zero bytes instead of interrupting a working agent. The
+   next `Escape` behaves as before.

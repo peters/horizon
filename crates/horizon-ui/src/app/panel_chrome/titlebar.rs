@@ -207,6 +207,7 @@ mod tests {
                 session_id_width,
                 history_width: Some(50.0),
                 text_size_full_width: None,
+                show_find: false,
                 show_cast: cfg!(target_os = "linux"),
                 row2_tabs_right: panel.min.x + head.pad_x + 150.0,
                 mirror: None,

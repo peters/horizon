@@ -242,6 +242,8 @@ fn render_away_conversation_frame(
     let embed_opener = super::default_conversation_embed_opener();
     let primary_selection = crate::primary_selection::PrimarySelection::default();
     let clipboard_images = crate::clipboard_image::ClipboardImages::new();
+    let mut find_state = super::super::ConversationFindState::default();
+    let find_worker = horizon_core::ConversationFindWorker::new();
     let mut outcome = None;
     let mut full = ctx.run_ui(raw_input([900.0, 640.0], None), |ui| {
         let mut input_blocked_triggered = false;
@@ -254,6 +256,7 @@ fn render_away_conversation_frame(
             true,
             true,
             &mut conv_view,
+            &mut find_state,
             &mut composer,
             false,
             Some("away-node"),
@@ -262,6 +265,7 @@ fn render_away_conversation_frame(
             None,
             false,
             &worker,
+            &find_worker,
             &mut image_caches,
             &mut composer_image_caches,
             &image_worker,

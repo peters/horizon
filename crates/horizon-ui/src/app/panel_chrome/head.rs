@@ -309,6 +309,8 @@ pub(in crate::app) struct HeadLayoutInput {
     pub history_width: Option<f32>,
     /// Full canvas-point width of the row-2 Text size tool when Conversation view shows.
     pub text_size_full_width: Option<f32>,
+    /// Whether to place the row-2 Find tool (Conversation view without fallback, non-mirrored).
+    pub show_find: bool,
     pub show_cast: bool,
     /// Right edge of the view tabs in row 2 (only meaningful when `head.has_row2`).
     pub row2_tabs_right: f32,
@@ -346,6 +348,8 @@ pub(in crate::app) struct HeadLayout {
     /// Text size tool rect (in row 2 while Conversation view shows), if it fits.
     pub text_size_rect: Option<Rect>,
     pub text_size_show_word: bool,
+    /// Find tool rect (in row 2 while Conversation view shows), if it fits.
+    pub find_rect: Option<Rect>,
     /// History readout rect (in row 2 when `head.has_row2`, else in row 1), if shown and fits.
     pub history_rect: Option<Rect>,
     /// Computed slots for mirrored panel head items in row 1.
@@ -362,6 +366,9 @@ impl HeadLayout {
         };
         let mut right = row2.max.x - self.head.pad_x;
         if let Some(rect) = self.history_rect {
+            right = right.min(rect.min.x - ROW2_TABS_TOOLS_GAP);
+        }
+        if let Some(rect) = self.find_rect {
             right = right.min(rect.min.x - ROW2_TABS_TOOLS_GAP);
         }
         if let Some(rect) = self.text_size_rect {
@@ -475,6 +482,7 @@ impl HeadLayout {
             cast_show_word: tools.cast_show_word,
             text_size_rect: tools.text_size_rect,
             text_size_show_word: tools.text_size_show_word,
+            find_rect: tools.find_rect,
             history_rect: tools.history_rect,
             mirror,
         }

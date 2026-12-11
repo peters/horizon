@@ -21,9 +21,12 @@
 //!    so a stale view can never collide with a newer tail revision.
 //! 4. **Tail isolation for sync and cards (I4):**
 //!    [`super::ConversationSource::current`] always returns the live tail
-//!    document unchanged for Device Sync publishing, composer cards, working
-//!    state, and conversation find (fault B5). Older pages are exposed only
-//!    through [`super::ConversationSource::history_view`].
+//!    document unchanged for Device Sync publishing, composer cards, and working
+//!    state (fault B5). Older pages are exposed only through
+//!    [`super::ConversationSource::history_view`]. Find counts the document that
+//!    the view draws, on the find worker, and writes nothing to the source, the
+//!    worker state or the paging state; its one effect on paging is holding older
+//!    pages at the live bottom while the find bar is open with a non-empty query.
 //! 5. **Window-bounded memory (I5):** Resident older pages are bounded by
 //!    [`horizon_conversation::PagedDocument::enforce_window`] around a
 //!    caller-provided keep-range (default cap
