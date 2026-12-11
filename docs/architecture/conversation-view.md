@@ -684,8 +684,9 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   `WhySummary::lane` is present, the closed strip adds plan progress ticks
   (`16 x 5` pt segments, radius `2.5`, gap `3`, scaled by zoom, capped at
   `110` pt with segment width at least `6` pt), a mono `<done> of <steps>`
-  count, the sentence-case semibold state word (`Working`, `Needs you` in
-  accent, `Waiting`, `Parked`, `Done`), and single-line elided `now_text()`.
+  count, the sentence-case semibold state word (`Working`, `Needs you`,
+  `Waiting`, `Parked`, `Done`) in the shared `theme::lane_state_word_color_for`
+  color that the quiet lane row uses, and single-line elided `now_text()`.
   A live permission prompt shows `Asked you` and keeps ticks and count; a stale
   lane (`fresh == false`) hides the state word and keeps ticks and count. Fresh
   `needs_you` uses the accent left edge; fresh `working` or an active agent uses
@@ -738,14 +739,16 @@ Rules in `crates/horizon-conversation/src/lane.rs` (`CONV-71`):
   lane line in one forward pass with no regex crate. Input above
   `LANE_LINE_MAX_BYTES` (4,096 bytes) gives `None`, and no heap allocation
   occurs before the prefix, slug, state, and separator checks pass.
-- **Document position (`lane_line_in_block`).** Only a `BlockBody::Agent` block
-  whose last node is `Node::Paragraph` can give a lane line, and only that
-  paragraph is examined. A zero-allocation gate checks that some inline has
-  `[lane`. The function flattens the last window and tries at most the last
-  three `[lane ` starts (at text start or after `\n` or an ASCII space), last
-  first, with `\n` replaced by one ASCII space. A lane line in a list, quote,
-  code block, table, heading, embed, person block, tool run, question, or
-  divider never counts.
+- **Document position (`lane_line_in_block`).** `lane_line_in_block` calls
+  `lane_row_at(nodes, last_index)` on `BlockBody::Agent` blocks and returns
+  `None` for empty or non-agent blocks. The why strip and quiet lane rows
+  therefore use one rule: only a standalone last `Node::Paragraph` whose first
+  inline is plain text starting with `[lane ` and whose flattened text (with
+  each `\n` replaced by one space) parses within `LANE_LINE_MAX_BYTES` counts.
+  An ordinary last paragraph exits at the zero-allocation prefix gate with zero
+  parses. A lane line after a sentence in the same paragraph, quoted between
+  sentences, in a middle paragraph, or inside a list, quote, code block, table,
+  heading, embed, person block, tool run, question, or divider never counts.
 - **Session fold (`derive_lane_summary`).** The walk reads lane lines only
   through `lane_line_in_block`. It scans blocks newest to oldest up to
   `LANE_MAX_SCAN_BLOCKS` (4,096 blocks) or a `Conversation cleared` divider (a
@@ -753,8 +756,12 @@ Rules in `crates/horizon-conversation/src/lane.rs` (`CONV-71`):
   newest slug until a line has a `plan:` field, then folds oldest to newest:
   newest `title` wins, `plan:` replaces the steps and clears marks, out-of-range
   marks are ignored, and `state`, `next`, and `waits` come from the newest line
-  only. `fresh` is `true` when no non-command person message follows the newest
-  lane block.
+  only. After the fold, if the newest line has state `done`, each step whose
+  mark is not `LaneMark::Done` gets `LaneMark::Done` and its note is cleared
+  while steps marked `done` keep their notes. A later line of the same lane
+  that reports `working` shows the steps' own marks again, and a lane with no
+  plan is unchanged. `fresh` is `true` when no non-command person message
+  follows the newest lane block.
 - **Bounds and summary field.** Every stored string passes through
   `why::sanitize_and_bound` with character caps: slug 48, title 120, at most
   `LANE_MAX_STEPS` (10) steps of 120, note 200, `next` and `waits` 240, and at
@@ -783,8 +790,9 @@ Rules in `crates/horizon-conversation/src/lane.rs` (`CONV-71`):
   word and Regular detail, `0.72` em monospace `muted_text` slug) with 0.5 em
   spacing on the single spaces, line height `metrics.body_line_height`, natural
   wrapping at column width with no ellipsis, and state word colours from the
-  shared `theme::attention_word_color_for` table (`FG_SOFT` for `Waiting` and
-  `Parked`; detail is `FG` for `Needs you` and `FG_SOFT` otherwise). Each frame
+  shared `theme::lane_state_word_color_for` table (`theme::attention_word_color_for`
+  for `Working`, `Needs you`, and `Done`; `FG_SOFT` for `Waiting` and `Parked`;
+  detail is `FG` for `Needs you` and `FG_SOFT` otherwise). Each frame
   gates on zero-allocation `is_lane_row_candidate`, runs `lane_row_at` only on
   a layout cache miss (`TAG_LANE_ROW`), and keys `ConversationViewOptions::lane_rows`
   into `block_layout_cache_key` (`STYLE_FLAG_LANE_ROWS`) so toggling the flag
@@ -795,7 +803,10 @@ Rules in `crates/horizon-conversation/src/lane.rs` (`CONV-71`):
   state, the slug, and one detail text; the title, plan, and step marks stay in
   the why strip. (4) The quiet row is not a link and has no action. (5) Only the
   last 8 paragraphs of an agent message can be quiet rows; an earlier lane
-  paragraph of a longer trailing run shows as raw text.
+  paragraph of a longer trailing run shows as raw text. (6) An agent that writes
+  its lane line directly after a sentence, with no empty line before it, gets no
+  row and no strip update for that message; the lane line must be the last
+  paragraph of the message.
 
 ### 5. An away device gets the same blocks
 
@@ -1060,8 +1071,14 @@ already in the field). To prevent an accidental key from silently changing what
   option keys are off until the draft is cleared (while clicking an option
   button still answers), without repeating it in the composer action row; a
   refused `Enter` replaces that notice with the inline refusal reason until
-  the draft changes or is cleared. Clearing the draft (for example with
-  `Backspace`) turns option keys back on.
+  the panel state changes, the draft changes, or a send succeeds. One total
+  function (`plan_composer_messages`) maps `(PanelAgentState,
+  has_non_whitespace_draft, ComposerLastSendResult)` to visible guidance and
+  inline refusal so an empty field with no send attempt shows no refusal text
+  in any state, and a finished-turn summary (including one with a background
+  shell count such as `1 shell still running`) stays idle with a quiet dim dot
+  and accepts new messages on both local and away panels. Clearing the draft
+  (for example with `Backspace`) turns option keys back on.
 
 One total function (`plan_composer_key_rule`) states all three outcomes for
 each `(PanelAgentState, ComposerKeyClass)` cell as `write / consume / draft`
@@ -1147,7 +1164,15 @@ sizes a picture from its original pixel dimensions (`original_width` x
   the picture's own pixels at a scale of at most `2` screen pixels per file
   pixel (`max_fit = max(2.0 / pixels_per_point, 1.0)`), cap the window at `90 %`
   of the host window in each direction, and clamp the body aspect ratio to
-  `0.6..=2.4` so extreme pictures do not create extreme windows.
+  `0.6..=2.4` so extreme pictures do not create extreme windows. Staged composer
+  picture attachment tiles (fixed `56 x 56` pt, both local and away panels)
+  decode center-cropped thumbnails off the UI thread through the shared
+  `ConversationImageWorker` and `ConversationImageCache` with one total visual
+  function (`tile_visual_for`), zero layout shift, and zero repaints at rest;
+  clicking a picture tile outside its remove button opens this same preview
+  window (decoding the full picture through `ConversationImageWorker`), and
+  closing it with `Escape` or an outside click returns focus to the composer
+  field with the draft and attachments unchanged.
 
 ### 8. Tool calls stay closed
 

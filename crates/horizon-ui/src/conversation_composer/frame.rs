@@ -7,6 +7,7 @@ use horizon_conversation::{
 };
 use horizon_core::{ModelSelection, PanelAgentState, plan_composer_messages};
 
+use super::attachments::show_attachment_tiles;
 use super::focus_height::{ComposerFrameLayout, show_multiline_field};
 use super::input::{
     collect_clipboard_image_pastes, lock_composer_focus, panel_agent_state, pointer_in_rect, return_focus_to_composer,
@@ -16,7 +17,7 @@ use super::key_dispatch::handle_keyboard_events;
 use super::model_picker::{ModelPickerOutcome, handle_model_picker_keys, show_model_picker_popup};
 use super::paint::{
     ActionRowProps, ActionRowResult, SECTION_GAP, StoppedDraftBannerAction, composer_container_frame, show_action_row,
-    show_attachment_tiles, show_question_card, show_stopped_draft_banner,
+    show_question_card, show_stopped_draft_banner,
 };
 use super::prompt_card::show_permission_card;
 use super::slash_popup::{handle_slash_popup_keys, show_floating_slash_popup};
@@ -94,7 +95,7 @@ pub(super) fn finalize_composer_frame(
             ui.ctx().request_repaint();
         }
     }
-    output.submit_error.clone_from(&state.submit_error);
+    output.submit_error = state.submit_error().map(str::to_owned);
 }
 
 #[expect(
@@ -225,12 +226,13 @@ pub(super) fn show_composer_frame(
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = SECTION_GAP;
 
-        show_attachment_tiles(
+        show_attachment_tray(
             ui,
-            &state.draft.attachments,
+            state,
+            props.attachment_thumbs,
             frame_layout.attachment_tray.columns,
             enabled,
-            &mut output.actions,
+            output,
         );
 
         if state.recovery_stash.is_some() {
@@ -267,10 +269,10 @@ pub(super) fn show_composer_frame(
         let frame_messages = plan_composer_messages(
             panel_state,
             !state.draft.is_empty_or_whitespace(),
-            state.submit_error.is_some(),
+            state.last_send_result(),
         );
         if frame_messages.show_inline_refusal
-            && let Some(error_text) = state.submit_error.as_deref()
+            && let Some(error_text) = state.submit_error()
         {
             ui.label(egui::RichText::new(error_text).size(11.5).color(theme::PALETTE_RED()));
         }
@@ -309,6 +311,43 @@ pub(super) fn show_composer_frame(
         }
     });
     frame_resp.response.rect
+}
+
+fn show_attachment_tray(
+    ui: &mut Ui,
+    state: &mut ComposerWidgetState,
+    thumbs: &[super::AttachmentTileCacheState],
+    columns: usize,
+    enabled: bool,
+    output: &mut ComposerOutput,
+) {
+    let tray = show_attachment_tiles(
+        ui,
+        &state.draft.attachments,
+        thumbs,
+        columns,
+        enabled,
+        &mut output.actions,
+    );
+    if let Some(preview_index) = tray.preview_index {
+        output.preview_attachment = state.draft.attachments.get(preview_index).cloned();
+    }
+    #[cfg(test)]
+    {
+        let to_global = ui.ctx().layer_transform_to_global(ui.layer_id());
+        state.last_attachment_tile_screen_rects = tray
+            .tile_rects
+            .iter()
+            .map(|rect| to_global.map_or(*rect, |transform| transform * *rect))
+            .collect();
+        state.last_attachment_remove_screen_rects = tray
+            .remove_rects
+            .iter()
+            .map(|rect| rect.map(|r| to_global.map_or(r, |transform| transform * r)))
+            .collect();
+        output.attachment_tile_rects = tray.tile_rects;
+        output.attachment_remove_rects = tray.remove_rects;
+    }
 }
 
 fn record_action_row_geometry(
@@ -377,7 +416,7 @@ fn handle_action_row_clicks(
         if state.draft.attachments.len() < ComposerLimits::MAX_ATTACHMENTS {
             actions.push(ComposerAction::AttachImage(ImageAttachmentData::PickFile));
         } else {
-            state.submit_error = Some(
+            state.set_submit_error(
                 ComposerError::TooManyAttachments {
                     count: state.draft.attachments.len() + 1,
                     max: ComposerLimits::MAX_ATTACHMENTS,
@@ -388,7 +427,7 @@ fn handle_action_row_clicks(
     }
     if row_result.send_clicked && row_props.enabled {
         if let Some(err) = panel_state.send_blocked_error() {
-            state.set_state_submit_error(err.to_string(), panel_state);
+            state.set_send_refusal(err.to_string(), panel_state);
         } else {
             commit_submit(state, actions);
         }
@@ -421,7 +460,7 @@ fn handle_action_row_clicks(
         };
         match result {
             Ok(()) => clear_error_if_valid(state),
-            Err(err) => state.submit_error = Some(err.to_string()),
+            Err(err) => state.set_submit_error(err.to_string()),
         }
         ui.memory_mut(|mem| mem.request_focus(text_edit_id));
     }

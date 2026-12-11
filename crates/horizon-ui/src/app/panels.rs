@@ -24,13 +24,14 @@ mod brief_chrome;
 pub(super) use brief_chrome::PanelBriefGalleyCache;
 #[cfg(test)]
 pub(in crate::app) use brief_chrome::PromptDispatchTarget;
-mod conversation_body;
+pub(in crate::app) mod conversation_body;
 mod conversation_find;
 mod conversation_paging;
 mod conversation_why;
 mod remote_conversation_images;
 pub(crate) use conversation_body::{
-    ConversationEmbedOpener, PanelConversationImageCache, default_conversation_embed_opener,
+    ConversationEmbedOpener, PanelComposerAttachmentImageCache, PanelConversationImageCache,
+    default_conversation_embed_opener,
 };
 pub(crate) use conversation_find::ConversationFindState;
 mod details_drawer;
@@ -702,6 +703,8 @@ impl HorizonApp {
                         let conversation_finds = &mut self.panel_render_caches.conversation_finds;
                         let conversation_composers = &mut self.panel_render_caches.conversation_composers;
                         let conversation_image_caches = &mut self.panel_render_caches.conversation_image_caches;
+                        let composer_attachment_image_caches =
+                            &mut self.panel_render_caches.composer_attachment_image_caches;
                         let conversation_frame_index = self.panel_render_caches.conversation_frame_index;
                         let browser_ui_state = &mut self.panel_render_caches.browser_ui_state;
                         let device_ui_state = &mut self.panel_render_caches.device_ui_state;
@@ -769,6 +772,7 @@ impl HorizonApp {
                                         worker: conversation_worker,
                                         find_worker: conversation_find_worker,
                                         image_caches: conversation_image_caches,
+                                        composer_image_caches: composer_attachment_image_caches,
                                         image_worker: conversation_image_worker,
                                         embed_opener: conversation_embed_opener,
                                         repaint_hook,
@@ -821,6 +825,9 @@ impl HorizonApp {
                         }
                         if let Some(pending) = pending_composer_actions {
                             self.execute_composer_actions(ui.ctx(), panel_id, pending.actions, pending.agent_state);
+                            if let Some(attachment) = pending.preview_attachment {
+                                self.open_composer_attachment_preview(ui.ctx(), panel_id, attachment);
+                            }
                         }
                         self.finish_terminal_pasted_path_out(ui.ctx(), panel_id, pasted_path_out);
                         if input_blocked_triggered {

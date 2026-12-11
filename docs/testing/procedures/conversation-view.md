@@ -476,7 +476,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   5. Examine the closed strip and the open sheet at panel widths 476, 820, and
      1,600 points in dark and light themes.
      Result: the closed strip shows five ticks, the `<done> of 5` count, the
-     accent `Needs you` label, the elided waits text, and the accent left edge
+     `Needs you` label in its shared state color, the elided waits text, and the accent left edge
      without overlap at 476 points. The nonexistent step number causes no extra
      tick or error. The open sheet shows one column (Why, Plan, Earlier) at 476
      points and two columns (Why and Earlier on the left, `PLAN` on the right)
@@ -573,6 +573,35 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   `cargo nextest run -p horizon-conversation --test markdown --test highlight`.
   Result: the run passes. It includes the check that terminal text written as
   plain text cannot become a heading, a list, a table, a link or an image.
+- **CV-91** Do the checks of finished plans, shared state colors, and the
+  shared lane position rule (`CONV-87`):
+  1. Run
+     `cargo nextest run --locked -p horizon-conversation -- lane`,
+     `cargo nextest run --locked -p horizon-conversation --test lane_reader`,
+     and
+     `cargo nextest run --locked -p horizon-ui -- why_strip conversation_why lane_row theme::tests`.
+     Result: all tests pass.
+  2. Start the frozen candidate binary on an isolated desktop with a private
+     home and a synthetic stand-in session at view width 740 points.
+  3. Print a person message, then an agent reply that ends with a standalone
+     `working` lane line with a three-step plan, then a reply with `1 done`,
+     then a reply that ends with `done` and marks no other step.
+     Result: the closed strip shows `3 of 3`, three done ticks, and `Done`.
+  4. Click the strip to open the sheet.
+     Result: the `PLAN` section shows three done steps with green check marks
+     and no active step pill.
+  5. Close the sheet, then print an agent reply whose last paragraph holds a
+     sentence, an example `working` lane line for the same lane, and one more
+     sentence.
+     Result: the strip still shows the finished lane, and the message list shows
+     no lane row for that paragraph.
+  6. Print one reply for each of the five states (`working`, `needs_you`,
+     `waits`, `parked`, `done`) as a standalone last paragraph.
+     Result: the strip and the newest lane row show the same state word and the
+     same state word color for each state.
+  7. Repeat steps 2 through 6 in both dark and light themes.
+     Result: every state word keeps the same color in the strip and in the row
+     in both themes.
 
 ### 6.4 Composer
 
@@ -636,9 +665,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-31** Send one line, then three lines. Result: in the Terminal view, the
   agent got the one line, and then the three lines as one paste.
 - **CV-32** Attach a PNG with the picker, drop a PDF on the panel and paste an
-  image from the clipboard. Try an 11th file and a file above 20 MB. Result:
-  three tiles show progress and then are ready. The two other files are
-  refused with a message.
+  image from the clipboard (repeat on a local panel and on an away mirror panel).
+  Try an 11th file and a file above 20 MB. Result: each picture tile shows a
+  decoded thumbnail in the fixed 56 by 56 point tile with no layout shift, the
+  PDF tile shows `PDF`, and the two refused files show an inline message. Click
+  a picture tile outside its remove button. Result: the picture preview modal
+  opens with the full picture. Press `Esc` and then repeat with a click outside
+  the modal. Result: the preview closes and focus returns to the composer field
+  with the draft and tiles unchanged. Click the remove button on one tile.
+  Result: the tile is removed and the preview does not open.
 - **CV-33** Send `What is in these files?` with the three files. Result: the
   agent reads each file.
 - **CV-34** Type `/`. Result: the command list of the agent opens. Choose one

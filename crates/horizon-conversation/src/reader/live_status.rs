@@ -82,9 +82,12 @@ fn is_agent_active_spinner(ch: char) -> bool {
     AGENT_ACTIVE_SPINNERS.contains(&ch) || is_braille_spinner(ch)
 }
 
-/// Return `true` when `text` has the completed-summary shape (`<Word> for ...`
-/// without an ellipsis word or `esc to interrupt`), matching
-/// [`crate::model::StatusLine::is_completed_summary`].
+/// Return `true` when `text` has the completed-turn summary structure
+/// (`<Verb> for <duration>`, for example `Cooked for 14m 0s · done 6:49 AM ·
+/// 1 shell still running` or `Worked for 42s`, without an ellipsis word in
+/// the first 6 words or `esc to interrupt`).
+///
+/// Matches [`crate::model::StatusLine::is_completed_summary`].
 #[must_use]
 pub(crate) fn is_completed_summary_text(text: &str) -> bool {
     let mut words = text.split_whitespace();
@@ -94,10 +97,14 @@ pub(crate) fn is_completed_summary_text(text: &str) -> bool {
     let Some(second) = words.next() else {
         return false;
     };
+    let Some(third) = words.next() else {
+        return false;
+    };
     !has_ellipsis_word(text)
         && !contains_ascii_icase(text.as_bytes(), b"esc to interrupt")
         && first.chars().any(char::is_alphabetic)
         && second.eq_ignore_ascii_case("for")
+        && is_duration_token(third)
 }
 
 /// Parse a Claude Code completed turn summary row (for example
@@ -486,4 +493,167 @@ fn contains_ascii_icase(haystack: &[u8], needle: &[u8]) -> bool {
     haystack
         .windows(needle.len())
         .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::document::build;
+    use crate::model::{AgentKind, StatusLine};
+    use crate::reader::TerminalLines;
+
+    use super::{is_completed_summary_text, parse_claude_completed_status, parse_claude_live_status};
+
+    #[test]
+    fn completed_summary_recognizes_real_done_rows_with_and_without_background_shells() {
+        let completed_forms = [
+            "Cooked for 14m 0s · done 6:49 AM · 1 shell still running",
+            "Cooked for 2s · done 6:10 AM · 1 shell still running",
+            "Churned for 1m 12s · done 9:05 AM · 2 shells still running",
+            "Brewed for 7s · done 6:11 AM",
+            "Worked for 42s",
+            "Baked for 5.3s · done 8:15 AM",
+            "Crunched for 1h 2m · done 11:00 PM · 3 shells still running",
+            "Worked for 8s • 6:14 AM",
+            "Worked for <1s • 7:27 AM",
+        ];
+        for text in completed_forms {
+            assert!(is_completed_summary_text(text), "expected completed summary: {text:?}");
+            let status = StatusLine { text: text.to_owned() };
+            assert!(status.is_completed_summary(), "StatusLine must be completed: {text:?}");
+            assert!(!status.is_active_work(), "StatusLine must not be active work: {text:?}");
+            let claude_row = format!("✻ {text}");
+            assert!(
+                parse_claude_completed_status(&claude_row).is_some(),
+                "Claude completed parser must match {claude_row:?}"
+            );
+            assert!(
+                parse_claude_live_status(&claude_row).is_none(),
+                "Claude live parser must reject {claude_row:?}"
+            );
+        }
+
+        let not_completed = [
+            "Waiting for approval",
+            "Searching for files",
+            "Flambéing… (2s · ↓ 82 tokens)",
+            "Working (1s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close",
+            "Working…",
+        ];
+        for text in not_completed {
+            assert!(
+                !is_completed_summary_text(text),
+                "must not match completed summary: {text:?}"
+            );
+            let status = StatusLine { text: text.to_owned() };
+            assert!(status.is_active_work(), "must stay active work: {text:?}");
+        }
+    }
+
+    #[test]
+    fn real_claude_phases_with_background_shell_classify_working_then_idle_then_done() {
+        // Phase 1: turn running with live spinner + tip + esc to interrupt footer.
+        let running = TerminalLines::from_raw_lines(
+            1,
+            [
+                "\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231mCheck tide-pool status\x1b[39m",
+                "\x1b[49m\x1b[1mBash\x1b[0m(sleep 6)",
+                "\x1b[38;5;246m  ⎿ \u{00a0}Running…\x1b[39m",
+                "\x1b[38;5;174m✢\x1b[39m \x1b[38;5;180mFlambéing…\x1b[38;5;174m \x1b[38;5;246m(2s · ↓\x1b[39m \x1b[38;5;246m82 tokens)\x1b[39m",
+                "\x1b[38;5;246m  ⎿ \u{00a0}Tip: Start small, ask Claude for a plan\x1b[39m",
+                "\x1b[38;5;244m────────────────────────────────────────────────────────────\x1b[39m",
+                "\x1b[38;5;246m❯\u{00a0}\x1b[39m",
+                "\x1b[38;5;244m────────────────────────────────────────────────────────────\x1b[39m",
+                "  \x1b[38;5;220m⏵⏵ auto mode on\x1b[38;5;246m (shift+tab to cycle) · esc to interrupt\x1b[39m",
+            ],
+        );
+        let running_doc = build(AgentKind::Claude, &running, None);
+        let running_status = running_doc.status.as_ref().expect("live status present while running");
+        assert!(running_status.is_active_work());
+        assert!(!running_status.is_completed_summary());
+
+        // Phase 2: turn done while 1 background shell still runs.
+        let done_with_shell = TerminalLines::from_raw_lines(
+            1,
+            [
+                "\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231mStart sleep 40 in background for tide-pool\x1b[39m",
+                "\x1b[49m\x1b[38;5;114m●\x1b[39m \x1b[1mBash\x1b[0m(sleep 40)",
+                "\x1b[38;5;246m  ⎿ \u{00a0}Running in the background (↓ to manage)\x1b[39m",
+                "\x1b[38;5;231m●\x1b[39m started",
+                "\x1b[38;5;246m✻\x1b[39m \x1b[38;5;246mCooked for 2s · done 6:10 AM · 1 shell still running\x1b[39m",
+                "\x1b[38;5;244m────────────────────────────────────────────────────────────\x1b[39m",
+                "❯\u{00a0}",
+                "\x1b[38;5;244m────────────────────────────────────────────────────────────\x1b[39m",
+                "  \x1b[38;5;220m⏵⏵ auto mode on\x1b[38;5;246m ·\x1b[39m \x1b[38;5;44m1 shell\x1b[38;5;246m · ↓ to manage\x1b[39m",
+            ],
+        );
+        let done_shell_doc = build(AgentKind::Claude, &done_with_shell, None);
+        let done_shell_status = done_shell_doc
+            .status
+            .as_ref()
+            .expect("completed summary preserved as info");
+        assert_eq!(
+            done_shell_status.text,
+            "Cooked for 2s · done 6:10 AM · 1 shell still running"
+        );
+        assert!(done_shell_status.is_completed_summary());
+        assert!(!done_shell_status.is_active_work());
+
+        // Phase 3: shell finished and next turn done.
+        let shell_done = TerminalLines::from_raw_lines(
+            1,
+            [
+                "\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231mReply ok for tide-pool\x1b[39m",
+                "\x1b[49m\x1b[38;5;231m●\x1b[39m Background command \"Sleep for 40 seconds\" completed (exit code 0)",
+                "\x1b[38;5;231m●\x1b[39m ok",
+                "\x1b[38;5;246m✻\x1b[39m \x1b[38;5;246mBrewed for 7s · done 6:11 AM\x1b[39m",
+                "\x1b[38;5;244m────────────────────────────────────────────────────────────\x1b[39m",
+                "❯\u{00a0}",
+                "\x1b[38;5;244m────────────────────────────────────────────────────────────\x1b[39m",
+                "  \x1b[38;5;220m⏵⏵ auto mode on\x1b[38;5;246m (shift+tab to cycle)\x1b[39m",
+            ],
+        );
+        let shell_done_doc = build(AgentKind::Claude, &shell_done, None);
+        let shell_done_status = shell_done_doc.status.as_ref().expect("completed summary preserved");
+        assert_eq!(shell_done_status.text, "Brewed for 7s · done 6:11 AM");
+        assert!(shell_done_status.is_completed_summary());
+        assert!(!shell_done_status.is_active_work());
+    }
+
+    #[test]
+    fn real_codex_phases_with_background_terminal_classify_working_then_idle() {
+        let running = TerminalLines::from_raw_lines(
+            1,
+            [
+                "\x1b[1;2m\x1b[38;2;238;238;238m› \x1b[0m\x1b[38;2;238;238;238m\x1b[48;2;68;68;68mRun sleep 6 in tide-pool\x1b[39m",
+                "\x1b[1m\x1b[38;2;128;128;128m•\x1b[0m \x1b[1mRunning\x1b[0m sleep 6",
+                "\x1b[1m\x1b[38;2;128;128;128m•\x1b[0m \x1b[2mWorking\x1b[0m \x1b[2m(1s • \x1b[0;1mesc\x1b[0;2m to interrupt) · 1 background terminal running · /ps to view · /stop to close\x1b[0m",
+                "\x1b[38;2;128;128;128m────────────────────────────────────────────────────────────\x1b[39m",
+                "\x1b[1m\x1b[39m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m",
+                "\x1b[38;2;128;128;128m────────────────────────────────────────────────────────────\x1b[39m",
+                "  \x1b[1m←\x1b[0m for agents · \x1b[1m?\x1b[0m for shortcuts",
+            ],
+        );
+        let running_doc = build(AgentKind::Codex, &running, None);
+        let running_status = running_doc.status.as_ref().expect("live Codex status present");
+        assert!(running_status.is_active_work());
+
+        let done = TerminalLines::from_raw_lines(
+            1,
+            [
+                "\x1b[1;2m\x1b[38;2;238;238;238m› \x1b[0m\x1b[38;2;238;238;238m\x1b[48;2;68;68;68mRun sleep 6 in tide-pool\x1b[39m",
+                "\x1b[2m• \x1b[0mok",
+                "\x1b[2m  Worked for 8s • 6:14 AM\x1b[0m",
+                "\x1b[38;2;128;128;128m────────────────────────────────────────────────────────────\x1b[39m",
+                "\x1b[1m\x1b[39m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m",
+                "\x1b[38;2;128;128;128m────────────────────────────────────────────────────────────\x1b[39m",
+                "  \x1b[1m←\x1b[0m for agents · \x1b[1m?\x1b[0m for shortcuts",
+            ],
+        );
+        let done_doc = build(AgentKind::Codex, &done, None);
+        assert!(
+            done_doc.status.as_ref().is_none_or(StatusLine::is_completed_summary),
+            "finished Codex turn must not report active work: {:?}",
+            done_doc.status
+        );
+    }
 }

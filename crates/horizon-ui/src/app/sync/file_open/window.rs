@@ -14,7 +14,7 @@ use egui::{
 };
 
 use self::size::{BODY_PADDING, WindowSize};
-use super::{Failure, FileKind, Preview, PreviewState, ReadyFile};
+use super::{Failure, FileKind, Preview, PreviewOrigin, PreviewState, ReadyFile};
 use crate::theme::{self, ResolvedTheme};
 
 /// The source of the id of the window.
@@ -72,7 +72,11 @@ impl Default for PictureView {
 }
 
 pub(super) fn show(ctx: &Context, preview: &mut Preview) -> Option<Action> {
-    let fade = (preview.opened.elapsed().as_secs_f32() / FADE_SECONDS).min(1.0);
+    let fade = if ctx.global_style().animation_time <= 0.0 {
+        1.0
+    } else {
+        (preview.opened.elapsed().as_secs_f32() / FADE_SECONDS).min(1.0)
+    };
     if fade < 1.0 {
         ctx.request_repaint();
     }
@@ -145,6 +149,7 @@ fn header(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
     let (tag, tag_color) = match &preview.state {
         PreviewState::Ready(ready) => kind_tag(ready.kind),
         PreviewState::Failed(_) => ("FILE", theme::PALETTE_RED()),
+        PreviewState::DecodingLocal { .. } => kind_tag(FileKind::of_path(Path::new(&preview.home_path))),
         PreviewState::Getting(_) | PreviewState::Preparing(_) => ("FILE", theme::FG_DIM()),
     };
     let margin = Margin {
@@ -218,6 +223,7 @@ fn kind_tag(kind: FileKind) -> (&'static str, Color32) {
         FileKind::Jpeg => ("JPEG", theme::PALETTE_CYAN()),
         FileKind::Gif => ("GIF", theme::PALETTE_CYAN()),
         FileKind::WebP => ("WEBP", theme::PALETTE_CYAN()),
+        FileKind::Bmp => ("BMP", theme::PALETTE_CYAN()),
         FileKind::Pdf => ("PDF", theme::PALETTE_YELLOW()),
     }
 }
@@ -228,6 +234,7 @@ fn kind_name(kind: FileKind) -> &'static str {
         FileKind::Jpeg => "JPEG picture",
         FileKind::Gif => "GIF picture",
         FileKind::WebP => "WebP picture",
+        FileKind::Bmp => "BMP picture",
         FileKind::Pdf => "PDF document",
     }
 }
@@ -236,9 +243,13 @@ fn meta_line(preview: &Preview) -> String {
     let path = &preview.home_path;
     match &preview.state {
         PreviewState::Getting(_) | PreviewState::Preparing(_) => "Getting the file from the home…".to_owned(),
-        PreviewState::Failed(_) => format!("On the home · {path}"),
+        PreviewState::DecodingLocal { .. } => "Loading picture…".to_owned(),
+        PreviewState::Failed(_) => match preview.origin {
+            PreviewOrigin::HomeFile => format!("On the home · {path}"),
+            PreviewOrigin::ComposerAttachment => path.clone(),
+        },
         PreviewState::Ready(ready) => {
-            let size = megabytes(ready.file.bytes.len());
+            let size = megabytes(ready.byte_len);
             match ready.picture_size {
                 Some([width, height]) => {
                     format!("{} · {width} × {height} · {size} · {path}", kind_name(ready.kind))
@@ -270,7 +281,7 @@ fn body(ui: &mut Ui, preview: &mut Preview, height: f32) {
             let part = received as f32 / total.max(1) as f32;
             loading(ui, rect, part.clamp(0.0, 1.0));
         }
-        PreviewState::Preparing(_) => loading(ui, rect, 1.0),
+        PreviewState::Preparing(_) | PreviewState::DecodingLocal { .. } => loading(ui, rect, 1.0),
         PreviewState::Ready(ready) => {
             if let Some(image) = ready.picture.take() {
                 ready.texture = Some(
@@ -284,7 +295,7 @@ fn body(ui: &mut Ui, preview: &mut Preview, height: f32) {
                 document_card(ui, rect, ready.kind);
             }
         }
-        PreviewState::Failed(failure) => failed(ui, rect, failure),
+        PreviewState::Failed(failure) => failed(ui, rect, preview.origin, failure),
     }
 }
 
@@ -411,7 +422,7 @@ fn document_card(ui: &mut Ui, body: Rect, kind: FileKind) {
     ui.add(Label::new(RichText::new(text).size(12.0).color(theme::FG_SOFT())).wrap());
 }
 
-fn failed(ui: &mut Ui, body: Rect, failure: &Failure) {
+fn failed(ui: &mut Ui, body: Rect, origin: PreviewOrigin, failure: &Failure) {
     let column = Rect::from_center_size(body.center(), Vec2::new(440.0f32.min(body.width() - 40.0), 150.0));
     let mut ui = ui.new_child(UiBuilder::new().max_rect(column));
     ui.horizontal(|ui| {
@@ -427,10 +438,11 @@ fn failed(ui: &mut Ui, body: Rect, failure: &Failure) {
         ui.painter()
             .line_segment([mark.center() - flipped, mark.center() + flipped], stroke);
         ui.add_space(10.0);
-        let heading = RichText::new("The home did not send this file")
-            .size(15.0)
-            .strong()
-            .color(theme::FG());
+        let heading_text = match origin {
+            PreviewOrigin::HomeFile => "The home did not send this file",
+            PreviewOrigin::ComposerAttachment => "Horizon could not show this picture",
+        };
+        let heading = RichText::new(heading_text).size(15.0).strong().color(theme::FG());
         ui.label(heading);
     });
     ui.add_space(12.0);
@@ -466,25 +478,38 @@ fn footer(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
             ui.set_min_height(BUTTON_HEIGHT);
             if let Some(ready) = ready {
                 let idle = ready.pending.is_none();
-                let saved = ready.saved.is_some();
-                let save = if saved { "Saved" } else { "Save to Downloads" };
-                if ui.add_enabled(idle && !saved, button(save, true)).clicked() {
-                    *action = Some(Action::Save);
-                }
-                let open = if ready.kind == FileKind::Pdf {
-                    "Open in the PDF viewer"
-                } else {
-                    "Open in the image viewer"
-                };
-                if ui.add_enabled(idle, button(open, false)).clicked() {
+                if preview.origin == PreviewOrigin::HomeFile {
+                    let saved = ready.saved.is_some();
+                    let save = if saved { "Saved" } else { "Save to Downloads" };
+                    if ui.add_enabled(idle && !saved, button(save, true)).clicked() {
+                        *action = Some(Action::Save);
+                    }
+                    let open = if ready.kind == FileKind::Pdf {
+                        "Open in the PDF viewer"
+                    } else {
+                        "Open in the image viewer"
+                    };
+                    if ui.add_enabled(idle, button(open, false)).clicked() {
+                        *action = Some(Action::Open);
+                    }
+                    if saved && ui.add_enabled(idle, button("Show in folder", false)).clicked() {
+                        *action = Some(Action::ShowFolder);
+                    }
+                } else if ui
+                    .add_enabled(idle, button("Open in the image viewer", false))
+                    .clicked()
+                {
                     *action = Some(Action::Open);
-                }
-                if saved && ui.add_enabled(idle, button("Show in folder", false)).clicked() {
-                    *action = Some(Action::ShowFolder);
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let copy = if preview.copied { "Copied" } else { "Copy the home path" };
+                let copy = if preview.copied {
+                    "Copied"
+                } else if preview.origin == PreviewOrigin::HomeFile {
+                    "Copy the home path"
+                } else {
+                    "Copy path"
+                };
                 if ui.add(button(copy, false)).clicked() {
                     *action = Some(Action::Copy);
                 }
@@ -505,6 +530,12 @@ fn footer(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
 }
 
 fn note(preview: &Preview, ready: Option<&ReadyFile>) -> (String, Color32) {
+    if preview.origin == PreviewOrigin::ComposerAttachment {
+        return match ready.and_then(|ready| ready.problem.as_ref()) {
+            Some(problem) => (problem.clone(), theme::PALETTE_RED()),
+            None => (String::new(), theme::FG_DIM()),
+        };
+    }
     match (&preview.state, ready) {
         (_, Some(ready)) => match (&ready.problem, &ready.saved) {
             (Some(problem), _) => (problem.clone(), theme::PALETTE_RED()),

@@ -166,7 +166,7 @@ fn handle_submit_key(
         ComposerKeyWrite::Write => commit_submit(state, actions),
         ComposerKeyWrite::Refuse => {
             if let Some(err) = panel_state.send_blocked_error() {
-                state.set_state_submit_error(err.to_string(), panel_state);
+                state.set_send_refusal(err.to_string(), panel_state);
             }
         }
         ComposerKeyWrite::NoWrite => {}
@@ -243,7 +243,7 @@ fn apply_resolved_key_action(
                         actions.push(ComposerAction::InsertNewline);
                     }
                     Err(err) => {
-                        state.submit_error = Some(err.to_string());
+                        state.set_submit_error(err.to_string());
                     }
                 }
             }

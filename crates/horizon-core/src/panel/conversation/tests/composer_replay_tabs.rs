@@ -8,7 +8,8 @@ use horizon_conversation::{
 
 use super::composer_replay::{parse_screen, read_fixture_text, state_from_screen};
 use crate::panel::conversation::composer::{
-    ComposerWriteOutcome, PanelAgentState, plan_composer_action, plan_composer_messages, plan_question_tab_switch_bytes,
+    ComposerLastSendResult, ComposerWriteOutcome, PanelAgentState, plan_composer_action, plan_composer_messages,
+    plan_question_tab_switch_bytes,
 };
 
 /// Independently locate the 1-based option number carrying the terminal cursor
@@ -179,7 +180,7 @@ fn assert_recorded_mq_screen(fixture: &str, expected_active_tab: usize, expected
 
     assert_tab_click_bytes(fixture, state, form, expected_active_tab, expected_tab_count);
 
-    let messages = plan_composer_messages(state, false, false);
+    let messages = plan_composer_messages(state, false, ComposerLastSendResult::None);
     let notice = messages.card_notice.expect("card notice must exist").0;
     assert!(
         notice.contains("Enter to select") && notice.contains("←/→ to switch"),
@@ -293,7 +294,7 @@ fn uncertain_cursor_on_review_shows_no_selection_and_disables_enter_shortcut() {
         ComposerWriteOutcome::NoWrite,
         "Enter must not write when cursor row is uncertain"
     );
-    let notice = plan_composer_messages(no_cursor_state, false, false)
+    let notice = plan_composer_messages(no_cursor_state, false, ComposerLastSendResult::None)
         .card_notice
         .expect("notice")
         .0;

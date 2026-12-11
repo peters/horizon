@@ -10,6 +10,8 @@ use super::super::test_support::{
     dropped_file, fixture_config, raw_input, run_app_frame_with_input, test_app_with_config_and_startup,
 };
 
+mod attachment_thumbnails;
+mod background_shell;
 mod composer_column;
 mod focus_height;
 mod idle_and_layout;

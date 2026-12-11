@@ -235,6 +235,7 @@ fn render_away_conversation_frame(
     let worker = horizon_core::ConversationWorker::new();
     let image_worker = horizon_core::conversation_assets::ConversationImageWorker::new();
     let mut image_caches = std::collections::HashMap::new();
+    let mut composer_image_caches = std::collections::HashMap::new();
     let mut conv_view = crate::conversation_view::ConversationView::new(panel.id.0);
     let mut composer = crate::conversation_composer::ComposerWidgetState::new();
     let repaint_hook: horizon_core::RepaintHook = std::sync::Arc::new(|| {});
@@ -264,6 +265,7 @@ fn render_away_conversation_frame(
             &worker,
             &find_worker,
             &mut image_caches,
+            &mut composer_image_caches,
             &image_worker,
             &embed_opener,
             &repaint_hook,

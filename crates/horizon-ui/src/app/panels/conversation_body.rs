@@ -13,8 +13,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
+use alacritty_terminal::term::TermMode;
 use egui::{Align, Layout, Rect, Ui, UiBuilder, pos2};
-use horizon_conversation::ComposerAction;
+use horizon_conversation::{ComposerAction, ComposerAttachment, ConversationDocument};
 use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::sync::{RemoteConversationStatus, SyncAgentModelCatalog, SyncSubscriber};
@@ -24,6 +25,7 @@ use horizon_core::{
 };
 
 use super::super::HorizonApp;
+use super::super::sync::SyncController;
 use super::conversation_find::{self, ConversationFindState, FindPaintSummary, FindPreShowInput};
 use super::conversation_why::{WhyFrameInput, show_why_strip_row};
 use crate::conversation_composer::{self, ComposerLayoutInput, ComposerWidgetState, FieldText};
@@ -43,10 +45,89 @@ use composer::{
     COMPOSER_BOTTOM_MARGIN, COMPOSER_TOP_GAP, ComposerShowInput, clamp_reserved_composer_height,
     composer_inner_horizontal_bounds, show_conversation_composer,
 };
-use images::show_conversation_list_with_images;
-pub(crate) use images::{ConversationEmbedOpener, PanelConversationImageCache, default_conversation_embed_opener};
+pub(crate) use images::{
+    ConversationEmbedOpener, PanelComposerAttachmentImageCache, PanelConversationImageCache,
+    default_conversation_embed_opener,
+};
+use images::{resolve_composer_attachment_thumbs, show_conversation_list_with_images};
 pub(super) use input::primary_press_inside as primary_press_inside_rect;
 use input::{filter_terminal_nav_key_events, handle_conversation_actions, primary_press_inside};
+
+/// Return the live conversation document for `panel_id`, reading the synced
+/// remote document for an away panel and the local `ConversationSource`
+/// otherwise.
+pub(in crate::app) fn current_conversation_doc(
+    panel: &Panel,
+    sync: &SyncController,
+    panel_id: PanelId,
+) -> Option<Arc<ConversationDocument>> {
+    if let Some((node_id, remote_panel_id)) = sync.remote_panel_key(panel_id)
+        && let Some(sub) = sync.subscriber()
+        && sub.hub_supports_conversation()
+    {
+        return sub
+            .remote_conversation(&node_id, &remote_panel_id)
+            .and_then(|snap| match snap.status {
+                RemoteConversationStatus::Document(doc) => Some(doc),
+                RemoteConversationStatus::Fallback(_) | RemoteConversationStatus::Loading => None,
+            });
+    }
+    panel.conversation().current()
+}
+
+/// Resolve `(process_life, alternate_screen)` for a conversation panel.
+///
+/// When `conversation-v1` streams a remote document from the home, the home
+/// publisher only emits `Document` for a live, non-alt-screen agent (an exited
+/// or alternate-screen agent emits `ConversationFallback` instead).
+fn panel_process_life_and_alt_screen(
+    panel: &Panel,
+    remote_conversation_with_doc: bool,
+    prefer_terminal: bool,
+) -> (AgentProcessLife, bool) {
+    if remote_conversation_with_doc {
+        return (AgentProcessLife::Alive, false);
+    }
+    if prefer_terminal && let Some(terminal) = panel.terminal() {
+        return (
+            AgentProcessLife::from_terminal(terminal),
+            terminal.mode().contains(TermMode::ALT_SCREEN),
+        );
+    }
+    (
+        panel.conversation().process_life(),
+        panel.conversation().is_alternate_screen(),
+    )
+}
+
+/// Derive the live effective [`PanelAgentState`] for `panel_id` at `now`,
+/// using the synced remote document for away panels and the local source for
+/// local panels.
+pub(in crate::app) fn live_panel_agent_state_from_board(
+    board: &horizon_core::Board,
+    sync: &SyncController,
+    panel_id: PanelId,
+    now: Instant,
+) -> Option<PanelAgentState> {
+    let panel = board.panel(panel_id)?;
+    let remote_conversation_active = sync.remote_panel_key(panel_id).is_some()
+        && sync.subscriber().is_some_and(SyncSubscriber::hub_supports_conversation);
+    let current_doc = current_conversation_doc(panel, sync, panel_id);
+    let (process_life, alternate_screen) =
+        panel_process_life_and_alt_screen(panel, remote_conversation_active && current_doc.is_some(), true);
+    let raw_state = derive_agent_state_with_status(
+        current_doc.as_deref(),
+        process_life,
+        alternate_screen,
+        panel.agent_status(),
+    );
+    Some(panel.stop_guard().effective_agent_state(
+        raw_state,
+        panel.agent_status(),
+        active_status_text(current_doc.as_deref()),
+        now,
+    ))
+}
 
 impl HorizonApp {
     /// Reconcile per-panel conversation view layout caches after all viewports
@@ -90,6 +171,7 @@ pub(super) enum ConversationBodyOutcome {
     Rendered {
         clicked: bool,
         composer_actions: Vec<ComposerAction>,
+        preview_attachment: Option<ComposerAttachment>,
         agent_state: PanelAgentState,
     },
 }
@@ -116,6 +198,7 @@ pub(super) fn show_conversation_body(
     worker: &ConversationWorker,
     find_worker: &ConversationFindWorker,
     image_caches: &mut HashMap<PanelId, PanelConversationImageCache>,
+    composer_image_caches: &mut HashMap<PanelId, PanelComposerAttachmentImageCache>,
     image_worker: &ConversationImageWorker,
     embed_opener: &ConversationEmbedOpener,
     repaint_hook: &RepaintHook,
@@ -159,17 +242,7 @@ pub(super) fn show_conversation_body(
     let body_rect = ui.available_rect_before_wrap();
     let clicked = pointer_interactive && primary_press_inside(ui, body_rect);
 
-    // When `conversation-v1` streams a remote document from the home, the home
-    // publisher only emits `Document` for a live, non-alt-screen agent (an
-    // exited or alternate-screen agent emits `ConversationFallback` instead).
-    let (process_life, alternate_screen) = if remote_conversation_active {
-        (AgentProcessLife::Alive, false)
-    } else {
-        (
-            panel.conversation().process_life(),
-            panel.conversation().is_alternate_screen(),
-        )
-    };
+    let (process_life, alternate_screen) = panel_process_life_and_alt_screen(panel, remote_conversation_active, false);
     let raw_agent_state =
         derive_agent_state_with_status(Some(&doc), process_life, alternate_screen, panel.agent_status());
     let now = stop_guard_now(ui.ctx());
@@ -398,6 +471,15 @@ pub(super) fn show_conversation_body(
         );
     }
 
+    let attachment_thumbs = resolve_composer_attachment_thumbs(
+        ui,
+        panel.id,
+        &composer.draft.attachments,
+        composer_image_caches,
+        image_worker,
+        repaint_hook,
+        frame_index,
+    );
     let composer_wanted_focus = composer.wants_focus();
     let composer_output = show_conversation_composer(
         ui,
@@ -425,6 +507,7 @@ pub(super) fn show_conversation_body(
             planned_layout,
             clicked_composer,
             preserve_composer_focus,
+            attachment_thumbs: &attachment_thumbs,
         },
     );
 
@@ -489,6 +572,7 @@ pub(super) fn show_conversation_body(
     ConversationBodyOutcome::Rendered {
         clicked: clicked || why_frame.press_in_ui() || find_pre.clicked_bar,
         composer_actions: composer_output.actions,
+        preview_attachment: composer_output.preview_attachment,
         agent_state,
     }
 }
