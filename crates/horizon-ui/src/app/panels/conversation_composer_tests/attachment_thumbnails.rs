@@ -325,8 +325,14 @@ fn assert_preview_round_trip(
     label: &str,
 ) {
     click_at(ctx, app, tile_body);
-    assert!(app.home_file_preview_open(), "{label}: clicking image tile must open preview");
-    assert!(app.host_dialog_open(), "{label}: preview modal blocks board interaction");
+    assert!(
+        app.home_file_preview_open(),
+        "{label}: clicking image tile must open preview"
+    );
+    assert!(
+        app.host_dialog_open(),
+        "{label}: preview modal blocks board interaction"
+    );
     wait_for_preview_ready(ctx, app);
 
     close_action(ctx, app);
