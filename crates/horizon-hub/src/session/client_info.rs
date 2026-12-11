@@ -8,13 +8,14 @@ use std::collections::HashSet;
 use horizon_sync_protocol::{
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
     CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_CONVERSATION_EPOCH_V1,
-    CAPABILITY_CONVERSATION_PICTURES_V1, CAPABILITY_CONVERSATION_V1, CAPABILITY_DEVICE_FRAMES_V1,
-    CAPABILITY_DEVICE_SELF_REVOKE_V1, CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1,
-    CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_NETWORK_SHARE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
-    CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
-    CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PANEL_RESTART_V1,
-    CAPABILITY_REPO_CLONE_V1, CLIENT_INFO_UNKNOWN, DeviceRole, Hello, MAX_CLIENT_SOFTWARE_BYTES,
-    MAX_CLIENT_VERSION_BYTES, sanitize_client_info_for_log,
+    CAPABILITY_CONVERSATION_FILES_V1, CAPABILITY_CONVERSATION_PICTURES_V1, CAPABILITY_CONVERSATION_V1,
+    CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_SELF_REVOKE_V1, CAPABILITY_DEVICE_VIDEO_V1,
+    CAPABILITY_FOLDER_LIST_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_NETWORK_SHARE_V1,
+    CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
+    CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
+    CAPABILITY_PANEL_RESTART_V1, CAPABILITY_REPO_CLONE_V1, CLIENT_INFO_UNKNOWN, DeviceRole, Hello,
+    MAX_CLIENT_SOFTWARE_BYTES, MAX_CLIENT_VERSION_BYTES, has_conversation_files_capabilities,
+    sanitize_client_info_for_log,
 };
 
 use super::SessionSlot;
@@ -71,6 +72,9 @@ pub(super) fn negotiate_capabilities(
     if peer_caps.contains(CAPABILITY_PANEL_FILE_DISCARD_V1) {
         caps.push(CAPABILITY_PANEL_FILE_DISCARD_V1.into());
     }
+    if has_conversation_files_capabilities(&peer_caps) {
+        caps.push(CAPABILITY_CONVERSATION_FILES_V1.into());
+    }
     #[cfg(any(test, feature = "test-support"))]
     if let Some(override_caps) = welcome_override {
         caps = override_caps.to_vec();
@@ -117,4 +121,50 @@ pub(crate) fn log_connected(slot: &SessionSlot) {
         client_version = %slot.client.version,
         "sync session connected"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn full_away_device() -> DeviceInfo {
+        DeviceInfo {
+            device_id: "away-1".into(),
+            display_name: "Away".into(),
+            role: DeviceRole::Full,
+            node_id: String::new(),
+            created_at_ms: 1,
+            revoked_at_ms: None,
+            last_seen_ms: 1,
+        }
+    }
+
+    fn welcome_capabilities(hello: &Hello) -> Vec<String> {
+        negotiate_capabilities(&full_away_device(), hello, "store-1", None, None).0
+    }
+
+    #[test]
+    fn hub_negotiate_capabilities_passes_conversation_files_only_when_peer_declares_it() {
+        let mut hello = Hello {
+            capabilities: vec![
+                CAPABILITY_CONVERSATION_V1.into(),
+                CAPABILITY_CONVERSATION_EPOCH_V1.into(),
+            ],
+            ..Default::default()
+        };
+        let without = welcome_capabilities(&hello);
+        assert!(!without.iter().any(|c| c == CAPABILITY_CONVERSATION_FILES_V1));
+
+        hello.capabilities.push(CAPABILITY_CONVERSATION_FILES_V1.into());
+        let with = welcome_capabilities(&hello);
+        assert!(with.iter().any(|c| c == CAPABILITY_CONVERSATION_FILES_V1));
+        assert!(with.len() <= horizon_sync_protocol::MAX_CAPABILITIES);
+
+        // The transfer needs the conversation tokens too: the file token alone is not relayed.
+        let alone = welcome_capabilities(&Hello {
+            capabilities: vec![CAPABILITY_CONVERSATION_FILES_V1.into()],
+            ..Default::default()
+        });
+        assert!(!alone.iter().any(|c| c == CAPABILITY_CONVERSATION_FILES_V1));
+    }
 }

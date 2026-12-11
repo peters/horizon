@@ -20,12 +20,12 @@ transfer of such a file from a home to an away device.
 ## 2. Applicability
 
 - Candidate: any build that changes the `conversation-files-v1` wire types,
-  their sanitizers, or the home file service.
+  their sanitizers, the home file service, or the hub relay.
 - Platforms: Linux and macOS. The tasks are automated checks.
-- This procedure does not test: the hub relay, the away device, or a transfer
-  between two computers. No hub relays these messages yet, so no away device
-  can start a transfer. The change that adds each part adds its tasks to this
-  procedure.
+- This procedure does not test: the away device, or a transfer between two
+  computers. No away desktop declares `conversation-files-v1` yet, so no away
+  device can start a transfer. The change that adds each part adds its tasks to
+  this procedure.
 
 ## 3. Equipment and preconditions
 
@@ -116,9 +116,25 @@ transfer of such a file from a home to an away device.
    `ConversationFileService` with the class `NotWindow`: the file work of the
    home does not run on the thread of a window.
 
+### 5.6 CONVO-FILE-06: Hub relay
+
+1. Run the hub relay tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-hub -- conversation_file
+   ```
+
+   Result: All tests pass. The nine tests show the capability in `Welcome`,
+   the order of the five `begin` checks, the slot and the rate window of each
+   device, the closed session when the lane of answers is full, the chunk and
+   empty-file rules, the pacing and the owner of an ack or a cancel, the idle
+   and total limits, the end of a transfer on disconnect, revoke,
+   unsubscribe, and a removed panel, and the last chunk that holds the slot
+   until the hub sends it.
+
 ## 6. Pass criteria
 
-- Each test of task 5.1 to task 5.5 passes.
+- Each test of task 5.1 to task 5.6 passes.
 - The six tests of task 5.1 and the nine tests of task 5.3 are in the output.
 
 ## 7. Cleanup
