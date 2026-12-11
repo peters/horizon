@@ -6,6 +6,7 @@
 //! terminal state. A read runs at most every [`INTERVAL`], and the worker asks
 //! for a repaint only when its read differs from the previous one.
 
+mod brief_source;
 mod worker;
 
 use std::collections::{HashMap, HashSet};
@@ -24,6 +25,7 @@ use horizon_core::{
 
 use crate::theme;
 
+pub(in crate::app) use self::brief_source::MirroredBrief;
 use self::worker::AttentionWorker;
 use super::HorizonApp;
 use super::panel_chrome::{ContextReadout, context_readouts};
@@ -51,21 +53,6 @@ pub(in crate::app) struct RestartSyncResult {
     pub target_ids: Vec<PanelId>,
     pub sessions: Vec<ReconciledPanelSession>,
     pub foreign_claude_sessions: HashSet<String>,
-}
-
-/// Where the brief of a panel comes from.
-#[derive(Clone, Copy)]
-pub(in crate::app) enum MirroredBrief<'a> {
-    /// The panel is not a mirror: the local attention state holds its brief.
-    Local,
-    /// The panel mirrors a home panel: the synced brief wins, also when it is empty.
-    Synced(Option<&'a AgentBrief>),
-}
-
-impl<'a> MirroredBrief<'a> {
-    pub(in crate::app) fn synced(brief: &'a AgentBrief) -> Self {
-        Self::Synced((!brief.is_empty()).then_some(brief))
-    }
 }
 
 /// The attention states of the agent panels, the worker that reads their
@@ -840,39 +827,6 @@ impl HorizonApp {
     /// and watched remote agent `tmux` sessions attached via `PanelKind::Ssh`.
     pub(in crate::app) fn panel_attention_of(&self, panel: &horizon_core::Panel) -> Attention {
         self.panel_attention_and_since(panel).0
-    }
-
-    /// Cached in-memory agent brief looked up from disjoint sync and attention
-    /// references so panel-body render closures can borrow it without borrowing
-    /// `self.board`.
-    pub(in crate::app) fn panel_brief_by_parts<'a>(
-        sync: &'a super::sync::SyncController,
-        attention: &'a AttentionState,
-        panel_id: PanelId,
-        local_id: &str,
-    ) -> Option<&'a AgentBrief> {
-        let remote_brief = sync
-            .remote_state(panel_id)
-            .map_or(MirroredBrief::Local, |remote| MirroredBrief::synced(&remote.brief));
-        Self::panel_brief_from_remote(remote_brief, attention, local_id)
-    }
-
-    /// Brief of a panel from its already split parts.
-    pub(in crate::app) fn panel_brief_from_remote<'a>(
-        remote_brief: MirroredBrief<'a>,
-        attention: &'a AttentionState,
-        local_id: &str,
-    ) -> Option<&'a AgentBrief> {
-        match remote_brief {
-            MirroredBrief::Synced(brief) => brief,
-            MirroredBrief::Local => attention.brief(local_id).filter(|brief| !brief.is_empty()),
-        }
-    }
-
-    /// Cached in-memory agent brief for `panel`, using synced values for a
-    /// mirrored panel on an away device.
-    pub(in crate::app) fn panel_brief(&self, panel: &horizon_core::Panel) -> Option<&AgentBrief> {
-        Self::panel_brief_by_parts(&self.sync, &self.attention, panel.id, &panel.local_id)
     }
 
     pub(in crate::app) fn panel_attention_and_since(&self, panel: &horizon_core::Panel) -> (Attention, i64) {
