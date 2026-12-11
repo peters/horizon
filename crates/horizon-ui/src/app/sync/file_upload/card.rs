@@ -196,6 +196,7 @@ impl HorizonApp {
                 pad_x: TOOL_PASSIVE_PAD_X,
                 show_word: slot.show_word,
                 bg_fill: None,
+                focused: false,
                 glyph_color,
                 word_color,
             },

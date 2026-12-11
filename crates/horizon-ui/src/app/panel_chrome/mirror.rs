@@ -251,6 +251,7 @@ mod tests {
                 ssh_label_width: None,
                 session_id_width: None,
                 history_width: Some(54.0),
+                text_size_full_width: None,
                 show_cast,
                 row2_tabs_right: head.head_rect.min.x + head.pad_x + 150.0,
                 mirror: Some(mirror),
@@ -425,6 +426,7 @@ mod tests {
             pad_x: TOOL_PAD_X,
             show_word: true,
             bg_fill: None,
+            focused: false,
             glyph_color: egui::Color32::WHITE,
             word_color: egui::Color32::WHITE,
         };
@@ -440,6 +442,7 @@ mod tests {
             pad_x: TOOL_PASSIVE_PAD_X,
             show_word: true,
             bg_fill: None,
+            focused: false,
             glyph_color: egui::Color32::WHITE,
             word_color: egui::Color32::WHITE,
         };

@@ -181,7 +181,8 @@ tint on a neutral fill.
 Workspace rows, panel rows, and
 machine session rows all use one shared table (`sidebar/state_marks.rs`), with
 the shared attention word-color rule in `theme.rs` (`theme::attention_word_color`
-and `theme::attention_word_color_for`) reused by conversation lane rows. Among
+and `theme::attention_word_color_for`), reused by conversation lane rows and the
+conversation why strip (`theme::lane_state_word_color_for`). Among
 attention marks, `ACCENT` means only `Done` (finished and not seen). Selection
 and focus keep `ACCENT` as before.
 
@@ -867,7 +868,9 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   `FG_SOFT` inactive) with a 2 px accent segment on the hairline matching the
   active word width and a 15 px vertex-colored glow mesh beneath it (44 px
   wider than the word, 20 percent alpha at top center falling to 0). The tools
-  cluster (plain JetBrains Mono 10.5 `FG_DIM` history readout, on Linux the
+  cluster (plain JetBrains Mono 10.5 `FG_DIM` history readout, the row-2 Text
+  size tool while Conversation view shows with label `Auto` or `<N> %` plus
+  chevron at width 420 or more and compact `Aa` below 420, on Linux the
   Cast glyph plus word `Cast` at width 420 or more and glyph-only below 420,
   and the Details three-dot glyph plus word `Details` at width 420 or more and
   glyph-only below 420) sits right-aligned in row 2, or in row 1 left of the
@@ -894,9 +897,11 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   word, while the status stays visible.
 - Panel Details tool and drawer: every panel head includes a plain `Details`
   tool (14 px three-dot glyph plus Inter 12.5 `Details` at width 420 or more,
-  glyph-only below 420) to the right of History and (on Linux) Cast. When space
-  runs out, History drops first, Cast drops next, and the Details glyph drops
-  last while status and close stay visible. While the drawer is open, the tool
+  glyph-only below 420) to the right of History, Text size (in row 2 while
+  Conversation view shows), and (on Linux) Cast. When space runs out, History
+  drops first, Text size drops next, Cast drops after that, and the Details
+  glyph drops last while status and close stay visible. While the drawer is
+  open, the tool
   uses `ACCENT`. At most one drawer is open on the board; opening it focuses
   the panel and `Escape` closes it. The drawer sits directly below the head over
   the panel body without changing the body rectangle or PTY size. It uses a
@@ -928,9 +933,12 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   ticks (`16 x 5` px, radius 2.5, gap 3, capped at 110 px and at least 6 px per
   segment; `PALETTE_GREEN` done, `ACCENT` working, `PALETTE_YELLOW` waits,
   muted label at 42 % alpha over strip fill unmarked), mono `<done> of <steps>`
-  (11.5 px), sentence-case semibold state word (`ACCENT` for `Needs you`, `FG`
-  for `Working`, `Waiting`, `Parked`, `Done`), and elided `now_text()` in
-  `FG_SOFT`. A live permission prompt keeps ticks and count and shows `Asked
+  (11.5 px), sentence-case semibold state word (`Working`, `Needs you`,
+  `Waiting`, `Parked`, `Done`) from the shared `theme::lane_state_word_color_for`
+  table (`theme::attention_word_color_for` for `Working`, `Needs you`, and
+  `Done`, and `FG_SOFT` for `Waiting` and `Parked`; at least 4.5:1 on resting
+  strip fill and sheet fill, and at least 4.3:1 on strip hover fill with lowest
+  4.31:1 for light `Working`), and elided `now_text()` in `FG_SOFT`. A live permission prompt keeps ticks and count and shows `Asked
   you`; a stale lane hides the state word and keeps ticks and count. The quote
   keeps at least 40 % of the middle width and right items drop in order: text,
   count, state word, ticks. Clicking or activating the strip opens an elevated
@@ -959,8 +967,9 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   icon, link, or click action. It wraps naturally to the column width with no
   ellipsis at `metrics.body_line_height`, separated by 0.5 em spacing on single
   spaces: state word (`0.83 * body_size` proportional Medium in the shared
-  `theme::attention_word_color_for` color for `Working`, `Needs you`, and
-  `Done`, or `FG_SOFT` for `Waiting` and `Parked`), slug (`0.72 * body_size`
+  `theme::lane_state_word_color_for` color that the why strip uses:
+  `theme::attention_word_color_for` for `Working`, `Needs you`, and `Done`, or
+  `FG_SOFT` for `Waiting` and `Parked`), slug (`0.72 * body_size`
   monospace `muted_text`), and one optional detail (`0.83 * body_size`
   proportional Regular in `FG` for `Needs you` and `FG_SOFT` otherwise; `next:`
   for `Working`, `waits:` for `Needs you` and `Waiting`, none for `Parked` and

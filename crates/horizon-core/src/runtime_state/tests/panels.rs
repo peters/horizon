@@ -490,3 +490,120 @@ fn a_saved_panel_without_a_browser_host_restores_no_host() {
     let options = panel.to_panel_options(&crate::browser::BrowserConfig::default());
     assert!(options.browser_host.is_none());
 }
+
+#[test]
+fn saved_panel_without_text_size_loads_as_auto() {
+    let legacy_yaml = "\
+version: 1
+workspaces:
+  - local_id: ws-legacy
+    name: tide-pool
+    panels:
+      - local_id: panel-legacy
+        name: Claude Code
+        kind: claude
+        view: conversation
+        rows: 24
+        cols: 80
+";
+    let restored: RuntimeState = serde_yaml::from_str(legacy_yaml).expect("legacy runtime state loads");
+    let saved = &restored.workspaces[0].panels[0];
+    assert_eq!(saved.text_size, None);
+    let options = saved.to_panel_options(&crate::browser::BrowserConfig::default());
+    assert_eq!(options.text_size, None);
+}
+
+#[test]
+fn text_size_round_trips_through_yaml_and_snaps_arbitrary_values() {
+    let mut board = Board::new();
+    let ws = board.create_workspace("tide-pool");
+    let agent = board
+        .create_panel(
+            PanelOptions {
+                name: Some("Claude Code".to_string()),
+                kind: PanelKind::Claude,
+                command: Some("/bin/sh".to_string()),
+                args: vec!["-c".to_string(), "sleep 30".to_string()],
+                ..PanelOptions::default()
+            },
+            ws,
+        )
+        .expect("spawn claude panel");
+    let auto_agent = board
+        .create_panel(
+            PanelOptions {
+                name: Some("Codex".to_string()),
+                kind: PanelKind::Codex,
+                command: Some("/bin/sh".to_string()),
+                args: vec!["-c".to_string(), "sleep 30".to_string()],
+                ..PanelOptions::default()
+            },
+            ws,
+        )
+        .expect("spawn codex panel");
+
+    assert!(
+        board
+            .panel_mut(agent)
+            .expect("agent panel")
+            .set_conversation_text_size(crate::ConversationTextSize::from_percent(150))
+    );
+    // Setting 100 % stores None (Auto) and is a no-op when already Auto.
+    assert!(
+        !board
+            .panel_mut(auto_agent)
+            .expect("auto agent")
+            .set_conversation_text_size(crate::ConversationTextSize::AUTO)
+    );
+
+    let state = RuntimeState::from_board(&board, WindowConfig::default(), CanvasViewState::default());
+    assert_eq!(state.workspaces[0].panels[0].text_size, Some(150));
+    assert_eq!(state.workspaces[0].panels[1].text_size, None);
+
+    let yaml = state.to_yaml().expect("serialize runtime state");
+    assert!(yaml.contains("text_size: 150"));
+    assert_eq!(yaml.matches("text_size:").count(), 1);
+
+    let restored: RuntimeState = serde_yaml::from_str(&yaml).expect("deserialize runtime state");
+    let opts0 = restored.workspaces[0].panels[0].to_panel_options(&crate::browser::BrowserConfig::default());
+    let opts1 = restored.workspaces[0].panels[1].to_panel_options(&crate::browser::BrowserConfig::default());
+    assert_eq!(opts0.text_size, Some(crate::ConversationTextSize::from_percent(150)));
+    assert_eq!(opts1.text_size, None);
+
+    // Arbitrary values in YAML snap to the nearest stop (ties down); 100 becomes None.
+    let snapped_yaml = yaml.replace("text_size: 150", "text_size: 137");
+    let snapped: RuntimeState = serde_yaml::from_str(&snapped_yaml).expect("deserialize snapped yaml");
+    let snapped_opts = snapped.workspaces[0].panels[0].to_panel_options(&crate::browser::BrowserConfig::default());
+    assert_eq!(
+        snapped_opts.text_size,
+        Some(crate::ConversationTextSize::from_percent(125))
+    );
+
+    board.shutdown_terminal_panels();
+}
+
+#[test]
+fn non_agent_panel_drops_text_size_on_spawn_and_setter() {
+    let mut board = Board::new();
+    let ws = board.create_workspace("tide-pool");
+    let shell = board
+        .create_panel(
+            PanelOptions {
+                name: Some("Shell".to_string()),
+                kind: PanelKind::Shell,
+                command: Some("/bin/sh".to_string()),
+                args: vec!["-c".to_string(), "sleep 30".to_string()],
+                text_size: Some(crate::ConversationTextSize::from_percent(150)),
+                ..PanelOptions::default()
+            },
+            ws,
+        )
+        .expect("spawn shell panel");
+
+    let panel = board.panel_mut(shell).expect("shell panel");
+    assert_eq!(panel.conversation_text_size(), crate::ConversationTextSize::AUTO);
+    assert_eq!(panel.conversation_text_size_override(), None);
+    assert!(!panel.set_conversation_text_size(crate::ConversationTextSize::from_percent(125)));
+    assert_eq!(panel.conversation_text_size(), crate::ConversationTextSize::AUTO);
+    board.shutdown_terminal_panels();
+}

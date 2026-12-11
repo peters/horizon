@@ -35,8 +35,39 @@ pub(in crate::app) struct HeadToolStyle {
     pub pad_x: f32,
     pub show_word: bool,
     pub bg_fill: Option<Color32>,
+    pub focused: bool,
     pub glyph_color: Color32,
     pub word_color: Color32,
+}
+
+/// Standard hover background fill for an interactive panel head tool.
+#[must_use]
+pub(in crate::app) fn head_tool_hover_fill() -> Color32 {
+    theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.08)
+}
+
+/// Paints the shared backdrop and keyboard-focus frame for a panel head tool.
+///
+/// At rest (`bg_fill.is_none() && !focused`) this draws nothing.
+pub(in crate::app) fn paint_head_tool_chrome(
+    painter: &Painter,
+    rect: Rect,
+    scale: f32,
+    bg_fill: Option<Color32>,
+    focused: bool,
+) {
+    let radius = TOOL_HOVER_RADIUS * scale;
+    if let Some(fill) = bg_fill {
+        painter.rect_filled(rect, radius, fill);
+    }
+    if focused {
+        painter.rect_stroke(
+            rect,
+            radius,
+            Stroke::new(1.5 * scale, theme::ACCENT()),
+            StrokeKind::Inside,
+        );
+    }
 }
 
 /// Computes the canvas-point width of a head tool with or without its word.
@@ -86,9 +117,7 @@ pub(in crate::app) fn paint_head_tool(
     word: Option<&str>,
     paint_glyph: impl FnOnce(&Painter, Rect, Color32),
 ) {
-    if let Some(fill) = style.bg_fill {
-        painter.rect_filled(rect, TOOL_HOVER_RADIUS * style.scale, fill);
-    }
+    paint_head_tool_chrome(painter, rect, style.scale, style.bg_fill, style.focused);
     let glyph_rect = head_tool_glyph_rect(rect, style);
     paint_glyph(painter, glyph_rect, style.glyph_color);
     if style.show_word
@@ -113,9 +142,7 @@ pub(in crate::app) fn paint_head_tool_truncated(
     word: Option<&str>,
     paint_glyph: impl FnOnce(&Painter, Rect, Color32),
 ) {
-    if let Some(fill) = style.bg_fill {
-        painter.rect_filled(rect, TOOL_HOVER_RADIUS * style.scale, fill);
-    }
+    paint_head_tool_chrome(painter, rect, style.scale, style.bg_fill, style.focused);
     let glyph_rect = head_tool_glyph_rect(rect, style);
     paint_glyph(painter, glyph_rect, style.glyph_color);
     if style.show_word
@@ -146,9 +173,7 @@ pub(in crate::app) fn paint_head_tool_galley(
     galley: Option<Arc<Galley>>,
     paint_glyph: impl FnOnce(&Painter, Rect, Color32),
 ) {
-    if let Some(fill) = style.bg_fill {
-        painter.rect_filled(rect, TOOL_HOVER_RADIUS * style.scale, fill);
-    }
+    paint_head_tool_chrome(painter, rect, style.scale, style.bg_fill, style.focused);
     let glyph_rect = head_tool_glyph_rect(rect, style);
     paint_glyph(painter, glyph_rect, style.glyph_color);
     if style.show_word
@@ -239,10 +264,43 @@ pub(in crate::app) fn paint_upload_glyph(painter: &Painter, rect: Rect, done: bo
 
 #[cfg(test)]
 mod tests {
-    use crate::test_egui::with_theme;
+    use egui::{Context, Rect, Shape, Vec2, pos2};
+
+    use crate::test_egui::{DiscardTextures, with_theme};
     use crate::theme::{self, ResolvedTheme};
 
-    use super::head_tool_word_color;
+    use super::{head_tool_hover_fill, head_tool_word_color, paint_head_tool_chrome};
+
+    fn chrome_shapes(bg_fill: Option<egui::Color32>, focused: bool) -> Vec<Shape> {
+        let ctx = Context::default();
+        let rect = Rect::from_min_size(pos2(10.0, 10.0), Vec2::new(72.0, 28.0));
+        let output = ctx
+            .run_ui(egui::RawInput::default(), |ui| {
+                paint_head_tool_chrome(ui.painter(), rect, 1.0, bg_fill, focused);
+            })
+            .discard_textures();
+        output.shapes.into_iter().map(|clipped| clipped.shape).collect()
+    }
+
+    #[test]
+    fn head_tool_chrome_draws_nothing_at_rest_fill_on_hover_and_stroke_on_focus() {
+        let _guard = with_theme(ResolvedTheme::Dark);
+        assert!(chrome_shapes(None, false).is_empty(), "rest state must have no frame");
+
+        let hover = chrome_shapes(Some(head_tool_hover_fill()), false);
+        assert_eq!(hover.len(), 1);
+        assert!(
+            matches!(hover[0], Shape::Rect(ref r) if r.fill == head_tool_hover_fill() && r.stroke.width == 0.0),
+            "hover state must draw fill only, got {hover:?}"
+        );
+
+        let focused = chrome_shapes(None, true);
+        assert_eq!(focused.len(), 1);
+        assert!(
+            matches!(focused[0], Shape::Rect(ref r) if r.fill == egui::Color32::TRANSPARENT && r.stroke.color == theme::ACCENT() && r.stroke.width > 0.0),
+            "focused state must draw accent focus frame only, got {focused:?}"
+        );
+    }
 
     #[test]
     fn colored_head_words_meet_wcag_aa_contrast_in_both_themes() {

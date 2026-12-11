@@ -256,7 +256,7 @@ fn parser_bounds_multibyte_hostile_text_and_max_byte_length() {
 }
 
 #[test]
-fn document_position_start_and_trailing_run() {
+fn document_position_standalone_last_paragraph_and_same_paragraph_rejection() {
     let lane_text = "[lane buoy-parser] working | next: run tests";
     let code = Node::Code {
         language: Some("rust".to_owned()),
@@ -270,17 +270,16 @@ fn document_position_start_and_trailing_run() {
     );
 
     let with_nl = agent_block(2, &format!("Checked harbour offsets.\n{lane_text}"));
-    assert_eq!(lane_line_in_block(&with_nl).expect("after newline").slug, "buoy-parser");
+    assert_eq!(lane_line_in_block(&with_nl), None);
     let with_sp = agent_block(3, &format!("Checked harbour offsets (3 files) {lane_text}"));
-    assert_eq!(lane_line_in_block(&with_sp).expect("after space").slug, "buoy-parser");
+    assert_eq!(lane_line_in_block(&with_sp), None);
 
     let two_paras = agent_nodes_block(4, vec![para("[lane old-slug] working"), para("[lane new-slug] done")]);
     let p2 = lane_line_in_block(&two_paras).expect("second paragraph wins");
     assert_eq!((p2.slug.as_str(), p2.state), ("new-slug", LaneState::Done));
 
     let same = agent_block(5, "[lane old-slug] working\n[lane new-slug] parked");
-    let ps = lane_line_in_block(&same).expect("newest in same paragraph wins");
-    assert_eq!((ps.slug.as_str(), ps.state), ("new-slug", LaneState::Parked));
+    assert_eq!(lane_line_in_block(&same), None);
 }
 
 #[test]
@@ -363,28 +362,29 @@ fn document_position_non_paragraph_and_non_agent_exclusions() {
 }
 
 #[test]
-fn document_position_sentence_mention_four_occurrences_and_split_inlines() {
+fn document_position_sentence_mention_multiple_occurrences_split_and_oversized() {
     let mention = agent_block(
         1,
         "Use [lane buoy-parser] working at the end of a message to report progress.",
     );
     assert_eq!(lane_line_in_block(&mention), None);
 
-    // Three occurrences: 3rd-from-last (the 1st) is tried and parses.
+    // Standalone lane paragraph parses from index 0 even when field values mention `[lane `.
     let three_occ = agent_block(
         2,
         "[lane buoy-parser] working | next: [lane b] invalid | [lane c] invalid",
     );
-    let parsed_three = lane_line_in_block(&three_occ).expect("3rd-from-last candidate is tried");
+    let parsed_three = lane_line_in_block(&three_occ).expect("standalone lane line parses");
     assert_eq!(parsed_three.slug, "buoy-parser");
     assert_eq!(parsed_three.next.as_deref(), Some("[lane b] invalid"));
 
-    // Four occurrences: tries only the last 3, so the valid 1st occurrence is not reached.
     let four_occ = agent_block(
         3,
         "[lane buoy-parser] working | next: [lane b] invalid | [lane c] invalid | [lane d] invalid",
     );
-    assert_eq!(lane_line_in_block(&four_occ), None);
+    let parsed_four = lane_line_in_block(&four_occ).expect("standalone lane line with four mentions parses");
+    assert_eq!(parsed_four.slug, "buoy-parser");
+    assert_eq!(parsed_four.next.as_deref(), Some("[lane b] invalid"));
 
     // `[lane` split across two inlines by a style change does not panic and gives None.
     let split_prefix = agent_nodes_block(
@@ -396,7 +396,7 @@ fn document_position_sentence_mention_four_occurrences_and_split_inlines() {
     );
     assert_eq!(lane_line_in_block(&split_prefix), None);
 
-    // Oversized multi-inline paragraph (> 4,096 bytes) still extracts a trailing lane line.
+    // Oversized multi-inline paragraph (> 4,096 bytes) with prose before a lane token is rejected.
     let oversized_multi = agent_nodes_block(
         5,
         vec![Node::Paragraph(vec![
@@ -404,11 +404,7 @@ fn document_position_sentence_mention_four_occurrences_and_split_inlines() {
             styled_inline("[lane buoy-parser] working | next: finish", InlineStyle::CODE),
         ])],
     );
-    let parsed_tail = lane_line_in_block(&oversized_multi).expect("trailing lane line after long prefix");
-    assert_eq!(
-        (parsed_tail.slug.as_str(), parsed_tail.next.as_deref()),
-        ("buoy-parser", Some("finish"))
-    );
+    assert_eq!(lane_line_in_block(&oversized_multi), None);
 }
 
 #[test]
@@ -869,12 +865,12 @@ fn lane_row_at_rejects_middle_non_trailing_inline_styled_invalid_and_overlong_pa
     assert!(!is_lane_row_candidate(&before_code, 0));
     assert_eq!(lane_row_at(&before_code, 0), None);
 
-    // Sentence followed by a lane line in one paragraph: not a row, while strip still reads it.
+    // Sentence followed by a lane line in one paragraph: neither a row nor a strip lane.
     let same_para_text = format!("Finished checking offsets.\n{valid_lane}");
     let same_para_nodes = vec![para(&same_para_text)];
     assert!(!is_lane_row_candidate(&same_para_nodes, 0));
     assert_eq!(lane_row_at(&same_para_nodes, 0), None);
-    assert!(lane_line_in_block(&agent_nodes_block(10, same_para_nodes)).is_some());
+    assert_eq!(lane_line_in_block(&agent_nodes_block(10, same_para_nodes)), None);
 
     // Invalid state word.
     let invalid_state = vec![para("[lane buoy-parser] blocked | next: retry")];

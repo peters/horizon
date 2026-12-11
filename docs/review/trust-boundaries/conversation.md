@@ -1127,9 +1127,10 @@ terminal output.
 - **Fixed input, scan, and output bounds.** `parse_lane_line` rejects input
   above `LANE_LINE_MAX_BYTES` (4,096 bytes) in one forward pass with no regex
   crate and allocates nothing before the prefix, slug, state, and separator
-  checks pass. `lane_line_in_block` inspects only the last node when it is a
-  `Node::Paragraph`, gates on `[lane` in an inline without allocation, and tries
-  at most three candidate starts. `lane_row_at` accepts only top-level trailing
+  checks pass. `lane_line_in_block` calls `lane_row_at(nodes, last_index)` on
+  `BlockBody::Agent` blocks, so the why strip and quiet lane rows share one
+  standalone last-paragraph rule and zero-allocation prefix gate. `lane_row_at`
+  accepts only top-level trailing
   paragraphs whose first inline is plain text starting with `[lane ` and whose
   full flattened text parses through `parse_lane_line` within
   `LANE_LINE_MAX_BYTES`. `is_lane_row_candidate` and `lane_row_at` examine only
@@ -1165,5 +1166,6 @@ terminal output.
 - Only the last 8 paragraphs of an agent message can be quiet rows. An earlier
   lane paragraph of a longer trailing run shows as raw text.
 - Literal backticks and `**` inside a field lose their delimiter characters when
-  the reader parses inline styles, and `[lane` split across two styled inlines
-  gives no lane line.
+  the reader parses inline styles, `[lane` split across two styled inlines
+  gives no lane line, and a lane line directly after a sentence with no empty
+  line before it gives no row and no strip update.
