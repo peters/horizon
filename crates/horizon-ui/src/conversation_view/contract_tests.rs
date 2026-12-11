@@ -1024,7 +1024,9 @@ fn code_block_fits_80_character_line_without_horizontal_scroll_in_40_em_column()
         let (galley_w, clip_w) =
             find_code_galley_and_clip(&full.shapes, line80).expect("painted 80-character code line");
         if galley_w > clip_w + 0.5 {
-            failures.push(format!("width={width}: galley_w={galley_w:.3} > clip_w={clip_w:.3} + 0.5"));
+            failures.push(format!(
+                "width={width}: galley_w={galley_w:.3} > clip_w={clip_w:.3} + 0.5"
+            ));
         }
     }
     assert!(
