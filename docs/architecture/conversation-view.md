@@ -91,27 +91,40 @@ It has no dependency on the UI and does no I/O.
 
 Each reader removes agent chrome so UI hints do not appear as blocks:
 
-- **Tail trim.** A complete input box bounds the trim for Claude Code, so the
-  reader stops at the upper border and keeps answer text above it. For Codex,
-  Agy, Grok, and Pi, paired composer borders bound the trim; for `OpenCode` and
-  Kilo Code, the `╹▀▀▀▀` bottom edge bounds it. Without a complete box, the
-  reader trims only borders, empty prompts, dim placeholders, and footer hints
-  at the tail.
+- **Tail trim.** A complete or unclosed live input box bounds the trim for
+  Claude Code, so the reader stops at the upper border and keeps answer text
+  above it (and scans at most 24 footer lines below the lower border without
+  crossing transcript markers). For Codex, a live composer span (paired borders
+  or borderless shaded input band with `BOLD`-only `›`, plus immediately
+  attached slash, `@` file, queued-input, bottom-band overlay, and footer rows)
+  bounds the trim; when Codex draws a live composer or Claude Code draws a live
+  input box, trailing question and permission detectors do not fire on draft
+  text. For Agy, Grok, and Pi, paired composer borders bound the trim; for
+  `OpenCode` and Kilo Code, the `╹▀▀▀▀` bottom edge bounds it. Without a
+  complete box, the reader trims only borders, empty prompts, dim placeholders,
+  and footer hints at the tail.
 - **Line-format body (Codex, Agy, Grok).** Outside fenced code and quotes, the
   reader drops borders, empty prompts, and timed progress markers. A progress
   marker starts with `▸`, `▾`, `○`, or `●` and then `thought for` or
   `worked for` with a digit. It also drops Agy heavy-rail blocks with
-  `esc to dismiss` and Grok `╶╶ ` or `▾ ` lines. In Codex, it drops
+  `esc to dismiss` and Grok `╶╶ ` or `▾ ` lines. In Codex, a submitted person
+  turn is recognized only by the structure real Codex draws in history (`› `
+  with `BOLD` and `DIM` and default foreground on a neutral or default band, or
+  unstyled plain text without live chrome), never by a `BOLD`-only live input
+  box or a chromatic popup row, and its continuation rows stop when the
+  background leaves that submitted turn band (`CONV-69`). Codex also skips
+  startup welcome commands before the first real marker, drops
   `Worked for <duration> • <clock>` (or `·`) only when the line is all dim
-  (`DIM` or `Ansi(8)`) and alone. The line must sit between blank lines or
-  window edges and have at most 2 spaces at the start. Codex tool headers
-  (`• Explored`, `• Ran`, `• Running`, `• Edited`) parse into tool rows when
-  followed by a `└` result hook or when the tool verb alone is styled bold;
-  unbolded prose and all-bold sentences stay as agent prose, and `└` result
-  hooks with their indented continuation lines are not marked as code blocks.
-  When Codex streams an answer without a spinner above the composer, a live
-  footer line containing `esc to interrupt` in the trimmed tail sets the active
-  working status so the composer shows the Stop button (`\x1b`).
+  (`DIM` or `Ansi(8)`) and alone (between blank lines or window edges, with at
+  most 2 leading spaces), parses tool headers (`• Explored`, `• Ran`,
+  `• Running`, `• Edited`) into tool rows when followed by a `└` result hook or
+  when the tool verb alone is styled bold (keeping unbolded prose and all-bold
+  sentences as agent prose, and keeping `└` hooks out of code blocks), and
+  recognizes live `esc to interrupt` footers strictly below the live composer
+  footer boundary so draft text containing `esc to interrupt` never sets active
+  working status. Stated limit: on an ambiguous half-drawn frame caught mid-redraw,
+  the reader emits nothing for that region and waits for the next frame so a
+  false turn cannot switch views or steal keys.
 - **Claude Code and boxed-format body.** Claude Code drops borders, empty
   prompts, `●` or `⏺` background notices, and footer hint lines when no block
   is active. Immediately after a proved Claude Code startup or redrawn banner

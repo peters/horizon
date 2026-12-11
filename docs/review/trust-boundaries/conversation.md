@@ -96,9 +96,24 @@ workstation. The receiver examines the block again.
 - **Composer bytes.** A message of more than one line is sent as a bracketed
   paste. The end marker of a bracketed paste and other control characters,
   except the line feed and the tab, are removed from the text first.
-- **Bounded chrome removal and redraw cleanup.** Tail trim stops at a complete
-  composer box (Claude Code, Codex, Agy, Grok, Pi) or at the `╹▀▀▀▀` bottom edge
-  (`OpenCode`, Kilo Code). Answer text above that box stays in the conversation.
+- **Bounded chrome removal, submitted-turn proof, and redraw cleanup.** Tail
+  trim stops at a live input box (Claude Code, including unclosed half-drawn
+  boxes and a 24-line footer-scan cap that stops at transcript markers), a live
+  Codex composer span (paired borders or borderless shaded `BOLD`-only `›`
+  input band, plus attached slash, `@` file, queued-input, bottom-band overlay,
+  and footer chrome), paired composer borders (Agy, Grok, Pi), or the `╹▀▀▀▀`
+  bottom edge (`OpenCode`, Kilo Code). Answer text above that box stays in the
+  conversation. A person turn exists only when the program shows it as
+  submitted (`CONV-69`): in Codex, styled `› ` lines qualify only with
+  `BOLD | DIM` and default foreground on a neutral or default band (never
+  `BOLD`-only live drafts or chromatic popup highlights), continuation lines
+  stay inside that band, and startup welcome commands before the first real
+  marker are skipped; in Claude Code, styled unshaded `❯\u{00A0}` live drafts
+  are rejected, and an open live input box (in Claude Code or Codex) suppresses
+  trailing question and permission detectors. Stated limit: when a frame is
+  ambiguous (caught in the middle of a redraw), the reader emits nothing for
+  that region and waits for the next frame so an unsubmitted draft or popup
+  never switches a panel out of Terminal view or steals keyboard focus.
   Inside the body, fenced code blocks and quoted lines keep literal chrome text
   in line-format and boxed-format readers. When an unlabeled code block carries
   ANSI/SGR colors, those runs map to bounded `TokenClass` tokens capped at
@@ -171,7 +186,8 @@ workstation. The receiver examines the block again.
   indented `* ` bullets, `* Working...`, and `* Loading… (see below)` stay idle
   and remain in the transcript. In Claude Code and Codex, footer busy detection
   (`has_claude_interrupt_footer`, `has_codex_interrupt_footer`) inspects only
-  lines below the input box when `has_conversation_form` is true, `doc.status`
+  lines below the input box (below `codex_footer_start` for Codex, never inside
+  a multi-paragraph live composer band) when `has_conversation_form` is true, `doc.status`
   is `None`, no completed turn marker ends the body, and no trailing permission
   prompt or question is open. It sets active `Working…` status only when a
   footer segment (split on `"  "` or `·`, case-insensitive) equals
@@ -200,6 +216,10 @@ workstation. The receiver examines the block again.
   - A Claude Code `●` or `⏺` background notice, an `OpenCode` or Kilo Code `▣`
     or `+ Thought` line, or a boxed startup banner.
   The Terminal view stays the source of truth.
+- It does not guarantee immediate emission on a half-drawn or ambiguous redraw
+  frame: when a screen region lacks positive submitted-turn proof or an input
+  box is caught mid-redraw, the reader emits nothing for that region and waits
+  for the next frame.
 - It does not hide secrets that an agent prints. The conversation shows what
   the terminal shows.
 - It does not protect the files that the panel file path serves. That is the
