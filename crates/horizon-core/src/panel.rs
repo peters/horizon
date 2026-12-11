@@ -5,7 +5,7 @@ mod ssh_state;
 pub(crate) mod termination;
 mod work_resume;
 
-pub use conversation::PanelView;
+pub use conversation::{ConversationTextSize, PanelView};
 pub use ssh_state::SshConnectionEnd;
 
 use std::borrow::Cow;
@@ -222,6 +222,8 @@ pub struct PanelOptions {
     /// Explicit view choice for an agent panel; `None` uses the default for the
     /// panel kind and feature flag.
     pub view: Option<PanelView>,
+    /// Explicit Conversation text size for an agent panel; `None` means Auto (100 %).
+    pub text_size: Option<conversation::ConversationTextSize>,
     pub resume: PanelResume,
     pub work_resume: ResumePolicy,
     pub position: Option<[f32; 2]>,
@@ -281,6 +283,7 @@ impl Default for PanelOptions {
             cols: 80,
             kind: PanelKind::default(),
             view: None,
+            text_size: None,
             resume: PanelResume::default(),
             work_resume: ResumePolicy::default(),
             position: None,
@@ -392,6 +395,8 @@ pub struct Panel {
     conversation: conversation::ConversationSource,
     /// Explicit view override chosen by the user for this panel, if any.
     pub(super) view_override: Option<PanelView>,
+    /// Explicit Conversation view text size chosen for this panel; `None` means Auto.
+    pub(super) conversation_text_size: Option<conversation::ConversationTextSize>,
     /// Monotonic latch set to `true` once this panel's effective view is
     /// Conversation during this session (not persisted across restarts).
     pub(super) conversation_view_entered: bool,
@@ -623,6 +628,7 @@ impl Panel {
             starting: false,
             conversation: conversation::ConversationSource::new(id, kind),
             view_override: None,
+            conversation_text_size: None,
             conversation_view_entered: false,
         }
     }
@@ -1045,6 +1051,7 @@ mod tests {
             starting: false,
             conversation: super::conversation::ConversationSource::new(PanelId(1), PanelKind::Device),
             view_override: None,
+            conversation_text_size: None,
             conversation_view_entered: false,
         }
     }

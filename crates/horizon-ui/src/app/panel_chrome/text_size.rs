@@ -1,0 +1,460 @@
+//! Conversation text size tool in row 2 of the panel head and its stop menu.
+
+use egui::{
+    Color32, CornerRadius, CursorIcon, FontId, Key, Modifiers, Painter, Popup, PopupAnchor, PopupCloseBehavior, Rect,
+    Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2,
+};
+use horizon_core::{ConversationTextSize, PanelId};
+
+use crate::conversation_view::style::{AUTO_BODY_MAX, AUTO_BODY_MIN, muted_text, text_layout};
+use crate::theme;
+
+use super::tool::{TOOL_FONT_SIZE, TOOL_HOVER_RADIUS, TOOL_PAD_X};
+
+const CHEVRON_GAP: f32 = 5.0;
+const CHEVRON_WIDTH: f32 = 8.0;
+const CHEVRON_HEIGHT: f32 = 4.0;
+const MENU_WIDTH: f32 = 232.0;
+const MENU_ROW_HEIGHT: f32 = 28.0;
+const MENU_CHECK_WIDTH: f32 = 16.0;
+const MENU_CHECK_GAP: f32 = 6.0;
+const MENU_ROW_PAD_X: f32 = 8.0;
+const MENU_SIZE_FONT_SIZE: f32 = 11.5;
+const MENU_HELP_FONT_SIZE: f32 = 11.5;
+const MENU_HELP_TEXT: &str =
+    "Auto follows the width of the panel. A percent scales that size. Each panel remembers its own.";
+const COMPACT_GLYPH: &str = "Aa";
+
+/// Cached measured label widths for the eight [`ConversationTextSize`] stops,
+/// invalidated when the theme or display scale changes.
+///
+/// Galleys are shaped via `painter.layout_no_wrap` on paint so this cache never
+/// holds stale font-atlas UVs across frames.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::app) struct TextSizeLabelWidthCache {
+    theme: Option<theme::ResolvedTheme>,
+    pixels_per_point_bits: u32,
+    stop_widths: [f32; ConversationTextSize::STOPS.len()],
+}
+
+impl TextSizeLabelWidthCache {
+    pub(in crate::app) fn invalidate(&mut self) {
+        self.theme = None;
+        self.pixels_per_point_bits = 0;
+        self.stop_widths = [0.0; ConversationTextSize::STOPS.len()];
+    }
+
+    fn sync_context(&mut self, painter: &Painter) {
+        let current = theme::current_theme();
+        let ppp_bits = painter.ctx().pixels_per_point().to_bits();
+        if self.theme != Some(current) || self.pixels_per_point_bits != ppp_bits {
+            self.invalidate();
+            self.theme = Some(current);
+            self.pixels_per_point_bits = ppp_bits;
+        }
+    }
+
+    /// Full canvas-point width of the wide Text size tool (label + chevron + padding).
+    pub(in crate::app) fn tool_width(&mut self, painter: &Painter, size: ConversationTextSize) -> f32 {
+        self.sync_context(painter);
+        let index = stop_index(size);
+        let mut label_w = self.stop_widths[index];
+        if label_w <= 0.0 {
+            let font = FontId::proportional(TOOL_FONT_SIZE);
+            let galley = painter.layout_no_wrap(text_size_label(size).to_owned(), font, theme::FG());
+            label_w = galley.size().x.ceil();
+            self.stop_widths[index] = label_w;
+        }
+        TOOL_PAD_X + label_w + CHEVRON_GAP + CHEVRON_WIDTH + TOOL_PAD_X
+    }
+}
+
+/// Precomputed body-size labels for an open Text size menu so opening the menu
+/// computes `text_layout` once instead of every frame.
+#[derive(Clone, Debug)]
+pub(in crate::app) struct OpenTextSizeMenu {
+    panel_id: PanelId,
+    view_width_bits: u32,
+    stop_size_labels: [String; ConversationTextSize::STOPS.len()],
+}
+
+impl OpenTextSizeMenu {
+    fn for_view(panel_id: PanelId, view_width: f32) -> Self {
+        let stop_size_labels = std::array::from_fn(|index| {
+            let percent = ConversationTextSize::STOPS[index];
+            let size = ConversationTextSize::from_percent(percent);
+            if size.is_auto() {
+                format_auto_range()
+            } else {
+                let body = text_layout(view_width, size.factor()).body_size;
+                format_points(body)
+            }
+        });
+        Self {
+            panel_id,
+            view_width_bits: view_width.to_bits(),
+            stop_size_labels,
+        }
+    }
+
+    fn matches(&self, panel_id: PanelId, view_width: f32) -> bool {
+        self.panel_id == panel_id && self.view_width_bits == view_width.to_bits()
+    }
+}
+
+/// Outcome of rendering the Text size head tool and its optional stop menu.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::app) struct TextSizeToolOutcome {
+    pub selected: Option<ConversationTextSize>,
+    pub has_focus: bool,
+    pub escape_consumed: bool,
+}
+
+/// Inputs for rendering the Text size head tool and its stop menu.
+#[derive(Clone, Copy)]
+pub(in crate::app) struct TextSizeToolInput {
+    pub panel_id: PanelId,
+    pub rect: Rect,
+    pub panel_rect: Rect,
+    pub view_width: f32,
+    pub show_word: bool,
+    pub current: ConversationTextSize,
+    pub interactive: bool,
+}
+
+/// Short label shown in the head tool and in the stop menu.
+#[must_use]
+pub(in crate::app) const fn text_size_label(size: ConversationTextSize) -> &'static str {
+    match size.percent() {
+        80 => "80 %",
+        90 => "90 %",
+        110 => "110 %",
+        125 => "125 %",
+        150 => "150 %",
+        175 => "175 %",
+        200 => "200 %",
+        _ => "Auto",
+    }
+}
+
+fn stop_index(size: ConversationTextSize) -> usize {
+    match size.percent() {
+        80 => 0,
+        90 => 1,
+        110 => 3,
+        125 => 4,
+        150 => 5,
+        175 => 6,
+        200 => 7,
+        _ => 2,
+    }
+}
+
+fn format_points(points: f32) -> String {
+    let half_steps = (points * 2.0).round();
+    if (half_steps % 2.0).abs() < f32::EPSILON {
+        #[allow(clippy::cast_possible_truncation)]
+        let whole = (half_steps * 0.5).round() as i32;
+        format!("{whole} pt")
+    } else {
+        format!("{:.1} pt", half_steps * 0.5)
+    }
+}
+
+fn format_auto_range() -> String {
+    #[allow(clippy::cast_possible_truncation)]
+    let min_pt = AUTO_BODY_MIN.round() as i32;
+    #[allow(clippy::cast_possible_truncation)]
+    let max_pt = AUTO_BODY_MAX.round() as i32;
+    format!("{min_pt} to {max_pt} pt")
+}
+
+/// Renders the Text size tool in row 2 of the panel head and, when open, its
+/// eight-stop menu below the tool.
+pub(in crate::app) fn show_text_size_tool(
+    ui: &mut Ui,
+    input: TextSizeToolInput,
+    open_menu: &mut Option<OpenTextSizeMenu>,
+) -> TextSizeToolOutcome {
+    let button_id = ui.make_persistent_id(("panel_text_size_tool", input.panel_id.0));
+    let menu_id = ui.make_persistent_id(("panel_text_size_menu", input.panel_id.0));
+    let response = ui.interact(
+        input.rect,
+        button_id,
+        if input.interactive {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let was_open = Popup::is_id_open(ui.ctx(), menu_id);
+    let mut escape_consumed = false;
+    if was_open && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        Popup::close_id(ui.ctx(), menu_id);
+        escape_consumed = true;
+    }
+
+    let is_open_for_paint = !escape_consumed && (was_open ^ (input.interactive && response.clicked()));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, input.interactive, "Text size"));
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_expanded(is_open_for_paint));
+
+    let has_focus = response.has_focus();
+    let hovered = input.interactive && response.hovered();
+    let active_text = !input.current.is_auto() || hovered || is_open_for_paint;
+    let label_color = if active_text { theme::FG() } else { theme::FG_SOFT() };
+    let chevron_color = if hovered || is_open_for_paint {
+        theme::FG_SOFT()
+    } else {
+        theme::FG_DIM()
+    };
+    let bg_fill = (hovered || is_open_for_paint).then(|| theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.08));
+
+    paint_text_size_button(
+        &ui.painter_at(input.rect),
+        input.rect,
+        input.show_word,
+        text_size_label(input.current),
+        bg_fill,
+        label_color,
+        chevron_color,
+    );
+    if hovered {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let response = if !is_open_for_paint && hovered {
+        response.on_hover_text("Text size")
+    } else {
+        response
+    };
+
+    let mut selected = None;
+    if !escape_consumed && (was_open || (input.interactive && response.clicked())) {
+        let needs_rebuild = !open_menu
+            .as_ref()
+            .is_some_and(|existing| existing.matches(input.panel_id, input.view_width));
+        if needs_rebuild {
+            *open_menu = Some(OpenTextSizeMenu::for_view(input.panel_id, input.view_width));
+        }
+        if let Some(menu_cache) = open_menu.as_ref() {
+            selected = show_text_size_menu(ui, &response, menu_id, input, &menu_cache.stop_size_labels);
+        }
+        if !Popup::is_id_open(ui.ctx(), menu_id) && open_menu.as_ref().is_some_and(|m| m.panel_id == input.panel_id) {
+            *open_menu = None;
+        }
+    } else if open_menu.as_ref().is_some_and(|m| m.panel_id == input.panel_id) {
+        *open_menu = None;
+    }
+
+    TextSizeToolOutcome {
+        selected,
+        has_focus,
+        escape_consumed,
+    }
+}
+
+fn paint_text_size_button(
+    painter: &Painter,
+    rect: Rect,
+    show_word: bool,
+    label: &str,
+    bg_fill: Option<Color32>,
+    label_color: Color32,
+    chevron_color: Color32,
+) {
+    if let Some(fill) = bg_fill {
+        painter.rect_filled(rect, TOOL_HOVER_RADIUS, fill);
+    }
+    painter.rect_stroke(
+        rect,
+        TOOL_HOVER_RADIUS,
+        Stroke::new(1.0, theme::BORDER_SUBTLE()),
+        StrokeKind::Inside,
+    );
+
+    let font = FontId::proportional(TOOL_FONT_SIZE);
+    if show_word {
+        let galley = painter.layout_no_wrap(label.to_owned(), font, label_color);
+        let text_pos = pos2(rect.min.x + TOOL_PAD_X, rect.center().y - galley.size().y * 0.5);
+        painter.galley(text_pos, galley, Color32::TRANSPARENT);
+
+        let cx = rect.max.x - TOOL_PAD_X - CHEVRON_WIDTH * 0.5;
+        let cy = rect.center().y + 0.5;
+        paint_down_chevron(painter, pos2(cx, cy), chevron_color);
+    } else {
+        let galley = painter.layout_no_wrap(COMPACT_GLYPH.to_owned(), font, label_color);
+        let text_pos = pos2(
+            rect.center().x - galley.size().x * 0.5,
+            rect.center().y - galley.size().y * 0.5,
+        );
+        painter.galley(text_pos, galley, Color32::TRANSPARENT);
+    }
+}
+
+fn paint_down_chevron(painter: &Painter, center: egui::Pos2, color: Color32) {
+    let half_w = CHEVRON_WIDTH * 0.5 - 0.5;
+    let half_h = CHEVRON_HEIGHT * 0.5;
+    let left = pos2(center.x - half_w, center.y - half_h);
+    let mid = pos2(center.x, center.y + half_h);
+    let right = pos2(center.x + half_w, center.y - half_h);
+    let stroke = Stroke::new(1.4, color);
+    painter.line_segment([left, mid], stroke);
+    painter.line_segment([mid, right], stroke);
+}
+
+fn paint_check_mark(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(1.6, color);
+    let p1 = pos2(rect.min.x + 2.5, rect.center().y + 0.5);
+    let p2 = pos2(rect.min.x + 6.0, rect.center().y + 4.0);
+    let p3 = pos2(rect.min.x + 12.5, rect.center().y - 3.5);
+    painter.line_segment([p1, p2], stroke);
+    painter.line_segment([p2, p3], stroke);
+}
+
+fn show_text_size_menu(
+    ui: &mut Ui,
+    button_response: &egui::Response,
+    menu_id: egui::Id,
+    input: TextSizeToolInput,
+    stop_size_labels: &[String; ConversationTextSize::STOPS.len()],
+) -> Option<ConversationTextSize> {
+    let to_global = ui.ctx().layer_transform_to_global(ui.layer_id());
+    let tool_screen = to_global.map_or(input.rect, |t| t * input.rect);
+    let panel_screen = to_global.map_or(input.panel_rect, |t| t * input.panel_rect);
+
+    let menu_width = MENU_WIDTH.min((panel_screen.width() - 8.0).max(120.0));
+    let min_x = panel_screen.min.x + 4.0;
+    let max_x = (panel_screen.max.x - 4.0 - menu_width).max(min_x);
+    let menu_x = (tool_screen.max.x - menu_width).clamp(min_x, max_x);
+    let menu_y = tool_screen.max.y + 4.0;
+
+    let mut chosen = None;
+    let popup = Popup::menu(button_response)
+        .id(menu_id)
+        .anchor(PopupAnchor::Position(pos2(menu_x, menu_y)))
+        .width(menu_width)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+
+    popup.show(|ui| {
+        ui.set_width(menu_width);
+        ui.spacing_mut().item_spacing.y = 2.0;
+
+        for (index, &percent) in ConversationTextSize::STOPS.iter().enumerate() {
+            let stop = ConversationTextSize::from_percent(percent);
+            let is_current = stop == input.current;
+            let (row_rect, row_resp) = ui.allocate_exact_size(Vec2::new(menu_width, MENU_ROW_HEIGHT), Sense::click());
+            let hovered = row_resp.hovered();
+            if is_current {
+                ui.painter().rect_filled(
+                    row_rect,
+                    CornerRadius::same(5),
+                    theme::blend(theme::BG_ELEVATED(), theme::ACCENT(), 0.16),
+                );
+            } else if hovered {
+                ui.painter().rect_filled(
+                    row_rect,
+                    CornerRadius::same(5),
+                    theme::blend(theme::BG_ELEVATED(), theme::FG(), 0.08),
+                );
+            }
+            if hovered {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+
+            let check_rect = Rect::from_min_size(
+                pos2(row_rect.min.x + MENU_ROW_PAD_X, row_rect.min.y),
+                Vec2::new(MENU_CHECK_WIDTH, row_rect.height()),
+            );
+            if is_current {
+                paint_check_mark(ui.painter(), check_rect, theme::ACCENT());
+            }
+
+            let label_galley = ui.painter().layout_no_wrap(
+                text_size_label(stop).to_owned(),
+                FontId::proportional(TOOL_FONT_SIZE),
+                theme::FG(),
+            );
+            let label_pos = pos2(
+                check_rect.max.x + MENU_CHECK_GAP,
+                row_rect.center().y - label_galley.size().y * 0.5,
+            );
+            ui.painter().galley(label_pos, label_galley, Color32::TRANSPARENT);
+
+            let size_galley = ui.painter().layout_no_wrap(
+                stop_size_labels[index].clone(),
+                FontId::monospace(MENU_SIZE_FONT_SIZE),
+                theme::FG_DIM(),
+            );
+            let size_pos = pos2(
+                row_rect.max.x - MENU_ROW_PAD_X - size_galley.size().x,
+                row_rect.center().y - size_galley.size().y * 0.5,
+            );
+            ui.painter().galley(size_pos, size_galley, Color32::TRANSPARENT);
+
+            if row_resp.clicked() {
+                chosen = Some(stop);
+                ui.close();
+            }
+        }
+
+        ui.add_space(4.0);
+        let (sep_rect, _) = ui.allocate_exact_size(Vec2::new(menu_width, 1.0), Sense::hover());
+        ui.painter().rect_filled(sep_rect, 0.0, theme::BORDER_SUBTLE());
+        ui.add_space(4.0);
+
+        let help_color = muted_text(theme::current_theme());
+        let help_wrap = (menu_width - MENU_ROW_PAD_X * 2.0).max(80.0);
+        let help_galley = ui.painter().layout(
+            MENU_HELP_TEXT.to_owned(),
+            FontId::proportional(MENU_HELP_FONT_SIZE),
+            help_color,
+            help_wrap,
+        );
+        let (help_rect, _) = ui.allocate_exact_size(Vec2::new(menu_width, help_galley.size().y + 4.0), Sense::hover());
+        ui.painter().galley(
+            pos2(help_rect.min.x + MENU_ROW_PAD_X, help_rect.min.y + 2.0),
+            help_galley,
+            Color32::TRANSPARENT,
+        );
+    });
+
+    chosen
+}
+
+#[cfg(test)]
+mod tests {
+    use horizon_core::ConversationTextSize;
+
+    use super::{OpenTextSizeMenu, format_auto_range, format_points, text_size_label};
+
+    #[test]
+    fn stop_labels_at_936_pt_match_design_table() {
+        let menu = OpenTextSizeMenu::for_view(horizon_core::PanelId(1), 936.0);
+        let expected = [
+            "14.5 pt",
+            "16 pt",
+            "15 to 18 pt",
+            "20 pt",
+            "22.5 pt",
+            "27 pt",
+            "31.5 pt",
+            "36 pt",
+        ];
+        assert_eq!(menu.stop_size_labels, expected);
+    }
+
+    #[test]
+    fn button_labels_use_auto_for_100_and_percent_for_others() {
+        let labels: Vec<&str> = ConversationTextSize::STOPS
+            .iter()
+            .map(|&p| text_size_label(ConversationTextSize::from_percent(p)))
+            .collect();
+        assert_eq!(
+            labels,
+            vec!["80 %", "90 %", "Auto", "110 %", "125 %", "150 %", "175 %", "200 %"]
+        );
+        assert_eq!(format_auto_range(), "15 to 18 pt");
+        assert_eq!(format_points(18.0), "18 pt");
+        assert_eq!(format_points(22.5), "22.5 pt");
+    }
+}

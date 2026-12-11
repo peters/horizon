@@ -41,7 +41,14 @@ key binding; you can bind a key in **Settings > Shortcuts**.
 - Conversation is the default view for the agent kinds Claude Code, Codex,
   OpenCode, Agy, Kilo Code, Pi and Grok. Terminal is the only view of a shell
   panel, an SSH panel and a command panel.
-- Each agent panel has its own view, kept across a restart in the runtime state.
+- Each agent panel has its own view and its own Conversation text size (stops
+  from 80 % to 200 % of the automatic size; 100 % is **Auto**), kept across a
+  restart in the local runtime state. The **Text size** tool in row 2 of the
+  panel head and the command palette actions **Conversation: Larger Text**,
+  **Conversation: Smaller Text**, and **Conversation: Automatic Text Size**
+  change the text size of the focused Conversation panel without changing the
+  terminal size or writing to the agent. Text size is local to the device and
+  not sent over Device Sync.
 - When a person changes the view of an agent panel, that choice also becomes the
   remembered view for that agent kind in the settings store (one entry for each
   agent kind; an absent entry means Conversation).
@@ -409,12 +416,13 @@ the full document in each frame and has no block model.
 - The renderer keeps the text layout of a block. The key is the block ID, the
   content, the wrap width, the zoom and the theme.
 - A panel that is not in view does no reader pass for the desktop.
-- The body text size comes from the view width only in four whole-point steps
-  (15 points below 688 points, then 16, 17 and 18 points from 688, 731 and 774
-  points), independent of canvas zoom. The text column is at most 40 em of the
-  body text size (at most 720 points at the automatic size) and is in the
-  center of the panel. The code text is 0.78 em of the body text size, so a
-  code line of 80 characters fits in a column of 40 em.
+- The body text size comes from the view width in four whole-point automatic
+  steps (15 points below 688 points, then 16, 17 and 18 points from 688, 731
+  and 774 points) multiplied by the per-panel text size factor (80 % to 200 %,
+  rounded to half points), independent of canvas zoom. The text column is at
+  most 40 em of the body text size (at most 720 points at the automatic size)
+  and is in the center of the panel. The code text is 0.78 em of the body text
+  size, so a code line of 80 characters fits in a column of 40 em.
 - Ordered lists widen their marker column to fit multi-digit numbers (`10.`,
   `100.`) with a fixed clear gap after the period while 1-digit lists keep the
   default indent. Colored OSC 8 hyperlinks stay proportional prose links

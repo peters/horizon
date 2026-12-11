@@ -11,8 +11,8 @@ use crate::transcript::PanelTranscript;
 use crate::workspace::WorkspaceId;
 
 use super::super::{
-    CloudWait, DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, DEFAULT_PANEL_SIZE, Panel, PanelId, PanelKind, PanelLayout,
-    PanelOptions, PanelResume, PanelView,
+    CloudWait, ConversationTextSize, DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, DEFAULT_PANEL_SIZE, Panel, PanelId,
+    PanelKind, PanelLayout, PanelOptions, PanelResume, PanelView,
 };
 use super::{
     ResolvedTerminalLaunch, current_unix_millis, default_shell, kitty_keyboard_for_kind,
@@ -26,6 +26,7 @@ struct TerminalPanelBuildArgs {
     title: String,
     kind: PanelKind,
     view_override: Option<PanelView>,
+    conversation_text_size: Option<ConversationTextSize>,
     resume: PanelResume,
     work_resume: crate::agent_work::ResumePolicy,
     position: Option<[f32; 2]>,
@@ -112,6 +113,7 @@ pub(in crate::panel) fn placeholder_panel(
         cols,
         kind,
         view,
+        text_size,
         resume,
         work_resume,
         position,
@@ -146,6 +148,8 @@ pub(in crate::panel) fn placeholder_panel(
             title,
             kind,
             view_override: view.filter(|_| kind.conversation_agent_kind().is_some()),
+            conversation_text_size: text_size
+                .filter(|size| !size.is_auto() && kind.conversation_agent_kind().is_some()),
             resume,
             work_resume,
             position,
@@ -219,6 +223,7 @@ pub(super) fn waiting_terminal_panel(
         cols,
         kind,
         view,
+        text_size,
         resume,
         work_resume,
         position,
@@ -247,6 +252,8 @@ pub(super) fn waiting_terminal_panel(
             title,
             kind,
             view_override: view.filter(|_| kind.conversation_agent_kind().is_some()),
+            conversation_text_size: text_size
+                .filter(|size| !size.is_auto() && kind.conversation_agent_kind().is_some()),
             resume,
             work_resume,
             position,
@@ -351,6 +358,7 @@ pub(super) fn spawn_terminal(
         cols,
         kind,
         view,
+        text_size,
         resume,
         work_resume,
         position,
@@ -400,6 +408,7 @@ pub(super) fn spawn_terminal(
         title,
         kind,
         view_override: view.filter(|_| kind.conversation_agent_kind().is_some()),
+        conversation_text_size: text_size.filter(|size| !size.is_auto() && kind.conversation_agent_kind().is_some()),
         resume,
         work_resume,
         position,
@@ -655,6 +664,7 @@ fn build_terminal_panel(
         title,
         kind,
         view_override,
+        conversation_text_size,
         resume,
         work_resume,
         position,
@@ -712,6 +722,7 @@ fn build_terminal_panel(
         starting: false,
         conversation: super::super::conversation::ConversationSource::new(id, kind),
         view_override,
+        conversation_text_size,
         conversation_view_entered: false,
     }
 }

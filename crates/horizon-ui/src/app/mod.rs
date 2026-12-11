@@ -241,6 +241,8 @@ pub struct PanelRenderCaches {
     pub(in crate::app) brief_galleys: panels::PanelBriefGalleyCache,
     pub(in crate::app) view_toggle_galleys: panel_chrome::ViewToggleGalleyCache,
     pub(in crate::app) head_label_widths: panel_chrome::HeadLabelWidths,
+    pub(in crate::app) text_size_widths: panel_chrome::TextSizeLabelWidthCache,
+    pub(in crate::app) open_text_size_menu: Option<panel_chrome::OpenTextSizeMenu>,
 }
 
 #[allow(clippy::struct_excessive_bools)]

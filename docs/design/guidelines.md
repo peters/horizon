@@ -867,7 +867,9 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   `FG_SOFT` inactive) with a 2 px accent segment on the hairline matching the
   active word width and a 15 px vertex-colored glow mesh beneath it (44 px
   wider than the word, 20 percent alpha at top center falling to 0). The tools
-  cluster (plain JetBrains Mono 10.5 `FG_DIM` history readout, on Linux the
+  cluster (plain JetBrains Mono 10.5 `FG_DIM` history readout, the row-2 Text
+  size tool while Conversation view shows with label `Auto` or `<N> %` plus
+  chevron at width 420 or more and compact `Aa` below 420, on Linux the
   Cast glyph plus word `Cast` at width 420 or more and glyph-only below 420,
   and the Details three-dot glyph plus word `Details` at width 420 or more and
   glyph-only below 420) sits right-aligned in row 2, or in row 1 left of the
@@ -894,9 +896,11 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   word, while the status stays visible.
 - Panel Details tool and drawer: every panel head includes a plain `Details`
   tool (14 px three-dot glyph plus Inter 12.5 `Details` at width 420 or more,
-  glyph-only below 420) to the right of History and (on Linux) Cast. When space
-  runs out, History drops first, Cast drops next, and the Details glyph drops
-  last while status and close stay visible. While the drawer is open, the tool
+  glyph-only below 420) to the right of History, Text size (in row 2 while
+  Conversation view shows), and (on Linux) Cast. When space runs out, History
+  drops first, Text size drops next, Cast drops after that, and the Details
+  glyph drops last while status and close stay visible. While the drawer is
+  open, the tool
   uses `ACCENT`. At most one drawer is open on the board; opening it focuses
   the panel and `Escape` closes it. The drawer sits directly below the head over
   the panel body without changing the body rectangle or PTY size. It uses a

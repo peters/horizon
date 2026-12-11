@@ -39,6 +39,7 @@ impl HorizonApp {
             self.panel_render_caches.terminal_grid_cache.clear();
             self.panel_render_caches.view_toggle_galleys.invalidate();
             self.panel_render_caches.head_label_widths.invalidate();
+            self.panel_render_caches.text_size_widths.invalidate();
             self.canvas_grid_cache = CanvasGridCache::default();
             self.canvas_backdrop_cache.forget();
             for detached in self.detached_workspaces.values_mut() {

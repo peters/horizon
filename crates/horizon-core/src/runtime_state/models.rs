@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::board::WorkspaceLayout;
 use crate::config::{Config, TerminalConfig, WindowConfig, WorkspaceConfig};
 use crate::error::{Error, Result};
-use crate::panel::{PanelKind, PanelOptions, PanelResume, PanelView};
+use crate::panel::{ConversationTextSize, PanelKind, PanelOptions, PanelResume, PanelView};
 use crate::place::{WorkspacePlace, extract_managed_tmux_session};
 use crate::ssh::SshConnection;
 
@@ -220,6 +220,9 @@ pub struct PanelState {
     /// runtime snapshots migrate cleanly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view: Option<PanelView>,
+    /// Explicit Conversation text size percent for an agent panel; omitted at Auto.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_size: Option<u16>,
     pub command: Option<String>,
     pub args: Vec<String>,
     pub cwd: Option<String>,
@@ -313,6 +316,7 @@ impl PanelState {
             name_is_custom: Some(!panel.name.is_empty()),
             kind: panel.kind,
             view: None,
+            text_size: None,
             command: command.clone(),
             args: args.clone(),
             cwd: cwd.clone(),
@@ -384,6 +388,10 @@ impl PanelState {
             cols: self.cols,
             kind: self.kind,
             view: self.view,
+            text_size: self
+                .text_size
+                .map(ConversationTextSize::from_percent)
+                .filter(|size| !size.is_auto()),
             resume: self.resume.clone(),
             work_resume: self.work_resume.clone(),
             position: self.position,
@@ -430,6 +438,7 @@ impl Default for PanelState {
             name_is_custom: None,
             kind: PanelKind::default(),
             view: None,
+            text_size: None,
             command: None,
             args: Vec::new(),
             cwd: None,

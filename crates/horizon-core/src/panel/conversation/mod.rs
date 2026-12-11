@@ -20,6 +20,7 @@ mod scroll_tracker;
 mod source;
 pub mod stop_guard;
 pub mod stop_recovery;
+mod text_size;
 mod worker;
 pub mod write_machine;
 
@@ -56,6 +57,36 @@ impl Panel {
     #[must_use]
     pub const fn view_override(&self) -> Option<PanelView> {
         self.view_override
+    }
+
+    /// Per-panel Conversation view text size (defaults to [`ConversationTextSize::AUTO`]).
+    #[must_use]
+    pub const fn conversation_text_size(&self) -> ConversationTextSize {
+        match self.conversation_text_size {
+            Some(size) => size,
+            None => ConversationTextSize::AUTO,
+        }
+    }
+
+    /// Explicit per-panel Conversation text size override for persistence, if not Auto.
+    #[must_use]
+    pub const fn conversation_text_size_override(&self) -> Option<ConversationTextSize> {
+        self.conversation_text_size
+    }
+
+    /// Set the per-panel Conversation view text size for an agent panel.
+    ///
+    /// Stores `None` for Auto (100 %). Returns `true` if the value changed.
+    pub fn set_conversation_text_size(&mut self, size: ConversationTextSize) -> bool {
+        if self.kind.conversation_agent_kind().is_none() {
+            return false;
+        }
+        let next = (!size.is_auto()).then_some(size);
+        if self.conversation_text_size == next {
+            return false;
+        }
+        self.conversation_text_size = next;
+        true
     }
 
     /// Active view for this panel given whether `features.conversation_view` is on.
@@ -320,6 +351,7 @@ pub use stop_guard::{
     InterruptDecision, InterruptPath, OutgoingPanelAction, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, StopGuard,
     active_status_text, classify_interrupt_like_action, decide_interrupt, is_interrupt_like_terminal_bytes,
 };
+pub use text_size::ConversationTextSize;
 pub use worker::{CONVERSATION_WORKER_QUEUE_LIMIT, ConversationWorker, RepaintHook};
 
 pub(crate) use worker::{BuildOutcome, BuildRequest};
