@@ -60,6 +60,7 @@ fn spawn_terminal_with_sent_files(cwd: &std::path::Path) -> Terminal {
         "› [file] empty.txt (0 B)\\r\\n",
         "› [file] bundle.bin (600 KB)\\r\\n",
         "› [file] missing.txt (1 KB)\\r\\n",
+        "› [file] folder.txt (1 KB)\\r\\n",
         "![diagram](diagram.png)\\r\\n'; ",
         "sleep 30"
     );
@@ -233,6 +234,7 @@ struct SentFileIndices {
     empty: u32,
     bundle: u32,
     missing: u32,
+    folder: u32,
     diagram: u32,
 }
 
@@ -307,7 +309,7 @@ fn assert_refusals_and_cancel(
         })
     );
 
-    // NotASentFile, Refused, NotFound, NotAllowed.
+    // NotASentFile, NotFound (missing file and bad epoch), Refused, NotAllowed.
     let h = subscriber
         .request_conversation_file(idx.req(idx.diagram, MAX_CONVERSATION_FILE_BYTES))
         .expect("request diagram");
@@ -316,6 +318,11 @@ fn assert_refusals_and_cancel(
     let h = subscriber
         .request_conversation_file(idx.req(idx.missing, MAX_CONVERSATION_FILE_BYTES))
         .expect("request missing");
+    assert_eq!(collect_transfer(&h), Err(ConversationFileFetchError::NotFound));
+
+    let h = subscriber
+        .request_conversation_file(idx.req(idx.folder, MAX_CONVERSATION_FILE_BYTES))
+        .expect("request folder");
     assert_eq!(collect_transfer(&h), Err(ConversationFileFetchError::Refused));
 
     let mut bad_epoch = idx.req(idx.notes, MAX_CONVERSATION_FILE_BYTES);
@@ -422,6 +429,7 @@ fn sync_conversation_files_end_to_end_transfers_and_refusals() {
         .map(|i| u8::try_from(i % 251).unwrap_or(0))
         .collect();
     std::fs::write(work_dir.join("bundle.bin"), &multi_bytes).expect("write multi");
+    std::fs::create_dir(work_dir.join("folder.txt")).expect("mkdir folder");
     write_png(&work_dir.join("diagram.png"));
 
     let mut cfg = HubConfig::loopback_default(dir.path().join("hub.sqlite"));
@@ -488,6 +496,9 @@ fn sync_conversation_files_end_to_end_transfers_and_refusals() {
             .3,
         missing: find_asset_location(&subscriber, "node-1", "panel-1", "missing.txt")
             .expect("missing")
+            .3,
+        folder: find_asset_location(&subscriber, "node-1", "panel-1", "folder.txt")
+            .expect("folder")
             .3,
         diagram: find_asset_location(&subscriber, "node-1", "panel-1", "diagram.png")
             .expect("diagram")

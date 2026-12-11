@@ -85,8 +85,9 @@ transfer of such a file from a home to an away device.
    Result: The output shows a test for each of these: a file of one chunk at
    the exact size limit, a file of more than one chunk with one ack for each
    chunk, the refusals by document identity, the groups of the refuse list,
-   the refusals by the file checks (refuse list, owner, sizes), the idle and
-   total timeouts, the ends of a transfer (cancel, unsubscribe, reset, new
+   the refusals by the file checks (refuse list, owner, sizes) with the
+   `NotFound` answer for a file that is not there, the idle and total
+   timeouts, the ends of a transfer (cancel, unsubscribe, reset, new
    stream epoch, rate limit), a file that changes size between chunks, a home
    that sends no chunk without a request, and a request on a hub connection
    with and without the capability.
