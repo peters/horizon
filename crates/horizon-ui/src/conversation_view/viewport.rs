@@ -75,6 +75,23 @@ impl ConversationView {
         );
     }
 
+    fn paint_find_marks(
+        &self,
+        ui: &Ui,
+        scroll_rect: Rect,
+        find_marks: Option<ScrollbarFindMarks<'_>>,
+        scroll_pad_top: f32,
+        content_height: f32,
+    ) {
+        let Some(marks) = find_marks else {
+            return;
+        };
+        let loaded_origin_y = self.virtual_list.loaded_origin_y(scroll_pad_top);
+        paint_scrollbar_find_marks(ui, scroll_rect, marks, loaded_origin_y, content_height, |block_id| {
+            self.virtual_list.slot_y_start(block_id)
+        });
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn run_scroll_viewport_pass(
         &mut self,
@@ -174,17 +191,13 @@ impl ConversationView {
         let scroll_area_id = scroll_out.inner.id;
         self.last_scroll_area_id = Some(scroll_area_id);
         let actual_content_height = scroll_out.inner.content_size.y;
-        if let Some(marks) = find_marks {
-            let loaded_origin_y = self.virtual_list.loaded_origin_y(metrics.scroll_pad_top);
-            paint_scrollbar_find_marks(
-                ui,
-                scroll_rect,
-                marks,
-                loaded_origin_y,
-                actual_content_height,
-                |block_id| self.virtual_list.slot_y_start(block_id),
-            );
-        }
+        self.paint_find_marks(
+            ui,
+            scroll_rect,
+            find_marks,
+            metrics.scroll_pad_top,
+            actual_content_height,
+        );
         let scrollbar_interacted = options.pointer_interactive
             && (self.virtual_list.is_animating() || self.virtual_list.applied_scroll_to_bottom_this_frame())
             && vertical_scrollbar_interacted(ui, scroll_area_id);
