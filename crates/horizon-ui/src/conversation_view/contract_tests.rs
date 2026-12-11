@@ -148,22 +148,53 @@ fn find_text_rect(shapes: &[ClippedShape], needle: &str) -> Option<Rect> {
         .map(|(rect, _)| rect)
 }
 
-#[test]
-fn column_width_is_capped_at_40_em_and_720_at_auto_size_and_centered() {
-    let _guard = with_theme(ResolvedTheme::Dark);
-    let doc = ConversationDocument {
+fn doc_with_blocks(blocks: Vec<Block>) -> ConversationDocument {
+    ConversationDocument {
         has_conversation_form: true,
-        blocks: vec![Block {
-            id: BlockId::new(1),
-            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain(
-                "Long reading line that fills the centered conversation column across narrow and wide viewports.",
-            )])]),
-        }],
+        blocks,
         status: None,
         revision: 1,
         agent_sent_files: Vec::new(),
         permission_prompt: None,
-    };
+    }
+}
+
+fn run_borderless(
+    ctx: &Context,
+    size: Vec2,
+    view: &mut ConversationView,
+    doc: &ConversationDocument,
+    options: ConversationViewOptions,
+) -> FrameResult {
+    let mut output = ConversationViewOutput::default();
+    let full = ctx
+        .run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                ..RawInput::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                    output = view.show(ui, doc, options);
+                });
+            },
+        )
+        .discard_textures();
+    FrameResult {
+        output,
+        shapes: full.shapes,
+    }
+}
+
+#[test]
+fn column_width_is_capped_at_40_em_and_720_at_auto_size_and_centered() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let doc = doc_with_blocks(vec![Block {
+        id: BlockId::new(1),
+        body: BlockBody::Agent(vec![Node::Paragraph(vec![plain(
+            "Long reading line that fills the centered conversation column across narrow and wide viewports.",
+        )])]),
+    }]);
 
     for width in [476.0_f32, 600.0, 700.0, 740.0, 936.0, 1280.0, 1920.0, 2000.0, 2560.0] {
         for zoom in [0.75_f32, 1.0, 1.5] {
@@ -173,20 +204,7 @@ fn column_width_is_capped_at_40_em_and_720_at_auto_size_and_centered() {
                 zoom,
                 ..ConversationViewOptions::default()
             };
-            let mut out = ConversationViewOutput::default();
-            let _ = ctx
-                .run_ui(
-                    RawInput {
-                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 900.0))),
-                        ..RawInput::default()
-                    },
-                    |ui| {
-                        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-                            out = view.show(ui, &doc, options);
-                        });
-                    },
-                )
-                .discard_textures();
+            let out = run_borderless(&ctx, Vec2::new(width, 900.0), &mut view, &doc, options).output;
             assert!(out.visible_block_count > 0);
 
             let layout = view.last_layout();
@@ -232,17 +250,10 @@ fn column_width_is_capped_at_40_em_and_720_at_auto_size_and_centered() {
 #[test]
 fn auto_body_size_follows_view_width_steps_and_ignores_canvas_zoom() {
     let _guard = with_theme(ResolvedTheme::Dark);
-    let doc = ConversationDocument {
-        has_conversation_form: true,
-        blocks: vec![Block {
-            id: BlockId::new(1),
-            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain("Automatic body size probe line.")])]),
-        }],
-        status: None,
-        revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
-    };
+    let doc = doc_with_blocks(vec![Block {
+        id: BlockId::new(1),
+        body: BlockBody::Agent(vec![Node::Paragraph(vec![plain("Automatic body size probe line.")])]),
+    }]);
 
     let find_probe_font_size = |shapes: &[ClippedShape]| -> f32 {
         fn visit(shape: &Shape) -> Option<f32> {
@@ -316,14 +327,7 @@ fn panel_resize_from_600_to_900_keeps_first_visible_block() {
             ))])]),
         })
         .collect();
-    let doc = ConversationDocument {
-        has_conversation_form: true,
-        blocks,
-        status: None,
-        revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
-    };
+    let doc = doc_with_blocks(blocks);
 
     let mut view = ConversationView::new(102);
     let options = ConversationViewOptions::default();
@@ -351,55 +355,33 @@ fn panel_resize_from_600_to_900_keeps_first_visible_block() {
 fn resizing_wide_panel_above_774_does_zero_text_layout() {
     let _guard = with_theme(ResolvedTheme::Dark);
     let ctx = test_ctx();
-    let doc = ConversationDocument {
-        has_conversation_form: true,
-        blocks: vec![
-            Block {
-                id: BlockId::new(1),
-                body: BlockBody::Person(vec![Node::Paragraph(vec![plain("Check wide panel resize cost.")])]),
-            },
-            Block {
-                id: BlockId::new(2),
-                body: BlockBody::Agent(vec![
-                    Node::Heading {
-                        level: 2,
-                        text: vec![plain("Wide resize check")],
-                    },
-                    Node::Paragraph(vec![plain(
-                        "A panel wider than 774 points keeps an 18 point body and a 720 point column.",
-                    )]),
-                ]),
-            },
-        ],
-        status: None,
-        revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
-    };
+    let doc = doc_with_blocks(vec![
+        Block {
+            id: BlockId::new(1),
+            body: BlockBody::Person(vec![Node::Paragraph(vec![plain("Check wide panel resize cost.")])]),
+        },
+        Block {
+            id: BlockId::new(2),
+            body: BlockBody::Agent(vec![
+                Node::Heading {
+                    level: 2,
+                    text: vec![plain("Wide resize check")],
+                },
+                Node::Paragraph(vec![plain(
+                    "A panel wider than 774 points keeps an 18 point body and a 720 point column.",
+                )]),
+            ]),
+        },
+    ]);
 
     let mut view = ConversationView::new(103);
     let options = ConversationViewOptions::default();
-    let run_borderless = |view: &mut ConversationView, width: f32| {
-        let _ = ctx
-            .run_ui(
-                RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 600.0))),
-                    ..RawInput::default()
-                },
-                |ui| {
-                    egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-                        let _ = view.show(ui, &doc, options);
-                    });
-                },
-            )
-            .discard_textures();
-    };
-    run_borderless(&mut view, 936.0);
-    run_borderless(&mut view, 936.0);
+    let _ = run_borderless(&ctx, Vec2::new(936.0, 600.0), &mut view, &doc, options);
+    let _ = run_borderless(&ctx, Vec2::new(936.0, 600.0), &mut view, &doc, options);
     view.reset_layout_stats();
 
     for width in [1000.0_f32, 1280.0, 1816.0, 800.0, 774.0] {
-        run_borderless(&mut view, width);
+        let _ = run_borderless(&ctx, Vec2::new(width, 600.0), &mut view, &doc, options);
         assert_eq!(
             view.last_frame_shaped_galleys(),
             0,
@@ -583,9 +565,8 @@ fn tail_follow_scroll_stay_and_jump_to_live_button() {
     let size = Vec2::new(900.0, 300.0);
     let options = ConversationViewOptions::default();
 
-    let mut doc = ConversationDocument {
-        has_conversation_form: true,
-        blocks: (0..40)
+    let mut doc = doc_with_blocks(
+        (0..40)
             .map(|i| Block {
                 id: BlockId::new(i),
                 body: BlockBody::Agent(vec![Node::Paragraph(vec![plain(&format!(
@@ -593,11 +574,7 @@ fn tail_follow_scroll_stay_and_jump_to_live_button() {
                 ))])]),
             })
             .collect(),
-        status: None,
-        revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
-    };
+    );
 
     // Initial tail-follow: stays at bottom and hides Jump to live.
     let _ = run_frame_with_events(&ctx, size, Vec::new(), &mut view, &doc, options);
@@ -690,22 +667,15 @@ fn clicking_https_link_emits_action_and_non_https_link_does_not() {
     let size = Vec2::new(1280.0, 900.0);
     let options = ConversationViewOptions::default();
 
-    let doc = ConversationDocument {
-        has_conversation_form: true,
-        blocks: vec![Block {
-            id: BlockId::new(1),
-            body: BlockBody::Agent(vec![
-                Node::Paragraph(vec![linked("Safe docs link", "https://example.com/pull/412")]),
-                Node::Paragraph(vec![linked("Bad file link", "file:///etc/passwd")]),
-                Node::Paragraph(vec![linked("Bad script link", "javascript:alert(1)")]),
-                Node::Paragraph(vec![linked("Bad http link", "http://example.com/insecure")]),
-            ]),
-        }],
-        status: None,
-        revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
-    };
+    let doc = doc_with_blocks(vec![Block {
+        id: BlockId::new(1),
+        body: BlockBody::Agent(vec![
+            Node::Paragraph(vec![linked("Safe docs link", "https://example.com/pull/412")]),
+            Node::Paragraph(vec![linked("Bad file link", "file:///etc/passwd")]),
+            Node::Paragraph(vec![linked("Bad script link", "javascript:alert(1)")]),
+            Node::Paragraph(vec![linked("Bad http link", "http://example.com/insecure")]),
+        ]),
+    }]);
 
     // Rendering without a click emits no link action.
     let initial = run_frame_with_events(&ctx, size, Vec::new(), &mut view, &doc, options);
@@ -917,44 +887,32 @@ fn unlabeled_code_block_omits_text_header_and_paints_sgr_tokens() {
     let _guard = with_theme(ResolvedTheme::Dark);
     let ctx = test_ctx();
     let code = "for x in items:\n    print(\"ok\")";
-    let doc = ConversationDocument {
-        has_conversation_form: true,
-        blocks: vec![Block {
-            id: BlockId::new(1),
-            body: BlockBody::Agent(vec![Node::Code {
-                language: None,
-                text: code.to_owned(),
-                tokens: vec![
-                    CodeToken {
-                        range: 0..3,
-                        class: TokenClass::Keyword,
-                    },
-                    CodeToken {
-                        range: 20..25,
-                        class: TokenClass::Function,
-                    },
-                ],
-            }]),
-        }],
-        status: None,
-        revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
-    };
+    let doc = doc_with_blocks(vec![Block {
+        id: BlockId::new(1),
+        body: BlockBody::Agent(vec![Node::Code {
+            language: None,
+            text: code.to_owned(),
+            tokens: vec![
+                CodeToken {
+                    range: 0..3,
+                    class: TokenClass::Keyword,
+                },
+                CodeToken {
+                    range: 20..25,
+                    class: TokenClass::Function,
+                },
+            ],
+        }]),
+    }]);
     let mut view = ConversationView::new(73);
-    let output = ctx
-        .run_ui(
-            RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 320.0))),
-                ..RawInput::default()
-            },
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let _ = view.show(ui, &doc, ConversationViewOptions::default());
-                });
-            },
-        )
-        .discard_textures();
+    let output = run_frame_with_events(
+        &ctx,
+        Vec2::new(640.0, 320.0),
+        Vec::new(),
+        &mut view,
+        &doc,
+        ConversationViewOptions::default(),
+    );
     assert!(
         find_text_rect(&output.shapes, "TEXT").is_none(),
         "unlabeled code block must not paint a loud TEXT header"
@@ -974,22 +932,14 @@ fn code_block_fits_80_character_line_without_horizontal_scroll_in_40_em_column()
     let _guard = with_theme(ResolvedTheme::Dark);
     let line80 = "// 01234567890123456789012345678901234567890123456789012345678901234567890123456";
     assert_eq!(line80.len(), 80);
-    let code = format!("fn check() {{\n{line80}\n}}");
-    let doc = ConversationDocument {
-        has_conversation_form: true,
-        blocks: vec![Block {
-            id: BlockId::new(1),
-            body: BlockBody::Agent(vec![Node::Code {
-                language: Some("rust".to_owned()),
-                text: code,
-                tokens: Vec::new(),
-            }]),
-        }],
-        status: None,
-        revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
-    };
+    let doc = doc_with_blocks(vec![Block {
+        id: BlockId::new(1),
+        body: BlockBody::Agent(vec![Node::Code {
+            language: Some("rust".to_owned()),
+            text: format!("fn check() {{\n{line80}\n}}"),
+            tokens: Vec::new(),
+        }]),
+    }]);
 
     fn find_code_galley_and_clip(shapes: &[ClippedShape], needle: &str) -> Option<(f32, f32)> {
         fn visit(shape: &Shape, needle: &str) -> Option<f32> {
@@ -1008,21 +958,15 @@ fn code_block_fits_80_character_line_without_horizontal_scroll_in_40_em_column()
     for width in [645.0_f32, 688.0, 731.0, 774.0, 936.0] {
         let ctx = test_ctx();
         let mut view = ConversationView::new(108);
-        let full = ctx
-            .run_ui(
-                RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 400.0))),
-                    ..RawInput::default()
-                },
-                |ui| {
-                    egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-                        let _ = view.show(ui, &doc, ConversationViewOptions::default());
-                    });
-                },
-            )
-            .discard_textures();
+        let frame = run_borderless(
+            &ctx,
+            Vec2::new(width, 400.0),
+            &mut view,
+            &doc,
+            ConversationViewOptions::default(),
+        );
         let (galley_w, clip_w) =
-            find_code_galley_and_clip(&full.shapes, line80).expect("painted 80-character code line");
+            find_code_galley_and_clip(&frame.shapes, line80).expect("painted 80-character code line");
         if galley_w > clip_w + 0.5 {
             failures.push(format!(
                 "width={width}: galley_w={galley_w:.3} > clip_w={clip_w:.3} + 0.5"
