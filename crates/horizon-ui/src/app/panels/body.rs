@@ -26,6 +26,7 @@ use super::super::shortcut_inventory::{global_shortcut_bindings, ssh_reconnect_s
 use super::conversation_body::{
     ConversationBodyOutcome, ConversationEmbedOpener, PanelConversationImageCache, show_conversation_body,
 };
+use super::conversation_why::WhyGoalFrame;
 use super::layout::panel_content_layout;
 use super::session_rebind::session_picker_panel;
 
@@ -81,7 +82,8 @@ pub(super) struct ConversationBodyContext<'a> {
     pub(super) repaint_hook: &'a RepaintHook,
     pub(super) pending_actions: &'a mut Option<PendingComposerFrameActions>,
     pub(super) frame_index: u64,
-    pub(super) why_strip_enabled: bool,
+    pub(super) why_goal: WhyGoalFrame,
+    pub(super) started_with: Option<&'a str>,
     pub(super) remote_sync: Option<(&'a horizon_core::sync::SyncSubscriber, &'a str, &'a str)>,
 }
 
@@ -171,7 +173,8 @@ pub(super) fn show_panel_body_contents(
                     conv.embed_opener,
                     conv.repaint_hook,
                     conv.frame_index,
-                    conv.why_strip_enabled,
+                    conv.why_goal,
+                    conv.started_with,
                     conv.remote_sync,
                     body_context.terminal_scrollbar_bottom_clearance,
                     body_context.terminal_resize_locked,
@@ -322,16 +325,15 @@ impl HorizonApp {
                 let rect = ui.available_rect_before_wrap();
                 let interactive = !self.host_dialog_open() && session_picker_panel(ui.ctx()).is_none();
                 let layout = panel_content_layout(rect, insets);
-                if let Some(goal_rect) = layout.goal_bar {
-                    self.render_panel_goal_line(ui, panel_id, goal_rect);
-                }
+                let why_goal =
+                    self.prepare_panel_goal_and_why(ui, panel_id, layout.goal_bar, layout.body, insets.goal_height);
                 if let Some(prompt_rect) = layout.prompt_bar {
                     let prompt_bar = self.render_panel_prompt_bar(ui, panel_id, prompt_rect, interactive, 0.0, true);
                     if prompt_bar.consumed_keyboard {
                         self.terminal_keyboard_events.clear();
                     }
                 }
-                let body_rect = layout.body;
+                let body_rect = why_goal.body_rect;
 
                 ui.scope_builder(
                     UiBuilder::new()
@@ -436,7 +438,15 @@ impl HorizonApp {
                                         repaint_hook,
                                         pending_actions: &mut pending_composer_actions,
                                         frame_index: conversation_frame_index,
-                                        why_strip_enabled: self.template_config.features.conversation_why_strip,
+                                        why_goal,
+                                        started_with: Self::panel_brief_by_parts(
+                                            &self.sync,
+                                            &self.attention,
+                                            panel_id,
+                                            &panel.local_id,
+                                        )
+                                        .map(|brief| brief.goal.as_str())
+                                        .filter(|goal| !goal.is_empty()),
                                         remote_sync: remote_sync_sub
                                             .zip(remote_sync_key.as_ref())
                                             .map(|(sub, key)| (sub, key.0.as_str(), key.1.as_str())),

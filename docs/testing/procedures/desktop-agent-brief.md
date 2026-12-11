@@ -53,12 +53,16 @@ reply field for questions) on waiting agent panels.
 
 ### 5.1 BRIEF-01 — Panel Goal line and tooltip
 
-1. Inspect the three agent panels on the canvas.
+1. Inspect the three agent panels on the canvas (in Terminal view, with
+   `features.conversation_why_strip` off, or before a Conversation why summary
+   arrives).
 
    Result: Each panel with a non-empty brief `Goal` shows a single-line `Goal`
    strip directly under its titlebar. Long text truncates with an ellipsis. A
    panel without a brief shows no `Goal` strip and keeps its full terminal
-   height.
+   height. In Conversation view with `features.conversation_why_strip` on and a
+   non-empty why summary, the why strip replaces the `Goal` strip and shows the
+   goal inside the open sheet under `STARTED WITH` (`CV-90`).
 
 2. Hover the pointer over a truncated `Goal` strip.
 

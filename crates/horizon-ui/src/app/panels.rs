@@ -619,9 +619,13 @@ impl HorizonApp {
                     );
                 }
 
-                if let Some(goal_rect) = rects.goal_bar {
-                    self.render_panel_goal_line(ui, panel_id, goal_rect);
-                }
+                let why_goal = self.prepare_panel_goal_and_why(
+                    ui,
+                    panel_id,
+                    rects.goal_bar,
+                    rects.body,
+                    snapshot.insets.goal_height,
+                );
                 if let Some(prompt_rect) = rects.prompt_bar {
                     let right_clearance =
                         resize::grip_canvas_span(rects.panel, self.canvas_view.zoom, rects.head.height) + 4.0;
@@ -650,7 +654,7 @@ impl HorizonApp {
                 let terminal_resize_locked = self.sync.has_active_home_fit_lease(panel_id);
                 ui.scope_builder(
                     UiBuilder::new()
-                        .max_rect(rects.body)
+                        .max_rect(why_goal.body_rect)
                         .layout(Layout::top_down(Align::Min)),
                     |ui| {
                         let mut reconnect_requested = false;
@@ -743,7 +747,15 @@ impl HorizonApp {
                                         repaint_hook,
                                         pending_actions: &mut pending_composer_actions,
                                         frame_index: conversation_frame_index,
-                                        why_strip_enabled: self.template_config.features.conversation_why_strip,
+                                        why_goal,
+                                        started_with: Self::panel_brief_by_parts(
+                                            &self.sync,
+                                            &self.attention,
+                                            panel_id,
+                                            &panel.local_id,
+                                        )
+                                        .map(|brief| brief.goal.as_str())
+                                        .filter(|goal| !goal.is_empty()),
                                         remote_sync: remote_sync_sub
                                             .zip(remote_sync_key.as_ref())
                                             .map(|(sub, key)| (sub, key.0.as_str(), key.1.as_str())),
