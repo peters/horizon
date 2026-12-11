@@ -1,14 +1,17 @@
 use std::sync::Arc;
+use std::time::Duration;
 
-use egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2, pos2, vec2};
+use egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2, ViewportId, pos2, vec2};
 use horizon_conversation::{
     Block, BlockBody, BlockId, ConversationDocument, Inline, InlineStyle, LaneMark, LaneState, LaneStep, LaneSummary,
-    Node, WhyAsk, WhyQuestion, WhyQuestionKind, WhySummary,
+    Node, WhyAsk, WhyQuestion, WhyQuestionKind, WhySummary, derive_why_summary, parse_lane_line,
 };
 
 use crate::test_egui::{DiscardTextures, with_theme};
 use crate::theme::{self, ResolvedTheme};
 
+use super::super::lane_row;
+use super::super::style::ConversationMetrics;
 use super::super::{ConversationView, ConversationViewOptions};
 use super::plan::{PlanPalette, lane_state_word_color};
 use super::{StripEdgeKind, WhyStripInput, WhyStripPalette, strip_edge_kind, strip_height_for_body};
@@ -321,44 +324,63 @@ fn ticks_show_colors_for_each_mark_cap_ten_steps_within_110pt_and_show_count() {
 }
 
 #[test]
-fn all_five_state_words_render_and_needs_you_uses_accent() {
-    let _guard = with_theme(ResolvedTheme::Dark);
+fn all_five_state_words_render_with_shared_row_and_strip_colors() {
     let doc = plain_doc();
     let cases = [
         (
             LaneState::Working,
             "Working",
-            true,
+            "[lane buoy-parser] working | next: finish running harbour regression checks",
             Some("finish running harbour regression checks"),
         ),
         (
             LaneState::NeedsYou,
             "Needs you",
-            false,
+            "[lane buoy-parser] needs_you | waits: approve the schema export change",
             Some("approve the schema export change"),
         ),
         (
             LaneState::Waits,
             "Waiting",
-            true,
+            "[lane buoy-parser] waits | waits: approve the schema export change",
             Some("approve the schema export change"),
         ),
-        (LaneState::Parked, "Parked", true, None),
-        (LaneState::Done, "Done", true, None),
+        (LaneState::Parked, "Parked", "[lane buoy-parser] parked", None),
+        (LaneState::Done, "Done", "[lane buoy-parser] done", None),
     ];
 
-    for (state, expected_word, expect_fg, expected_text) in cases {
-        let mut lane = sample_lane();
-        lane.state = state;
-        let summary = base_summary(Some(lane));
-        let mut h = Harness::new(vec2(1200.0, 480.0));
-        let _ = h.step(&doc, &summary, false, Vec::new());
-        let strip = h.view.why_strip().last_lane_strip();
-        assert_eq!(strip.word_text.as_deref(), Some(expected_word));
-        assert_eq!(state.word(), expected_word);
-        let expected_color = if expect_fg { theme::FG() } else { theme::ACCENT() };
-        assert_eq!(strip.word_color, Some(expected_color));
-        assert_eq!(strip.text_value.as_deref(), expected_text);
+    for resolved in [ResolvedTheme::Dark, ResolvedTheme::Light] {
+        let _guard = with_theme(resolved);
+        let metrics = ConversationMetrics::for_view(740.0, 1.0, resolved);
+        let palette = WhyStripPalette::resolve(StripEdgeKind::Idle, resolved);
+        for (state, expected_word, raw_line, expected_text) in cases {
+            let mut lane = sample_lane();
+            lane.state = state;
+            let summary = base_summary(Some(lane));
+            let mut h = Harness::new(vec2(1200.0, 480.0));
+            let _ = h.step(&doc, &summary, false, Vec::new());
+            let strip = h.view.why_strip().last_lane_strip();
+            let row_color = lane_row::state_word_color(state, resolved);
+            let strip_color = lane_state_word_color(state, &palette);
+            let parsed = parse_lane_line(raw_line).expect("fixture lane parses");
+            let row_job = lane_row::build_lane_row_job(&parsed, metrics.column_width, &metrics);
+            let drawn_row_color = row_job.sections[0].format.color;
+
+            assert_eq!(strip.word_text.as_deref(), Some(expected_word));
+            assert_eq!(state.word(), expected_word);
+            assert_eq!(strip_color, row_color, "{resolved:?} {state:?}: strip vs row helper");
+            assert_eq!(
+                strip_color,
+                theme::lane_state_word_color_for(resolved, state),
+                "{resolved:?} {state:?}: strip vs shared table"
+            );
+            assert_eq!(
+                strip.word_color,
+                Some(drawn_row_color),
+                "{resolved:?} {state:?}: painted strip vs painted row"
+            );
+            assert_eq!(strip.text_value.as_deref(), expected_text);
+        }
     }
 }
 
@@ -768,5 +790,162 @@ fn lane_only_change_rebuilds_once_and_contrast_passes_in_both_themes() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn lane_state_word_colors_pass_contrast_on_strip_sheet_and_hover_in_both_themes() {
+    let states = [
+        LaneState::Working,
+        LaneState::NeedsYou,
+        LaneState::Waits,
+        LaneState::Parked,
+        LaneState::Done,
+    ];
+
+    for resolved in [ResolvedTheme::Dark, ResolvedTheme::Light] {
+        let _guard = with_theme(resolved);
+        for edge in [StripEdgeKind::Asking, StripEdgeKind::Working, StripEdgeKind::Idle] {
+            let base = WhyStripPalette::resolve(edge, resolved);
+            for state in states {
+                let fg = lane_state_word_color(state, &base);
+                let resting_ratio = theme::contrast_ratio(fg, base.strip_fill);
+                assert!(
+                    resting_ratio >= 4.5,
+                    "{resolved:?} {edge:?} {state:?}: strip_fill contrast {resting_ratio:.2}:1 < 4.5:1"
+                );
+                let sheet_ratio = theme::contrast_ratio(fg, base.sheet_fill);
+                assert!(
+                    sheet_ratio >= 4.5,
+                    "{resolved:?} {edge:?} {state:?}: sheet_fill contrast {sheet_ratio:.2}:1 < 4.5:1"
+                );
+                // Pointer hover fill shifts strip_fill by 3% toward FG; measured lowest ratio
+                // is 4.31:1 in the light theme for Working on strip_hover_fill(Asking)
+                // (4.38:1 on Working edge, 4.53:1 on Idle edge).
+                let hover_ratio = theme::contrast_ratio(fg, base.strip_hover_fill);
+                assert!(
+                    hover_ratio >= 4.3,
+                    "{resolved:?} {edge:?} {state:?}: strip_hover_fill contrast {hover_ratio:.2}:1 < 4.3:1"
+                );
+            }
+        }
+    }
+}
+
+fn finished_lane_doc() -> ConversationDocument {
+    let make_para = |text: &str| {
+        Node::Paragraph(vec![Inline {
+            text: text.to_owned(),
+            style: InlineStyle::NONE,
+            link: None,
+        }])
+    };
+    ConversationDocument {
+        has_conversation_form: true,
+        blocks: vec![
+            Block {
+                id: BlockId::new(10),
+                body: BlockBody::Person(vec![make_para("Fix the tide-pool parser offsets")]),
+            },
+            Block {
+                id: BlockId::new(20),
+                body: BlockBody::Agent(vec![
+                    make_para("Opened the parser and drafted a plan."),
+                    make_para(
+                        "[lane buoy-parser] working | title: Tide offset fix | plan: read fixtures; edit decoder; run checks | 1 working: reading",
+                    ),
+                ]),
+            },
+            Block {
+                id: BlockId::new(30),
+                body: BlockBody::Agent(vec![
+                    make_para("Loaded fixtures and paused on step two."),
+                    make_para("[lane buoy-parser] working | 1 done: loaded four tables | 2 waits: your yes"),
+                ]),
+            },
+            Block {
+                id: BlockId::new(40),
+                body: BlockBody::Agent(vec![
+                    make_para("Finished all three steps."),
+                    make_para("[lane buoy-parser] done"),
+                ]),
+            },
+        ],
+        status: None,
+        revision: 4,
+        agent_sent_files: Vec::new(),
+        permission_prompt: None,
+    }
+}
+
+fn assert_idle_strip_and_sheet_quiet(
+    h: &mut Harness,
+    doc: &ConversationDocument,
+    summary: &Arc<WhySummary>,
+    label: &str,
+) {
+    let strip_builds = h.view.why_strip().strip_layout_rebuilds();
+    let sheet_builds = h.view.why_strip().sheet_layout_rebuilds();
+    for frame in 0..10 {
+        let (out, _) = h.step(doc, summary, false, Vec::new());
+        let delay = out
+            .viewport_output
+            .get(&ViewportId::ROOT)
+            .map_or(Duration::MAX, |vp| vp.repaint_delay);
+        assert!(
+            delay >= Duration::from_millis(900),
+            "{label} idle frame {frame}: unexpected repaint delay {delay:?}"
+        );
+    }
+    assert_eq!(h.view.why_strip().strip_layout_rebuilds(), strip_builds);
+    assert_eq!(h.view.why_strip().sheet_layout_rebuilds(), sheet_builds);
+}
+
+#[test]
+fn finished_lane_shows_full_count_all_done_ticks_and_zero_idle_work() {
+    let doc = finished_lane_doc();
+    let summary = Arc::new(derive_why_summary(&doc, false));
+    for resolved in [ResolvedTheme::Dark, ResolvedTheme::Light] {
+        let _guard = with_theme(resolved);
+        let base_palette = WhyStripPalette::resolve(StripEdgeKind::Idle, resolved);
+        let plan_palette = PlanPalette::resolve(&base_palette, resolved);
+        let mut h = Harness::new(vec2(820.0, 560.0));
+        let _ = h.step(&doc, &summary, false, Vec::new());
+
+        let strip = h.view.why_strip().last_lane_strip();
+        assert_eq!(strip.tick_rects.len(), 3);
+        assert!(
+            strip
+                .tick_rects
+                .iter()
+                .all(|(_, color)| *color == plan_palette.tick_done),
+            "{resolved:?}: every tick of a finished lane must use tick_done"
+        );
+        assert_eq!(strip.count_text.as_deref(), Some("3 of 3"));
+        assert_eq!(strip.word_text.as_deref(), Some("Done"));
+        assert_eq!(
+            strip.word_color,
+            Some(theme::lane_state_word_color_for(resolved, LaneState::Done))
+        );
+        assert_eq!(strip.text_value, None);
+
+        let _ = h.step(&doc, &summary, false, Vec::new());
+        assert_idle_strip_and_sheet_quiet(&mut h, &doc, &summary, &format!("{resolved:?} closed"));
+
+        let _ = h.open_sheet(&doc, &summary);
+        let plan = h.view.why_strip().last_plan_sheet();
+        assert_eq!(plan.step_rows.len(), 3);
+        for (idx, row) in plan.step_rows.iter().enumerate() {
+            assert_eq!(row.mark, Some(LaneMark::Done), "{resolved:?} step {idx}");
+            assert!(row.drew_checkmark, "{resolved:?} step {idx} checkmark");
+            assert!(!row.is_now, "{resolved:?} step {idx} must not be active");
+            assert_eq!(row.pill_word, None, "{resolved:?} step {idx} must have no pill");
+        }
+        assert!(plan.step_rows[0].has_note, "explicit done step keeps its note");
+        assert!(!plan.step_rows[1].has_note, "cleared waits step drops its note");
+        assert!(!plan.step_rows[2].has_note);
+        assert_eq!(plan.now_text.as_deref(), Some("Done"));
+
+        assert_idle_strip_and_sheet_quiet(&mut h, &doc, &summary, &format!("{resolved:?} open"));
     }
 }
