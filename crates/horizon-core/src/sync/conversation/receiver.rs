@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Instant;
 
 use horizon_conversation::{AssetRef, Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, Node};
 use horizon_sync_protocol::{
@@ -25,6 +26,8 @@ pub struct RemoteConversationSnapshot {
     pub status: RemoteConversationStatus,
     pub stream_epoch: u64,
     pub needs_resync: bool,
+    pub full_generation: u64,
+    pub unobserved_since: Option<Instant>,
 }
 
 /// Outcome of applying an incremental [`ConversationDelta`] to [`RemoteConversationState`].
@@ -51,6 +54,8 @@ pub struct RemoteConversationState {
     reassembler: ConversationFullReassembler,
     total_embeds: usize,
     needs_resync: bool,
+    full_generation: u64,
+    unobserved_since: Option<Instant>,
 }
 
 impl Default for RemoteConversationState {
@@ -69,6 +74,8 @@ impl RemoteConversationState {
             reassembler: ConversationFullReassembler::new(),
             total_embeds: 0,
             needs_resync: false,
+            full_generation: 0,
+            unobserved_since: None,
         }
     }
 
@@ -79,6 +86,8 @@ impl RemoteConversationState {
             status: self.status.clone(),
             stream_epoch: self.stream_epoch.unwrap_or(0),
             needs_resync: self.needs_resync,
+            full_generation: self.full_generation,
+            unobserved_since: self.unobserved_since,
         }
     }
 
@@ -140,6 +149,20 @@ impl RemoteConversationState {
     #[must_use]
     pub fn buffered_blocks(&self) -> usize {
         self.reassembler.buffered_blocks()
+    }
+
+    /// Record the arrival time of the oldest accepted revision not yet observed by the view.
+    pub fn note_applied(&mut self, now: Instant) {
+        if self.unobserved_since.is_none() {
+            self.unobserved_since = Some(now);
+        }
+    }
+
+    /// Clear `unobserved_since` only when the held document still matches `(stream_epoch, revision)`.
+    pub fn mark_observed(&mut self, stream_epoch: u64, revision: u64) {
+        if self.stream_epoch() == stream_epoch && self.last_revision() == revision {
+            self.unobserved_since = None;
+        }
     }
 
     /// Discard any in-progress multi-chunk full-document assembly without disturbing the
@@ -217,6 +240,7 @@ impl RemoteConversationState {
         self.stream_epoch = Some(stream_epoch);
         self.status = RemoteConversationStatus::Document(Arc::new(doc));
         self.needs_resync = false;
+        self.full_generation = self.full_generation.saturating_add(1);
         Ok(true)
     }
 
@@ -325,6 +349,7 @@ impl RemoteConversationState {
         self.stream_epoch = None;
         self.total_embeds = 0;
         self.needs_resync = false;
+        self.unobserved_since = None;
         self.status = RemoteConversationStatus::Fallback(reason);
     }
 }
@@ -1207,5 +1232,80 @@ mod tests {
             resolve_asset(&away_doc.agent_sent_files[0], &roots),
             Err(AssetResolveError::OutsideAllowedRoots)
         );
+    }
+
+    #[test]
+    fn receiver_tracks_full_generation_and_observation_timestamps() {
+        use std::time::Duration;
+
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_secs(1);
+        let t2 = t0 + Duration::from_secs(2);
+
+        let mut rx = RemoteConversationState::new();
+        let initial = rx.snapshot();
+        assert_eq!(initial.full_generation, 0);
+        assert_eq!(initial.unobserved_since, None);
+
+        let doc_r2 = ConversationDocument {
+            has_conversation_form: true,
+            blocks: vec![],
+            status: None,
+            revision: 2,
+            agent_sent_files: Vec::new(),
+            permission_prompt: None,
+        };
+        let chunks_r2 = conversation_full_chunks_from_document("n1", "p1", 0, 10, &doc_r2).expect("chunks r2");
+        assert!(rx.apply_full(chunks_r2[0].clone()).expect("apply full r2"));
+        rx.note_applied(t0);
+        let snap = rx.snapshot();
+        assert_eq!(snap.full_generation, 1);
+        assert_eq!(snap.unobserved_since, Some(t0));
+
+        // Duplicate / stale full of the same epoch is dropped and does not raise full_generation.
+        let doc_r1 = ConversationDocument {
+            revision: 1,
+            ..doc_r2.clone()
+        };
+        let chunks_r1 = conversation_full_chunks_from_document("n1", "p1", 0, 10, &doc_r1).expect("chunks r1");
+        assert!(!rx.apply_full(chunks_r1[0].clone()).expect("stale full"));
+        assert!(!rx.apply_full(chunks_r2[0].clone()).expect("dup full"));
+        assert_eq!(rx.snapshot().full_generation, 1);
+
+        // note_applied keeps the oldest unobserved timestamp until observed.
+        let delta_r3 = ConversationDelta {
+            node_id: "n1".into(),
+            panel_id: "p1".into(),
+            subscriber_id: 0,
+            base_revision: 2,
+            revision: 3,
+            removed_block_ids: Vec::new(),
+            upsert_blocks: Vec::new(),
+            status: None,
+            stream_epoch: 10,
+            agent_sent_files: None,
+            ..Default::default()
+        };
+        assert_eq!(rx.apply_delta(delta_r3).expect("delta r3"), DeltaApplyOutcome::Applied);
+        rx.note_applied(t1);
+        let snap = rx.snapshot();
+        assert_eq!(snap.full_generation, 1);
+        assert_eq!(snap.unobserved_since, Some(t0));
+
+        // mark_observed ignores mismatched epoch or revision and clears only on exact match.
+        rx.mark_observed(9, 3);
+        assert_eq!(rx.snapshot().unobserved_since, Some(t0));
+        rx.mark_observed(10, 2);
+        assert_eq!(rx.snapshot().unobserved_since, Some(t0));
+        rx.mark_observed(10, 3);
+        assert_eq!(rx.snapshot().unobserved_since, None);
+
+        // Next accepted full (new epoch or higher revision) raises full_generation and sets a fresh timestamp.
+        let chunks_ep11 = conversation_full_chunks_from_document("n1", "p1", 0, 11, &doc_r1).expect("chunks ep11");
+        assert!(rx.apply_full(chunks_ep11[0].clone()).expect("apply full ep11"));
+        rx.note_applied(t2);
+        let snap = rx.snapshot();
+        assert_eq!(snap.full_generation, 2);
+        assert_eq!(snap.unobserved_since, Some(t2));
     }
 }
