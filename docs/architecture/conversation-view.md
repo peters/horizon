@@ -713,9 +713,11 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   (`started_with_place`) decides where the goal appears: `Hidden` when empty or
   equal to the newest ask, `Ask(i)` (`i >= 1`, oldest match wins) when it
   matches an earlier ask after whitespace removal, dropping one trailing `…`,
-  and exact or 16-character prefix comparison (expanding non-whitespace
-  deceptive characters so raw brief format characters match escaped ask text),
-  or `Standalone` when no ask matches. The `STARTED WITH` heading sits at the
+  and exact comparison, or 16-character prefix comparison only when the shorter
+  text ended in that `…` (expanding non-whitespace deceptive characters so raw
+  brief format characters match escaped ask text), or `Standalone` when no ask
+  matches. A goal that is only the start of a longer, different ask does not
+  match. The `STARTED WITH` heading sits at the
   top of the left column above `WHY` with the same heading typography as
   `EARLIER IN THIS SESSION` and natural wrapping to at most 2 lines with `…`
   when cut. For `Ask(i)`, the earlier list omits row `i - 1` (and omits its

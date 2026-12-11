@@ -10,7 +10,7 @@ use crate::model::is_deceptive_display_char;
 use crate::why::{WHY_ASK_MAX_CHARS, WhySummary, sanitize_and_bound};
 
 /// Minimum non-whitespace character count required for a prefix match when one
-/// text was truncated to a shorter bound than the other.
+/// text was cut to a shorter bound than the other (the cut side ends in `…`).
 const MIN_PREFIX_MATCH_CHARS: usize = 16;
 
 /// Trailing horizontal ellipsis character appended by brief and ask bounds.
@@ -67,8 +67,9 @@ fn has_non_whitespace(text: &str) -> bool {
 /// `…` from each side, without allocating.
 ///
 /// Two texts match when their normalised character streams are equal, or when
-/// the shorter stream has at least [`MIN_PREFIX_MATCH_CHARS`] characters and
-/// the longer stream starts with it.
+/// the shorter stream was cut (it ended in the dropped `…`), has at least
+/// [`MIN_PREFIX_MATCH_CHARS`] characters and the longer stream starts with it.
+/// A text that is only the start of a longer, different message does not match.
 fn is_same_message(a: &str, b: &str) -> bool {
     if !has_non_whitespace(a) || !has_non_whitespace(b) {
         return false;
@@ -86,7 +87,8 @@ fn is_same_message(a: &str, b: &str) -> bool {
                 matched += 1;
             }
             (None, None) => return true,
-            (Some(_), None) | (None, Some(_)) => return matched >= MIN_PREFIX_MATCH_CHARS,
+            (None, Some(_)) => return iter_a.dropped_ellipsis && matched >= MIN_PREFIX_MATCH_CHARS,
+            (Some(_), None) => return iter_b.dropped_ellipsis && matched >= MIN_PREFIX_MATCH_CHARS,
         }
     }
 }
@@ -96,13 +98,15 @@ fn is_same_message(a: &str, b: &str) -> bool {
 /// - expands any remaining [`is_deceptive_display_char`] into its visible
 ///   `\xNN` or `\u{XXXX}` escape so raw bidi or control characters from a
 ///   brief match escaped ask text, and
-/// - drops at most one trailing `…` at the end of the stream.
+/// - drops at most one trailing `…` at the end of the stream and records that
+///   in `dropped_ellipsis` (the mark of a text that a bound cut short).
 struct NormalizedChars<'a> {
     chars: std::str::Chars<'a>,
     escape_buf: [u8; 16],
     escape_pos: usize,
     escape_len: usize,
     pending: Option<char>,
+    dropped_ellipsis: bool,
 }
 
 impl<'a> NormalizedChars<'a> {
@@ -113,6 +117,7 @@ impl<'a> NormalizedChars<'a> {
             escape_pos: 0,
             escape_len: 0,
             pending: None,
+            dropped_ellipsis: false,
         };
         iter.pending = iter.next_raw();
         iter
@@ -179,6 +184,7 @@ impl Iterator for NormalizedChars<'_> {
         let lookahead = self.next_raw();
         self.pending = lookahead;
         if lookahead.is_none() && current == ELLIPSIS {
+            self.dropped_ellipsis = true;
             return None;
         }
         Some(current)
@@ -311,13 +317,39 @@ mod tests {
             StartedWith::Standalone
         );
         assert_eq!(started_with_place(&summary, "0123456789abcde"), StartedWith::Standalone);
-        // 16 non-whitespace chars: meets the prefix threshold.
+        // 16 non-whitespace chars with the cut mark: meets the prefix threshold.
         assert_eq!(started_with_place(&summary, "0123456789abcdef…"), StartedWith::Ask(1));
-        assert_eq!(started_with_place(&summary, "0123456789abcdef"), StartedWith::Ask(1));
+        // The same 16 chars without the cut mark is a different, shorter message.
+        assert_eq!(
+            started_with_place(&summary, "0123456789abcdef"),
+            StartedWith::Standalone
+        );
         // Short exact match still succeeds below 16 chars.
         let exact_short = summary_with_asks(&["Latest", "Fix offset"]);
         assert_eq!(started_with_place(&exact_short, "Fix offset"), StartedWith::Ask(1));
         assert_eq!(started_with_place(&exact_short, "Fix"), StartedWith::Standalone);
+    }
+
+    #[test]
+    fn uncut_text_that_starts_a_longer_message_does_not_match() {
+        let goal = "Fix the failing tests in CI";
+        let longer = "Fix the failing tests in CI again, they broke";
+
+        // A later ask that only starts like the goal must not hide the section.
+        let newest = summary_with_asks(&[longer, "Patch the parser offset"]);
+        assert_eq!(started_with_place(&newest, goal), StartedWith::Standalone);
+
+        // The same later ask in the earlier list must not become the jump target.
+        let earlier = summary_with_asks(&["Run the final checks", longer, "Patch the parser offset"]);
+        assert_eq!(started_with_place(&earlier, goal), StartedWith::Standalone);
+
+        // The rule holds in both directions: an uncut ask that starts a longer goal.
+        let short_ask = summary_with_asks(&["Run the final checks", goal]);
+        assert_eq!(started_with_place(&short_ask, longer), StartedWith::Standalone);
+
+        // A cut ask still matches the longer goal that it was cut from.
+        let cut_ask = summary_with_asks(&["Run the final checks", "Fix the failing tests in CI…"]);
+        assert_eq!(started_with_place(&cut_ask, longer), StartedWith::Ask(1));
     }
 
     #[test]
