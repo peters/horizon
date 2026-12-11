@@ -356,7 +356,8 @@ fn focus_height_matrix_with_model_picker_blocked_notice_and_longest_chip_agrees_
         .get_mut(&working_id)
         .expect("composer")
         .open_model_picker_for_test();
-    let working_focused_min_h = 3.0 * panel_field_text(&app, working_id).line_height;
+    let working_ft = panel_field_text(&app, working_id);
+    let working_focused_min_h = composer_field_layout(true, 0, f32::INFINITY, working_ft.line_height).height;
     let _ = assert_picker_panel_cell(
         &ctx,
         &mut app,
@@ -395,7 +396,8 @@ fn narrow_question_card_picker_clamps_inside_panel_and_idles() {
         .get_mut(&question_id)
         .expect("composer")
         .open_model_picker_for_test();
-    let question_focused_min_h = 3.0 * panel_field_text(&app, question_id).line_height;
+    let question_ft = panel_field_text(&app, question_id);
+    let question_focused_min_h = composer_field_layout(true, 0, f32::INFINITY, question_ft.line_height).height;
     let _ = assert_picker_panel_cell(
         &ctx,
         &mut app,
