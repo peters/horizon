@@ -11,7 +11,8 @@ pub mod layout;
 pub mod line_format;
 pub(crate) mod live_status;
 pub mod model_info;
-pub(crate) mod permission;
+pub mod permission;
+pub(crate) mod program_notices;
 pub mod raw;
 pub(crate) mod stability;
 

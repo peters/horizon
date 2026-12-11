@@ -75,7 +75,7 @@ pub(crate) fn is_muted_fg(color: TerminalColor, attrs: CellAttributes) -> bool {
 /// - 16-color (`0..=15`): chromatic ANSI indices (`1..=6 | 9..=14`), excluding
 ///   black/white/grey (`0, 7, 8, 15`, where `8` is 16-color muted grey).
 /// - Never matches `DefaultForeground` or `DefaultBackground`.
-pub(super) const fn is_claude_accent_fg(color: TerminalColor) -> bool {
+pub(crate) const fn is_claude_accent_fg(color: TerminalColor) -> bool {
     match color {
         TerminalColor::Rgb(r, g, b) => is_chromatic_rgb(r, g, b),
         TerminalColor::Ansi(index) => match index {

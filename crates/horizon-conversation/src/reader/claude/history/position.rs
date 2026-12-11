@@ -74,6 +74,7 @@ use crate::reader::common::{
 };
 use crate::reader::input::{TerminalColor, TerminalLine};
 use crate::reader::layout::collapsed_tool;
+use crate::reader::program_notices::parse_claude_background_notice;
 
 use super::super::is_result_hook;
 use super::banners::{
@@ -355,7 +356,9 @@ fn classify_non_fence_line(
     }
 
     if let Some(rest) = plain.strip_prefix("● ").or_else(|| plain.strip_prefix("⏺ ")) {
-        if parse_tool_call(rest).is_some() {
+        if parse_tool_call(rest).is_some()
+            || parse_claude_background_notice(plain_slice, terminal_slice, idx, len, false).is_some()
+        {
             *active = ActiveRegion::ToolCallOrResult;
             return ClaudeLinePosition::ToolCallOrResult;
         }
