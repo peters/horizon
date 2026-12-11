@@ -16,9 +16,9 @@ use crate::client_info::{MAX_CLIENT_SOFTWARE_BYTES, MAX_CLIENT_VERSION_BYTES, sa
 use crate::conversation::{
     sanitize_conversation_delta, sanitize_conversation_fallback, sanitize_conversation_file_cancel,
     sanitize_conversation_file_chunk, sanitize_conversation_file_chunk_ack, sanitize_conversation_file_request,
-    sanitize_conversation_full, sanitize_conversation_picture_cancel, sanitize_conversation_picture_chunk,
-    sanitize_conversation_picture_request, sanitize_conversation_resync, sanitize_conversation_subscribe,
-    sanitize_conversation_unsubscribe,
+    sanitize_conversation_full, sanitize_conversation_history_page, sanitize_conversation_history_request,
+    sanitize_conversation_picture_cancel, sanitize_conversation_picture_chunk, sanitize_conversation_picture_request,
+    sanitize_conversation_resync, sanitize_conversation_subscribe, sanitize_conversation_unsubscribe,
 };
 use crate::device::{
     sanitize_device_action, sanitize_device_frame, sanitize_device_frame_ack, sanitize_device_panel_meta,
@@ -385,6 +385,12 @@ fn sanitize_extension_payload(payload: EnvelopePayload) -> VResult<EnvelopePaylo
         }
         EnvelopePayload::ConversationFileCancel(m) => {
             EnvelopePayload::ConversationFileCancel(sanitize_conversation_file_cancel(m)?)
+        }
+        EnvelopePayload::ConversationHistoryRequest(m) => {
+            EnvelopePayload::ConversationHistoryRequest(sanitize_conversation_history_request(m)?)
+        }
+        EnvelopePayload::ConversationHistoryPage(m) => {
+            EnvelopePayload::ConversationHistoryPage(sanitize_conversation_history_page(m)?)
         }
         EnvelopePayload::RepoSearchRequest(m) => EnvelopePayload::RepoSearchRequest(sanitize_repo_search_request(m)?),
         EnvelopePayload::RepoSearchReply(m) => EnvelopePayload::RepoSearchReply(sanitize_repo_search_reply(m)?),

@@ -107,6 +107,8 @@ pub(crate) fn sanitize_conversation_full_with_stats(
         VErr::FieldTooLong("conversation_full", MAX_CONVERSATION_MESSAGE_BYTES),
     )?;
     let total_embeds = sanitize_blocks(&mut msg.blocks, "conversation_full.blocks")?;
+    msg.unloaded_older_rows = msg.unloaded_older_rows.min(super::CONVERSATION_HISTORY_MAX_ROWS);
+    msg.loaded_history_rows = msg.loaded_history_rows.min(super::CONVERSATION_HISTORY_MAX_ROWS);
     Ok((msg, encoded_len, total_embeds))
 }
 
@@ -150,6 +152,8 @@ pub fn sanitize_conversation_delta(mut msg: ConversationDelta) -> VResult<Conver
         )?;
     }
     let _ = sanitize_blocks(&mut msg.upsert_blocks, "conversation_delta.upsert_blocks")?;
+    msg.unloaded_older_rows = msg.unloaded_older_rows.min(super::CONVERSATION_HISTORY_MAX_ROWS);
+    msg.loaded_history_rows = msg.loaded_history_rows.min(super::CONVERSATION_HISTORY_MAX_ROWS);
     Ok(msg)
 }
 

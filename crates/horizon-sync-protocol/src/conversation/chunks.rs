@@ -107,6 +107,9 @@ pub fn conversation_full_chunks_from_document(
         status: conversation_status_from_model(status.as_ref()),
         stream_epoch,
         agent_sent_files: Vec::new(),
+        has_more_above: false,
+        unloaded_older_rows: 0,
+        loaded_history_rows: 0,
     };
     let chunk0_header_len = template.encoded_len();
     ensure(
@@ -235,6 +238,9 @@ fn finalize_full_chunks(
             } else {
                 Vec::new()
             },
+            has_more_above: false,
+            unloaded_older_rows: 0,
+            loaded_history_rows: 0,
         };
         debug_assert!(msg.encoded_len() <= MAX_CONVERSATION_MESSAGE_BYTES);
         out.push(msg);
@@ -331,6 +337,9 @@ pub fn conversation_delta_from_diff(
         status: conversation_status_from_model(status.as_ref()),
         stream_epoch,
         agent_sent_files: wire_agent_sent_files,
+        has_more_above: false,
+        unloaded_older_rows: 0,
+        loaded_history_rows: 0,
     };
     let mut running_bytes = msg.encoded_len();
     if running_bytes > MAX_CONVERSATION_MESSAGE_BYTES {

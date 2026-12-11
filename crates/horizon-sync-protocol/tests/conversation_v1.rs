@@ -178,6 +178,9 @@ fn base_full() -> ConversationFull {
         status: None,
         stream_epoch: 7,
         agent_sent_files: Vec::new(),
+        has_more_above: false,
+        unloaded_older_rows: 0,
+        loaded_history_rows: 0,
     }
 }
 
@@ -318,6 +321,9 @@ fn golden_full_payload() -> EnvelopePayload {
         status: Some(ConversationStatusLine { text: "ok".into() }),
         stream_epoch: 7,
         agent_sent_files: Vec::new(),
+        has_more_above: false,
+        unloaded_older_rows: 0,
+        loaded_history_rows: 0,
     })
 }
 
@@ -382,6 +388,9 @@ fn conversation_messages_match_golden_bytes() {
             status: None,
             stream_epoch: 7,
             agent_sent_files: None,
+            has_more_above: false,
+            unloaded_older_rows: 0,
+            loaded_history_rows: 0,
         }),
         &[
             0xf2, 0x05, 0x11, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x01, 0x28, 0x02, 0x32, 0x01, 0x01,
@@ -433,6 +442,9 @@ fn conversation_agent_sent_files_match_golden_bytes() {
             agent_sent_files: Some(ConversationAgentSentFiles {
                 files: vec!["out/a.png".into()],
             }),
+            has_more_above: false,
+            unloaded_older_rows: 0,
+            loaded_history_rows: 0,
         }),
         &[
             0xf2, 0x05, 0x1e, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x01, 0x28, 0x02, 0x32, 0x01, 0x01,
@@ -452,6 +464,9 @@ fn conversation_agent_sent_files_match_golden_bytes() {
             status: None,
             stream_epoch: 7,
             agent_sent_files: Some(ConversationAgentSentFiles { files: Vec::new() }),
+            has_more_above: false,
+            unloaded_older_rows: 0,
+            loaded_history_rows: 0,
         }),
         &[
             0xf2, 0x05, 0x13, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x01, 0x28, 0x02, 0x32, 0x01, 0x01,
@@ -835,66 +850,21 @@ fn conversation_limits_deltas_fallback_and_styles() {
     m.stream_epoch = 0;
     assert_invalid(EnvelopePayload::ConversationFull(m), "full stream_epoch 0");
 
-    assert_invalid(
+    let mk_delta = |base_revision, revision, stream_epoch, removed_block_ids| {
         EnvelopePayload::ConversationDelta(ConversationDelta {
             node_id: "n1".into(),
             panel_id: "p1".into(),
-            subscriber_id: 0,
-            base_revision: 1,
-            revision: 2,
-            removed_block_ids: Vec::new(),
-            upsert_blocks: Vec::new(),
-            status: None,
-            stream_epoch: 0,
-            agent_sent_files: None,
-        }),
-        "delta stream_epoch 0",
-    );
-    assert_invalid(
-        EnvelopePayload::ConversationDelta(ConversationDelta {
-            node_id: "n1".into(),
-            panel_id: "p1".into(),
-            subscriber_id: 0,
-            base_revision: 0,
-            revision: 1,
-            removed_block_ids: Vec::new(),
-            upsert_blocks: Vec::new(),
-            status: None,
-            stream_epoch: 7,
-            agent_sent_files: None,
-        }),
-        "delta base_revision 0",
-    );
-    assert_invalid(
-        EnvelopePayload::ConversationDelta(ConversationDelta {
-            node_id: "n1".into(),
-            panel_id: "p1".into(),
-            subscriber_id: 0,
-            base_revision: 5,
-            revision: 5,
-            removed_block_ids: Vec::new(),
-            upsert_blocks: Vec::new(),
-            status: None,
-            stream_epoch: 7,
-            agent_sent_files: None,
-        }),
-        "delta revision <= base_revision",
-    );
-    assert_invalid(
-        EnvelopePayload::ConversationDelta(ConversationDelta {
-            node_id: "n1".into(),
-            panel_id: "p1".into(),
-            subscriber_id: 0,
-            base_revision: 1,
-            revision: 2,
-            removed_block_ids: vec![7, 7],
-            upsert_blocks: Vec::new(),
-            status: None,
-            stream_epoch: 7,
-            agent_sent_files: None,
-        }),
-        "delta duplicate removed_block_ids",
-    );
+            base_revision,
+            revision,
+            removed_block_ids,
+            stream_epoch,
+            ..ConversationDelta::default()
+        })
+    };
+    assert_invalid(mk_delta(1, 2, 0, Vec::new()), "delta stream_epoch 0");
+    assert_invalid(mk_delta(0, 1, 7, Vec::new()), "delta base_revision 0");
+    assert_invalid(mk_delta(5, 5, 7, Vec::new()), "delta revision <= base_revision");
+    assert_invalid(mk_delta(1, 2, 7, vec![7, 7]), "delta duplicate removed_block_ids");
     assert_invalid(
         EnvelopePayload::ConversationFallback(ConversationFallback {
             node_id: "n1".into(),
@@ -1429,6 +1399,9 @@ fn conversation_full_reassembler_enforces_chunk_byte_and_block_limits() {
         status: None,
         stream_epoch: 7,
         agent_sent_files: Vec::new(),
+        has_more_above: false,
+        unloaded_older_rows: 0,
+        loaded_history_rows: 0,
     };
     let c1 = ConversationFull {
         node_id: "n1".into(),
@@ -1446,6 +1419,9 @@ fn conversation_full_reassembler_enforces_chunk_byte_and_block_limits() {
         status: None,
         stream_epoch: 7,
         agent_sent_files: Vec::new(),
+        has_more_above: false,
+        unloaded_older_rows: 0,
+        loaded_history_rows: 0,
     };
     assert!(block_limit.push(c0).expect("chunk 0").is_none());
     let blocks_before = block_limit.buffered_blocks();
@@ -1542,6 +1518,9 @@ fn conversation_agent_sent_files_limits_and_sanitization() {
             status: None,
             stream_epoch: 7,
             agent_sent_files: Some(ConversationAgentSentFiles { files }),
+            has_more_above: false,
+            unloaded_older_rows: 0,
+            loaded_history_rows: 0,
         })
     };
 
@@ -1653,4 +1632,189 @@ fn conversation_wire_refuses_document_with_active_permission_prompt() {
             "conversation_delta.permission_prompt"
         ))
     );
+}
+
+#[test]
+fn older_away_client_decodes_conversation_full_and_delta_with_history_extent_fields() {
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct LegacyConversationFull {
+        #[prost(string, tag = "1")]
+        node_id: String,
+        #[prost(string, tag = "2")]
+        panel_id: String,
+        #[prost(uint64, tag = "3")]
+        subscriber_id: u64,
+        #[prost(uint64, tag = "4")]
+        revision: u64,
+        #[prost(uint32, tag = "5")]
+        chunk_index: u32,
+        #[prost(uint32, tag = "6")]
+        chunk_count: u32,
+        #[prost(bool, tag = "7")]
+        has_conversation_form: bool,
+        #[prost(message, repeated, tag = "8")]
+        blocks: Vec<ConversationBlock>,
+        #[prost(message, optional, tag = "9")]
+        status: Option<ConversationStatusLine>,
+        #[prost(uint64, tag = "10")]
+        stream_epoch: u64,
+        #[prost(string, repeated, tag = "11")]
+        agent_sent_files: Vec<String>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct LegacyConversationDelta {
+        #[prost(string, tag = "1")]
+        node_id: String,
+        #[prost(string, tag = "2")]
+        panel_id: String,
+        #[prost(uint64, tag = "3")]
+        subscriber_id: u64,
+        #[prost(uint64, tag = "4")]
+        base_revision: u64,
+        #[prost(uint64, tag = "5")]
+        revision: u64,
+        #[prost(uint64, repeated, tag = "6")]
+        removed_block_ids: Vec<u64>,
+        #[prost(message, repeated, tag = "7")]
+        upsert_blocks: Vec<ConversationBlock>,
+        #[prost(message, optional, tag = "8")]
+        status: Option<ConversationStatusLine>,
+        #[prost(uint64, tag = "9")]
+        stream_epoch: u64,
+        #[prost(message, optional, tag = "10")]
+        agent_sent_files: Option<horizon_sync_protocol::ConversationAgentSentFiles>,
+    }
+
+    let mut full = base_full();
+    full.has_more_above = true;
+    full.unloaded_older_rows = 2_400;
+    full.loaded_history_rows = 512;
+    let full_bytes = full.encode_to_vec();
+    let legacy_full = LegacyConversationFull::decode(full_bytes.as_slice()).expect("legacy full decode");
+    assert_eq!(legacy_full.node_id, full.node_id);
+    assert_eq!(legacy_full.panel_id, full.panel_id);
+    assert_eq!(legacy_full.revision, full.revision);
+    assert_eq!(legacy_full.stream_epoch, full.stream_epoch);
+    assert_eq!(legacy_full.blocks.len(), full.blocks.len());
+
+    let delta = ConversationDelta {
+        node_id: "node-1".into(),
+        panel_id: "panel-1".into(),
+        subscriber_id: 0,
+        base_revision: 1,
+        revision: 2,
+        removed_block_ids: vec![1],
+        upsert_blocks: vec![],
+        status: Some(ConversationStatusLine { text: "Working".into() }),
+        stream_epoch: 42,
+        agent_sent_files: None,
+        has_more_above: true,
+        unloaded_older_rows: 1_888,
+        loaded_history_rows: 512,
+    };
+    let delta_bytes = delta.encode_to_vec();
+    let legacy_delta = LegacyConversationDelta::decode(delta_bytes.as_slice()).expect("legacy delta decode");
+    assert_eq!(legacy_delta.node_id, delta.node_id);
+    assert_eq!(legacy_delta.panel_id, delta.panel_id);
+    assert_eq!(legacy_delta.base_revision, delta.base_revision);
+    assert_eq!(legacy_delta.revision, delta.revision);
+    assert_eq!(legacy_delta.removed_block_ids, delta.removed_block_ids);
+    assert_eq!(legacy_delta.stream_epoch, delta.stream_epoch);
+    assert_eq!(legacy_delta.status, delta.status);
+}
+
+#[test]
+fn conversation_history_envelope_roundtrip_and_rejects_malformed_or_out_of_order_chunks() {
+    use horizon_sync_protocol::{
+        CONVERSATION_HISTORY_MAX_ROWS, ConversationHistoryOutcome, ConversationHistoryPageReassembler,
+        ConversationHistoryRequest, SyncEnvelope, conversation_history_error_page,
+        conversation_history_page_chunks_from_blocks,
+    };
+
+    let req = ConversationHistoryRequest {
+        node_id: "node-1".into(),
+        panel_id: "panel-1".into(),
+        subscriber_id: 9,
+        request_id: 7,
+        stream_epoch: 42,
+        before_line: 3_000,
+    };
+    let req_bytes = encode_envelope(&SyncEnvelope {
+        payload: Some(EnvelopePayload::ConversationHistoryRequest(req.clone())),
+    })
+    .expect("encode request");
+    let decoded_req = decode_and_sanitize_envelope(&req_bytes).expect("request roundtrip");
+    assert_eq!(
+        decoded_req.payload,
+        Some(EnvelopePayload::ConversationHistoryRequest(req))
+    );
+
+    let blocks = vec![
+        Block {
+            id: BlockId::new(100),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![Inline {
+                text: "Older line 100".into(),
+                style: InlineStyle::NONE,
+                link: None,
+            }])]),
+        },
+        Block {
+            id: BlockId::new(120),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![Inline {
+                text: "Older line 120".into(),
+                style: InlineStyle::NONE,
+                link: None,
+            }])]),
+        },
+    ];
+    let chunks = conversation_history_page_chunks_from_blocks(
+        "node-1",
+        "panel-1",
+        9,
+        7,
+        42,
+        3_000,
+        &blocks,
+        true,
+        CONVERSATION_HISTORY_MAX_ROWS + 50,
+        512,
+    )
+    .expect("chunks");
+    assert_eq!(chunks.len(), 1);
+    let page_bytes = encode_envelope(&SyncEnvelope {
+        payload: Some(EnvelopePayload::ConversationHistoryPage(chunks[0].clone())),
+    })
+    .expect("encode page");
+    let decoded_page = decode_and_sanitize_envelope(&page_bytes).expect("page roundtrip");
+    let Some(EnvelopePayload::ConversationHistoryPage(page)) = decoded_page.payload else {
+        panic!("expected ConversationHistoryPage");
+    };
+    assert_eq!(page.unloaded_older_rows, CONVERSATION_HISTORY_MAX_ROWS);
+
+    let mut reassembler = ConversationHistoryPageReassembler::new();
+    let mut bad_before = page.clone();
+    bad_before.before_line = 120;
+    assert!(reassembler.push(bad_before).is_err());
+
+    let mut out_of_order = page.clone();
+    out_of_order.chunk_count = 2;
+    out_of_order.chunk_index = 1;
+    assert!(reassembler.push(out_of_order).is_err());
+
+    let mut err_with_blocks = conversation_history_error_page(
+        "node-1",
+        "panel-1",
+        9,
+        8,
+        42,
+        100,
+        ConversationHistoryOutcome::NoMoreHistory,
+    );
+    err_with_blocks.blocks = page.blocks.clone();
+    assert!(reassembler.push(err_with_blocks).is_err());
+
+    let ok = reassembler.push(page).expect("valid after errors").expect("complete");
+    assert_eq!(ok.blocks, blocks);
+    assert_eq!(ok.outcome, ConversationHistoryOutcome::Ok);
 }

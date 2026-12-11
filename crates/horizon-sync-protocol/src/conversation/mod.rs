@@ -6,6 +6,7 @@
 mod chunks;
 mod convert;
 mod files;
+mod history;
 mod pictures;
 mod validate;
 
@@ -22,6 +23,12 @@ pub use self::files::{
     conversation_file_too_large_chunk, conversation_files_usable_on_connection, has_conversation_files_capabilities,
     sanitize_conversation_file_cancel, sanitize_conversation_file_chunk, sanitize_conversation_file_chunk_ack,
     sanitize_conversation_file_request,
+};
+pub use self::history::{
+    AssembledConversationHistoryPage, CONVERSATION_HISTORY_MAX_ROWS, CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS,
+    ConversationHistoryPageReassembler, conversation_history_error_page, conversation_history_page_chunks_from_blocks,
+    conversation_history_usable_on_connection, has_conversation_history_capabilities,
+    sanitize_conversation_history_page, sanitize_conversation_history_request,
 };
 pub use self::pictures::{
     CONVERSATION_PICTURE_CACHE_MAX_BYTES, CONVERSATION_PICTURE_CACHE_MAX_ENTRIES, CONVERSATION_PICTURE_CHUNK_BYTES,
