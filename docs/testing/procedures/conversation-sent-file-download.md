@@ -376,6 +376,28 @@ elide long names, and keep a stable row height in both themes.
    Result: The `hidden-arrival.txt` row stays Ready with **Download**, and no
    file is saved automatically in `~/Downloads/Horizon`.
 
+3. With the panel in Conversation view, pan the canvas on the away device
+   until the mirrored panel is fully outside the window.
+
+   Result: The panel is not visible.
+
+4. On the home workstation, create a synthetic 4 kB file and have the agent
+   print its sent-file marker:
+
+   ```sh
+   head -c 4096 /dev/urandom > /home/demo/tide-pool/offscreen-arrival.txt
+   ```
+
+   ```text
+   [file] /home/demo/tide-pool/offscreen-arrival.txt (4 kB)
+   ```
+
+   Wait more than 3 seconds, then pan the canvas back until the panel is
+   visible.
+
+   Result: The `offscreen-arrival.txt` row stays Ready with **Download**, and
+   no file is saved automatically in `~/Downloads/Horizon`.
+
 ### 6.15 CSFD-15: Setting off gives Download for a new file
 
 1. Open **Settings > Agents** on the away device and turn **Save sent files
