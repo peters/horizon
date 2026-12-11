@@ -8,7 +8,8 @@ mod sgr;
 use crate::DocumentLimits;
 
 pub(crate) use sgr::{
-    advance_escape, byte_end_for_cols, display_width, inspect_line_runs, is_zero_width, parse_sgr_runs,
+    LineSgrSummary, advance_escape, byte_end_for_cols, display_width, inspect_line_runs, inspect_line_runs_from,
+    is_zero_width, parse_sgr_runs,
 };
 
 /// Centralized bounds for untrusted terminal lines entering the reader.

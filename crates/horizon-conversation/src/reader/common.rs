@@ -1,7 +1,7 @@
-//! Shared line classification and normalization helpers used across
-//! conversation readers.
+//! Shared line classification, active-block assembly, and normalization helpers
+//! used across conversation readers.
 
-pub(crate) use super::active_block::ActiveBlock;
+pub(crate) use super::active_block::{ActiveBlock, ensure_code_mark};
 use super::input::{TerminalLine, advance_escape};
 use super::wrap::WrapInfo;
 pub(crate) use super::wrap::update_fence;
@@ -656,33 +656,4 @@ pub(crate) fn hide_local_command_echoes_range(
         }
     }
     pending_tail_idx
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::raw::RawParagraph;
-    use super::*;
-
-    #[test]
-    fn fenced_prose_preserves_line_breaks_instead_of_joining_with_spaces() {
-        let mut block = ActiveBlock::Prose {
-            is_person: false,
-            paragraphs: vec![RawParagraph::new("```rust", None, false, None)],
-            new_para: false,
-            last_table: false,
-            table_rows: 0,
-            last_len: 7,
-            in_fence: Some(('`', 3)),
-        };
-        block.append_prose("pub fn offset_minutes() -> i32 { 60 }", None, false, false, None, None);
-        block.append_prose("```", None, false, false, None, None);
-        let ActiveBlock::Prose { paragraphs, .. } = block else {
-            panic!("expected prose block");
-        };
-        assert_eq!(paragraphs.len(), 1);
-        assert_eq!(
-            paragraphs[0].text,
-            "```rust\npub fn offset_minutes() -> i32 { 60 }\n```"
-        );
-    }
 }

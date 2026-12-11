@@ -9,8 +9,8 @@ use std::ops::Range;
 
 use crate::model::{AgentKind, PermissionPrompt, PermissionPromptKind};
 use crate::reader::common::{
-    ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, is_border, is_empty_prompt_line, is_hint_line,
-    parse_tool_call, skip_leading_banner, trim_right, trim_spaces, update_fence,
+    ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, ensure_code_mark, is_border,
+    is_empty_prompt_line, is_hint_line, parse_tool_call, skip_leading_banner, trim_right, trim_spaces, update_fence,
 };
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
 use crate::reader::layout::tables::clamp_pipe_table_columns;
@@ -555,18 +555,28 @@ impl ClaudeParserState {
         } else {
             std::borrow::Cow::Borrowed(text)
         };
+        let mut in_fence = None;
+        if !is_person {
+            update_fence(
+                &mut in_fence,
+                bounded.as_ref().trim_start_matches('\u{2063}').trim_start_matches(' '),
+            );
+        }
+        let para_text = if !is_person && in_fence.is_some() {
+            ensure_code_mark(bounded.as_ref())
+        } else {
+            std::borrow::Cow::Borrowed(bounded.as_ref())
+        };
         let reference = if is_person { None } else { ctx.colors.prose };
         let paragraph = ctx
             .colors
             .linked_tables
             .get(&idx)
             .cloned()
-            .unwrap_or_else(|| RawParagraph::new_with_kind(&bounded, terminal_line, false, is_table, reference));
+            .unwrap_or_else(|| RawParagraph::new_with_kind(&para_text, terminal_line, false, is_table, reference));
         let last_table = is_table;
         let table_rows = usize::from(last_table && bounded.as_ref() != TABLE_RULE);
-        let last_len = bounded.chars().count();
-        let mut in_fence = None;
-        update_fence(&mut in_fence, bounded.as_ref());
+        let last_len = para_text.chars().count();
         self.active = Some(ActiveBlock::Prose {
             is_person,
             paragraphs: vec![paragraph],

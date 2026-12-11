@@ -7,7 +7,8 @@ pub(crate) mod tail;
 use std::collections::BTreeMap;
 
 use crate::reader::common::{
-    ActiveBlock, PrefixCut, PrefixKind, cut_line_prefix, trim_spaces, truncate_argument, update_fence,
+    ActiveBlock, PrefixCut, PrefixKind, cut_line_prefix, ensure_code_mark, strip_left, trim_spaces, truncate_argument,
+    update_fence,
 };
 use crate::reader::input::{
     CellAttributes, ReaderLimits, TerminalColor, TerminalLine, clamp_utf8, display_width, is_zero_width,
@@ -169,25 +170,33 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
         } else {
             None
         };
+        let mut in_fence = None;
+        if !is_person && !quoted {
+            update_fence(
+                &mut in_fence,
+                bounded.as_ref().trim_start_matches('\u{2063}').trim_start_matches(' '),
+            );
+        }
+        let para_text = if !is_person && in_fence.is_some() {
+            ensure_code_mark(bounded.as_ref())
+        } else {
+            std::borrow::Cow::Borrowed(bounded.as_ref())
+        };
         let paragraph = self
             .colors
             .linked_tables
             .get(&index)
             .cloned()
-            .unwrap_or_else(|| RawParagraph::new_with_kind(&bounded, line_for_para, quoted, is_table, reference));
+            .unwrap_or_else(|| RawParagraph::new_with_kind(&para_text, line_for_para, quoted, is_table, reference));
         let last_table = is_table;
         let table_rows = usize::from(last_table && bounded.as_ref() != TABLE_RULE);
-        let mut in_fence = None;
-        if !quoted {
-            update_fence(&mut in_fence, bounded.as_ref());
-        }
         self.active = Some(ActiveBlock::Prose {
             is_person,
             paragraphs: vec![paragraph],
             new_para: false,
             last_table,
             table_rows,
-            last_len: bounded.chars().count(),
+            last_len: para_text.chars().count(),
             in_fence,
         });
     }
@@ -232,7 +241,11 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
         } else {
             quote_line_text(plain, terminal_line, allow_ascii_quote, require_styled_thin_bar)
         };
-        let text = quoted.as_deref().unwrap_or_else(|| trim_spaces(plain));
+        let text = if in_fence {
+            strip_left(plain, 2)
+        } else {
+            quoted.as_deref().unwrap_or_else(|| trim_spaces(plain))
+        };
         let is_quoted = quoted.is_some();
         if let Some(ActiveBlock::Prose { is_person, .. }) = self.active {
             let is_table = !is_person && !is_wrapped && !is_quoted && is_pipe_table_row(text);

@@ -296,23 +296,8 @@
           "text": "| Zone | Example depth |\n|---|\n| Upper intertidal | 5 cm |\n|---|\n| Lower intertidal | 20 cm |"
         },
         {
-          "rows": [
-            {
-              "marker": null,
-              "runs": [
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "# Depths:  123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789"
-                }
-              ]
-            }
-          ],
-          "text": "# Depths:  123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789"
-        },
-        {
           "rows": null,
-          "text": "⁣upper_cm = 5\n⁣lower_cm = 20\n⁣print(upper_cm, lower_cm)"
+          "text": "⁣# Depths:  123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789\n⁣upper_cm = 5\n⁣lower_cm = 20\n⁣print(upper_cm, lower_cm)"
         }
       ]
     },

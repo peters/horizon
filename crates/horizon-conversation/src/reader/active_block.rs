@@ -1,5 +1,4 @@
-//! In-progress block accumulator used while scanning terminal lines across
-//! conversation readers.
+//! In-progress block assembly shared across conversation readers.
 
 use super::common::{
     PrefixKind, cut_line_prefix, strip_left, trim_right, trim_spaces, truncate_argument, update_fence,
@@ -10,6 +9,19 @@ use super::layout::{CODE_MARK, LayoutColors, QUOTE_BAR, TABLE_RULE};
 use super::program_notices::{strip_program_key_hint_plain_and_raw, strip_program_key_hint_suffix};
 use super::raw::{RawBlockContent, RawParagraph};
 use super::wrap::{is_pipe_table_row, is_standalone};
+
+/// Prepend [`CODE_MARK`] to `text` when it is not already marked.
+#[must_use]
+pub(crate) fn ensure_code_mark(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.starts_with(CODE_MARK) {
+        std::borrow::Cow::Borrowed(text)
+    } else {
+        let mut out = String::with_capacity(CODE_MARK.len_utf8() + text.len());
+        out.push(CODE_MARK);
+        out.push_str(text);
+        std::borrow::Cow::Owned(out)
+    }
+}
 
 /// Callback receiving cleaned non-person prose lines during dry-run layout passes.
 pub(crate) type ContinuationSink<'a> = &'a mut dyn FnMut(&str, bool);
@@ -77,8 +89,20 @@ impl ActiveBlock {
 
     pub fn append_blank(&mut self) {
         match self {
-            Self::Prose { new_para, .. } => {
-                *new_para = true;
+            Self::Prose {
+                is_person,
+                paragraphs,
+                new_para,
+                in_fence,
+                ..
+            } => {
+                if !*is_person && in_fence.is_some() {
+                    if let Some(last) = paragraphs.last_mut() {
+                        last.append(RawParagraph::plain(""), "\n");
+                    }
+                } else {
+                    *new_para = true;
+                }
             }
             Self::PreMarker(lines) => {
                 if lines.len() < ReaderLimits::MAX_PARAGRAPHS_PER_BLOCK {
@@ -132,9 +156,18 @@ impl ActiveBlock {
             line
         };
         let was_in_fence = in_fence.is_some();
-        if !quoted && !is_wrapped {
-            update_fence(in_fence, raw_text.strip_prefix(CODE_MARK).unwrap_or(raw_text));
+        if !*is_person && !quoted && !is_wrapped {
+            update_fence(
+                in_fence,
+                raw_text
+                    .strip_prefix(CODE_MARK)
+                    .unwrap_or(raw_text)
+                    .trim_start_matches(' '),
+            );
         }
+        let opened_fence = !*is_person && !was_in_fence && in_fence.is_some();
+        let closed_fence = !*is_person && was_in_fence && in_fence.is_none();
+        let in_explicit_fence = !*is_person && (was_in_fence || in_fence.is_some());
         if quoted && raw_text.is_empty() {
             *new_para = true;
             *last_table = false;
@@ -143,21 +176,29 @@ impl ActiveBlock {
             return;
         }
         if raw_text.is_empty() {
+            if in_explicit_fence && let Some(last) = paragraphs.last_mut() {
+                last.append(RawParagraph::plain(""), "\n");
+            }
             return;
         }
 
-        let is_table = !*is_person && !is_wrapped && !quoted && is_pipe_table_row(raw_text);
-        let bounded_table = if is_table && table.is_none() {
-            clamp_pipe_table_columns(raw_text)
-        } else {
-            std::borrow::Cow::Borrowed(raw_text)
-        };
-        let text = bounded_table.as_ref();
+        let is_table = !*is_person && !in_explicit_fence && !is_wrapped && !quoted && is_pipe_table_row(raw_text);
+        let bounded = normalize_prose_line(
+            raw_text,
+            is_table && table.is_none(),
+            FenceRole::from_transition(opened_fence, was_in_fence),
+        );
+        let text = bounded.as_ref();
 
         let last_quoted = paragraphs.last().is_some_and(|p| p.text.starts_with(QUOTE_BAR));
         let last_code = paragraphs.last().is_some_and(|p| p.text.starts_with(CODE_MARK));
         let cur_code = !is_wrapped && text.starts_with(CODE_MARK);
-        let start_new = *new_para || (quoted != last_quoted) || (cur_code != last_code) || (is_table != *last_table);
+        let start_new = !was_in_fence
+            && (opened_fence
+                || *new_para
+                || (quoted != last_quoted)
+                || (cur_code != last_code)
+                || (is_table != *last_table));
 
         if paragraphs.is_empty() || start_new {
             *table_rows = usize::from(is_table && text != TABLE_RULE);
@@ -182,21 +223,21 @@ impl ActiveBlock {
                     *table_rows += 1;
                 }
             }
-            let ends_sent = last.text.chars().last().is_some_and(|ch| matches!(ch, '.' | '!' | '?'));
-            let prev_is_dash = *last_len == 1 && last.text.ends_with('-');
-            let hard_break = quoted && *last_len < 50;
-            let use_newline = !prev_is_dash
-                && (was_in_fence
-                    || in_fence.is_some()
-                    || *last_table
-                    || (!is_wrapped && (is_standalone(text) || hard_break || (ends_sent && *last_len < 72))));
+            let use_newline = should_join_with_newline(
+                last,
+                text,
+                *last_len,
+                quoted,
+                is_wrapped,
+                was_in_fence || in_fence.is_some() || *last_table,
+            );
             let continuation = table.cloned().unwrap_or_else(|| {
                 RawParagraph::new_with_kind(text, terminal_line, false, is_table, last.prose_color())
             });
             last.append(continuation, if use_newline { "\n" } else { " " });
         }
 
-        *new_para = false;
+        *new_para = closed_fence;
         *last_table = is_table;
         *last_len = text.chars().count();
     }
@@ -212,14 +253,19 @@ impl ActiveBlock {
         match self {
             Self::Prose { is_person, .. } => {
                 let is_person = *is_person;
+                let in_fence = !is_person && self.is_in_fence();
                 let is_wrapped = self.can_wrap_prose() && colors.wrap.is_wrapped(index);
-                let allow_quote = !is_wrapped || self.last_is_quoted();
-                let mut trimmed = trim_spaces(strip_left(plain, 2));
+                let allow_quote = !in_fence && (!is_wrapped || self.last_is_quoted());
+                let mut trimmed = if in_fence {
+                    strip_left(plain, 2)
+                } else {
+                    trim_spaces(strip_left(plain, 2))
+                };
                 let quoted = allow_quote && trimmed.starts_with(QUOTE_BAR);
                 if quoted {
                     trimmed = trim_spaces(&trimmed[QUOTE_BAR.len_utf8()..]);
                 }
-                let is_table = !is_person && !is_wrapped && !quoted && is_pipe_table_row(trimmed);
+                let is_table = !is_person && !in_fence && !is_wrapped && !quoted && is_pipe_table_row(trimmed);
                 if !is_person
                     && let Some(sink) = on_answer.as_deref_mut()
                     && !trimmed.is_empty()
@@ -340,5 +386,79 @@ impl ActiveBlock {
                 }
             }
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum FenceRole {
+    Opened,
+    Inside,
+    Outside,
+}
+
+impl FenceRole {
+    const fn from_transition(opened: bool, was_inside: bool) -> Self {
+        if opened {
+            Self::Opened
+        } else if was_inside {
+            Self::Inside
+        } else {
+            Self::Outside
+        }
+    }
+}
+
+fn normalize_prose_line(raw_text: &str, clamp_table: bool, fence_role: FenceRole) -> std::borrow::Cow<'_, str> {
+    if clamp_table {
+        clamp_pipe_table_columns(raw_text)
+    } else {
+        match fence_role {
+            FenceRole::Opened => ensure_code_mark(raw_text),
+            FenceRole::Inside => std::borrow::Cow::Borrowed(raw_text.strip_prefix(CODE_MARK).unwrap_or(raw_text)),
+            FenceRole::Outside => std::borrow::Cow::Borrowed(raw_text),
+        }
+    }
+}
+
+fn should_join_with_newline(
+    last: &RawParagraph,
+    text: &str,
+    last_len: usize,
+    quoted: bool,
+    is_wrapped: bool,
+    force_newline: bool,
+) -> bool {
+    let ends_sent = last.text.chars().last().is_some_and(|ch| matches!(ch, '.' | '!' | '?'));
+    let prev_is_dash = last_len == 1 && last.text.ends_with('-');
+    let hard_break = quoted && last_len < 50;
+    !prev_is_dash
+        && (force_newline || (!is_wrapped && (is_standalone(text) || hard_break || (ends_sent && last_len < 72))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fenced_prose_preserves_line_breaks_instead_of_joining_with_spaces() {
+        let mut block = ActiveBlock::Prose {
+            is_person: false,
+            paragraphs: vec![RawParagraph::new("```rust", None, false, None)],
+            new_para: false,
+            last_table: false,
+            table_rows: 0,
+            last_len: 7,
+            in_fence: Some(('`', 3)),
+        };
+        block.append_prose("pub fn offset_minutes() -> i32 { 60 }", None, false, false, None, None);
+        block.append_prose("```", None, false, false, None, None);
+        let ActiveBlock::Prose { paragraphs, .. } = block else {
+            panic!("expected prose block");
+        };
+        assert_eq!(paragraphs.len(), 1);
+        assert_eq!(
+            paragraphs[0].text,
+            "```rust\npub fn offset_minutes() -> i32 { 60 }\n```"
+        );
     }
 }

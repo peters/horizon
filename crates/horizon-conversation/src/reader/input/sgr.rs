@@ -310,12 +310,25 @@ pub(crate) struct LineSgrSummary {
     pub extra_color_count: usize,
     pub prose_words: usize,
     pub default_words: usize,
+    pub all_bold: bool,
 }
 
 /// Inspect foreground/background colors across up to `max_cols` display columns
 /// of a pre-parsed [`TerminalLine`] with zero heap allocations.
 #[must_use]
 pub(crate) fn inspect_line_runs(line: &TerminalLine, max_cols: usize, prose_color: TerminalColor) -> LineSgrSummary {
+    inspect_line_runs_from(line, 0, max_cols, prose_color)
+}
+
+/// Inspect foreground/background colors across up to `max_cols` display columns
+/// of `line`, skipping any runs before `skip_bytes`.
+#[must_use]
+pub(crate) fn inspect_line_runs_from(
+    line: &TerminalLine,
+    skip_bytes: usize,
+    max_cols: usize,
+    prose_color: TerminalColor,
+) -> LineSgrSummary {
     let mut col = 0usize;
     let mut first_bg: Option<TerminalColor> = None;
     let mut all_same_bg = true;
@@ -324,9 +337,15 @@ pub(crate) fn inspect_line_runs(line: &TerminalLine, max_cols: usize, prose_colo
     let mut prose_words = 0usize;
     let mut default_words = 0usize;
     let mut in_word = false;
+    let mut saw_non_space = false;
+    let mut all_bold = true;
 
     'runs: for run in &line.runs {
-        let Some(slice) = line.text.get(run.start..run.end) else {
+        if run.end <= skip_bytes {
+            continue;
+        }
+        let start = run.start.max(skip_bytes);
+        let Some(slice) = line.text.get(start..run.end) else {
             continue;
         };
         for ch in slice.chars() {
@@ -352,6 +371,12 @@ pub(crate) fn inspect_line_runs(line: &TerminalLine, max_cols: usize, prose_colo
                 }
             }
             in_word = letter;
+            if ch != ' ' {
+                saw_non_space = true;
+                if !run.attributes.contains(CellAttributes::BOLD) {
+                    all_bold = false;
+                }
+            }
             if ch != ' ' && run.fg != prose_color && run.fg != TerminalColor::DefaultForeground {
                 if first_extra.is_none() {
                     first_extra = Some(run.fg);
@@ -372,6 +397,7 @@ pub(crate) fn inspect_line_runs(line: &TerminalLine, max_cols: usize, prose_colo
         extra_color_count,
         prose_words,
         default_words,
+        all_bold: saw_non_space && all_bold,
     }
 }
 
