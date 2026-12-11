@@ -510,6 +510,36 @@ pub(super) fn update_native_image_paste_target(
     }
 }
 
+fn close_find_bar_from_button(
+    ui: &Ui,
+    state: &mut ConversationFindState,
+    composer: &mut ComposerWidgetState,
+    panel_id: PanelId,
+    find_worker: &ConversationFindWorker,
+    ids: FindBarIds,
+) {
+    let had_bar_focus = ids.any_has_focus(ui.ctx()) || ids.any_had_focus_last_frame(ui.ctx());
+    state.close(panel_id, find_worker);
+    if had_bar_focus {
+        // Keyboard activation of the Close button (e.g. Space emits both Key::Space
+        // and Event::Text(" ")) leaves the text event in input; drop it before the
+        // newly-focused composer renders in the same frame.
+        ui.input_mut(|i| {
+            i.events.retain(|event| {
+                !matches!(
+                    event,
+                    egui::Event::Text(_)
+                        | egui::Event::Key {
+                            key: Key::Space | Key::Enter,
+                            ..
+                        }
+                )
+            });
+        });
+        composer.request_focus();
+    }
+}
+
 /// Process find shortcuts (`Ctrl+F`, `Escape`, `Enter`/`Shift+Enter`/`Up`/`Down`),
 /// drain/submit worker requests, and render the docked find bar above the
 /// transcript list.
@@ -594,11 +624,7 @@ pub(super) fn run_find_pre_show(
     }
 
     if bar_out.close_clicked {
-        let had_bar_focus = ids.any_has_focus(ui.ctx()) || ids.any_had_focus_last_frame(ui.ctx());
-        state.close(panel_id, input.find_worker);
-        if had_bar_focus {
-            composer.request_focus();
-        }
+        close_find_bar_from_button(ui, state, composer, panel_id, input.find_worker, ids);
         return FindPreShowOutcome {
             list_rect: input.list_rect,
             escape_consumed,
