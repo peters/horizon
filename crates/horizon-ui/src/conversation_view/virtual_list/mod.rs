@@ -21,6 +21,7 @@
 //! - a viewport height change (composer growth or panel resize).
 
 mod estimate;
+mod scroll_pins;
 mod scroll_state;
 mod slots;
 
