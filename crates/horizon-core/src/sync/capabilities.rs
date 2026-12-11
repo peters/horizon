@@ -1,8 +1,8 @@
 use horizon_sync_protocol::{
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
     CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_CONVERSATION_EPOCH_V1,
-    CAPABILITY_CONVERSATION_FILES_V1, CAPABILITY_CONVERSATION_PICTURES_V1, CAPABILITY_CONVERSATION_V1,
-    CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1,
+    CAPABILITY_CONVERSATION_FILES_V1, CAPABILITY_CONVERSATION_HISTORY_V1, CAPABILITY_CONVERSATION_PICTURES_V1,
+    CAPABILITY_CONVERSATION_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1,
     CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
     CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
     CAPABILITY_PANEL_RESTART_V1, CAPABILITY_REPO_CLONE_V1,
@@ -33,6 +33,7 @@ pub(crate) fn node_hello_capabilities(video: VideoCapabilities, conversation_syn
         caps.push(CAPABILITY_CONVERSATION_EPOCH_V1.into());
         caps.push(CAPABILITY_CONVERSATION_PICTURES_V1.into());
         caps.push(CAPABILITY_CONVERSATION_FILES_V1.into());
+        caps.push(CAPABILITY_CONVERSATION_HISTORY_V1.into());
     }
     if video.device_video {
         caps.push(CAPABILITY_DEVICE_VIDEO_V1.into());
@@ -104,6 +105,7 @@ mod tests {
         assert!(!baseline.iter().any(|cap| cap == CAPABILITY_CONVERSATION_V1));
         assert!(!baseline.iter().any(|cap| cap == CAPABILITY_CONVERSATION_EPOCH_V1));
         assert!(!baseline.iter().any(|cap| cap == CAPABILITY_CONVERSATION_FILES_V1));
+        assert!(!baseline.iter().any(|cap| cap == CAPABILITY_CONVERSATION_HISTORY_V1));
         assert!(!baseline.iter().any(|cap| cap == CAPABILITY_DEVICE_VIDEO_V1));
         assert!(!baseline.iter().any(|cap| cap == CAPABILITY_BROWSER_VIDEO_V1));
 
@@ -120,6 +122,7 @@ mod tests {
             CAPABILITY_CONVERSATION_EPOCH_V1,
             CAPABILITY_CONVERSATION_PICTURES_V1,
             CAPABILITY_CONVERSATION_FILES_V1,
+            CAPABILITY_CONVERSATION_HISTORY_V1,
             CAPABILITY_DEVICE_VIDEO_V1,
             CAPABILITY_BROWSER_VIDEO_V1,
             CAPABILITY_PANEL_RESTART_V1,
@@ -142,10 +145,12 @@ mod tests {
     fn sub_hello_capabilities_declares_conversation_files_with_conversation() {
         let off = sub_hello_capabilities(true, false);
         assert!(!off.iter().any(|cap| cap == CAPABILITY_CONVERSATION_FILES_V1));
+        assert!(!off.iter().any(|cap| cap == CAPABILITY_CONVERSATION_HISTORY_V1));
 
         let on = sub_hello_capabilities(true, true);
         assert!(on.len() <= horizon_sync_protocol::MAX_CAPABILITIES);
         assert!(on.iter().any(|cap| cap == CAPABILITY_CONVERSATION_PICTURES_V1));
         assert!(on.iter().any(|cap| cap == CAPABILITY_CONVERSATION_FILES_V1));
+        assert!(!on.iter().any(|cap| cap == CAPABILITY_CONVERSATION_HISTORY_V1));
     }
 }

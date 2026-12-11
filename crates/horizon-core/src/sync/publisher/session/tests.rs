@@ -138,3 +138,65 @@ fn sync_conversation_file_request_needs_the_hub_capability() {
     assert_eq!(chunk.data, new_hub.contents);
     assert!(chunk.last);
 }
+
+#[test]
+fn sync_conversation_history_request_needs_the_hub_capability() {
+    use horizon_sync_protocol::{
+        CAPABILITY_CONVERSATION_HISTORY_V1, ConversationHistoryOutcome, ConversationHistoryRequest,
+    };
+
+    let run = |caps: &[&str]| -> Vec<horizon_sync_protocol::ConversationHistoryPage> {
+        let (mut home, mut hub) = socket_pair();
+        let mut cfg = SyncPublisherConfig::new("ws://127.0.0.1:1", "token", "device-1", "home-1", "Home");
+        cfg.enable_conversation_sync = true;
+        let slot = PublisherSlot::default();
+        let mut rt = PublisherRuntime::default();
+        let welcome = Welcome {
+            store_id: "store-1".into(),
+            capabilities: caps.iter().map(|cap| (*cap).to_owned()).collect(),
+            ..Welcome::default()
+        };
+        rt.on_welcome(&welcome, cfg.enable_conversation_sync);
+        let sync_wake: SyncWakeFn = Arc::new(|| {});
+        let mut ctx = SessionCtx {
+            ws: &mut home,
+            cfg: &cfg,
+            slot: &slot,
+            rt: &mut rt,
+            sync_wake: &sync_wake,
+        };
+        let req = EnvelopePayload::ConversationHistoryRequest(ConversationHistoryRequest {
+            node_id: cfg.node_id.clone(),
+            panel_id: "p-missing".into(),
+            subscriber_id: 7,
+            request_id: 1,
+            stream_epoch: 1,
+            before_line: 100,
+        });
+        assert!(handle_conversation_inbound(&mut ctx, &req));
+        drop(home);
+        let mut pages = Vec::new();
+        while let Ok(Message::Binary(bytes)) = hub.read() {
+            if let Ok(env) = decode_and_sanitize_envelope(&bytes)
+                && let Some(EnvelopePayload::ConversationHistoryPage(page)) = env.payload
+            {
+                pages.push(page);
+            }
+        }
+        pages
+    };
+
+    let without = run(&[CAPABILITY_CONVERSATION_V1, CAPABILITY_CONVERSATION_EPOCH_V1]);
+    assert!(
+        without.is_empty(),
+        "a hub without conversation-history-v1 must get no ConversationHistoryPage"
+    );
+
+    let with = run(&[
+        CAPABILITY_CONVERSATION_V1,
+        CAPABILITY_CONVERSATION_EPOCH_V1,
+        CAPABILITY_CONVERSATION_HISTORY_V1,
+    ]);
+    assert_eq!(with.len(), 1);
+    assert_eq!(with[0].outcome, ConversationHistoryOutcome::Unavailable as i32);
+}

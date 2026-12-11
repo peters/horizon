@@ -457,7 +457,7 @@ impl ConversationSource {
         let reply_tx = self.ensure_channel();
         self.paging.request_older_page(
             self.panel_id,
-            terminal,
+            super::paging::CopySource::Terminal(terminal),
             &self.scroll_tracker,
             self.last_submitted_generation,
             self.last_applied_seq,
@@ -682,6 +682,76 @@ impl ConversationSource {
             self.last_submitted_at = Some(now);
         } else {
             // Queue was full; retry on a later frame.
+            self.last_submitted_generation = None;
+            self.pending_generation = Some(generation);
+        }
+    }
+
+    /// Sync-publisher adapter: copy one bounded older scrollback page from a
+    /// [`crate::terminal::SyncTerminalHandle`] and schedule parsing on `worker`.
+    pub(crate) fn request_older_page_from_sync_handle(
+        &mut self,
+        handle: &crate::terminal::SyncTerminalHandle,
+        worker: &ConversationWorker,
+    ) -> PageRequestStatus {
+        if self.fallback_reason().is_some() || self.agent_kind.is_none() {
+            return PageRequestStatus::NoMoreHistory;
+        }
+        let reply_tx = self.ensure_channel();
+        self.paging.request_older_page(
+            self.panel_id,
+            super::paging::CopySource::SyncHandle(handle),
+            &self.scroll_tracker,
+            self.last_submitted_generation,
+            self.next_request_seq,
+            worker,
+            reply_tx,
+            self.repaint.clone(),
+        )
+    }
+
+    /// Sync-publisher adapter: update this source's live tail from a
+    /// [`crate::terminal::SyncTerminalHandle`] so older pages can be served off
+    /// the UI thread with the same invariants as local panels.
+    pub(crate) fn update_from_sync_handle(
+        &mut self,
+        handle: &crate::terminal::SyncTerminalHandle,
+        worker: &ConversationWorker,
+        now: Instant,
+    ) {
+        let _ = self.poll();
+        self.process_life = handle.process_life();
+        let Some(agent_kind) = self.agent_kind else {
+            return;
+        };
+        let generation = handle.output_wake.generation();
+        if self.last_submitted_generation == Some(generation) {
+            return;
+        }
+        let snapshot = handle.extract_conversation_snapshot(&mut self.scroll_tracker);
+        self.alternate_screen = snapshot.is_alternate_screen();
+        self.last_submitted_generation = Some(generation);
+        self.pending_generation = None;
+        if self.alternate_screen {
+            return;
+        }
+        self.paging
+            .handle_tracker_transition(self.panel_id, snapshot.transition(), worker);
+        let reply_tx = self.ensure_channel();
+        self.next_request_seq = self.next_request_seq.saturating_add(1);
+        let req = PagedTailRequest {
+            panel_id: self.panel_id,
+            request_seq: self.next_request_seq,
+            reset_epoch: self.paging.reset_epoch(),
+            max_older_pages: self.paging.max_older_pages(),
+            agent_kind,
+            snapshot,
+            reply_tx,
+            repaint: self.repaint.clone(),
+        };
+        if worker.submit_paged_tail(req) {
+            self.last_submitted_at = Some(now);
+        } else {
             self.last_submitted_generation = None;
             self.pending_generation = Some(generation);
         }

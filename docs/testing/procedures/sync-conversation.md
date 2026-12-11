@@ -166,3 +166,25 @@ names, tailnet names, IP addresses, or local paths in any report.
    `decode_and_sanitize_envelope`, reject invalid identifiers, malformed chunks,
    and out-of-order chunks, and keep `ConversationFull` and `ConversationDelta`
    backward-compatible for older away devices that ignore fields `12..14` and `11..13`.
+
+### CONVO-SYNC-09: Older history home and hub relay (`conversation-history-v1`)
+
+1. Start the hub and a home workstation with `features.conversation_view = true`.
+   Confirm that the hub advertises `conversation-history-v1` in `Welcome` and
+   that the home advertises `conversation-history-v1` in `NodeHello`.
+2. Subscribe an away client to a 600-turn agent panel. Confirm that
+   `ConversationFull` carries `has_more_above = true`, `unloaded_older_rows > 0`,
+   and `loaded_history_rows > 0`. On a short panel with no scrollback above the
+   tail, confirm `has_more_above = false` and `loaded_history_rows > 0`.
+3. Send `ConversationHistoryRequest` from the away client through the hub to the
+   home. Confirm that the hub rewrites `subscriber_id` on the request, the home
+   returns chunked `ConversationHistoryPage` blocks strictly below `before_line`
+   while live output streams, and the hub clears `subscriber_id` on delivery.
+4. Confirm that the hub rejects wrong-direction frames with a fatal error, and
+   returns `ConversationHistoryOutcome::Unavailable` for unsubscribed panels or
+   when the home does not advertise `conversation-history-v1`.
+5. Confirm that the hub drops late pages for superseded requests, duplicate or
+   late pages after a request ended, and stale pages after `stream_epoch`
+   rotates, without replacing or disrupting the next request.
+6. Confirm that the home returns `StaleEpoch` for mismatched epochs and ignores
+   `ConversationHistoryRequest` when `Welcome` omits `conversation-history-v1`.

@@ -1,3 +1,4 @@
+mod history;
 mod property;
 
 use std::collections::{HashMap, HashSet};

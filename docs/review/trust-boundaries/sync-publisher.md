@@ -998,3 +998,17 @@ loop.
   guarantees, bounds (`MAX_ACTIVE_CLONES = 2`, 8 concurrent probes, 4 progress
   events per second per clone, 5-minute repository list cache), workspace
   creation on `Done`, and bounded 2-second cancellation on home stop.
+
+## Conversation older history serving (`conversation-history-v1`)
+
+- **Untrusted input.** `ConversationHistoryRequest` frames from subscribed away
+  devices.
+- **Guarantees.** `ConversationPublisher` keeps live-tail publishing
+  (`ConversationFull` and `ConversationDelta`) isolated from loaded older pages
+  (`CONV-63` I4). It enforces `stream_epoch` matching (`StaleEpoch`), keeps at
+  most one pending request per `(subscriber_id, panel_id)`, reads older terminal
+  rows under the bounded `conversation_lock_row_budget(cols)` lock hold, and
+  parses and joins older pages off the UI thread on the shared
+  `ConversationWorker`.
+- **Limits.** Requests for an unsubscribed panel or stale epoch return
+  `Unavailable` or `StaleEpoch` without reading terminal scrollback.

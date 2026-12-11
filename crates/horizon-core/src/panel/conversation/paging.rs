@@ -64,7 +64,29 @@ use self::worker_state::{LoadOlderPagePayload, PageJobOutcome, PagedTailOutcome}
 use super::scroll_tracker::{ConversationScrollTracker, TrackerTransition};
 use super::worker::{ConversationWorker, PageJob, PageJobKind, SourceWorkerOutcome};
 use crate::panel::PanelId;
-use crate::terminal::Terminal;
+use crate::terminal::{SyncTerminalHandle, Terminal};
+
+#[derive(Clone, Copy)]
+pub(super) enum CopySource<'a> {
+    Terminal(&'a Terminal),
+    SyncHandle(&'a SyncTerminalHandle),
+}
+
+impl CopySource<'_> {
+    fn content_generation(self) -> u64 {
+        match self {
+            Self::Terminal(t) => t.content_generation(),
+            Self::SyncHandle(h) => h.output_wake.generation(),
+        }
+    }
+
+    fn copy_older_page(self, params: OlderPageCopyParams) -> OlderPageCopyResult {
+        match self {
+            Self::Terminal(t) => extract_older_history_page_raw(t, params),
+            Self::SyncHandle(h) => h.copy_older_conversation_page(params),
+        }
+    }
+}
 
 /// Composite view key identifying the exact composed history view (I3).
 ///
@@ -502,7 +524,7 @@ impl SourcePagingState {
     pub(super) fn request_older_page(
         &mut self,
         panel_id: PanelId,
-        terminal: &Terminal,
+        source: CopySource<'_>,
         tracker: &ConversationScrollTracker,
         last_submitted_generation: Option<u64>,
         after_tail_seq: u64,
@@ -527,7 +549,7 @@ impl SourcePagingState {
         self.schedule_copy_and_job(
             ScheduleCopyArgs {
                 panel_id,
-                terminal,
+                source,
                 tracker,
                 last_submitted_generation,
                 after_tail_seq,
@@ -591,7 +613,7 @@ impl SourcePagingState {
             return self.schedule_copy_and_job(
                 ScheduleCopyArgs {
                     panel_id,
-                    terminal,
+                    source: CopySource::Terminal(terminal),
                     tracker,
                     last_submitted_generation,
                     after_tail_seq,
@@ -622,7 +644,7 @@ impl SourcePagingState {
         self.schedule_copy_and_job(
             ScheduleCopyArgs {
                 panel_id,
-                terminal,
+                source: CopySource::Terminal(terminal),
                 tracker,
                 last_submitted_generation,
                 after_tail_seq,
@@ -693,13 +715,13 @@ impl SourcePagingState {
             tracker_prev_hist: args.tracker.prev_history_size(),
             tracker_total_hist_pushed: args.tracker.total_hist_rows_pushed(),
             tracker_row_anchor: args.tracker.row_anchor(),
-            terminal_unchanged: args.last_submitted_generation == Some(args.terminal.content_generation()),
+            terminal_unchanged: args.last_submitted_generation == Some(args.source.content_generation()),
             target_end_hrow: args.target_end_hrow,
             stop_at_hrow: args.stop_at_hrow,
             max_logical_lines: self.page_lines,
         };
 
-        let copy_result = extract_older_history_page_raw(args.terminal, params);
+        let copy_result = args.source.copy_older_page(params);
         self.last_page_lock_rows_read = copy_result.rows_read();
 
         let raw_copy = match copy_result {
@@ -758,7 +780,7 @@ fn page_set_changed(prev: Option<&PagingStatusSnapshot>, next: &PagingStatusSnap
 
 struct ScheduleCopyArgs<'a> {
     panel_id: PanelId,
-    terminal: &'a Terminal,
+    source: CopySource<'a>,
     tracker: &'a ConversationScrollTracker,
     last_submitted_generation: Option<u64>,
     after_tail_seq: u64,

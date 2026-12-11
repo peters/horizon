@@ -351,6 +351,10 @@ pub(super) fn handle_conversation_inbound(ctx: &mut SessionCtx<'_>, payload: &En
             ctx.rt.conversation.handle_file_cancel(&ctx.cfg.node_id, cancel);
             true
         }
+        EnvelopePayload::ConversationHistoryRequest(req) if ctx.rt.conversation_history_usable => {
+            let immediate = ctx.rt.conversation.handle_history_request(&ctx.cfg.node_id, req);
+            immediate.into_iter().all(|p| send_payload(ctx.ws, p).is_ok())
+        }
         _ => true,
     }
 }

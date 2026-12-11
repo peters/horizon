@@ -190,6 +190,14 @@ impl SyncTerminalHandle {
         crate::extract_grid_snapshot_from_term(&term, tracker)
     }
 
+    pub(crate) fn copy_older_conversation_page(
+        &self,
+        params: crate::panel::conversation::paging::copy::OlderPageCopyParams,
+    ) -> crate::panel::conversation::paging::copy::OlderPageCopyResult {
+        let term = self.term.lock();
+        crate::panel::conversation::paging::copy::copy_older_history_page_from_term(&term, params)
+    }
+
     /// Return whether `needle` occurs as a whole path token in this terminal's retained scrollback or
     /// live screen.
     ///
