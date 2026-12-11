@@ -504,3 +504,120 @@ fn long_code_line_column_300_reveals_horizontally_in_476_pt_panel_without_moving
         "horizontal code scroll must not move vertical list: pin={offset_after_pin}, after={offset_after_horiz}"
     );
 }
+
+fn assert_find_bar_geometry_at_width(replay: &[u8], panel_w: f32) {
+    use egui::{Rect, pos2, vec2};
+
+    use crate::app::PANEL_PADDING;
+    use crate::app::panel_chrome::PanelHead;
+    use crate::conversation_view::find_bar::{FIND_BAR_HEIGHT_NARROW, FIND_BAR_HEIGHT_WIDE};
+
+    let (_temp, ctx, mut app, panel_id, _writes, mut clock) = setup_find_app(replay, [panel_w, 620.0]);
+    let _ = step_frame(&ctx, &mut app, &mut clock, vec![key_press(Key::F, linux_ctrl())]);
+
+    // Expected values derived strictly from the panel rect and PanelHead constants.
+    let panel = app.board.panel(panel_id).expect("panel");
+    let panel_rect = Rect::from_min_size(
+        pos2(panel.layout.position[0], panel.layout.position[1]),
+        vec2(panel.layout.size[0], panel.layout.size[1]),
+    );
+    let head = PanelHead::for_rect(panel_rect, true);
+    let panel_min_x = panel_rect.min.x;
+    let panel_max_x = panel_rect.max.x;
+    let head_bottom = head.head_rect.max.y;
+    let body_min_x = panel_min_x + PANEL_PADDING;
+    let body_max_x = panel_max_x - PANEL_PADDING;
+    let expected_h = if (body_max_x - body_min_x) < 520.0 {
+        FIND_BAR_HEIGHT_NARROW
+    } else {
+        FIND_BAR_HEIGHT_WIDE
+    };
+    let row2 = head.row2.expect("row2");
+    let expected_tab_left = row2.min.x + head.pad_x;
+    let expected_details_right = row2.max.x - head.pad_x;
+
+    for with_strip in [true, false] {
+        app.template_config.features.conversation_why_strip = with_strip;
+        let _ = step_frame(&ctx, &mut app, &mut clock, Vec::new());
+
+        let find_state = &app.panel_render_caches.conversation_finds[&panel_id];
+        let bar_rect = find_state.bar_rect().expect("bar rect");
+        let well_rect = find_state.well_rect().expect("well rect");
+        let close_rect = find_state.close_rect().expect("close rect");
+        let list_rect = find_state.list_rect().expect("list rect");
+
+        let expected_top = if with_strip {
+            let strip_rect = app.panel_render_caches.conversation_views[&panel_id]
+                .why_strip()
+                .last_strip_rect()
+                .expect("why strip rect");
+            assert!(
+                (bar_rect.min.x - strip_rect.min.x).abs() <= 0.01 && (bar_rect.max.x - strip_rect.max.x).abs() <= 0.01,
+                "width={panel_w}: bar x ({}..{}) must equal why strip x ({}..{})",
+                bar_rect.min.x,
+                bar_rect.max.x,
+                strip_rect.min.x,
+                strip_rect.max.x
+            );
+            strip_rect.max.y
+        } else {
+            head_bottom
+        };
+
+        assert!(
+            (bar_rect.min.x - (panel_min_x + 1.0)).abs() <= 0.01
+                && (bar_rect.max.x - (panel_max_x - 1.0)).abs() <= 0.01,
+            "width={panel_w} (strip={with_strip}): bar x must span panel inner edges"
+        );
+        assert!(
+            (bar_rect.min.y - expected_top).abs() <= 0.01,
+            "width={panel_w} (strip={with_strip}): bar top ({}) must be flush at {expected_top}",
+            bar_rect.min.y
+        );
+        assert!(
+            (bar_rect.height() - expected_h).abs() <= 0.01,
+            "width={panel_w} (strip={with_strip}): bar height ({}) must be {expected_h}",
+            bar_rect.height()
+        );
+        assert!(
+            (list_rect.min.y - bar_rect.max.y).abs() <= 0.01
+                && (list_rect.min.x - body_min_x).abs() <= 0.01
+                && (list_rect.max.x - body_max_x).abs() <= 0.01,
+            "width={panel_w} (strip={with_strip}): transcript rect must start at bar bottom and keep its x"
+        );
+        assert!(
+            (well_rect.min.x - expected_tab_left).abs() <= 0.01,
+            "width={panel_w} (strip={with_strip}): well left ({}) must equal head tab left ({expected_tab_left})",
+            well_rect.min.x
+        );
+        assert!(
+            (close_rect.max.x - expected_details_right).abs() <= 0.01,
+            "width={panel_w} (strip={with_strip}): Close right ({}) must equal Details right ({expected_details_right})",
+            close_rect.max.x
+        );
+    }
+}
+
+#[test]
+fn find_bar_edge_to_edge_geometry_and_head_alignment_at_380_476_936() {
+    use crate::conversation_view::find_bar::FIND_BAR_HEIGHT_NARROW;
+
+    let replay = super::multi_block_transcript();
+    for panel_w in [380.0_f32, 476.0, 936.0] {
+        assert_find_bar_geometry_at_width(&replay, panel_w);
+    }
+
+    // View-width threshold check: panel_w = 531 -> view_width = 515 (< 520) while band_width = 529 (>= 520).
+    // The 520 pt threshold stays the width of the view, so the bar uses the 84 pt two-row form.
+    let (_temp, ctx, mut app, panel_id, _writes, mut clock) = setup_find_app(&replay, [531.0, 620.0]);
+    let _ = step_frame(&ctx, &mut app, &mut clock, vec![key_press(Key::F, linux_ctrl())]);
+    let _ = step_frame(&ctx, &mut app, &mut clock, Vec::new());
+    let bar_thresh = app.panel_render_caches.conversation_finds[&panel_id]
+        .bar_rect()
+        .expect("bar rect at view_width 515");
+    assert!(
+        (bar_thresh.height() - FIND_BAR_HEIGHT_NARROW).abs() <= 0.01,
+        "view width 515 (< 520) must use two-row bar even when band width is 529, got {}",
+        bar_thresh.height()
+    );
+}

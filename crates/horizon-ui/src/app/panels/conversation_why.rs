@@ -13,7 +13,7 @@ use horizon_conversation::{BlockId, ConversationDocument, StatusLine, WhySummary
 use horizon_core::sync::SyncSubscriber;
 use horizon_core::{Panel, PanelAgentState};
 
-use super::super::PANEL_PADDING;
+use super::layout::{panel_head_band_rect, panel_head_band_top};
 use crate::conversation_view::{BlockAlign, ConversationView, ScrollToBlock, why_strip};
 
 /// Borrowed frame inputs needed to render the session why strip for one panel.
@@ -56,6 +56,11 @@ pub(super) struct WhyStripFrame {
 }
 
 impl WhyStripFrame {
+    #[must_use]
+    pub(super) fn strip_bottom_y(&self) -> Option<f32> {
+        self.active.as_ref().map(|a| a.strip_rect.max.y)
+    }
+
     #[must_use]
     pub(super) fn pointer_in_sheet(&self) -> bool {
         self.active.as_ref().is_some_and(|a| a.outcome.pointer_in_sheet)
@@ -138,14 +143,9 @@ pub(super) fn show_why_strip_row(
         };
     };
 
-    let strip_top = ctx.body_rect.min.y - PANEL_PADDING;
-    let strip_left = ctx.body_rect.min.x - PANEL_PADDING + 1.0;
-    let strip_right = (ctx.body_rect.max.x + PANEL_PADDING - 1.0).max(strip_left);
+    let strip_top = panel_head_band_top(ctx.body_rect);
     let strip_h = why_strip::strip_height_for_body(1.0, (ctx.conv_rect.max.y - strip_top).max(0.0));
-    let strip_rect = Rect::from_min_max(
-        pos2(strip_left, strip_top),
-        pos2(strip_right, (strip_top + strip_h).min(ctx.conv_rect.max.y)),
-    );
+    let strip_rect = panel_head_band_rect(ctx.body_rect, strip_top, strip_h, ctx.conv_rect.max.y);
     let list_top = strip_rect.max.y.max(ctx.conv_rect.min.y);
     let list_rect = Rect::from_min_max(pos2(ctx.conv_rect.min.x, list_top), ctx.conv_rect.max);
 

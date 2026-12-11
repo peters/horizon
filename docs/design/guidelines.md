@@ -905,11 +905,14 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   Text size drops after that, Cast drops after that, and the Details glyph
   drops last while status and close stay visible. While the drawer is open, the
   tool uses `ACCENT`.
-- Conversation find bar: docked at the top of the conversation area (below the
-  why strip when present) using the row-2 `PANEL_BG_ALT` fill and 1 px
-  `BORDER_SUBTLE` top and bottom rules, 48 pt high at width 520 or more and
-  84 pt high in two rows below 520 pt (fixed chrome sizes independent of panel
-  text size). The search well follows the [Menu search field](#menu-search-field)
+- Conversation find bar: docked edge to edge inside the 1 px panel outline
+  flush below the panel head (or below the why strip when present), sharing the
+  why strip's band geometry and aligning the search well left edge with the
+  head tab label and Close right edge with the `Details` tool. Uses the row-2
+  `PANEL_BG_ALT` fill and 1 px `BORDER_SUBTLE` top and bottom rules, 48 pt high
+  at view width 520 or more and 84 pt high in two rows below 520 pt (fixed
+  chrome sizes independent of panel text size). The search well follows the
+  [Menu search field](#menu-search-field)
   recipe (32 high, radius 8, `BG` fill, 15 pt search mark, 13 proportional
   text, 12 `FG_DIM` hint) with a right-aligned monospace 11.5 counter (`FG_SOFT`,
   or `PALETTE_RED` for `No matches`) and the 22 high `Aa` toggle from

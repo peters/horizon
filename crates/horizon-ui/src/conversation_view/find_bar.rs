@@ -1,8 +1,10 @@
 //! Docked find bar UI for the Conversation view (pure chrome, fixed sizes).
 
+use std::sync::Arc;
+
 use egui::{
-    Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Id, Layout, Margin, Painter, Pos2, Rect, Role,
-    Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Galley, Id, Layout, Margin, Painter, Pos2, Rect,
+    Role, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use horizon_core::{FIND_QUERY_MAX_CHARS, FindCounts};
 
@@ -23,7 +25,6 @@ pub const FIND_BUTTON_SIZE: f32 = 28.0;
 /// Maximum combined width of the well and the Previous/Next buttons.
 pub const FIND_WELL_AND_NAV_MAX_WIDTH: f32 = 460.0;
 
-const BAR_PAD_X: f32 = 16.0;
 const BAR_PAD_Y: f32 = 8.0;
 const ROW_GAP: f32 = 8.0;
 const WELL_RADIUS: u8 = 8;
@@ -111,10 +112,17 @@ impl FindBarIds {
     }
 }
 
+/// Whether the find bar uses the two-row narrow layout for a given conversation
+/// view width.
+#[must_use]
+pub fn is_find_bar_narrow(view_width: f32) -> bool {
+    view_width < FIND_BAR_NARROW_THRESHOLD
+}
+
 /// Height of the find bar for a given conversation view width.
 #[must_use]
 pub fn find_bar_height(view_width: f32) -> f32 {
-    if view_width < FIND_BAR_NARROW_THRESHOLD {
+    if is_find_bar_narrow(view_width) {
         FIND_BAR_HEIGHT_NARROW
     } else {
         FIND_BAR_HEIGHT_WIDE
@@ -136,6 +144,9 @@ pub enum FindCounterText {
 pub struct FindBarInput<'a> {
     pub ids: FindBarIds,
     pub interactive: bool,
+    pub narrow: bool,
+    pub content_left_x: f32,
+    pub content_right_x: f32,
     pub focus_field: bool,
     pub select_all: bool,
     pub counter: FindCounterText,
@@ -156,6 +167,8 @@ pub struct FindBarOutput {
     pub bar_rect: Rect,
     #[cfg(test)]
     pub well_rect: Rect,
+    #[cfg(test)]
+    pub close_rect: Rect,
     pub older_history_drawn: bool,
 }
 
@@ -174,6 +187,8 @@ impl FindBarOutput {
             bar_rect,
             #[cfg(test)]
             well_rect: Rect::NOTHING,
+            #[cfg(test)]
+            close_rect: Rect::NOTHING,
             older_history_drawn: false,
         }
     }
@@ -202,11 +217,11 @@ pub fn show_find_bar(
         border_stroke,
     );
 
-    let narrow = rect.width() < FIND_BAR_NARROW_THRESHOLD;
+    let narrow = input.narrow;
     let row1_top = rect.min.y + BAR_PAD_Y;
     let row1_center_y = row1_top + FIND_WELL_HEIGHT * 0.5;
-    let left_x = rect.min.x + BAR_PAD_X;
-    let right_x = rect.max.x - BAR_PAD_X;
+    let left_x = input.content_left_x;
+    let right_x = input.content_right_x;
 
     let close_rect = Rect::from_min_size(
         pos2(
@@ -215,15 +230,37 @@ pub fn show_find_bar(
         ),
         vec2(FIND_BUTTON_SIZE, FIND_BUTTON_SIZE),
     );
+    #[cfg(test)]
+    {
+        out.close_rect = close_rect;
+    }
+
+    let older_galley = input.older_history_unsearched.then(|| {
+        ui.painter().layout_no_wrap(
+            OLDER_HISTORY_TEXT.to_owned(),
+            FontId::proportional(11.5),
+            theme::FG_DIM(),
+        )
+    });
 
     let nav_pair_w = WELL_NAV_GAP + FIND_BUTTON_SIZE + NAV_BTN_GAP + FIND_BUTTON_SIZE;
     let available_row1 = (close_rect.min.x - 8.0 - left_x).max(80.0);
     let well_and_nav_w = if narrow {
         available_row1
     } else {
-        // Leave room for the chips and optional older-history notice when wide,
-        // while never exceeding FIND_WELL_AND_NAV_MAX_WIDTH (460 pt).
-        let reserve_right = if input.older_history_unsearched { 440.0 } else { 280.0 };
+        // Leave room for the measured chips and optional older-history notice
+        // when wide, while never exceeding FIND_WELL_AND_NAV_MAX_WIDTH (460 pt).
+        let chips_total_w: f32 = FindScope::ALL
+            .iter()
+            .enumerate()
+            .map(|(idx, &candidate)| {
+                let count = input.counts.map(|c| candidate.total_count(c));
+                let w = measure_scope_chip_width(ui.painter(), candidate, count);
+                if idx > 0 { w + CHIP_GAP } else { w }
+            })
+            .sum();
+        let older_w = older_galley.as_ref().map_or(0.0, |g| CHIP_GAP + 6.0 + g.size().x);
+        let reserve_right = NAV_CHIPS_GAP + chips_total_w + older_w;
         let preferred = (available_row1 - reserve_right).max(260.0);
         available_row1.min(preferred).min(FIND_WELL_AND_NAV_MAX_WIDTH)
     };
@@ -267,6 +304,7 @@ pub fn show_find_bar(
         chips_top_y,
         chips_max_x,
         scope,
+        older_galley,
         input,
         &mut out,
     );
@@ -280,7 +318,7 @@ pub fn show_find_bar(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "chip row placement takes bar rect, row bounds, active scope, input, and output"
+    reason = "chip row placement takes bar rect, row bounds, active scope, notice galley, input, and output"
 )]
 fn show_scope_chips_and_history_note(
     ui: &mut Ui,
@@ -289,6 +327,7 @@ fn show_scope_chips_and_history_note(
     top_y: f32,
     max_x: f32,
     scope: FindScope,
+    older_galley: Option<Arc<Galley>>,
     input: &FindBarInput<'_>,
     out: &mut FindBarOutput,
 ) {
@@ -315,13 +354,9 @@ fn show_scope_chips_and_history_note(
         chip_cursor = chip_rect.max.x + CHIP_GAP;
     }
 
-    if input.older_history_unsearched {
-        let font = FontId::proportional(11.5);
-        let galley = ui
-            .painter()
-            .layout_no_wrap(OLDER_HISTORY_TEXT.to_owned(), font, theme::FG_DIM());
+    if let Some(galley) = older_galley {
         let text_x = chip_cursor + 6.0;
-        if text_x + galley.size().x <= max_x {
+        if text_x + galley.size().x <= max_x + 0.5 {
             let text_y = top_y + (CHIP_HEIGHT - galley.size().y) * 0.5;
             ui.painter_at(bar_rect)
                 .galley(pos2(text_x, text_y), galley, Color32::TRANSPARENT);

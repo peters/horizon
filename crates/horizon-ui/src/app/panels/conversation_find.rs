@@ -9,11 +9,14 @@ use egui::{Key, Modifiers, Rect, Ui, pos2};
 use horizon_conversation::{BlockId, ConversationDocument};
 use horizon_core::{ConversationFindWorker, FindCounts, FindOutcome, FindQuery, Panel, PanelId, RepaintHook};
 
+use super::layout::{panel_head_band_content_x, panel_head_band_rect, panel_head_band_top};
 use crate::conversation_composer::ComposerWidgetState;
 use crate::conversation_view::find::{
     FindGalleyCache, FindMatchTarget, FindPaint, FindScope, Occurrence, ScrollbarFindMarks,
 };
-use crate::conversation_view::find_bar::{FindBarIds, FindBarInput, find_bar_height, show_find_bar};
+use crate::conversation_view::find_bar::{
+    FindBarIds, FindBarInput, find_bar_height, is_find_bar_narrow, show_find_bar,
+};
 use crate::conversation_view::{BlockAlign, ConversationView, ConversationViewOutput, ScrollToBlock};
 
 mod navigation;
@@ -51,6 +54,10 @@ pub(crate) struct ConversationFindState {
     #[cfg(test)]
     last_well_rect: Option<Rect>,
     #[cfg(test)]
+    last_close_rect: Option<Rect>,
+    #[cfg(test)]
+    last_list_rect: Option<Rect>,
+    #[cfg(test)]
     last_older_history_drawn: bool,
     #[cfg(test)]
     last_painted_highlight_count: usize,
@@ -84,6 +91,10 @@ impl Default for ConversationFindState {
             last_bar_rect: None,
             #[cfg(test)]
             last_well_rect: None,
+            #[cfg(test)]
+            last_close_rect: None,
+            #[cfg(test)]
+            last_list_rect: None,
             #[cfg(test)]
             last_older_history_drawn: false,
             #[cfg(test)]
@@ -202,6 +213,16 @@ impl ConversationFindState {
     }
 
     #[cfg(test)]
+    pub(crate) const fn close_rect(&self) -> Option<Rect> {
+        self.last_close_rect
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn list_rect(&self) -> Option<Rect> {
+        self.last_list_rect
+    }
+
+    #[cfg(test)]
     pub(crate) const fn older_history_drawn(&self) -> bool {
         self.last_older_history_drawn
     }
@@ -241,7 +262,9 @@ impl FindPreShowOutcome {
 pub(super) struct FindPreShowInput<'a> {
     pub(super) panel: &'a Panel,
     pub(super) render_doc: &'a Arc<ConversationDocument>,
+    pub(super) body_rect: Rect,
     pub(super) list_rect: Rect,
+    pub(super) why_strip_bottom_y: Option<f32>,
     pub(super) panel_active: bool,
     pub(super) interactive: bool,
     pub(super) is_remote: bool,
@@ -259,7 +282,9 @@ impl<'a> FindPreShowInput<'a> {
     pub(super) fn new(
         panel: &'a Panel,
         render_doc: &'a Arc<ConversationDocument>,
+        body_rect: Rect,
         list_rect: Rect,
+        why_strip_bottom_y: Option<f32>,
         panel_active: bool,
         interactive: bool,
         is_remote: bool,
@@ -270,7 +295,9 @@ impl<'a> FindPreShowInput<'a> {
         Self {
             panel,
             render_doc,
+            body_rect,
             list_rect,
+            why_strip_bottom_y,
             panel_active,
             interactive,
             is_remote,
@@ -472,12 +499,16 @@ pub(super) fn run_find_pre_show(
     // Drain any completed worker counts before rendering the bar counter.
     drain_worker_outcomes(state);
 
-    let bar_h = find_bar_height(input.list_rect.width()).min(input.list_rect.height());
-    let bar_rect = Rect::from_min_max(
-        input.list_rect.min,
-        pos2(input.list_rect.max.x, input.list_rect.min.y + bar_h),
-    );
-    let transcript_rect = Rect::from_min_max(pos2(input.list_rect.min.x, bar_rect.max.y), input.list_rect.max);
+    let view_width = input.list_rect.width();
+    let narrow = is_find_bar_narrow(view_width);
+    let bar_top = input
+        .why_strip_bottom_y
+        .unwrap_or_else(|| panel_head_band_top(input.body_rect));
+    let bar_h = find_bar_height(view_width);
+    let bar_rect = panel_head_band_rect(input.body_rect, bar_top, bar_h, input.list_rect.max.y);
+    let (content_left_x, content_right_x) = panel_head_band_content_x(input.body_rect);
+    let transcript_top = bar_rect.max.y.max(input.list_rect.min.y);
+    let transcript_rect = Rect::from_min_max(pos2(input.list_rect.min.x, transcript_top), input.list_rect.max);
 
     let focus_field = std::mem::take(&mut state.focus_field_next_frame);
     let select_all = std::mem::take(&mut state.select_all_on_focus);
@@ -488,6 +519,9 @@ pub(super) fn run_find_pre_show(
     let bar_input = FindBarInput {
         ids,
         interactive: input.interactive,
+        narrow,
+        content_left_x,
+        content_right_x,
         focus_field,
         select_all,
         counter,
@@ -506,6 +540,8 @@ pub(super) fn run_find_pre_show(
     {
         state.last_bar_rect = Some(bar_out.bar_rect);
         state.last_well_rect = Some(bar_out.well_rect);
+        state.last_close_rect = Some(bar_out.close_rect);
+        state.last_list_rect = Some(transcript_rect);
         state.last_older_history_drawn = bar_out.older_history_drawn;
     }
 

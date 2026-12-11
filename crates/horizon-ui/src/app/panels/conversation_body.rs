@@ -377,7 +377,9 @@ pub(super) fn show_conversation_body(
     let find_in = FindPreShowInput::new(
         panel,
         &render_doc,
+        body_rect,
         why_frame.list_rect,
+        why_frame.strip_bottom_y(),
         panel_active,
         pointer_interactive,
         is_remote,

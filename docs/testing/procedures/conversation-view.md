@@ -1006,14 +1006,19 @@ board for the run before and the run after.
   tables, and a code block that contain the word `hash`. Press `Ctrl+F`
   (`Cmd+F` on macOS) or click the Find magnifier tool in row 2 of the panel
   head. Type `hash`. Press `Enter` through all matches and `Shift+Enter` back.
-  Click the `Code` chip, toggle `Aa`, and resize the panel to 476 pt width.
-  Scroll away from the current match with the mouse wheel, then jump to a match
-  at column 300 of a long code line. Result: the bar opens at 48 pt height
-  (84 pt in two rows below 520 pt), matches in view highlight in the frame of
-  the key press, the counter shows `N of M` (or `No matches` for `zebra`),
-  `Enter` and `Shift+Enter` wrap around and scroll to each match, scrolling
-  away stays put, and the long code line scrolls sideways without moving the
-  conversation vertically.
+  Click the `Code` chip, toggle `Aa`, and resize the panel to 476 pt and 380 pt
+  width. Scroll away from the current match with the mouse wheel, then jump to
+  a match at column 300 of a long code line. Result: the bar spans edge to edge
+  inside the panel outline (the same horizontal extent as the why strip), sits
+  flush under the panel head (or under the why strip when present) at 48 pt
+  height (84 pt in two rows when view width is below 520 pt), aligns the search
+  well left edge with the `Conversation` tab word and the Close right edge with
+  the `Details` tool, and starts the transcript at its bottom edge without
+  changing the transcript horizontal bounds; matches in view highlight in the
+  frame of the key press, the counter shows `N of M` (or `No matches` for
+  `zebra`), `Enter` and `Shift+Enter` wrap around and scroll to each match,
+  scrolling away stays put, and the long code line scrolls sideways without
+  moving the conversation vertically.
 - **CV-93** Open a Conversation view panel with a working agent, an open
   permission card, and an empty draft. Press `Ctrl+F` and type `1`, `2`, `y`,
   `Enter`, `Enter`, `x`, and `Escape`. Focus the composer while the bar is open
