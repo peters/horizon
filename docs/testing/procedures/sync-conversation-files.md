@@ -72,13 +72,13 @@ transfer of such a file from a home to an away device.
 
 ### 5.3 CONVO-FILE-03: Home file checks
 
-1. Run the unit tests of the home file service:
+1. Run the unit tests of the home file service and of its session gate:
 
    ```bash
    cargo nextest run --locked -p horizon-core -- sync_conversation_file
    ```
 
-   Result: Nine tests run and all pass.
+   Result: Ten tests run and all pass.
 
 2. Read the names of the tests in the output.
 
@@ -87,8 +87,9 @@ transfer of such a file from a home to an away device.
    chunk, the refusals by document identity, the groups of the refuse list,
    the refusals by the file checks (refuse list, owner, sizes), the idle and
    total timeouts, the ends of a transfer (cancel, unsubscribe, reset, new
-   stream epoch, rate limit), a file that changes size between chunks, and a
-   peer without the capability.
+   stream epoch, rate limit), a file that changes size between chunks, a home
+   that sends no chunk without a request, and a request on a hub connection
+   with and without the capability.
 
 ### 5.4 CONVO-FILE-04: Capability of the home and of the away desktop
 

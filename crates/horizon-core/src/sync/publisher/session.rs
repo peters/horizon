@@ -463,3 +463,6 @@ pub(super) fn clamp_size(val: f32) -> f32 {
     }
     val.min(lim)
 }
+
+#[cfg(test)]
+mod tests;

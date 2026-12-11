@@ -19,6 +19,8 @@ use horizon_sync_protocol::{
 
 use self::deferred::DeferredSubscribes;
 use self::files::effective_asset_source;
+#[cfg(test)]
+pub(crate) use self::files::tests::sent_file_fixture;
 use self::pictures::PictureStampInput;
 #[cfg(test)]
 pub(crate) use self::test_support::SyntheticPanelState;

@@ -159,4 +159,4 @@ impl ConversationPublisher {
 
 #[cfg(test)]
 #[path = "files_tests.rs"]
-mod tests;
+pub(super) mod tests;

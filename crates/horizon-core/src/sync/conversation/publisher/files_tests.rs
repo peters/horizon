@@ -692,27 +692,54 @@ fn sync_conversation_file_truncation_or_growth_between_chunks_returns_refused() 
     assert_eq!(publisher.active_file_transfer_count(), 0);
 }
 
-#[test]
-fn sync_conversation_file_home_never_sends_unasked_chunks_to_old_peer() {
+/// One subscribed panel whose newest document sends `report.txt`, with a request that the home accepts.
+pub(crate) struct SentFileFixture {
+    pub(crate) publisher: ConversationPublisher,
+    pub(crate) registration: SyncPanelRegistration,
+    pub(crate) request: ConversationFileRequest,
+    pub(crate) contents: &'static [u8],
+    _home: TempDir,
+}
+
+pub(crate) fn sent_file_fixture() -> SentFileFixture {
+    const CONTENTS: &[u8] = b"data";
     let tmp = TempDir::new().expect("tempdir");
     let home = tmp.path().join("home");
     let work = home.join("tide-pool");
     fs::create_dir_all(&work).expect("work");
-    fs::write(work.join("report.txt"), b"data").expect("write");
+    fs::write(work.join("report.txt"), CONTENTS).expect("write");
 
     let doc = make_doc(
         1,
         vec![sent_file_embed("report.txt", other_file_kind())],
         vec![AssetRef::new("report.txt")],
     );
-    let (mut publisher, _epoch) = make_publisher_with_doc(&home, 1024, vec![doc]);
-    let reg = make_reg(Some(work));
+    let registration = make_reg(Some(work));
+    let (mut publisher, epoch) = make_publisher_with_doc(&home, 1024, vec![doc]);
+    // A publisher step starts a new stream when the terminal of a panel changes, which ends its transfers.
+    if let (Some(state), Some(terminal)) = (publisher.panels.get_mut(PANEL), &registration.terminal) {
+        state.term_id = terminal.output_wake.instance_id();
+    }
+    SentFileFixture {
+        publisher,
+        registration,
+        request: request_msg(epoch, 1, 10, 0, 1, 1024),
+        contents: CONTENTS,
+        _home: tmp,
+    }
+}
+
+#[test]
+fn sync_conversation_file_home_sends_no_chunk_without_a_request() {
+    let mut fixture = sent_file_fixture();
     let wake: RepaintHook = Arc::new(|| {});
-    let (out, _) = publisher.step(NODE, &[&reg], &wake, Instant::now());
+    let (out, _) = fixture
+        .publisher
+        .step(NODE, &[&fixture.registration], &wake, Instant::now());
     assert!(
         !out.iter()
             .any(|p| matches!(p, EnvelopePayload::ConversationFileChunk(_))),
         "home must never emit ConversationFileChunk without a request"
     );
-    assert_eq!(publisher.pending_file_open_count(), 0);
+    assert_eq!(fixture.publisher.pending_file_open_count(), 0);
 }
