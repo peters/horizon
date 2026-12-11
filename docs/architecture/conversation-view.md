@@ -112,7 +112,7 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   with `BOLD` and `DIM` and default foreground on a neutral or default band, or
   unstyled plain text without live chrome), never by a `BOLD`-only live input
   box or a chromatic popup row, and its continuation rows stop when the
-  background leaves that submitted turn band (`CONV-69`). Codex also skips
+  background leaves that submitted turn band (`CONV-73`). Codex also skips
   startup welcome commands before the first real marker, drops
   `Worked for <duration> • <clock>` (or `·`) only when the line is all dim
   (`DIM` or `Ansi(8)`) and alone (between blank lines or window edges, with at

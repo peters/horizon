@@ -199,8 +199,8 @@ that names the design.
   `history_generation`. Deterministic random interleavings, `/clear` at every
   distance from the tail, and page-by-page replay of all manifest recordings
   match one-shot `document::build` with monotonic `HistoryViewKey` pairs.
-- **CV-73** Check that live drafts, popups, overlays, queued inputs, and footers
-  never become turns in Codex or Claude Code (`CONV-69`):
+- **CV-77** Check that live drafts, popups, overlays, queued inputs, and footers
+  never become turns in Codex or Claude Code (`CONV-73`):
   1. Run `cargo nextest run --locked -p horizon-conversation --test codex_draft_and_chrome`.
      Result: all 8 tests pass across the 29 scrubbed real fixtures, the
      keystroke-prefix property, dark/light/256/16-color themes, adversarial

@@ -104,7 +104,7 @@ workstation. The receiver examines the block again.
   and footer chrome), paired composer borders (Agy, Grok, Pi), or the `╹▀▀▀▀`
   bottom edge (`OpenCode`, Kilo Code). Answer text above that box stays in the
   conversation. A person turn exists only when the program shows it as
-  submitted (`CONV-69`): in Codex, styled `› ` lines qualify only with
+  submitted (`CONV-73`): in Codex, styled `› ` lines qualify only with
   `BOLD | DIM` and default foreground on a neutral or default band (never
   `BOLD`-only live drafts or chromatic popup highlights), continuation lines
   stay inside that band, and startup welcome commands before the first real
