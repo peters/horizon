@@ -13,6 +13,10 @@ use crate::theme::{self, ResolvedTheme};
 /// Reading column width in em of the body size.
 pub const COLUMN_EM: f32 = 40.0;
 
+/// Mean width of a character of prose in the UI face, in em of the body size,
+/// with the loss at the end of a wrapped line; a 40 em column holds about 83 characters.
+pub const PROSE_CHAR_EM: f32 = 0.48;
+
 /// Horizontal scroll padding on each side, in em of the body size.
 pub const SIDE_PAD_EM: f32 = 1.5;
 
