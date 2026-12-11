@@ -137,9 +137,27 @@ reply field for questions) on waiting agent panels.
    Result: The fit lease updates the home terminal rows one time when the
    prompt bar opens and restores the rows when the prompt bar closes.
 
+### 5.7 BRIEF-07 — Goal line from a pasted first message
+
+1. Add an agent panel whose synthetic Claude Code transcript has a first user
+   entry with string content: a `<pasted_content id="e73b">` tag, three lines
+   of synthetic text and the closing tag `</pasted_content id="e73b">`. Add a
+   second user entry with one typed sentence. Start Horizon again and inspect
+   the panel in Terminal view.
+
+   Result: The `Goal` strip shows the three pasted lines as one line. The
+   strip does not show the tag text and does not show the typed sentence of
+   the second entry.
+
+2. Do the unit tests of the goal:
+   `cargo nextest run -p horizon-core -E 'test(agent_work::person_text::) | test(agent_work::brief::)'`.
+
+   Result: All tests pass, including `claude_pasted_first_message_is_the_goal`
+   and `claude_pasted_message_starts_a_new_turn`.
+
 ## 6. Pass criteria
 
-- All tasks `BRIEF-01` through `BRIEF-06` produce the stated results.
+- All tasks `BRIEF-01` through `BRIEF-07` produce the stated results.
 - Unit and headless UI tests pass, including `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- sync`.
 
 ## 7. Cleanup
