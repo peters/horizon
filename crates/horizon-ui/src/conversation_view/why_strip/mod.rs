@@ -12,6 +12,7 @@
 
 mod layout;
 mod paint;
+mod plan;
 
 use std::sync::Arc;
 
@@ -20,7 +21,7 @@ use egui::{
     pos2, vec2,
 };
 use horizon_conversation::{
-    BlockId, ConversationDocument, WhyQuestion, WhyQuestionKind, WhySummary, derive_why_summary,
+    BlockId, ConversationDocument, LaneState, WhyQuestion, WhyQuestionKind, WhySummary, derive_why_summary,
 };
 
 use crate::theme::{self, ResolvedTheme};
@@ -36,7 +37,10 @@ use paint::{
     paint_strip, pointer_targets_rect, primary_press_local_pos, primary_release_local_pos,
 };
 #[cfg(test)]
-use paint::{SheetPaintProbe, StripPaintProbe};
+use paint::{SheetPaintProbe, StripLanePaintProbe, StripPaintProbe};
+use plan::PlanPalette;
+#[cfg(test)]
+use plan::PlanSheetPaintProbe;
 
 /// Fixed height of the closed/header why strip at body zoom 1.0 (logical points).
 pub const WHY_STRIP_HEIGHT: f32 = 34.0;
@@ -149,12 +153,14 @@ pub fn effective_asked(summary: &WhySummary, agent_active: bool) -> Option<&WhyQ
         .filter(|q| !agent_active || q.kind != WhyQuestionKind::AgentMessage)
 }
 
-/// Classify the strip edge state from the summary and live working state.
+/// Classify the strip edge state from the summary, fresh lane state, and live
+/// working state.
 #[must_use]
 pub fn strip_edge_kind(summary: &WhySummary, agent_active: bool) -> StripEdgeKind {
-    if effective_asked(summary, agent_active).is_some() {
+    let fresh_lane_state = summary.lane.as_ref().filter(|lane| lane.fresh).map(|lane| lane.state);
+    if effective_asked(summary, agent_active).is_some() || fresh_lane_state == Some(LaneState::NeedsYou) {
         StripEdgeKind::Asking
-    } else if agent_active {
+    } else if agent_active || fresh_lane_state == Some(LaneState::Working) {
         StripEdgeKind::Working
     } else {
         StripEdgeKind::Idle
@@ -390,6 +396,7 @@ impl WhyStripState {
             let paint_ctx = StripPaintCtx {
                 strip_rect: input.strip_rect,
                 palette: &env.palette,
+                plan_palette: PlanPalette::resolve(&env.palette, env.resolved_theme),
                 zoom: env.zoom,
                 open: self.open,
                 hovered,
@@ -534,6 +541,7 @@ impl WhyStripState {
         );
         let paint_ctx = SheetPaintCtx {
             palette: &palette,
+            plan_palette: PlanPalette::resolve(&palette, resolved_theme),
             zoom: z,
             id_salt: input.id_salt,
             interactive: input.interactive,
@@ -541,7 +549,10 @@ impl WhyStripState {
             composer_has_focus: input.composer_has_focus,
         };
         #[cfg(test)]
-        let mut sheet_probe = SheetPaintProbe::default();
+        let mut sheet_probe = SheetPaintProbe {
+            needs_scroll,
+            ..SheetPaintProbe::default()
+        };
 
         ui.scope_builder(
             UiBuilder::new()
@@ -550,6 +561,7 @@ impl WhyStripState {
             |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(inner_rect));
                 let mut paint_inner = |ui: &mut Ui| {
+                    ui.set_clip_rect(ui.clip_rect().intersect(inner_rect));
                     paint_sheet_contents(
                         ui,
                         cache,
@@ -717,4 +729,32 @@ impl WhyStripState {
     pub fn last_earlier_rows(&self) -> &[(BlockId, Rect, bool)] {
         &self.sheet_probe.earlier_rows
     }
+
+    #[must_use]
+    pub const fn last_lane_strip(&self) -> &StripLanePaintProbe {
+        &self.strip_probe.lane
+    }
+
+    #[must_use]
+    pub const fn last_plan_sheet(&self) -> &PlanSheetPaintProbe {
+        &self.sheet_probe.plan
+    }
+
+    #[must_use]
+    pub const fn last_sheet_two_columns(&self) -> bool {
+        self.sheet_probe.two_columns
+    }
+
+    #[must_use]
+    pub const fn last_sheet_content_height(&self) -> f32 {
+        self.sheet_probe.content_height
+    }
+
+    #[must_use]
+    pub const fn last_sheet_needs_scroll(&self) -> bool {
+        self.sheet_probe.needs_scroll
+    }
 }
+
+#[cfg(test)]
+mod plan_tests;
