@@ -5,6 +5,7 @@
 
 use std::ops::Range;
 
+use horizon_conversation::lane::lane_row_at;
 use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, Inline, Node};
 use horizon_terminal::{SearchOptions, search_lines};
 use thiserror::Error;
@@ -114,13 +115,17 @@ pub struct FindCounts {
 }
 
 /// Each searchable line of `block` with its role.
-pub fn block_lines(block: &Block, out: &mut BlockLines) {
+///
+/// When `lane_rows` is `true`, a trailing agent lane-row paragraph contributes
+/// its drawn [`horizon_conversation::LaneLine::row_text`] instead of its raw
+/// markdown text.
+pub fn block_lines(block: &Block, lane_rows: bool, out: &mut BlockLines) {
     out.lines.clear();
     out.roles.clear();
 
     match &block.body {
-        BlockBody::Person(nodes) => collect_nodes(nodes, FindRole::Person, 0, out),
-        BlockBody::Agent(nodes) => collect_nodes(nodes, FindRole::Agent, 0, out),
+        BlockBody::Person(nodes) => collect_nodes(nodes, FindRole::Person, 0, false, out),
+        BlockBody::Agent(nodes) => collect_nodes(nodes, FindRole::Agent, 0, lane_rows, out),
         BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) => {}
     }
 }
@@ -128,7 +133,7 @@ pub fn block_lines(block: &Block, out: &mut BlockLines) {
 /// Count literal matches of `query` across `doc`, capped at
 /// [`horizon_terminal::MAX_MATCHES`] (200) matches per block.
 #[must_use]
-pub fn count_matches(doc: &ConversationDocument, query: &FindQuery) -> FindCounts {
+pub fn count_matches(doc: &ConversationDocument, query: &FindQuery, lane_rows: bool) -> FindCounts {
     let options = SearchOptions {
         case_sensitive: query.match_case,
         regex: false,
@@ -138,7 +143,7 @@ pub fn count_matches(doc: &ConversationDocument, query: &FindQuery) -> FindCount
     let mut total_by_role = [0u32; 3];
 
     for block in &doc.blocks {
-        block_lines(block, &mut buf);
+        block_lines(block, lane_rows, &mut buf);
         if buf.lines.is_empty() {
             continue;
         }
@@ -204,20 +209,30 @@ pub fn text_matches(text: &str, query: &FindQuery) -> Vec<Range<usize>> {
     ranges
 }
 
-fn collect_nodes(nodes: &[Node], text_role: FindRole, depth: usize, out: &mut BlockLines) {
+fn collect_nodes(nodes: &[Node], text_role: FindRole, depth: usize, allow_lane_rows: bool, out: &mut BlockLines) {
     if depth > DocumentLimits::MAX_NESTING_DEPTH {
         return;
     }
-    for node in nodes {
+    for (idx, node) in nodes.iter().enumerate() {
         match node {
-            Node::Paragraph(inlines) => push_inlines(inlines, text_role, out),
+            Node::Paragraph(inlines) => {
+                if allow_lane_rows
+                    && depth == 0
+                    && let Some(line) = lane_row_at(nodes, idx)
+                {
+                    out.lines.push(line.row_text());
+                    out.roles.push(text_role);
+                } else {
+                    push_inlines(inlines, text_role, out);
+                }
+            }
             Node::Heading { text, .. } => push_inlines(text, text_role, out),
             Node::List { items, .. } => {
                 for item in items {
-                    collect_nodes(&item.nodes, text_role, depth + 1, out);
+                    collect_nodes(&item.nodes, text_role, depth + 1, false, out);
                 }
             }
-            Node::Quote(children) => collect_nodes(children, text_role, depth + 1, out),
+            Node::Quote(children) => collect_nodes(children, text_role, depth + 1, false, out),
             Node::Code { text, .. } => push_split_lines(text, FindRole::Code, out),
             Node::Table { head, rows } => {
                 for cell in head {

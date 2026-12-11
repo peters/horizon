@@ -25,7 +25,8 @@ use horizon_core::{
 
 use super::super::HorizonApp;
 use super::conversation_why::{WhyFrameInput, show_why_strip_row};
-use crate::conversation_composer::{self, ComposerLayoutInput, ComposerWidgetState};
+use crate::conversation_composer::{self, ComposerLayoutInput, ComposerWidgetState, FieldText};
+use crate::conversation_view::style::text_layout;
 use crate::conversation_view::{
     ConversationView, ConversationViewOptions, NavKeyContext, NavPageInputs, dispatch_conversation_nav_actions,
     take_conversation_nav_actions,
@@ -219,11 +220,15 @@ pub(super) fn show_conversation_body(
         hide_trailing_question: question.is_some(),
         pointer_interactive,
         history: super::conversation_paging::history_extent_input(panel, is_remote),
+        lane_rows: why_strip_enabled,
         ..ConversationViewOptions::default()
     };
     let id_salt = format!("panel_{}", panel.id.0);
     let composer_kbd_id = conversation_composer::composer_text_edit_id(&id_salt);
-    let (composer_inner_x_min, composer_inner_x_max) = composer_inner_horizontal_bounds(body_rect, conv_options.zoom);
+    let conv_text_layout = text_layout(body_rect.width(), conv_options.zoom);
+    let field_text = FieldText::for_body_size(conv_text_layout.body_size, ui.ctx().pixels_per_point());
+    let (composer_inner_x_min, composer_inner_x_max) =
+        composer_inner_horizontal_bounds(body_rect, conv_text_layout.column_width);
     let planned_layout = composer.plan_frame_layout(
         ui,
         ComposerLayoutInput {
@@ -233,11 +238,13 @@ pub(super) fn show_conversation_body(
             panel_height: body_rect.height(),
             composer_width: composer_inner_x_max - composer_inner_x_min,
             file_drop_hovered,
+            field_text,
         },
     );
     let reserved_h = clamp_reserved_composer_height(
         planned_layout.predicted_composer_height + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN,
         body_rect.height(),
+        field_text.line_height,
     );
     let split_y = (body_rect.max.y - reserved_h).max(body_rect.min.y);
 
@@ -377,6 +384,7 @@ pub(super) fn show_conversation_body(
             composer_inner_x_min,
             composer_inner_x_max,
             reserved_h,
+            field_text,
             planned_layout,
             clicked_composer,
             preserve_composer_focus,

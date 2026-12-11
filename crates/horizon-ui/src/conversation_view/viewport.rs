@@ -1,5 +1,5 @@
 use egui::scroll_area::ScrollSource;
-use egui::{FontId, Rect, ScrollArea, Sense, Ui, Vec2, pos2};
+use egui::{Align, FontId, Layout, Rect, ScrollArea, Sense, Ui, Vec2, pos2};
 use horizon_conversation::{BlockId, ConversationDocument};
 
 use crate::theme;
@@ -7,12 +7,14 @@ use crate::typeface::Weight;
 
 use super::blocks::{BlockRenderCtx, render_block};
 use super::cache::{
-    CachedBlockLayout, LayoutCacheKey, LayoutInputs, LayoutKeyParams, STYLE_FLAG_EXPANDED,
+    CachedBlockLayout, LayoutCacheKey, LayoutInputs, LayoutKeyParams, STYLE_FLAG_EXPANDED, STYLE_FLAG_LANE_ROWS,
     STYLE_FLAG_SINGLE_LINE_ELIDE, TAG_BLOCK_LAYOUT, TAG_LOADING_ROW, hash_tagged_str, weight_style_bits,
 };
 use super::chrome::lookup_or_layout_status_galley;
+use super::frame;
 use super::inline::GalleyPool;
 use super::style::{ConversationMetrics, muted_text};
+use super::virtual_list::ScrollAnchor;
 use super::{CachedStatusGalley, ConversationAction, ConversationView, ConversationViewOptions, EmbedPainter};
 
 /// Plain static loading indicator painted inside the unloaded top reserve.
@@ -38,7 +40,143 @@ struct LoadingRowLayout {
     atlas_epoch: u64,
 }
 
+pub(super) struct ScrollViewportPassOutput {
+    pub(super) visible_block_count: usize,
+    pub(super) any_height_changed: bool,
+    pub(super) first_column_rect: Option<Rect>,
+    #[cfg(test)]
+    pub(super) loading_row_rect: Option<Rect>,
+    pub(super) painted_y: f32,
+    pub(super) pre_viewport_anchor: Option<ScrollAnchor>,
+    pub(super) actual_scroll_y: f32,
+    pub(super) actual_content_height: f32,
+    pub(super) scrollbar_interacted: bool,
+}
+
 impl ConversationView {
+    pub(super) fn prepare_scroll_animation_for_frame(
+        &mut self,
+        ui: &Ui,
+        viewport_height: f32,
+        content_pad_y: f32,
+        metrics: &ConversationMetrics,
+    ) {
+        let now_secs = ui.input(|input| input.time);
+        let reduced_motion = ui.style().animation_time <= 0.0;
+        self.virtual_list
+            .sync_viewport_height(viewport_height, metrics.scroll_pad_top);
+        self.virtual_list.step_scroll_animation(
+            now_secs,
+            reduced_motion,
+            viewport_height,
+            content_pad_y,
+            metrics.scroll_pad_top,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn run_scroll_viewport_pass(
+        &mut self,
+        ui: &mut Ui,
+        rects: &frame::FrameRects,
+        column_width: f32,
+        frame: u64,
+        atlas_epoch: u64,
+        doc: &ConversationDocument,
+        options: ConversationViewOptions,
+        metrics: &ConversationMetrics,
+        embed_painter: &mut dyn EmbedPainter,
+        content_pad_y: f32,
+        actions: &mut Vec<ConversationAction>,
+    ) -> ScrollViewportPassOutput {
+        let scroll_rect = rects.scroll_rect;
+        let viewport_height = scroll_rect.height().max(1.0);
+        let full_w = scroll_rect.width().max(column_width);
+        let mut visible_block_count = 0usize;
+        let mut any_height_changed = false;
+        let mut first_column_rect: Option<Rect> = None;
+        #[cfg(test)]
+        let mut loading_row_rect: Option<Rect> = None;
+        let mut painted_y = 0.0_f32;
+        let mut pre_viewport_anchor: Option<ScrollAnchor> = None;
+
+        let scroll_out = ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(scroll_rect)
+                .layout(Layout::top_down(Align::Min)),
+            |ui| {
+                ui.set_clip_rect(ui.clip_rect().intersect(scroll_rect));
+                let converged_y = self.converge_visible_heights_before_paint(
+                    ui,
+                    viewport_height,
+                    full_w,
+                    column_width,
+                    frame,
+                    doc,
+                    options,
+                    metrics,
+                    embed_painter,
+                    content_pad_y,
+                );
+                let scroll_override =
+                    self.virtual_list
+                        .take_scroll_override(viewport_height, content_pad_y, metrics.scroll_pad_top);
+                painted_y = scroll_override.unwrap_or(converged_y);
+                if !self.virtual_list.is_following_tail() && !self.virtual_list.has_active_pin() {
+                    pre_viewport_anchor = self.virtual_list.capture_anchor_at_viewport(
+                        painted_y,
+                        viewport_height,
+                        metrics.scroll_pad_top,
+                    );
+                }
+                let scroll = build_vertical_scroll_area(ui, self.id_salt, options.pointer_interactive, scroll_override);
+                scroll.show_viewport(ui, |ui, viewport| {
+                    let vp = self.render_visible_viewport(
+                        ui,
+                        viewport,
+                        scroll_rect.min.y,
+                        full_w,
+                        column_width,
+                        frame,
+                        atlas_epoch,
+                        doc,
+                        options,
+                        metrics,
+                        embed_painter,
+                        actions,
+                    );
+                    visible_block_count = vp.visible_count;
+                    any_height_changed = vp.any_height_changed;
+                    first_column_rect = vp.first_column_rect;
+                    #[cfg(test)]
+                    {
+                        loading_row_rect = vp.loading_row_rect;
+                    }
+                    self.reconcile_post_viewport_scroll_intent(ui, rects);
+                })
+            },
+        );
+
+        let scroll_area_id = scroll_out.inner.id;
+        self.last_scroll_area_id = Some(scroll_area_id);
+        let scrollbar_interacted = options.pointer_interactive
+            && (self.virtual_list.is_animating() || self.virtual_list.applied_scroll_to_bottom_this_frame())
+            && vertical_scrollbar_interacted(ui, scroll_area_id);
+
+        ScrollViewportPassOutput {
+            visible_block_count,
+            any_height_changed,
+            first_column_rect,
+            #[cfg(test)]
+            loading_row_rect,
+            painted_y,
+            pre_viewport_anchor,
+            actual_scroll_y: scroll_out.inner.state.clamped_offset().y,
+            actual_content_height: scroll_out.inner.content_size.y,
+            scrollbar_interacted,
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_visible_viewport(
         &mut self,
@@ -138,7 +276,7 @@ impl ConversationView {
                 column_width,
                 pixels_per_point,
                 frame,
-                options.expand_tool_runs_by_default,
+                options,
                 metrics,
                 embed_painter,
                 actions,
@@ -206,18 +344,19 @@ impl ConversationView {
         column_width: f32,
         pixels_per_point: f32,
         frame: u64,
-        expand_tool_runs_by_default: bool,
+        options: ConversationViewOptions,
         metrics: &ConversationMetrics,
         embed_painter: &mut dyn EmbedPainter,
         actions: &mut Vec<ConversationAction>,
     ) -> (Option<Rect>, f32) {
-        let expanded = self.is_tool_run_expanded(block.id, expand_tool_runs_by_default);
+        let expanded = self.is_tool_run_expanded(block.id, options.expand_tool_runs_by_default);
         let cache_key = block_layout_cache_key(
             block.id,
             content_hash,
             column_width,
             pixels_per_point,
             expanded,
+            options.lane_rows,
             metrics,
         );
         let cached_hit = self.cache.get(&cache_key, frame);
@@ -244,6 +383,7 @@ impl ConversationView {
                     column_width,
                     metrics,
                     tool_expanded: expanded,
+                    lane_rows: options.lane_rows,
                     pool: &mut pool,
                     embed_painter,
                     actions,
@@ -380,9 +520,17 @@ pub(super) fn block_layout_cache_key(
     column_width: f32,
     pixels_per_point: f32,
     expanded: bool,
+    lane_rows: bool,
     metrics: &ConversationMetrics,
 ) -> LayoutCacheKey {
     let body_font = metrics.body_font();
+    let mut style_flags = 0u32;
+    if expanded {
+        style_flags |= STYLE_FLAG_EXPANDED;
+    }
+    if lane_rows {
+        style_flags |= STYLE_FLAG_LANE_ROWS;
+    }
     LayoutCacheKey {
         block_id,
         inputs: LayoutInputs::from_params(LayoutKeyParams {
@@ -398,7 +546,7 @@ pub(super) fn block_layout_cache_key(
             pixels_per_point,
             indent: 0.0,
             marker_width: 0.0,
-            style_flags: if expanded { STYLE_FLAG_EXPANDED } else { 0 },
+            style_flags,
         }),
     }
 }
@@ -424,4 +572,15 @@ pub(super) fn build_vertical_scroll_area(
         scroll = scroll.vertical_scroll_offset(offset);
     }
     scroll
+}
+
+/// Return `true` when the person pressed, clicked, or dragged the vertical
+/// scrollbar (`d == 1`) of `scroll_area_id` during the current pass.
+fn vertical_scrollbar_interacted(ui: &Ui, scroll_area_id: egui::Id) -> bool {
+    let v_bar_id = scroll_area_id.with(1usize);
+    ui.ctx().is_being_dragged(v_bar_id)
+        || ui
+            .ctx()
+            .read_response(v_bar_id)
+            .is_some_and(|resp| resp.is_pointer_button_down_on() || resp.dragged() || resp.clicked())
 }

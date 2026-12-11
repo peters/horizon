@@ -36,7 +36,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `TerminalLines` input, SGR and OSC 8 parsing, and cell encoding; `reader/raw.rs` owns the pre-Markdown
   `RawDocument` model and inline span resolution; `reader/layout/` (`mod.rs`,
   `tables.rs`) owns frame/table normalization, code-block marking, and prose
-  color inference; `reader/common.rs` owns shared block assembly and line
+  color inference; `reader/wrap.rs` owns the single wrapped-continuation
+  detector (`is_wrapped_continuation`, `compute_wrap_info_with_min_width`,
+  `is_pipe_table_row`) shared across all readers and layout passes;
+  `reader/common.rs` owns shared block assembly and line
   classifiers; `reader/agent_common/` (`mod.rs`, `tail.rs`) owns the shared
   transcript builder, footer trimming, status, quote, and row-style helpers
   used by the line-format and boxed families; `reader/claude/` (`mod.rs`, `blank_marker.rs`,
@@ -672,7 +675,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   top-level view state and pure-data `ConversationAction` output without
   mutating domain state; `frame.rs` splits frame rects, reconciles scroll
   intent, and paints the jump-to-live strip and status line; `viewport.rs`
-  builds the vertical `ScrollArea` and runs the visible-block viewport pass;
+  builds the vertical `ScrollArea`, steps scroll animation, and runs the
+  scroll-viewport and visible-block passes; `test_support.rs` holds the
+  `#[cfg(test)]` layout snapshot and test inspection accessors on
+  `ConversationView`;
   `premeasure.rs` owns the bounded off-screen pre-measure loop and
   post-viewport anchor reconciliation pass; `nav_keys.rs` owns single-owner
   Conversation view keyboard navigation routing (`PageUp`, `PageDown`, `Home`,
@@ -692,11 +698,12 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   visible-range binary search, height estimates, the unified `ScrollAnchor`
   pin (`capture_anchor`, `restore_anchor`, `scroll_to_block`), and
   follow-the-tail state (with paged-history anchor tests in
-  `anchor_tests/paged_history/`). `inline.rs`,
+  `anchor_tests/paged_history/`). `inline.rs`, `lane_row.rs` (tested in
+  `lane_row_tests.rs`),
   `code.rs`, `table.rs`, `blocks.rs`, `tool_run.rs`, `question.rs`, and
   `embed.rs`, `image_budget.rs`, and `image_cache/` (`mod.rs`, `entry.rs`, `schedule.rs`)
   render styled spans (`https`-only link
-  filtering), syntax-colored unwrapped code blocks, horizontally scrollable
+  filtering), quiet trailing agent lane rows, syntax-colored unwrapped code blocks, horizontally scrollable
   tables, person bubbles, lists, quotes, tool runs, question cards, decoded
   image embeds, compact failure states, unknown-kind chips, and the
   budget-bounded, fixed-point GPU texture cache (`ConversationImageCache`) via

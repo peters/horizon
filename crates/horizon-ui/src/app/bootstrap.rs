@@ -313,6 +313,8 @@ pub(crate) fn configure_fonts() -> egui::FontDefinitions {
     monospace.insert(1, FONT_NOTO_CJK.to_owned());
     monospace.insert(2, FONT_NOTO_SYMBOLS.to_owned());
 
+    crate::typeface::register_italic_face(&mut fonts);
+
     fonts
 }
 

@@ -179,7 +179,9 @@ tint on a neutral fill.
 #### Sidebar agent attention states
 
 Workspace rows, panel rows, and
-machine session rows all use one shared table (`sidebar/state_marks.rs`). Among
+machine session rows all use one shared table (`sidebar/state_marks.rs`), with
+the shared attention word-color rule in `theme.rs` (`theme::attention_word_color`
+and `theme::attention_word_color_for`) reused by conversation lane rows. Among
 attention marks, `ACCENT` means only `Done` (finished and not seen). Selection
 and focus keep `ACCENT` as before.
 
@@ -433,7 +435,7 @@ bars, outlines and tints, and put label text in `FG` or `FG_SOFT`.
 
 | Family | Font | Fallbacks |
 |---|---|---|
-| Proportional (UI) | Inter (variable, bundled) | Noto Sans CJK SC, Noto Sans Symbols 2 |
+| Proportional (UI) | Inter (variable upright and italic, bundled) | Noto Sans CJK SC, Noto Sans Symbols 2 |
 | Monospace (terminal, code, keys, numbers) | JetBrains Mono Regular (bundled) | Noto Sans CJK SC, Noto Sans Symbols 2 |
 
 JetBrains Mono is the metrics source for the terminal grid; the CJK and symbol
@@ -950,6 +952,20 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   one column in order Why, Plan, Earlier. Plan rows are plain display text, not
   links. Panels with an empty summary or with the flag off omit the strip and
   keep their exact layout.
+- Conversation lane row: when `features.conversation_view` and
+  `features.conversation_why_strip` are on, a trailing top-level lane-line
+  paragraph in an agent message renders as one quiet selectable text row
+  aligned to the left edge of the text column, with no fill, border, pill,
+  icon, link, or click action. It wraps naturally to the column width with no
+  ellipsis at `metrics.body_line_height`, separated by 0.5 em spacing on single
+  spaces: state word (`0.83 * body_size` proportional Medium in the shared
+  `theme::attention_word_color_for` color for `Working`, `Needs you`, and
+  `Done`, or `FG_SOFT` for `Waiting` and `Parked`), slug (`0.72 * body_size`
+  monospace `muted_text`), and one optional detail (`0.83 * body_size`
+  proportional Regular in `FG` for `Needs you` and `FG_SOFT` otherwise; `next:`
+  for `Working`, `waits:` for `Needs you` and `Waiting`, none for `Parked` and
+  `Done`). Every part keeps at least 4.5:1 contrast on `PANEL_BG` in both
+  themes. With the flag off, the raw `[lane ...]` paragraph renders unchanged.
 - Waiting panel prompt bar: when an agent panel (local or away mirror) waits in
   `Needs you`, the panel adds a 1.5 px `PALETTE_YELLOW` outline and a bottom
   prompt bar (`blend(BG_ELEVATED, PALETTE_YELLOW, 0.08)` fill, 1 px

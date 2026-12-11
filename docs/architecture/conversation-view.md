@@ -251,6 +251,36 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   blocking state and returns to `WaitingForInput`, any state-blocking composer
   refusal clears automatically. While the Conversation view is active, Horizon
   hides the legacy terminal bottom prompt bar so no second reply bar shows.
+- **Wrapped continuation rows (`reader/wrap.rs`, `CONV-74`).** Both Claude Code
+  and Codex wrap long prose lines with hard newlines (`WRAPLINE = false`) and a
+  2-space continuation indent rather than terminal soft wrap. Block kind is
+  decided once at the row where the block starts: a row that is a wrapped
+  continuation of the row before it stays in that row's block whatever its
+  leading characters are (`|`, `- `, `* `, `+ `, `1. `, `> `, `▎`, `# `,
+  ```` ``` ````, `───`, syntax-colored words, single-space `⎿`, or collapsed
+  tool phrases). One function (`reader::wrap::is_wrapped_continuation`) decides
+  wrapped continuation for every reachable reader, layout, banner, tail-trim,
+  and fence pass, combining three checks: (a) no blank row between the rows and
+  neither row is a border, normalized table, or pipe-table header followed by a
+  separator row; (b) exact continuation indent matching the active block's start
+  row (preventing sibling list items from merging and preserving Claude's
+  double-space `⎿  ` / NBSP result hook); and (c) display-width wrap test
+  `prev_display_width + 1 + first_word_display_width >= wrap_cols` using
+  Unicode display widths (wide CJK and emoji count as 2, combining marks as 0).
+  `wrap_cols` comes from the current turn's padded full-row prompt background
+  band when present (surviving terminal resizes and staying turn-local across
+  paged joins), or otherwise the window maximum non-border display width floored
+  at 40 columns. Both the readers and `document/table.rs` also require pipe
+  table rows to start and end with `|` (`is_pipe_table_row`). Paged and
+  incremental joins preserve exact one-shot equivalence through
+  `LayoutStability::min_soft_wrap_threshold`, `earliest_max_line_width_line`,
+  and `max_line_width_line`. Stated limits: (1) a tight unspaced block (bullet
+  list, numbered list, syntax-colored code block, or separator-free pipe table)
+  with no blank row immediately after a full-width prose row renders as prose
+  (prefer prose over breaking a sentence into a table or list); (2) in
+  completely unstyled plain text across a terminal resize to a wider width with
+  no padded prompt band, a narrow earlier turn uses the window maximum width
+  (ordinary Horizon panels always carry ANSI styling and prompt bands).
 
 The first source is the terminal, because it works for each agent kind. A
 later source can be the transcript file of an agent, which is Markdown
@@ -386,6 +416,10 @@ the full document in each frame and has no block model.
   `100.`) with a fixed clear gap after the period while 1-digit lists keep the
   default indent. Colored OSC 8 hyperlinks stay proportional prose links
   instead of inline code boxes, and surrounding punctuation stays unlinked.
+  Emphasised prose runs in conversation blocks and composer plan cards use the
+  bundled italic UI face (`InterVariable-Italic.ttf`, registered as its own
+  family with the proportional fallback chain behind it), while monospace runs
+  and contexts without that family keep `TextFormat::italics`.
 - A code block without a fence language omits the left language label and keeps
   only the **Copy** control in its header. Every horizontally scrollable code
   block or permission command box shows a visible horizontal scrollbar and a
@@ -688,11 +722,40 @@ Rules in `crates/horizon-conversation/src/lane.rs` (`CONV-71`):
   becomes `None`. `derive_why_summary` fills `WhySummary::lane` when
   `WhySummary` is non-empty, and `WhySummary::text_bytes` includes lane bytes
   within `WHY_SUMMARY_MAX_TEXT_BYTES`.
-- **Stated limits.** (1) If terminal wrap starts a continuation row with `|` or
-  a list marker such as `- `, the reader splits the message into a paragraph and
-  a table or list, so that message gives no lane line. (2) Literal backticks and
-  `**` inside a field lose their delimiter characters when the reader parses
-  inline styles. (3) `[lane` split across two styled inlines gives no lane line.
+- **Quiet row in the message list (`CONV-79`).** When
+  `features.conversation_why_strip` is on, `conversation_view::lane_row` draws
+  each trailing top-level lane paragraph of a `BlockBody::Agent` block as one
+  quiet text row in place of the raw `[lane <slug>] ...` text, with no fill,
+  border, pill, icon, link, or click action. One function
+  (`lane_row_at(nodes, idx)`) decides eligibility for both drawing and find
+  (`find::block_lines`, `count_matches`, and `FindRequest.lane_rows`): the
+  node must be one of the last `LANE_ROW_MAX_TRAILING_PARAGRAPHS` (8) nodes of
+  the agent block, and every node from `idx` to the end of the block must be a
+  `Node::Paragraph` whose first inline is plain text starting with `[lane ` and
+  whose full flattened text (each `\n` replaced by one space) parses through
+  `parse_lane_line`. The limit of 8 keeps the work for one message constant
+  when untrusted output ends with a long run of lane lines.
+  `LaneLine::row_text` defines the exact text for both the
+  single selectable `LayoutJob` and find: state word (`Working`, `Needs you`,
+  `Waiting`, `Parked`, `Done`), one space, slug, and optional detail (`next:`
+  for `working`, `waits:` for `needs_you` and `waits`, none for `parked` and
+  `done`). Font sizes scale from `metrics.body_size` (`0.83` em Medium state
+  word and Regular detail, `0.72` em monospace `muted_text` slug) with 0.5 em
+  spacing on the single spaces, line height `metrics.body_line_height`, natural
+  wrapping at column width with no ellipsis, and state word colours from the
+  shared `theme::attention_word_color_for` table (`FG_SOFT` for `Waiting` and
+  `Parked`; detail is `FG` for `Needs you` and `FG_SOFT` otherwise). Each frame
+  gates on zero-allocation `is_lane_row_candidate`, runs `lane_row_at` only on
+  a layout cache miss (`TAG_LANE_ROW`), and keys `ConversationViewOptions::lane_rows`
+  into `block_layout_cache_key` (`STYLE_FLAG_LANE_ROWS`) so toggling the flag
+  invalidates measured slots cleanly and preserves the scroll anchor.
+- **Stated limits.** (1) Literal backticks and `**` inside a field lose their
+  delimiter characters when the reader parses inline styles. (2) `[lane` split
+  across two styled inlines gives no lane line. (3) The quiet row shows only the
+  state, the slug, and one detail text; the title, plan, and step marks stay in
+  the why strip. (4) The quiet row is not a link and has no action. (5) Only the
+  last 8 paragraphs of an agent message can be quiet rows; an earlier lane
+  paragraph of a longer trailing run shows as raw text.
 
 ### 5. An away device gets the same blocks
 
@@ -717,16 +780,26 @@ The conversation view has a text field below the conversation.
   pure height rule (`composer_field_layout`) are evaluated once per frame via
   `ComposerWidgetState::plan_frame_layout` and passed to both the panel body
   height reservation and the composer widget, with no animation loop.
-  The field is 1 line (`21` pt) when unfocused and empty (including unfocused
-  or non-interactive panels with a pending focus request). When the field has
-  focus or holds a draft, it starts at 3 lines (`63` pt) and grows line by line
+  One `FieldText` per frame (from `text_layout` in `conversation_view::style`
+  and the frame's `pixels_per_point`, with `line_height` rounded to a whole
+  pixel via `round(1.5 * size * pixels_per_point) / pixels_per_point`, falling
+  back to `1.0` when `pixels_per_point` is not finite or not above `0`) sets the
+  typed text, hint text, and line height of the field, while composer controls
+  keep their size. The field is 1 line tall when unfocused and empty (including
+  unfocused or non-interactive panels with a pending focus request). When the
+  field has focus or holds a draft, it starts at 3 lines and grows line by line
   up to `min(8 lines, 30 % of panel body height)` (floored at 1 line on very
-  short panels), then scrolls inside. Focus loss with a draft keeps the grown
-  height until the field is empty and unfocused. The composer caches the wrapped
-  line count so pointer-only frames do no text shaping and request no repaints,
-  and one-frame dynamic card or in-frame edit settle repaints are bounded to at
-  most one extra repaint. When the field grows, the transcript keeps its scroll
-  anchor (bottom-anchored in follow mode, pinned offset when scrolled up). A
+  short panels), then scrolls inside. Because the 30 % share stays fixed,
+  showing all 8 lines without scrolling requires a panel body at least 613
+  points tall at 15-point text (1 pixel per point) and 720 points tall at
+  18-point text; shorter panels clamp at 30 % and scroll inside. Focus loss with
+  a draft keeps
+  the grown height until the field is empty and unfocused. The composer caches
+  the wrapped line count by text, wrap width, font size, and font atlas epoch so
+  pointer-only frames do no text shaping and request no repaints, and one-frame
+  dynamic card or in-frame edit settle repaints are bounded to at most one extra
+  repaint. When the field grows, the transcript keeps its scroll anchor
+  (bottom-anchored in follow mode, pinned offset when scrolled up). A
   press-to-release focus lock keeps **Stop** and **Send** fixed under the
   pointer across a click.
 - The crate decides what a send writes to the terminal: one line and a

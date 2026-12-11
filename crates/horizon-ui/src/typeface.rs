@@ -9,11 +9,56 @@
 //! the same glyphs in the strong colour of the visuals. Text that must look
 //! heavier goes through [`format`] instead.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use egui::epaint::text::VariationCoords;
 use egui::text::TextFormat;
-use egui::{Color32, FontId};
+use egui::{Color32, FontFamily, FontId};
+
+/// The name of the font data and of the family of the italic face.
+pub(crate) const ITALIC_FACE: &str = "inter-italic";
+
+static ITALIC_FAMILY: LazyLock<FontFamily> = LazyLock::new(|| FontFamily::Name(Arc::from(ITALIC_FACE)));
+
+/// The family that draws an emphasised run. A clone of one static value.
+#[must_use]
+pub(crate) fn italic_family() -> FontFamily {
+    ITALIC_FAMILY.clone()
+}
+
+/// Add the italic face to `fonts` as a family of its own:
+/// the italic face first, then each face of the proportional family in its order.
+pub(crate) fn register_italic_face(fonts: &mut egui::FontDefinitions) {
+    fonts.font_data.insert(
+        ITALIC_FACE.to_owned(),
+        egui::FontData::from_static(include_bytes!("../assets/fonts/InterVariable-Italic.ttf")).into(),
+    );
+    let proportional = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    let mut chain = Vec::with_capacity(1 + proportional.len());
+    chain.push(ITALIC_FACE.to_owned());
+    chain.extend(proportional);
+    fonts.families.insert(italic_family(), chain);
+}
+
+/// True when the fonts of `ctx` hold the italic family.
+#[must_use]
+pub(crate) fn has_italic_face(ctx: &egui::Context) -> bool {
+    ctx.fonts(|fonts| fonts.definitions().families.contains_key(&*ITALIC_FAMILY))
+}
+
+/// Make `format` an emphasised run.
+pub(crate) fn set_italic(format: &mut TextFormat, italic_face: bool) {
+    if italic_face && format.font_id.family == FontFamily::Proportional {
+        format.font_id.family = italic_family();
+        format.italics = false;
+    } else {
+        format.italics = true;
+    }
+}
 
 /// A weight of the interface, and the `wght` coordinate that draws it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,9 +163,9 @@ pub(crate) fn font_atlas_epoch(ctx: &egui::Context) -> u64 {
 mod tests {
     use egui::epaint::text::VariationCoords;
     use egui::text::{LayoutJob, TextFormat};
-    use egui::{Color32, FontId};
+    use egui::{Color32, FontFamily, FontId};
 
-    use super::{Weight, format, format_optical};
+    use super::{ITALIC_FACE, Weight, format, format_optical, has_italic_face, italic_family, set_italic};
     use crate::app::bootstrap::configure_fonts;
     use crate::test_egui::DiscardTextures as _;
 
@@ -313,6 +358,92 @@ mod tests {
         assert_ne!(
             after_theme_switch, after_set_fonts,
             "switching Dark to Light changes TextOptions and rebuilds the font atlas"
+        );
+    }
+
+    #[test]
+    fn register_italic_face_adds_family_with_proportional_fallbacks_in_order() {
+        let fonts = configure_fonts();
+        assert!(
+            fonts.font_data.contains_key(ITALIC_FACE),
+            "italic font data must be registered"
+        );
+        let proportional = fonts
+            .families
+            .get(&FontFamily::Proportional)
+            .expect("proportional family");
+        let italic = fonts
+            .families
+            .get(&italic_family())
+            .expect("italic family must be registered");
+        assert_eq!(italic.first().map(String::as_str), Some(ITALIC_FACE));
+        assert_eq!(&italic[1..], proportional.as_slice());
+    }
+
+    #[test]
+    fn has_italic_face_tracks_context_font_definitions() {
+        let ctx = egui::Context::default();
+        assert!(!has_italic_face(&ctx), "default context has no italic face");
+
+        ctx.set_fonts(configure_fonts());
+        assert!(has_italic_face(&ctx), "configure_fonts registers the italic face");
+
+        ctx.set_fonts(egui::FontDefinitions::default());
+        assert!(
+            !has_italic_face(&ctx),
+            "resetting to default fonts removes the italic face"
+        );
+    }
+
+    #[test]
+    fn set_italic_handles_face_availability_and_font_family() {
+        let mut prop_with_face = format(&FontId::proportional(16.0), Color32::WHITE, Weight::Regular);
+        set_italic(&mut prop_with_face, true);
+        assert_eq!(prop_with_face.font_id.family, italic_family());
+        assert!(!prop_with_face.italics);
+
+        let mut prop_without_face = format(&FontId::proportional(16.0), Color32::WHITE, Weight::Regular);
+        set_italic(&mut prop_without_face, false);
+        assert_eq!(prop_without_face.font_id.family, FontFamily::Proportional);
+        assert!(prop_without_face.italics);
+
+        let mut mono_with_face = format(&FontId::monospace(14.0), Color32::WHITE, Weight::Regular);
+        set_italic(&mut mono_with_face, true);
+        assert_eq!(mono_with_face.font_id.family, FontFamily::Monospace);
+        assert!(mono_with_face.italics);
+
+        let mut mono_without_face = format(&FontId::monospace(14.0), Color32::WHITE, Weight::Regular);
+        set_italic(&mut mono_without_face, false);
+        assert_eq!(mono_without_face.font_id.family, FontFamily::Monospace);
+        assert!(mono_without_face.italics);
+    }
+
+    #[test]
+    fn italic_face_width_differs_from_upright_for_illicit_affinity() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(configure_fonts());
+
+        let layout_family = |family: FontFamily| -> std::sync::Arc<egui::Galley> {
+            let job = LayoutJob::single_section(
+                "Illicit affinity".to_owned(),
+                format_optical(&FontId::new(18.0, family), Color32::WHITE, Weight::Regular),
+            );
+            let mut galley = None;
+            let _ = ctx
+                .run_ui(egui::RawInput::default(), |ui| {
+                    galley = Some(ui.painter().layout_job(job.clone()));
+                })
+                .discard_textures();
+            galley.expect("one frame")
+        };
+
+        let upright = layout_family(FontFamily::Proportional);
+        let italic = layout_family(italic_family());
+        assert!(
+            (upright.rect.width() - italic.rect.width()).abs() > 0.1,
+            "italic face width ({}) should differ from upright width ({}) for Illicit affinity",
+            italic.rect.width(),
+            upright.rect.width()
         );
     }
 }

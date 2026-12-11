@@ -242,6 +242,27 @@ that names the design.
      view and in the Horizon composer, and the working draft in Terminal view
      never create a false turn or switch views; each submitted prompt appears
      once in full after `Enter`.
+- **CV-78** Check that hard-newlined wrapped continuation rows stay in their
+  parent block whatever leading markers land first, while real Markdown tables,
+  lists, quotes, and headings keep their blocks (`CONV-74`):
+  1. Run `cargo nextest run --locked -p horizon-conversation --test wrapped_continuation --test lane_reader`
+     and `cargo nextest run --locked -p horizon-conversation reader::wrap::tests`.
+     Result: all tests pass across the 10 scrubbed real Claude Code and Codex
+     captures at widths 60, 80, 100, 120, and 140 columns, the width 40 to 160
+     sweep (including wide CJK and emoji cases), all class-audit regressions,
+     the five wrapped lane-line tests, post-resize sessions, incremental builds,
+     and paged-join parity across page sizes 1, 2, 3, 5, 7, and 13.
+  2. Start the frozen candidate binary on an isolated desktop with a private
+     home in `/home/demo/tide-pool`. Open real Claude Code and real Codex
+     panels in Conversation view at three panel widths (narrow, medium, and
+     wide).
+  3. Ask each agent to print one long prose line with ` | ` separators, one
+     long prose line with ` - `, `1. `, `> `, and `# ` sequences, and one reply
+     with a real Markdown bullet list, ordered list, quote, heading, and table.
+     Result: at every width for both programs, each long prose line renders as
+     one continuous paragraph with no broken table, list, or quote in the
+     middle, and the real table, lists, quote, and heading in the same session
+     still draw as a table, lists, quote, and heading.
 
 ### 6.3 Drawing
 
@@ -456,6 +477,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: all tests pass, including all five state words, drop order at 476,
      380, and 300 points, contrast ratios in both themes, keyboard order, ten
      steps scroll, and zero idle layout rebuilds or repaint requests.
+- **CV-82** Open the conversation gallery at view width 936 points in dark and
+  light themes and scroll to the emphasis block. Result: emphasised prose words,
+  bold emphasised words, emphasised links, and emphasised words in headings,
+  list items, quotes, and table cells use the italic face of the UI typeface
+  (matching the reference crop) with the same baseline and row height as upright
+  text. Emphasised inline code keeps the slanted monospace look of before.
+  Emphasised CJK text, which the italic face does not have, is upright.
+  Open a composer plan card with an emphasised word: the word uses the italic
+  face.
 - **CV-26** Select text from one block into the next and copy it. Click
   **Copy** on a code block. Result: the clipboard has the selected text, then
   the code only.
@@ -483,6 +513,42 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   control characters as visible escapes. The worker keeps the summary on the
   same revision as the document, reuses it when unchanged, and clears it on
   fallback, reset or cancel.
+- **CV-83** Check quiet trailing lane rows in the conversation message list
+  (`CONV-79`):
+  1. Run
+     `cargo nextest run --locked -p horizon-conversation -- lane`,
+     `cargo nextest run --locked -p horizon-core -- panel::conversation::tests::find`,
+     and
+     `cargo nextest run --locked -p horizon-ui -- lane_row conversation_body state_marks`.
+     Result: all tests pass. Every state word, slug, and detail renders from
+     `LaneLine::row_text`, passes 4.5:1 contrast on `PANEL_BG` in both themes,
+     scales from `metrics.body_size`, aligns to the left column edge with no
+     box or icon, keeps the scroll anchor across streaming and flag toggles,
+     copies the drawn text on selection, agrees with find counts and lines, and
+     performs zero layouts, zero parses, and zero repaint requests on steady
+     idle frames.
+  2. Start the frozen candidate binary on an isolated desktop with a private
+     home and a synthetic Claude-shaped stand-in session that prints: a person
+     message; agent messages ending with a lane line in each of the five states
+     (`working` with `next:`, `needs_you` with a long `waits:` that wraps,
+     `waits` with `waits:`, `parked`, and `done`), including one lane line that
+     wraps over three terminal rows; a tool run beside a lane row; an agent
+     message that explains the format in a middle paragraph; and an agent
+     message whose lane line follows a sentence in the same paragraph.
+  3. Inspect the panel in dark and light themes at view widths 476, 740, and
+     936 points.
+     Result: each trailing valid lane paragraph shows as a quiet text row
+     (state word, monospace slug, optional detail) flush with the left column
+     edge and with no box, border, pill, or icon. The long `waits:` text wraps
+     inside the column with no ellipsis. The three-row wrapped lane line shows
+     as one quiet row. The middle format-explanation paragraph and the
+     same-paragraph lane line keep their raw text. State word colours match the
+     sidebar attention word table, and sizes scale with body size next to the
+     tool run row.
+  4. Turn `features.conversation_why_strip` off in the private settings store
+     and relaunch at view width 740 points in dark and light themes.
+     Result: every trailing lane line renders as its raw `[lane ...]` paragraph
+     with no quiet row substitution.
 
 - **CV-29** In the checkout, run
   `cargo nextest run -p horizon-conversation --test markdown --test highlight`.
@@ -491,14 +557,18 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 
 ### 6.4 Composer
 
-- **CV-30** Examine the composer in the dark theme and the light theme:
+- **CV-30** Examine the composer in the dark theme and the light theme at view
+  widths 476 points (15-point body, 23-point line at 1 pixel per point) and 936
+  points (18-point body, 27-point line):
   1. Remove keyboard focus from the empty field.
-     Result: the field is 1 line tall (`21` points) and does not repaint when
-     idle.
+     Result: the hint text has the same size as the conversation text above it.
+     The field is 1 line tall (`23` points at 476 points wide; `27` points at
+     936 points wide) and does not repaint when idle. The buttons, tiles, chips,
+     and hint row keep their size.
   2. Click the field.
-     Result: the field grows at once to 3 lines (`63` points) with no animation
-     loop. The action row stays fixed, and the transcript stays at the last
-     line.
+     Result: the field grows at once to 3 lines (`69` points at 476 points wide;
+     `81` points at 936 points wide) with no animation loop. The action row
+     stays fixed, and the transcript stays at the last line.
   3. Scroll the transcript up.
      Result: the transcript stays at that scroll position.
   4. Remove keyboard focus from the field.
@@ -508,22 +578,28 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: the field grows to 3 lines, and the visible transcript text does
      not jump.
   6. Type five lines with `Shift+Enter`.
-     Result: the field grows to 5 lines.
+     Result: the typed text has the same size as the conversation text above it,
+     and the field grows to 5 lines.
   7. Remove keyboard focus from the field.
      Result: the field keeps its 5-line height.
   8. Click the field.
      Result: the field keeps its 5-line height.
-  9. Type four more lines with `Shift+Enter`.
-     Result: the field stops at 8 lines (`168` points) and scrolls inside.
+  9. In a panel at least 800 points tall, type four more lines with
+     `Shift+Enter`.
+     Result: the field stops at 8 lines (`184` points at 476 points wide; `216`
+     points at 936 points wide) and scrolls inside.
   10. Press `Enter`.
       Result: Horizon sends the message, and the field returns to 3 lines.
   11. Remove keyboard focus from the field.
       Result: the field returns at once to 1 line.
-  12. Resize the panel to 250 points in height.
-      Result: the panel stays open with the transcript and composer in view.
-  13. Click the field.
-      Result: the field height clamps to 30 % of the panel body height. The
-      transcript and the action row stay visible.
+  12. Resize the panel to its smallest height (220 points) at the 18-point text
+      size.
+      Result: the panel stays open, and the composer with its full action row
+      stays in view.
+  13. Click the field and type four lines with `Shift+Enter`.
+      Result: the field height is not more than 30 % of the panel body height,
+      and the field scrolls inside. The full action row stays in view. The
+      transcript can be out of view at this panel height.
   14. Hold the primary pointer button on **Send** with a draft, then release it.
       Result: **Send** does not move between press and release, and release
       sends the draft.
@@ -533,6 +609,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       interrupts the agent.
   16. Move the pointer across the unfocused composer without a click.
       Result: Horizon runs no continuous repaint once the pointer stops.
+  17. With two lines of text in the field, widen the panel from 600 to 900
+      points.
+      Result: the field text changes size three times together with the
+      conversation text, wraps again at each new size, and the first visible
+      block of the conversation stays the first visible block.
 - **CV-31** Send one line, then three lines. Result: in the Terminal view, the
   agent got the one line, and then the three lines as one paste.
 - **CV-32** Attach a PNG with the picker, drop a PDF on the panel and paste an

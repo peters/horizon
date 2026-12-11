@@ -13,7 +13,7 @@ use super::plan::{
     CachedPlanSection, CachedStripLaneRight, PlanLayoutBuildParams, SHEET_COL_GAP, SHEET_LEFT_COL_WEIGHT,
     SHEET_RIGHT_COL_WEIGHT, SHEET_TWO_COL_MIN_WIDTH, STRIP_MIN_RIGHT_TEXT_WIDTH, STRIP_QUOTE_MIN_SHARE,
     STRIP_RIGHT_ITEM_GAP, STRIP_WORD_TEXT_GAP, StripLaneStatus, build_plan_section, compute_ticks_geometry,
-    lane_state_word, lane_state_word_color, select_strip_lane_status,
+    lane_state_word_color, select_strip_lane_status,
 };
 use super::{
     EDGE_BAR_WIDTH, LABEL_ASKED_YOU, LABEL_EARLIER, LABEL_GO_TO_MESSAGE, LABEL_JUMP, LABEL_WHY, MIN_CONTENT_WIDTH,
@@ -364,7 +364,7 @@ fn build_strip_lane_right(
         }
         StripLaneStatus::Fresh { state, text } => {
             let color = lane_state_word_color(state, params.palette);
-            let word = layout_semibold(painter, lane_state_word(state), middle.asked_font, color);
+            let word = layout_semibold(painter, state.word(), middle.asked_font, color);
             (Some(word), Some(color), text.map(str::to_owned))
         }
         StripLaneStatus::TicksOnly => (None, None, None),

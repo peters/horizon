@@ -161,6 +161,9 @@ fn configure_gallery_fonts() -> FontDefinitions {
     mono.insert(0, "jetbrains-mono".to_owned());
     mono.insert(1, "noto-sans-cjk-sc".to_owned());
     mono.insert(2, "noto-sans-symbols-2".to_owned());
+
+    typeface::register_italic_face(&mut fonts);
+
     fonts
 }
 

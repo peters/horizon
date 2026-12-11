@@ -42,6 +42,7 @@ pub(super) fn resolve_show_frame_layout(
                 panel_height,
                 composer_width: ui.available_width(),
                 file_drop_hovered: props.file_drop_hovered,
+                field_text: props.field_text,
             },
         )
     })

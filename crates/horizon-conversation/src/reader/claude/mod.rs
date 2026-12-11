@@ -24,6 +24,7 @@ use crate::reader::permission::{
 };
 use crate::reader::raw::{RawBlock, RawBlockContent, RawDocument, RawParagraph, RawQuestionState, RawStatus};
 use crate::reader::stability::{ReaderStability, TurnDedupKey};
+use crate::reader::wrap::is_pipe_table_row;
 
 pub(crate) use blank_marker::is_known_tool_name;
 use blank_marker::{detect_blank_marker, find_blank_marker_index};
@@ -68,8 +69,17 @@ pub(crate) fn is_result_hook(plain: &str) -> bool {
 
 /// Parse a Claude Code terminal snapshot into a [`RawDocument`] together with
 /// its [`ReaderStability`] metadata.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn read_with_stability(input: &TerminalLines) -> (RawDocument, ReaderStability) {
+    read_with_stability_with_min_width(input, 0)
+}
+
+#[must_use]
+pub(crate) fn read_with_stability_with_min_width(
+    input: &TerminalLines,
+    min_window_width: usize,
+) -> (RawDocument, ReaderStability) {
     if input.lines.is_empty() {
         return (RawDocument::no_conversation_form(), ReaderStability::default());
     }
@@ -123,6 +133,8 @@ pub(crate) fn read_with_stability(input: &TerminalLines) -> (RawDocument, Reader
         terminal_slice,
         body_end,
         window_base,
+        false,
+        min_window_width,
         |lines, colors, on_answer| {
             parse_claude_body(
                 terminal_slice,
@@ -488,10 +500,15 @@ impl ClaudeParserState {
                 });
             }
             ClaudeMarker::Agent(text) => {
-                let bounded_text = clamp_pipe_table_columns(&text);
+                let is_table = is_pipe_table_row(&text);
+                let bounded_text = if is_table {
+                    clamp_pipe_table_columns(&text)
+                } else {
+                    std::borrow::Cow::Borrowed(text.as_str())
+                };
                 if let Some(sink) = on_answer.as_deref_mut()
                     && !bounded_text.is_empty()
-                    && !bounded_text.starts_with('|')
+                    && !is_table
                 {
                     sink(AnswerLine {
                         index: idx,
@@ -530,15 +547,20 @@ impl ClaudeParserState {
         terminal_line: Option<&TerminalLine>,
         ctx: &ClaudeBodyCtx<'_>,
     ) {
-        let bounded = clamp_pipe_table_columns(text);
+        let is_table = !is_person && is_pipe_table_row(text);
+        let bounded = if is_table {
+            clamp_pipe_table_columns(text)
+        } else {
+            std::borrow::Cow::Borrowed(text)
+        };
         let reference = if is_person { None } else { ctx.colors.prose };
         let paragraph = ctx
             .colors
             .linked_tables
             .get(&idx)
             .cloned()
-            .unwrap_or_else(|| RawParagraph::new(&bounded, terminal_line, false, reference));
-        let last_table = bounded.starts_with('|');
+            .unwrap_or_else(|| RawParagraph::new_with_kind(&bounded, terminal_line, false, is_table, reference));
+        let last_table = is_table;
         let table_rows = usize::from(last_table && bounded.as_ref() != TABLE_RULE);
         let last_len = bounded.chars().count();
         let mut in_fence = None;
@@ -558,12 +580,15 @@ impl ClaudeParserState {
         &mut self,
         idx: usize,
         line_no: u64,
-        plain: &str,
         terminal_line: &TerminalLine,
-        colors: &LayoutColors,
+        ctx: &ClaudeBodyCtx<'_>,
+        is_wrapped: bool,
         on_answer: &mut Option<&mut dyn FnMut(AnswerLine)>,
     ) {
-        if !self.active.as_ref().is_some_and(ActiveBlock::is_result)
+        let plain = &ctx.plain_slice[idx];
+        let colors = ctx.colors;
+        if !is_wrapped
+            && !self.active.as_ref().is_some_and(ActiveBlock::is_result)
             && let Some((name, arg)) = collapsed_tool(plain)
         {
             self.flush();
@@ -577,7 +602,8 @@ impl ClaudeParserState {
             return;
         }
 
-        if self.saw_marker
+        if !is_wrapped
+            && self.saw_marker
             && let Some(glyph) = STATUS_GLYPHS
                 .iter()
                 .copied()
@@ -648,6 +674,10 @@ impl ClaudeParserState {
             }
             return;
         }
+        if self.active.as_ref().is_some_and(ActiveBlock::can_wrap_prose) && ctx.colors.wrap.is_wrapped(idx) {
+            self.apply_non_marker(idx, line_no, terminal_line, ctx, true, on_answer);
+            return;
+        }
         if is_border(plain) || is_empty_prompt_line(plain) {
             return;
         }
@@ -691,7 +721,7 @@ impl ClaudeParserState {
         if let Some(marker) = marker {
             self.apply_marker(marker, idx, line_no, terminal_line, ctx, on_answer);
         } else {
-            self.apply_non_marker(idx, line_no, plain, terminal_line, ctx.colors, on_answer);
+            self.apply_non_marker(idx, line_no, terminal_line, ctx, false, on_answer);
         }
     }
 }

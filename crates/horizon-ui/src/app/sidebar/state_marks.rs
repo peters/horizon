@@ -9,9 +9,7 @@ use egui::{Color32, Pos2, Stroke, pos2};
 use horizon_core::Attention;
 use horizon_core::machine_watch::WatchedAgentState;
 
-use crate::theme::{self, ResolvedTheme};
-
-use super::text;
+use crate::theme::{self, ATTENTION_BACKGROUND_ALPHA_DARK as BACKGROUND_ALPHA_DARK, ResolvedTheme};
 
 /// Painted mark box side on panel rows.
 pub(super) const PANEL_MARK_BOX: f32 = 13.0;
@@ -29,7 +27,6 @@ const WORKING_CYCLE_SECS: f64 = 4.0;
 const ARC_SWEEP: f32 = TAU * 0.30;
 const ARC_SEGMENTS: usize = 10;
 const WORKING_BASE_RING_ALPHA: u8 = 80;
-const BACKGROUND_ALPHA_DARK: u8 = 150;
 const BACKGROUND_ALPHA_LIGHT: u8 = 200;
 const NEEDS_YOU_CARD_TINT: f32 = 0.12;
 const NEEDS_YOU_CARD_HOVER_TINT: f32 = 0.18;
@@ -72,62 +69,42 @@ pub(super) const fn from_watched(state: WatchedAgentState) -> Attention {
 /// for `attention` under the active theme.
 pub(super) fn style(attention: Attention) -> StateStyle {
     let light = theme::current_theme() == ResolvedTheme::Light;
+    let word_color = theme::attention_word_color(attention);
     match attention {
-        Attention::NeedsYou => {
-            let mark_color = theme::PALETTE_YELLOW();
-            let word_color = if light {
-                theme::blend(mark_color, theme::FG(), 0.16)
-            } else {
-                mark_color
-            };
-            StateStyle {
-                mark_color,
-                word_color,
-                shape: MarkShape::NeedsYou,
-                word: attention.word(),
-            }
-        }
-        Attention::Working => {
-            let mark_color = theme::PALETTE_GREEN();
-            let word_color = if light {
-                theme::blend(mark_color, theme::FG(), 0.10)
-            } else {
-                mark_color
-            };
-            StateStyle {
-                mark_color,
-                word_color,
-                shape: MarkShape::Working,
-                word: attention.word(),
-            }
-        }
+        Attention::NeedsYou => StateStyle {
+            mark_color: theme::PALETTE_YELLOW(),
+            word_color,
+            shape: MarkShape::NeedsYou,
+            word: attention.word(),
+        },
+        Attention::Working => StateStyle {
+            mark_color: theme::PALETTE_GREEN(),
+            word_color,
+            shape: MarkShape::Working,
+            word: attention.word(),
+        },
         Attention::Background => {
             let alpha = if light {
                 BACKGROUND_ALPHA_LIGHT
             } else {
                 BACKGROUND_ALPHA_DARK
             };
-            let mark_color = theme::alpha(theme::PALETTE_GREEN(), alpha);
-            let word_color = if light { text::secondary() } else { mark_color };
             StateStyle {
-                mark_color,
+                mark_color: theme::alpha(theme::PALETTE_GREEN(), alpha),
                 word_color,
                 shape: MarkShape::Background,
                 word: attention.word(),
             }
         }
-        Attention::Done => {
-            let color = theme::ACCENT();
-            StateStyle {
-                mark_color: color,
-                word_color: color,
-                shape: MarkShape::Done,
-                word: attention.word(),
-            }
-        }
+        Attention::Done => StateStyle {
+            mark_color: theme::ACCENT(),
+            word_color,
+            shape: MarkShape::Done,
+            word: attention.word(),
+        },
         Attention::Idle => StateStyle {
             mark_color: theme::FG_DIM(),
-            word_color: text::secondary(),
+            word_color,
             shape: MarkShape::Idle,
             word: None,
         },

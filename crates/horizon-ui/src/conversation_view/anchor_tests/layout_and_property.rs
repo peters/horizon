@@ -589,7 +589,7 @@ fn anchor_precision_at_24000_lines_and_high_zoom() {
     // f64 prefix-sum accumulation keeps anchor restore error well below 0.5 px.
     let zoom = 4.0_f32;
     let metrics = crate::conversation_view::metrics_for_test(zoom, ResolvedTheme::Dark);
-    let inputs = block_layout_cache_key(BlockId(0), 0, 720.0, 2.0, false, &metrics).inputs;
+    let inputs = block_layout_cache_key(BlockId(0), 0, 720.0, 2.0, false, true, &metrics).inputs;
     let blocks: Vec<Block> = (0..12_000u64)
         .map(|i| Block {
             id: BlockId::new(i * 2),

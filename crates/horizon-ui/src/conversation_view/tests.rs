@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Instant;
 
 use egui::{Context, Pos2, RawInput, Rect, Vec2};
@@ -6,13 +7,12 @@ use horizon_conversation::{
     Embed, EmbedKind, Inline, InlineStyle, ListItem, Node, Question, QuestionOption, StatusLine, TokenClass, ToolCall,
 };
 
-use crate::app::bootstrap::configure_fonts;
-use crate::test_egui::{DiscardTextures as _, with_theme};
-use crate::theme::ResolvedTheme;
-
 use super::style::ConversationMetrics;
 use super::virtual_list::VirtualListState;
 use super::{ConversationView, ConversationViewOptions, ConversationViewOutput};
+use crate::app::bootstrap::configure_fonts;
+use crate::test_egui::{DiscardTextures as _, with_theme};
+use crate::theme::ResolvedTheme;
 use horizon_conversation::links::is_allowed_link_target;
 
 pub(super) fn plain(text: &str) -> Inline {
@@ -411,7 +411,7 @@ fn scroll_position_compensates_when_block_above_viewport_grows() {
     };
 
     let mut list = VirtualListState::default();
-    let inputs = super::block_layout_cache_key(BlockId(0), 0, 720.0, 1.0, false, &metrics).inputs;
+    let inputs = super::block_layout_cache_key(BlockId(0), 0, 720.0, 1.0, false, true, &metrics).inputs;
     list.sync_document(&doc, inputs, false, &metrics);
     let old_h = list.slots()[0].height;
     let delta = list.record_measured_height(0, old_h + 60.0, 200.0);
@@ -698,6 +698,7 @@ fn all_framed_blocks_match_column_width_exactly() {
                                 column_width,
                                 metrics: &metrics,
                                 tool_expanded: true,
+                                lane_rows: true,
                                 pool: &mut pool,
                                 embed_painter: &mut embed_painter,
                                 actions: &mut actions,
@@ -825,7 +826,7 @@ fn drag_selection_and_copy_work_in_prose_and_code() {
     );
 }
 
-fn find_painted_galley(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<std::sync::Arc<egui::Galley>> {
+pub(super) fn find_painted_galley(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<Arc<egui::Galley>> {
     fn visit(shape: &egui::Shape, needle: &str) -> Option<std::sync::Arc<egui::Galley>> {
         match shape {
             egui::Shape::Text(text) if text.galley.job.text.contains(needle) => {
@@ -912,11 +913,12 @@ fn conversation_view_invalidates_layout_cache_after_live_theme_switch() {
 #[test]
 fn conversation_view_invalidates_layout_cache_after_set_fonts() {
     let ctx = test_ctx();
+    let runs = vec![plain("Atlas reset "), styled("set_fonts", InlineStyle::ITALIC)];
     let doc = ConversationDocument::from_parts(
         true,
         vec![Block {
             id: BlockId(1),
-            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain("Atlas reset via set_fonts.")])]),
+            body: BlockBody::Agent(vec![Node::Paragraph(runs)]),
         }],
         None,
         1,
@@ -946,12 +948,16 @@ fn conversation_view_invalidates_layout_cache_after_set_fonts() {
     let before = run_capture(&mut view);
     assert_eq!(view.layout_stats().misses, 1);
     assert_eq!(view.layout_stats().hits, 0);
+    let before_em = &before.job.sections[1].format;
+    assert!(before_em.font_id.family == crate::typeface::italic_family() && !before_em.italics);
 
     ctx.set_fonts(egui::FontDefinitions::default());
 
     let after = run_capture(&mut view);
     assert_eq!(view.layout_stats().misses, 2);
     assert_eq!(view.layout_stats().hits, 0);
+    let after_em = &after.job.sections[1].format;
+    assert!(after_em.font_id.family == egui::FontFamily::Proportional && after_em.italics);
     assert!(
         !std::sync::Arc::ptr_eq(&before, &after),
         "set_fonts rebuilds the font atlas and must invalidate cached galleys"
