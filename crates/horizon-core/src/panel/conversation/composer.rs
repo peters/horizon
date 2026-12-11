@@ -608,6 +608,44 @@ pub fn plan_model_picker_write(
     }
 }
 
+fn plan_answer_question_outcome(
+    option: usize,
+    state: PanelAgentState,
+    active_prompt: Option<&PermissionPrompt>,
+) -> ComposerWriteOutcome {
+    match state {
+        PanelAgentState::QuestionOpen(form) => {
+            plan_question_option_bytes(form, option).map_or(ComposerWriteOutcome::NoWrite, ComposerWriteOutcome::Write)
+        }
+        PanelAgentState::PermissionOpen(form) => plan_permission_option_bytes(form, active_prompt, option)
+            .map_or(ComposerWriteOutcome::NoWrite, ComposerWriteOutcome::Write),
+        PanelAgentState::WaitingForInput
+        | PanelAgentState::Working
+        | PanelAgentState::OverlayOpen
+        | PanelAgentState::Starting
+        | PanelAgentState::Exited
+        | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
+    }
+}
+
+fn plan_answer_permission_outcome(
+    option: usize,
+    state: PanelAgentState,
+    active_prompt: Option<&PermissionPrompt>,
+) -> ComposerWriteOutcome {
+    match state {
+        PanelAgentState::PermissionOpen(form) => plan_permission_option_bytes(form, active_prompt, option)
+            .map_or(ComposerWriteOutcome::NoWrite, ComposerWriteOutcome::Write),
+        PanelAgentState::WaitingForInput
+        | PanelAgentState::Working
+        | PanelAgentState::QuestionOpen(_)
+        | PanelAgentState::OverlayOpen
+        | PanelAgentState::Starting
+        | PanelAgentState::Exited
+        | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
+    }
+}
+
 /// Outcome of translating one [`ComposerAction`] into terminal bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ComposerWriteOutcome {
@@ -690,35 +728,8 @@ pub fn plan_composer_action_with_context(
             }
         }
         ComposerAction::ForwardKey(key) => plan_forwarded_key(*key, state),
-        ComposerAction::AnswerQuestion { option } => match state {
-            PanelAgentState::QuestionOpen(form) => match plan_question_option_bytes(form, *option) {
-                Some(plan) => ComposerWriteOutcome::Write(plan),
-                None => ComposerWriteOutcome::NoWrite,
-            },
-            PanelAgentState::PermissionOpen(form) => match plan_permission_option_bytes(form, active_prompt, *option) {
-                Some(plan) => ComposerWriteOutcome::Write(plan),
-                None => ComposerWriteOutcome::NoWrite,
-            },
-            PanelAgentState::WaitingForInput
-            | PanelAgentState::Working
-            | PanelAgentState::OverlayOpen
-            | PanelAgentState::Starting
-            | PanelAgentState::Exited
-            | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
-        },
-        ComposerAction::AnswerPermission { option } => match state {
-            PanelAgentState::PermissionOpen(form) => match plan_permission_option_bytes(form, active_prompt, *option) {
-                Some(plan) => ComposerWriteOutcome::Write(plan),
-                None => ComposerWriteOutcome::NoWrite,
-            },
-            PanelAgentState::WaitingForInput
-            | PanelAgentState::Working
-            | PanelAgentState::QuestionOpen(_)
-            | PanelAgentState::OverlayOpen
-            | PanelAgentState::Starting
-            | PanelAgentState::Exited
-            | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
-        },
+        ComposerAction::AnswerQuestion { option } => plan_answer_question_outcome(*option, state, active_prompt),
+        ComposerAction::AnswerPermission { option } => plan_answer_permission_outcome(*option, state, active_prompt),
         ComposerAction::SubmitQuestion => match state {
             PanelAgentState::QuestionOpen(form) => match plan_question_submit_bytes(form) {
                 Some(plan) => ComposerWriteOutcome::Write(plan),

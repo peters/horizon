@@ -35,7 +35,7 @@ fn spawn_shell(script: &str) -> Terminal {
 }
 
 #[test]
-fn process_life_covers_every_panel_lifecycle_state() {
+fn process_life_covers_unstarted_waiting_placeholder_and_failed_start() {
     let worker = ConversationWorker::new();
     let now = Instant::now();
 
@@ -128,6 +128,12 @@ fn process_life_covers_every_panel_lifecycle_state() {
         );
         assert!(panel.conversation().current().is_none());
     }
+}
+
+#[test]
+fn process_life_covers_real_exit_and_restart() {
+    let worker = ConversationWorker::new();
+    let now = Instant::now();
 
     // 5. Real PTY exit -> Ended.
     let mut exit_term = spawn_shell("exit 0");

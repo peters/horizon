@@ -132,8 +132,7 @@ pub const fn plan_composer_key_rule(key: ComposerKeyClass, state: PanelAgentStat
         PanelAgentState::PermissionOpen(form) => rule_permission_open(key, form),
         PanelAgentState::OverlayOpen => rule_overlay_open(key),
         PanelAgentState::QuestionOpen(form) => rule_question_open(key, form),
-        PanelAgentState::Starting => rule_inactive(key),
-        PanelAgentState::Exited => rule_inactive(key),
+        PanelAgentState::Starting | PanelAgentState::Exited => rule_inactive(key),
         PanelAgentState::AlternateScreen => rule_alternate_screen(key),
     }
 }
