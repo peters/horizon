@@ -25,10 +25,13 @@ use horizon_core::conversation_assets::{
 };
 use horizon_core::picture::valid_picture_dims;
 
-#[cfg(test)]
-pub(crate) use super::embed::ImageEmbedPaintState;
 #[cfg(not(test))]
 use super::embed::ImageEmbedPaintState;
+#[cfg(test)]
+pub(crate) use super::embed::{
+    ImageEmbedPaintState, MAX_EMBED_DISPLAY_TEXT_CHARS, PlaceholderVisual, embed_failure_label,
+    loading_placeholder_caption, sanitize_embed_display_text,
+};
 use super::embed::{
     embed_inner_width, measure_image_embed_height, measure_unknown_embed_height, paint_image_embed_with_on_visible,
     paint_unknown_embed,

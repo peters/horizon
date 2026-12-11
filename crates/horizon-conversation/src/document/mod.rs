@@ -29,7 +29,7 @@ use crate::model::{
 use crate::reader::layout::CODE_MARK;
 use crate::reader::{
     RawBlockContent, RawDocument, ReaderStability, TerminalLines, read, read_with_stability,
-    read_with_stability_for_older_page,
+    read_with_stability_for_older_page, read_with_stability_with_min_width,
 };
 
 pub(crate) type SentFilesByBlock = Vec<(BlockId, Vec<AssetRef>)>;
@@ -54,6 +54,17 @@ pub(crate) fn build_with_stability(
     previous: Option<&ConversationDocument>,
 ) -> (ConversationDocument, ReaderStability) {
     let (doc, stability, _) = build_with_stability_and_sent_files(kind, input, previous);
+    (doc, stability)
+}
+
+#[must_use]
+pub(crate) fn build_with_stability_min_width(
+    kind: AgentKind,
+    input: &TerminalLines,
+    min_window_width: usize,
+) -> (ConversationDocument, ReaderStability) {
+    let (raw, stability) = read_with_stability_with_min_width(kind, input, false, min_window_width);
+    let (doc, _) = build_from_raw_with_kind(kind, &raw, None);
     (doc, stability)
 }
 

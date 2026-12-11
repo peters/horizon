@@ -11,6 +11,7 @@ use crate::reader::claude::{drop_input_box_end, parse_result_hook};
 use crate::reader::common::{parse_tool_call, trim_right, trim_spaces, update_fence};
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines};
 use crate::reader::layout::collapsed_tool;
+use crate::reader::wrap::compute_wrap_info;
 
 const MAX_WRAPPED_CONTINUATIONS: usize = 3;
 const MAX_TOOL_CONTEXT_LOOKBACK: usize = 24;
@@ -73,7 +74,8 @@ pub fn extract_interrupt_marker(kind: AgentKind, input: &TerminalLines) -> Optio
         return None;
     }
 
-    let in_fence = fence_flags(&plain_slice[..body_end]);
+    let wrap = compute_wrap_info(&plain_slice, terminal_slice, body_end, None, false);
+    let in_fence = fence_flags(&plain_slice[..body_end], &wrap);
     let last_idx = (0..body_end).rev().find(|&idx| !plain_slice[idx].is_empty())?;
     if in_fence[last_idx] {
         return None;
@@ -84,13 +86,15 @@ pub fn extract_interrupt_marker(kind: AgentKind, input: &TerminalLines) -> Optio
         .or_else(|| match_question_declined(&plain_slice, terminal_slice, &in_fence, last_idx, window_base))
 }
 
-fn fence_flags(lines: &[String]) -> Vec<bool> {
+fn fence_flags(lines: &[String], wrap: &crate::reader::wrap::WrapInfo) -> Vec<bool> {
     let mut flags = vec![false; lines.len()];
     let mut active_fence = None;
     for (idx, line) in lines.iter().enumerate() {
         let trimmed = trim_spaces(line);
         let before = active_fence;
-        update_fence(&mut active_fence, trimmed);
+        if !wrap.is_wrapped(idx) {
+            update_fence(&mut active_fence, trimmed);
+        }
         flags[idx] = before.is_some() || active_fence.is_some();
     }
     flags

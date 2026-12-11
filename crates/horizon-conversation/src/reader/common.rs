@@ -6,6 +6,8 @@ use super::layout::tables::clamp_pipe_table_columns;
 use super::layout::{CODE_MARK, LayoutColors, QUOTE_BAR, TABLE_RULE};
 use super::program_notices::{strip_program_key_hint_plain_and_raw, strip_program_key_hint_suffix};
 use super::raw::{RawBlockContent, RawParagraph};
+pub(crate) use super::wrap::update_fence;
+use super::wrap::{WrapInfo, is_pipe_table_row, is_standalone};
 
 /// Maximum number of characters kept in a tool argument preview before `…`.
 pub(crate) const MAX_TOOL_ARGUMENT_CHARS: usize = 60;
@@ -128,19 +130,6 @@ pub(crate) fn truncate_argument(arg: &str) -> String {
     } else {
         trimmed.to_owned()
     }
-}
-
-/// Return `true` when `line` starts a standalone list item, table row, or code block line.
-#[must_use]
-pub(crate) fn is_standalone(trimmed: &str) -> bool {
-    if ["- ", "• ", "◦ ", "|"].iter().any(|p| trimmed.starts_with(p))
-        || trimmed.starts_with(CODE_MARK)
-        || trimmed == "-"
-    {
-        return true;
-    }
-    let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
-    digits > 0 && trimmed[digits..].starts_with(". ")
 }
 
 /// Return `true` when `plain` is a horizontal terminal rule/border line.
@@ -300,12 +289,12 @@ fn find_box_close(lines: &[String], start: usize, end: usize) -> Option<usize> {
 ///
 /// Returns the line index where an unclosed code fence opened if the fence
 /// stayed open through `body_end`.
-pub(crate) fn strip_embedded_banners(lines: &mut [String], body_end: usize) -> Option<usize> {
+pub(crate) fn strip_embedded_banners(lines: &mut [String], body_end: usize, wrap: &WrapInfo) -> Option<usize> {
     let mut open_fence_start: Option<usize> = None;
     let mut idx = 0;
     while idx < body_end {
         let trimmed = trim_spaces(&lines[idx]);
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+        if !wrap.is_wrapped(idx) && (trimmed.starts_with("```") || trimmed.starts_with("~~~")) {
             open_fence_start = if open_fence_start.is_some() { None } else { Some(idx) };
             idx += 1;
             continue;
@@ -601,8 +590,8 @@ pub(crate) fn is_local_command_result_line(line: &str) -> bool {
 ///
 /// Returns the earliest command line index near `end` whose pairing or
 /// indented continuation could still be affected by newly appended lines.
-pub(crate) fn hide_model_command_echoes(plain: &mut [String], end: usize) -> Option<usize> {
-    hide_local_command_echoes_range(plain, 0, end)
+pub(crate) fn hide_model_command_echoes(plain: &mut [String], end: usize, wrap: &WrapInfo) -> Option<usize> {
+    hide_local_command_echoes_range(plain, 0, end, wrap)
 }
 
 /// Blank paired local command echoes and their immediate result rows in
@@ -610,13 +599,20 @@ pub(crate) fn hide_model_command_echoes(plain: &mut [String], end: usize) -> Opt
 ///
 /// Returns the earliest command line index near `end` whose pairing or
 /// indented continuation could still be affected by newly appended lines.
-pub(crate) fn hide_local_command_echoes_range(plain: &mut [String], start: usize, end: usize) -> Option<usize> {
+pub(crate) fn hide_local_command_echoes_range(
+    plain: &mut [String],
+    start: usize,
+    end: usize,
+    wrap: &WrapInfo,
+) -> Option<usize> {
     let mut in_fence: Option<(char, usize)> = None;
     let mut pending_tail_idx: Option<usize> = None;
     let mut row = start;
     while row < end {
         let fence_before = in_fence;
-        update_fence(&mut in_fence, trim_spaces(&plain[row]));
+        if !wrap.is_wrapped(row) {
+            update_fence(&mut in_fence, trim_spaces(&plain[row]));
+        }
         if in_fence != fence_before || in_fence.is_some() {
             row += 1;
             continue;
@@ -707,6 +703,28 @@ impl ActiveBlock {
         matches!(self, Self::Tool { .. } | Self::Result { .. })
     }
 
+    #[must_use]
+    pub fn can_wrap_prose(&self) -> bool {
+        matches!(
+            self,
+            Self::Prose {
+                new_para: false,
+                last_table: false,
+                in_fence: None,
+                paragraphs,
+                ..
+            } if !paragraphs.last().is_some_and(|p| p.text.starts_with(CODE_MARK))
+        )
+    }
+
+    #[must_use]
+    pub fn last_is_quoted(&self) -> bool {
+        matches!(
+            self,
+            Self::Prose { paragraphs, .. } if paragraphs.last().is_some_and(|p| p.text.starts_with(QUOTE_BAR))
+        )
+    }
+
     pub fn append_blank(&mut self) {
         match self {
             Self::Prose { new_para, .. } => {
@@ -741,6 +759,7 @@ impl ActiveBlock {
         line: &str,
         terminal_line: Option<&TerminalLine>,
         quoted: bool,
+        is_wrapped: bool,
         reference: Option<TerminalColor>,
         table: Option<&RawParagraph>,
     ) {
@@ -763,7 +782,7 @@ impl ActiveBlock {
             line
         };
         let was_in_fence = in_fence.is_some();
-        if !quoted {
+        if !quoted && !is_wrapped {
             update_fence(in_fence, raw_text.strip_prefix(CODE_MARK).unwrap_or(raw_text));
         }
         if quoted && raw_text.is_empty() {
@@ -777,7 +796,7 @@ impl ActiveBlock {
             return;
         }
 
-        let is_table = raw_text.starts_with('|');
+        let is_table = !*is_person && !is_wrapped && !quoted && is_pipe_table_row(raw_text);
         let bounded_table = if is_table && table.is_none() {
             clamp_pipe_table_columns(raw_text)
         } else {
@@ -787,15 +806,20 @@ impl ActiveBlock {
 
         let last_quoted = paragraphs.last().is_some_and(|p| p.text.starts_with(QUOTE_BAR));
         let last_code = paragraphs.last().is_some_and(|p| p.text.starts_with(CODE_MARK));
-        let last_is_table = paragraphs.last().is_some_and(|p| p.text.starts_with('|'));
-        let cur_code = text.starts_with(CODE_MARK);
-        let start_new = *new_para || (quoted != last_quoted) || (cur_code != last_code) || (is_table != last_is_table);
+        let cur_code = !is_wrapped && text.starts_with(CODE_MARK);
+        let start_new = *new_para || (quoted != last_quoted) || (cur_code != last_code) || (is_table != *last_table);
 
         if paragraphs.is_empty() || start_new {
             *table_rows = usize::from(is_table && text != TABLE_RULE);
             if paragraphs.len() < ReaderLimits::MAX_PARAGRAPHS_PER_BLOCK {
                 let para = table.cloned().unwrap_or_else(|| {
-                    RawParagraph::new(text, terminal_line, quoted, if *is_person { None } else { reference })
+                    RawParagraph::new_with_kind(
+                        text,
+                        terminal_line,
+                        quoted,
+                        is_table,
+                        if *is_person { None } else { reference },
+                    )
                 });
                 paragraphs.push(para);
             }
@@ -814,13 +838,11 @@ impl ActiveBlock {
             let use_newline = !prev_is_dash
                 && (was_in_fence
                     || in_fence.is_some()
-                    || is_standalone(text)
                     || *last_table
-                    || hard_break
-                    || (ends_sent && *last_len < 72));
-            let continuation = table
-                .cloned()
-                .unwrap_or_else(|| RawParagraph::new(text, terminal_line, false, last.prose_color()));
+                    || (!is_wrapped && (is_standalone(text) || hard_break || (ends_sent && *last_len < 72))));
+            let continuation = table.cloned().unwrap_or_else(|| {
+                RawParagraph::new_with_kind(text, terminal_line, false, is_table, last.prose_color())
+            });
             last.append(continuation, if use_newline { "\n" } else { " " });
         }
 
@@ -839,15 +861,19 @@ impl ActiveBlock {
     ) {
         match self {
             Self::Prose { is_person, .. } => {
+                let is_person = *is_person;
+                let is_wrapped = self.can_wrap_prose() && colors.wrap.is_wrapped(index);
+                let allow_quote = !is_wrapped || self.last_is_quoted();
                 let mut trimmed = trim_spaces(strip_left(plain, 2));
-                let quoted = trimmed.starts_with(QUOTE_BAR);
+                let quoted = allow_quote && trimmed.starts_with(QUOTE_BAR);
                 if quoted {
                     trimmed = trim_spaces(&trimmed[QUOTE_BAR.len_utf8()..]);
                 }
-                if !*is_person
+                let is_table = !is_person && !is_wrapped && !quoted && is_pipe_table_row(trimmed);
+                if !is_person
                     && let Some(sink) = on_answer.as_deref_mut()
                     && !trimmed.is_empty()
-                    && !trimmed.starts_with('|')
+                    && !is_table
                 {
                     sink(trimmed, quoted);
                 }
@@ -856,6 +882,7 @@ impl ActiveBlock {
                     trimmed,
                     line_for_para,
                     quoted,
+                    is_wrapped,
                     colors.reference(index, quoted),
                     colors.linked_tables.get(&index),
                 );
@@ -966,32 +993,6 @@ impl ActiveBlock {
     }
 }
 
-/// Update an active Markdown code fence state from the start of `line`.
-pub(crate) fn update_fence(in_fence: &mut Option<(char, usize)>, line: &str) {
-    let Some(first) = line.chars().next() else {
-        return;
-    };
-    if first != '`' && first != '~' {
-        return;
-    }
-    let count = line.bytes().take_while(|&b| b == first as u8).count();
-    if count < 3 {
-        return;
-    }
-    let rest = trim_spaces(&line[count..]);
-    match *in_fence {
-        None => *in_fence = Some((first, count)),
-        Some((fence_ch, fence_len)) if ch_eq_and_closes(first, count, fence_ch, fence_len, rest) => {
-            *in_fence = None;
-        }
-        Some(_) => {}
-    }
-}
-
-fn ch_eq_and_closes(first: char, count: usize, fence_ch: char, fence_len: usize, rest: &str) -> bool {
-    first == fence_ch && count >= fence_len && rest.is_empty()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1007,8 +1008,8 @@ mod tests {
             last_len: 7,
             in_fence: Some(('`', 3)),
         };
-        block.append_prose("pub fn offset_minutes() -> i32 { 60 }", None, false, None, None);
-        block.append_prose("```", None, false, None, None);
+        block.append_prose("pub fn offset_minutes() -> i32 { 60 }", None, false, false, None, None);
+        block.append_prose("```", None, false, false, None, None);
         let ActiveBlock::Prose { paragraphs, .. } = block else {
             panic!("expected prose block");
         };

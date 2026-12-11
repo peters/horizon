@@ -14,8 +14,9 @@ use tempfile::TempDir;
 
 use super::super::frame_stats::FrameStats;
 use super::super::test_support::{
-    dropped_file, fixture_config, isolate_startup_background_workers, raw_input, run_app_frame_with_input,
-    settle_startup_background_work, test_app_with_config_and_startup,
+    dropped_file, find_conversation_embed, fixture_config, isolate_startup_background_workers, raw_input,
+    run_app_frame_with_input, settle_failed_conversation_embed, settle_startup_background_work,
+    test_app_with_config_and_startup,
 };
 use crate::app::HorizonApp;
 
@@ -332,23 +333,17 @@ fn agent_panel_refused_path_shows_unavailable_and_opens_nothing() {
         [760.0, 560.0],
     );
 
-    let _ = wait_for_conversation_doc(&ctx, &mut app, panel_id);
+    let initial_out = wait_for_conversation_doc(&ctx, &mut app, panel_id);
     let asset = AssetRef::new(secret_png.display().to_string());
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let output = loop {
-        let _out = frame(&ctx, &mut app, Vec::new());
-        let failed = app
-            .panel_render_caches
-            .conversation_image_caches
-            .get(&panel_id)
-            .and_then(|s| s.cache().failure(&asset))
-            .is_some();
-        if failed {
-            break frame(&ctx, &mut app, Vec::new());
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for refused failure");
-        std::thread::sleep(Duration::from_millis(5));
-    };
+    let embed = find_conversation_embed(&app, panel_id, &asset).expect("refused embed in doc");
+    let (output, failure) = settle_failed_conversation_embed(&mut app, panel_id, &embed, Some(initial_out), |app| {
+        frame(&ctx, app, Vec::new())
+    });
+    assert_eq!(
+        failure,
+        horizon_core::conversation_assets::ImageLoadFailure::Refused,
+        "path outside every source must settle to Refused"
+    );
 
     assert!(
         find_text_rect(&output, "Image unavailable").is_some(),
@@ -799,6 +794,7 @@ fn embed_file_names_keep_hyphens_and_reinforce_thin_glyphs_below_zoom_one() {
             runtime_state: Box::new(RuntimeState::default()),
         },
     );
+    app.initial_pan_done = true;
 
     let transcript = concat!(
         "\u{276f} Show the charts.\r\n\r\n",
@@ -817,6 +813,20 @@ fn embed_file_names_keep_hyphens_and_reinforce_thin_glyphs_below_zoom_one() {
     );
     let _ = wait_for_conversation_doc(&ctx, &mut app, panel_id);
     let _ = wait_for_uploaded(&ctx, &mut app, panel_id, &AssetRef::new("tide-curve.png"));
+    for failing_asset in ["missing-chart.png", "../outside/refused-secret.png"] {
+        let embed =
+            find_conversation_embed(&app, panel_id, &AssetRef::new(failing_asset)).expect("failing embed in doc");
+        let (_, failure) =
+            settle_failed_conversation_embed(&mut app, panel_id, &embed, None, |app| frame(&ctx, app, Vec::new()));
+        assert!(
+            matches!(
+                failure,
+                horizon_core::conversation_assets::ImageLoadFailure::Missing
+                    | horizon_core::conversation_assets::ImageLoadFailure::Refused
+            ),
+            "{failing_asset} must settle to Missing or Refused, got {failure:?}"
+        );
+    }
 
     app.canvas_view.zoom = 1.0;
     let out_zoom_1 = frame(&ctx, &mut app, Vec::new());

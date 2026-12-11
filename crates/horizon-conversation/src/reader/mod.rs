@@ -15,6 +15,7 @@ pub mod permission;
 pub(crate) mod program_notices;
 pub mod raw;
 pub(crate) mod stability;
+pub(crate) mod wrap;
 
 use crate::AgentKind;
 
@@ -50,11 +51,25 @@ pub(crate) fn read_with_stability_for_older_page(
     input: &TerminalLines,
     has_trailing_sentinel: bool,
 ) -> (RawDocument, ReaderStability) {
+    read_with_stability_with_min_width(kind, input, has_trailing_sentinel, 0)
+}
+
+/// Same as [`read_with_stability_for_older_page`], applying a proved lower bound
+/// `min_window_width` on the enclosing window's maximum display width.
+#[must_use]
+pub(crate) fn read_with_stability_with_min_width(
+    kind: AgentKind,
+    input: &TerminalLines,
+    has_trailing_sentinel: bool,
+    min_window_width: usize,
+) -> (RawDocument, ReaderStability) {
     match kind {
-        AgentKind::Claude => claude::read_with_stability(input),
+        AgentKind::Claude => claude::read_with_stability_with_min_width(input, min_window_width),
         AgentKind::Codex | AgentKind::Agy | AgentKind::Grok => {
-            line_format::read_with_stability_for_older_page(kind, input, has_trailing_sentinel)
+            line_format::read_with_stability_with_min_width(kind, input, has_trailing_sentinel, min_window_width)
         }
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi => boxed::read_with_stability(kind, input),
+        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi => {
+            boxed::read_with_stability_with_min_width(kind, input, min_window_width)
+        }
     }
 }

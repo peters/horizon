@@ -122,19 +122,24 @@ pub(super) fn check_page_join_with_stability(
 }
 
 fn layout_compatible_for_paged(older: &LayoutStability, newer: &LayoutStability) -> bool {
+    let wrap_width_ok = older
+        .min_soft_wrap_threshold
+        .is_none_or(|threshold| newer.max_line_width <= threshold)
+        && newer
+            .min_soft_wrap_threshold
+            .is_none_or(|threshold| older.max_line_width <= threshold);
+    if !wrap_width_ok {
+        return false;
+    }
     if !older.has_ansi && !newer.has_ansi {
         return true;
     }
     if older.has_ansi != newer.has_ansi {
-        let (ansi_side, plain_side) = if older.has_ansi { (older, newer) } else { (newer, older) };
-        let default_only = ansi_side.all_provisional_default_fg
+        let ansi_side = if older.has_ansi { older } else { newer };
+        return ansi_side.all_provisional_default_fg
             && ansi_side.all_prose_default_fg
             && ansi_side.provisional_prose_color == Some(TerminalColor::DefaultForeground)
             && (ansi_side.prose_color == Some(TerminalColor::DefaultForeground) || ansi_side.prose_color.is_none());
-        return default_only
-            && ansi_side
-                .min_soft_wrap_threshold
-                .is_none_or(|threshold| plain_side.max_line_width < threshold);
     }
 
     let provisional_ok = older.provisional_prose_color == newer.provisional_prose_color
@@ -146,7 +151,7 @@ fn layout_compatible_for_paged(older: &LayoutStability, newer: &LayoutStability)
         return false;
     }
 
-    let prose_ok = match (older.has_styled_answer_lines, newer.has_styled_answer_lines) {
+    match (older.has_styled_answer_lines, newer.has_styled_answer_lines) {
         (true, true) => {
             older.prose_color == newer.prose_color
                 && ((older.all_prose_default_fg && newer.all_prose_default_fg)
@@ -163,17 +168,7 @@ fn layout_compatible_for_paged(older: &LayoutStability, newer: &LayoutStability)
                 && older.provisional_prose_color == Some(TerminalColor::DefaultForeground)
         }
         (false, false) => true,
-    };
-    if !prose_ok {
-        return false;
     }
-
-    older
-        .min_soft_wrap_threshold
-        .is_none_or(|threshold| newer.max_line_width < threshold)
-        && newer
-            .min_soft_wrap_threshold
-            .is_none_or(|threshold| older.max_line_width < threshold)
 }
 
 fn has_redraw_dedup_overlap(older: &ReaderStability, newer: &ReaderStability, join_before_line: u64) -> bool {
@@ -255,11 +250,27 @@ pub(super) fn merge_stability_prepend(
             .filter(|key| key.start_line >= join_before_line),
     );
 
-    let (max_line_width, max_line_width_line) = if older.layout.max_line_width > newer.layout.max_line_width {
-        (older.layout.max_line_width, older.layout.max_line_width_line)
-    } else {
-        (newer.layout.max_line_width, newer.layout.max_line_width_line)
-    };
+    let (max_line_width, earliest_max_line_width_line, max_line_width_line) =
+        match older.layout.max_line_width.cmp(&newer.layout.max_line_width) {
+            std::cmp::Ordering::Greater => (
+                older.layout.max_line_width,
+                older.layout.earliest_max_line_width_line,
+                older.layout.max_line_width_line,
+            ),
+            std::cmp::Ordering::Less => (
+                newer.layout.max_line_width,
+                newer.layout.earliest_max_line_width_line,
+                newer.layout.max_line_width_line,
+            ),
+            std::cmp::Ordering::Equal => (
+                newer.layout.max_line_width,
+                older
+                    .layout
+                    .earliest_max_line_width_line
+                    .or(newer.layout.earliest_max_line_width_line),
+                newer.layout.max_line_width_line.or(older.layout.max_line_width_line),
+            ),
+        };
     let min_soft_wrap_threshold = match (
         older.layout.min_soft_wrap_threshold,
         newer.layout.min_soft_wrap_threshold,
@@ -284,6 +295,7 @@ pub(super) fn merge_stability_prepend(
         all_prose_default_fg: (!older.layout.has_ansi || older.layout.all_prose_default_fg)
             && (!newer.layout.has_ansi || newer.layout.all_prose_default_fg),
         max_line_width,
+        earliest_max_line_width_line,
         max_line_width_line,
         min_soft_wrap_threshold,
         unstable_from_line: newer.layout.unstable_from_line,

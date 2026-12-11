@@ -5,12 +5,13 @@ pub(crate) mod tables;
 
 use std::collections::{HashMap, HashSet};
 
-use super::common::{is_border, trim_spaces};
+use super::common::trim_spaces;
 use super::input::{
     CellAttributes, StyleRun, TerminalColor, TerminalLine, find_line_runs, inspect_line_runs, is_zero_width,
 };
 use super::raw::{RawParagraph, list_item};
 use super::stability::LayoutStability;
+use super::wrap::{WrapInfo, compute_wrap_info_with_min_width};
 
 /// Marker prepended to each line of a detected code block.
 pub const CODE_MARK: char = '\u{2063}';
@@ -27,12 +28,14 @@ pub(crate) struct AnswerLine {
     pub quoted: bool,
 }
 
-/// Color references and pre-linked table rows resolved by [`mark_layout`].
+/// Color references, pre-linked table rows, and wrapped-continuation info
+/// resolved by [`mark_layout`].
 #[derive(Default)]
 pub(crate) struct LayoutColors {
     pub prose: Option<TerminalColor>,
     pub quotes: HashMap<usize, TerminalColor>,
     pub linked_tables: HashMap<usize, RawParagraph>,
+    pub wrap: WrapInfo,
 }
 
 impl LayoutColors {
@@ -57,6 +60,8 @@ pub(crate) fn mark_layout<F, T>(
     terminal_lines: &[TerminalLine],
     end: usize,
     window_base: u64,
+    allow_col0_prose: bool,
+    min_window_width: usize,
     parse: F,
 ) -> (T, LayoutStability)
 where
@@ -67,20 +72,37 @@ where
         .unstable_from_idx
         .map(|idx| window_base.saturating_add(idx as u64));
     let has_table_at_start = normalized.has_table_at_start;
-    let (max_line_width, max_line_width_idx) = compute_max_line_width(&normalized.lines, end);
-    let max_line_width_line = max_line_width_idx.map(|idx| window_base.saturating_add(idx as u64));
+    let wrap = compute_wrap_info_with_min_width(
+        &normalized.lines,
+        terminal_lines,
+        end,
+        Some(&normalized.in_table),
+        allow_col0_prose,
+        min_window_width,
+    );
+    let max_line_width = wrap.max_line_width;
+    let earliest_max_line_width_line = wrap
+        .earliest_max_line_width_idx
+        .map(|idx| window_base.saturating_add(idx as u64));
+    let max_line_width_line = wrap
+        .max_line_width_idx
+        .map(|idx| window_base.saturating_add(idx as u64));
+    let min_soft_wrap_threshold = wrap.min_soft_wrap_threshold;
 
     let has_ansi = terminal_lines.iter().take(end).any(TerminalLine::has_ansi);
     if !has_ansi {
         let colors = LayoutColors {
             linked_tables: normalized.linked,
+            wrap,
             ..LayoutColors::default()
         };
         let doc = parse(&normalized.lines, &colors, None);
         let stability = LayoutStability {
             has_ansi: false,
             max_line_width,
+            earliest_max_line_width_line,
             max_line_width_line,
+            min_soft_wrap_threshold,
             unstable_from_line,
             has_table_at_start,
             ..LayoutStability::default()
@@ -90,8 +112,12 @@ where
 
     let mut answers = Vec::new();
     {
+        let dry_colors = LayoutColors {
+            wrap: wrap.clone(),
+            ..LayoutColors::default()
+        };
         let mut sink = |line: AnswerLine| answers.push(line);
-        let _ = parse(&normalized.lines, &LayoutColors::default(), Some(&mut sink));
+        let _ = parse(&normalized.lines, &dry_colors, Some(&mut sink));
     }
     let body: Vec<AnswerLine> = answers
         .into_iter()
@@ -99,17 +125,18 @@ where
         .collect();
     let has_styled_answer_lines = !body.is_empty();
     let prov = provisional_prose_color_info(&body, terminal_lines);
-    let (marked_lines, in_code, min_soft_wrap_threshold) = mark_code(
+    let (marked_lines, in_code) = mark_code(
         normalized.lines,
         terminal_lines,
         end,
         &normalized.in_table,
         prov.color,
-        max_line_width,
+        &wrap,
     );
     let prose_lines: Vec<AnswerLine> = body.into_iter().filter(|a| !in_code.contains(&a.index)).collect();
     let (mut colors, prose_info) = resolve_prose_colors_info(&prose_lines, terminal_lines);
     colors.linked_tables = normalized.linked;
+    colors.wrap = wrap;
     let doc = parse(&marked_lines, &colors, None);
     let stability = LayoutStability {
         has_ansi: true,
@@ -121,25 +148,13 @@ where
         prose_color_locked: prose_info.locked,
         all_prose_default_fg: prose_info.all_default_fg,
         max_line_width,
+        earliest_max_line_width_line,
         max_line_width_line,
         min_soft_wrap_threshold,
         unstable_from_line,
         has_table_at_start,
     };
     (doc, stability)
-}
-
-fn compute_max_line_width(lines: &[String], end: usize) -> (usize, Option<usize>) {
-    let mut best_w = 0usize;
-    let mut best_idx = None;
-    for (i, line) in lines.iter().enumerate().take(end) {
-        let w = if is_border(line) { 0 } else { line.chars().count() };
-        if w > 0 && w >= best_w {
-            best_w = w;
-            best_idx = Some(i);
-        }
-    }
-    (best_w, best_idx)
 }
 
 fn is_not_code_head(ch: char) -> bool {
@@ -197,10 +212,9 @@ fn mark_code(
     end: usize,
     skip: &HashSet<usize>,
     prose_color: TerminalColor,
-    width: usize,
-) -> (Vec<String>, HashSet<usize>, Option<usize>) {
+    wrap: &WrapInfo,
+) -> (Vec<String>, HashSet<usize>) {
     let mut in_code = HashSet::new();
-    let mut min_soft_wrap_threshold: Option<usize> = None;
 
     let mut run: Vec<CodeRunItem> = Vec::new();
     let mut after_codex_hook_indent: Option<usize> = None;
@@ -261,17 +275,7 @@ fn mark_code(
             continue;
         }
 
-        let previous = if i > 0 { out[i - 1].as_str() } else { "" };
-        let is_hard = previous.is_empty() || run.last().is_some_and(|item| item.idx + 1 == i) || {
-            let first_word = body.chars().take_while(|&c| c != ' ').count();
-            let needed = previous.chars().count() + 1 + first_word;
-            if needed <= width {
-                true
-            } else {
-                min_soft_wrap_threshold = Some(min_soft_wrap_threshold.map_or(needed, |cur| cur.min(needed)));
-                false
-            }
-        };
+        let is_hard = run.last().is_some_and(|item| item.idx + 1 == i) || !wrap.is_wrapped(i);
         if !is_hard {
             close_run(&mut run, &mut out, &mut in_code);
             continue;
@@ -295,7 +299,7 @@ fn mark_code(
         }
     }
     close_run(&mut run, &mut out, &mut in_code);
-    (out, in_code, min_soft_wrap_threshold)
+    (out, in_code)
 }
 
 struct ProvisionalColorInfo {
@@ -366,6 +370,7 @@ fn resolve_prose_colors_info(
             prose,
             quotes: quote_colors,
             linked_tables: HashMap::new(),
+            wrap: WrapInfo::default(),
         },
         plain_lock,
     )
