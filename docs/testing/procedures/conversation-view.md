@@ -483,6 +483,43 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   control characters as visible escapes. The worker keeps the summary on the
   same revision as the document, reuses it when unchanged, and clears it on
   fallback, reset or cancel.
+- **CV-83** Check quiet trailing lane rows in the conversation message list
+  (`CONV-79`):
+  1. Run
+     `cargo nextest run --locked -p horizon-conversation -- lane`,
+     `cargo nextest run --locked -p horizon-core -- panel::conversation::tests::find`,
+     and
+     `cargo nextest run --locked -p horizon-ui -- lane_row conversation_body state_marks`.
+     Result: all tests pass. Every state word, slug, and detail renders from
+     `LaneLine::row_text`, passes 4.5:1 contrast on `PANEL_BG` in both themes,
+     scales from `metrics.body_size`, aligns to the left column edge with no
+     box or icon, keeps the scroll anchor across streaming and flag toggles,
+     copies the drawn text on selection, agrees with find counts and lines, and
+     performs zero layouts, zero parses, and zero repaint requests on steady
+     idle frames.
+  2. Start the frozen candidate binary on an isolated desktop with a private
+     home and a synthetic Claude-shaped stand-in session that prints: a person
+     message; agent messages ending with a lane line in each of the five states
+     (`working` with `next:`, `needs_you` with a long `waits:` that wraps,
+     `waits` with `waits:`, `parked`, and `done`), including one lane line that
+     wraps over three terminal rows with no wrapped row starting with `|` or
+     `- `; a tool run beside a lane row; an agent message that explains the
+     format in a middle paragraph; and an agent message whose lane line follows
+     a sentence in the same paragraph.
+  3. Inspect the panel in dark and light themes at view widths 476, 740, and
+     936 points.
+     Result: each trailing valid lane paragraph shows as a quiet text row
+     (state word, monospace slug, optional detail) flush with the left column
+     edge and with no box, border, pill, or icon. The long `waits:` text wraps
+     inside the column with no ellipsis. The three-row wrapped lane line shows
+     as one quiet row. The middle format-explanation paragraph and the
+     same-paragraph lane line keep their raw text. State word colours match the
+     sidebar attention word table, and sizes scale with body size next to the
+     tool run row.
+  4. Turn `features.conversation_why_strip` off in the private settings store
+     and relaunch at view width 740 points in dark and light themes.
+     Result: every trailing lane line renders as its raw `[lane ...]` paragraph
+     with no quiet row substitution.
 
 - **CV-29** In the checkout, run
   `cargo nextest run -p horizon-conversation --test markdown --test highlight`.

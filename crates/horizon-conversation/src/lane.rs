@@ -12,7 +12,7 @@
 
 use std::borrow::Cow;
 
-use crate::model::{Block, BlockBody, BlockId, ConversationDocument, Inline, Node};
+use crate::model::{Block, BlockBody, BlockId, ConversationDocument, Inline, InlineStyle, Node};
 use crate::reader::claude::history::CONVERSATION_CLEARED_LABEL;
 use crate::why::{extract_person_message_text, sanitize_and_bound};
 
@@ -49,6 +49,20 @@ pub enum LaneState {
     Done,
 }
 
+impl LaneState {
+    /// Display word matching the sidebar attention state table.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Working => "Working",
+            Self::NeedsYou => "Needs you",
+            Self::Waits => "Waiting",
+            Self::Parked => "Parked",
+            Self::Done => "Done",
+        }
+    }
+}
+
 /// Progress mark applied to one plan step on a lane line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaneMark {
@@ -76,6 +90,44 @@ pub struct LaneLine {
     pub next: Option<String>,
     pub waits: Option<String>,
     pub marks: Vec<LaneStepMark>,
+}
+
+impl LaneLine {
+    /// Single detail text shown on a lane row: `next` for [`LaneState::Working`],
+    /// `waits` for [`LaneState::NeedsYou`] and [`LaneState::Waits`], and `None`
+    /// for [`LaneState::Parked`] and [`LaneState::Done`].
+    #[must_use]
+    pub fn row_detail(&self) -> Option<&str> {
+        let raw = match self.state {
+            LaneState::Working => self.next.as_deref(),
+            LaneState::NeedsYou | LaneState::Waits => self.waits.as_deref(),
+            LaneState::Parked | LaneState::Done => None,
+        };
+        raw.filter(|detail| !detail.is_empty())
+    }
+
+    /// Plain text drawn for a lane row and searched by conversation find:
+    /// the state word, one space, the slug, and when present one space and
+    /// [`Self::row_detail`].
+    #[must_use]
+    pub fn row_text(&self) -> String {
+        let word = self.state.word();
+        if let Some(detail) = self.row_detail() {
+            let mut out = String::with_capacity(word.len() + 1 + self.slug.len() + 1 + detail.len());
+            out.push_str(word);
+            out.push(' ');
+            out.push_str(&self.slug);
+            out.push(' ');
+            out.push_str(detail);
+            out
+        } else {
+            let mut out = String::with_capacity(word.len() + 1 + self.slug.len());
+            out.push_str(word);
+            out.push(' ');
+            out.push_str(&self.slug);
+            out
+        }
+    }
 }
 
 /// One step in a folded [`LaneSummary`].
@@ -511,6 +563,82 @@ fn flatten_paragraph_tail(inlines: &[Inline]) -> (Cow<'_, str>, bool) {
         }
     }
     (Cow::Owned(tail), false)
+}
+
+/// Zero-allocation candidate check for whether top-level agent node
+/// `nodes[idx]` may render as a lane row.
+///
+/// Checks `nodes[idx]` first so an ordinary prose paragraph exits in one
+/// prefix comparison, then confirms every later node through the end of
+/// `nodes` is also a paragraph whose first inline is plain text starting with
+/// `"[lane "`.
+#[must_use]
+pub fn is_lane_row_candidate(nodes: &[Node], idx: usize) -> bool {
+    let Some(tail) = nodes.get(idx..) else {
+        return false;
+    };
+    !tail.is_empty() && tail.iter().all(paragraph_has_lane_prefix)
+}
+
+/// Parse top-level agent node `nodes[idx]` as a lane row.
+///
+/// Returns `Some` only when every node from `idx` to the end of `nodes` is a
+/// [`Node::Paragraph`] whose first inline is plain text (no style, no link)
+/// starting with `"[lane "` and whose entire flattened text (with each `'\n'`
+/// replaced by one ASCII space, bounded by [`LANE_LINE_MAX_BYTES`]) is
+/// accepted by [`parse_lane_line`].
+#[must_use]
+pub fn lane_row_at(nodes: &[Node], idx: usize) -> Option<LaneLine> {
+    if !is_lane_row_candidate(nodes, idx) {
+        return None;
+    }
+    let tail = nodes.get(idx..)?;
+    let first = parse_lane_row_paragraph(tail.first()?)?;
+    for later in &tail[1..] {
+        parse_lane_row_paragraph(later)?;
+    }
+    Some(first)
+}
+
+fn paragraph_has_lane_prefix(node: &Node) -> bool {
+    let Node::Paragraph(inlines) = node else {
+        return false;
+    };
+    let Some(first) = inlines.first() else {
+        return false;
+    };
+    first.style == InlineStyle::NONE && first.link.is_none() && first.text.starts_with("[lane ")
+}
+
+fn parse_lane_row_paragraph(node: &Node) -> Option<LaneLine> {
+    if !paragraph_has_lane_prefix(node) {
+        return None;
+    }
+    let Node::Paragraph(inlines) = node else {
+        return None;
+    };
+    let total_bytes: usize = inlines.iter().map(|inline| inline.text.len()).sum();
+    if total_bytes > LANE_LINE_MAX_BYTES {
+        return None;
+    }
+    if let [single] = inlines.as_slice() {
+        if single.text.contains('\n') {
+            let normalized = single.text.replace('\n', " ");
+            return parse_lane_line(&normalized);
+        }
+        return parse_lane_line(&single.text);
+    }
+    let mut flat = String::with_capacity(total_bytes);
+    for inline in inlines {
+        if inline.text.contains('\n') {
+            for ch in inline.text.chars() {
+                flat.push(if ch == '\n' { ' ' } else { ch });
+            }
+        } else {
+            flat.push_str(&inline.text);
+        }
+    }
+    parse_lane_line(&flat)
 }
 
 #[cfg(test)]

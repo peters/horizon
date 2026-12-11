@@ -668,3 +668,260 @@ fn cost_4096_blocks_no_lane_and_plan_3000_blocks_back() {
         "3,000-block plan scan took {elapsed_deep:?} (budget {budget:?})"
     );
 }
+
+#[test]
+fn lane_state_words_and_row_detail_and_row_text_cover_all_five_states() {
+    let cases = [
+        (
+            "[lane buoy-parser] working | next: run tide suite | waits: ignored while working",
+            LaneState::Working,
+            "Working",
+            Some("run tide suite"),
+            "Working buoy-parser run tide suite",
+        ),
+        (
+            "[lane buoy-parser] working | waits: only waits present",
+            LaneState::Working,
+            "Working",
+            None,
+            "Working buoy-parser",
+        ),
+        (
+            "[lane buoy-parser] needs_you | next: ignored | waits: approve table offset",
+            LaneState::NeedsYou,
+            "Needs you",
+            Some("approve table offset"),
+            "Needs you buoy-parser approve table offset",
+        ),
+        (
+            "[lane buoy-parser] needs_you | next: only next present",
+            LaneState::NeedsYou,
+            "Needs you",
+            None,
+            "Needs you buoy-parser",
+        ),
+        (
+            "[lane buoy-parser] waits | next: ignored | waits: harbour telemetry feed",
+            LaneState::Waits,
+            "Waiting",
+            Some("harbour telemetry feed"),
+            "Waiting buoy-parser harbour telemetry feed",
+        ),
+        (
+            "[lane buoy-parser] waits",
+            LaneState::Waits,
+            "Waiting",
+            None,
+            "Waiting buoy-parser",
+        ),
+        (
+            "[lane buoy-parser] parked | next: later | waits: paused",
+            LaneState::Parked,
+            "Parked",
+            None,
+            "Parked buoy-parser",
+        ),
+        (
+            "[lane buoy-parser] parked",
+            LaneState::Parked,
+            "Parked",
+            None,
+            "Parked buoy-parser",
+        ),
+        (
+            "[lane buoy-parser] done | next: none | waits: none",
+            LaneState::Done,
+            "Done",
+            None,
+            "Done buoy-parser",
+        ),
+        (
+            "[lane buoy-parser] done",
+            LaneState::Done,
+            "Done",
+            None,
+            "Done buoy-parser",
+        ),
+    ];
+
+    for (raw, expected_state, expected_word, expected_detail, expected_text) in cases {
+        let parsed = parse_lane_line(raw).unwrap_or_else(|| panic!("valid lane line: {raw}"));
+        assert_eq!(parsed.state, expected_state);
+        assert_eq!(parsed.state.word(), expected_word);
+        assert_eq!(parsed.row_detail(), expected_detail, "detail for {raw}");
+        assert_eq!(parsed.row_text(), expected_text, "row_text for {raw}");
+    }
+}
+
+#[test]
+fn lane_row_at_accepts_every_state_and_trailing_runs_of_lane_paragraphs() {
+    let states = [
+        ("[lane buoy-1] working | next: check gauges", LaneState::Working),
+        ("[lane buoy-2] needs_you | waits: confirm offset", LaneState::NeedsYou),
+        ("[lane buoy-3] waits | waits: build on pod", LaneState::Waits),
+        ("[lane buoy-4] parked", LaneState::Parked),
+        ("[lane buoy-5] done", LaneState::Done),
+    ];
+
+    for (raw, state) in states {
+        let nodes = vec![para("Checked the harbour tables."), para(raw)];
+        assert!(!is_lane_row_candidate(&nodes, 0));
+        assert_eq!(lane_row_at(&nodes, 0), None);
+        assert!(is_lane_row_candidate(&nodes, 1));
+        let row = lane_row_at(&nodes, 1).unwrap_or_else(|| panic!("expected row for {raw}"));
+        assert_eq!(row.state, state);
+    }
+
+    // Trailing run of two valid lane paragraphs yields two rows.
+    let two_rows = vec![
+        para("Finished both checks."),
+        para("[lane north-pier] done"),
+        para("[lane south-pier] working | next: compare tides"),
+    ];
+    assert!(!is_lane_row_candidate(&two_rows, 0));
+    assert!(is_lane_row_candidate(&two_rows, 1));
+    assert!(is_lane_row_candidate(&two_rows, 2));
+    assert_eq!(
+        lane_row_at(&two_rows, 1).expect("first trailing row").row_text(),
+        "Done north-pier"
+    );
+    assert_eq!(
+        lane_row_at(&two_rows, 2).expect("second trailing row").row_text(),
+        "Working south-pier compare tides"
+    );
+
+    // If a trailing candidate fails to parse, earlier candidates in that run are rejected too.
+    let broken_tail = vec![
+        para("Summary."),
+        para("[lane north-pier] done"),
+        para("[lane south-pier] invalid_state"),
+    ];
+    assert!(is_lane_row_candidate(&broken_tail, 1));
+    assert_eq!(lane_row_at(&broken_tail, 1), None);
+    assert_eq!(lane_row_at(&broken_tail, 2), None);
+}
+
+#[test]
+fn lane_row_at_rejects_middle_non_trailing_inline_styled_invalid_and_overlong_paragraphs() {
+    let valid_lane = "[lane buoy-parser] working | next: run tests";
+
+    // Middle paragraph followed by prose.
+    let middle = vec![
+        para("Format example:"),
+        para(valid_lane),
+        para("Write that line at the end."),
+    ];
+    assert!(!is_lane_row_candidate(&middle, 1));
+    assert_eq!(lane_row_at(&middle, 1), None);
+
+    // Paragraph before a list.
+    let before_list = vec![
+        para(valid_lane),
+        Node::List {
+            ordered: false,
+            start: 1,
+            items: vec![ListItem {
+                task: None,
+                nodes: vec![para("item")],
+            }],
+        },
+    ];
+    assert!(!is_lane_row_candidate(&before_list, 0));
+    assert_eq!(lane_row_at(&before_list, 0), None);
+
+    // Paragraph before a code block.
+    let before_code = vec![
+        para(valid_lane),
+        Node::Code {
+            language: Some("rust".to_owned()),
+            text: "fn gauge() {}".to_owned(),
+            tokens: Vec::new(),
+        },
+    ];
+    assert!(!is_lane_row_candidate(&before_code, 0));
+    assert_eq!(lane_row_at(&before_code, 0), None);
+
+    // Sentence followed by a lane line in one paragraph: not a row, while strip still reads it.
+    let same_para_text = format!("Finished checking offsets.\n{valid_lane}");
+    let same_para_nodes = vec![para(&same_para_text)];
+    assert!(!is_lane_row_candidate(&same_para_nodes, 0));
+    assert_eq!(lane_row_at(&same_para_nodes, 0), None);
+    assert!(lane_line_in_block(&agent_nodes_block(10, same_para_nodes)).is_some());
+
+    // Invalid state word.
+    let invalid_state = vec![para("[lane buoy-parser] blocked | next: retry")];
+    assert!(is_lane_row_candidate(&invalid_state, 0));
+    assert_eq!(lane_row_at(&invalid_state, 0), None);
+
+    // Styled or linked first inline is not plain text.
+    let bold_first = vec![Node::Paragraph(vec![styled_inline(valid_lane, InlineStyle::BOLD)])];
+    assert!(!is_lane_row_candidate(&bold_first, 0));
+    assert_eq!(lane_row_at(&bold_first, 0), None);
+
+    let linked_first = vec![Node::Paragraph(vec![Inline {
+        text: valid_lane.to_owned(),
+        style: InlineStyle::NONE,
+        link: Some("https://example.com".to_owned()),
+    }])];
+    assert!(!is_lane_row_candidate(&linked_first, 0));
+    assert_eq!(lane_row_at(&linked_first, 0), None);
+
+    // Over LANE_LINE_MAX_BYTES is rejected.
+    let over_limit = format!("[lane buoy-parser] working | next: {}", "a".repeat(LANE_LINE_MAX_BYTES));
+    let over_nodes = vec![para(&over_limit)];
+    assert!(is_lane_row_candidate(&over_nodes, 0));
+    assert_eq!(lane_row_at(&over_nodes, 0), None);
+
+    // Out-of-bounds indices return false / None.
+    let single = vec![para(valid_lane)];
+    assert!(!is_lane_row_candidate(&single, 1));
+    assert_eq!(lane_row_at(&single, 1), None);
+    assert!(!is_lane_row_candidate(&[], 0));
+    assert_eq!(lane_row_at(&[], 0), None);
+}
+
+#[test]
+fn lane_row_at_accepts_wrapped_newlines_and_styled_inner_inlines_and_sanitises_hostile_text() {
+    // Wrapped lane line with internal newline in one plain inline.
+    let wrapped_single = vec![para(
+        "[lane buoy-parser] needs_you | title: Autumn tide fix\n| waits: approve north and\nsouth pier offsets",
+    )];
+    let row = lane_row_at(&wrapped_single, 0).expect("wrapped lane line is a row");
+    assert_eq!(
+        row.row_text(),
+        "Needs you buoy-parser approve north and south pier offsets"
+    );
+
+    // Wrapped lane line split across multiple inlines (plain prefix + code span + plain suffix).
+    let wrapped_multi = vec![Node::Paragraph(vec![
+        styled_inline("[lane buoy-parser] working | title: Fix ", InlineStyle::NONE),
+        styled_inline("buoy_parser", InlineStyle::CODE),
+        styled_inline("\n| next: run ", InlineStyle::NONE),
+        styled_inline("tide_tests", InlineStyle::CODE),
+    ])];
+    assert!(is_lane_row_candidate(&wrapped_multi, 0));
+    let multi_row = lane_row_at(&wrapped_multi, 0).expect("multi-inline wrapped lane line is a row");
+    assert_eq!(multi_row.row_text(), "Working buoy-parser run tide_tests");
+
+    // Hostile text with control characters, bidi overrides, and overlong detail stays sanitised and bounded.
+    let long_hostile = format!(
+        "[lane buoy-parser] needs_you | waits: \x07\x1b[31mcheck\u{202E}table\u{2066} {}",
+        "w".repeat(LANE_WAITS_MAX_CHARS + 80)
+    );
+    let hostile_nodes = vec![para(&long_hostile)];
+    let hostile_row = lane_row_at(&hostile_nodes, 0).expect("hostile waits text parses safely");
+    let detail = hostile_row.row_detail().expect("sanitised detail");
+    assert_bounded(detail, LANE_WAITS_MAX_CHARS);
+    assert!(
+        !detail
+            .chars()
+            .any(|ch| ch.is_control() || is_deceptive_display_char(ch)),
+        "row_detail must contain no control or bidi characters: {detail:?}"
+    );
+    let text = hostile_row.row_text();
+    assert!(
+        !text.chars().any(|ch| ch.is_control() || is_deceptive_display_char(ch)),
+        "row_text must contain no control or bidi characters: {text:?}"
+    );
+    assert!(text.starts_with("Needs you buoy-parser "));
+}

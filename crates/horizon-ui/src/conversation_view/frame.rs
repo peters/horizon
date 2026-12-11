@@ -119,8 +119,16 @@ impl ConversationView {
             self.virtual_list.cancel_scroll_animation();
         }
         let column_width = metrics.column_width;
-        let viewport_inputs =
-            block_layout_cache_key(BlockId(0), 0, column_width, ui.ctx().pixels_per_point(), false, metrics).inputs;
+        let viewport_inputs = block_layout_cache_key(
+            BlockId(0),
+            0,
+            column_width,
+            ui.ctx().pixels_per_point(),
+            false,
+            options.lane_rows,
+            metrics,
+        )
+        .inputs;
 
         self.virtual_list.sync_document_with_embed_sizes(
             doc,

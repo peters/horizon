@@ -686,11 +686,39 @@ Rules in `crates/horizon-conversation/src/lane.rs` (`CONV-71`):
   becomes `None`. `derive_why_summary` fills `WhySummary::lane` when
   `WhySummary` is non-empty, and `WhySummary::text_bytes` includes lane bytes
   within `WHY_SUMMARY_MAX_TEXT_BYTES`.
+- **Quiet row in the message list (`CONV-79`).** When
+  `features.conversation_why_strip` is on, `conversation_view::lane_row` draws
+  each trailing top-level lane paragraph of a `BlockBody::Agent` block as one
+  quiet text row in place of the raw `[lane <slug>] ...` text, with no fill,
+  border, pill, icon, link, or click action. One function
+  (`lane_row_at(nodes, idx)`) decides eligibility for both drawing and find
+  (`find::block_lines`, `count_matches`, and `FindRequest.lane_rows`): every
+  node from `idx` to the end of the agent block must be a `Node::Paragraph`
+  whose first inline is plain text starting with `[lane ` and whose full
+  flattened text (each `\n` replaced by one space) parses through
+  `parse_lane_line`. `LaneLine::row_text` defines the exact text for both the
+  single selectable `LayoutJob` and find: state word (`Working`, `Needs you`,
+  `Waiting`, `Parked`, `Done`), one space, slug, and optional detail (`next:`
+  for `working`, `waits:` for `needs_you` and `waits`, none for `parked` and
+  `done`). Font sizes scale from `metrics.body_size` (`0.83` em Medium state
+  word and Regular detail, `0.72` em monospace `muted_text` slug) with 0.5 em
+  spacing on the single spaces, line height `metrics.body_line_height`, natural
+  wrapping at column width with no ellipsis, and state word colours from the
+  shared `theme::attention_word_color_for` table (`FG_SOFT` for `Waiting` and
+  `Parked`; detail is `FG` for `Needs you` and `FG_SOFT` otherwise). Each frame
+  gates on zero-allocation `is_lane_row_candidate`, runs `lane_row_at` only on
+  a layout cache miss (`TAG_LANE_ROW`), and keys `ConversationViewOptions::lane_rows`
+  into `block_layout_cache_key` (`STYLE_FLAG_LANE_ROWS`) so toggling the flag
+  invalidates measured slots cleanly and preserves the scroll anchor.
 - **Stated limits.** (1) If terminal wrap starts a continuation row with `|` or
   a list marker such as `- `, the reader splits the message into a paragraph and
-  a table or list, so that message gives no lane line. (2) Literal backticks and
-  `**` inside a field lose their delimiter characters when the reader parses
-  inline styles. (3) `[lane` split across two styled inlines gives no lane line.
+  a table or list, so that message gives no lane line and shows as raw text
+  (the row does not join nodes). (2) Literal backticks and `**` inside a field
+  lose their delimiter characters when the reader parses inline styles. (3)
+  `[lane` split across two styled inlines gives no lane line. (4) The quiet row
+  shows only the state, the slug, and one detail text; the title, plan, and step
+  marks stay in the why strip. (5) The quiet row is not a link and has no
+  action.
 
 ### 5. An away device gets the same blocks
 

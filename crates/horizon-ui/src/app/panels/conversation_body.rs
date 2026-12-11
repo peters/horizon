@@ -219,6 +219,7 @@ pub(super) fn show_conversation_body(
         hide_trailing_question: question.is_some(),
         pointer_interactive,
         history: super::conversation_paging::history_extent_input(panel, is_remote),
+        lane_rows: why_strip_enabled,
         ..ConversationViewOptions::default()
     };
     let id_salt = format!("panel_{}", panel.id.0);

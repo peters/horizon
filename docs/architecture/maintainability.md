@@ -692,11 +692,12 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   visible-range binary search, height estimates, the unified `ScrollAnchor`
   pin (`capture_anchor`, `restore_anchor`, `scroll_to_block`), and
   follow-the-tail state (with paged-history anchor tests in
-  `anchor_tests/paged_history/`). `inline.rs`,
+  `anchor_tests/paged_history/`). `inline.rs`, `lane_row.rs` (tested in
+  `lane_row_tests.rs`),
   `code.rs`, `table.rs`, `blocks.rs`, `tool_run.rs`, `question.rs`, and
   `embed.rs`, `image_budget.rs`, and `image_cache/` (`mod.rs`, `entry.rs`, `schedule.rs`)
   render styled spans (`https`-only link
-  filtering), syntax-colored unwrapped code blocks, horizontally scrollable
+  filtering), quiet trailing agent lane rows, syntax-colored unwrapped code blocks, horizontally scrollable
   tables, person bubbles, lists, quotes, tool runs, question cards, decoded
   image embeds, compact failure states, unknown-kind chips, and the
   budget-bounded, fixed-point GPU texture cache (`ConversationImageCache`) via
