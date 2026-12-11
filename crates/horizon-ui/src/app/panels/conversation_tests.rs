@@ -7,8 +7,8 @@ use horizon_core::{
 
 use super::super::panel_chrome::segment_tooltip;
 use super::super::test_support::{
-    fixture_config, isolate_startup_background_workers, raw_input, run_app_frame_with_input,
-    settle_startup_background_work, test_app_with_config_and_startup,
+    find_conversation_embed, fixture_config, isolate_startup_background_workers, raw_input, run_app_frame_with_input,
+    settle_failed_conversation_embed, settle_startup_background_work, test_app_with_config_and_startup,
 };
 use crate::app::HorizonApp;
 
@@ -969,27 +969,25 @@ fn embed_block_renders_with_placeholder_frame_without_crashing() {
     );
     let panel_id = add_static_panel(&mut app, PanelKind::Claude, sample.as_bytes());
     let out = wait_for_conversation_doc(&ctx, &mut app, panel_id);
-    let doc = app
-        .board
-        .panel(panel_id)
-        .expect("panel")
-        .conversation()
-        .current()
-        .expect("doc");
-    let has_embed = doc.blocks.iter().any(|block| {
-        matches!(
-            &block.body,
-            horizon_conversation::BlockBody::Agent(nodes)
-                if nodes.iter().any(|node| matches!(node, horizon_conversation::Node::Embed(_)))
-        )
+    let asset = horizon_conversation::AssetRef::new("/home/demo/tide-pool/chart.png");
+    let embed = find_conversation_embed(&app, panel_id, &asset).expect("expected document to contain an Embed node");
+    let (settled_out, failure) = settle_failed_conversation_embed(&mut app, panel_id, &embed, Some(out), |app| {
+        frame(&ctx, app, Vec::new())
     });
-    assert!(has_embed, "expected document to contain an Embed node");
     assert!(
-        find_text_rect(&out, "chart.png").is_some(),
-        "embed block must render the sanitized file name"
+        matches!(
+            failure,
+            horizon_core::conversation_assets::ImageLoadFailure::Missing
+                | horizon_core::conversation_assets::ImageLoadFailure::Refused
+        ),
+        "non-existent embed must settle to Missing or Refused, got {failure:?}"
     );
     assert!(
-        find_text_rect(&out, "Image unavailable").is_some() || find_text_rect(&out, "Tide pool chart").is_some(),
-        "embed block must render either the unavailable state or placeholder"
+        find_text_rect(&settled_out, "chart.png").is_some(),
+        "settled embed block must render the sanitized file name"
+    );
+    assert!(
+        find_text_rect(&settled_out, "Image unavailable").is_some(),
+        "settled embed block must render 'Image unavailable'"
     );
 }
