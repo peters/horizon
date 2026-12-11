@@ -265,8 +265,8 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 78;
-pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 140;
+pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 79;
+pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 142;
 pub(crate) const G2_TICKETED_EXPECTED_LEN: usize = 28;
 
 /// Raw thread starts in all other workspace files:
@@ -586,6 +586,13 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
         2,
         SpawnClass::Ticketed,
         "sync conversation picture worker (PR 3)",
+    ),
+    (
+        "crates/horizon-core/src/sync/conversation_file_save/worker.rs",
+        "fn spawn_save_worker",
+        2,
+        SpawnClass::NotWindow,
+        "Device Sync away conversation sent-file save worker (bounded by engine queue of 1 + 8)",
     ),
     (
         "crates/horizon-core/src/sync/device_video/library.rs",

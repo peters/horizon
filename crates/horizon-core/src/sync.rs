@@ -7,6 +7,7 @@ mod capabilities;
 mod catalog;
 mod client_info;
 mod conversation;
+mod conversation_file_save;
 mod device;
 pub mod device_video;
 mod discover;
@@ -67,6 +68,7 @@ pub use self::conversation::{
     MAX_CONVERSATION_SUBSCRIBERS_PER_PANEL, MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER, RemoteConversationSnapshot,
     RemoteConversationState, RemoteConversationStatus,
 };
+pub use self::conversation_file_save::*;
 pub use self::device::{
     DeviceFrameDecodeError, HomeDevicePicture, SyncDeviceHandle, decode_device_frame_rgb, dispatch_device_action,
 };
@@ -142,8 +144,9 @@ pub use crate::config::{
 };
 pub use crate::device::{SyncDeviceActionSink, SyncDeviceMirrorHandle};
 pub use crate::terminal::{SyncMirrorHandle, SyncMirrorInputSink};
-pub use horizon_netsim::{CustomLinkParams, DirectionMeasurement, LinkMeasurements, LinkSpec};
-pub use horizon_netsim::{NetworkProfile, ProfileName};
+pub use horizon_netsim::{
+    CustomLinkParams, DirectionMeasurement, LinkMeasurements, LinkSpec, NetworkProfile, ProfileName,
+};
 pub use horizon_sync_protocol::{
     AgentEffortOption as SyncAgentEffortOption, AgentModelCatalog as SyncAgentModelCatalog,
     AgentModelOption as SyncAgentModelOption, AgentUpdateWait as SyncAgentUpdateWait,
@@ -159,7 +162,8 @@ pub use horizon_sync_protocol::{
     CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
     CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
     CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PANEL_RESTART_V1,
-    CAPABILITY_REPO_CLONE_V1, CONVERSATION_PICTURE_MAX_SIDE, ClosePanelAction as SyncClosePanelAction,
+    CAPABILITY_REPO_CLONE_V1, CLIENT_INFO_INVALID, CLIENT_INFO_UNKNOWN, CLIENT_SOFTWARE_DESKTOP, CLIENT_SOFTWARE_HOME,
+    CONVERSATION_PICTURE_MAX_SIDE, ClosePanelAction as SyncClosePanelAction,
     CloseWorkspaceAction as SyncCloseWorkspaceAction, ConversationFallbackReason as SyncConversationFallbackReason,
     ConversationPictureFormat as SyncConversationPictureFormat,
     ConversationPictureOutcome as SyncConversationPictureOutcome, CreatePanelAction as SyncCreatePanelAction,
@@ -172,9 +176,10 @@ pub use horizon_sync_protocol::{
     DeviceWatchTarget as SyncDeviceWatchTarget, FitPanelAction as SyncFitPanelAction, FolderEntry as SyncFolderEntry,
     FolderListOutcome as SyncFolderListOutcome, FolderListReply as SyncFolderListReply,
     FolderListRequest as SyncFolderListRequest, InputOutcome as SyncInputOutcome, LineLogBatch as SyncLineLogBatch,
-    MAX_DEVICE_ACTION_TTL_MS, MAX_FOLDER_LIST_ENTRIES, MAX_FOLDER_LIST_RECENT, MAX_FOLDER_NAME_BYTES, MAX_LABEL_CHARS,
-    MAX_PAIRING_CODE_FAILED_ATTEMPTS, MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, MAX_PANEL_UPLOAD_BYTES,
-    MAX_PANEL_UPLOAD_CHUNKS, MachineSessionSummary as SyncMachineSessionSummary, MachineSummary as SyncMachineSummary,
+    MAX_COORDINATE_MAGNITUDE, MAX_DEVICE_ACTION_TTL_MS, MAX_FOLDER_LIST_ENTRIES, MAX_FOLDER_LIST_RECENT,
+    MAX_FOLDER_NAME_BYTES, MAX_LABEL_CHARS, MAX_PAIRING_CODE_FAILED_ATTEMPTS, MAX_PANEL_FILE_BYTES,
+    MAX_PANEL_FILE_CHUNK_BYTES, MAX_PANEL_UPLOAD_BYTES, MAX_PANEL_UPLOAD_CHUNKS, MAX_PENDING_INPUTS_PER_DEVICE,
+    MachineSessionSummary as SyncMachineSessionSummary, MachineSummary as SyncMachineSummary,
     MovePanelAction as SyncMovePanelAction, MoveWorkspaceAction as SyncMoveWorkspaceAction,
     NodeSummary as SyncNodeSummary, OpenMachinePanelAction as SyncOpenMachinePanelAction, PAIRING_CODE_ALPHABET,
     PANEL_FILE_UPLOAD_WINDOW, PanelFileChunk as SyncPanelFileChunk, PanelFileChunkAck as SyncPanelFileChunkAck,
@@ -193,10 +198,6 @@ pub use horizon_sync_protocol::{
     format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk, sanitize_label,
     validate_pairing_code_format, validate_sync_id, with_kitty_keyboard_flags,
 };
-pub use horizon_sync_protocol::{
-    CLIENT_INFO_INVALID, CLIENT_INFO_UNKNOWN, CLIENT_SOFTWARE_DESKTOP, CLIENT_SOFTWARE_HOME, MAX_COORDINATE_MAGNITUDE,
-    MAX_PENDING_INPUTS_PER_DEVICE,
-};
 use horizon_sync_protocol::{
     DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, InputStatus, MAX_FRAME_BYTES, PING_INTERVAL_MS,
     PROTOCOL_VERSION, ProtocolValidationError, SILENCE_TIMEOUT_MS, SyncEnvelope, Welcome, WireCodecError,
@@ -204,9 +205,7 @@ use horizon_sync_protocol::{
 };
 use thiserror::Error;
 use tungstenite::client::{IntoClientRequest as _, client_with_config};
-use tungstenite::error::ProtocolError;
-use tungstenite::http::HeaderValue;
-use tungstenite::{Error as WsErr, Message, WebSocket};
+use tungstenite::{Error as WsErr, Message, WebSocket, error::ProtocolError, http::HeaderValue};
 use url::Url;
 use zeroize::Zeroizing;
 
