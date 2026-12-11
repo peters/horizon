@@ -61,6 +61,8 @@ mod scroll_anim_tests;
 #[cfg(test)]
 mod scroll_input_tests;
 #[cfg(test)]
+mod short_viewport_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod why_strip_tests;
@@ -487,7 +489,7 @@ impl ConversationView {
         } else {
             0.0
         };
-        let base_viewport_height = (full_rect.height() - status_height).max(1.0);
+        let base_viewport_height = (full_rect.height() - status_height).max(0.0);
         let can_scroll_base =
             self.virtual_list.total_height() + content_pad_y > base_viewport_height + metrics.tail_threshold;
         let jump_strip_height = if can_scroll_base {
@@ -495,7 +497,7 @@ impl ConversationView {
         } else {
             0.0
         };
-        let viewport_height = (base_viewport_height - jump_strip_height).max(1.0);
+        let viewport_height = (base_viewport_height - jump_strip_height).max(0.0);
         let step = nav_keys::page_scroll_step(viewport_height, metrics.body_line_height);
         let delta_y = match direction {
             PageScrollDirection::Up => -step,
@@ -565,11 +567,12 @@ impl ConversationView {
         let column_width = rects.column_width;
 
         let mut actions = Vec::new();
-        let viewport_height = scroll_rect.height().max(1.0);
+        let viewport_height = viewport::scroll_viewport_height(scroll_rect);
         self.prepare_scroll_animation_for_frame(ui, viewport_height, content_pad_y, &metrics);
         let pass_out = self.run_scroll_viewport_pass(
             ui,
             &rects,
+            viewport_height,
             column_width,
             frame,
             atlas_epoch,
