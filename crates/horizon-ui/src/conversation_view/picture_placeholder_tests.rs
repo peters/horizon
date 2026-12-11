@@ -288,7 +288,7 @@ fn assert_known_size_case(ctx: &Context, label: &str, dims: [u32; 2], viewport_w
     let doc = doc_with_picture_and_below(embed.clone(), 1);
 
     let mut vlist = VirtualListState::default();
-    let inputs = block_layout_cache_key(BlockId::new(0), 0, col_w, 1.0, false, &metrics).inputs;
+    let inputs = block_layout_cache_key(BlockId::new(0), 0, col_w, 1.0, false, true, &metrics).inputs;
     vlist.sync_document(&doc, inputs, false, &metrics);
     let est_h = vlist.slots()[0].height;
     assert_eq!(est_h, image_embed_total_height(Some(dims), col_w, &metrics), "{label}");
@@ -397,7 +397,7 @@ fn assert_nested_container_heights(ctx: &Context) {
             Vec::new(),
         );
         let mut vlist = VirtualListState::default();
-        let inputs = block_layout_cache_key(BlockId::new(0), 0, col_w, 1.0, false, &metrics).inputs;
+        let inputs = block_layout_cache_key(BlockId::new(0), 0, col_w, 1.0, false, true, &metrics).inputs;
         vlist.sync_document(&doc, inputs, false, &metrics);
         let est_h = vlist.slots()[0].height;
         let mut view = ConversationView::new(200);
@@ -468,7 +468,7 @@ fn cache_known_size_feeds_estimate_after_header_probe_and_panel_resize() {
 
     let metrics = ConversationMetrics::for_view(384.0, 1.0, ResolvedTheme::Dark);
     let mut vlist = VirtualListState::default();
-    let inputs = block_layout_cache_key(BlockId::new(0), 0, metrics.column_width, 1.0, false, &metrics).inputs;
+    let inputs = block_layout_cache_key(BlockId::new(0), 0, metrics.column_width, 1.0, false, true, &metrics).inputs;
     vlist.sync_document_with_embed_sizes(&doc, inputs, false, &metrics, |asset| cache.known_size(asset));
     assert_eq!(
         vlist.slots()[0].height,

@@ -129,18 +129,6 @@ impl PlanPalette {
     }
 }
 
-/// Sentence-case label for a lane state in the closed strip and sheet.
-#[must_use]
-pub const fn lane_state_word(state: LaneState) -> &'static str {
-    match state {
-        LaneState::Working => "Working",
-        LaneState::NeedsYou => "Needs you",
-        LaneState::Waits => "Waiting",
-        LaneState::Parked => "Parked",
-        LaneState::Done => "Done",
-    }
-}
-
 /// Text color for a lane state word in the closed strip.
 ///
 /// The sidebar state table (`app::sidebar::state_marks`) is private to the
@@ -442,7 +430,7 @@ fn build_plan_now_row(
     let label_galley = p
         .painter
         .layout_no_wrap(PLAN_NOW_LABEL.to_owned(), heading_font.clone(), p.palette.dim_label);
-    let state_word = lane_state_word(p.lane.state);
+    let state_word = p.lane.state.word();
     let now_str = p
         .lane
         .now_text()

@@ -10,7 +10,7 @@ use crate::test_egui::{DiscardTextures, with_theme};
 use crate::theme::{self, ResolvedTheme};
 
 use super::super::{ConversationView, ConversationViewOptions};
-use super::plan::{PlanPalette, lane_state_word, lane_state_word_color};
+use super::plan::{PlanPalette, lane_state_word_color};
 use super::{StripEdgeKind, WhyStripInput, WhyStripPalette, strip_edge_kind, strip_height_for_body};
 
 fn test_ctx() -> Context {
@@ -355,7 +355,7 @@ fn all_five_state_words_render_and_needs_you_uses_accent() {
         let _ = h.step(&doc, &summary, false, Vec::new());
         let strip = h.view.why_strip().last_lane_strip();
         assert_eq!(strip.word_text.as_deref(), Some(expected_word));
-        assert_eq!(lane_state_word(state), expected_word);
+        assert_eq!(state.word(), expected_word);
         let expected_color = if expect_fg { theme::FG() } else { theme::ACCENT() };
         assert_eq!(strip.word_color, Some(expected_color));
         assert_eq!(strip.text_value.as_deref(), expected_text);
