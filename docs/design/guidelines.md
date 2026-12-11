@@ -917,11 +917,17 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   (12 px) and one truncated plain-text line in `FG_SOFT` (12 px), with the full
   text in a hover tooltip. Single-line galleys are cached per panel by text,
   width, scale, font size, and color. A panel without a `Goal` omits the strip
-  and keeps its full terminal height.
+  and keeps its full terminal height. In Conversation view, when
+  `features.conversation_why_strip` is on and the why strip has a non-empty
+  summary, the why strip replaces the Goal line so messages regain 26 px (while
+  PTY rows, PTY columns, and sync fit geometry stay unchanged) and the open
+  sheet shows the goal in `STARTED WITH`. Terminal view, flag-off, and
+  empty-summary panels keep the Goal line unchanged.
 - Conversation why strip: when `features.conversation_view` and
   `features.conversation_why_strip` (default `true`) are on and the session
   summary from `horizon_conversation::why` is non-empty, a 34 px fixed row sits
-  flush below the panel title bar (above the scrolled list, not part of it)
+  flush below the panel title bar (replacing the panel Goal line and sitting
+  above the scrolled list, not part of it)
   with a 3 px left edge bar (`ACCENT` when the agent asks or a fresh lane is in
   `needs_you`, `PALETTE_GREEN` while working or a fresh lane is in `working`,
   `BORDER_STRONG` otherwise), a 7 % tinted `PANEL_BG` fill, and a 1 px
@@ -943,7 +949,14 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   keeps at least 40 % of the middle width and right items drop in order: text,
   count, state word, ticks. Clicking or activating the strip opens an elevated
   overlay sheet (`BG_ELEVATED`, shadow, bottom border, max 60 % of body height,
-  never pushing the list). The quote box spans the column width with
+  never pushing the list). When the panel has a non-empty `AgentBrief::goal`
+  that does not match the newest ask, a `STARTED WITH` section sits at the top
+  of the left column above `WHY` (same heading typography as `EARLIER IN THIS
+  SESSION`, natural wrapping up to 2 lines with trailing `…` when cut, no box
+  or icon); when it matches an earlier ask, that row is omitted from the
+  earlier list (hiding the earlier heading if empty) and `STARTED WITH` becomes
+  the first jump link in sheet keyboard order; otherwise it shows as plain
+  text. The quote box spans the column width with
   `blend(PANEL_BG_ALT, ACCENT, 0.10)` fill, a 1 px
   `blend(BORDER_SUBTLE, ACCENT, 0.28)` border, 9 px radius, and 10 x 13 px
   padding (vertical x horizontal), followed by optional `to «question»`,
@@ -955,11 +968,11 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   wrapped semibold step text, optional 12.5 px `FG_SOFT` notes, a 10 % `ACCENT`
   row fill at radius 8 with a mono 10.5 px pill of 28 % `ACCENT` fill and `FG`
   text on `now_step()`, and a 1 px `BORDER_STRONG` radius-9 `NOW` box when
-  fresh). From 700 px content width the sheet splits into two columns (Why and
-  Earlier left, Plan right, ratio `1 : 1.15`, gap 30 px); below 700 px it uses
-  one column in order Why, Plan, Earlier. Plan rows are plain display text, not
-  links. Panels with an empty summary or with the flag off omit the strip and
-  keep their exact layout.
+  fresh). From 700 px content width the sheet splits into two columns (Started
+  with, Why, and Earlier left, Plan right, ratio `1 : 1.15`, gap 30 px); below
+  700 px it uses one column in order Started with, Why, Plan, Earlier. Plan
+  rows are plain display text, not links. Panels with an empty summary or with
+  the flag off omit the strip and keep their exact layout.
 - Conversation lane row: when `features.conversation_view` and
   `features.conversation_why_strip` are on, a trailing top-level lane-line
   paragraph in an agent message renders as one quiet selectable text row

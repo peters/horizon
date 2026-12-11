@@ -21,6 +21,7 @@ pub mod links;
 pub mod markdown;
 pub mod model;
 pub mod reader;
+pub mod started_with;
 pub mod why;
 
 pub use composer::{
@@ -55,6 +56,7 @@ pub use reader::{
     AgentInputField, InterruptMarker, InterruptMarkerKind, ModelInfo, extract_agent_input_field,
     extract_interrupt_marker, extract_model_info,
 };
+pub use started_with::{StartedWith, sanitize_started_with, started_with_place};
 pub use why::{
     WHY_ASK_MAX_BYTES, WHY_ASK_MAX_CHARS, WHY_MAX_ASKS, WHY_MAX_EARLIER, WHY_QUESTION_MAX_BYTES,
     WHY_QUESTION_MAX_CHARS, WHY_SHORT_ANSWER_MAX_CHARS, WHY_SUMMARY_MAX_TEXT_BYTES, WhyAsk, WhyQuestion,
