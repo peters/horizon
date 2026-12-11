@@ -16,6 +16,7 @@ pub use document::{
 };
 pub mod embeds;
 pub mod highlight;
+pub mod lane;
 pub mod links;
 pub mod markdown;
 pub mod model;
@@ -34,6 +35,12 @@ pub use embeds::{
     SUPPORTED_IMAGE_EXTENSIONS, SentFileSegment, collect_agent_sent_files, embed_file_name, embed_from_markdown_image,
     embed_kind_for_path, find_embeds_in_attached_markers, find_embeds_in_tool_call, is_forbidden_asset_char,
     is_network_or_url_ref, is_supported_image_extension, is_valid_embed_path_syntax, split_sent_file_markers_in_line,
+};
+pub use lane::{
+    LANE_LINE_MAX_BYTES, LANE_MAX_MARKS, LANE_MAX_SCAN_BLOCKS, LANE_MAX_STEPS, LANE_NEXT_MAX_CHARS,
+    LANE_NOTE_MAX_CHARS, LANE_SLUG_MAX_CHARS, LANE_STEP_TEXT_MAX_CHARS, LANE_SUMMARY_MAX_TEXT_BYTES,
+    LANE_TITLE_MAX_CHARS, LANE_WAITS_MAX_CHARS, LaneLine, LaneMark, LaneState, LaneStep, LaneStepMark, LaneSummary,
+    derive_lane_summary, lane_line_in_block, parse_lane_line,
 };
 pub use links::is_allowed_link_target;
 pub use model::{
