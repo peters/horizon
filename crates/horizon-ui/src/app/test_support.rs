@@ -369,6 +369,151 @@ pub(super) fn drawn_texts(output: &egui::FullOutput) -> Vec<DrawnText> {
     out
 }
 
+const EMBED_SETTLE_MAX_FRAMES: usize = 500;
+const EMBED_SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Finds the first [`horizon_conversation::Embed`] matching `asset` in `panel_id`'s
+/// current conversation document.
+pub(in crate::app) fn find_conversation_embed(
+    app: &HorizonApp,
+    panel_id: PanelId,
+    asset: &horizon_conversation::AssetRef,
+) -> Option<horizon_conversation::Embed> {
+    let doc = app.board.panel(panel_id)?.conversation().current()?;
+    doc.blocks.iter().find_map(|block| {
+        let nodes = match &block.body {
+            horizon_conversation::BlockBody::Person(nodes) | horizon_conversation::BlockBody::Agent(nodes) => nodes,
+            horizon_conversation::BlockBody::ToolRun(_)
+            | horizon_conversation::BlockBody::Question(_)
+            | horizon_conversation::BlockBody::Divider(_) => return None,
+        };
+        nodes.iter().find_map(|node| match node {
+            horizon_conversation::Node::Embed(embed) if embed.asset == *asset => Some(embed.clone()),
+            _ => None,
+        })
+    })
+}
+
+/// Steps frames via `step_frame` until `embed` in `panel_id`'s conversation image
+/// cache settles to [`crate::conversation_view::image_cache::ImageEmbedPaintState::Failed`]
+/// and paints its settled failure row.
+///
+/// Every frame inspected before settling must paint the embed's sanitized file name
+/// and match one of the concrete states produced by `visual_for` (no unnamed state,
+/// no panic). Bounded by both [`EMBED_SETTLE_MAX_FRAMES`] and [`EMBED_SETTLE_TIMEOUT`],
+/// naming the last observed paint state on timeout.
+pub(in crate::app) fn settle_failed_conversation_embed(
+    app: &mut HorizonApp,
+    panel_id: PanelId,
+    embed: &horizon_conversation::Embed,
+    mut initial_output: Option<egui::FullOutput>,
+    mut step_frame: impl FnMut(&mut HorizonApp) -> egui::FullOutput,
+) -> (egui::FullOutput, horizon_core::conversation_assets::ImageLoadFailure) {
+    use crate::conversation_view::image_cache::{
+        ImageEmbedPaintState, MAX_EMBED_DISPLAY_TEXT_CHARS, PlaceholderVisual, embed_failure_label,
+        loading_placeholder_caption, sanitize_embed_display_text,
+    };
+    use horizon_conversation::embed_file_name;
+    use horizon_core::picture::valid_picture_dims;
+
+    let raw_file_name = embed_file_name(embed.asset.as_str());
+    let file_name = sanitize_embed_display_text(raw_file_name, MAX_EMBED_DISPLAY_TEXT_CHARS);
+    let raw_fallback = if embed.fallback.is_empty() {
+        raw_file_name
+    } else {
+        embed.fallback.as_str()
+    };
+    let static_fallback = sanitize_embed_display_text(raw_fallback, MAX_EMBED_DISPLAY_TEXT_CHARS);
+
+    let deadline = Instant::now() + EMBED_SETTLE_TIMEOUT;
+    let mut last_state: Option<ImageEmbedPaintState> = None;
+    let mut last_texts: Vec<String> = Vec::new();
+
+    for frame_idx in 0..EMBED_SETTLE_MAX_FRAMES {
+        let output = initial_output.take().unwrap_or_else(|| step_frame(app));
+        let texts: Vec<String> = drawn_texts(&output).into_iter().map(|drawn| drawn.text).collect();
+        let has_text = |needle: &str| texts.iter().any(|text| text.contains(needle));
+
+        let paint_state = app
+            .panel_render_caches
+            .conversation_image_caches
+            .get(&panel_id)
+            .map(|state| state.cache().paint_state_for_embed(embed));
+        last_state = paint_state;
+
+        assert!(
+            has_text(&file_name),
+            "frame {frame_idx} must paint embed file name '{file_name}' for '{}' (state={paint_state:?}, texts={texts:?})",
+            embed.asset.as_str()
+        );
+
+        match paint_state {
+            Some(ImageEmbedPaintState::Failed(failure)) => {
+                let label = embed_failure_label(failure);
+                assert!(
+                    has_text(label),
+                    "settled failed frame {frame_idx} for '{}' must paint '{label}' alongside '{file_name}' (state={paint_state:?}, texts={texts:?})",
+                    embed.asset.as_str()
+                );
+                return (output, failure);
+            }
+            Some(ImageEmbedPaintState::Placeholder {
+                known_size,
+                visual: PlaceholderVisual::Loading { .. },
+                ..
+            }) => {
+                let dims = known_size.or_else(|| valid_picture_dims(embed.width, embed.height));
+                let caption = loading_placeholder_caption(dims);
+                assert!(
+                    has_text(&caption),
+                    "loading placeholder frame {frame_idx} for '{}' must paint '{caption}' (state={paint_state:?}, texts={texts:?})",
+                    embed.asset.as_str()
+                );
+            }
+            Some(ImageEmbedPaintState::Placeholder {
+                visual: PlaceholderVisual::Static,
+                ..
+            }) => {
+                assert!(
+                    has_text(&static_fallback),
+                    "static placeholder frame {frame_idx} for '{}' must paint '{static_fallback}' (state={paint_state:?}, texts={texts:?})",
+                    embed.asset.as_str()
+                );
+            }
+            Some(ImageEmbedPaintState::Placeholder {
+                visual: PlaceholderVisual::AntiFlashDelay,
+                ..
+            }) => {
+                // Quiet reserved frame while the anti-flash gate is Pending (or HandoffFrame
+                // before pixel upload): file name is painted in the caption bar with no body caption.
+            }
+            Some(ImageEmbedPaintState::Ready { .. }) => {
+                panic!(
+                    "expected embed '{}' to settle to Failed, but reached Ready on frame {frame_idx} (texts={texts:?})",
+                    embed.asset.as_str()
+                );
+            }
+            None => {
+                panic!(
+                    "expected conversation image cache for panel {panel_id:?} while settling '{}' on frame {frame_idx} (texts={texts:?})",
+                    embed.asset.as_str()
+                );
+            }
+        }
+
+        last_texts = texts;
+        if Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    panic!(
+        "timed out waiting for embed '{}' on panel {panel_id:?} to settle to Failed after at most {EMBED_SETTLE_MAX_FRAMES} frames / {EMBED_SETTLE_TIMEOUT:?}; last_state={last_state:?}, last_texts={last_texts:?}",
+        embed.asset.as_str()
+    );
+}
+
 /// Whole-app test window of one viewport size, with automatic panel teardown on drop.
 pub(super) struct TestWindow {
     pub(super) ctx: Context,
