@@ -169,6 +169,15 @@ switch under **Conversation view for agent panels** only when
 `features.conversation_view` is `true`. Turning it off persists `false` in the
 store and restores the exact Conversation view layout with no strip row.
 
+`features.conversation_auto_save_files` (default `true`) controls whether an
+away desktop automatically saves non-picture agent-sent files up to 25 MiB to
+`Downloads/Horizon` while the mirrored panel is open in Conversation view.
+**Settings > Agents** shows the **Save sent files automatically** switch below
+**Show why strip** only when `features.conversation_view` is `true`. A store
+without the key reads as `true`. Turning it off persists `false` in the store
+and stops new automatic saves while keeping manual **Download** and active
+transfers.
+
 ## What is not in the store
 
 | Item | Owner |
