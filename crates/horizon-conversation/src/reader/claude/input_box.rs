@@ -6,6 +6,7 @@ use crate::reader::common::{is_border, is_empty_prompt_line, is_hint_line, trim_
 use crate::reader::input::{TerminalColor, TerminalLine};
 use crate::reader::live_status::{parse_claude_completed_status, parse_claude_live_status};
 use crate::reader::permission::is_prompt_option_line_in_list;
+use crate::reader::wrap::{WrapInfo, compute_wrap_info};
 
 use super::{detect_marker, is_result_hook};
 
@@ -56,11 +57,12 @@ pub(super) fn is_styled_unshaded_claude_live_draft(plain: &str, terminal_line: &
 /// footer chrome, returning the exclusive end index of the conversation body.
 #[must_use]
 pub(crate) fn drop_input_box_end(lines: &[String], terminal_slice: &[TerminalLine]) -> usize {
+    let wrap = compute_wrap_info(lines, terminal_slice, lines.len(), None, false);
     if let Some((upper, _lower)) = input_box_span(lines, terminal_slice) {
-        return trim_borders_and_blanks_above(lines, upper);
+        return trim_borders_and_blanks_above(lines, upper, &wrap);
     }
     if let Some(upper) = unclosed_input_box_start(lines, terminal_slice) {
-        return trim_borders_and_blanks_above(lines, upper);
+        return trim_borders_and_blanks_above(lines, upper, &wrap);
     }
     let mut tail = lines.len();
     while tail > 0 && lines[tail - 1].is_empty() {
@@ -69,8 +71,8 @@ pub(crate) fn drop_input_box_end(lines: &[String], terminal_slice: &[TerminalLin
     if tail == 0 {
         return 0;
     }
-    if !is_input_box_line(&lines[tail - 1]) {
-        tail = strip_trailing_footer_after_border(lines, tail);
+    if wrap.is_wrapped(tail - 1) || !is_input_box_line(&lines[tail - 1]) {
+        tail = strip_trailing_footer_after_border(lines, tail, &wrap);
     }
 
     let mut cut = tail;
@@ -81,7 +83,7 @@ pub(crate) fn drop_input_box_end(lines: &[String], terminal_slice: &[TerminalLin
         if line.is_empty() {
             continue;
         }
-        if is_input_box_line(line) {
+        if !wrap.is_wrapped(idx) && is_input_box_line(line) {
             cut = idx;
             continue;
         }
@@ -134,8 +136,8 @@ pub(crate) fn input_box_span(lines: &[String], terminal_slice: &[TerminalLine]) 
     None
 }
 
-fn trim_borders_and_blanks_above(lines: &[String], mut end: usize) -> usize {
-    while end > 0 && (lines[end - 1].is_empty() || is_border(&lines[end - 1])) {
+fn trim_borders_and_blanks_above(lines: &[String], mut end: usize, wrap: &WrapInfo) -> usize {
+    while end > 0 && (lines[end - 1].is_empty() || (!wrap.is_wrapped(end - 1) && is_border(&lines[end - 1]))) {
         end -= 1;
     }
     end
@@ -178,11 +180,11 @@ fn unclosed_input_box_start(lines: &[String], terminal_slice: &[TerminalLine]) -
     None
 }
 
-fn strip_trailing_footer_after_border(lines: &[String], tail: usize) -> usize {
+fn strip_trailing_footer_after_border(lines: &[String], tail: usize, wrap: &WrapInfo) -> usize {
     let lower = tail.saturating_sub(4);
     let mut border_idx = None;
     for scan in (lower..tail).rev() {
-        if is_border(&lines[scan]) {
+        if !wrap.is_wrapped(scan) && is_border(&lines[scan]) {
             border_idx = Some(scan);
             break;
         }
@@ -196,7 +198,7 @@ fn strip_trailing_footer_after_border(lines: &[String], tail: usize) -> usize {
     let above_low = b.saturating_sub(6);
     for scan in (above_low..b).rev() {
         let line = &lines[scan];
-        if is_border(line) || is_empty_prompt_line(line) {
+        if (!wrap.is_wrapped(scan) && is_border(line)) || is_empty_prompt_line(line) {
             return b + 1;
         }
         if detect_marker(line, true).is_some() {

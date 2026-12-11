@@ -15,6 +15,7 @@ use crate::reader::input::{
 use crate::reader::layout::tables::clamp_pipe_table_columns;
 use crate::reader::layout::{AnswerLine, LayoutColors, QUOTE_BAR, TABLE_RULE};
 use crate::reader::raw::{RawBlock, RawBlockContent, RawDocument, RawParagraph, RawStatus};
+use crate::reader::wrap::{WrapInfo, is_pipe_table_row};
 
 pub(crate) use tail::{drop_agent_tail, is_agent_empty_prompt, is_agent_footer_hint, open_code_composer_bottom_edge};
 
@@ -98,6 +99,16 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
     }
 
     #[must_use]
+    pub const fn wrap(&self) -> &WrapInfo {
+        &self.colors.wrap
+    }
+
+    #[must_use]
+    pub fn active_prose_can_wrap(&self) -> bool {
+        self.active.as_ref().is_some_and(ActiveBlock::can_wrap_prose)
+    }
+
+    #[must_use]
     pub const fn active_start_line(&self) -> Option<u64> {
         if self.active.is_some() {
             Some(self.active_start)
@@ -131,11 +142,16 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
         self.saw_marker = true;
         self.active_start = line_no;
         let index = usize::try_from(line_no.saturating_sub(self.window_base)).unwrap_or(0);
-        let bounded = clamp_pipe_table_columns(text);
+        let is_table = !is_person && !quoted && is_pipe_table_row(text);
+        let bounded = if is_table {
+            clamp_pipe_table_columns(text)
+        } else {
+            std::borrow::Cow::Borrowed(text)
+        };
         if !is_person
             && let Some(sink) = self.on_answer.as_deref_mut()
             && !bounded.is_empty()
-            && !bounded.starts_with('|')
+            && !is_table
         {
             sink(AnswerLine {
                 index,
@@ -158,8 +174,8 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
             .linked_tables
             .get(&index)
             .cloned()
-            .unwrap_or_else(|| RawParagraph::new(&bounded, line_for_para, quoted, reference));
-        let last_table = !quoted && bounded.starts_with('|');
+            .unwrap_or_else(|| RawParagraph::new_with_kind(&bounded, line_for_para, quoted, is_table, reference));
+        let last_table = is_table;
         let table_rows = usize::from(last_table && bounded.as_ref() != TABLE_RULE);
         let mut in_fence = None;
         if !quoted {
@@ -207,8 +223,11 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
         allow_ascii_quote: bool,
         require_styled_thin_bar: bool,
     ) {
+        let index = usize::try_from(line_no.saturating_sub(self.window_base)).unwrap_or(0);
         let in_fence = self.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
-        let quoted = if in_fence {
+        let is_wrapped = self.active_prose_can_wrap() && self.colors.wrap.is_wrapped(index);
+        let last_quoted = self.active.as_ref().is_some_and(ActiveBlock::last_is_quoted);
+        let quoted = if in_fence || (is_wrapped && !last_quoted) {
             None
         } else {
             quote_line_text(plain, terminal_line, allow_ascii_quote, require_styled_thin_bar)
@@ -216,11 +235,11 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
         let text = quoted.as_deref().unwrap_or_else(|| trim_spaces(plain));
         let is_quoted = quoted.is_some();
         if let Some(ActiveBlock::Prose { is_person, .. }) = self.active {
-            let index = usize::try_from(line_no.saturating_sub(self.window_base)).unwrap_or(0);
+            let is_table = !is_person && !is_wrapped && !is_quoted && is_pipe_table_row(text);
             if !is_person
                 && let Some(sink) = self.on_answer.as_deref_mut()
                 && !text.is_empty()
-                && !text.starts_with('|')
+                && !is_table
             {
                 sink(AnswerLine {
                     index,
@@ -236,7 +255,7 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
             let reference = self.colors.reference(index, is_quoted);
             let table = self.colors.linked_tables.get(&index);
             if let Some(active) = self.active.as_mut() {
-                active.append_prose(text, line_for_para, is_quoted, reference, table);
+                active.append_prose(text, line_for_para, is_quoted, is_wrapped, reference, table);
             }
         } else {
             self.start_prose(false, text, terminal_line, is_quoted, line_no);
@@ -244,6 +263,7 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
     }
 
     pub fn append_person_continuation(&mut self, text: &str, terminal_line: &TerminalLine, index: usize) {
+        let is_wrapped = self.active_prose_can_wrap() && self.colors.wrap.is_wrapped(index);
         let line_for_para = if self.on_answer.is_none() {
             Some(terminal_line)
         } else {
@@ -251,7 +271,7 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
         };
         let table = self.colors.linked_tables.get(&index);
         if let Some(active) = self.active.as_mut() {
-            active.append_prose(text, line_for_para, false, None, table);
+            active.append_prose(text, line_for_para, false, is_wrapped, None, table);
         }
     }
 
@@ -338,7 +358,7 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
                     None
                 };
                 if let Some(active) = self.active.as_mut() {
-                    active.append_prose(trimmed, line_for_para, false, None, None);
+                    active.append_prose(trimmed, line_for_para, false, false, None, None);
                 }
             }
         }

@@ -64,9 +64,11 @@ pub struct LayoutStability {
     /// Whether every voting line in `prose_color` was `DefaultForeground`
     /// (no non-default long or short votes).
     pub all_prose_default_fg: bool,
-    /// Maximum non-border line width in `0..body_end` (used by `mark_code`).
+    /// Maximum non-border line width in `0..body_end` (used by wrap and `mark_code`).
     pub max_line_width: usize,
-    /// Absolute line number achieving `max_line_width`, if any.
+    /// Earliest absolute line number achieving `max_line_width`, if any.
+    pub earliest_max_line_width_line: Option<u64>,
+    /// Latest absolute line number achieving `max_line_width`, if any.
     pub max_line_width_line: Option<u64>,
     /// Smallest `prev_len + 1 + first_word` that evaluated to `is_hard == false`
     /// in `mark_code`. A longer line `>= this` would flip that line to `true`.
@@ -172,15 +174,29 @@ impl ReaderStability {
             return false;
         }
         let head_slid = window_base > prev_base_line;
-        if head_slid && self.layout.has_ansi {
-            if self.layout.max_line_width_line.is_some_and(|line| line < window_base) {
-                // If the widest line scrolled off the top, full-window `width`
-                // may shrink; fall back once so `mark_code` recomputes `width`.
-                return false;
-            }
-            if !(self.layout.all_provisional_default_fg && self.layout.all_prose_default_fg) {
-                return false;
-            }
+        let prev_max_in_reused_prefix = self
+            .layout
+            .earliest_max_line_width_line
+            .is_some_and(|line| line >= window_base && line < splice_abs_line)
+            || self
+                .layout
+                .max_line_width_line
+                .is_some_and(|line| line >= window_base && line < splice_abs_line);
+        if self.layout.max_line_width > 0
+            && tail.layout.max_line_width < self.layout.max_line_width
+            && !prev_max_in_reused_prefix
+        {
+            // If every line achieving `max_line_width` either scrolled off the
+            // top or lay in the rewritten tail and the new tail is narrower,
+            // fall back once so wrapped-continuation / `mark_code` recompute
+            // `width`.
+            return false;
+        }
+        if head_slid
+            && self.layout.has_ansi
+            && !(self.layout.all_provisional_default_fg && self.layout.all_prose_default_fg)
+        {
+            return false;
         }
         if !layout_compatible_for_slice(&self.layout, &tail.layout, false) {
             return false;
@@ -215,6 +231,40 @@ impl ReaderStability {
         true
     }
 
+    /// Build [`ReaderStability`] for a line-format reader pass and clamp
+    /// [`Self::stable_before_line`] against all bounded look-back markers.
+    #[must_use]
+    pub(crate) fn for_line_format(
+        window_base: u64,
+        stable_before_rel: usize,
+        layout: LayoutStability,
+        invalidates_prefix: bool,
+        has_open_fence: bool,
+        clamp_indices: &[Option<usize>],
+        last_active_start_line: Option<u64>,
+    ) -> Self {
+        let mut stability = Self {
+            stable_before_line: Some(window_base.saturating_add(stable_before_rel as u64)),
+            layout,
+            invalidates_prefix,
+            has_open_fence,
+            sidebar_col: None,
+            pi_user_band_bg: None,
+            turn_keys: Vec::new(),
+            pre_dedup_turn_keys: Vec::new(),
+        };
+        for idx in clamp_indices.iter().copied().flatten() {
+            stability.clamp_stable_before(window_base.saturating_add(idx as u64));
+        }
+        if let Some(line) = last_active_start_line {
+            stability.clamp_stable_before(line);
+        }
+        if let Some(line) = stability.layout.unstable_from_line {
+            stability.clamp_stable_before(line);
+        }
+        stability
+    }
+
     /// Merge stability metadata after a successful incremental splice so future
     /// revisions see the complete turn keys and layout bounds of the spliced
     /// document.
@@ -238,11 +288,47 @@ impl ReaderStability {
         );
         turn_keys.extend(tail.turn_keys.iter().copied());
 
-        let (max_line_width, max_line_width_line) = if tail.layout.max_line_width >= self.layout.max_line_width {
-            (tail.layout.max_line_width, tail.layout.max_line_width_line)
-        } else {
-            (self.layout.max_line_width, self.layout.max_line_width_line)
-        };
+        let head_earliest_at_prev_max = head
+            .filter(|h| h.layout.max_line_width == self.layout.max_line_width)
+            .and_then(|h| h.layout.earliest_max_line_width_line)
+            .filter(|&line| line < head_end_abs);
+        let head_latest_at_prev_max = head
+            .filter(|h| h.layout.max_line_width == self.layout.max_line_width)
+            .and_then(|h| h.layout.max_line_width_line)
+            .filter(|&line| line < head_end_abs);
+        let middle_earliest = self
+            .layout
+            .earliest_max_line_width_line
+            .filter(|&line| line >= head_end_abs && line < splice_abs_line);
+        let middle_latest = self
+            .layout
+            .max_line_width_line
+            .filter(|&line| line >= head_end_abs && line < splice_abs_line);
+        let (max_line_width, earliest_max_line_width_line, max_line_width_line) =
+            match tail.layout.max_line_width.cmp(&self.layout.max_line_width) {
+                std::cmp::Ordering::Greater => (
+                    tail.layout.max_line_width,
+                    tail.layout.earliest_max_line_width_line,
+                    tail.layout.max_line_width_line,
+                ),
+                std::cmp::Ordering::Equal => (
+                    self.layout.max_line_width,
+                    head_earliest_at_prev_max
+                        .or(middle_earliest)
+                        .or(middle_latest)
+                        .or(tail.layout.earliest_max_line_width_line),
+                    tail.layout
+                        .max_line_width_line
+                        .or(middle_latest)
+                        .or(middle_earliest)
+                        .or(head_latest_at_prev_max),
+                ),
+                std::cmp::Ordering::Less => (
+                    self.layout.max_line_width,
+                    head_earliest_at_prev_max.or(middle_earliest).or(middle_latest),
+                    middle_latest.or(middle_earliest).or(head_latest_at_prev_max),
+                ),
+            };
         let min_soft_wrap_threshold = min_opt(
             min_opt(self.layout.min_soft_wrap_threshold, tail.layout.min_soft_wrap_threshold),
             head.and_then(|h| h.layout.min_soft_wrap_threshold),
@@ -262,6 +348,7 @@ impl ReaderStability {
                 && (!tail.layout.has_styled_answer_lines || tail.layout.all_prose_default_fg)
                 && head.is_none_or(|h| !h.layout.has_styled_answer_lines || h.layout.all_prose_default_fg),
             max_line_width,
+            earliest_max_line_width_line,
             max_line_width_line,
             min_soft_wrap_threshold,
             unstable_from_line: tail.layout.unstable_from_line,
@@ -282,6 +369,20 @@ impl ReaderStability {
 }
 
 fn layout_compatible_for_slice(prev: &LayoutStability, slice: &LayoutStability, is_head: bool) -> bool {
+    // Check wrapped-continuation / `mark_code` width sensitivity in both
+    // directions regardless of ANSI styling.
+    if prev
+        .min_soft_wrap_threshold
+        .is_some_and(|threshold| slice.max_line_width > threshold)
+    {
+        return false;
+    }
+    if slice
+        .min_soft_wrap_threshold
+        .is_some_and(|threshold| prev.max_line_width > threshold)
+    {
+        return false;
+    }
     if !prev.has_ansi {
         return !slice.has_ansi;
     }
@@ -314,19 +415,6 @@ fn layout_compatible_for_slice(prev: &LayoutStability, slice: &LayoutStability, 
         if !slice.has_styled_answer_lines && prev.provisional_prose_color != Some(TerminalColor::DefaultForeground) {
             return false;
         }
-    }
-    // Check `mark_code` width sensitivity in both directions.
-    if prev
-        .min_soft_wrap_threshold
-        .is_some_and(|threshold| slice.max_line_width >= threshold)
-    {
-        return false;
-    }
-    if slice
-        .min_soft_wrap_threshold
-        .is_some_and(|threshold| prev.max_line_width >= threshold)
-    {
-        return false;
     }
     true
 }

@@ -75,6 +75,7 @@ use crate::reader::common::{
     is_banner_line, is_border, parse_status, parse_tool_call, trim_right, trim_spaces, update_fence,
 };
 use crate::reader::input::{ReaderLimits, TerminalColor, TerminalLine, TerminalLines, clamp_utf8, is_zero_width};
+use crate::reader::wrap::compute_wrap_info;
 
 /// Maximum byte length of a parsed model display name.
 pub const MAX_MODEL_NAME_BYTES: usize = 128;
@@ -142,6 +143,8 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
     let any_ansi = windowed.iter().any(TerminalLine::has_ansi);
     let claude_positions =
         (kind == AgentKind::Claude).then(|| ClaudeLinePositions::classify(&plain, windowed, plain.len()));
+    let non_claude_wrap = (kind != AgentKind::Claude)
+        .then(|| compute_wrap_info(&plain, windowed, plain.len(), None, kind != AgentKind::Codex));
     let mut current_model: Option<String> = None;
     let mut current_effort: Option<String> = None;
     let mut claude_banner_preamble_end: Option<usize> = None;
@@ -184,7 +187,9 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
             }
         } else {
             let fence_before = in_fence;
-            update_fence(&mut in_fence, trimmed);
+            if non_claude_wrap.as_ref().is_none_or(|wrap| !wrap.is_wrapped(idx)) {
+                update_fence(&mut in_fence, trimmed);
+            }
             if in_fence != fence_before || in_fence.is_some() {
                 continue;
             }

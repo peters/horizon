@@ -20,6 +20,7 @@ use crate::reader::common::{is_border, trim_spaces, update_fence};
 use crate::reader::input::{CellAttributes, StyleRun, TerminalColor, TerminalLine};
 use crate::reader::live_status::is_live_status_line;
 use crate::reader::permission::is_prompt_option_line_in_list;
+use crate::reader::wrap::compute_wrap_info;
 
 use super::tail::{is_agent_empty_prompt, is_agent_footer_hint};
 use super::{full_row_band_bg, is_dim_placeholder};
@@ -255,11 +256,14 @@ pub(crate) fn strip_unproved_plain_codex_tail(
     if body_end == 0 {
         return 0;
     }
+    let wrap = compute_wrap_info(plain_slice, terminal_slice, body_end, None, false);
     let mut in_fence_at = vec![false; body_end];
     let mut fence: Option<(char, usize)> = None;
     for idx in 0..body_end {
         in_fence_at[idx] = fence.is_some();
-        update_fence(&mut fence, trim_spaces(&plain_slice[idx]));
+        if !wrap.is_wrapped(idx) {
+            update_fence(&mut fence, trim_spaces(&plain_slice[idx]));
+        }
     }
 
     let mut cut = body_end;

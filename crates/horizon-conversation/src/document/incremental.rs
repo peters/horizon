@@ -12,7 +12,7 @@ use crate::model::{
 };
 use crate::reader::{ReaderLimits, ReaderStability, TerminalColor, TerminalLine, TerminalLines};
 
-use super::build_with_stability;
+use super::{build_with_stability, build_with_stability_min_width};
 
 /// Maximum number of lines re-parsed at the top when the trailing parse window
 /// slides forward; larger head shifts fall back to a full build.
@@ -145,8 +145,29 @@ impl IncrementalDocumentBuilder {
             return None;
         }
 
-        let resolved_head =
-            self.resolve_incremental_head(prev_doc, prev_stability, window_base, slice, tail_blk_idx, tail_rel)?;
+        let known_prefix_width = if prev_stability
+            .layout
+            .earliest_max_line_width_line
+            .is_some_and(|line| line >= window_base && line < tail_abs_line)
+            || prev_stability
+                .layout
+                .max_line_width_line
+                .is_some_and(|line| line >= window_base && line < tail_abs_line)
+        {
+            prev_stability.layout.max_line_width
+        } else {
+            0
+        };
+
+        let resolved_head = self.resolve_incremental_head(
+            prev_doc,
+            prev_stability,
+            window_base,
+            slice,
+            tail_blk_idx,
+            tail_rel,
+            known_prefix_width,
+        )?;
         if resolved_head.middle_start_idx >= tail_blk_idx {
             return None;
         }
@@ -155,7 +176,7 @@ impl IncrementalDocumentBuilder {
             base_line: tail_abs_line,
             lines: slice[tail_rel..].to_vec(),
         };
-        let (tail_doc, tail_stability) = build_with_stability(self.kind, &tail_input, None);
+        let (tail_doc, tail_stability) = build_with_stability_min_width(self.kind, &tail_input, known_prefix_width);
         if !tail_doc.has_conversation_form
             || !tail_doc.agent_sent_files.is_empty()
             || !matches!(tail_doc.blocks.first().map(|b| &b.body), Some(BlockBody::Person(_)))
@@ -182,6 +203,7 @@ impl IncrementalDocumentBuilder {
         Some((doc, merged_stability, embeds))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn resolve_incremental_head(
         &self,
         prev_doc: &ConversationDocument,
@@ -190,6 +212,7 @@ impl IncrementalDocumentBuilder {
         slice: &[TerminalLine],
         tail_blk_idx: usize,
         tail_rel: usize,
+        known_prefix_width: usize,
     ) -> Option<ResolvedHead> {
         if window_base == self.prev_base_line {
             return Some(ResolvedHead {
@@ -225,7 +248,7 @@ impl IncrementalDocumentBuilder {
             base_line: window_base,
             lines: slice[..head_end_excl].to_vec(),
         };
-        let (mut head_doc, head_stability) = build_with_stability(self.kind, &head_input, None);
+        let (mut head_doc, head_stability) = build_with_stability_min_width(self.kind, &head_input, known_prefix_width);
         if !head_doc.agent_sent_files.is_empty()
             || !matches!(head_doc.blocks.last().map(|b| &b.body), Some(BlockBody::Person(_)))
             || head_doc.blocks.last().map(|b| b.id.line()) != Some(head_end_abs)
