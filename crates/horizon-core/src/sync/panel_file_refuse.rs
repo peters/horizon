@@ -99,7 +99,7 @@ fn agrees(pattern: &str, name: &str) -> bool {
 ///
 /// The caller gives the path after it resolved each link, so a link cannot give a refused folder another name.
 /// The upload folder of a panel is below a refused folder of Horizon; the caller permits it before this check.
-pub(super) fn refused_below_home(rel: &Path) -> Option<&'static str> {
+pub(crate) fn refused_below_home(rel: &Path) -> Option<&'static str> {
     let names: Vec<&str> = rel
         .components()
         .map(|part| match part {
