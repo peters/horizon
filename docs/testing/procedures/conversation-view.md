@@ -118,7 +118,8 @@ that names the design.
   lines.` Result: each of the six parts shows as its own block type.
 
 - **CV-17** In the checkout, run
-  `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial --test footer_chrome --test claude_history --test permission_prompts`.
+  `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial --test footer_chrome --test claude_history --test permission_prompts --test lane_reader`
+  and `cargo nextest run -p horizon-conversation --lib reader::timing`.
   Result: the run passes. All recorded captures match with zero skipped,
   adversarial marker and plain-versus-raw checks pass for every family, and
   Claude Code history integrity checks verify start-screen notices (including
@@ -130,8 +131,10 @@ that names the design.
   an earlier session), and `--resume` along with negative preservation tests
   for unfenced and closed fenced quotes and oversized notice blocks. Every
   fixture file is in the `footer_chrome` table, and real captures keep agent
-  chrome out of blocks. The same footer or time text stays inside code, quotes,
-  and prose.
+  chrome out of blocks, including the real Codex sub-second footer recording
+  (`codex-subsecond-footer.txt`), all Codex duration and timestamp forms, and
+  trailing lane-line extraction after a `<1s` footer. The same footer or time
+  text stays inside code, quotes, and prose (including `Worked for <1s on this`).
 - **CV-18** In the checkout, run
   `cargo nextest run -p horizon-conversation --test document`. Result:
   the run passes. All 113 fixtures match their snapshots under
