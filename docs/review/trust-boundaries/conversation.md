@@ -881,8 +881,8 @@ The find engine in `crates/horizon-core/src/panel/conversation/find.rs` and its
 background worker in `crates/horizon-core/src/panel/conversation/find_worker.rs`
 read a `ConversationDocument` to count literal matches and return byte ranges.
 The document text is untrusted input because an agent or a tool can print any
-text. The query that the person types is trusted input after `FindQuery::new`
-checks it.
+text, including tool call names, arguments, and output previews. The query that
+the person types is trusted input after `FindQuery::new` checks it.
 
 ## What the conversation find engine guarantees
 
@@ -905,7 +905,8 @@ checks it.
 
 - It does not count more than 200 matches in one block.
 - It does not find a match across a line break.
-- It does not search tool calls (`BlockBody::ToolRun`), questions
+- It does not search closed tool-run summary rows (the count label, the
+  collapsed names list, or the background notice header), questions
   (`BlockBody::Question`), dividers (`BlockBody::Divider`), embeds
   (`Node::Embed`) or the status line.
 
@@ -1207,7 +1208,8 @@ terminal output.
 
 ### Untrusted and trusted inputs
 
-- **Untrusted:** the conversation document text rendered in the view.
+- **Untrusted:** the conversation document text rendered in the view, including
+  tool call names, arguments, and output preview lines.
 - **Trusted:** the literal query string typed by the person in the find field.
 
 ### Guarantees
@@ -1245,3 +1247,7 @@ terminal output.
    sheet, slash popup, or model picker is open), the first `Escape` closes the
    find bar and writes zero bytes instead of interrupting a working agent. The
    next `Escape` behaves as before.
+3. The `All` scope count now includes tool call matches (`FindRole::Tool`), and
+   the find bar switches to two rows below 620 pt view width (dropping all five
+   chip counts to labels only when counts would leave the search well narrower
+   than 140 pt or overflow the narrow chip row).

@@ -1077,7 +1077,7 @@ board for the run before and the run after.
   a match at column 300 of a long code line. Result: the bar spans edge to edge
   inside the panel outline (the same horizontal extent as the why strip), sits
   flush under the panel head (or under the why strip when present) at 48 pt
-  height (84 pt in two rows when view width is below 520 pt), aligns the search
+  height (84 pt in two rows when view width is below 620 pt), aligns the search
   well left edge with the `Conversation` tab word and the Close right edge with
   the `Details` tool, and starts the transcript at its bottom edge without
   changing the transcript horizontal bounds; matches in view highlight in the
@@ -1087,7 +1087,7 @@ board for the run before and the run after.
   moving the conversation vertically. When older history is unloaded on a local
   panel, the bar shows "Older messages are not searched" when it fits after the
   chips, "Older not searched" when only the short form fits (for example at
-  476 pt with three-digit counts), and nothing when neither fits, without
+  540 pt with three-digit counts), and nothing when neither fits, without
   pushing out or cutting any chip.
 - **CV-93** Open a Conversation view panel with a working agent, an open
   permission card, and an empty draft. Press `Ctrl+F` and type `1`, `2`, `y`,
@@ -1110,6 +1110,34 @@ board for the run before and the run after.
   document, worker resubmission tracks the document identity value rather than
   its memory address, so the counter, scope chips, scrollbar marks, and `Enter`
   navigation follow the new blocks.
+- **CV-98** Open the find bar on a Conversation view panel that contains a
+  closed run of 3 tool calls with 3 matches for `hash`, a run with no match, a
+  background notice with `hash` in its result, and a run with a long list of
+  names. Check dark and light themes at 936 pt, 620 pt (with counts that fit and
+  counts that do not fit), 600 pt, 476 pt, and 380 pt, and select `Tools` and
+  `Code`. Result: the bar shows five chips (`All`, `You`, `Agent`, `Code`,
+  `Tools`), uses two rows below 620 pt and one row at 620 pt or wider, keeps the
+  search well at least 140 pt wide (dropping all five chip counts to labels only
+  when counts would narrow the well below 140 pt or overflow the narrow row),
+  shows the `3 matches` badge on the closed tool run and `1 match` on the
+  background notice in `All` and `Tools`, hides the badge in `Code`, and clips
+  long names so the badge stays whole.
+- **CV-99** With `hash` active, press `Enter` from prose above the closed tool
+  run through its 3 matches and into prose below, then press `Shift+Enter`. Click
+  a run before searching to open it as a user choice, then step through and past
+  it. Click the header row of a run held open by find, then press `Enter`.
+  Scroll down so a run held open by find is above the viewport, then press
+  `Escape`. Result: `Enter` opens the closed run on its first match and closes
+  it when leaving; `Shift+Enter` reopens it on its last match; a user-opened run
+  stays open after the match leaves; clicking a `find_open` header dismisses it
+  and shows the solid current badge until `Enter` reopens it; closing with
+  `Escape` while the run is above the viewport keeps the visible text fixed.
+- **CV-100** With a permission card open and an empty draft, press `Enter` in
+  the find field to open a tool run and then press `Escape`. On a streaming
+  panel where the agent appends tool calls to the active run, keep the current
+  match inside that run. Result: zero bytes go to the PTY and the draft stays
+  empty; during streaming the active tool run stays open, the current match
+  stays on its text, and the counter grows.
 - **CV-101** Open a Conversation view panel with an empty composer draft. Press
   `Ctrl+F` (`Cmd+F` on macOS) to open the find bar, move keyboard focus to the
   Close button, and press `Space`. Open the find bar again, focus the Close

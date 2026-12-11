@@ -14,7 +14,9 @@ use super::cache::{
     LayoutInputs, LayoutKeyParams, TAG_TOOL_COUNT, TAG_TOOL_ROW_NAME, hash_tagged_str, hash_tagged_u64,
     weight_style_bits,
 };
-use super::inline::paint_selectable_galley;
+use super::find::paint_galley_with_find;
+use super::find_tool_badge::{measure_closed_tool_badge, paint_closed_tool_badge};
+use super::inline::paint_selectable_galley_with_find;
 use super::style::muted_text;
 use super::{ConversationAction, exact_clicked, exact_hovered};
 use crate::mono_text::reinforce_thin_mono_glyphs_on_painter;
@@ -96,6 +98,11 @@ fn cached_tool_summary_galleys(
 /// one-line row with the look of the tool group row (the label and its result,
 /// with failure in [`theme::PALETTE_RED`]).
 pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx<'_, '_, '_>) {
+    if !ctx.tool_expanded
+        && let Some(fp) = ctx.find.as_deref_mut()
+    {
+        fp.suppress_painted_count_for_active_block();
+    }
     if calls.len() == 1 && is_background_notice_tool_call(&calls[0]) {
         render_background_notice_row(ui, &calls[0], ctx);
         return;
@@ -106,12 +113,27 @@ pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx
         ui.spacing_mut().item_spacing = Vec2::ZERO;
 
         let (count_galley, names_galley) = cached_tool_summary_galleys(ui, calls, ctx);
+        let badge = (!ctx.tool_expanded).then(|| {
+            measure_closed_tool_badge(
+                ui,
+                ctx.block_id,
+                ctx.metrics.zoom,
+                ctx.metrics.theme,
+                ctx.find.as_deref_mut(),
+            )
+        });
+        let badge = badge.flatten();
 
         let body = ctx.metrics.body_size;
         let icon_w = 0.78 * body;
         let gap = 0.5 * body;
-        let natural_w =
-            icon_w + gap + count_galley.size().x + names_galley.as_ref().map_or(0.0, |g| gap + g.size().x) + gap;
+        let badge_extra = badge.as_ref().map_or(0.0, |b| gap + b.size.x);
+        let natural_w = icon_w
+            + gap
+            + count_galley.size().x
+            + names_galley.as_ref().map_or(0.0, |g| gap + g.size().x)
+            + badge_extra
+            + gap;
         let hit_w = natural_w.min(ctx.column_width);
         let (hit_rect, hit_response) =
             ui.allocate_exact_size(Vec2::new(hit_w, ctx.metrics.tool_summary_height), Sense::click());
@@ -140,7 +162,7 @@ pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx
             let names_x = count_x + count_galley.size().x + gap;
             let clip = Rect::from_min_max(
                 pos2(names_x, hit_rect.min.y),
-                pos2((hit_rect.max.x - gap).max(names_x), hit_rect.max.y),
+                pos2((hit_rect.max.x - gap - badge_extra).max(names_x), hit_rect.max.y),
             );
             if clip.width() > 4.0 {
                 let origin = pos2(names_x, hit_rect.center().y - names_g.size().y * 0.5);
@@ -155,6 +177,10 @@ pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx
                 );
                 clipped_painter.galley(origin, names_g, muted);
             }
+        }
+
+        if let Some(badge) = &badge {
+            paint_closed_tool_badge(ui.painter(), hit_rect.max.x - gap, hit_rect.center().y, badge);
         }
 
         let col_right = hit_rect.min.x + ctx.column_width;
@@ -250,9 +276,20 @@ fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'
                         )
                         .galley;
                     let min_name_w = (38.0 * ctx.metrics.zoom).max(name_galley.size().x);
-                    let (name_rect, _) =
-                        ui.allocate_exact_size(Vec2::new(min_name_w, name_galley.size().y), Sense::hover());
-                    ui.painter().galley(name_rect.min, name_galley, theme::FG());
+                    paint_galley_with_find(
+                        ui,
+                        &name_galley,
+                        horizon_core::FindRole::Tool,
+                        false,
+                        ctx.find.as_deref_mut(),
+                        |ui| {
+                            let (name_rect, _) =
+                                ui.allocate_exact_size(Vec2::new(min_name_w, name_galley.size().y), Sense::hover());
+                            ui.painter()
+                                .galley(name_rect.min, std::sync::Arc::clone(&name_galley), theme::FG());
+                            (name_rect, ())
+                        },
+                    );
 
                     if !call.argument.is_empty() {
                         let arg_w = ui.available_width().max(40.0);
@@ -268,37 +305,46 @@ fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'
                             job.wrap.max_width = arg_w;
                             (job, Vec::new())
                         });
-                        paint_selectable_galley(ui, &arg_cached);
+                        paint_selectable_galley_with_find(
+                            ui,
+                            &arg_cached,
+                            horizon_core::FindRole::Tool,
+                            ctx.find.as_deref_mut(),
+                        );
                     }
                 });
 
-                let failure_notice = is_background_notice_tool_call(call) && is_background_notice_failure(call);
-                for line in &call.preview {
-                    let preview_w = (ui.available_width() - 12.0 * ctx.metrics.zoom).max(40.0);
-                    let preview_color = if failure_notice {
-                        theme::PALETTE_RED()
-                    } else {
-                        muted_text(ctx.metrics.theme)
-                    };
-                    let cached = ctx.pool.next_or_layout(ui, || {
-                        let mut job = egui::text::LayoutJob::single_section(
-                            line.clone(),
-                            typeface::format(
-                                &FontId::monospace(11.0 * ctx.metrics.zoom),
-                                preview_color,
-                                Weight::Regular,
-                            ),
-                        );
-                        job.wrap.max_width = preview_w;
-                        (job, Vec::new())
-                    });
-                    ui.horizontal(|ui| {
-                        ui.add_space(12.0 * ctx.metrics.zoom);
-                        paint_selectable_galley(ui, &cached);
-                    });
-                }
+                render_tool_call_preview_lines(ui, call, ctx);
             });
         });
+}
+
+fn render_tool_call_preview_lines(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'_, '_, '_>) {
+    let failure_notice = is_background_notice_tool_call(call) && is_background_notice_failure(call);
+    for line in &call.preview {
+        let preview_w = (ui.available_width() - 12.0 * ctx.metrics.zoom).max(40.0);
+        let preview_color = if failure_notice {
+            theme::PALETTE_RED()
+        } else {
+            muted_text(ctx.metrics.theme)
+        };
+        let cached = ctx.pool.next_or_layout(ui, || {
+            let mut job = egui::text::LayoutJob::single_section(
+                line.clone(),
+                typeface::format(
+                    &FontId::monospace(11.0 * ctx.metrics.zoom),
+                    preview_color,
+                    Weight::Regular,
+                ),
+            );
+            job.wrap.max_width = preview_w;
+            (job, Vec::new())
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(12.0 * ctx.metrics.zoom);
+            paint_selectable_galley_with_find(ui, &cached, horizon_core::FindRole::Tool, ctx.find.as_deref_mut());
+        });
+    }
 }
 
 fn cached_background_notice_galleys(
@@ -354,10 +400,22 @@ fn render_background_notice_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRen
         let failed = is_background_notice_failure(call);
         let result_color = if failed { theme::PALETTE_RED() } else { muted };
         let (label_galley, result_galley) = cached_background_notice_galleys(ui, call, ctx, result_color);
+        let badge = (!ctx.tool_expanded)
+            .then(|| {
+                measure_closed_tool_badge(
+                    ui,
+                    ctx.block_id,
+                    ctx.metrics.zoom,
+                    ctx.metrics.theme,
+                    ctx.find.as_deref_mut(),
+                )
+            })
+            .flatten();
 
         let icon_w = 0.78 * body;
         let gap = 0.5 * body;
-        let natural_w = icon_w + gap + label_galley.size().x + gap + result_galley.size().x + gap;
+        let badge_extra = badge.as_ref().map_or(0.0, |b| gap + b.size.x);
+        let natural_w = icon_w + gap + label_galley.size().x + gap + result_galley.size().x + badge_extra + gap;
         let hit_w = natural_w.min(ctx.column_width);
         let (hit_rect, hit_response) =
             ui.allocate_exact_size(Vec2::new(hit_w, ctx.metrics.tool_summary_height), Sense::click());
@@ -378,18 +436,22 @@ fn render_background_notice_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRen
         paint_chevron(ui, chev_center, ctx.metrics.zoom, ctx.tool_expanded, chev_color);
 
         let label_x = hit_rect.min.x + icon_w + gap;
+        let label_clip_max_x = (hit_rect.max.x - gap - badge_extra).max(label_x);
         let label_pos = pos2(label_x, hit_rect.center().y - label_galley.size().y * 0.5);
-        if hovered {
-            ui.painter()
-                .galley_with_override_text_color(label_pos, label_galley.clone(), theme::FG());
-        } else {
-            ui.painter().galley(label_pos, label_galley.clone(), theme::FG_SOFT());
+        let label_clip = Rect::from_min_max(pos2(label_x, hit_rect.min.y), pos2(label_clip_max_x, hit_rect.max.y));
+        if label_clip.width() > 4.0 {
+            let label_painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(label_clip));
+            if hovered {
+                label_painter.galley_with_override_text_color(label_pos, label_galley.clone(), theme::FG());
+            } else {
+                label_painter.galley(label_pos, label_galley.clone(), theme::FG_SOFT());
+            }
         }
 
         let result_x = label_x + label_galley.size().x + gap;
         let result_clip = Rect::from_min_max(
             pos2(result_x, hit_rect.min.y),
-            pos2((hit_rect.max.x - gap).max(result_x), hit_rect.max.y),
+            pos2((hit_rect.max.x - gap - badge_extra).max(result_x), hit_rect.max.y),
         );
         if result_clip.width() > 4.0 {
             let origin = pos2(result_x, hit_rect.center().y - result_galley.size().y * 0.5);
@@ -403,6 +465,10 @@ fn render_background_notice_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRen
                 result_color,
             );
             clipped_painter.galley(origin, result_galley, result_color);
+        }
+
+        if let Some(badge) = &badge {
+            paint_closed_tool_badge(ui.painter(), hit_rect.max.x - gap, hit_rect.center().y, badge);
         }
 
         let col_right = hit_rect.min.x + ctx.column_width;

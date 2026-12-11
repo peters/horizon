@@ -910,18 +910,22 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   why strip's band geometry and aligning the search well left edge with the
   head tab label and Close right edge with the `Details` tool. Uses the row-2
   `PANEL_BG_ALT` fill and 1 px `BORDER_SUBTLE` top and bottom rules, 48 pt high
-  at view width 520 or more and 84 pt high in two rows below 520 pt (fixed
+  at view width 620 or more and 84 pt high in two rows below 620 pt (fixed
   chrome sizes independent of panel text size). The search well follows the
   [Menu search field](#menu-search-field)
   recipe (32 high, radius 8, `BG` fill, 15 pt search mark, 13 proportional
-  text, 12 `FG_DIM` hint) with a right-aligned monospace 11.5 counter (`FG_SOFT`,
-  or `PALETTE_RED` for `No matches`) and the 22 high `Aa` toggle from
-  [Search overlay](#search-overlay). Previous and Next are 28 x 28 radius 7
-  controls; scope chips (`All`, `You`, `Agent`, `Code`) use the Choice chip
-  recipe (28 high, radius 8); Close is 28 x 28 with no rest fill at the right
+  text, 12 `FG_DIM` hint, minimum width 140 pt in one row) with a right-aligned
+  monospace 11.5 counter (`FG_SOFT`, or `PALETTE_RED` for `No matches`) and the
+  22 high `Aa` toggle from [Search overlay](#search-overlay). Previous and Next
+  are 28 x 28 radius 7 controls; scope chips (`All`, `You`, `Agent`, `Code`,
+  `Tools`) use the Choice chip recipe (28 high, radius 8) and drop all five
+  counts to labels only when counts would narrow the well below 140 pt or
+  overflow the narrow chip row; Close is 28 x 28 with no rest fill at the right
   edge. Match washes use `alpha(PALETTE_YELLOW, 77)` (radius 3) behind text;
   the current match uses solid `PALETTE_YELLOW` with a 1.5 px outer ring and
-  `PANEL_BG` glyphs. At most one drawer is open on the board; opening it focuses
+  `PANEL_BG` glyphs; closed tool runs with matches show a monospace `11.0 * zoom`
+  pill badge (`FG` on `find_match_wash_color()`, or `PANEL_BG` on solid
+  `PALETTE_YELLOW` when dismissed while holding the current match). At most one drawer is open on the board; opening it focuses
   the panel and `Escape` closes it. The drawer sits directly below the head over
   the panel body without changing the body rectangle or PTY size. It uses a
   subtly accented `PANEL_BG_ALT` fill, a 1 px `BORDER_SUBTLE` bottom rule,

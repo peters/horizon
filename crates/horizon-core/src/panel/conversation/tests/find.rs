@@ -166,14 +166,6 @@ fn block_lines_assigns_roles_for_every_node_kind() {
 fn block_lines_skips_non_searchable_blocks() {
     let skipped_blocks = [
         Block {
-            id: BlockId::new(3),
-            body: BlockBody::ToolRun(vec![ToolCall {
-                name: "Read".to_owned(),
-                argument: "hash.rs".to_owned(),
-                preview: vec!["hash line".to_owned()],
-            }]),
-        },
-        Block {
             id: BlockId::new(4),
             body: BlockBody::Question(Question {
                 title: "hash question".to_owned(),
@@ -252,7 +244,7 @@ fn match_never_crosses_line_break() {
     };
     let counts = count_matches(&doc, &query, true);
     assert!(counts.blocks.is_empty());
-    assert_eq!(counts.by_role, [0, 0, 0]);
+    assert_eq!(counts.by_role, [0, 0, 0, 0]);
 }
 
 #[test]
@@ -361,15 +353,15 @@ fn per_block_limit_caps_at_max_matches() {
         vec![
             BlockHits {
                 block_id: BlockId::new(10),
-                by_role: [0, max_u16, 0],
+                by_role: [0, max_u16, 0, 0],
             },
             BlockHits {
                 block_id: BlockId::new(20),
-                by_role: [3, 0, 0],
+                by_role: [3, 0, 0, 0],
             },
         ]
     );
-    assert_eq!(counts.by_role, [3, max_u32, 0]);
+    assert_eq!(counts.by_role, [3, max_u32, 0, 0]);
 }
 
 #[test]
@@ -384,7 +376,7 @@ fn empty_document_returns_zero_counts_with_revision() {
         FindCounts {
             revision: 42,
             blocks: Vec::new(),
-            by_role: [0, 0, 0],
+            by_role: [0, 0, 0, 0],
         }
     );
 }
@@ -446,23 +438,27 @@ fn count_matches_preserves_order_sums_roles_skips_misses_and_ignores_status() {
         vec![
             BlockHits {
                 block_id: BlockId::new(100),
-                by_role: [2, 0, 1],
+                by_role: [2, 0, 1, 0],
+            },
+            BlockHits {
+                block_id: BlockId::new(300),
+                by_role: [0, 0, 0, 3],
             },
             BlockHits {
                 block_id: BlockId::new(400),
-                by_role: [0, 1, 2],
+                by_role: [0, 1, 2, 0],
             },
         ]
     );
 
-    let mut summed = [0u32; 3];
+    let mut summed = [0u32; 4];
     for block in &counts.blocks {
         for (total, count) in summed.iter_mut().zip(block.by_role) {
             *total += u32::from(count);
         }
     }
     assert_eq!(counts.by_role, summed);
-    assert_eq!(counts.by_role, [2, 1, 3]);
+    assert_eq!(counts.by_role, [2, 1, 3, 3]);
 }
 
 #[test]
@@ -499,22 +495,22 @@ fn lane_row_find_uses_drawn_text_when_enabled_and_raw_text_when_disabled() {
 
     // Case-sensitive search for the drawn state word `Working` matches only with lane_rows on.
     let q_working = FindQuery::new("Working", true).expect("valid query");
-    assert_eq!(count_matches(&doc, &q_working, true).by_role, [0, 1, 0]);
-    assert_eq!(count_matches(&doc, &q_working, false).by_role, [0, 0, 0]);
+    assert_eq!(count_matches(&doc, &q_working, true).by_role, [0, 1, 0, 0]);
+    assert_eq!(count_matches(&doc, &q_working, false).by_role, [0, 0, 0, 0]);
 
     // Raw text `working |` is hidden from find when lane_rows is on, and matched when off.
     let q_raw = FindQuery::new("working |", false).expect("valid query");
-    assert_eq!(count_matches(&doc, &q_raw, true).by_role, [0, 0, 0]);
-    assert_eq!(count_matches(&doc, &q_raw, false).by_role, [0, 1, 0]);
+    assert_eq!(count_matches(&doc, &q_raw, true).by_role, [0, 0, 0, 0]);
+    assert_eq!(count_matches(&doc, &q_raw, false).by_role, [0, 1, 0, 0]);
 
     // Raw-only `title:` text is not in the drawn row text, while `next:` detail is.
     let q_title = FindQuery::new("Tide fix", false).expect("valid query");
-    assert_eq!(count_matches(&doc, &q_title, true).by_role, [0, 0, 0]);
-    assert_eq!(count_matches(&doc, &q_title, false).by_role, [0, 1, 0]);
+    assert_eq!(count_matches(&doc, &q_title, true).by_role, [0, 0, 0, 0]);
+    assert_eq!(count_matches(&doc, &q_title, false).by_role, [0, 1, 0, 0]);
 
     let q_detail = FindQuery::new("run harbour suite", true).expect("valid query");
-    assert_eq!(count_matches(&doc, &q_detail, true).by_role, [0, 1, 0]);
-    assert_eq!(count_matches(&doc, &q_detail, false).by_role, [0, 1, 0]);
+    assert_eq!(count_matches(&doc, &q_detail, true).by_role, [0, 1, 0, 0]);
+    assert_eq!(count_matches(&doc, &q_detail, false).by_role, [0, 1, 0, 0]);
 }
 
 #[test]
