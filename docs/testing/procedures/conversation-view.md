@@ -1101,7 +1101,10 @@ board for the run before and the run after.
   512 lines, up to 16 older pages stay loaded; while the hold is active at the
   bottom, the worker composes the history view on each new tail revision),
   closing the bar or clearing the query releases older pages at the bottom, and
-  60 idle frames request zero repaints.
+  60 idle frames request zero repaints. While live output or paging updates the
+  document, worker resubmission tracks the document identity value rather than
+  its memory address, so the counter, scope chips, scrollbar marks, and `Enter`
+  navigation follow the new blocks.
 
 ## 7. Pass criteria
 

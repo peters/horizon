@@ -10,9 +10,9 @@ use horizon_core::{ConversationFindWorker, FindOutcome, FindQuery, FindRequest, 
 use crate::conversation_view::find::{FindMatchTarget, Occurrence};
 use crate::conversation_view::find_bar::FindCounterText;
 
-use super::ConversationFindState;
+use super::{ConversationFindState, SubmittedDocKey};
 
-pub(super) fn drain_worker_outcomes(state: &mut ConversationFindState) {
+pub(in super::super) fn drain_worker_outcomes(state: &mut ConversationFindState) {
     let Some(rx) = state.reply_rx.as_ref() else {
         return;
     };
@@ -33,19 +33,19 @@ pub(super) fn drain_worker_outcomes(state: &mut ConversationFindState) {
     }
 }
 
-pub(super) fn sync_worker_submission(
+pub(in super::super) fn sync_worker_submission(
     state: &mut ConversationFindState,
     panel_id: PanelId,
     render_doc: &Arc<ConversationDocument>,
+    doc_key: SubmittedDocKey,
     lane_rows: bool,
     find_worker: &ConversationFindWorker,
     repaint_hook: &RepaintHook,
 ) {
-    let doc_ptr = Arc::as_ptr(render_doc) as usize;
     let Ok(query) = FindQuery::new(&state.query, state.match_case) else {
         if state.submitted_query.is_some() {
             state.submitted_query = None;
-            state.submitted_doc_ptr = 0;
+            state.submitted_doc = None;
             state.counts = None;
             state.current = None;
             state.painted.clear();
@@ -56,7 +56,7 @@ pub(super) fn sync_worker_submission(
         return;
     };
 
-    let unchanged = state.submitted_doc_ptr == doc_ptr
+    let unchanged = state.submitted_doc == Some(doc_key)
         && state.submitted_lane_rows == lane_rows
         && state.submitted_query.as_ref() == Some(&query);
     if unchanged {
@@ -64,7 +64,7 @@ pub(super) fn sync_worker_submission(
     }
 
     state.request_nr = state.request_nr.saturating_add(1);
-    state.submitted_doc_ptr = doc_ptr;
+    state.submitted_doc = Some(doc_key);
     state.submitted_lane_rows = lane_rows;
     state.submitted_query = Some(query.clone());
     state.painted.clear();
@@ -205,7 +205,7 @@ pub(super) fn move_current_to_nearest_loaded(state: &mut ConversationFindState, 
     });
 }
 
-pub(super) fn step_match(state: &mut ConversationFindState, forward: bool) {
+pub(in super::super) fn step_match(state: &mut ConversationFindState, forward: bool) {
     let blocks = matching_blocks(state);
     if blocks.is_empty() {
         state.current = None;
@@ -267,7 +267,7 @@ pub(super) fn step_match(state: &mut ConversationFindState, forward: bool) {
     state.reveal = Some(3);
 }
 
-pub(super) fn compute_counter_text(state: &ConversationFindState) -> FindCounterText {
+pub(in super::super) fn compute_counter_text(state: &ConversationFindState) -> FindCounterText {
     if state.query.is_empty() || state.counts.is_none() {
         return FindCounterText::Empty;
     }

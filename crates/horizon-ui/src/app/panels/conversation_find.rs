@@ -27,6 +27,33 @@ use navigation::{
     compute_counter_text, drain_worker_outcomes, move_current_to_nearest_loaded,
     reconcile_current_after_document_update, reconcile_current_for_scope, step_match, sync_worker_submission,
 };
+#[cfg(test)]
+pub(super) use navigation::{
+    compute_counter_text as compute_counter_text_for_test, drain_worker_outcomes as drain_worker_outcomes_for_test,
+    step_match as step_match_for_test, sync_worker_submission as sync_worker_submission_for_test,
+};
+
+/// Non-reusable identity of the document last submitted to the find worker.
+///
+/// Keying on `(revision, history_generation, remote_stream_epoch)` avoids ABA
+/// address reuse after a previous `Arc<ConversationDocument>` is dropped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SubmittedDocKey {
+    pub(super) revision: u64,
+    pub(super) history_generation: u64,
+    pub(super) remote_stream_epoch: u64,
+}
+
+impl SubmittedDocKey {
+    #[must_use]
+    pub(super) const fn new(doc: &ConversationDocument, history_generation: u64, remote_stream_epoch: u64) -> Self {
+        Self {
+            revision: doc.revision,
+            history_generation,
+            remote_stream_epoch,
+        }
+    }
+}
 
 /// Per-panel transient state for the Conversation find bar.
 ///
@@ -37,7 +64,7 @@ pub(crate) struct ConversationFindState {
     match_case: bool,
     scope: FindScope,
     request_nr: u64,
-    submitted_doc_ptr: usize,
+    submitted_doc: Option<SubmittedDocKey>,
     submitted_lane_rows: bool,
     submitted_query: Option<FindQuery>,
     reply_rx: Option<Receiver<FindOutcome>>,
@@ -77,7 +104,7 @@ impl Default for ConversationFindState {
             match_case: false,
             scope: FindScope::All,
             request_nr: 0,
-            submitted_doc_ptr: 0,
+            submitted_doc: None,
             submitted_lane_rows: false,
             submitted_query: None,
             reply_rx: None,
@@ -153,7 +180,7 @@ impl ConversationFindState {
         self.counts = None;
         self.current = None;
         self.submitted_query = None;
-        self.submitted_doc_ptr = 0;
+        self.submitted_doc = None;
         self.reply_rx = None;
         find_worker.cancel_panel(panel_id);
     }
@@ -278,6 +305,7 @@ impl FindPreShowOutcome {
 pub(super) struct FindPreShowInput<'a> {
     pub(super) panel: &'a Panel,
     pub(super) render_doc: &'a Arc<ConversationDocument>,
+    pub(super) doc_key: SubmittedDocKey,
     pub(super) body_rect: Rect,
     pub(super) list_rect: Rect,
     pub(super) why_strip_bottom_y: Option<f32>,
@@ -298,6 +326,8 @@ impl<'a> FindPreShowInput<'a> {
     pub(super) fn new(
         panel: &'a Panel,
         render_doc: &'a Arc<ConversationDocument>,
+        history_generation: u64,
+        remote_stream_epoch: u64,
         body_rect: Rect,
         list_rect: Rect,
         why_strip_bottom_y: Option<f32>,
@@ -311,6 +341,7 @@ impl<'a> FindPreShowInput<'a> {
         Self {
             panel,
             render_doc,
+            doc_key: SubmittedDocKey::new(render_doc, history_generation, remote_stream_epoch),
             body_rect,
             list_rect,
             why_strip_bottom_y,
@@ -579,11 +610,12 @@ pub(super) fn run_find_pre_show(
 
     apply_find_bar_output(state, bar_out);
 
-    // Submit a new count request when render_doc pointer, query, case, or lane_rows changed.
+    // Submit a new count request when document identity, query, case, or lane_rows changed.
     sync_worker_submission(
         state,
         panel_id,
         input.render_doc,
+        input.doc_key,
         input.lane_rows,
         input.find_worker,
         input.repaint_hook,
@@ -709,7 +741,7 @@ pub(super) fn finish_find_post_show(
             ScrollToBlock::NotLoaded => {
                 // Block left the loaded window after the count; force a fresh count
                 // and pick the nearest loaded match if any.
-                state.submitted_doc_ptr = 0;
+                state.submitted_doc = None;
                 move_current_to_nearest_loaded(state, target.block_id);
             }
         }

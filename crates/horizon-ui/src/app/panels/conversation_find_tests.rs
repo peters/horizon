@@ -657,3 +657,175 @@ fn nine_trailing_lane_paragraphs_count_first_raw_and_last_eight_as_rows() {
         "if lane parser recognizes the syntax, 1st stays raw and last 8 become rows; got {on_total}"
     );
 }
+
+fn wait_for_find_total(state: &mut super::conversation_find::ConversationFindState, expected_total: u32) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        super::conversation_find::drain_worker_outcomes_for_test(state);
+        if state
+            .counts()
+            .is_some_and(|counts| FindScope::All.total_count(counts) == expected_total)
+        {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    panic!(
+        "find worker did not reach expected total {expected_total}; got {:?}",
+        state.counts().map(|c| FindScope::All.total_count(c))
+    );
+}
+
+fn plain_paragraph(text: &str) -> Node {
+    Node::Paragraph(vec![Inline {
+        text: text.to_owned(),
+        style: InlineStyle::NONE,
+        link: None,
+    }])
+}
+
+fn build_replacement_find_doc(revision: u64) -> Arc<ConversationDocument> {
+    Arc::new(ConversationDocument {
+        revision,
+        blocks: vec![
+            Block {
+                id: BlockId::new(10),
+                body: BlockBody::Person(vec![plain_paragraph("hash one")]),
+            },
+            Block {
+                id: BlockId::new(20),
+                body: BlockBody::Agent(vec![plain_paragraph("hash two and hash three")]),
+            },
+            Block {
+                id: BlockId::new(30),
+                body: BlockBody::Agent(vec![Node::Code {
+                    language: Some("rust".to_owned()),
+                    text: "fn hash_key() {}".to_owned(),
+                    tokens: Vec::new(),
+                }]),
+            },
+        ],
+        ..ConversationDocument::default()
+    })
+}
+
+fn assert_doc_c_marks_and_navigation(state: &mut super::conversation_find::ConversationFindState) {
+    use super::conversation_find::{active_find_query, prepare_find_render, step_match_for_test};
+
+    let query = active_find_query(state).expect("active query");
+    let (_paint, marks) = prepare_find_render(
+        state,
+        Some(&query),
+        egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(600.0, 400.0)),
+    );
+    let marks = marks.expect("scrollbar marks");
+    let mark_blocks: Vec<BlockId> = marks.counts.blocks.iter().map(|hit| hit.block_id).collect();
+    assert_eq!(mark_blocks, vec![BlockId::new(10), BlockId::new(20), BlockId::new(30)]);
+    assert_eq!(marks.current_block, Some(BlockId::new(10)));
+
+    step_match_for_test(state, true);
+    assert_eq!(
+        state.current().map(|t| (t.block_id, t.occurrence)),
+        Some((BlockId::new(20), Occurrence::Index(0)))
+    );
+    step_match_for_test(state, true);
+    assert_eq!(
+        state.current().map(|t| (t.block_id, t.occurrence)),
+        Some((BlockId::new(20), Occurrence::Index(1)))
+    );
+    step_match_for_test(state, true);
+    assert_eq!(
+        state.current().map(|t| (t.block_id, t.occurrence)),
+        Some((BlockId::new(30), Occurrence::Index(0)))
+    );
+}
+
+#[test]
+fn resubmits_when_dropped_document_is_replaced_with_new_identity() {
+    use super::conversation_find::{
+        ConversationFindState, SubmittedDocKey, compute_counter_text_for_test, sync_worker_submission_for_test,
+    };
+    use crate::conversation_view::find_bar::FindCounterText;
+    use horizon_core::{ConversationFindWorker, RepaintHook};
+
+    let worker = ConversationFindWorker::new();
+    let repaint: RepaintHook = Arc::new(|| {});
+    let panel_id = PanelId(42);
+    let mut state = ConversationFindState::default();
+    state.open_and_focus();
+    state.set_query_for_test("hash");
+
+    // Document A: revision 1, 1 match in a Person block at line 10.
+    let doc_a = Arc::new(ConversationDocument {
+        revision: 1,
+        blocks: vec![Block {
+            id: BlockId::new(10),
+            body: BlockBody::Person(vec![plain_paragraph("hash one")]),
+        }],
+        ..ConversationDocument::default()
+    });
+    let key_a = SubmittedDocKey::new(&doc_a, 0, 0);
+    sync_worker_submission_for_test(&mut state, panel_id, &doc_a, key_a, false, &worker, &repaint);
+    wait_for_find_total(&mut state, 1);
+
+    assert_eq!(state.worker_submits(), 1);
+    assert_eq!(
+        compute_counter_text_for_test(&state),
+        FindCounterText::Position { current: 1, total: 1 }
+    );
+    let counts_a = state.counts().expect("counts for doc A");
+    assert_eq!(FindScope::All.total_count(counts_a), 1);
+    assert_eq!(FindScope::Person.total_count(counts_a), 1);
+    assert_eq!(FindScope::Agent.total_count(counts_a), 0);
+    assert_eq!(FindScope::Code.total_count(counts_a), 0);
+
+    // Same document and same identity must not resubmit.
+    sync_worker_submission_for_test(&mut state, panel_id, &doc_a, key_a, false, &worker, &repaint);
+    assert_eq!(state.worker_submits(), 1);
+
+    // Drop document A so its allocation can be freed before document C arrives.
+    drop(doc_a);
+
+    // Document C: revision 2, 4 matches across Person (1), Agent prose (2), and Code (1).
+    let doc_c = build_replacement_find_doc(2);
+    let key_c = SubmittedDocKey::new(&doc_c, 0, 0);
+    sync_worker_submission_for_test(&mut state, panel_id, &doc_c, key_c, false, &worker, &repaint);
+    assert_eq!(
+        state.worker_submits(),
+        2,
+        "new document identity must trigger a fresh worker submission"
+    );
+    wait_for_find_total(&mut state, 4);
+
+    // Counter, scope chips, scrollbar marks, and Enter navigation must all reflect document C.
+    assert_eq!(
+        compute_counter_text_for_test(&state),
+        FindCounterText::Position { current: 1, total: 4 }
+    );
+    let counts_c = state.counts().expect("counts for doc C");
+    assert_eq!(FindScope::All.total_count(counts_c), 4);
+    assert_eq!(FindScope::Person.total_count(counts_c), 1);
+    assert_eq!(FindScope::Agent.total_count(counts_c), 2);
+    assert_eq!(FindScope::Code.total_count(counts_c), 1);
+    assert_doc_c_marks_and_navigation(&mut state);
+
+    // Force the exact address-reuse case through the key (identical Arc pointer, new identity).
+    sync_worker_submission_for_test(&mut state, panel_id, &doc_c, key_c, false, &worker, &repaint);
+    assert_eq!(state.worker_submits(), 2);
+
+    let key_c_gen1 = SubmittedDocKey::new(&doc_c, 1, 0);
+    sync_worker_submission_for_test(&mut state, panel_id, &doc_c, key_c_gen1, false, &worker, &repaint);
+    assert_eq!(
+        state.worker_submits(),
+        3,
+        "history_generation change at the exact same pointer address must resubmit"
+    );
+
+    let key_c_epoch1 = SubmittedDocKey::new(&doc_c, 1, 1);
+    sync_worker_submission_for_test(&mut state, panel_id, &doc_c, key_c_epoch1, false, &worker, &repaint);
+    assert_eq!(
+        state.worker_submits(),
+        4,
+        "remote_stream_epoch change at the exact same pointer address must resubmit"
+    );
+}

@@ -401,6 +401,8 @@ pub(super) fn show_conversation_body(
     let find_in = FindPreShowInput::new(
         panel,
         &render_doc,
+        history_generation,
+        remote_stream_epoch,
         body_rect,
         why_frame.list_rect,
         why_frame.strip_bottom_y(),
