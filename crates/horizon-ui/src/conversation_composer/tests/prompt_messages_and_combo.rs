@@ -1,5 +1,7 @@
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
-use horizon_conversation::{AgentKind, AgentState, ComposerAction, ComposerError};
+use horizon_conversation::{
+    AgentKind, AgentState, ComposerAction, ComposerError, PermissionPrompt, PermissionPromptKind,
+};
 
 use super::prompt_card::{collect_painted_texts, sample_command_prompt};
 use super::{ComposerOutput, ComposerProps, ComposerWidgetState, show};
@@ -217,5 +219,115 @@ fn permission_prompt_disables_slash_and_model_controls_closes_open_popup_and_pre
     assert!(
         !state.slash_popup_open(),
         "`/` key must open no popup while permission prompt is open"
+    );
+}
+
+#[test]
+fn empty_field_never_shows_refusal_and_refused_send_clears_on_state_draft_or_send() {
+    let ctx = egui::Context::default();
+    let perm = sample_command_prompt();
+    let overlay = PermissionPrompt {
+        kind: PermissionPromptKind::AgentOverlay,
+        title: "Select model".to_owned(),
+        target: None,
+        environment: None,
+        description: None,
+        fields: Vec::new(),
+        code: None,
+        options: Vec::new(),
+        default_option: None,
+    };
+    let refusal_busy = ComposerError::AgentBusy.to_string();
+
+    // 1. Empty field with no send attempt: zero refusal text in every composer state.
+    let states: Vec<(&str, ComposerProps<'_>)> = vec![
+        ("WaitingForInput", ComposerProps::new("empty_idle")),
+        ("Working", {
+            let mut p = ComposerProps::new("empty_work");
+            p.agent_state = AgentState::Working;
+            p
+        }),
+        ("PermissionOpen", {
+            let mut p = ComposerProps::new("empty_perm");
+            p.agent_state = AgentState::Asking;
+            p.permission_prompt = Some(&perm);
+            p
+        }),
+        ("OverlayOpen", {
+            let mut p = ComposerProps::new("empty_overlay");
+            p.agent_state = AgentState::Asking;
+            p.permission_prompt = Some(&overlay);
+            p
+        }),
+        ("AlternateScreen", {
+            let mut p = ComposerProps::new("empty_alt");
+            p.alternate_screen = true;
+            p
+        }),
+        ("Starting", {
+            let mut p = ComposerProps::new("empty_starting");
+            p.process_life = horizon_core::AgentProcessLife::NotStarted;
+            p
+        }),
+        ("Exited", {
+            let mut p = ComposerProps::new("empty_exited");
+            p.process_life = horizon_core::AgentProcessLife::Ended;
+            p
+        }),
+    ];
+    for (label, props) in &states {
+        let mut state = ComposerWidgetState::new();
+        let (texts, out) = render_texts_and_output(&ctx, &mut state, props, Vec::new());
+        assert_eq!(out.submit_error, None, "{label}: empty field must have no submit_error");
+        assert!(
+            texts.iter().all(|t| t != &refusal_busy),
+            "{label}: empty field must not render busy refusal: {texts:?}"
+        );
+    }
+
+    // 2. Stale send refusal recorded on an empty field is ignored and never painted.
+    let mut empty_state = ComposerWidgetState::new();
+    empty_state.set_send_refusal(&refusal_busy, horizon_core::PanelAgentState::Working);
+    let (texts_empty, out_empty) =
+        render_texts_and_output(&ctx, &mut empty_state, &ComposerProps::new("empty_stale"), Vec::new());
+    assert_eq!(out_empty.submit_error, None);
+    assert!(texts_empty.iter().all(|t| t != &refusal_busy));
+
+    // 3. Refused Enter while Working with a draft shows refusal, then clears on state change.
+    let mut work_props = ComposerProps::new("refusal_lifecycle");
+    work_props.agent_state = AgentState::Working;
+    let idle_props = ComposerProps::new("refusal_lifecycle");
+    let mut state = ComposerWidgetState::new();
+    state.draft.set_text("Check tide-pool").expect("draft");
+    let _ = render_texts_and_output(&ctx, &mut state, &work_props, Vec::new());
+    let (texts_refused, out_refused) =
+        render_texts_and_output(&ctx, &mut state, &work_props, vec![key_event(Key::Enter)]);
+    assert_eq!(out_refused.submit_error.as_deref(), Some(refusal_busy.as_str()));
+    assert!(texts_refused.iter().any(|t| t == &refusal_busy));
+
+    // Transition Working -> WaitingForInput clears refusal immediately.
+    let (texts_idle, out_idle) = render_texts_and_output(&ctx, &mut state, &idle_props, Vec::new());
+    assert_eq!(out_idle.submit_error, None);
+    assert!(texts_idle.iter().all(|t| t != &refusal_busy));
+
+    // 4. Refused Enter while Working clears as soon as the user edits the draft.
+    let _ = render_texts_and_output(&ctx, &mut state, &work_props, vec![key_event(Key::Enter)]);
+    assert_eq!(state.submit_error(), Some(refusal_busy.as_str()));
+    let (texts_edited, out_edited) =
+        render_texts_and_output(&ctx, &mut state, &work_props, vec![Event::Text("!".to_owned())]);
+    assert_eq!(out_edited.submit_error, None);
+    assert!(texts_edited.iter().all(|t| t != &refusal_busy));
+
+    // 5. Refused Enter while Working clears when state becomes Idle and user sends.
+    let _ = render_texts_and_output(&ctx, &mut state, &work_props, vec![key_event(Key::Enter)]);
+    assert_eq!(state.submit_error(), Some(refusal_busy.as_str()));
+    let (_, out_sent) = render_texts_and_output(&ctx, &mut state, &idle_props, vec![key_event(Key::Enter)]);
+    assert_eq!(out_sent.submit_error, None);
+    assert!(
+        out_sent
+            .actions
+            .iter()
+            .any(|a| matches!(a, ComposerAction::Submit { .. })),
+        "send must succeed once idle"
     );
 }

@@ -5,8 +5,8 @@ use horizon_conversation::{ForwardedKey, PermissionPromptForm};
 
 use super::composer_table::{DECISION_TABLE, DigitRule, TabNavRule};
 use crate::panel::conversation::composer::{
-    CardNoticeTone, ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite, ComposerWriteOutcome, PanelAgentState,
-    plan_composer_key_rule, plan_composer_messages, plan_forwarded_key,
+    CardNoticeTone, ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite, ComposerLastSendResult, ComposerWriteOutcome,
+    PanelAgentState, plan_composer_key_rule, plan_composer_messages, plan_forwarded_key,
 };
 
 fn format_key_rule_cell(rule: ComposerKeyRule) -> &'static str {
@@ -147,8 +147,8 @@ fn three_column_key_rule_table_matches_doc_and_write_rules() {
 
             // Whenever option keys are active, a non-whitespace draft must visibly say they are off
             // on the card without repeating it in the action-row hint.
-            let empty_msgs = plan_composer_messages(state, false, false);
-            let draft_msgs = plan_composer_messages(state, true, false);
+            let empty_msgs = plan_composer_messages(state, false, ComposerLastSendResult::None);
+            let draft_msgs = plan_composer_messages(state, true, ComposerLastSendResult::None);
             if state.has_option_keys() {
                 let (card_text, _) = draft_msgs
                     .card_notice
@@ -209,13 +209,13 @@ fn assert_visible_messages_for_cell(
     row: &super::composer_table::DocTableRow,
     state: PanelAgentState,
     has_draft: bool,
-    refusal_active: bool,
+    last_send_result: ComposerLastSendResult,
 ) {
     let label = format!(
-        "{} [{state:?}] draft={has_draft} refusal={refusal_active}",
+        "{} [{state:?}] draft={has_draft} last_send={last_send_result:?}",
         row.doc_label
     );
-    let msgs = plan_composer_messages(state, has_draft, refusal_active);
+    let msgs = plan_composer_messages(state, has_draft, last_send_result);
 
     assert!(!msgs.placeholder.is_empty(), "placeholder must be non-empty in {label}");
 
@@ -227,12 +227,18 @@ fn assert_visible_messages_for_cell(
         "expected at most 1 guidance/refusal message in {label}, got {msgs:?}"
     );
 
-    if refusal_active {
-        assert_eq!(
-            msgs.show_inline_refusal,
-            !matches!(state, PanelAgentState::Starting | PanelAgentState::Exited),
-            "active refusal must show inline refusal in live states (and stay suppressed on Starting/Exited to avoid duplicating placeholder) in {label}"
-        );
+    let expected_inline_refusal = match last_send_result {
+        ComposerLastSendResult::None => false,
+        ComposerLastSendResult::RefusedSend => {
+            has_draft && !matches!(state, PanelAgentState::Starting | PanelAgentState::Exited)
+        }
+        ComposerLastSendResult::RefusedAction => !matches!(state, PanelAgentState::Starting | PanelAgentState::Exited),
+    };
+    assert_eq!(
+        msgs.show_inline_refusal, expected_inline_refusal,
+        "inline refusal visibility must follow total rule in {label}"
+    );
+    if expected_inline_refusal {
         assert_eq!(
             msgs.card_notice, None,
             "active refusal must replace card_notice in {label}"
@@ -240,11 +246,6 @@ fn assert_visible_messages_for_cell(
         assert_eq!(
             msgs.action_row_hint, None,
             "active refusal must replace action_row_hint in {label}"
-        );
-    } else {
-        assert!(
-            !msgs.show_inline_refusal,
-            "inactive refusal must not show inline refusal in {label}"
         );
     }
 
@@ -310,8 +311,12 @@ fn visible_messages_table_matches_write_rule_and_never_duplicates() {
     for row in DECISION_TABLE {
         for &state in row.states {
             for has_draft in [false, true] {
-                for refusal_active in [false, true] {
-                    assert_visible_messages_for_cell(row, state, has_draft, refusal_active);
+                for last_send_result in [
+                    ComposerLastSendResult::None,
+                    ComposerLastSendResult::RefusedSend,
+                    ComposerLastSendResult::RefusedAction,
+                ] {
+                    assert_visible_messages_for_cell(row, state, has_draft, last_send_result);
                 }
             }
         }
@@ -322,7 +327,7 @@ fn visible_messages_table_matches_write_rule_and_never_duplicates() {
         option_count: 3,
         has_default: true,
     });
-    let empty_parsed = plan_composer_messages(parsed, false, false);
+    let empty_parsed = plan_composer_messages(parsed, false, ComposerLastSendResult::None);
     assert_eq!(empty_parsed.card_notice, None);
     assert_eq!(
         empty_parsed.action_row_hint,
@@ -330,7 +335,7 @@ fn visible_messages_table_matches_write_rule_and_never_duplicates() {
     );
     assert!(!empty_parsed.show_inline_refusal);
 
-    let draft_parsed = plan_composer_messages(parsed, true, false);
+    let draft_parsed = plan_composer_messages(parsed, true, ComposerLastSendResult::None);
     assert_eq!(
         draft_parsed.card_notice,
         Some((
@@ -341,13 +346,17 @@ fn visible_messages_table_matches_write_rule_and_never_duplicates() {
     assert_eq!(draft_parsed.action_row_hint, None);
     assert!(!draft_parsed.show_inline_refusal);
 
-    let refused_parsed = plan_composer_messages(parsed, true, true);
+    let refused_parsed = plan_composer_messages(parsed, true, ComposerLastSendResult::RefusedSend);
     assert_eq!(refused_parsed.card_notice, None);
     assert_eq!(refused_parsed.action_row_hint, None);
     assert!(refused_parsed.show_inline_refusal);
 
+    // Empty field with RefusedSend must never show inline refusal in any state.
+    let empty_refused = plan_composer_messages(PanelAgentState::Working, false, ComposerLastSendResult::RefusedSend);
+    assert!(!empty_refused.show_inline_refusal);
+
     let unknown = PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown);
-    let empty_unknown = plan_composer_messages(unknown, false, false);
+    let empty_unknown = plan_composer_messages(unknown, false, ComposerLastSendResult::None);
     assert_eq!(
         empty_unknown.card_notice,
         Some(("Open Terminal view to respond to this prompt.", CardNoticeTone::Body))

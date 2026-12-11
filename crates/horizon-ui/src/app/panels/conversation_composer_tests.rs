@@ -11,6 +11,7 @@ use super::super::test_support::{
 };
 
 mod attachment_thumbnails;
+mod background_shell;
 mod composer_column;
 mod focus_height;
 mod idle_and_layout;

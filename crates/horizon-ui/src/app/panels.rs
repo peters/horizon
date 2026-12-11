@@ -24,7 +24,7 @@ mod brief_chrome;
 pub(super) use brief_chrome::PanelBriefGalleyCache;
 #[cfg(test)]
 pub(in crate::app) use brief_chrome::PromptDispatchTarget;
-mod conversation_body;
+pub(in crate::app) mod conversation_body;
 mod conversation_paging;
 mod conversation_why;
 mod remote_conversation_images;

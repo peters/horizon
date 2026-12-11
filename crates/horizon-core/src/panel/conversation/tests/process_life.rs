@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use horizon_conversation::{AgentInputField, AgentKind, ComposerAction, ComposerError};
 
 use crate::panel::conversation::{
-    AgentProcessLife, ComposerWriteOutcome, ConversationFallback, ConversationSource, ConversationWorker,
-    ModelPickerRequest, ModelSwitchDecision, ModelSwitchInput, ModelSwitchRefusal, PanelAgentState,
+    AgentProcessLife, ComposerLastSendResult, ComposerWriteOutcome, ConversationFallback, ConversationSource,
+    ConversationWorker, ModelPickerRequest, ModelSwitchDecision, ModelSwitchInput, ModelSwitchRefusal, PanelAgentState,
     RemoteTerminalInputKind, decide_model_switch, derive_agent_state, plan_composer_action, plan_composer_messages,
     plan_panel_submit, validate_remote_raw_bytes,
 };
@@ -243,7 +243,7 @@ fn not_started_refuses_send_and_model_switch_with_typed_starting_error() {
         }
     );
 
-    let msgs = plan_composer_messages(state, false, false);
+    let msgs = plan_composer_messages(state, false, ComposerLastSendResult::None);
     assert_eq!(msgs.placeholder, "Starting the agent");
     assert!(!msgs.show_inline_refusal);
     assert_eq!(msgs.card_notice, None);

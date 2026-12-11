@@ -259,34 +259,16 @@ pub struct StatusLine {
 
 impl StatusLine {
     /// Whether this status line is a completed-turn summary (for example
-    /// `"Cooked for 10s · done 8:56 PM"` or `"Worked for 42s"`) rather than an
-    /// actively running turn.
+    /// `"Cooked for 10s · done 8:56 PM"`,
+    /// `"Cooked for 14m 0s · done 6:49 AM · 1 shell still running"`, or
+    /// `"Worked for 42s"`) rather than an actively running turn.
     ///
-    /// Claude Code leaves a muted completion summary above the prompt box after
-    /// finishing a turn; the agent is idle and waiting for input in that state.
+    /// Claude Code and Codex leave a muted completion summary above the prompt
+    /// box after finishing a turn, optionally noting background shells; the
+    /// agent is idle and accepts a new message in that state.
     #[must_use]
     pub fn is_completed_summary(&self) -> bool {
-        let mut words = self.text.split_whitespace();
-        let Some(first) = words.next() else {
-            return false;
-        };
-        let Some(second) = words.next() else {
-            return false;
-        };
-        let has_ellipsis = self
-            .text
-            .split_whitespace()
-            .take(6)
-            .any(|word| word.ends_with('…') || word.ends_with("..."));
-        let has_interrupt_hint = self
-            .text
-            .as_bytes()
-            .windows(b"esc to interrupt".len())
-            .any(|window| window.eq_ignore_ascii_case(b"esc to interrupt"));
-        !has_ellipsis
-            && !has_interrupt_hint
-            && first.chars().any(char::is_alphabetic)
-            && second.eq_ignore_ascii_case("for")
+        crate::reader::live_status::is_completed_summary_text(&self.text)
     }
 
     /// Whether this status line indicates the agent is actively working.

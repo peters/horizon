@@ -146,10 +146,17 @@ Applies to: Claude Code, Codex.
    `✽`) and with todo or tip rows under the spinner, the composer stays on
    **Stop** with zero false Idle dropouts.
 
-5. On Claude Code, clear the terminal draft, start a background task
-   (`sleep 60`), wait for the turn to end and examine the sidebar and title bar.
+5. On Claude Code and Codex, clear the terminal draft, start a background task
+   (`sleep 60`), wait for the turn to end, and examine the sidebar, title bar,
+   status row, and composer on both a local panel and an away panel. Then type
+   a new message and press `Enter` while the background shell still runs.
 
-   Result: Both the sidebar and title bar show **Background**, not **Idle**.
+   Result: On Claude Code, both the sidebar and title bar show **Background**,
+   the status row shows the finished-turn summary with a dim dot, the empty
+   composer shows **Send** with no refusal text, and the new message reaches
+   the agent and starts a turn while the shell still runs. On Codex, the
+   finished turn returns to **Send** with no refusal text and accepts a new
+   message immediately.
 
 6. Start a long answer, send `kill -9` to the agent process and sample the
    composer at 0.5 s.
