@@ -1,0 +1,163 @@
+//! Composer layout reservation and rendering for the conversation view body.
+
+use std::time::Instant;
+
+use egui::{Align, Id, Layout, Rect, Ui, UiBuilder, pos2};
+use horizon_conversation::{ModelInfo, PermissionPrompt, Question};
+use horizon_core::agent_work::AgentModelInUse;
+use horizon_core::sync::SyncAgentModelCatalog;
+use horizon_core::{ModelChangeState, Panel, PanelAgentState, chip_state, current_label, effective_selection};
+
+use crate::conversation_composer::{self, ComposerFrameLayout, ComposerOutput, ComposerProps, ComposerWidgetState};
+use crate::conversation_view::style::text_layout;
+
+/// Minimum upper bound for the composer reservation clamp on short panels.
+const MIN_COMPOSER_RESERVATION_CEILING: f32 = 96.0;
+/// Outer horizontal padding around the centered composer column.
+const COMPOSER_SIDE_MARGIN: f32 = 12.0;
+/// Outer bottom padding beneath the composer frame.
+pub(super) const COMPOSER_BOTTOM_MARGIN: f32 = 12.0;
+/// Outer top gap between the conversation/status area and the composer frame.
+pub(super) const COMPOSER_TOP_GAP: f32 = 4.0;
+
+pub(super) fn composer_inner_horizontal_bounds(body_rect: Rect, text_factor: f32) -> (f32, f32) {
+    let composer_col_width = text_layout(body_rect.width(), text_factor).column_width.max(120.0);
+    let side_pad = ((body_rect.width() - composer_col_width) * 0.5).max(COMPOSER_SIDE_MARGIN);
+    let x_min = body_rect.min.x + side_pad;
+    let x_max = (body_rect.max.x - side_pad).max(x_min + 40.0);
+    (x_min, x_max)
+}
+
+pub(super) fn clamp_reserved_composer_height(raw_outer_height: f32, body_height: f32) -> f32 {
+    let short_panel_composer_h = conversation_composer::short_panel_composer_height(body_height);
+    let max_composer_h = (body_height * 0.72)
+        .max(short_panel_composer_h)
+        .max(MIN_COMPOSER_RESERVATION_CEILING);
+    raw_outer_height.clamp(72.0, max_composer_h).min(body_height)
+}
+
+pub(super) struct ComposerShowInput<'a> {
+    pub(super) id_salt: &'a str,
+    pub(super) composer_kbd_id: Id,
+    pub(super) agent_state: PanelAgentState,
+    pub(super) composer_active: bool,
+    pub(super) composer_enabled: bool,
+    pub(super) model_catalog: Option<&'a SyncAgentModelCatalog>,
+    pub(super) model_in_use: Option<&'a AgentModelInUse>,
+    pub(super) model_change: Option<&'a ModelChangeState>,
+    pub(super) question: Option<&'a Question>,
+    pub(super) permission_prompt: Option<&'a PermissionPrompt>,
+    pub(super) file_drop_hovered: bool,
+    pub(super) now: Instant,
+    pub(super) body_rect: Rect,
+    pub(super) composer_outer_rect: Rect,
+    pub(super) composer_inner_x_min: f32,
+    pub(super) composer_inner_x_max: f32,
+    pub(super) reserved_h: f32,
+    pub(super) planned_layout: ComposerFrameLayout,
+    pub(super) clicked_composer: bool,
+    pub(super) preserve_composer_focus: bool,
+}
+
+pub(super) fn show_conversation_composer(
+    ui: &mut Ui,
+    panel: &mut Panel,
+    composer: &mut ComposerWidgetState,
+    input: &ComposerShowInput<'_>,
+) -> ComposerOutput {
+    let &ComposerShowInput {
+        id_salt,
+        composer_kbd_id,
+        agent_state,
+        composer_active,
+        composer_enabled,
+        model_catalog,
+        model_in_use,
+        model_change,
+        question,
+        permission_prompt,
+        file_drop_hovered,
+        now,
+        body_rect,
+        composer_outer_rect,
+        composer_inner_x_min,
+        composer_inner_x_max,
+        reserved_h,
+        planned_layout,
+        clicked_composer,
+        preserve_composer_focus,
+    } = input;
+    let screen_model_label = panel.conversation().model_info().map(ModelInfo::display_label);
+    let combined_model_label = current_label(screen_model_label.as_deref(), model_in_use, model_catalog);
+    let model_chip = chip_state(combined_model_label.as_deref(), model_change, model_catalog, now);
+    let model_selection =
+        model_catalog.map(|cat| effective_selection(combined_model_label.as_deref(), model_change, cat, now));
+    let model_change_pending = model_change.is_some_and(ModelChangeState::is_pending);
+    let composer_props = ComposerProps {
+        id_salt,
+        agent_kind: panel.kind.conversation_agent_kind(),
+        agent_state: agent_state.composer_agent_state(),
+        slash_popup_allowed: agent_state.allows_slash_popup(),
+        live_agent: composer_enabled,
+        alternate_screen: agent_state == PanelAgentState::AlternateScreen,
+        active: composer_active,
+        placeholder: None,
+        model_label: combined_model_label.as_deref(),
+        model_chip: model_chip.as_ref(),
+        model_catalog,
+        model_selection: model_selection.as_ref(),
+        model_change_pending,
+        question,
+        permission_prompt,
+        pasted_image: None,
+        file_drop_hovered,
+        send_click_blocked: panel.stop_guard().is_send_button_disabled(now),
+        enter_submit_blocked: panel.stop_guard().is_enter_submit_blocked(now),
+        panel_height: Some(body_rect.height()),
+        frame_layout: Some(planned_layout),
+    };
+
+    let composer_inner_rect = Rect::from_min_max(
+        pos2(composer_inner_x_min, composer_outer_rect.min.y + COMPOSER_TOP_GAP),
+        pos2(
+            composer_inner_x_max,
+            (composer_outer_rect.max.y - COMPOSER_BOTTOM_MARGIN).max(composer_outer_rect.min.y + COMPOSER_TOP_GAP),
+        ),
+    );
+
+    let composer_output = ui
+        .scope_builder(
+            UiBuilder::new()
+                .max_rect(composer_inner_rect)
+                .layout(Layout::top_down(Align::Min)),
+            |ui| {
+                ui.set_clip_rect(ui.clip_rect().intersect(body_rect));
+                conversation_composer::show(ui, composer, &composer_props)
+            },
+        )
+        .inner;
+
+    if composer_output.user_edited_text {
+        panel.stop_guard_mut().note_user_text_edit();
+    }
+
+    if (clicked_composer || preserve_composer_focus)
+        && composer_enabled
+        && !composer_output.has_focus
+        && !composer_output.model_picker_active
+    {
+        ui.memory_mut(|mem| mem.request_focus(composer_kbd_id));
+    }
+
+    if let Some(actual_rect) = composer_output.drop_rect {
+        let actual_reserved = clamp_reserved_composer_height(
+            actual_rect.height() + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN,
+            body_rect.height(),
+        );
+        if composer.should_request_reservation_settle_repaint(reserved_h, actual_reserved) {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    composer_output
+}

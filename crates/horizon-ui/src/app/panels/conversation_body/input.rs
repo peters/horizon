@@ -1,0 +1,95 @@
+//! Click, action, and navigation key helpers for the conversation view body.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use egui::{PointerButton, Rect, Ui};
+use horizon_conversation::ConversationDocument;
+use horizon_core::conversation_assets::ConversationImageWorker;
+use horizon_core::{Panel, PanelId};
+
+use super::images::{ConversationEmbedOpener, PanelConversationImageCache, local_panel_asset_roots};
+use crate::conversation_view::{ConversationAction, classify_nav_key};
+use crate::input::{KittyFunctionalKey, TerminalInputEvent};
+use crate::terminal_widget::open_terminal_target;
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "routes conversation view actions through link, clipboard, and embed opener paths"
+)]
+pub(super) fn handle_conversation_actions(
+    ui: &Ui,
+    panel: &Panel,
+    actions: Vec<ConversationAction>,
+    is_remote: bool,
+    render_doc: &ConversationDocument,
+    local_node_id: Option<&str>,
+    image_caches: &HashMap<PanelId, PanelConversationImageCache>,
+    image_worker: &ConversationImageWorker,
+    embed_opener: &ConversationEmbedOpener,
+) {
+    for action in actions {
+        match action {
+            ConversationAction::LinkClicked(url) => open_terminal_target(ui.ctx(), panel, &url),
+            ConversationAction::CopyCode { text, .. } => ui.ctx().copy_text(text),
+            ConversationAction::EmbedOpenRequested { asset, .. } => {
+                if !is_remote {
+                    let roots = image_caches.get(&panel.id).map_or_else(
+                        || local_panel_asset_roots(panel, render_doc, local_node_id),
+                        |s| s.cache.roots().clone(),
+                    );
+                    let _ = image_worker.open_asset(asset, roots, Arc::clone(embed_opener));
+                }
+            }
+            ConversationAction::ToolRunToggled { .. } | ConversationAction::QuestionOptionChosen { .. } => {}
+        }
+    }
+}
+
+fn is_conversation_nav_terminal_event(event: &TerminalInputEvent) -> bool {
+    match &event.event {
+        egui::Event::Key { key, modifiers, .. } => classify_nav_key(*key, *modifiers).is_some(),
+        _ => event
+            .standalone_functional_key()
+            .is_some_and(|(functional_key, _, _, modifiers, _)| {
+                let mapped = match functional_key {
+                    KittyFunctionalKey::KpPageUp => egui::Key::PageUp,
+                    KittyFunctionalKey::KpPageDown => egui::Key::PageDown,
+                    KittyFunctionalKey::KpHome => egui::Key::Home,
+                    KittyFunctionalKey::KpEnd => egui::Key::End,
+                    _ => return false,
+                };
+                classify_nav_key(mapped, modifiers).is_some()
+            }),
+    }
+}
+
+pub(super) fn filter_terminal_nav_key_events(events: &[TerminalInputEvent]) -> Option<Vec<TerminalInputEvent>> {
+    if !events.iter().any(is_conversation_nav_terminal_event) {
+        return None;
+    }
+    Some(
+        events
+            .iter()
+            .filter(|event| !is_conversation_nav_terminal_event(event))
+            .cloned()
+            .collect(),
+    )
+}
+
+pub(super) fn primary_press_inside(ui: &Ui, rect: Rect) -> bool {
+    let from_global = ui.ctx().layer_transform_from_global(ui.layer_id());
+    ui.input(|input| {
+        input.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    ..
+                } if rect.contains(from_global.map_or(*pos, |transform| transform * *pos))
+            )
+        })
+    })
+}
