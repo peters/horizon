@@ -3,17 +3,17 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS, ConversationDelta, ConversationFallback, ConversationFallbackReason,
-    ConversationFileChunk, ConversationFull, ConversationHistoryPage, ConversationHistoryRequest,
-    ConversationPictureChunk, ConversationResync, ConversationSubscribe, ConversationUnsubscribe, EnvelopePayload,
-    MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, PanelRef, conversation_history_usable_on_connection,
-    conversation_usable_on_connection, validate_sync_id,
+    ConversationDelta, ConversationFallback, ConversationFallbackReason, ConversationFileChunk, ConversationFull,
+    ConversationHistoryPage, ConversationPictureChunk, ConversationResync, ConversationSubscribe,
+    ConversationUnsubscribe, EnvelopePayload, MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, PanelRef,
+    conversation_history_usable_on_connection, conversation_usable_on_connection, validate_sync_id,
 };
 
 use super::conversation_file_client::{
     ConversationFileFetchError, ConversationFileFetchHandle, ConversationFileFetchRequest, ConversationFileWake,
 };
 use super::conversation_files::ConversationFileSubState;
+use super::conversation_history::ConversationHistorySubState;
 use super::conversation_pictures::{
     ConversationPictureDelivery, ConversationPictureFetchRequest, ConversationPictureRequestRefusal,
     ConversationPictureSubState,
@@ -58,7 +58,6 @@ fn merge_resync_base(existing: (u64, u64), incoming: (u64, u64)) -> (u64, u64) {
 #[derive(Default)]
 pub(super) struct ConversationSubState {
     hub_supported: bool,
-    history_supported: bool,
     desired: Vec<PanelRef>,
     sent: HashSet<PanelKey>,
     dirty: bool,
@@ -69,9 +68,7 @@ pub(super) struct ConversationSubState {
     resync_order: VecDeque<PanelKey>,
     /// Per-panel in-flight resync backoff tracker so each gap asks ONCE and waits.
     in_flight_resyncs: HashMap<PanelKey, ResyncWaitState>,
-    next_history_request_id: u64,
-    pending_history_requests: VecDeque<ConversationHistoryRequest>,
-    in_flight_history: HashMap<PanelKey, (u64, u64, Instant)>,
+    history: ConversationHistorySubState,
     pictures: ConversationPictureSubState,
     files: ConversationFileSubState,
 }
@@ -82,7 +79,7 @@ impl ConversationSubState {
     }
 
     pub(super) fn history_supported(&self) -> bool {
-        self.history_supported
+        self.history.supported()
     }
 
     pub(super) fn pictures_supported(&self) -> bool {
@@ -132,7 +129,7 @@ impl ConversationSubState {
         (self.hub_supported
             && (self.dirty
                 || !self.resync_order.is_empty()
-                || !self.pending_history_requests.is_empty()
+                || self.history.has_pending_outbound(now)
                 || self
                     .in_flight_resyncs
                     .values()
@@ -153,18 +150,27 @@ impl ConversationSubState {
         };
         let pic_wait = self.pictures.next_timeout_wait(now);
         let file_wait = self.files.next_timeout_wait(now);
-        [resync_wait, pic_wait, file_wait].into_iter().flatten().min()
+        let history_wait = if self.hub_supported {
+            self.history.next_wait(now)
+        } else {
+            None
+        };
+        [resync_wait, history_wait, pic_wait, file_wait]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     pub(super) fn connected(&mut self, local_enabled: bool, caps: &[String], store_changed: bool) {
         self.hub_supported = conversation_usable_on_connection(local_enabled, caps);
-        self.history_supported = conversation_history_usable_on_connection(local_enabled, caps);
         self.pictures.connected(local_enabled, caps);
         self.files.connected(local_enabled, caps);
         self.sent.clear();
         self.clear_pending_resyncs();
-        self.pending_history_requests.clear();
-        self.in_flight_history.clear();
+        self.history.reset(
+            conversation_history_usable_on_connection(local_enabled, caps),
+            &mut self.states,
+        );
         if store_changed {
             self.states.clear();
         } else {
@@ -178,13 +184,11 @@ impl ConversationSubState {
 
     pub(super) fn disconnected(&mut self) {
         self.hub_supported = false;
-        self.history_supported = false;
         self.pictures.disconnected();
         self.files.disconnected();
         self.sent.clear();
         self.clear_pending_resyncs();
-        self.pending_history_requests.clear();
-        self.in_flight_history.clear();
+        self.history.reset(false, &mut self.states);
         for state in self.states.values_mut() {
             state.clear_partial_full();
             state.clear_partial_history();
@@ -207,9 +211,7 @@ impl ConversationSubState {
         self.pending_resyncs.retain(|k, _| wanted.contains(k));
         self.resync_order.retain(|k| wanted.contains(k));
         self.in_flight_resyncs.retain(|k, _| wanted.contains(k));
-        self.in_flight_history.retain(|k, _| wanted.contains(k));
-        self.pending_history_requests
-            .retain(|r| wanted.contains(&(r.node_id.clone(), r.panel_id.clone())));
+        self.history.retain_panels(&wanted);
         self.desired = clean;
         self.dirty = true;
         true
@@ -268,11 +270,7 @@ impl ConversationSubState {
                 }));
             }
         }
-        while let Some(req) = self.pending_history_requests.pop_front() {
-            if self.history_supported && self.sent.contains(&(req.node_id.clone(), req.panel_id.clone())) {
-                out.push(EnvelopePayload::ConversationHistoryRequest(req));
-            }
-        }
+        self.history.take_outbound(&mut self.states, &self.sent, now, &mut out);
         self.pictures.expire_timed_out(now);
         out.extend(self.pictures.take_outbound());
         out.extend(self.files.take_outbound(now));
@@ -363,9 +361,9 @@ impl ConversationSubState {
                 let new_epoch = entry.stream_epoch();
                 if new_epoch != prev_epoch {
                     self.pictures.on_panel_epoch_changed(&key.0, &key.1, new_epoch);
-                    self.in_flight_history.remove(&key);
-                    self.pending_history_requests
-                        .retain(|r| r.node_id != key.0 || r.panel_id != key.1);
+                    let _ = self.history.cancel_panel(&key);
+                } else {
+                    self.history.full_applied(&key, now);
                 }
                 self.clear_panel_resync(&key);
             }
@@ -397,9 +395,7 @@ impl ConversationSubState {
                 let new_epoch = entry.stream_epoch();
                 if new_epoch != prev_epoch {
                     self.pictures.on_panel_epoch_changed(&key.0, &key.1, new_epoch);
-                    self.in_flight_history.remove(&key);
-                    self.pending_history_requests
-                        .retain(|r| r.node_id != key.0 || r.panel_id != key.1);
+                    let _ = self.history.cancel_panel(&key);
                 }
                 self.clear_panel_resync(&key);
             }
@@ -416,88 +412,39 @@ impl ConversationSubState {
             ConversationFallbackReason::try_from(msg.reason).unwrap_or(ConversationFallbackReason::Unavailable);
         self.states.entry(key.clone()).or_default().apply_fallback(reason);
         self.pictures.on_panel_fallback(&key.0, &key.1);
-        self.in_flight_history.remove(&key);
-        self.pending_history_requests
-            .retain(|r| r.node_id != key.0 || r.panel_id != key.1);
+        let _ = self.history.cancel_panel(&key);
         self.clear_panel_resync(&key);
     }
 
     pub(super) fn request_older_page(&mut self, node_id: &str, panel_id: &str, now: Instant) -> bool {
-        if !self.history_supported {
-            return false;
-        }
         let key = (node_id.to_owned(), panel_id.to_owned());
-        if let Some(&(_, _, sent_at)) = self.in_flight_history.get(&key) {
-            if now.saturating_duration_since(sent_at) < Duration::from_secs(CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS) {
-                return false;
-            }
-            self.in_flight_history.remove(&key);
-            self.pending_history_requests
-                .retain(|r| r.node_id != node_id || r.panel_id != panel_id);
-            if let Some(state) = self.states.get_mut(&key) {
-                state.clear_partial_history();
-            }
-        }
-        let Some(state) = self.states.get(&key) else {
-            return false;
-        };
-        let stream_epoch = state.stream_epoch();
-        if stream_epoch == 0 || !state.has_more_above() {
-            return false;
-        }
-        let Some(before_line) = state.oldest_loaded_line() else {
-            return false;
-        };
-        self.next_history_request_id = self.next_history_request_id.saturating_add(1).max(1);
-        let request_id = self.next_history_request_id;
-        self.in_flight_history.insert(key, (request_id, stream_epoch, now));
-        self.pending_history_requests.push_back(ConversationHistoryRequest {
-            node_id: node_id.to_owned(),
-            panel_id: panel_id.to_owned(),
-            subscriber_id: 0,
-            request_id,
-            stream_epoch,
-            before_line,
-        });
-        true
+        self.history.request(&key, &mut self.states, now)
     }
 
     pub(super) fn release_older_pages(&mut self, node_id: &str, panel_id: &str) -> bool {
         let key = (node_id.to_owned(), panel_id.to_owned());
-        self.in_flight_history.remove(&key);
-        self.pending_history_requests
-            .retain(|r| r.node_id != node_id || r.panel_id != panel_id);
-        self.states
-            .get_mut(&key)
-            .is_some_and(RemoteConversationState::release_older_pages)
+        let had_request = self.history.cancel_panel(&key);
+        let Some(state) = self.states.get_mut(&key) else {
+            return false;
+        };
+        let released = state.release_older_pages();
+        if had_request && !released {
+            // The view asked for this position already. Without a new generation it does not
+            // ask again when the person scrolls up again.
+            state.note_history_request_dropped();
+        }
+        released || had_request
     }
 
-    pub(super) fn apply_history_page(&mut self, msg: ConversationHistoryPage) {
-        let key = (msg.node_id.clone(), msg.panel_id.clone());
-        if !self.sent.contains(&key) {
-            return;
-        }
-        let Some(&(active_id, active_epoch, _)) = self.in_flight_history.get(&key) else {
-            return;
-        };
-        if msg.request_id != active_id || msg.stream_epoch != active_epoch {
-            return;
-        }
-        let Some(state) = self.states.get_mut(&key) else {
-            self.in_flight_history.remove(&key);
-            return;
-        };
-        match state.apply_history_page(msg) {
-            Ok(Some(_)) | Err(_) => {
-                self.in_flight_history.remove(&key);
-            }
-            Ok(None) => {}
+    pub(super) fn apply_history_page(&mut self, msg: ConversationHistoryPage, now: Instant) {
+        if self.sent.contains(&(msg.node_id.clone(), msg.panel_id.clone())) {
+            self.history.apply_page(msg, &mut self.states, now);
         }
     }
 
     pub(super) fn snapshot(&self, node_id: &str, panel_id: &str) -> Option<RemoteConversationSnapshot> {
         let key = (node_id.to_owned(), panel_id.to_owned());
-        let loading_older = self.in_flight_history.contains_key(&key);
+        let loading_older = self.history.is_loading(&key);
         self.states
             .get(&key)
             .map(|state| state.snapshot_with_loading(loading_older))
@@ -596,7 +543,7 @@ pub(super) fn apply_conversation_picture_chunk(ctx: &mut SubRun<'_>, msg: &Conve
 }
 
 pub(super) fn apply_conversation_history_page(ctx: &mut SubRun<'_>, msg: ConversationHistoryPage) -> bool {
-    ctx.2.lock().conversation.apply_history_page(msg);
+    ctx.2.lock().conversation.apply_history_page(msg, Instant::now());
     true
 }
 
@@ -604,6 +551,13 @@ pub(super) fn apply_conversation_history_page(ctx: &mut SubRun<'_>, msg: Convers
 mod tests {
     use horizon_sync_protocol::{CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_V1};
 
+    use horizon_sync_protocol::{
+        CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS, ConversationHistoryOutcome, ConversationHistoryRequest,
+    };
+
+    use super::super::conversation_history::{
+        CONVERSATION_HISTORY_RETRY_INITIAL_BACKOFF, CONVERSATION_HISTORY_RETRY_MAX_BACKOFF,
+    };
     use super::*;
 
     #[test]
@@ -1164,7 +1118,7 @@ mod tests {
         let snap_before = st.snapshot("node-home", "pa-1").expect("snap");
 
         // 1. Unsolicited page (no in-flight request) is dropped with zero state change.
-        st.apply_history_page(make_older_page(999, 10, 50_000, 49_000, true));
+        st.apply_history_page(make_older_page(999, 10, 50_000, 49_000, true), now);
         assert_eq!(st.snapshot("node-home", "pa-1").expect("snap"), snap_before);
 
         // 2. Request page -> wrong request_id, out-of-order chunk, and malformed page leave state unchanged.
@@ -1177,38 +1131,43 @@ mod tests {
         let snap_loading = st.snapshot("node-home", "pa-1").expect("loading snap");
         assert!(snap_loading.loading_older);
 
-        st.apply_history_page(make_older_page(req1_id + 1, 10, 50_000, 49_000, true));
+        st.apply_history_page(make_older_page(req1_id + 1, 10, 50_000, 49_000, true), now);
         assert_eq!(st.snapshot("node-home", "pa-1").expect("snap"), snap_loading);
 
         let mut bad_chunk = make_older_page(req1_id, 10, 50_000, 49_000, true);
         bad_chunk.chunk_count = 2;
         bad_chunk.chunk_index = 1;
-        st.apply_history_page(bad_chunk);
-        assert_eq!(
-            st.snapshot("node-home", "pa-1").expect("snap").history_generation,
-            snap_before.history_generation
-        );
+        st.apply_history_page(bad_chunk, now);
+        assert_eq!(st.snapshot("node-home", "pa-1").expect("snap"), snap_loading);
 
-        // 3. Valid pages up to MAX_LOADED_HISTORY_PAGES + 2 stay capped at MAX_LOADED_HISTORY_PAGES,
-        //    and a duplicate page after completion is dropped with zero state change.
+        // 3. Valid pages up to MAX_LOADED_HISTORY_PAGES + 2 stay capped at MAX_LOADED_HISTORY_PAGES
+        //    (plus the tail block and one hole mark), and a duplicate page after completion is
+        //    dropped with zero state change. The first request is the retry of the malformed page,
+        //    which the subscriber sends by itself when the backoff ends.
         let mut cursor = 50_000u64;
         for step in 0..(MAX_LOADED_HISTORY_PAGES + 2) {
-            assert!(st.request_older_page("node-home", "pa-1", now));
-            let outbound = st.take_outbound(now);
+            let outbound = if step == 0 {
+                assert!(!st.request_older_page("node-home", "pa-1", now));
+                st.take_outbound(now + CONVERSATION_HISTORY_RETRY_INITIAL_BACKOFF)
+            } else {
+                assert!(st.request_older_page("node-home", "pa-1", now));
+                st.take_outbound(now)
+            };
             let EnvelopePayload::ConversationHistoryRequest(r) = &outbound[0] else {
                 panic!("expected req");
             };
+            assert_eq!(r.before_line, cursor);
             let line = cursor - 100;
             let page = make_older_page(r.request_id, 10, cursor, line, true);
-            st.apply_history_page(page.clone());
+            st.apply_history_page(page.clone(), now);
             let snap_after = st.snapshot("node-home", "pa-1").expect("snap");
             assert!(!snap_after.loading_older);
             // Duplicate of the just-completed page must be ignored with zero state change.
-            st.apply_history_page(page);
+            st.apply_history_page(page, now);
             assert_eq!(st.snapshot("node-home", "pa-1").expect("snap"), snap_after);
             cursor = line;
             let block_count = snap_after.history_document.expect("history doc").blocks.len();
-            assert!(block_count <= MAX_LOADED_HISTORY_PAGES + 1, "step {step} exceeded cap");
+            assert!(block_count <= MAX_LOADED_HISTORY_PAGES + 2, "step {step} exceeded cap");
         }
 
         // 4. Pending request cleared on reconnect, on new stream epoch, and on panel close.
@@ -1280,7 +1239,7 @@ mod tests {
         assert!(snap_waiting_req2.loading_older);
 
         // Late page for superseded req1 must be dropped without touching req2's pending slot.
-        st.apply_history_page(make_older_page(req1_id, 10, 50_000, 49_500, true));
+        st.apply_history_page(make_older_page(req1_id, 10, 50_000, 49_500, true), t_timeout);
         assert_eq!(
             st.snapshot("node-home", "pa-1").expect("still waiting"),
             snap_waiting_req2
@@ -1288,7 +1247,7 @@ mod tests {
 
         // Matching page for req2 completes normally.
         let page2 = make_older_page(req2_id, 10, 50_000, 49_000, true);
-        st.apply_history_page(page2.clone());
+        st.apply_history_page(page2.clone(), t_timeout);
         let snap_after_req2 = st.snapshot("node-home", "pa-1").expect("after req2");
         assert!(!snap_after_req2.loading_older);
         assert_eq!(
@@ -1299,7 +1258,7 @@ mod tests {
         );
 
         // 2. Stale page after req2 already ended must be dropped with zero state change.
-        st.apply_history_page(page2);
+        st.apply_history_page(page2, t_timeout);
         assert_eq!(st.snapshot("node-home", "pa-1").expect("after stale"), snap_after_req2);
 
         // 3. Stale page after stream_epoch rotates must be dropped (both when idle and when a new request is pending).
@@ -1324,7 +1283,7 @@ mod tests {
         assert!(snap_ep11.history_document.is_none());
 
         // Stale page from old epoch 10 / req3 dropped.
-        st.apply_history_page(make_older_page(req3_id, 10, 49_000, 48_000, true));
+        st.apply_history_page(make_older_page(req3_id, 10, 49_000, 48_000, true), t_timeout);
         assert_eq!(st.snapshot("node-home", "pa-1").expect("ep11 unchanged"), snap_ep11);
 
         // New request on epoch 11 also rejects a stale-epoch page even with matching request_id.
@@ -1334,10 +1293,224 @@ mod tests {
             panic!("expected req4");
         };
         let snap_waiting_req4 = st.snapshot("node-home", "pa-1").expect("waiting req4");
-        st.apply_history_page(make_older_page(req4.request_id, 10, 50_000, 49_000, true));
+        st.apply_history_page(make_older_page(req4.request_id, 10, 50_000, 49_000, true), t_timeout);
         assert_eq!(
             st.snapshot("node-home", "pa-1").expect("still waiting req4"),
             snap_waiting_req4
         );
+    }
+
+    fn history_ready_state(t0: Instant) -> ConversationSubState {
+        use horizon_sync_protocol::{CAPABILITY_CONVERSATION_HISTORY_V1, conversation_full_chunks_from_document};
+
+        let mut caps = conversation_caps();
+        caps.push(CAPABILITY_CONVERSATION_HISTORY_V1.to_owned());
+        let mut st = ConversationSubState::default();
+        st.connected(true, &caps, false);
+        assert!(st.set_desired(vec![PanelRef {
+            node_id: "node-home".into(),
+            panel_id: "pa-1".into(),
+        }]));
+        let _ = st.take_outbound(t0);
+        let mut full = conversation_full_chunks_from_document("node-home", "pa-1", 0, 10, &make_history_doc(1, 50_000))
+            .expect("full")
+            .pop()
+            .expect("one");
+        full.has_more_above = true;
+        full.unloaded_older_rows = 40_000;
+        full.loaded_history_rows = 200;
+        st.apply_full(full, t0);
+        st
+    }
+
+    fn history_requests(out: &[EnvelopePayload]) -> Vec<ConversationHistoryRequest> {
+        out.iter()
+            .filter_map(|payload| match payload {
+                EnvelopePayload::ConversationHistoryRequest(req) => Some(req.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn history_failure(
+        req: &ConversationHistoryRequest,
+        outcome: ConversationHistoryOutcome,
+    ) -> ConversationHistoryPage {
+        horizon_sync_protocol::conversation_history_error_page(
+            "node-home",
+            "pa-1",
+            0,
+            req.request_id,
+            req.stream_epoch,
+            req.before_line,
+            outcome,
+        )
+    }
+
+    #[test]
+    fn away_history_retries_with_bounded_backoff_after_unavailable_and_stale_epoch() {
+        let t0 = Instant::now();
+        let mut st = history_ready_state(t0);
+        assert!(st.request_older_page("node-home", "pa-1", t0));
+        let req1 = history_requests(&st.take_outbound(t0)).pop().expect("req1");
+
+        // 1. A temporary `Unavailable` keeps the request alive: the panel still shows as loading,
+        //    and no number of UI asks before the backoff ends sends a request.
+        st.apply_history_page(history_failure(&req1, ConversationHistoryOutcome::Unavailable), t0);
+        assert!(st.snapshot("node-home", "pa-1").expect("snap").loading_older);
+        let early = t0 + Duration::from_millis(500);
+        for _ in 0..100 {
+            assert!(!st.request_older_page("node-home", "pa-1", early));
+        }
+        assert!(!st.has_pending_outbound(early));
+        assert!(history_requests(&st.take_outbound(early)).is_empty());
+        assert_eq!(
+            st.next_resync_wait(t0),
+            Some(CONVERSATION_HISTORY_RETRY_INITIAL_BACKOFF)
+        );
+
+        // 2. When the backoff ends the subscriber asks again by itself, exactly one time.
+        let t1 = t0 + CONVERSATION_HISTORY_RETRY_INITIAL_BACKOFF;
+        assert!(st.has_pending_outbound(t1));
+        let retries = history_requests(&st.take_outbound(t1));
+        assert_eq!(retries.len(), 1);
+        let req2 = retries[0].clone();
+        assert_ne!(req2.request_id, req1.request_id);
+        assert_eq!((req2.stream_epoch, req2.before_line), (10, 50_000));
+        assert!(!st.has_pending_outbound(t1));
+        assert!(history_requests(&st.take_outbound(t1)).is_empty());
+
+        // 3. A late copy of the failed answer changes nothing, and `StaleEpoch` doubles the wait.
+        st.apply_history_page(history_failure(&req1, ConversationHistoryOutcome::Unavailable), t1);
+        st.apply_history_page(history_failure(&req2, ConversationHistoryOutcome::StaleEpoch), t1);
+        assert_eq!(
+            st.next_resync_wait(t1),
+            Some(CONVERSATION_HISTORY_RETRY_INITIAL_BACKOFF * 2)
+        );
+        let t2 = t1 + CONVERSATION_HISTORY_RETRY_INITIAL_BACKOFF * 2;
+        assert!(history_requests(&st.take_outbound(t2 - Duration::from_millis(1))).is_empty());
+        let req3 = history_requests(&st.take_outbound(t2)).pop().expect("req3");
+
+        // 4. The page that arrives ends the episode: older content is loaded and no retry remains.
+        st.apply_history_page(make_older_page(req3.request_id, 10, 50_000, 49_000, true), t2);
+        let snap = st.snapshot("node-home", "pa-1").expect("snap");
+        assert!(!snap.loading_older);
+        assert_eq!(snap.history_document.expect("history doc").blocks[0].id.0, 49_000);
+        assert_eq!(st.next_resync_wait(t2), None);
+        assert!(!st.has_pending_outbound(t2 + CONVERSATION_HISTORY_RETRY_MAX_BACKOFF * 4));
+
+        // 5. The wait never exceeds the maximum, and the retries never stop while the cause stays.
+        assert!(st.request_older_page("node-home", "pa-1", t2));
+        let mut now = t2;
+        let mut req = history_requests(&st.take_outbound(now)).pop().expect("req4");
+        for _ in 0..12 {
+            st.apply_history_page(history_failure(&req, ConversationHistoryOutcome::Unavailable), now);
+            let wait = st.next_resync_wait(now).expect("retry wait");
+            assert!(wait <= CONVERSATION_HISTORY_RETRY_MAX_BACKOFF);
+            now += wait;
+            req = history_requests(&st.take_outbound(now)).pop().expect("retry");
+        }
+        assert_eq!(
+            st.next_resync_wait(now),
+            Some(Duration::from_secs(CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS)),
+            "a sent request has only its answer timeout"
+        );
+    }
+
+    #[test]
+    fn away_history_retry_ends_on_state_change_and_resends_an_unanswered_request() {
+        use horizon_sync_protocol::{CAPABILITY_CONVERSATION_HISTORY_V1, conversation_full_chunks_from_document};
+
+        let t0 = Instant::now();
+        let mut st = history_ready_state(t0);
+
+        // 1. A new stream epoch ends the backoff, and the next UI ask is accepted at once.
+        assert!(st.request_older_page("node-home", "pa-1", t0));
+        let req1 = history_requests(&st.take_outbound(t0)).pop().expect("req1");
+        st.apply_history_page(history_failure(&req1, ConversationHistoryOutcome::StaleEpoch), t0);
+        assert!(!st.request_older_page("node-home", "pa-1", t0));
+        let mut full_ep11 =
+            conversation_full_chunks_from_document("node-home", "pa-1", 0, 11, &make_history_doc(1, 70_000))
+                .expect("full ep11")
+                .pop()
+                .expect("one");
+        full_ep11.has_more_above = true;
+        full_ep11.unloaded_older_rows = 60_000;
+        full_ep11.loaded_history_rows = 200;
+        st.apply_full(full_ep11, t0);
+        assert!(!st.snapshot("node-home", "pa-1").expect("snap").loading_older);
+        assert_eq!(st.next_resync_wait(t0), None);
+        assert!(st.request_older_page("node-home", "pa-1", t0));
+        let req2 = history_requests(&st.take_outbound(t0)).pop().expect("req2");
+        assert_eq!((req2.stream_epoch, req2.before_line), (11, 70_000));
+
+        // 2. A new full document of the same epoch makes a waiting retry due at once.
+        st.apply_history_page(history_failure(&req2, ConversationHistoryOutcome::Unavailable), t0);
+        assert!(!st.has_pending_outbound(t0));
+        let mut full_rev2 =
+            conversation_full_chunks_from_document("node-home", "pa-1", 0, 11, &make_history_doc(2, 70_000))
+                .expect("full rev2")
+                .pop()
+                .expect("one");
+        full_rev2.has_more_above = true;
+        full_rev2.unloaded_older_rows = 60_000;
+        full_rev2.loaded_history_rows = 200;
+        st.apply_full(full_rev2, t0);
+        assert!(st.has_pending_outbound(t0));
+        let req3 = history_requests(&st.take_outbound(t0)).pop().expect("req3");
+
+        // 3. A reconnect ends the backoff, and the new history generation lets the view ask again.
+        st.apply_history_page(history_failure(&req3, ConversationHistoryOutcome::Unavailable), t0);
+        let generation_before = st.snapshot("node-home", "pa-1").expect("snap").history_generation;
+        st.disconnected();
+        assert_ne!(
+            st.snapshot("node-home", "pa-1").expect("snap").history_generation,
+            generation_before
+        );
+        let mut caps = conversation_caps();
+        caps.push(CAPABILITY_CONVERSATION_HISTORY_V1.to_owned());
+        st.connected(true, &caps, false);
+        let _ = st.take_outbound(t0);
+        assert!(!st.snapshot("node-home", "pa-1").expect("snap").loading_older);
+        assert!(st.request_older_page("node-home", "pa-1", t0));
+        let req4 = history_requests(&st.take_outbound(t0)).pop().expect("req4");
+
+        // 4. A request without an answer is sent again by the subscriber after the timeout.
+        let before_timeout =
+            t0 + Duration::from_secs(CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS) - Duration::from_millis(1);
+        assert!(!st.has_pending_outbound(before_timeout));
+        let t_timeout = t0 + Duration::from_secs(CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS);
+        assert!(st.has_pending_outbound(t_timeout));
+        let req5 = history_requests(&st.take_outbound(t_timeout)).pop().expect("req5");
+        assert_ne!(req5.request_id, req4.request_id);
+        assert!(st.snapshot("node-home", "pa-1").expect("snap").loading_older);
+
+        // 5. A release of the older pages and a panel close end the retry.
+        st.apply_history_page(
+            history_failure(&req5, ConversationHistoryOutcome::Unavailable),
+            t_timeout,
+        );
+        let generation_before = st.snapshot("node-home", "pa-1").expect("snap").history_generation;
+        assert!(
+            st.release_older_pages("node-home", "pa-1"),
+            "a release that ends a request reports a change, so the view asks again later"
+        );
+        assert_ne!(
+            st.snapshot("node-home", "pa-1").expect("snap").history_generation,
+            generation_before
+        );
+        assert!(!st.release_older_pages("node-home", "pa-1"));
+        assert_eq!(st.next_resync_wait(t_timeout), None);
+        assert!(!st.snapshot("node-home", "pa-1").expect("snap").loading_older);
+        assert!(st.request_older_page("node-home", "pa-1", t_timeout));
+        let req6 = history_requests(&st.take_outbound(t_timeout)).pop().expect("req6");
+        st.apply_history_page(
+            history_failure(&req6, ConversationHistoryOutcome::Unavailable),
+            t_timeout,
+        );
+        assert!(st.set_desired(Vec::new()));
+        assert_eq!(st.next_resync_wait(t_timeout), None);
+        let late = t_timeout + CONVERSATION_HISTORY_RETRY_MAX_BACKOFF;
+        assert!(history_requests(&st.take_outbound(late)).is_empty());
     }
 }

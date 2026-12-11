@@ -1123,7 +1123,18 @@ board for the run before and the run after.
   view keeps its anchor when older blocks arrive, the top shows
   `"Loading earlier messages…"` while older history remains or loads, the top
   shows `"Start of conversation"` when no older history exists, and steady
-  frames after loading request zero repaints.
+  frames after loading request zero repaints. On the away mirror panel with
+  the agent that keeps producing output, load two or more older pages, stay in
+  the older history until the agent has written more than the live tail
+  holds, then scroll down to the newest loaded older block. Result: a divider
+  with the text `"Some messages are not loaded here"` shows between the older
+  blocks and the live tail, and no blocks join without it. Go to the newest
+  message and scroll up again. Result: the divider is gone and the history
+  loads from the live tail without a hole. Stop the home while the away panel
+  shows `"Loading earlier messages…"`, start it again after 20 seconds and do
+  not touch the away panel. Result: the older history loads in at most 30
+  seconds after the home is connected again, without a restart of the away
+  device.
 
 ### 6.8 Find bar
 

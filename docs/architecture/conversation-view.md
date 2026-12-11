@@ -657,8 +657,25 @@ the single S3 scroll-anchor path (`CONV-69`):
   `scroll_to_block` when `coordinates_preserved` is true (cancelled at once by
   any user scroll or return to bottom), and calls `jump_to_latest()` when
   `coordinates_preserved` is false.
+- **Away retry rule.** On an away panel, a history request that the home
+  answers with `Unavailable` or `StaleEpoch`, or does not answer in 15 seconds,
+  stays alive in `SyncSubscriber`. The subscriber sends it again by itself
+  after a backoff of 1 second that doubles to at most 30 seconds, and the
+  panel shows `"Loading earlier messages…"` during that time. The view sends
+  zero requests and zero repaint requests while it waits, and a temporary
+  cause never ends the paging. A reconnect, a new stream epoch, a fallback and
+  a return to the live bottom end the retry; a new full document of the same
+  epoch makes it due at once.
+- **Away hole rule.** The home moves the start of its live tail forward while
+  the agent writes, and the page limit can drop the older page next to the
+  tail. Then some lines are in no loaded part. The away receiver keeps the
+  older pages and puts one divider, `"Some messages are not loaded here"`,
+  between the older pages and the tail, so the two parts never join silently.
+  A return to the live bottom releases the older pages and removes the
+  divider, and the next scroll up loads the history from the tail again.
 - **Stated limits.** An away panel connected to a home or hub without
   `conversation-history-v1` keeps the live tail with zero history requests.
+  An away panel cannot fill a marked hole in place.
   Unloaded height is an estimate calibrated from loaded rows, and the top
   status rows are plain and static.
 

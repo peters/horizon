@@ -11,6 +11,10 @@ use horizon_sync_protocol::{
     conversation_status_into_model, sanitize_conversation_delta,
 };
 
+/// Label of the divider that the receiver puts where lines between the loaded older pages and the
+/// live tail are in no loaded part.
+pub const CONVERSATION_HISTORY_HOLE_LABEL: &str = "Some messages are not loaded here";
+
 /// Current conversation state held by an away device for one remote panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RemoteConversationStatus {
@@ -74,6 +78,9 @@ pub struct RemoteConversationState {
     total_embeds: usize,
     needs_resync: bool,
     older_pages: Vec<RemoteOlderPage>,
+    /// Exclusive line where the unbroken coverage of `older_pages` ends. The live tail joins the
+    /// older pages without a hole only while its first block starts at or before this line.
+    older_end_line: Option<u64>,
     composed_doc: Option<Arc<ConversationDocument>>,
     history_generation: u64,
     tail_has_more_above: bool,
@@ -101,6 +108,7 @@ impl RemoteConversationState {
             total_embeds: 0,
             needs_resync: false,
             older_pages: Vec::new(),
+            older_end_line: None,
             composed_doc: None,
             history_generation: 0,
             tail_has_more_above: false,
@@ -156,12 +164,20 @@ impl RemoteConversationState {
         self.history_reassembler.clear();
     }
 
+    /// Record that an open older-history request ended without an answer (the connection ended).
+    /// The new generation lets the view ask again for the same position.
+    pub fn note_history_request_dropped(&mut self) {
+        self.history_reassembler.clear();
+        self.history_generation = self.history_generation.saturating_add(1);
+    }
+
     /// Release all loaded older history pages (for example on return to live bottom).
     pub fn release_older_pages(&mut self) -> bool {
         if self.older_pages.is_empty() && self.composed_doc.is_none() {
             return false;
         }
         self.older_pages.clear();
+        self.older_end_line = None;
         self.composed_doc = None;
         self.history_reassembler.clear();
         self.has_more_above = self.tail_has_more_above;
@@ -200,7 +216,13 @@ impl RemoteConversationState {
                 if had_wire_blocks && blocks.is_empty() {
                     return Ok(Some(assembled.outcome));
                 }
-                if !blocks.is_empty() {
+                if let Some(newest) = blocks.last() {
+                    if self.older_pages.is_empty() {
+                        // The page ends below the line that the request named. The tail can have
+                        // moved past that line while the request was open.
+                        let page_end = assembled.before_line.min(oldest_now);
+                        self.older_end_line = Some(page_end.max(newest.id.line().saturating_add(1)));
+                    }
                     self.older_pages.insert(
                         0,
                         RemoteOlderPage {
@@ -209,7 +231,11 @@ impl RemoteConversationState {
                         },
                     );
                     while self.older_pages.len() > MAX_LOADED_HISTORY_PAGES {
-                        self.older_pages.pop();
+                        // The page limit drops the page next to the tail, so the coverage of the
+                        // older pages now ends where that page started.
+                        if let Some(first) = self.older_pages.pop().and_then(|page| page.blocks.into_iter().next()) {
+                            self.older_end_line = Some(first.id.line());
+                        }
                     }
                 }
                 self.has_more_above = assembled.has_more_above;
@@ -246,7 +272,8 @@ impl RemoteConversationState {
             .iter()
             .map(|p| p.blocks.len())
             .sum::<usize>()
-            .saturating_add(tail_doc.blocks.len());
+            .saturating_add(tail_doc.blocks.len())
+            .saturating_add(1);
         let mut combined = Vec::with_capacity(total_blocks);
         let mut prev_id: Option<BlockId> = None;
         for page in &self.older_pages {
@@ -256,6 +283,19 @@ impl RemoteConversationState {
                     combined.push(block.clone());
                 }
             }
+        }
+        // A tail that starts after the end of the older pages leaves lines that are in no loaded
+        // part. One divider marks that hole, so the join is never silent.
+        if let Some(hole_start) = self.older_end_line.map(BlockId::new)
+            && tail_first != u64::MAX
+            && hole_start.line() < tail_first
+            && prev_id.is_none_or(|p| hole_start > p)
+        {
+            prev_id = Some(hole_start);
+            combined.push(Block {
+                id: hole_start,
+                body: BlockBody::Divider(CONVERSATION_HISTORY_HOLE_LABEL.to_owned()),
+            });
         }
         for block in &tail_doc.blocks {
             if prev_id.is_none_or(|p| block.id > p) {
@@ -419,6 +459,7 @@ impl RemoteConversationState {
         self.needs_resync = false;
         if epoch_changed || has_clear {
             self.older_pages.clear();
+            self.older_end_line = None;
             self.composed_doc = None;
             self.history_reassembler.clear();
             self.has_more_above = self.tail_has_more_above;
@@ -545,6 +586,7 @@ impl RemoteConversationState {
         self.tail_loaded_rows = delta_extent.2;
         if has_clear {
             self.older_pages.clear();
+            self.older_end_line = None;
             self.composed_doc = None;
             self.history_reassembler.clear();
             self.has_more_above = false;
@@ -565,6 +607,7 @@ impl RemoteConversationState {
         self.total_embeds = 0;
         self.needs_resync = false;
         self.older_pages.clear();
+        self.older_end_line = None;
         self.composed_doc = None;
         self.history_reassembler.clear();
         self.tail_has_more_above = false;
@@ -1454,6 +1497,145 @@ mod tests {
         assert_eq!(
             resolve_asset(&away_doc.agent_sent_files[0], &roots),
             Err(AssetResolveError::OutsideAllowedRoots)
+        );
+    }
+
+    fn history_tail(revision: u64, lines: &[u64]) -> ConversationDocument {
+        ConversationDocument {
+            has_conversation_form: true,
+            blocks: lines.iter().map(|line| text_block(*line, "tail")).collect(),
+            status: None,
+            revision,
+            agent_sent_files: Vec::new(),
+            permission_prompt: None,
+        }
+    }
+
+    fn apply_history_full(rx: &mut RemoteConversationState, doc: &ConversationDocument) {
+        let mut full = conversation_full_chunks_from_document("n1", "p1", 0, 10, doc)
+            .expect("full")
+            .pop()
+            .expect("one chunk");
+        full.has_more_above = true;
+        full.unloaded_older_rows = 40_000;
+        full.loaded_history_rows = 300;
+        assert!(rx.apply_full(full).expect("apply full"));
+    }
+
+    fn apply_older_page(rx: &mut RemoteConversationState, request_id: u64, before_line: u64, lines: &[u64]) {
+        let blocks: Vec<Block> = lines.iter().map(|line| text_block(*line, "older")).collect();
+        let page = horizon_sync_protocol::conversation_history_page_chunks_from_blocks(
+            "n1",
+            "p1",
+            0,
+            request_id,
+            10,
+            before_line,
+            &blocks,
+            true,
+            500,
+            100,
+        )
+        .expect("page")
+        .pop()
+        .expect("one chunk");
+        assert_eq!(
+            rx.apply_history_page(page).expect("apply page"),
+            Some(ConversationHistoryOutcome::Ok)
+        );
+    }
+
+    /// `(line, is_divider)` of each block of the composed document.
+    fn composed_shape(rx: &RemoteConversationState) -> Vec<(u64, bool)> {
+        rx.snapshot()
+            .history_document
+            .expect("composed document")
+            .blocks
+            .iter()
+            .map(|block| (block.id.line(), matches!(block.body, BlockBody::Divider(_))))
+            .collect()
+    }
+
+    #[test]
+    fn composed_document_marks_the_hole_when_the_tail_slides_past_the_older_pages() {
+        let mut rx = RemoteConversationState::new();
+        let doc1 = history_tail(1, &[50_000, 50_100, 50_200]);
+        apply_history_full(&mut rx, &doc1);
+        apply_older_page(&mut rx, 1, 50_000, &[49_800, 49_900]);
+        assert_eq!(
+            composed_shape(&rx),
+            [
+                (49_800, false),
+                (49_900, false),
+                (50_000, false),
+                (50_100, false),
+                (50_200, false)
+            ],
+            "a tail that starts where the older pages end has no hole"
+        );
+
+        // The home moved its tail window: the delta removes the two oldest tail blocks.
+        let doc2 = history_tail(2, &[50_200, 50_300]);
+        let diff = horizon_conversation::changed_blocks(&doc1, &doc2);
+        let mut delta = conversation_delta_from_diff("n1", "p1", 0, 10, &doc1, &doc2, &diff)
+            .expect("delta valid")
+            .expect("delta fits");
+        delta.has_more_above = true;
+        delta.unloaded_older_rows = 40_200;
+        delta.loaded_history_rows = 200;
+        assert_eq!(rx.apply_delta(delta), Ok(DeltaApplyOutcome::Applied));
+        assert_eq!(
+            composed_shape(&rx),
+            [
+                (49_800, false),
+                (49_900, false),
+                (50_000, true),
+                (50_200, false),
+                (50_300, false)
+            ],
+            "lines 50000 to 50199 are in no loaded part, so a divider must mark the hole"
+        );
+
+        // A full document of the same epoch with a later first line keeps the mark.
+        let doc3 = history_tail(3, &[50_300, 50_400]);
+        apply_history_full(&mut rx, &doc3);
+        assert_eq!(
+            composed_shape(&rx),
+            [
+                (49_800, false),
+                (49_900, false),
+                (50_000, true),
+                (50_300, false),
+                (50_400, false)
+            ]
+        );
+
+        // The release of the older pages removes the mark with them.
+        assert!(rx.release_older_pages());
+        assert!(rx.snapshot().history_document.is_none());
+    }
+
+    #[test]
+    fn composed_document_marks_the_hole_when_the_page_limit_drops_the_page_next_to_the_tail() {
+        let mut rx = RemoteConversationState::new();
+        apply_history_full(&mut rx, &history_tail(1, &[50_000]));
+        let mut before_line = 50_000u64;
+        for request_id in 1..=MAX_LOADED_HISTORY_PAGES as u64 {
+            apply_older_page(&mut rx, request_id, before_line, &[before_line - 100]);
+            before_line -= 100;
+        }
+        assert!(composed_shape(&rx).iter().all(|(_, divider)| !divider));
+        assert_eq!(composed_shape(&rx).len(), MAX_LOADED_HISTORY_PAGES + 1);
+
+        // One page above the limit: the page next to the tail (line 49900) is dropped.
+        apply_older_page(&mut rx, 99, before_line, &[before_line - 100]);
+        let shape = composed_shape(&rx);
+        assert_eq!(shape.len(), MAX_LOADED_HISTORY_PAGES + 2);
+        assert_eq!(shape.first(), Some(&(before_line - 100, false)));
+        assert_eq!(
+            &shape[shape.len() - 3..],
+            [(49_800, false), (49_900, true), (50_000, false)],
+            "the dropped page leaves a hole from line 49900, so a divider must mark it"
         );
     }
 }
