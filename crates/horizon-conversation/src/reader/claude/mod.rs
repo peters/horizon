@@ -31,7 +31,7 @@ use crate::reader::stability::{ReaderStability, TurnDedupKey};
 use crate::reader::wrap::is_pipe_table_row;
 
 pub(crate) use blank_marker::is_known_tool_name;
-use blank_marker::{detect_blank_marker, find_blank_marker_index};
+use blank_marker::{detect_blank_marker, find_blank_marker_index, promote_indented_tool_calls};
 use history::{
     CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, ClaudeLinePositions, ClaudeTurn,
     dedup_claude_redraw_turns, is_proved_compacted_saved_path_line, preprocess_claude_history,
@@ -220,33 +220,6 @@ fn detect_claude_trailing_card(
     }
 }
 
-fn promote_indented_tool_calls(plain_slice: &mut [String], body_end: usize) {
-    for i in 1..body_end.max(1) {
-        if i >= body_end {
-            break;
-        }
-        if plain_slice[i - 1].is_empty()
-            && let Some(rest) = plain_slice[i].strip_prefix("  ")
-            && rest.chars().next().is_some_and(char::is_uppercase)
-        {
-            let wrap = ((i + 1)..body_end)
-                .find(|&j| !plain_slice[j].starts_with("   "))
-                .unwrap_or(body_end);
-            let last = &plain_slice[wrap - 1];
-            let next_raw = if wrap < body_end {
-                plain_slice[wrap].as_str()
-            } else {
-                ""
-            };
-            let next = trim_spaces(next_raw);
-            if parse_tool_call(rest).is_some() && (is_result_hook(next_raw) || (next.is_empty() && last.ends_with(')')))
-            {
-                plain_slice[i] = format!("● {rest}");
-            }
-        }
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn build_claude_stability(
     window_base: u64,
@@ -395,20 +368,25 @@ impl ClaudeParserState {
         self.latest_status = None;
         self.latest_status_idx = None;
         self.saw_marker = true;
-        self.active_start_line = line_no;
-        self.active = Some(ActiveBlock::Tool {
-            name: background_notice_tool_name().to_owned(),
-            arg: label,
-            closed: true,
+        let argument = clamp_utf8(&label, ReaderLimits::MAX_TEXT_BYTES).to_owned();
+        let preview = crate::reader::common::truncate_argument(&argument);
+        self.push_block(RawBlock {
+            id: line_no,
+            content: RawBlockContent::Tool {
+                name: background_notice_tool_name().to_owned(),
+                argument,
+                preview,
+            },
         });
-        self.flush();
         if !result.is_empty() {
-            self.active_start_line = line_no;
-            self.active = Some(ActiveBlock::Result {
-                plain: vec![clamp_utf8(result, ReaderLimits::MAX_TEXT_BYTES).to_owned()],
-                raw: vec![clamp_utf8(result, ReaderLimits::MAX_TEXT_BYTES).to_owned()],
+            let line = clamp_utf8(result, ReaderLimits::MAX_TEXT_BYTES).to_owned();
+            self.push_block(RawBlock {
+                id: line_no,
+                content: RawBlockContent::Result {
+                    plain_lines: vec![line.clone()],
+                    raw_lines: vec![line],
+                },
             });
-            self.flush();
         }
     }
 
