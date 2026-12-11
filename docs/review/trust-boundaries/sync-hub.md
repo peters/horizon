@@ -643,7 +643,11 @@ path (none exists on the wire).
      else `NotAllowed`.
   4. At most `1` active sent-file transfer and `20` requests per `60 s` per
      authenticated `device_id` using isolated counters separate from panel file
-     fetch and conversation pictures, else `RateLimited`.
+     fetch and conversation pictures, else `RateLimited`. The last chunk of an
+     ended transfer holds the slot of its session until the session writer
+     takes it: a new request from that session gets `RateLimited`, and the hub
+     never replaces a chunk that it did not send. A cancel for the ended
+     transfer drops that chunk.
   5. Owner home node is connected and declared `conversation-files-v1`, else
      `Unavailable`.
 

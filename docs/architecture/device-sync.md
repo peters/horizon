@@ -1243,12 +1243,14 @@ away session with `DeviceRole::Full` (`NotAllowed`), away capability
 (`Unavailable`), active panel conversation subscription (`NotAllowed`), one
 transfer for each device and `20` requests in `60 s` on counters of their own
 (`RateLimited`), and a connected home with the capability (`Unavailable`). The
-hub holds at most one chunk for each transfer and checks the sequence, the
-chunk size, a stable `total_size <= min(max_bytes, 256 MiB)`, the exact place
-of `last`, the one frame of an empty file, and the pacing of one chunk in
-flight. A home that breaks a rule loses its session, and the away device gets
-`Refused`. The hub ends a transfer after `30 s` idle or `30 min` in total
-(`TimedOut`) and on disconnect, revoke, unsubscribe, or a removed panel.
+hub holds at most one chunk for each transfer, and the last chunk keeps the
+slot of its session until the hub sends it (`RateLimited` for a new request
+before that). The hub checks the sequence, the chunk size, a stable
+`total_size <= min(max_bytes, 256 MiB)`, the exact place of `last`, the one
+frame of an empty file, and the pacing of one chunk in flight. A home that
+breaks a rule loses its session, and the away device gets `Refused`. The hub
+ends a transfer after `30 s` idle or `30 min` in total (`TimedOut`) and on
+disconnect, revoke, unsubscribe, or a removed panel.
 
 No away desktop declares `conversation-files-v1` yet. The away client engine
 and the save on the away device are later changes.

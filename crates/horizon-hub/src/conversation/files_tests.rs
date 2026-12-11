@@ -689,3 +689,59 @@ fn hub_conversation_file_reject_lane_overflow_closes_away_session() {
     assert!(!handle_conversation_file_request(&mut st, 2, bad, now));
     assert_eq!(st.conversations.files.active_counts(), (0, 0, 0));
 }
+
+fn away_cancel(request_id: u64) -> ConversationFileCancel {
+    ConversationFileCancel {
+        node_id: "node-1".into(),
+        panel_id: "panel-1".into(),
+        request_id,
+        subscriber_id: 0,
+    }
+}
+
+#[test]
+fn hub_conversation_file_last_chunk_waiting_for_writer_holds_the_slot() {
+    let (_dir, mut st, _np, _ap) = make_hub_state();
+    let t0 = Instant::now();
+
+    assert!(handle_conversation_file_request(&mut st, 2, file_req(10, 100), t0));
+    let relay_id = first_relayed_request_id(&mut st);
+    assert!(handle_conversation_file_chunk(
+        &mut st,
+        Some("node-1"),
+        hub_ok_chunk(relay_id, 0, vec![1, 2, 3, 4], true, 4),
+        t0,
+    ));
+    // The transfer ended on the hub, but the writer did not take its last chunk yet.
+    assert_eq!(st.conversations.files.active_counts(), (0, 0, 0));
+
+    // A new request starts no transfer and does not replace that chunk.
+    assert!(handle_conversation_file_request(&mut st, 2, file_req(11, 100), t0));
+    assert!(drain_home_control(&mut st, 1).is_empty());
+    let chunks = drain_away_file_chunks(&mut st, 2);
+    assert_eq!(chunks.len(), 2);
+    assert_eq!(chunks[0].request_id, 11);
+    assert_eq!(chunks[0].outcome, ConversationFileOutcome::RateLimited as i32);
+    assert_eq!(chunks[1].request_id, 10);
+    assert_eq!(chunks[1].outcome, ConversationFileOutcome::Ok as i32);
+    assert!(chunks[1].last);
+    assert_eq!(chunks[1].data, vec![1, 2, 3, 4]);
+
+    // After the writer took the chunk, the next request starts.
+    assert!(handle_conversation_file_request(&mut st, 2, file_req(12, 100), t0));
+    let relay_id = first_relayed_request_id(&mut st);
+    assert!(handle_conversation_file_chunk(
+        &mut st,
+        Some("node-1"),
+        hub_ok_chunk(relay_id, 0, vec![9], true, 1),
+        t0,
+    ));
+
+    // A cancel for the ended transfer drops its waiting chunk and frees the slot.
+    assert!(handle_conversation_file_cancel(&mut st, 2, &away_cancel(12)));
+    assert!(drain_home_control(&mut st, 1).is_empty());
+    assert!(drain_away_file_chunks(&mut st, 2).is_empty());
+    assert!(handle_conversation_file_request(&mut st, 2, file_req(13, 100), t0));
+    let _ = first_relayed_request_id(&mut st);
+    assert!(drain_away_file_chunks(&mut st, 2).is_empty());
+}

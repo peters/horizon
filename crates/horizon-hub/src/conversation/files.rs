@@ -70,6 +70,13 @@ impl FileOutboundQueue {
         self.terminal_errors.len()
     }
 
+    /// True while a data chunk still waits for the session writer.
+    pub(crate) fn has_pending_data(&self) -> bool {
+        self.pending_data.is_some()
+    }
+
+    /// Store the one data chunk in flight. `check_begin_preconditions` starts no transfer while
+    /// the slot is in use, so this never replaces the chunk of another transfer.
     pub(crate) fn set_data_chunk(&mut self, chunk: ConversationFileChunk) {
         self.pending_data = Some(chunk);
     }
@@ -398,6 +405,7 @@ fn check_begin_preconditions(
     let client_capable = has_conversation_files_capabilities(&slot.capabilities);
     let is_subscribed = slot.conversation.has_subscription(&key);
     let has_terminal_room = slot.conversation.files.terminal_error_len() < MAX_FILE_TERMINAL_ERRORS_PER_SESSION;
+    let chunk_waits_for_writer = slot.conversation.files.has_pending_data();
 
     // 1. Away device session with Full access role.
     if is_node || role != DeviceRole::Full {
@@ -411,8 +419,10 @@ fn check_begin_preconditions(
     if !is_subscribed {
         return Err(ConversationFileOutcome::NotAllowed);
     }
-    // 4. Per-device single slot and 20 requests / 60 s rate window.
+    // 4. Per-device single slot and 20 requests / 60 s rate window. The last chunk of an ended
+    //    transfer holds the slot until the session writer takes it.
     if !has_terminal_room
+        || chunk_waits_for_writer
         || st.conversations.files.by_device.contains_key(&device_id)
         || !st.conversations.files.check_and_record_rate(&device_id, now)
     {
@@ -430,6 +440,7 @@ fn check_begin_preconditions(
 /// 2. Away device declared `conversation-files-v1`, else `Unavailable`.
 /// 3. Away device is subscribed to the panel conversation on that home, else `NotAllowed`.
 /// 4. At most 1 active transfer and 20 requests per 60 s per away device, else `RateLimited`.
+///    A last chunk that still waits for the session writer counts as an active transfer.
 /// 5. Owner home is connected and declared `conversation-files-v1`, else `Unavailable`.
 pub(crate) fn handle_conversation_file_request(
     st: &mut HubState,
@@ -671,6 +682,10 @@ pub(crate) fn handle_conversation_file_cancel(st: &mut HubState, cid: u64, cance
         return false;
     }
     let Some(&relay_id) = st.conversations.files.by_client_key.get(&(cid, cancel.request_id)) else {
+        // The transfer ended on the hub, but its last chunk can still wait for the writer.
+        if let Some(slot) = st.sessions.get_mut(&cid) {
+            slot.conversation.files.drop_request_data(cancel.request_id);
+        }
         return true;
     };
     let matches = st

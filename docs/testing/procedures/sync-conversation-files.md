@@ -124,12 +124,13 @@ transfer of such a file from a home to an away device.
    cargo nextest run --locked -p horizon-hub -- conversation_file
    ```
 
-   Result: All tests pass. The eight tests show the capability in `Welcome`,
+   Result: All tests pass. The nine tests show the capability in `Welcome`,
    the order of the five `begin` checks, the slot and the rate window of each
    device, the closed session when the lane of answers is full, the chunk and
    empty-file rules, the pacing and the owner of an ack or a cancel, the idle
-   and total limits, and the end of a transfer on disconnect, revoke,
-   unsubscribe, and a removed panel.
+   and total limits, the end of a transfer on disconnect, revoke,
+   unsubscribe, and a removed panel, and the last chunk that holds the slot
+   until the hub sends it.
 
 ## 6. Pass criteria
 
