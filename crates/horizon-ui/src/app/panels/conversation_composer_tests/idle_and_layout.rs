@@ -8,8 +8,7 @@ use super::{
     HorizonApp, IDLE_CLAUDE_TRANSCRIPT, QUESTION_SINGLE_FIXTURE, VIEWPORT, add_capturing_panel, app_with_flag, frame,
     raw_input, run_app_frame_with_input, wait_for_conversation, wait_for_doc,
 };
-use crate::app::frame_stats::FrameStats;
-use crate::app::test_support::{isolate_startup_background_workers, settle_startup_background_work};
+use crate::app::test_support::{enter_idle_rest, isolate_startup_background_workers, settle_startup_background_work};
 
 /// Pump frames through the shared settle helper until all startup background
 /// work has finished and, when `panel_id` is provided, the panel has a built
@@ -46,8 +45,7 @@ fn count_idle_repaints_over(
     // steady-state idle repaints without wall-clock jitter.
     app.settle_browser_host_io();
     let _ = app.browser_create_host.io.take_applied_news();
-    app.last_panel_output_at = None;
-    app.frame_stats = FrameStats::default();
+    enter_idle_rest(app);
 
     let window_end = t + window_secs;
     let mut frames = 0usize;
@@ -882,7 +880,6 @@ fn pump_panel_images_until(
             let _ = super::focus_height::run_idle_step(ctx, app, clock, false);
         }
         if done(app) && app.conversation_image_worker.wait_until_idle(Duration::from_secs(5)) {
-            app.frame_stats = crate::app::frame_stats::FrameStats::default();
             return;
         }
         assert!(Instant::now() < deadline, "timed out waiting for {label}");
