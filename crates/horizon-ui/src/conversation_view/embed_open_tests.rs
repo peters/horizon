@@ -508,6 +508,134 @@ fn find_open_rects(shapes: &[egui::epaint::ClippedShape]) -> Vec<Rect> {
     rects
 }
 
+/// The card, the name and **Open** of one unknown-kind file card painted alone in a panel.
+struct FileCardRects {
+    card: Rect,
+    name: Rect,
+    name_elided: bool,
+    open: Rect,
+}
+
+fn paint_file_card(ctx: &Context, file_name: &str, panel_width: f32) -> FileCardRects {
+    let embed = Embed {
+        kind: EmbedKind::Other("pdf".to_owned()),
+        asset: AssetRef::new(file_name),
+        width: 0,
+        height: 0,
+        fallback: file_name.to_owned(),
+    };
+    let metrics = ConversationMetrics::for_view(panel_width, 1.0, crate::theme::ResolvedTheme::Dark);
+    let mut full = ctx.run_ui(raw_input(Vec2::new(panel_width, 400.0)), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
+            let max_width = ui.available_width();
+            let _ = paint_unknown_embed_with_policy(
+                ui,
+                BlockId::new(1),
+                &embed,
+                "pdf",
+                max_width,
+                &metrics,
+                EmbedOpenPolicy::Local,
+            );
+        });
+    });
+    full.textures_delta.clear();
+    let open = *find_open_rects(&full.shapes).first().expect("Open must be painted");
+    let prefix: String = file_name.chars().take(8).collect();
+    let mut name = None;
+    // The card frame is the smallest painted rectangle with the card fill.
+    let mut card: Option<Rect> = None;
+    let mut stack: Vec<&Shape> = full.shapes.iter().map(|s| &s.shape).collect();
+    while let Some(shape) = stack.pop() {
+        match shape {
+            Shape::Text(text) if text.galley.text().starts_with(&prefix) => {
+                name = Some((text.visual_bounding_rect(), text.galley.elided));
+            }
+            Shape::Rect(rect)
+                if rect.fill == crate::theme::PANEL_BG_ALT()
+                    && card.is_none_or(|known| rect.rect.area() < known.area()) =>
+            {
+                card = Some(rect.rect);
+            }
+            Shape::Vec(children) => stack.extend(children.iter()),
+            _ => {}
+        }
+    }
+    let card = card.expect("the card frame must be painted");
+    let (name, name_elided) = name.expect("the file name must be painted");
+    FileCardRects {
+        card,
+        name,
+        name_elided,
+        open,
+    }
+}
+
+/// A name that is wider than the card ends with an ellipsis. **Open** stays whole in the card.
+#[test]
+fn long_file_name_is_elided_and_open_stays_whole_in_the_card() {
+    let ctx = setup_ctx();
+    let long_name = format!("{}notes1.pdf", "tide-pool-".repeat(11));
+    assert_eq!(long_name.chars().count(), 120);
+
+    for panel_width in [380.0_f32, 620.0, 900.0] {
+        let rects = paint_file_card(&ctx, &long_name, panel_width);
+        assert!(
+            rects.card.width() <= panel_width,
+            "the card must stay in the {panel_width} pt panel, got {:?}",
+            rects.card
+        );
+        assert!(
+            rects.card.contains_rect(rects.open),
+            "Open {:?} must be fully in the card {:?} at {panel_width} pt",
+            rects.open,
+            rects.card
+        );
+        assert!(
+            rects.card.contains_rect(rects.name),
+            "the name {:?} must be in the card {:?} at {panel_width} pt",
+            rects.name,
+            rects.card
+        );
+        assert!(
+            rects.name.max.x <= rects.open.min.x,
+            "the name {:?} must end before Open {:?} at {panel_width} pt",
+            rects.name,
+            rects.open
+        );
+        assert!(rects.name_elided, "the long name must be elided at {panel_width} pt");
+    }
+}
+
+/// A name that fits is painted in full, at the left edge, with **Open** at the right edge.
+#[test]
+fn short_file_name_is_not_elided_and_keeps_its_place() {
+    let ctx = setup_ctx();
+    for panel_width in [380.0_f32, 620.0, 900.0] {
+        let rects = paint_file_card(&ctx, "harbour-notes.pdf", panel_width);
+        assert!(
+            !rects.name_elided,
+            "a short name must not be elided at {panel_width} pt"
+        );
+        assert!(rects.card.contains_rect(rects.open) && rects.card.contains_rect(rects.name));
+        // The inner margin is 12 pt times the zoom of the metrics, the same on the two sides.
+        let left_gap = rects.name.min.x - rects.card.min.x;
+        let right_gap = rects.card.max.x - rects.open.max.x;
+        assert!(
+            (10.0..=20.0).contains(&left_gap),
+            "the name must start at the left padding, got {left_gap} at {panel_width} pt"
+        );
+        assert!(
+            (left_gap - right_gap).abs() <= 1.5,
+            "Open must end at the right padding, got {right_gap} against {left_gap} at {panel_width} pt"
+        );
+        assert!(
+            (rects.name.center().y - rects.open.center().y).abs() <= 2.0,
+            "the name and Open must stay on one line"
+        );
+    }
+}
+
 fn click_point(
     ctx: &Context,
     fixture: &ThreeEmbedFixture,

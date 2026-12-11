@@ -1055,6 +1055,13 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      active link), shows `"This file is on the home device"` on hover and in
      assistive text, and clicking **Open** or the picture body opens nothing.
      On the local panel, **Open** stays active and opens the resolved file.
+  4. On a local panel, show a file row for a file with a name of 120
+     characters. Set the panel width to approximately 380 pt, 620 pt, and
+     900 pt. Hover over the name.
+     Result: at each width, **Open** is fully in the card and the name does not
+     overlap it. The name is on one line and ends with an ellipsis. The hover
+     text shows the full name. A file row with a short name shows the full name
+     at the left and **Open** at the right, as before.
 
 ### 6.6 Performance
 

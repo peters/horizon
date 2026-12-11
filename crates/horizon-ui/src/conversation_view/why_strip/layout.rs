@@ -707,7 +707,7 @@ fn asked_you_job(
     job
 }
 
-pub(super) fn single_line_elide_job(
+pub(in crate::conversation_view) fn single_line_elide_job(
     text: &str,
     max_width: f32,
     font: &FontId,

@@ -16,8 +16,9 @@ use horizon_core::picture::valid_picture_dims;
 use crate::theme;
 
 use super::style::{self, ConversationMetrics};
+use super::why_strip::single_line_elide_job;
 use super::{ConversationAction, EmbedPainter, exact_clicked, exact_hovered};
-use crate::mono_text::paint_mono_label;
+use crate::mono_text::{paint_mono_galley, paint_mono_label};
 
 /// Maximum number of characters shown for an embed file name or fallback label.
 pub const MAX_EMBED_DISPLAY_TEXT_CHARS: usize = 120;
@@ -779,7 +780,7 @@ pub fn paint_unknown_embed_with_policy(
             } else {
                 format!("{file_name} · {fallback}")
             };
-            let _ = paint_mono_label(ui, label, FontId::monospace(12.0 * metrics.zoom), theme::FG_SOFT());
+            // **Open** takes its width first, so that a long name cannot push it out of the card.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if embed_open_button(ui, FontId::proportional(12.0 * metrics.zoom), open_policy) {
                     action = Some(ConversationAction::EmbedOpenRequested {
@@ -787,10 +788,26 @@ pub fn paint_unknown_embed_with_policy(
                         asset: embed.asset.clone(),
                     });
                 }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    paint_elided_mono_label(ui, &label, &FontId::monospace(12.0 * metrics.zoom), theme::FG_SOFT());
+                });
             });
         });
     });
     action
+}
+
+/// Paint `text` on one line in the width that stays in `ui`. A text that does not fit ends with
+/// an ellipsis and shows the full text on hover.
+fn paint_elided_mono_label(ui: &mut Ui, text: &str, font: &FontId, color: Color32) {
+    let job = single_line_elide_job(text, ui.available_width().max(0.0), font, color);
+    let galley = ui.painter().layout_job(job);
+    let elided = galley.elided;
+    let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::hover());
+    let _ = paint_mono_galley(ui, rect.min, galley, color);
+    if elided {
+        let _ = response.on_hover_text(text);
+    }
 }
 
 fn embed_open_button(ui: &mut Ui, font: FontId, policy: EmbedOpenPolicy) -> bool {
