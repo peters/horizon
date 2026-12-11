@@ -427,6 +427,38 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   `https` link on the second wrapped row at each automatic body size (15, 16,
   17 and 18 points). Result: the underline sits 3 to 4.5 points below the text
   baseline on both the first row and the second row.
+- **CV-76** Do the checks of the session plan in the why strip:
+  1. Start the candidate binary on an isolated desktop with a synthetic agent
+     session.
+  2. Print a first person message and an agent reply with a lane line that opens
+     a title and a five-step plan.
+  3. Print three more turns with lane lines that mark steps done and working,
+     include one nonexistent step number, and include one long lane line that
+     wraps over three terminal rows without a leading `|` or `- `.
+  4. Print one more turn with `needs_you` and a `waits:` text.
+  5. Examine the closed strip and the open sheet at panel widths 476, 820, and
+     1,600 points in dark and light themes.
+     Result: the closed strip shows five ticks, the `<done> of 5` count, the
+     accent `Needs you` label, the elided waits text, and the accent left edge
+     without overlap at 476 points. The nonexistent step number causes no extra
+     tick or error. The open sheet shows one column (Why, Plan, Earlier) at 476
+     points and two columns (Why and Earlier on the left, `PLAN` on the right)
+     at 820 and 1,600 points, with vector green check marks for done steps, the
+     active step highlight and pill, and the `NOW` box.
+  6. Send a person message through the composer while the agent prints no new
+     lane line.
+     Result: the state word leaves the closed strip and the `NOW` box leaves
+     the open sheet, while the ticks and count stay.
+  7. Print an agent reply with a new `plan:` line that has a different step
+     count.
+     Result: the ticks and count update to the new plan.
+  8. Turn `features.conversation_why_strip` off in the private settings store
+     and restart the candidate binary.
+     Result: the strip row does not show.
+  9. Run `cargo nextest run --locked -p horizon-ui -- why_strip conversation_why`.
+     Result: all tests pass, including all five state words, drop order at 476,
+     380, and 300 points, contrast ratios in both themes, keyboard order, ten
+     steps scroll, and zero idle layout rebuilds or repaint requests.
 - **CV-26** Select text from one block into the next and copy it. Click
   **Copy** on a code block. Result: the clipboard has the selected text, then
   the code only.

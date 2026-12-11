@@ -607,10 +607,31 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   show no link style and do nothing. Strip and sheet galleys cache by summary
   revision, width, zoom, theme, and font atlas epoch so hover and idle frames
   do zero text layout and request zero repaints.
-- **Part 1 limits.** The strip shows the words and active-question summary
-  only. Plan progress ticks, clock timestamps, and a live `Now` line are not
-  part of this step, and older messages outside the loaded document may be
-  `NotLoaded`.
+- **Plan, ticks, and live state (`why_strip/plan.rs`, `CONV-72`).** When
+  `WhySummary::lane` is present, the closed strip adds plan progress ticks
+  (`16 x 5` pt segments, radius `2.5`, gap `3`, scaled by zoom, capped at
+  `110` pt with segment width at least `6` pt), a mono `<done> of <steps>`
+  count, the sentence-case semibold state word (`Working`, `Needs you` in
+  accent, `Waiting`, `Parked`, `Done`), and single-line elided `now_text()`.
+  A live permission prompt shows `Asked you` and keeps ticks and count; a stale
+  lane (`fresh == false`) hides the state word and keeps ticks and count. Fresh
+  `needs_you` uses the accent left edge; fresh `working` or an active agent uses
+  the green left edge. `split_lane_middle_widths` beside `split_middle_widths`
+  keeps at least 40 % of the middle width for the quote and drops right items in
+  strict order: text, count, state word, ticks. The open sheet adds a `PLAN`
+  section with `"from the agent"`, an optional right-aligned elided title,
+  19 pt step circles (`1.5` pt ring; two-line vector green check mark for done),
+  wrapped semibold step text, optional notes, a 10 % accent active-step row with
+  a mono `working` or `waiting` pill, and a `1` pt `NOW` box when fresh. From
+  `700` pt content width, the sheet uses two columns (Why and Earlier on the
+  left, Plan on the right, ratio `1 : 1.15`, gap `30` pt); below `700` pt, it
+  stacks one column in order Why, Plan, Earlier. Plan rows are plain display
+  text (not links and not focus stops), share the same sheet scroll area, cache
+  all galleys in `build_strip_layout` and `build_sheet_layout`, and request zero
+  idle repaints.
+- **Limits.** There are no clock times anywhere, the plan comes only from lane
+  lines that the agent writes, plan rows are not links, and older messages
+  outside the loaded document may be `NotLoaded`.
 
 #### Lane line (`horizon-conversation::lane`)
 
@@ -673,7 +694,6 @@ Rules in `crates/horizon-conversation/src/lane.rs` (`CONV-71`):
   a table or list, so that message gives no lane line. (2) Literal backticks and
   `**` inside a field lose their delimiter characters when the reader parses
   inline styles. (3) `[lane` split across two styled inlines gives no lane line.
-  (4) In this step, no UI reads `WhySummary::lane` yet.
 
 ### 5. An away device gets the same blocks
 
