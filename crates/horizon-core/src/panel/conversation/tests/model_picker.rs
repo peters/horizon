@@ -10,10 +10,12 @@ use horizon_sync_protocol::{AgentEffortOption, AgentModelCatalog, AgentModelOpti
 use crate::agent_work::AgentModelInUse;
 use crate::panel::conversation::composer::PanelAgentState;
 use crate::panel::conversation::model_picker::{
-    MODEL_CHANGE_FAILURE_WINDOW, MODEL_CHANGE_SETTLE_WINDOW, ModelChangeState, ModelPickerRequest, ModelRowAction,
-    ModelSelection, ModelSwitchDecision, ModelSwitchInput, ModelSwitchRefusal, chip_state, current_label,
-    decide_model_switch, effective_selection, effort_choices, main_models, match_current_label,
-    model_switch_state_refusal, model_switch_step_state_allowed, more_models, row_action,
+    MODEL_CATALOG_UNAVAILABLE_REASON, MODEL_CHANGE_FAILURE_WINDOW, MODEL_CHANGE_SETTLE_WINDOW, MODEL_READ_ONLY_REASON,
+    MODEL_UNSUPPORTED_REASON, ModelChangeState, ModelChipClickState, ModelPickerRequest, ModelRowAction,
+    ModelSelection, ModelSwitchDecision, ModelSwitchInput, ModelSwitchRefusal, agent_kind_supports_model_picker,
+    chip_state, current_label, decide_model_switch, effective_selection, effort_choices, main_models,
+    match_current_label, model_chip_click_state, model_switch_state_refusal, model_switch_step_state_allowed,
+    more_models, row_action,
 };
 use crate::sync::SwitchStep;
 
@@ -677,4 +679,66 @@ fn row_action_and_effective_selection_cover_unknown_known_pending_done_and_faile
     )
     .expect("chip");
     assert!(!chip_after_fail.is_failed);
+}
+
+#[test]
+fn model_chip_click_state_table_covers_every_agent_kind_state_catalog_and_read_only_cell() {
+    let kinds: [Option<AgentKind>; 8] = [
+        None,
+        Some(AgentKind::Claude),
+        Some(AgentKind::Codex),
+        Some(AgentKind::Agy),
+        Some(AgentKind::OpenCode),
+        Some(AgentKind::KiloCode),
+        Some(AgentKind::Pi),
+        Some(AgentKind::Grok),
+    ];
+
+    let mut open_count = 0usize;
+    let mut disabled_count = 0usize;
+
+    for kind in kinds {
+        for state in all_panel_states() {
+            for card_open in [false, true] {
+                for has_catalog in [false, true] {
+                    for read_only_remote in [false, true] {
+                        let actual = model_chip_click_state(kind, state, card_open, has_catalog, read_only_remote);
+                        let expected = match kind {
+                            None => ModelChipClickState::Disabled(MODEL_UNSUPPORTED_REASON),
+                            Some(k) if !agent_kind_supports_model_picker(k) => {
+                                ModelChipClickState::Disabled(MODEL_UNSUPPORTED_REASON)
+                            }
+                            Some(_) if read_only_remote => ModelChipClickState::Disabled(MODEL_READ_ONLY_REASON),
+                            Some(_) => {
+                                if let Some(refusal) = model_switch_state_refusal(state, card_open) {
+                                    ModelChipClickState::Disabled(refusal.message())
+                                } else if !has_catalog {
+                                    ModelChipClickState::Disabled(MODEL_CATALOG_UNAVAILABLE_REASON)
+                                } else {
+                                    ModelChipClickState::CanOpen
+                                }
+                            }
+                        };
+                        assert_eq!(
+                            actual, expected,
+                            "mismatch for kind={kind:?} state={state:?} card_open={card_open} has_catalog={has_catalog} read_only={read_only_remote}"
+                        );
+                        match actual {
+                            ModelChipClickState::CanOpen => open_count += 1,
+                            ModelChipClickState::Disabled(reason) => {
+                                assert!(!reason.is_empty());
+                                disabled_count += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    assert_eq!(
+        open_count, 3,
+        "only Claude, Codex, and Agy when WaitingForInput + !card_open + has_catalog + !read_only may open"
+    );
+    assert!(disabled_count > 0);
 }

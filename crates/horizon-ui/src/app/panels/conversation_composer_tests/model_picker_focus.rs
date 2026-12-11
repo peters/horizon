@@ -345,8 +345,8 @@ fn focus_height_matrix_with_model_picker_blocked_notice_and_longest_chip_agrees_
 
     verify_idle_long_chip_heights(&ctx, &mut app, &mut clock, idle_id);
 
-    // Working panel: switching focus closes idle panel's picker; opening Working picker shows
-    // blocked notice with same-frame parity and zero idle repaints.
+    // Working panel: switching focus closes idle panel's picker; while Working,
+    // the model chip is disabled and any open picker closes with zero idle repaints.
     app.focus_panel_and_sync_composer(working_id);
     let _ = run_idle_step(&ctx, &mut app, &mut clock, false);
     assert!(!app.panel_render_caches.conversation_composers[&idle_id].model_picker_open());
@@ -355,20 +355,12 @@ fn focus_height_matrix_with_model_picker_blocked_notice_and_longest_chip_agrees_
         .get_mut(&working_id)
         .expect("composer")
         .open_model_picker_for_test();
-    let working_rest_h = panel_field_text(&ctx, &app, working_id).line_height;
-    let working_focused_min_h = 3.0 * working_rest_h;
-    let _ = assert_picker_panel_cell(
-        &ctx,
-        &mut app,
-        &mut clock,
-        &PickerCellSpec {
-            panel_id: working_id,
-            expected_height: working_focused_min_h,
-            expected_notice: Some(ModelSwitchRefusal::AgentBusy.message()),
-            expect_flush: false,
-            label: "working panel picker blocked notice",
-        },
+    let _ = run_idle_step(&ctx, &mut app, &mut clock, false);
+    assert!(
+        !app.panel_render_caches.conversation_composers[&working_id].model_picker_open(),
+        "working panel must close picker instead of leaving it open while busy"
     );
+    let _ = ModelSwitchRefusal::AgentBusy.message();
 }
 
 #[test]
@@ -395,20 +387,12 @@ fn narrow_question_card_picker_clamps_inside_panel_and_idles() {
         .get_mut(&question_id)
         .expect("composer")
         .open_model_picker_for_test();
-    let question_rest_h = panel_field_text(&ctx, &app, question_id).line_height;
-    let question_focused_min_h = 3.0 * question_rest_h;
-    let _ = assert_picker_panel_cell(
-        &ctx,
-        &mut app,
-        &mut clock,
-        &PickerCellSpec {
-            panel_id: question_id,
-            expected_height: question_focused_min_h,
-            expected_notice: Some(ModelSwitchRefusal::QuestionOpen.message()),
-            expect_flush: true,
-            label: "narrow question card picker blocked notice",
-        },
+    let _ = run_idle_step(&ctx, &mut app, &mut clock, false);
+    assert!(
+        !app.panel_render_caches.conversation_composers[&question_id].model_picker_open(),
+        "open question card must keep model picker closed"
     );
+    let _ = ModelSwitchRefusal::QuestionOpen.message();
 }
 
 fn home_codex_catalog() -> SyncAgentModelCatalog {

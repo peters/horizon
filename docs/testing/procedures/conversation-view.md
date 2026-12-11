@@ -639,16 +639,18 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: The picker closes, the draft stays, and the agent receives zero bytes.
   6. Click the model chip and select a different model or effort level.
      Result: The agent switches model in its own status line and next reply, the chip updates, the draft stays, keyboard focus returns to the composer, and Claude Code keeps its saved default in `settings.json`.
-  7. Start a turn so the agent works, and click the model chip.
-     Result: The picker opens with a refusal reason. `Esc` closes the picker with zero bytes sent and does not stop the turn. A model choice refuses with zero bytes sent.
-  8. Open a permission or question card, click the model chip, and select a model.
-     Result: The picker shows a refusal reason, sends zero bytes, and leaves the card open.
+  7. Start a turn so the agent works, hover and click the model chip.
+     Result: The chip is drawn disabled with a plain reason on hover, clicking it does nothing, and the agent gets zero bytes.
+  8. Open a permission or question card, hover and click the model chip.
+     Result: The chip is drawn disabled with a plain reason on hover, clicking it does nothing, the card stays open, and the agent gets zero bytes.
   9. Select a model that the agent refuses.
      Result: The composer shows the refusal error, the chip recovers to the active model, the draft stays, and saved defaults stay unchanged.
   10. Resize the panel narrow, pan it near the window edge, click the model chip, and open and close the picker ten times quickly.
       Result: The picker paints on top of the panel inside the panel and window bounds, sends zero bytes, and keeps focus and draft in the composer.
   11. Remove focus from an empty composer so the field is 1 line tall, and click the model chip. Close the picker, type 8 lines with `Shift+Enter`, and click the model chip again.
       Result: The field height stays steady with no jump when the picker opens, navigates, and closes. The picker anchors to the chip above the composer field without covering the caret line, clamps inside the panel, and runs zero idle repaints while open.
+  12. Repeat steps 1, 2, and 6 on an away panel of a paired home (Claude Code and Codex).
+      Result: The chip shows the home model name (never bare `Model` when known), clicking opens Horizon's picker with zero bytes sent, choosing another model sends `SetAgentModelAction` while Conversation view stays in place, and the chip updates to the new model.
 - **CV-36** During a long turn, streaming reply, or tool run in Claude Code and
   in Codex, check the composer with an empty field and with a multi-line draft.
   Result: when empty, the red **Stop** button (with the `Stop (Esc)` tooltip)
@@ -765,11 +767,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      next `Enter`. Press `Enter` again. Result: the byte log records the exact
      bracketed paste and delayed `\r`.
   3. Click the model control chip in the composer row. Result: the chip shows
-     the current model and effort when known (never the word unknown on the
-     chip), and the anchored model picker opens above the chip. Select another
-     model from the picker (or trigger the fallback model command when no
-     catalog is loaded). Result: the byte log records the model switch command
-     and delayed `\r`, and when the agent prints a recorded confirmation line
+     the current model and effort when known (never bare `Model` once known),
+     and opens Horizon's anchored model picker when a catalog is loaded (or
+     stays disabled with a reason and writes zero bytes when no catalog is
+     loaded). Select another model from the picker. Result: the byte log
+     records the model switch command and delayed `\r` while Conversation view
+     stays in place, and when the agent prints a recorded confirmation line
      (for example `Set model to Sonnet 5.5 and saved as your default`), banner,
      or live status line, the chip updates to match.
   4. Press `Escape` while the command list is open. Result: the list closes,

@@ -468,6 +468,8 @@ pub struct ComposerProps<'a> {
     pub model_selection: Option<&'a ModelSelection>,
     /// Whether a model change is currently in flight for this panel.
     pub model_change_pending: bool,
+    /// Whether this panel is a read-only away mirror that cannot change models.
+    pub model_read_only: bool,
     /// Active question card shown above the composer when [`Self::agent_state`] is [`AgentState::Asking`].
     pub question: Option<&'a Question>,
     /// Active permission or approval prompt shown above the composer when present.
@@ -518,6 +520,7 @@ impl<'a> ComposerProps<'a> {
             model_catalog: None,
             model_selection: None,
             model_change_pending: false,
+            model_read_only: false,
             question: None,
             permission_prompt: None,
             pasted_image: None,

@@ -566,6 +566,7 @@ pub(super) struct ActionRowProps<'a> {
     pub(super) model_supported: bool,
     pub(super) model_enabled: bool,
     pub(super) model_muted: bool,
+    pub(super) model_disabled_reason: Option<&'a str>,
     pub(super) hint: Option<&'a str>,
 }
 
@@ -730,6 +731,7 @@ fn show_action_row_model_chip(ui: &mut Ui, props: &ActionRowProps<'_>) -> Option
             clickable: props.model_supported,
             enabled: props.model_enabled,
             muted: props.model_muted,
+            disabled_reason: props.model_disabled_reason,
             reserve_two_right_buttons: props.agent_state == AgentState::Working && props.has_draft,
         },
     ))
@@ -956,40 +958,36 @@ pub(super) fn show_stopped_draft_banner(
     } else {
         "Dismiss banner (prompt remains in history)"
     };
-    let frame = egui::Frame::new()
+    egui::Frame::new()
         .fill(theme::BG_ELEVATED())
         .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
         .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(10, 6));
-    frame.show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            ui.label(RichText::new(label).size(12.0).color(theme::FG_SOFT()));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let dismiss_resp = ui
-                    .add_enabled(
-                        enabled,
-                        egui::Button::new(RichText::new("Dismiss").size(11.5).color(theme::FG_DIM())).frame(false),
-                    )
-                    .on_hover_text(dismiss_tooltip);
-                if dismiss_resp.clicked() {
-                    action = StoppedDraftBannerAction::Dismiss;
-                }
-                if ui
-                    .add_enabled(
-                        enabled,
+        .inner_margin(Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.label(RichText::new(label).size(12.0).color(theme::FG_SOFT()));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let dismiss_btn =
+                        egui::Button::new(RichText::new("Dismiss").size(11.5).color(theme::FG_DIM())).frame(false);
+                    if ui
+                        .add_enabled(enabled, dismiss_btn)
+                        .on_hover_text(dismiss_tooltip)
+                        .clicked()
+                    {
+                        action = StoppedDraftBannerAction::Dismiss;
+                    }
+                    let swap_btn =
                         egui::Button::new(RichText::new("Swap into draft").size(11.5).color(theme::ACCENT()))
-                            .frame(false),
-                    )
-                    .clicked()
-                {
-                    action = StoppedDraftBannerAction::Swap;
-                }
+                            .frame(false);
+                    if ui.add_enabled(enabled, swap_btn).clicked() {
+                        action = StoppedDraftBannerAction::Swap;
+                    }
+                });
             });
         });
-    });
     action
 }
 

@@ -74,6 +74,8 @@ pub(super) struct ConversationBodyContext<'a> {
     pub(super) model_catalog: Option<SyncAgentModelCatalog>,
     pub(super) model_in_use: Option<AgentModelInUse>,
     pub(super) model_change: Option<ModelChangeState>,
+    pub(super) model_read_only: bool,
+    pub(super) remote_exited: Option<bool>,
     pub(super) worker: &'a ConversationWorker,
     pub(super) image_caches: &'a mut HashMap<PanelId, PanelConversationImageCache>,
     pub(super) image_worker: &'a ConversationImageWorker,
@@ -165,6 +167,8 @@ pub(super) fn show_panel_body_contents(
                     conv.model_catalog.as_ref(),
                     conv.model_in_use.as_ref(),
                     conv.model_change.as_ref(),
+                    conv.model_read_only,
+                    conv.remote_exited,
                     conv.worker,
                     conv.image_caches,
                     conv.image_worker,
@@ -400,19 +404,26 @@ impl HorizonApp {
                                 (panel.effective_view(true) == PanelView::Conversation).then(|| {
                                     let is_local = remote_sync_key.is_none();
                                     let local_node_id = is_local.then(|| self.template_config.sync.effective_node_id());
-                                    let model_catalog = is_local
-                                        .then(|| self.sync.agent_model_catalog(Config::to_sync_panel_kind(panel.kind)))
-                                        .flatten();
-                                    let model_in_use = is_local
-                                        .then(|| {
-                                            self.attention
-                                                .git_facts(&panel.local_id)
-                                                .and_then(|facts| facts.model_in_use.clone())
-                                        })
-                                        .flatten();
-                                    let model_change = is_local
-                                        .then(|| self.sync.local_model_changes.get(&panel_id).cloned())
-                                        .flatten();
+                                    let sync_kind = Config::to_sync_panel_kind(panel.kind);
+                                    let model_catalog = if let Some((node_id, _)) = remote_sync_key.as_ref() {
+                                        self.sync.remote_agent_model_catalog(node_id, sync_kind)
+                                    } else {
+                                        self.sync.agent_model_catalog(sync_kind)
+                                    };
+                                    let model_in_use = if is_local {
+                                        self.attention
+                                            .git_facts(&panel.local_id)
+                                            .and_then(|facts| facts.model_in_use.clone())
+                                    } else {
+                                        self.sync.remote_model_in_use(panel_id)
+                                    };
+                                    let model_change = self.sync.local_model_changes.get(&panel_id).cloned();
+                                    let model_read_only = remote_sync_key
+                                        .as_ref()
+                                        .is_some_and(|(node_id, _)| self.sync.is_remote_model_read_only(node_id));
+                                    let remote_exited = remote_sync_key
+                                        .as_ref()
+                                        .map(|_| self.sync.remote_state(panel_id).is_some_and(|remote| remote.exited));
                                     ConversationBodyContext {
                                         view: self
                                             .panel_render_caches
@@ -429,6 +440,8 @@ impl HorizonApp {
                                         model_catalog,
                                         model_in_use,
                                         model_change,
+                                        model_read_only,
+                                        remote_exited,
                                         worker: &self.conversation_worker,
                                         image_caches: conversation_image_caches,
                                         image_worker: conversation_image_worker,

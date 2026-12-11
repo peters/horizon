@@ -741,54 +741,27 @@ fn open_model_picker_and_picked_commands_replay_through_total_write_rule_per_kin
     let perm_state = derive_agent_state(Some(&perm_doc), true, false);
     assert!(!perm_state.allows_slash_popup());
 
-    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy] {
-        let outcome = plan_composer_action(
-            &ComposerAction::OpenModelPicker,
-            kind,
-            PanelAgentState::WaitingForInput,
-            true,
-        );
-        let ComposerWriteOutcome::Write(plan) = outcome else {
-            panic!("{kind:?} must emit /model write plan when WaitingForInput");
-        };
-        assert_eq!(plan.initial, b"\x1b[200~/model\x1b[201~");
-        let follow = plan.follow_up.expect("delayed Enter");
-        assert_eq!(follow.bytes, b"\r");
-
-        // Plain (non-bracketed-paste) terminal sends raw `/model` + delayed `\r`.
-        let unbracketed = plan_composer_action(
-            &ComposerAction::OpenModelPicker,
-            kind,
-            PanelAgentState::WaitingForInput,
-            false,
-        );
-        let ComposerWriteOutcome::Write(unbracketed_plan) = unbracketed else {
-            panic!("{kind:?} must emit /model write plan when bp=false");
-        };
-        assert_eq!(unbracketed_plan.initial, b"/model");
-        assert!(unbracketed_plan.follow_up.is_some());
-
-        // Refused with zero bytes while working or while a permission prompt is open.
-        assert_eq!(
-            plan_composer_action(&ComposerAction::OpenModelPicker, kind, PanelAgentState::Working, true),
-            ComposerWriteOutcome::Refused(ComposerError::AgentBusy)
-        );
-        assert_eq!(
-            plan_composer_action(&ComposerAction::OpenModelPicker, kind, perm_state, true),
-            ComposerWriteOutcome::Refused(ComposerError::PermissionRequiresChoice)
-        );
-    }
-
-    for kind in [AgentKind::OpenCode, AgentKind::KiloCode, AgentKind::Pi, AgentKind::Grok] {
-        assert_eq!(
-            plan_composer_action(
-                &ComposerAction::OpenModelPicker,
-                kind,
-                PanelAgentState::WaitingForInput,
-                true,
-            ),
-            ComposerWriteOutcome::NoWrite
-        );
+    for kind in [
+        AgentKind::Claude,
+        AgentKind::Codex,
+        AgentKind::Agy,
+        AgentKind::OpenCode,
+        AgentKind::KiloCode,
+        AgentKind::Pi,
+        AgentKind::Grok,
+    ] {
+        for (state, bp) in [
+            (PanelAgentState::WaitingForInput, true),
+            (PanelAgentState::WaitingForInput, false),
+            (PanelAgentState::Working, true),
+            (perm_state, true),
+        ] {
+            assert_eq!(
+                plan_composer_action(&ComposerAction::OpenModelPicker, kind, state, bp),
+                ComposerWriteOutcome::NoWrite,
+                "OpenModelPicker({kind:?}, {state:?}, bp={bp}) must never write to the PTY"
+            );
+        }
     }
 
     // Picked slash command per kind with recorded commands replays exact bytes,

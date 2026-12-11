@@ -582,9 +582,9 @@ fn zero_idle_repaints_with_picker_closed_and_open_and_longest_chip_keeps_height_
         assert_eq!(h.composer.line_measure_count(), measures_before);
     }
 
-    // 2. Picker open on focused 3-line field with longest chip text AND blocked notice (Working):
+    // 2. Picker open on focused 3-line field with longest chip text (Idle):
     //    same-frame parity + 0 idle repaints even when viewport_focused == true.
-    props.agent_state = AgentState::Working;
+    props.agent_state = AgentState::Idle;
     h.composer.request_focus();
     let focused_wide = h.settle(viewport, wide_panel, &mut props);
     assert!((focused_wide.actual_reserved - focused_wide.reserved_h).abs() < 0.5);

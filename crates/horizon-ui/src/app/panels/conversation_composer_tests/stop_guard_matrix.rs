@@ -385,6 +385,21 @@ fn dispatch_model_picker_open_cell(
         composer.release_focus(ctx);
     }
     let _ = frame(ctx, app, Vec::new());
+    let live_state = app.live_panel_agent_state(panel_id, crate::terminal_widget::stop_guard_now(ctx));
+    let picker_can_open = panel_kind
+        .conversation_agent_kind()
+        .is_some_and(horizon_core::agent_kind_supports_model_picker)
+        && live_state == Some(PanelAgentState::WaitingForInput);
+    if !picker_can_open {
+        assert!(
+            !app.panel_render_caches
+                .conversation_composers
+                .get(&panel_id)
+                .is_some_and(crate::conversation_composer::ComposerWidgetState::model_picker_open),
+            "model picker must stay closed for unsupported kind or non-idle state ({panel_kind:?}, {live_state:?})"
+        );
+        return;
+    }
     assert!(
         app.panel_render_caches
             .conversation_composers

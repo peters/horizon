@@ -402,6 +402,7 @@ impl HorizonApp {
         }
         let mut changed = self.reconcile_away_fit_outcomes(&recs);
         changed |= self.drive_mirror_engine_switches(&recs, now);
+        changed |= self.reconcile_away_model_switches(&recs, now);
         if let Some(sum) = sum_opt {
             self.sync.cursors.2 = Some(now);
             let att_before = self.sync.remote_attention_version();

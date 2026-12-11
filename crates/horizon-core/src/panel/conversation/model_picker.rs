@@ -40,6 +40,79 @@ pub const MODEL_CHANGE_FAILURE_WINDOW: Duration = Duration::from_secs(4);
 pub const MAX_MODEL_LABEL_MATCH_CHARS: usize = 512;
 /// Maximum Unicode scalar values inspected or formatted from a catalog label or effort name.
 pub const MAX_CATALOG_LABEL_CHARS: usize = MAX_LABEL_CHARS;
+/// Hover reason shown when the model catalog has not loaded yet.
+pub const MODEL_CATALOG_UNAVAILABLE_REASON: &str = "Model list is not ready yet.";
+/// Hover reason shown when an away device has view-only access.
+pub const MODEL_READ_ONLY_REASON: &str = "View-only access; cannot change the model.";
+/// Hover reason shown for agent kinds that do not support Horizon's model picker.
+pub const MODEL_UNSUPPORTED_REASON: &str = "Current model (use Terminal view to change)";
+
+/// Outcome of clicking the composer model chip: one total function of composer state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ModelChipClickState {
+    /// Horizon's anchored model picker can open on click (zero PTY bytes).
+    CanOpen,
+    /// The chip is drawn disabled with a plain hover reason and click does nothing.
+    Disabled(&'static str),
+}
+
+impl ModelChipClickState {
+    /// Whether clicking the chip opens Horizon's model picker.
+    #[must_use]
+    pub const fn can_open(self) -> bool {
+        matches!(self, Self::CanOpen)
+    }
+
+    /// Plain hover reason when disabled, or `None` when the picker can open.
+    #[must_use]
+    pub const fn disabled_reason(self) -> Option<&'static str> {
+        match self {
+            Self::CanOpen => None,
+            Self::Disabled(reason) => Some(reason),
+        }
+    }
+}
+
+/// Whether `kind` supports Horizon's catalog-backed model picker.
+#[must_use]
+pub const fn agent_kind_supports_model_picker(kind: AgentKind) -> bool {
+    match kind {
+        AgentKind::Claude | AgentKind::Codex | AgentKind::Agy => true,
+        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => false,
+    }
+}
+
+/// Pure total decision for whether the composer model chip can open Horizon's
+/// model picker or must be drawn disabled with a plain reason.
+///
+/// Clicking the chip never writes `/model` to the PTY as a fallback; when the
+/// picker cannot open (unsupported kind, read-only away role, busy/blocked/ended
+/// state, or missing catalog), the chip is disabled and click does nothing.
+#[must_use]
+pub const fn model_chip_click_state(
+    kind: Option<AgentKind>,
+    state: PanelAgentState,
+    card_open: bool,
+    has_catalog: bool,
+    read_only_remote: bool,
+) -> ModelChipClickState {
+    let Some(kind) = kind else {
+        return ModelChipClickState::Disabled(MODEL_UNSUPPORTED_REASON);
+    };
+    if !agent_kind_supports_model_picker(kind) {
+        return ModelChipClickState::Disabled(MODEL_UNSUPPORTED_REASON);
+    }
+    if read_only_remote {
+        return ModelChipClickState::Disabled(MODEL_READ_ONLY_REASON);
+    }
+    if let Some(refusal) = model_switch_state_refusal(state, card_open) {
+        return ModelChipClickState::Disabled(refusal.message());
+    }
+    if !has_catalog {
+        return ModelChipClickState::Disabled(MODEL_CATALOG_UNAVAILABLE_REASON);
+    }
+    ModelChipClickState::CanOpen
+}
 
 /// Requested model, effort, catalog, and panel runtime context for
 /// [`decide_model_switch`].

@@ -532,6 +532,21 @@ impl HorizonApp {
         clearing_stopped: bool,
         now: Instant,
     ) {
+        if let Some((node_id, remote_panel_id)) = self.sync.remote_panel_key(panel_id) {
+            self.execute_remote_select_model_action(
+                ctx,
+                panel_id,
+                &node_id,
+                &remote_panel_id,
+                kind,
+                agent_state,
+                model_id,
+                effort,
+                current_doc,
+                now,
+            );
+            return;
+        }
         let Some((panel_kind, local_id, screen_label)) = self.board.panel(panel_id).map(|panel| {
             (
                 panel.kind,

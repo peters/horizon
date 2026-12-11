@@ -109,6 +109,8 @@ pub(super) fn show_conversation_body(
     model_catalog: Option<&SyncAgentModelCatalog>,
     model_in_use: Option<&AgentModelInUse>,
     model_change: Option<&ModelChangeState>,
+    model_read_only: bool,
+    remote_exited: Option<bool>,
     worker: &ConversationWorker,
     image_caches: &mut HashMap<PanelId, PanelConversationImageCache>,
     image_worker: &ConversationImageWorker,
@@ -153,12 +155,30 @@ pub(super) fn show_conversation_body(
     let body_rect = ui.available_rect_before_wrap();
     let clicked = pointer_interactive && primary_press_inside(ui, body_rect);
 
-    let raw_agent_state = derive_agent_state_with_status(
-        Some(&doc),
-        panel.conversation().is_process_alive(),
-        panel.conversation().is_alternate_screen(),
-        panel.agent_status(),
-    );
+    let process_alive = if is_remote {
+        !remote_exited.unwrap_or(false)
+    } else {
+        panel.conversation().is_process_alive()
+    };
+    let alternate_screen = if is_remote {
+        panel
+            .terminal()
+            .is_some_and(|t| t.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN))
+    } else {
+        panel.conversation().is_alternate_screen()
+    };
+    let raw_agent_state =
+        derive_agent_state_with_status(Some(&doc), process_alive, alternate_screen, panel.agent_status());
+    let model_change_pending = model_change.is_some_and(ModelChangeState::is_pending);
+    let raw_agent_state = if model_change_pending
+        && matches!(
+            raw_agent_state,
+            PanelAgentState::OverlayOpen | PanelAgentState::PermissionOpen(_)
+        ) {
+        PanelAgentState::WaitingForInput
+    } else {
+        raw_agent_state
+    };
     let now = stop_guard_now(ui.ctx());
     let agent_state = panel.stop_guard().effective_agent_state(
         raw_agent_state,
@@ -170,7 +190,9 @@ pub(super) fn show_conversation_body(
         ui.ctx().request_repaint_after(due.saturating_duration_since(now));
     }
     let question = active_question(Some(&doc)).cloned();
-    let permission_prompt = active_permission(Some(&doc)).cloned();
+    let permission_prompt = (!model_change_pending)
+        .then(|| active_permission(Some(&doc)).cloned())
+        .flatten();
 
     let composer_active = is_focused && interactive;
     let composer_enabled = agent_state.is_live();
@@ -375,6 +397,7 @@ pub(super) fn show_conversation_body(
             model_catalog,
             model_in_use,
             model_change,
+            model_read_only,
             question: question.as_ref(),
             permission_prompt: permission_prompt.as_ref(),
             file_drop_hovered,

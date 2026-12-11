@@ -796,10 +796,13 @@ until validated.
   draft, and restores Claude Code (`settings.json` keys `model`,
   `modelSettings`, `effortLevel`) and Agy defaults off the UI thread so
   switches stay session-only. Pressing `Esc` or clicking outside closes the
-  popup without writing to the PTY or interrupting a working turn. When no
-  catalog is loaded, clicking the chip sends only the static `/model` command
-  through `plan_composer_action_with_prompt` and the checked delayed-write
-  state machine. Stated limit: a catalog entry whose identifier passes syntax
+  popup without writing to the PTY. Away panels read `BoardSummary.agent_models`
+  and `PanelSummary.agent_model` / `agent_effort` and send `SetAgentModelAction`
+  to the home. One pure total function (`model_chip_click_state`) governs chip
+  clicks: when no catalog is loaded or the panel is busy, blocked, read-only, or
+  ended, the chip is drawn disabled with a reason and writes zero bytes
+  (`OpenModelPicker` always emits `NoWrite`; Horizon never types `/model` as a
+  side effect of opening the picker). Stated limit: a catalog entry whose identifier passes syntax
   validation can still be rejected at runtime by the agent program; Horizon
   surfaces the refusal when confirmation does not arrive, restores saved
   defaults, and leaves the session usable.

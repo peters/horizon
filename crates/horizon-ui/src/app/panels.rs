@@ -268,9 +268,26 @@ impl HorizonApp {
                 let attention = self.panel_attention_of(panel);
                 let insets = self.panel_body_insets(panel);
                 let is_local_waiting = !self.sync.is_mirror_panel(panel.id) && attention == Attention::NeedsYou;
-                let view_toggle = self
-                    .panel_has_row2(panel)
-                    .then(|| (panel.effective_view(true), panel.conversation().fallback_reason()));
+                let view_toggle = self.panel_has_row2(panel).then(|| {
+                    let fallback = if let Some((node_id, remote_panel_id)) = self.sync.remote_panel_key(panel.id) {
+                        self.sync
+                            .subscriber()
+                            .filter(|sub| sub.hub_supports_conversation())
+                            .and_then(|sub| sub.remote_conversation(&node_id, &remote_panel_id))
+                            .and_then(|snap| match snap.status {
+                                horizon_core::sync::RemoteConversationStatus::Document(_) => None,
+                                horizon_core::sync::RemoteConversationStatus::Loading => {
+                                    Some(horizon_core::ConversationFallback::NotBuiltYet)
+                                }
+                                horizon_core::sync::RemoteConversationStatus::Fallback(_) => {
+                                    Some(horizon_core::ConversationFallback::NoConversationForm)
+                                }
+                            })
+                    } else {
+                        panel.conversation().fallback_reason()
+                    };
+                    (panel.effective_view(true), fallback)
+                });
 
                 Some(PanelSnapshot {
                     screen_rect: geometry.screen_rect,
@@ -627,23 +644,26 @@ impl HorizonApp {
                                 (panel.effective_view(true) == PanelView::Conversation).then(|| {
                                     let is_local = remote_sync_key.is_none();
                                     let local_node_id = is_local.then(|| self.template_config.sync.effective_node_id());
-                                    let model_catalog = is_local
-                                        .then(|| {
-                                            self.sync.agent_model_catalog(horizon_core::Config::to_sync_panel_kind(
-                                                panel.kind,
-                                            ))
-                                        })
-                                        .flatten();
-                                    let model_in_use = is_local
-                                        .then(|| {
-                                            self.attention
-                                                .git_facts(&panel.local_id)
-                                                .and_then(|facts| facts.model_in_use.clone())
-                                        })
-                                        .flatten();
-                                    let model_change = is_local
-                                        .then(|| self.sync.local_model_changes.get(&panel_id).cloned())
-                                        .flatten();
+                                    let sync_kind = horizon_core::Config::to_sync_panel_kind(panel.kind);
+                                    let model_catalog = if let Some((node_id, _)) = remote_sync_key.as_ref() {
+                                        self.sync.remote_agent_model_catalog(node_id, sync_kind)
+                                    } else {
+                                        self.sync.agent_model_catalog(sync_kind)
+                                    };
+                                    let model_in_use = if is_local {
+                                        self.attention
+                                            .git_facts(&panel.local_id)
+                                            .and_then(|facts| facts.model_in_use.clone())
+                                    } else {
+                                        self.sync.remote_model_in_use(panel_id)
+                                    };
+                                    let model_change = self.sync.local_model_changes.get(&panel_id).cloned();
+                                    let model_read_only = remote_sync_key
+                                        .as_ref()
+                                        .is_some_and(|(node_id, _)| self.sync.is_remote_model_read_only(node_id));
+                                    let remote_exited = remote_sync_key
+                                        .as_ref()
+                                        .map(|_| self.sync.remote_state(panel_id).is_some_and(|remote| remote.exited));
                                     ConversationBodyContext {
                                         view: conversation_views
                                             .entry(panel_id)
@@ -654,6 +674,8 @@ impl HorizonApp {
                                         model_catalog,
                                         model_in_use,
                                         model_change,
+                                        model_read_only,
+                                        remote_exited,
                                         worker: conversation_worker,
                                         image_caches: conversation_image_caches,
                                         image_worker: conversation_image_worker,

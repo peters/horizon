@@ -14,7 +14,7 @@ use horizon_conversation::{
     AgentInputField, AgentKind, AgentState, AssetRef, BRACKETED_PASTE_END, BRACKETED_PASTE_START, BlockBody,
     ComposerAction, ComposerError, ConversationDocument, DocumentLimits, ForwardedKey, PermissionPrompt,
     PermissionPromptForm, PermissionPromptKind, Question, QuestionCardForm, StatusLine, TerminalWritePlan,
-    model_command_for_agent, plan_submit_bytes,
+    plan_submit_bytes,
 };
 
 use crate::agents::AgentStatus;
@@ -551,43 +551,6 @@ pub fn plan_forwarded_key(key: ForwardedKey, state: PanelAgentState) -> Composer
     }
 }
 
-/// Plan the terminal bytes for opening the agent's own model picker from the
-/// composer model control.
-///
-/// Exhaustive over [`PanelAgentState`]: writes only when `state` is
-/// [`PanelAgentState::WaitingForInput`] and `kind` has a recorded model command
-/// in [`model_command_for_agent`]. Refuses with a typed reason while the agent
-/// is working, showing a question or permission prompt, on the alternate
-/// screen, or exited, and emits [`ComposerWriteOutcome::NoWrite`] for kinds
-/// without a recorded model command.
-#[must_use]
-pub fn plan_model_picker_write(
-    kind: AgentKind,
-    state: PanelAgentState,
-    bracketed_paste_enabled: bool,
-) -> ComposerWriteOutcome {
-    let Some(command) = model_command_for_agent(kind) else {
-        return ComposerWriteOutcome::NoWrite;
-    };
-    match state {
-        PanelAgentState::WaitingForInput => match plan_panel_submit(command, &[], state, bracketed_paste_enabled) {
-            Ok(plan) => ComposerWriteOutcome::Write(plan),
-            Err(err) => ComposerWriteOutcome::Refused(err),
-        },
-        PanelAgentState::Working => ComposerWriteOutcome::Refused(ComposerError::AgentBusy),
-        PanelAgentState::QuestionOpen(_) => ComposerWriteOutcome::Refused(ComposerError::QuestionRequiresChoice),
-        PanelAgentState::PermissionOpen(PermissionPromptForm::Parsed { .. }) => {
-            ComposerWriteOutcome::Refused(ComposerError::PermissionRequiresChoice)
-        }
-        PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown) => {
-            ComposerWriteOutcome::Refused(ComposerError::UnknownPromptRequiresTerminal)
-        }
-        PanelAgentState::OverlayOpen => ComposerWriteOutcome::Refused(ComposerError::OverlayRequiresTerminal),
-        PanelAgentState::Exited => ComposerWriteOutcome::Refused(ComposerError::AgentExited),
-        PanelAgentState::AlternateScreen => ComposerWriteOutcome::Refused(ComposerError::AlternateScreenActive),
-    }
-}
-
 /// Outcome of translating one [`ComposerAction`] into terminal bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ComposerWriteOutcome {
@@ -733,9 +696,9 @@ pub fn plan_composer_action_with_context(
             | PanelAgentState::Exited
             | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
         },
-        ComposerAction::OpenModelPicker => plan_model_picker_write(kind, state, bracketed_paste_enabled),
         ComposerAction::SelectModel { .. } => plan_select_model_outcome(state),
-        ComposerAction::SwitchToTerminal
+        ComposerAction::OpenModelPicker
+        | ComposerAction::SwitchToTerminal
         | ComposerAction::InsertNewline
         | ComposerAction::AttachImage(_)
         | ComposerAction::RemoveAttachment { .. }

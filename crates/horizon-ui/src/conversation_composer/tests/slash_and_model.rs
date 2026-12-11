@@ -216,20 +216,23 @@ fn model_chip_click_emits_open_model_picker_only_for_supported_kinds() {
             &mut state,
             &props,
         );
-        assert_eq!(
-            clicked.actions,
-            vec![ComposerAction::OpenModelPicker],
-            "{kind:?} model chip click must emit OpenModelPicker"
+        assert!(
+            clicked.actions.is_empty(),
+            "{kind:?} model chip without catalog must be disabled and emit zero actions"
+        );
+        assert!(
+            !state.model_picker_open(),
+            "{kind:?} model chip without catalog must not open picker"
         );
 
-        // When no model name is on screen, clickable kinds show the neutral control.
+        // When no model name is on screen and no catalog is loaded, the chip is still disabled.
         let mut neutral_props = ComposerProps::new("model_neutral");
         neutral_props.agent_kind = Some(kind);
         neutral_props.model_label = None;
         let neutral = run_frame(&ctx, RawInput::default(), &mut state, &neutral_props);
         let neutral_rect = neutral
             .model_chip_rect
-            .expect("clickable kind without a visible model must show the neutral control");
+            .expect("supported kind without a visible model must still show the disabled chip");
         let neutral_clicked = run_frame(
             &ctx,
             RawInput {
@@ -239,11 +242,11 @@ fn model_chip_click_emits_open_model_picker_only_for_supported_kinds() {
             &mut state,
             &neutral_props,
         );
-        assert_eq!(
-            neutral_clicked.actions,
-            vec![ComposerAction::OpenModelPicker],
-            "{kind:?} neutral model control click must emit OpenModelPicker"
+        assert!(
+            neutral_clicked.actions.is_empty(),
+            "{kind:?} neutral model control without catalog must emit zero actions"
         );
+        assert!(!state.model_picker_open());
     }
 
     for kind in [AgentKind::OpenCode, AgentKind::KiloCode, AgentKind::Pi, AgentKind::Grok] {

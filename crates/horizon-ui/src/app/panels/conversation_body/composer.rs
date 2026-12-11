@@ -46,6 +46,7 @@ pub(super) struct ComposerShowInput<'a> {
     pub(super) model_catalog: Option<&'a SyncAgentModelCatalog>,
     pub(super) model_in_use: Option<&'a AgentModelInUse>,
     pub(super) model_change: Option<&'a ModelChangeState>,
+    pub(super) model_read_only: bool,
     pub(super) question: Option<&'a Question>,
     pub(super) permission_prompt: Option<&'a PermissionPrompt>,
     pub(super) file_drop_hovered: bool,
@@ -76,6 +77,7 @@ pub(super) fn show_conversation_composer(
         model_catalog,
         model_in_use,
         model_change,
+        model_read_only,
         question,
         permission_prompt,
         file_drop_hovered,
@@ -91,7 +93,13 @@ pub(super) fn show_conversation_composer(
         preserve_composer_focus,
     } = input;
     let screen_model_label = panel.conversation().model_info().map(ModelInfo::display_label);
-    let combined_model_label = current_label(screen_model_label.as_deref(), model_in_use, model_catalog);
+    let combined_model_label =
+        current_label(screen_model_label.as_deref(), model_in_use, model_catalog).or_else(|| {
+            panel
+                .conversation()
+                .last_known_model_info()
+                .map(ModelInfo::display_label)
+        });
     let model_chip = chip_state(combined_model_label.as_deref(), model_change, model_catalog, now);
     let model_selection =
         model_catalog.map(|cat| effective_selection(combined_model_label.as_deref(), model_change, cat, now));
@@ -110,6 +118,7 @@ pub(super) fn show_conversation_composer(
         model_catalog,
         model_selection: model_selection.as_ref(),
         model_change_pending,
+        model_read_only,
         question,
         permission_prompt,
         pasted_image: None,
