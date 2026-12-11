@@ -1105,6 +1105,13 @@ board for the run before and the run after.
   document, worker resubmission tracks the document identity value rather than
   its memory address, so the counter, scope chips, scrollbar marks, and `Enter`
   navigation follow the new blocks.
+- **CV-101** Open a Conversation view panel with an empty composer draft. Press
+  `Ctrl+F` (`Cmd+F` on macOS) to open the find bar, move keyboard focus to the
+  Close button, and press `Space`. Open the find bar again, focus the Close
+  button, and press `Enter`. Result: each key closes the find bar and returns
+  focus to the composer, the composer draft stays empty (no space is inserted),
+  the composer height does not change, the placeholder `Message the agent` stays
+  visible, and zero bytes reach the PTY.
 
 ## 7. Pass criteria
 
