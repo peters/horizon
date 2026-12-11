@@ -1,0 +1,517 @@
+//! Pure parser and session summary derivation for agent lane lines.
+//!
+//! A lane line is a single plain-text line that an agent writes last in a
+//! message to state its task slug, state, plan, and step progress:
+//!
+//! `[lane <slug>] <state> | title: ... | plan: step; step | next: ... | waits: ... | 2 done | 3 waits: ...`
+//!
+//! All text comes from untrusted terminal output. Every stored string passes
+//! through the shared sanitiser and character bound of [`crate::why`], and
+//! every scan and parsed structure has a fixed upper bound. This module
+//! performs no I/O, starts no threads, and has no UI dependency.
+
+use std::borrow::Cow;
+
+use crate::model::{Block, BlockBody, BlockId, ConversationDocument, Inline, Node};
+use crate::reader::claude::history::CONVERSATION_CLEARED_LABEL;
+use crate::why::{extract_person_message_text, sanitize_and_bound};
+
+/// Maximum UTF-8 byte length accepted by [`parse_lane_line`].
+pub const LANE_LINE_MAX_BYTES: usize = 4_096;
+/// Maximum number of blocks walked backward by [`derive_lane_summary`].
+pub const LANE_MAX_SCAN_BLOCKS: usize = 4_096;
+const LANE_MAX_CANDIDATE_STARTS: usize = 3;
+
+/// Per-field character and count bounds for lane lines and [`LaneSummary`].
+pub const LANE_SLUG_MAX_CHARS: usize = 48;
+pub const LANE_TITLE_MAX_CHARS: usize = 120;
+pub const LANE_MAX_STEPS: usize = 10;
+pub const LANE_STEP_TEXT_MAX_CHARS: usize = 120;
+pub const LANE_NOTE_MAX_CHARS: usize = 200;
+pub const LANE_NEXT_MAX_CHARS: usize = 240;
+pub const LANE_WAITS_MAX_CHARS: usize = 240;
+pub const LANE_MAX_MARKS: usize = 10;
+
+/// Fixed upper bound in UTF-8 text bytes across an entire [`LaneSummary`].
+pub const LANE_SUMMARY_MAX_TEXT_BYTES: usize = LANE_SLUG_MAX_CHARS
+    + LANE_TITLE_MAX_CHARS * 4
+    + LANE_MAX_STEPS * (LANE_STEP_TEXT_MAX_CHARS * 4 + LANE_NOTE_MAX_CHARS * 4)
+    + LANE_NEXT_MAX_CHARS * 4
+    + LANE_WAITS_MAX_CHARS * 4;
+
+/// High-level state reported on a lane line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaneState {
+    Working,
+    NeedsYou,
+    Waits,
+    Parked,
+    Done,
+}
+
+/// Progress mark applied to one plan step on a lane line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaneMark {
+    Done,
+    Working,
+    Waits,
+}
+
+/// Single step mark parsed from a lane line (`<N> <mark>` or `<N> <mark>: note`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaneStepMark {
+    /// 1-based plan step number (`>= 1`).
+    pub step: u16,
+    pub mark: LaneMark,
+    pub note: Option<String>,
+}
+
+/// Parsed representation of one valid lane line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaneLine {
+    pub slug: String,
+    pub state: LaneState,
+    pub title: Option<String>,
+    pub plan: Option<Vec<String>>,
+    pub next: Option<String>,
+    pub waits: Option<String>,
+    pub marks: Vec<LaneStepMark>,
+}
+
+/// One step in a folded [`LaneSummary`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaneStep {
+    pub text: String,
+    pub mark: Option<LaneMark>,
+    pub note: Option<String>,
+}
+
+/// Folded plan and progress summary for the newest active lane in a session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaneSummary {
+    pub slug: String,
+    pub state: LaneState,
+    pub title: Option<String>,
+    pub steps: Vec<LaneStep>,
+    pub next: Option<String>,
+    pub waits: Option<String>,
+    /// Stable [`BlockId`] of the agent block carrying the newest lane line.
+    pub block: BlockId,
+    /// True when no non-command person message follows [`Self::block`].
+    pub fresh: bool,
+}
+
+impl LaneSummary {
+    /// Number of plan steps currently marked [`LaneMark::Done`].
+    #[must_use]
+    pub fn done_count(&self) -> usize {
+        self.steps
+            .iter()
+            .filter(|step| step.mark == Some(LaneMark::Done))
+            .count()
+    }
+
+    /// Total number of steps in the current plan.
+    #[must_use]
+    pub const fn step_count(&self) -> usize {
+        self.steps.len()
+    }
+
+    /// 0-based index into [`Self::steps`] of the active step: the highest-numbered
+    /// step whose current mark is [`LaneMark::Working`] or [`LaneMark::Waits`].
+    #[must_use]
+    pub fn now_step(&self) -> Option<usize> {
+        self.steps
+            .iter()
+            .rposition(|step| matches!(step.mark, Some(LaneMark::Working | LaneMark::Waits)))
+    }
+
+    /// Current status text paired with [`Self::state`]: `next` for
+    /// [`LaneState::Working`], `waits` for [`LaneState::NeedsYou`] and
+    /// [`LaneState::Waits`], and `None` for [`LaneState::Parked`] and
+    /// [`LaneState::Done`].
+    #[must_use]
+    pub fn now_text(&self) -> Option<&str> {
+        match self.state {
+            LaneState::Working => self.next.as_deref(),
+            LaneState::NeedsYou | LaneState::Waits => self.waits.as_deref(),
+            LaneState::Parked | LaneState::Done => None,
+        }
+    }
+
+    /// Total UTF-8 byte length of every text field held by this lane summary.
+    #[must_use]
+    pub fn text_bytes(&self) -> usize {
+        let steps_bytes: usize = self
+            .steps
+            .iter()
+            .map(|step| step.text.len() + step.note.as_deref().map_or(0, str::len))
+            .sum();
+        self.slug.len()
+            + self.title.as_deref().map_or(0, str::len)
+            + steps_bytes
+            + self.next.as_deref().map_or(0, str::len)
+            + self.waits.as_deref().map_or(0, str::len)
+    }
+}
+
+/// Parse a single plain-text lane line.
+///
+/// This is the sole definition of whether a string is a valid lane line. It
+/// accepts `text` only when the whole trimmed input matches
+/// `[lane <slug>] <state>` followed by either end-of-text or one or more
+/// ` | `-separated fields, and does not exceed [`LANE_LINE_MAX_BYTES`].
+/// No heap allocation happens before the prefix, slug, state, and separator
+/// checks succeed.
+#[must_use]
+pub fn parse_lane_line(text: &str) -> Option<LaneLine> {
+    if text.len() > LANE_LINE_MAX_BYTES {
+        return None;
+    }
+    let trimmed = text.trim();
+    let after_prefix = trimmed.strip_prefix("[lane ")?;
+    let close_idx = after_prefix
+        .as_bytes()
+        .iter()
+        .take(LANE_SLUG_MAX_CHARS + 1)
+        .position(|&byte| byte == b']')?;
+    let slug_str = &after_prefix[..close_idx];
+    if !is_valid_slug(slug_str) {
+        return None;
+    }
+
+    let after_space = after_prefix[close_idx + 1..].strip_prefix(' ')?;
+    let state_end = after_space.find(' ').unwrap_or(after_space.len());
+    let state = parse_state(&after_space[..state_end])?;
+    let after_state = &after_space[state_end..];
+
+    let fields_rest = if after_state.is_empty() {
+        None
+    } else {
+        Some(strip_leading_separator(after_state)?)
+    };
+
+    let mut line = LaneLine {
+        slug: slug_str.to_owned(),
+        state,
+        title: None,
+        plan: None,
+        next: None,
+        waits: None,
+        marks: Vec::new(),
+    };
+    if let Some(fields_str) = fields_rest {
+        parse_fields(fields_str, &mut line);
+    }
+    Some(line)
+}
+
+/// Extract the lane line from a single conversation block.
+///
+/// Only a [`BlockBody::Agent`] block whose last node is a [`Node::Paragraph`]
+/// can yield a lane line, and only that paragraph is examined. A zero-allocation
+/// substring gate checks that some inline contains `[lane` before flattening.
+/// At most the last three `[lane ` candidate starts (at text start or following
+/// `\n` or an ASCII space) are tried, last first, with internal `\n` replaced
+/// by one ASCII space.
+#[must_use]
+pub fn lane_line_in_block(block: &Block) -> Option<LaneLine> {
+    let BlockBody::Agent(nodes) = &block.body else {
+        return None;
+    };
+    let Some(Node::Paragraph(inlines)) = nodes.last() else {
+        return None;
+    };
+    if !inlines.iter().any(|inline| inline.text.contains("[lane")) {
+        return None;
+    }
+
+    let (flat, starts_at_paragraph_start) = flatten_paragraph_tail(inlines);
+    let bytes = flat.as_bytes();
+    let mut attempts = 0usize;
+
+    for (pos, _) in flat.rmatch_indices("[lane ") {
+        let valid_boundary =
+            (pos == 0 && starts_at_paragraph_start) || (pos > 0 && matches!(bytes[pos - 1], b'\n' | b' '));
+        if !valid_boundary {
+            continue;
+        }
+        attempts += 1;
+        let raw_candidate = &flat[pos..];
+        if raw_candidate.len() <= LANE_LINE_MAX_BYTES {
+            let parsed = if raw_candidate.contains('\n') {
+                let normalized = raw_candidate.replace('\n', " ");
+                parse_lane_line(&normalized)
+            } else {
+                parse_lane_line(raw_candidate)
+            };
+            if parsed.is_some() {
+                return parsed;
+            }
+        }
+        if attempts >= LANE_MAX_CANDIDATE_STARTS {
+            break;
+        }
+    }
+
+    None
+}
+
+/// Derive the folded [`LaneSummary`] from a [`ConversationDocument`].
+///
+/// Walks blocks newest to oldest, stopping at a `"Conversation cleared"`
+/// divider, the start of the document, [`LANE_MAX_SCAN_BLOCKS`], or the first
+/// collected line of the newest slug that carries a `plan:` field. Every lane
+/// line read (for both the fold and [`LaneSummary::fresh`]) goes through
+/// [`lane_line_in_block`].
+#[must_use]
+pub fn derive_lane_summary(doc: &ConversationDocument) -> Option<LaneSummary> {
+    let mut collected: Vec<LaneLine> = Vec::new();
+    let mut newest_block: Option<BlockId> = None;
+    let mut saw_person_after_newest = false;
+
+    for block in doc.blocks.iter().rev().take(LANE_MAX_SCAN_BLOCKS) {
+        match &block.body {
+            BlockBody::Divider(label) => {
+                if label == CONVERSATION_CLEARED_LABEL {
+                    break;
+                }
+            }
+            BlockBody::Person(nodes) => {
+                if newest_block.is_none() && !saw_person_after_newest && extract_person_message_text(nodes).is_some() {
+                    saw_person_after_newest = true;
+                }
+            }
+            BlockBody::Agent(_) => {
+                let Some(line) = lane_line_in_block(block) else {
+                    continue;
+                };
+                if let Some(first) = collected.first() {
+                    if line.slug != first.slug {
+                        continue;
+                    }
+                } else {
+                    newest_block = Some(block.id);
+                }
+                let has_plan = line.plan.is_some();
+                collected.push(line);
+                if has_plan {
+                    break;
+                }
+            }
+            BlockBody::ToolRun(_) | BlockBody::Question(_) => {}
+        }
+    }
+
+    let block = newest_block?;
+    fold_lane_lines(collected, block, !saw_person_after_newest)
+}
+
+fn fold_lane_lines(mut collected_newest_first: Vec<LaneLine>, block: BlockId, fresh: bool) -> Option<LaneSummary> {
+    let newest = collected_newest_first.first()?;
+    let slug = newest.slug.clone();
+    let state = newest.state;
+    let next = newest.next.clone();
+    let waits = newest.waits.clone();
+
+    let mut title: Option<String> = None;
+    let mut steps: Vec<LaneStep> = Vec::new();
+
+    for line in collected_newest_first.drain(..).rev() {
+        if let Some(line_title) = line.title {
+            title = Some(line_title);
+        }
+        if let Some(plan_steps) = line.plan {
+            steps = plan_steps
+                .into_iter()
+                .map(|text| LaneStep {
+                    text,
+                    mark: None,
+                    note: None,
+                })
+                .collect();
+        }
+        for step_mark in line.marks {
+            let Some(step_idx) = usize::from(step_mark.step).checked_sub(1) else {
+                continue;
+            };
+            if let Some(step) = steps.get_mut(step_idx) {
+                step.mark = Some(step_mark.mark);
+                step.note = step_mark.note;
+            }
+        }
+    }
+
+    Some(LaneSummary {
+        slug,
+        state,
+        title,
+        steps,
+        next,
+        waits,
+        block,
+        fresh,
+    })
+}
+
+fn is_valid_slug(slug: &str) -> bool {
+    !slug.is_empty()
+        && slug.len() <= LANE_SLUG_MAX_CHARS
+        && slug
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+fn parse_state(word: &str) -> Option<LaneState> {
+    match word {
+        "working" => Some(LaneState::Working),
+        "needs_you" => Some(LaneState::NeedsYou),
+        "waits" => Some(LaneState::Waits),
+        "parked" => Some(LaneState::Parked),
+        "done" => Some(LaneState::Done),
+        _ => None,
+    }
+}
+
+fn strip_leading_separator(text: &str) -> Option<&str> {
+    if !text.starts_with(' ') {
+        return None;
+    }
+    let after_pipe = text.trim_start_matches(' ').strip_prefix('|')?;
+    if !after_pipe.starts_with(' ') {
+        return None;
+    }
+    let rest = after_pipe.trim_start_matches(' ');
+    (!rest.is_empty()).then_some(rest)
+}
+
+fn parse_fields(fields_str: &str, line: &mut LaneLine) {
+    let bytes = fields_str.as_bytes();
+    let mut field_start = 0usize;
+    let mut idx = 0usize;
+
+    while idx < bytes.len() {
+        if bytes[idx] == b'|' && (idx == 0 || bytes[idx - 1] == b' ') && idx + 1 < bytes.len() && bytes[idx + 1] == b' '
+        {
+            apply_field(fields_str[field_start..idx].trim(), line);
+            let mut next_start = idx + 1;
+            while next_start < bytes.len() && bytes[next_start] == b' ' {
+                next_start += 1;
+            }
+            field_start = next_start;
+            idx = next_start;
+            continue;
+        }
+        idx += 1;
+    }
+
+    if field_start <= fields_str.len() {
+        apply_field(fields_str[field_start..].trim(), line);
+    }
+}
+
+fn apply_field(field: &str, line: &mut LaneLine) {
+    if field.is_empty() {
+        return;
+    }
+    if let Some(value) = field.strip_prefix("title:") {
+        line.title = sanitize_optional(value, LANE_TITLE_MAX_CHARS);
+    } else if let Some(value) = field.strip_prefix("plan:") {
+        line.plan = parse_plan_steps(value);
+    } else if let Some(value) = field.strip_prefix("next:") {
+        line.next = sanitize_optional(value, LANE_NEXT_MAX_CHARS);
+    } else if let Some(value) = field.strip_prefix("waits:") {
+        line.waits = sanitize_optional(value, LANE_WAITS_MAX_CHARS);
+    } else if line.marks.len() < LANE_MAX_MARKS
+        && let Some(mark) = parse_step_mark(field)
+    {
+        line.marks.push(mark);
+    }
+}
+
+fn sanitize_optional(value: &str, max_chars: usize) -> Option<String> {
+    let cleaned = sanitize_and_bound(value, max_chars);
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
+fn parse_plan_steps(raw: &str) -> Option<Vec<String>> {
+    let mut steps = Vec::new();
+    for raw_step in raw.split(';') {
+        if steps.len() >= LANE_MAX_STEPS {
+            break;
+        }
+        let cleaned = sanitize_and_bound(raw_step, LANE_STEP_TEXT_MAX_CHARS);
+        if !cleaned.is_empty() {
+            steps.push(cleaned);
+        }
+    }
+    (!steps.is_empty()).then_some(steps)
+}
+
+fn parse_step_mark(field: &str) -> Option<LaneStepMark> {
+    let (step_str, rest) = field.split_once(' ')?;
+    if step_str.is_empty() || !step_str.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let step: u16 = step_str.parse().ok()?;
+    if step == 0 {
+        return None;
+    }
+
+    let (mark_word, raw_note) = match rest.split_once(':') {
+        Some((word, note)) => (word, Some(note)),
+        None => (rest, None),
+    };
+    let mark = match mark_word {
+        "done" => LaneMark::Done,
+        "working" => LaneMark::Working,
+        "waits" => LaneMark::Waits,
+        _ => return None,
+    };
+    let note = raw_note.and_then(|value| sanitize_optional(value, LANE_NOTE_MAX_CHARS));
+
+    Some(LaneStepMark { step, mark, note })
+}
+
+/// Flatten the trailing window of `inlines` needed to evaluate any candidate of
+/// at most [`LANE_LINE_MAX_BYTES`] bytes (plus one preceding boundary byte).
+/// Returns `(text, starts_at_paragraph_start)`.
+fn flatten_paragraph_tail(inlines: &[Inline]) -> (Cow<'_, str>, bool) {
+    if let [single] = inlines {
+        return (Cow::Borrowed(single.text.as_str()), true);
+    }
+
+    let total_bytes: usize = inlines.iter().map(|inline| inline.text.len()).sum();
+    let keep_bytes = LANE_LINE_MAX_BYTES + 1;
+    if total_bytes <= keep_bytes {
+        let mut flat = String::with_capacity(total_bytes);
+        for inline in inlines {
+            flat.push_str(&inline.text);
+        }
+        return (Cow::Owned(flat), true);
+    }
+
+    let mut skip = total_bytes - keep_bytes;
+    let mut tail = String::with_capacity(keep_bytes);
+    for inline in inlines {
+        let text = inline.text.as_str();
+        if skip >= text.len() {
+            skip -= text.len();
+            continue;
+        }
+        if skip > 0 {
+            let mut boundary = skip;
+            while boundary < text.len() && !text.is_char_boundary(boundary) {
+                boundary += 1;
+            }
+            tail.push_str(&text[boundary..]);
+            skip = 0;
+        } else {
+            tail.push_str(text);
+        }
+    }
+    (Cow::Owned(tail), false)
+}
+
+#[cfg(test)]
+mod tests;

@@ -384,13 +384,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   back to **Dark** the same way. Result: each conversation line in each visible
   panel stays readable after each switch, with no wrong or missing glyphs.
 - **CV-66** Do the checks of the why summary. Run
-  `cargo nextest run --locked -p horizon-conversation -- why` and
+  `cargo nextest run --locked -p horizon-conversation -- why lane`,
+  `cargo nextest run --locked -p horizon-conversation --test lane_reader`, and
   `cargo nextest run --locked -p horizon-core -- panel::conversation::tests::why`.
   Result: all tests pass. The summary holds at most 9 person messages, newest
-  first. A local slash command is not a message. A short answer carries the
-  question that it answers. Each text has its limit and shows control
-  characters as visible escapes. The worker keeps the summary on the same
-  revision as the document, reuses it when unchanged, and clears it on
+  first, plus the folded lane summary when the session has a valid lane line. A
+  local slash command is not a message and keeps a lane fresh. A short answer
+  carries the question that it answers. Each text has its limit and shows
+  control characters as visible escapes. The worker keeps the summary on the
+  same revision as the document, reuses it when unchanged, and clears it on
   fallback, reset or cancel.
 
 - **CV-29** In the checkout, run

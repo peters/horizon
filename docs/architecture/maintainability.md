@@ -690,7 +690,7 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   overlay sheet above the list through `app/panels/conversation_why.rs`
   (tested in `conversation_why_tests.rs` and called from
   `conversation_body.rs`), using the summary produced by
-  `horizon_conversation::why`.
+  `horizon_conversation::why` and `horizon_conversation::lane`.
   `horizon-core::conversation_assets` (`conversation_assets/mod.rs`, `dir_identity.rs`,
   `resolve.rs`, `upload.rs`, `worker.rs`, and `tests/`) and `horizon-core::picture` own component-by-component
   root-confined asset resolution, header-only dimension probing, bounded decoding,
