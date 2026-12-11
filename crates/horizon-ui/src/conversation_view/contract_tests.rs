@@ -927,6 +927,19 @@ fn unlabeled_code_block_omits_text_header_and_paints_sgr_tokens() {
     );
 }
 
+fn find_code_galley_and_clip(shapes: &[ClippedShape], needle: &str) -> Option<(f32, f32)> {
+    fn visit(shape: &Shape, needle: &str) -> Option<f32> {
+        match shape {
+            Shape::Text(text) if text.galley.text().contains(needle) => Some(text.galley.size().x),
+            Shape::Vec(children) => children.iter().find_map(|child| visit(child, needle)),
+            _ => None,
+        }
+    }
+    shapes
+        .iter()
+        .find_map(|clipped| visit(&clipped.shape, needle).map(|w| (w, clipped.clip_rect.width())))
+}
+
 #[test]
 fn code_block_fits_80_character_line_without_horizontal_scroll_in_40_em_column() {
     let _guard = with_theme(ResolvedTheme::Dark);
@@ -940,19 +953,6 @@ fn code_block_fits_80_character_line_without_horizontal_scroll_in_40_em_column()
             tokens: Vec::new(),
         }]),
     }]);
-
-    fn find_code_galley_and_clip(shapes: &[ClippedShape], needle: &str) -> Option<(f32, f32)> {
-        fn visit(shape: &Shape, needle: &str) -> Option<f32> {
-            match shape {
-                Shape::Text(text) if text.galley.text().contains(needle) => Some(text.galley.size().x),
-                Shape::Vec(children) => children.iter().find_map(|child| visit(child, needle)),
-                _ => None,
-            }
-        }
-        shapes
-            .iter()
-            .find_map(|clipped| visit(&clipped.shape, needle).map(|w| (w, clipped.clip_rect.width())))
-    }
 
     let mut failures = Vec::new();
     for width in [645.0_f32, 688.0, 731.0, 774.0, 936.0] {

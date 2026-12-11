@@ -448,6 +448,24 @@ fn anchor_exact_zero_px_on_tool_run_expand_above_viewport() {
     assert_idle_zero_repaints(&ctx, &mut clock, size, &mut view, &doc, collapsed, "after tool toggle");
 }
 
+struct LiveEmbedPainter {
+    height: f32,
+}
+
+impl EmbedPainter for LiveEmbedPainter {
+    fn paint_embed(
+        &mut self,
+        ui: &mut egui::Ui,
+        _block_id: BlockId,
+        _embed: &Embed,
+        max_width: f32,
+        _metrics: &ConversationMetrics,
+    ) -> Option<ConversationAction> {
+        let _ = ui.allocate_exact_size(Vec2::new(max_width, self.height), egui::Sense::hover());
+        None
+    }
+}
+
 #[test]
 fn visible_block_height_change_keeps_anchor_and_scrollbar_thumb_stable_over_two_frames() {
     let _guard = with_theme(ResolvedTheme::Dark);
@@ -481,23 +499,6 @@ fn visible_block_height_change_keeps_anchor_and_scrollbar_thumb_stable_over_two_
         ]),
     };
     let doc = make_doc(blocks, 1);
-
-    struct LiveEmbedPainter {
-        height: f32,
-    }
-    impl EmbedPainter for LiveEmbedPainter {
-        fn paint_embed(
-            &mut self,
-            ui: &mut egui::Ui,
-            _block_id: BlockId,
-            _embed: &Embed,
-            max_width: f32,
-            _metrics: &ConversationMetrics,
-        ) -> Option<ConversationAction> {
-            let _ = ui.allocate_exact_size(Vec2::new(max_width, self.height), egui::Sense::hover());
-            None
-        }
-    }
 
     let mut painter = LiveEmbedPainter { height: 60.0 };
     let _ = capture_frame(&ctx, &mut clock, size, &mut view, &doc, opts, &mut painter);
