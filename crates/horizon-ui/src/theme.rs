@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::vte::ansi::{Color as TerminalColor, NamedColor, Rgb};
 use egui::{Color32, CornerRadius, Margin, Shadow, Stroke, Style, Theme, Vec2, Visuals};
+use horizon_conversation::LaneState;
 use horizon_core::{AppearanceTheme, Attention};
 
 struct ThemePalette {
@@ -504,6 +505,54 @@ pub fn attention_word_color_for(theme: ResolvedTheme, attention: Attention) -> C
     }
 }
 
+/// Contrast-safe word color for a conversation [`LaneState`] under `theme`.
+#[must_use]
+pub fn lane_state_word_color_for(theme: ResolvedTheme, state: LaneState) -> Color32 {
+    match state {
+        LaneState::Working => attention_word_color_for(theme, Attention::Working),
+        LaneState::NeedsYou => attention_word_color_for(theme, Attention::NeedsYou),
+        LaneState::Done => attention_word_color_for(theme, Attention::Done),
+        LaneState::Waits | LaneState::Parked => palette_for(theme).fg_soft,
+    }
+}
+
+/// Resolved word colors for all five [`LaneState`] values under one theme.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LaneStateWordColors {
+    working: Color32,
+    needs_you: Color32,
+    waits: Color32,
+    parked: Color32,
+    done: Color32,
+}
+
+impl LaneStateWordColors {
+    /// Resolve all five lane state word colors for `theme` from
+    /// [`lane_state_word_color_for`].
+    #[must_use]
+    pub fn for_theme(theme: ResolvedTheme) -> Self {
+        Self {
+            working: lane_state_word_color_for(theme, LaneState::Working),
+            needs_you: lane_state_word_color_for(theme, LaneState::NeedsYou),
+            waits: lane_state_word_color_for(theme, LaneState::Waits),
+            parked: lane_state_word_color_for(theme, LaneState::Parked),
+            done: lane_state_word_color_for(theme, LaneState::Done),
+        }
+    }
+
+    /// Word color for `state` in this resolved theme.
+    #[must_use]
+    pub const fn color(self, state: LaneState) -> Color32 {
+        match state {
+            LaneState::Working => self.working,
+            LaneState::NeedsYou => self.needs_you,
+            LaneState::Waits => self.waits,
+            LaneState::Parked => self.parked,
+            LaneState::Done => self.done,
+        }
+    }
+}
+
 /// Theme-aware workspace accent for `color_idx` under the active theme.
 #[must_use]
 pub fn workspace_accent(color_idx: usize) -> Color32 {
@@ -693,11 +742,12 @@ fn contrast_ratio_impl(a: Color32, b: Color32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        ATTENTION_BACKGROUND_ALPHA_DARK, ResolvedTheme, alpha, attention_word_color_for, bg_for, composite_over,
-        contrast_ratio, ensure_terminal_text_contrast, palette_for, resolve_theme, secondary_text_color_for,
-        workspace_accent_for,
+        ATTENTION_BACKGROUND_ALPHA_DARK, LaneStateWordColors, ResolvedTheme, alpha, attention_word_color_for, bg_for,
+        composite_over, contrast_ratio, ensure_terminal_text_contrast, lane_state_word_color_for, palette_for,
+        resolve_theme, secondary_text_color_for, workspace_accent_for,
     };
     use egui::{Color32, Theme};
+    use horizon_conversation::LaneState;
     use horizon_core::{AppearanceTheme, Attention};
 
     #[test]
@@ -792,6 +842,30 @@ mod tests {
                 attention_word_color_for(resolved, Attention::Idle),
                 secondary_text_color_for(resolved)
             );
+        }
+    }
+
+    #[test]
+    fn lane_state_word_colors_match_attention_table_and_soft_foreground() {
+        for resolved in [ResolvedTheme::Dark, ResolvedTheme::Light] {
+            let resolved_table = LaneStateWordColors::for_theme(resolved);
+            let expected = [
+                (
+                    LaneState::Working,
+                    attention_word_color_for(resolved, Attention::Working),
+                ),
+                (
+                    LaneState::NeedsYou,
+                    attention_word_color_for(resolved, Attention::NeedsYou),
+                ),
+                (LaneState::Waits, palette_for(resolved).fg_soft),
+                (LaneState::Parked, palette_for(resolved).fg_soft),
+                (LaneState::Done, attention_word_color_for(resolved, Attention::Done)),
+            ];
+            for (state, color) in expected {
+                assert_eq!(lane_state_word_color_for(resolved, state), color);
+                assert_eq!(resolved_table.color(state), color);
+            }
         }
     }
 }

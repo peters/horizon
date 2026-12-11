@@ -497,7 +497,7 @@ fn page_up_step_matches_list_viewport_minus_one_line_with_strip_on_and_off() {
 fn lane_claude_transcript() -> &'static [u8] {
     b"\x1b[?2004h\
       \xe2\x9d\xaf Inspect the tide-pool buoy parser offsets.\r\n\r\n\
-      \xe2\x8f\xba I opened the parser module and drafted a five-step plan.\r\n\
+      \xe2\x8f\xba I opened the parser module and drafted a five-step plan.\r\n\r\n\
       [lane buoy-parser] working | title: Tide offset fix | plan: read fixtures; edit decoder; run checks; verify export; write notes | 1 done | 2 working: editing parser | next: run harbour checks\r\n\r\n\
       \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\r\n\
       \xe2\x9d\xaf \r\n\

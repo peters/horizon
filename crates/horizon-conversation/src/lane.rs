@@ -10,9 +10,7 @@
 //! every scan and parsed structure has a fixed upper bound. This module
 //! performs no I/O, starts no threads, and has no UI dependency.
 
-use std::borrow::Cow;
-
-use crate::model::{Block, BlockBody, BlockId, ConversationDocument, Inline, InlineStyle, Node};
+use crate::model::{Block, BlockBody, BlockId, ConversationDocument, InlineStyle, Node};
 use crate::reader::claude::history::CONVERSATION_CLEARED_LABEL;
 use crate::why::{extract_person_message_text, sanitize_and_bound};
 
@@ -20,7 +18,6 @@ use crate::why::{extract_person_message_text, sanitize_and_bound};
 pub const LANE_LINE_MAX_BYTES: usize = 4_096;
 /// Maximum number of blocks walked backward by [`derive_lane_summary`].
 pub const LANE_MAX_SCAN_BLOCKS: usize = 4_096;
-const LANE_MAX_CANDIDATE_STARTS: usize = 3;
 
 /// Per-field character and count bounds for lane lines and [`LaneSummary`].
 pub const LANE_SLUG_MAX_CHARS: usize = 48;
@@ -260,53 +257,17 @@ pub fn parse_lane_line(text: &str) -> Option<LaneLine> {
 
 /// Extract the lane line from a single conversation block.
 ///
-/// Only a [`BlockBody::Agent`] block whose last node is a [`Node::Paragraph`]
-/// can yield a lane line, and only that paragraph is examined. A zero-allocation
-/// substring gate checks that some inline contains `[lane` before flattening.
-/// At most the last three `[lane ` candidate starts (at text start or following
-/// `\n` or an ASCII space) are tried, last first, with internal `\n` replaced
-/// by one ASCII space.
+/// Only a [`BlockBody::Agent`] block whose last top-level node is a standalone
+/// valid lane paragraph can yield a lane line, using the same [`lane_row_at`]
+/// rule as quiet lane rows in the message list. An ordinary last paragraph
+/// exits at the zero-allocation prefix gate in [`is_lane_row_candidate`].
 #[must_use]
 pub fn lane_line_in_block(block: &Block) -> Option<LaneLine> {
     let BlockBody::Agent(nodes) = &block.body else {
         return None;
     };
-    let Some(Node::Paragraph(inlines)) = nodes.last() else {
-        return None;
-    };
-    if !inlines.iter().any(|inline| inline.text.contains("[lane")) {
-        return None;
-    }
-
-    let (flat, starts_at_paragraph_start) = flatten_paragraph_tail(inlines);
-    let bytes = flat.as_bytes();
-    let mut attempts = 0usize;
-
-    for (pos, _) in flat.rmatch_indices("[lane ") {
-        let valid_boundary =
-            (pos == 0 && starts_at_paragraph_start) || (pos > 0 && matches!(bytes[pos - 1], b'\n' | b' '));
-        if !valid_boundary {
-            continue;
-        }
-        attempts += 1;
-        let raw_candidate = &flat[pos..];
-        if raw_candidate.len() <= LANE_LINE_MAX_BYTES {
-            let parsed = if raw_candidate.contains('\n') {
-                let normalized = raw_candidate.replace('\n', " ");
-                parse_lane_line(&normalized)
-            } else {
-                parse_lane_line(raw_candidate)
-            };
-            if parsed.is_some() {
-                return parsed;
-            }
-        }
-        if attempts >= LANE_MAX_CANDIDATE_STARTS {
-            break;
-        }
-    }
-
-    None
+    let last_index = nodes.len().checked_sub(1)?;
+    lane_row_at(nodes, last_index)
 }
 
 /// Derive the folded [`LaneSummary`] from a [`ConversationDocument`].
@@ -390,6 +351,15 @@ fn fold_lane_lines(mut collected_newest_first: Vec<LaneLine>, block: BlockId, fr
             if let Some(step) = steps.get_mut(step_idx) {
                 step.mark = Some(step_mark.mark);
                 step.note = step_mark.note;
+            }
+        }
+    }
+
+    if state == LaneState::Done {
+        for step in &mut steps {
+            if step.mark != Some(LaneMark::Done) {
+                step.mark = Some(LaneMark::Done);
+                step.note = None;
             }
         }
     }
@@ -525,46 +495,6 @@ fn parse_step_mark(field: &str) -> Option<LaneStepMark> {
     Some(LaneStepMark { step, mark, note })
 }
 
-/// Flatten the trailing window of `inlines` needed to evaluate any candidate of
-/// at most [`LANE_LINE_MAX_BYTES`] bytes (plus one preceding boundary byte).
-/// Returns `(text, starts_at_paragraph_start)`.
-fn flatten_paragraph_tail(inlines: &[Inline]) -> (Cow<'_, str>, bool) {
-    if let [single] = inlines {
-        return (Cow::Borrowed(single.text.as_str()), true);
-    }
-
-    let total_bytes: usize = inlines.iter().map(|inline| inline.text.len()).sum();
-    let keep_bytes = LANE_LINE_MAX_BYTES + 1;
-    if total_bytes <= keep_bytes {
-        let mut flat = String::with_capacity(total_bytes);
-        for inline in inlines {
-            flat.push_str(&inline.text);
-        }
-        return (Cow::Owned(flat), true);
-    }
-
-    let mut skip = total_bytes - keep_bytes;
-    let mut tail = String::with_capacity(keep_bytes);
-    for inline in inlines {
-        let text = inline.text.as_str();
-        if skip >= text.len() {
-            skip -= text.len();
-            continue;
-        }
-        if skip > 0 {
-            let mut boundary = skip;
-            while boundary < text.len() && !text.is_char_boundary(boundary) {
-                boundary += 1;
-            }
-            tail.push_str(&text[boundary..]);
-            skip = 0;
-        } else {
-            tail.push_str(text);
-        }
-    }
-    (Cow::Owned(tail), false)
-}
-
 /// The largest number of trailing paragraphs of one agent message that can
 /// render as lane rows.
 ///
@@ -658,5 +588,7 @@ fn parse_lane_row_paragraph(node: &Node) -> Option<LaneLine> {
     parse_lane_line(&flat)
 }
 
+#[cfg(test)]
+mod completion_and_position_tests;
 #[cfg(test)]
 mod tests;

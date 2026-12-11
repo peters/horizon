@@ -181,7 +181,8 @@ tint on a neutral fill.
 Workspace rows, panel rows, and
 machine session rows all use one shared table (`sidebar/state_marks.rs`), with
 the shared attention word-color rule in `theme.rs` (`theme::attention_word_color`
-and `theme::attention_word_color_for`) reused by conversation lane rows. Among
+and `theme::attention_word_color_for`), reused by conversation lane rows and the
+conversation why strip (`theme::lane_state_word_color_for`). Among
 attention marks, `ACCENT` means only `Done` (finished and not seen). Selection
 and focus keep `ACCENT` as before.
 
@@ -932,9 +933,12 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   ticks (`16 x 5` px, radius 2.5, gap 3, capped at 110 px and at least 6 px per
   segment; `PALETTE_GREEN` done, `ACCENT` working, `PALETTE_YELLOW` waits,
   muted label at 42 % alpha over strip fill unmarked), mono `<done> of <steps>`
-  (11.5 px), sentence-case semibold state word (`ACCENT` for `Needs you`, `FG`
-  for `Working`, `Waiting`, `Parked`, `Done`), and elided `now_text()` in
-  `FG_SOFT`. A live permission prompt keeps ticks and count and shows `Asked
+  (11.5 px), sentence-case semibold state word (`Working`, `Needs you`,
+  `Waiting`, `Parked`, `Done`) from the shared `theme::lane_state_word_color_for`
+  table (`theme::attention_word_color_for` for `Working`, `Needs you`, and
+  `Done`, and `FG_SOFT` for `Waiting` and `Parked`; at least 4.5:1 on resting
+  strip fill and sheet fill, and at least 4.3:1 on strip hover fill with lowest
+  4.31:1 for light `Working`), and elided `now_text()` in `FG_SOFT`. A live permission prompt keeps ticks and count and shows `Asked
   you`; a stale lane hides the state word and keeps ticks and count. The quote
   keeps at least 40 % of the middle width and right items drop in order: text,
   count, state word, ticks. Clicking or activating the strip opens an elevated
@@ -963,8 +967,9 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   icon, link, or click action. It wraps naturally to the column width with no
   ellipsis at `metrics.body_line_height`, separated by 0.5 em spacing on single
   spaces: state word (`0.83 * body_size` proportional Medium in the shared
-  `theme::attention_word_color_for` color for `Working`, `Needs you`, and
-  `Done`, or `FG_SOFT` for `Waiting` and `Parked`), slug (`0.72 * body_size`
+  `theme::lane_state_word_color_for` color that the why strip uses:
+  `theme::attention_word_color_for` for `Working`, `Needs you`, and `Done`, or
+  `FG_SOFT` for `Waiting` and `Parked`), slug (`0.72 * body_size`
   monospace `muted_text`), and one optional detail (`0.83 * body_size`
   proportional Regular in `FG` for `Needs you` and `FG_SOFT` otherwise; `next:`
   for `Working`, `waits:` for `Needs you` and `Waiting`, none for `Parked` and

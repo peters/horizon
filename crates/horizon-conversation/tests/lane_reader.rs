@@ -50,7 +50,7 @@ fn last_agent_lane(doc: &ConversationDocument) -> Option<LaneLine> {
 }
 
 #[test]
-fn five_covered_shapes_claude_and_codex() {
+fn standalone_and_wrapped_lane_paragraphs_claude_and_codex() {
     let simple = "[lane buoy-parser] working | next: run tests";
     let full = "[lane buoy-parser] needs_you | title: Update tide_table for harbour (#123) | plan: read fixtures; edit buoy_parser; run tests | next: check tide_table | waits: approve PR #123 | 1 done | 2 working: editing src/buoy.rs";
     let four_row_expected = "[lane buoy-parser] needs_you | title: Update tide_table for harbour (#123) | plan: read fixtures; edit buoy_parser; run tests | next: check tide_table | waits: approve PR #123 and merge | 1 done | 2 working: editing src/buoy.rs";
@@ -60,40 +60,9 @@ fn five_covered_shapes_claude_and_codex() {
 
     let cases: &[(&str, Option<usize>, &[&str], &str)] = &[
         (
-            "short sentence kept newline",
-            None,
-            &["Updated the buoy parser.", simple],
-            simple,
-        ),
-        (
-            "long sentence space-joined",
-            None,
-            &[
-                "Updated the buoy parser and checked every harbour offset in the tide-pool suite.",
-                simple,
-            ],
-            simple,
-        ),
-        (
-            "non-sentence row space-joined",
-            None,
-            &["Updated the buoy parser (3 files)", simple],
-            simple,
-        ),
-        (
             "standalone paragraph",
             None,
             &["Updated the buoy parser.", "", simple],
-            simple,
-        ),
-        (
-            "2n multi-row prose kept newline",
-            None,
-            &[
-                "I updated the buoy parser across the tide-pool crate and checked the fixtures",
-                "and verified all harbour offsets.",
-                simple,
-            ],
             simple,
         ),
         ("single-row full lane", None, &[full], full),
@@ -143,6 +112,37 @@ fn five_covered_shapes_claude_and_codex() {
             let doc = build_turn_doc(kind, cols, "Check buoy", rows);
             assert_eq!(last_agent_lane(&doc), Some(expected), "{kind:?} {label}");
         }
+    }
+}
+
+#[test]
+fn same_paragraph_lane_line_after_prose_is_rejected_claude_and_codex() {
+    let simple = "[lane buoy-parser] working | next: run tests";
+    let rejected_cases: &[(&str, &[&str])] = &[
+        ("short sentence kept newline", &["Updated the buoy parser.", simple]),
+        (
+            "long sentence space-joined",
+            &[
+                "Updated the buoy parser and checked every harbour offset in the tide-pool suite.",
+                simple,
+            ],
+        ),
+        (
+            "non-sentence row space-joined",
+            &["Updated the buoy parser (3 files)", simple],
+        ),
+        (
+            "2n multi-row prose kept newline",
+            &[
+                "I updated the buoy parser across the tide-pool crate and checked the fixtures",
+                "and verified all harbour offsets.",
+                simple,
+            ],
+        ),
+    ];
+
+    for &(label, rows) in rejected_cases {
+        assert_no_lane_for_both_readers(rows, label);
     }
 }
 
@@ -288,19 +288,60 @@ fn wrapped_row_starting_with_list_marker() {
 }
 
 #[test]
-fn reader_mid_sentence_mention_four_occurrences_and_split_prefix() {
+fn reader_mid_sentence_mention_multiple_occurrences_and_split_prefix() {
     assert_no_lane_for_both_readers(
         &["Write [lane buoy-parser] working as the last line when reporting progress."],
         "mention",
     );
-    assert_no_lane_for_both_readers(
-        &["[lane buoy-parser] working | next: [lane b] bad | [lane c] bad | [lane d] bad"],
-        "four",
-    );
+    let four_raw = "[lane buoy-parser] working | next: [lane b] bad | [lane c] bad | [lane d] bad";
+    let expected_four = parse_lane_line(four_raw).expect("standalone four-mention lane parses");
+    for kind in READER_KINDS {
+        let doc = build_turn_doc(kind, Some(120), "Fix tide table", &[four_raw]);
+        assert_eq!(last_agent_lane(&doc), Some(expected_four.clone()), "{kind:?} four");
+    }
     assert_no_lane_for_both_readers(
         &["\x1b[1m[la\x1b[0mne buoy-parser] working | next: run tests"],
         "split prefix",
     );
+}
+
+fn assert_quoted_example_between_sentences_gives_no_strip_lane(kind: AgentKind) {
+    let inline_space =
+        "An example line looks like [lane buoy-parser] working | next: run checks and explains the format.";
+    let doc_space = build_turn_doc(kind, Some(120), "Explain the lane format", &[inline_space]);
+    assert_eq!(last_agent_lane(&doc_space), None, "{kind:?} space-separated quote");
+    assert_eq!(
+        derive_lane_summary(&doc_space),
+        None,
+        "{kind:?} space-separated summary"
+    );
+
+    let doc_newline = build_turn_doc(
+        kind,
+        Some(120),
+        "Explain the lane format",
+        &[
+            "An example line looks like:",
+            "[lane buoy-parser] working | next: run checks",
+            "Place it on its own last paragraph when reporting real progress.",
+        ],
+    );
+    assert_eq!(last_agent_lane(&doc_newline), None, "{kind:?} newline-separated quote");
+    assert_eq!(
+        derive_lane_summary(&doc_newline),
+        None,
+        "{kind:?} newline-separated summary"
+    );
+}
+
+#[test]
+fn claude_quoted_example_lane_line_between_sentences_gives_no_strip_lane() {
+    assert_quoted_example_between_sentences_gives_no_strip_lane(AgentKind::Claude);
+}
+
+#[test]
+fn codex_quoted_example_lane_line_between_sentences_gives_no_strip_lane() {
+    assert_quoted_example_between_sentences_gives_no_strip_lane(AgentKind::Codex);
 }
 
 #[test]

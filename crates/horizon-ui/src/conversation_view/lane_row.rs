@@ -10,7 +10,6 @@ use egui::text::LayoutJob;
 use egui::{Color32, FontId, Ui};
 use horizon_conversation::lane::lane_row_at;
 use horizon_conversation::{Inline, LaneLine, LaneState, Node};
-use horizon_core::Attention;
 
 use crate::theme::{self, ResolvedTheme};
 use crate::typeface::{self, Weight};
@@ -53,15 +52,10 @@ pub(super) fn lane_row_parse_count() -> u64 {
 }
 
 /// Resolve the state word colour for `state` under `resolved_theme` from the
-/// shared attention word-colour table in [`crate::theme`].
+/// shared lane state word-colour table in [`crate::theme`].
 #[must_use]
 pub(super) fn state_word_color(state: LaneState, resolved_theme: ResolvedTheme) -> Color32 {
-    match state {
-        LaneState::Working => theme::attention_word_color_for(resolved_theme, Attention::Working),
-        LaneState::NeedsYou => theme::attention_word_color_for(resolved_theme, Attention::NeedsYou),
-        LaneState::Done => theme::attention_word_color_for(resolved_theme, Attention::Done),
-        LaneState::Waits | LaneState::Parked => theme::FG_SOFT(),
-    }
+    theme::lane_state_word_color_for(resolved_theme, state)
 }
 
 /// Resolve the detail text colour for `state` under the active theme.
