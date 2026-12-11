@@ -13,6 +13,7 @@
 
 use std::fmt::Write as _;
 
+use crate::lane::{LANE_SUMMARY_MAX_TEXT_BYTES, LaneSummary, derive_lane_summary};
 use crate::model::{
     Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, Inline, Node, PermissionPrompt,
     PermissionPromptKind, Question, is_deceptive_display_char,
@@ -47,7 +48,7 @@ pub const WHY_QUESTION_MAX_BYTES: usize = WHY_QUESTION_MAX_CHARS * 4;
 
 /// Fixed upper bound in UTF-8 text bytes across an entire [`WhySummary`].
 pub const WHY_SUMMARY_MAX_TEXT_BYTES: usize =
-    WHY_MAX_ASKS * (WHY_ASK_MAX_BYTES + WHY_QUESTION_MAX_BYTES) + WHY_QUESTION_MAX_BYTES;
+    WHY_MAX_ASKS * (WHY_ASK_MAX_BYTES + WHY_QUESTION_MAX_BYTES) + WHY_QUESTION_MAX_BYTES + LANE_SUMMARY_MAX_TEXT_BYTES;
 
 /// Fallback label when a permission prompt carries neither title nor target.
 const DEFAULT_PERMISSION_QUESTION: &str = "Permission required";
@@ -60,6 +61,8 @@ pub struct WhySummary {
     pub asks: Vec<WhyAsk>,
     /// Active question waiting for the person after the newest person message, if any.
     pub asked: Option<WhyQuestion>,
+    /// Plan and progress derived from the session's trailing lane lines, if any.
+    pub lane: Option<LaneSummary>,
 }
 
 impl WhySummary {
@@ -90,7 +93,8 @@ impl WhySummary {
             .map(|ask| ask.text.len() + ask.answers.as_deref().map_or(0, str::len))
             .sum();
         let asked_bytes = self.asked.as_ref().map_or(0, |q| q.text.len());
-        asks_bytes + asked_bytes
+        let lane_bytes = self.lane.as_ref().map_or(0, LaneSummary::text_bytes);
+        asks_bytes + asked_bytes + lane_bytes
     }
 }
 
@@ -203,7 +207,8 @@ pub fn derive_why_summary(doc: &ConversationDocument, agent_active: bool) -> Why
     }
 
     let asked = derive_active_question(doc.permission_prompt.as_ref(), trailing_candidate, agent_active);
-    WhySummary { asks, asked }
+    let lane = derive_lane_summary(doc);
+    WhySummary { asks, asked, lane }
 }
 
 fn derive_active_question(
@@ -261,7 +266,7 @@ fn question_block_text(question: &Question) -> Option<String> {
 
 /// Extract bounded, sanitised plain text for a [`BlockBody::Person`] block,
 /// returning `None` if it is empty or a single-line local slash command.
-fn extract_person_message_text(nodes: &[Node]) -> Option<String> {
+pub(crate) fn extract_person_message_text(nodes: &[Node]) -> Option<String> {
     let mut collector = BoundedTextCollector::new(WHY_ASK_MAX_CHARS);
     collect_nodes_forward(nodes, 0, &mut collector);
     let has_line_break = collector.has_line_break();
@@ -463,7 +468,7 @@ fn format_deceptive_escape(ch: char, buf: &mut [u8; 16]) -> &str {
     std::str::from_utf8(&buf[..len]).unwrap_or("")
 }
 
-fn sanitize_and_bound(text: &str, max_chars: usize) -> String {
+pub(crate) fn sanitize_and_bound(text: &str, max_chars: usize) -> String {
     let mut collector = BoundedTextCollector::new(max_chars);
     collector.push_str(text);
     collector.finish()
