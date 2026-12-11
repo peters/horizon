@@ -303,7 +303,13 @@ mod tests {
             if let Some(outcome) = client.try_recv() {
                 return match outcome.result {
                     Ok(ImageWorkerPayload::Decoded { .. } | ImageWorkerPayload::Header { .. }) => PictureVerdict::Allow,
-                    Err(ImageLoadFailure::Missing | ImageLoadFailure::Transient) => PictureVerdict::NotFound,
+                    Err(
+                        ImageLoadFailure::Missing
+                        | ImageLoadFailure::Transient
+                        | ImageLoadFailure::RequestRefused
+                        | ImageLoadFailure::UnsupportedByHome
+                        | ImageLoadFailure::StreamNotReady,
+                    ) => PictureVerdict::NotFound,
                     Err(ImageLoadFailure::Refused) => PictureVerdict::NotAllowed,
                     Err(ImageLoadFailure::TooLarge) => PictureVerdict::TooLarge,
                     Err(ImageLoadFailure::DecodeError) => PictureVerdict::NotAPicture,

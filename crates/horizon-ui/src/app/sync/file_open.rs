@@ -685,7 +685,11 @@ fn local_decode_failure(name: &str, error: ImageLoadFailure) -> String {
         ImageLoadFailure::Missing => format!("Horizon could not find {name}."),
         ImageLoadFailure::TooLarge => format!("{name} is larger than the preview limit."),
         ImageLoadFailure::Refused => format!("Horizon cannot open {name} for preview."),
-        ImageLoadFailure::DecodeError | ImageLoadFailure::Transient => {
+        ImageLoadFailure::DecodeError
+        | ImageLoadFailure::Transient
+        | ImageLoadFailure::RequestRefused
+        | ImageLoadFailure::UnsupportedByHome
+        | ImageLoadFailure::StreamNotReady => {
             format!("Horizon could not decode {name} as a picture.")
         }
     }

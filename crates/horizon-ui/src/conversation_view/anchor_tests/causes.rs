@@ -250,12 +250,12 @@ impl ImageDecodeBackend for ScriptedImageBackend {
         asset: AssetRef,
         _roots: ConversationAssetRoots,
         phase: ImageLoadPhase,
-    ) -> Option<Arc<AtomicBool>> {
+    ) -> Result<Arc<AtomicBool>, super::super::image_cache::ImageSubmitRefusal> {
         self.submitted
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push((generation, asset, phase));
-        Some(Arc::new(AtomicBool::new(false)))
+        Ok(Arc::new(AtomicBool::new(false)))
     }
 
     fn try_recv(&self) -> Option<ImageWorkerOutcome> {

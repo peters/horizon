@@ -1033,6 +1033,55 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   appears. Run `cargo nextest run -p horizon-conversation --test sent_file_markers`
   and `cargo nextest run -p horizon-conversation --test paged_document -- sent_file`.
   Result: all tests pass.
+- **CV-97** Examine picture cards at rest and the **Open** control on local and
+  mirrored panels (`CONV-93`):
+  1. On a mirrored panel, exercise each stopped-request state: exhausted
+     transient retries (`home is busy`), refused backend submit (`request
+     refused`), home without `conversation-pictures-v1` (`home does not send
+     pictures`), and unready stream (`stream not ready`).
+     Result: each card renders as a compact failed row with its typed reason
+     (never a bare static placeholder), requests zero repaints at rest, and is
+     replaced when a later request succeeds (new stream or scroll back into
+     view).
+  2. Put a missing bare file name (`NotFound`) in view. Do not change the
+     document and let the time advance.
+     Result: the cache stops re-probing after `MAX_MISSING_REPROBES` (`4`)
+     re-probes (`5` probes total) and stays at rest with zero repaints.
+     Then let the document revision advance more than `4` times (for example
+     with a streamed reply), write the picture file, and let the revision
+     advance one more time.
+     Result: each new revision sends one re-probe, within the per-picture rate
+     limit. The picture loads after the file exists. A reconnect or wake also
+     starts the re-probes again.
+  3. On a mirrored away panel, inspect **Open** on an unknown-kind file row, a
+     ready picture tile, and a failed row that permits open (`TooLarge` or
+     `DecodeError`). Hover over **Open** and click it. Repeat on a local panel.
+     Result: on the mirrored away panel, **Open** is drawn disabled (not as an
+     active link), shows `"This file is on the home device"` on hover and in
+     assistive text, and clicking **Open** or the picture body opens nothing.
+     On the local panel, **Open** stays active and opens the resolved file.
+  4. On a local panel, show a file row for a file with a name of 120
+     characters. Set the panel width to approximately 380 pt, 620 pt, and
+     900 pt. Hover over the name.
+     Result: at each width, **Open** is fully in the card and the name does not
+     overlap it. The name is on one line and ends with an ellipsis. The hover
+     text shows the full name. A file row with a short name shows the full name
+     at the left and **Open** at the right, as before.
+  5. On a local panel, show a picture with a name of 120 characters whose file
+     is not a valid picture (`DecodeError`). Set the panel width to
+     approximately 380 pt.
+     Result: the failed row is fully in the panel. The name is on one line and
+     ends with an ellipsis. The text `Could not decode image` and **Open** are
+     fully in the card, in that sequence after the name.
+  6. On a local panel, write only the first half of a PNG file, and show it as
+     a picture. Do not change the document and let the time advance.
+     Result: the failed row shows `Could not decode image`. The cache sends no
+     new request and requests zero repaints at rest.
+     Then write the complete file and let the document revision advance one
+     time (for example with a new reply).
+     Result: the picture replaces the failed row. A file that stays corrupt
+     gets at most one request for each new revision, within the per-picture
+     rate limit, and keeps the failed row with no change of the layout.
 
 ### 6.6 Performance
 

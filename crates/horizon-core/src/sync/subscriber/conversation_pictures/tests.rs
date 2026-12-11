@@ -688,3 +688,81 @@ fn away_content_box_source_is_stamp_then_delivered_then_default() {
         );
     }
 }
+
+#[test]
+fn capacity_full_classifies_distinct_from_final_and_wakes_other_panel_when_slot_frees() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let now = Instant::now();
+    let mut st = ConversationPictureSubState::default();
+    let (tx, _rx) = mpsc::channel();
+
+    // Class (b): unsupported home / not connected.
+    assert_eq!(
+        st.try_request(sample_req("p-b", 1, 1), 1, tx.clone(), None, now),
+        Err(ConversationPictureRequestRefusal::UnsupportedByHome)
+    );
+
+    st.connected(true, &full_caps());
+
+    // Class (b): stream not ready (epoch 0 or revision 0).
+    assert_eq!(
+        st.try_request(sample_req("p-b", 0, 1), 2, tx.clone(), None, now),
+        Err(ConversationPictureRequestRefusal::StreamNotReady)
+    );
+    assert_eq!(
+        st.try_request(sample_req("p-b", 1, 0), 3, tx.clone(), None, now),
+        Err(ConversationPictureRequestRefusal::StreamNotReady)
+    );
+
+    // Panel A fills the device-wide 4-request limit.
+    let mut ids_a = Vec::new();
+    for i in 0..CONVERSATION_PICTURE_MAX_IN_FLIGHT_PER_DEVICE {
+        let id = st
+            .try_request(sample_req("p-a", 1, 1), 10 + i as u64, tx.clone(), None, now)
+            .expect("panel A slot");
+        ids_a.push(id);
+    }
+    let _ = st.take_outbound();
+
+    // Panel B hits class (a) CapacityFull and registers its wake hook.
+    let wakes_b = Arc::new(AtomicUsize::new(0));
+    let wakes_b_hook = Arc::clone(&wakes_b);
+    let panel_b_hook: RepaintHook = Arc::new(move || {
+        wakes_b_hook.fetch_add(1, Ordering::Release);
+    });
+    assert_eq!(
+        st.try_request(
+            sample_req("p-b", 1, 1),
+            99,
+            tx.clone(),
+            Some(Arc::clone(&panel_b_hook)),
+            now
+        ),
+        Err(ConversationPictureRequestRefusal::CapacityFull)
+    );
+    assert_eq!(wakes_b.load(Ordering::Acquire), 0);
+
+    // Panel A's first request completes: panel B's wake fires and its retry succeeds.
+    st.apply_chunk(&ok_chunk(ids_a[0], "p-a", 0, true, 4, vec![1, 2, 3, 4]));
+    assert_eq!(wakes_b.load(Ordering::Acquire), 1);
+    let id_b = st
+        .try_request(
+            sample_req("p-b", 1, 1),
+            100,
+            tx.clone(),
+            Some(Arc::clone(&panel_b_hook)),
+            now,
+        )
+        .expect("panel B accepted after panel A completed");
+
+    // Re-fill and verify panel A cancel also wakes a capacity waiter.
+    let wakes_b_before_cancel = wakes_b.load(Ordering::Acquire);
+    assert_eq!(
+        st.try_request(sample_req("p-c", 1, 1), 101, tx, Some(panel_b_hook), now),
+        Err(ConversationPictureRequestRefusal::CapacityFull)
+    );
+    assert!(st.cancel(ids_a[1]));
+    assert_eq!(wakes_b.load(Ordering::Acquire), wakes_b_before_cancel + 1);
+    assert!(st.cancel(id_b));
+}

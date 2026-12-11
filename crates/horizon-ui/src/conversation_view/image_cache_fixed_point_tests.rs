@@ -122,7 +122,7 @@ impl ImageDecodeBackend for FakeBackend {
         asset: AssetRef,
         _roots: ConversationAssetRoots,
         phase: ImageLoadPhase,
-    ) -> Option<Arc<AtomicBool>> {
+    ) -> Result<Arc<AtomicBool>, super::image_cache::ImageSubmitRefusal> {
         let now = *self.clock.lock().expect("clock");
         let mut st = self.state.lock().expect("lock");
         let spec = st.specs.get(&asset).copied().unwrap_or(Err(ImageLoadFailure::Missing));
@@ -169,7 +169,7 @@ impl ImageDecodeBackend for FakeBackend {
         if let Some(wake) = &self.wake {
             wake();
         }
-        Some(Arc::new(AtomicBool::new(false)))
+        Ok(Arc::new(AtomicBool::new(false)))
     }
 
     fn try_recv(&self) -> Option<ImageWorkerOutcome> {

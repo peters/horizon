@@ -15,6 +15,8 @@ mod paint;
 mod plan;
 mod started_with;
 
+pub(super) use layout::single_line_elide_job;
+
 use std::sync::Arc;
 
 use egui::{
