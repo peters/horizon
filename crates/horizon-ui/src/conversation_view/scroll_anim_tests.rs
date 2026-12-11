@@ -672,7 +672,6 @@ fn reduced_motion_jumps_immediately_for_bottom_loaded_top_and_block() {
     for _ in 0..3 {
         let _ = step_frame(&ctx, &mut clock, size, Vec::new(), &mut view, &doc, options);
     }
-    let live_bottom = view.scroll_offset_y();
 
     // Home under reduced motion lands at 0.0 on the very first frame.
     assert_eq!(view.animate_to_loaded_top(), ScrollToBlock::Scheduled);
@@ -681,15 +680,33 @@ fn reduced_motion_jumps_immediately_for_bottom_loaded_top_and_block() {
     assert!(!f_top.output.is_at_bottom);
     assert!(view.scroll_offset_y() <= 0.5);
 
-    // Jump to live / End under reduced motion lands at bottom on the very first frame.
+    // Jump to live / End under reduced motion lands at the exact live bottom on the very first frame.
+    let metrics = super::style::ConversationMetrics::for_view(
+        view.last_layout().scroll_rect.width(),
+        options.zoom,
+        ResolvedTheme::Dark,
+    );
+    let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
     view.animate_to_latest();
     let f_bot = step_frame(&ctx, &mut clock, size, Vec::new(), &mut view, &doc, options);
     assert!(!view.is_scroll_animating());
     assert!(f_bot.output.is_at_bottom);
-    assert!(
-        view.scroll_offset_y() >= live_bottom - 1.0,
-        "reduced-motion End must reach live bottom (>= {live_bottom}), got {}",
-        view.scroll_offset_y()
+    let expected_bottom =
+        (f_bot.output.total_height + content_pad_y - view.last_layout().scroll_rect.height()).max(0.0);
+    assert!(expected_bottom > 0.0);
+    assert_eq!(
+        view.scroll_offset_y(),
+        expected_bottom,
+        "reduced-motion End must land on the live bottom of the landing frame"
+    );
+    let settled_bottom = step_frame(&ctx, &mut clock, size, Vec::new(), &mut view, &doc, options);
+    assert!(settled_bottom.output.is_at_bottom);
+    let expected_settled_bottom =
+        (settled_bottom.output.total_height + content_pad_y - view.last_layout().scroll_rect.height()).max(0.0);
+    assert_eq!(
+        view.scroll_offset_y(),
+        expected_settled_bottom,
+        "reduced-motion End must stay on the live bottom of the settled frame"
     );
 
     // Animated scroll_to_block hook under reduced motion lands immediately; absent block returns NotLoaded.

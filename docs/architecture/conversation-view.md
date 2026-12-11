@@ -464,7 +464,9 @@ conversation renderer:
 - **Same-frame convergence.** Before the `ScrollArea` paints,
   `premeasure::converge_visible_heights_before_paint` measures any unmeasured
   or embed-changed visible and overscan blocks off-screen in bounded passes
-  (at most `MAX_PREMEASURE_PASSES = 4`) and resolves the active pin. The
+  (at most `MAX_PREMEASURE_PASSES = 4`) and resolves the active pin. The height
+  estimate of a paragraph that is not measured comes from its byte length, the
+  wrap width and the body size. The
   embed-height probe calls the same pure width helpers and `MAX_RENDER_DEPTH`
   cutoff in `blocks.rs` as the paint path (person bubble, quote inset, list
   marker columns for plain, task, and ordered items, and depth cutoff), so the
