@@ -97,6 +97,7 @@ pub struct ConversationSource {
     current_doc: Option<Arc<ConversationDocument>>,
     why_summary: Option<Arc<WhySummary>>,
     model_info: Option<ModelInfo>,
+    last_known_model_info: Option<ModelInfo>,
     interrupt_marker: Option<InterruptMarker>,
     input_field: AgentInputField,
     last_submitted_generation: Option<u64>,
@@ -141,6 +142,7 @@ impl ConversationSource {
             current_doc: None,
             why_summary: None,
             model_info: None,
+            last_known_model_info: None,
             interrupt_marker: None,
             input_field: AgentInputField::Unavailable,
             last_submitted_generation: None,
@@ -273,6 +275,14 @@ impl ConversationSource {
     #[must_use]
     pub const fn model_info(&self) -> Option<&ModelInfo> {
         self.model_info.as_ref()
+    }
+
+    /// Last known model and effort level observed on this panel in the current
+    /// session, used as a display fallback when the startup banner scrolls out
+    /// of the reader window and no transcript model is available yet.
+    #[must_use]
+    pub const fn last_known_model_info(&self) -> Option<&ModelInfo> {
+        self.last_known_model_info.as_ref()
     }
 
     /// Trailing user-interrupt marker positively observed on the latest built
@@ -565,6 +575,9 @@ impl ConversationSource {
                         let is_first = self.current_doc.is_none();
                         self.current_doc = Some(outcome.document);
                         self.why_summary = Some(outcome.why_summary);
+                        if let Some(info) = &outcome.model_info {
+                            self.last_known_model_info = Some(info.clone());
+                        }
                         self.model_info = outcome.model_info;
                         self.interrupt_marker = outcome.interrupt_marker;
                         self.input_field = outcome.input_field;

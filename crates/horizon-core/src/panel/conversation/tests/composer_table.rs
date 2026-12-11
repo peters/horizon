@@ -913,37 +913,46 @@ fn assert_model_control_rule(
         matches!(row.model_control, ModelControlRule::PasteDelayedEnter),
         "allows_model_control mismatch in {label}"
     );
-    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy] {
+    for kind in [
+        AgentKind::Claude,
+        AgentKind::Codex,
+        AgentKind::Agy,
+        AgentKind::OpenCode,
+        AgentKind::KiloCode,
+        AgentKind::Pi,
+        AgentKind::Grok,
+    ] {
         for bp in [true, false] {
             let outcome =
                 plan_composer_action_with_prompt(&ComposerAction::OpenModelPicker, kind, state, active_prompt, bp);
-            match row.model_control {
-                ModelControlRule::PasteDelayedEnter => {
-                    let ComposerWriteOutcome::Write(plan) = outcome else {
-                        panic!("expected Write for OpenModelPicker({kind:?}, bp={bp}) in {label}, got {outcome:?}");
-                    };
-                    let expected_initial: &[u8] = if bp { b"\x1b[200~/model\x1b[201~" } else { b"/model" };
-                    assert_eq!(plan.initial, expected_initial, "{kind:?} bp={bp} in {label}");
-                    let follow = plan.follow_up.expect("delayed Enter for model command");
-                    assert_eq!(follow.bytes, b"\r");
-                }
-                _ => {
-                    assert_eq!(
-                        outcome,
-                        ComposerWriteOutcome::Refused(row.model_control.expected_error().expect("error")),
-                        "expected Refused for OpenModelPicker({kind:?}) in {label}"
-                    );
-                }
+            assert_eq!(
+                outcome,
+                ComposerWriteOutcome::NoWrite,
+                "OpenModelPicker({kind:?}, bp={bp}) must never write to the PTY in {label}"
+            );
+            let select_outcome = plan_composer_action_with_prompt(
+                &ComposerAction::SelectModel {
+                    model_id: "claude-sonnet-5-5".into(),
+                    effort: String::new(),
+                },
+                kind,
+                state,
+                active_prompt,
+                bp,
+            );
+            match row.model_control.expected_error() {
+                None => assert_eq!(
+                    select_outcome,
+                    ComposerWriteOutcome::NoWrite,
+                    "SelectModel({kind:?}) in {label} delegates to decide_model_switch"
+                ),
+                Some(err) => assert_eq!(
+                    select_outcome,
+                    ComposerWriteOutcome::Refused(err.clone()),
+                    "SelectModel({kind:?}) must refuse with {err:?} in {label}"
+                ),
             }
         }
-    }
-
-    for kind in [AgentKind::OpenCode, AgentKind::KiloCode, AgentKind::Pi, AgentKind::Grok] {
-        assert_eq!(
-            plan_composer_action_with_prompt(&ComposerAction::OpenModelPicker, kind, state, active_prompt, true),
-            ComposerWriteOutcome::NoWrite,
-            "OpenModelPicker({kind:?}) without recorded command must emit NoWrite in {label}"
-        );
     }
 }
 

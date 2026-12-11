@@ -277,7 +277,7 @@ fn slash_command_and_model_control_emit_exact_pty_bytes() {
         "picked slash command must send exact bracketed paste + delayed Enter"
     );
 
-    // Trigger OpenModelPicker -> sends exact `/model` bytes + delayed Enter.
+    // Trigger OpenModelPicker -> must write zero bytes (opening the picker never types `/model`).
     captured.lock().expect("lock").clear();
     app.execute_composer_actions(
         &ctx,
@@ -289,10 +289,9 @@ fn slash_command_and_model_control_emit_exact_pty_bytes() {
         &ctx,
         Instant::now() + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(50),
     );
-    assert_eq!(
-        *captured.lock().expect("lock"),
-        vec![b"\x1b[200~/model\x1b[201~".to_vec(), b"\r".to_vec()],
-        "model control must send exact /model bracketed paste + delayed Enter"
+    assert!(
+        captured.lock().expect("lock").is_empty(),
+        "OpenModelPicker must write zero PTY bytes"
     );
 }
 

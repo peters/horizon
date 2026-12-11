@@ -716,23 +716,23 @@ impl HorizonApp {
                                 (panel.effective_view(true) == PanelView::Conversation).then(|| {
                                     let is_local = remote_sync_key.is_none();
                                     let local_node_id = is_local.then(|| self.template_config.sync.effective_node_id());
-                                    let model_catalog = is_local
-                                        .then(|| {
-                                            self.sync.agent_model_catalog(horizon_core::Config::to_sync_panel_kind(
-                                                panel.kind,
-                                            ))
-                                        })
-                                        .flatten();
-                                    let model_in_use = is_local
-                                        .then(|| {
-                                            self.attention
-                                                .git_facts(&panel.local_id)
-                                                .and_then(|facts| facts.model_in_use.clone())
-                                        })
-                                        .flatten();
-                                    let model_change = is_local
-                                        .then(|| self.sync.local_model_changes.get(&panel_id).cloned())
-                                        .flatten();
+                                    let sync_kind = horizon_core::Config::to_sync_panel_kind(panel.kind);
+                                    let model_catalog = if let Some((node_id, _)) = remote_sync_key.as_ref() {
+                                        self.sync.remote_agent_model_catalog(node_id, sync_kind)
+                                    } else {
+                                        self.sync.agent_model_catalog(sync_kind)
+                                    };
+                                    let model_in_use = if is_local {
+                                        self.attention
+                                            .git_facts(&panel.local_id)
+                                            .and_then(|facts| facts.model_in_use.clone())
+                                    } else {
+                                        self.sync.remote_model_in_use(panel_id)
+                                    };
+                                    let model_change = self.sync.local_model_changes.get(&panel_id).cloned();
+                                    let model_read_only = remote_sync_key
+                                        .as_ref()
+                                        .is_some_and(|(node_id, _)| self.sync.is_remote_model_read_only(node_id));
                                     ConversationBodyContext {
                                         view: conversation_views
                                             .entry(panel_id)
@@ -743,6 +743,7 @@ impl HorizonApp {
                                         model_catalog,
                                         model_in_use,
                                         model_change,
+                                        model_read_only,
                                         worker: conversation_worker,
                                         image_caches: conversation_image_caches,
                                         composer_image_caches: composer_attachment_image_caches,

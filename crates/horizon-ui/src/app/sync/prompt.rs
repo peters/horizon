@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use egui::{Color32, CornerRadius, CursorIcon, FontId, Rect, Sense, Stroke, StrokeKind, Ui};
-use horizon_core::agent_work::{AgentBrief, BlockedCause};
+use horizon_core::agent_work::{AgentBrief, AgentModelInUse, BlockedCause};
 use horizon_core::sync::{SyncDeviceRole, SyncPanelSummary, SyncPromptAction};
 use horizon_core::{Attention, Config, PanelId, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION};
 
@@ -50,6 +50,8 @@ pub(in crate::app) struct RemoteMirrorState {
     pub(in crate::app) brief: AgentBrief,
     /// The context readout that the home published for this panel (`None` when the home sends no size).
     pub(in crate::app) context: Option<ContextReadout>,
+    /// Last known model and effort that the home published for this panel.
+    pub(in crate::app) model_in_use: Option<AgentModelInUse>,
 }
 
 impl RemoteMirrorState {
@@ -101,6 +103,10 @@ impl RemoteMirrorState {
                 result: ps.brief_result.clone(),
             },
             context: ContextReadout::from_sync(ps.agent_context_tokens, ps.agent_cache_expires_at_ms),
+            model_in_use: (!ps.agent_model.is_empty()).then(|| AgentModelInUse {
+                model: ps.agent_model.clone(),
+                effort: ps.agent_effort.clone(),
+            }),
         }
     }
 
@@ -166,8 +172,13 @@ impl SyncController {
     }
 
     pub(super) fn upsert_remote_state(&mut self, id: PanelId, ps: &SyncPanelSummary) -> bool {
-        let next = RemoteMirrorState::from_summary(ps);
+        let mut next = RemoteMirrorState::from_summary(ps);
         let prev = self.remote_state.get(&id);
+        if next.model_in_use.is_none()
+            && let Some(old_model) = prev.and_then(|old| old.model_in_use.as_ref())
+        {
+            next.model_in_use = Some(old_model.clone());
+        }
         if prev == Some(&next) {
             return false;
         }
@@ -197,6 +208,8 @@ impl SyncController {
 
     pub(super) fn remove_remote_state(&mut self, id: PanelId) -> bool {
         self.prompt_replies.remove(&id);
+        self.away_model_switches.remove(&id);
+        self.local_model_changes.remove(&id);
         if let Some(removed) = self.remote_state.remove(&id) {
             if removed.owner_panel_id.is_some() {
                 self.remote_owner_link_count = self.remote_owner_link_count.saturating_sub(1);

@@ -338,9 +338,8 @@ impl HorizonApp {
                     .wait_for(p.id)
                     .map_or(SyncAgentUpdateWait::None, UpdateWait::to_sync) as i32)
                     .hash(&mut h);
-                self.attention
-                    .git_facts(&p.local_id)
-                    .and_then(|facts| facts.model_in_use.as_ref())
+                self.effective_panel_model_for_publish(p)
+                    .as_ref()
                     .map(|m| (m.model.as_str(), m.effort.as_str()))
                     .hash(&mut h);
                 self.context_for_publish(&p.local_id, att, now).hash(&mut h);
@@ -536,11 +535,7 @@ impl HorizonApp {
                 });
                 let device_ui = self.panel_render_caches.device_ui_state.get(&pid);
                 let local_id = self.board.panels[idx].local_id.clone();
-                let model_in_use = self
-                    .attention
-                    .git_facts(&local_id)
-                    .and_then(|facts| facts.model_in_use.as_ref())
-                    .cloned();
+                let model_in_use = self.effective_panel_model_for_publish(&self.board.panels[idx]);
                 let prev_context = self.sync.published_contexts.get(&local_id);
                 let context = self.context_for_publish(&local_id, att_info.0, now);
                 record_throttled_publish(&local_id, context.as_ref(), prev_context, now, &mut next_contexts);
@@ -594,6 +589,39 @@ impl HorizonApp {
         self.sync.published_contexts = next_contexts;
         self.sync.published_prompt_details = next_published_prompt_details;
         panels
+    }
+
+    fn effective_panel_model_for_publish(&self, panel: &Panel) -> Option<horizon_core::agent_work::AgentModelInUse> {
+        let transcript = self
+            .attention
+            .git_facts(&panel.local_id)
+            .and_then(|facts| facts.model_in_use.clone());
+        let Some(screen_info) = panel
+            .conversation()
+            .model_info()
+            .or_else(|| panel.conversation().last_known_model_info())
+        else {
+            return transcript;
+        };
+        let screen_label = screen_info.display_label();
+        let sync_kind = horizon_core::Config::to_sync_panel_kind(panel.kind);
+        let Some(catalog) = self.sync.agent_model_catalog(sync_kind) else {
+            return transcript;
+        };
+        let matched = horizon_core::match_current_label(Some(screen_label.as_str()), &catalog);
+        let Some(model_id) = matched.model_id else {
+            return transcript;
+        };
+        let effort = matched.effort.or_else(|| {
+            transcript
+                .as_ref()
+                .filter(|t| t.model == model_id && !t.effort.is_empty())
+                .map(|t| t.effort.clone())
+        });
+        Some(horizon_core::agent_work::AgentModelInUse {
+            model: model_id,
+            effort: effort.unwrap_or_default(),
+        })
     }
 }
 

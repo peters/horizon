@@ -17,6 +17,7 @@ mod focus_height;
 mod idle_and_layout;
 mod model_picker;
 mod model_picker_focus;
+mod model_switch_gate;
 mod nav_keys;
 mod permission_card;
 mod scroll_anchor_idle;

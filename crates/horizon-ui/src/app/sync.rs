@@ -119,6 +119,7 @@ pub(super) struct SyncController {
     away: AwayUiController,
     home_fit_leases: HashMap<PanelId, actions::HomeFitLease>,
     model_switches: Vec<actions::ModelSwitchJob>,
+    away_model_switches: HashMap<PanelId, actions::PendingAwayModelSwitch>,
     local_agent_models: Option<horizon_core::sync::AgentModelCache>,
     pub(in crate::app) local_model_changes: HashMap<PanelId, horizon_core::ModelChangeState>,
     file_opens: file_open::MirrorFileOpens,
@@ -474,6 +475,7 @@ impl SyncController {
         self.owner_links_dirty = false;
         self.remote_panel_sizes.clear();
         self.geometry_holds.clear();
+        self.away_model_switches.clear();
         if had_remote {
             self.remote_attention_version = self.remote_attention_version.wrapping_add(1);
         }

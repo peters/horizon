@@ -599,3 +599,93 @@ fn dismissing_model_picker_with_esc_or_outside_click_writes_zero_pty_bytes_and_r
     assert!(composer.has_focus(&ctx));
     assert_eq!(composer.draft.text, "preserve across dismiss");
 }
+
+#[test]
+fn opening_model_picker_writes_zero_bytes_and_in_flight_switch_keeps_conversation_view() {
+    let (_temp, ctx, mut app) = app_with_flag(true);
+    app.sync.test_agent_catalogs = vec![catalog_for(PanelKind::Claude)];
+    let (panel_id, writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        IDLE_CLAUDE_TRANSCRIPT,
+        [20.0, 20.0],
+        [720.0, 520.0],
+    );
+    app.board.focus(panel_id);
+    wait_for_doc(&ctx, &mut app, panel_id);
+    let _ = frame(&ctx, &mut app, Vec::new());
+    let _ = take_writes(&writes);
+
+    // Click the model chip -> opens Horizon's picker and writes zero bytes to the PTY.
+    let chip_rect = app.panel_render_caches.conversation_composers[&panel_id]
+        .last_model_chip_screen_rect()
+        .expect("model chip screen rect");
+    let _ = frame(&ctx, &mut app, click_events(chip_rect.center()));
+    assert!(
+        app.panel_render_caches.conversation_composers[&panel_id].model_picker_open(),
+        "clicking chip with catalog must open Horizon's model picker"
+    );
+    assert!(
+        take_writes(&writes).is_empty(),
+        "opening Horizon's model picker must write zero PTY bytes"
+    );
+
+    // Start a Horizon-initiated model switch (Pending) and feed a Claude overlay menu frame:
+    // Conversation view must stay in place and not switch to Terminal view.
+    app.sync.local_model_changes.insert(
+        panel_id,
+        ModelChangeState::Pending {
+            model_id: "claude-sonnet-5-5".into(),
+            effort: "medium".into(),
+        },
+    );
+    let overlay_fixture =
+        include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/claude-status-overlay.txt");
+    let mut overlay_bytes = b"\x1b[?2004h\x1b[2J\x1b[H".to_vec();
+    overlay_bytes.extend_from_slice(overlay_fixture.replace('\n', "\r\n").as_bytes());
+    app.board
+        .panel(panel_id)
+        .expect("panel")
+        .terminal()
+        .expect("terminal")
+        .feed_static_bytes(&overlay_bytes);
+    wait_for_doc(&ctx, &mut app, panel_id);
+    let _ = frame(&ctx, &mut app, Vec::new());
+
+    assert_eq!(
+        app.board.panel(panel_id).expect("panel").effective_view(true),
+        PanelView::Conversation,
+        "Horizon-initiated model switch must keep Conversation view in place"
+    );
+}
+
+#[test]
+fn home_catalog_publishes_live_screen_model_before_first_transcript_turn() {
+    let (_home_tmp, home_ctx, mut home_app) = app_with_flag(true);
+    home_app.sync.test_agent_catalogs = vec![catalog_for(PanelKind::Claude)];
+    let banner_screen = concat!(
+        "\x1b[?2004h\r\n",
+        " ▐▛███▛█   Claude Code v2.1.337\r\n",
+        "▝▜██████▀  Opus 5.5 with high effort · Claude Ultra\r\n",
+        " ▝▝   ▝▝   /home/demo/tide-pool\r\n\r\n",
+        "\u{276f} Check tide.\r\n\r\n",
+        "\u{23fa} Ready.\r\n\r\n",
+        "────────────────────────────────────────────────────\r\n",
+        "\u{276f}\u{00A0}\r\n",
+        "────────────────────────────────────────────────────\r\n",
+    )
+    .as_bytes();
+    let (home_pid, _) = add_capturing_panel(
+        &mut home_app,
+        PanelKind::Claude,
+        banner_screen,
+        [20.0, 20.0],
+        [720.0, 520.0],
+    );
+    wait_for_doc(&home_ctx, &mut home_app, home_pid);
+    let published = home_app
+        .next_sync_catalog_at(Instant::now())
+        .expect("home catalog publishes live screen model");
+    assert_eq!(published.panels[0].summary.agent_model, "claude-opus-5-5");
+    assert_eq!(published.panels[0].summary.agent_effort, "high");
+}

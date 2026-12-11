@@ -2,10 +2,11 @@
 //! for the conversation composer widget.
 
 use egui::{Id, Rect, Ui};
-use horizon_conversation::{
-    AgentState, ComposerAction, ComposerError, ComposerLimits, ImageAttachmentData, model_command_for_agent,
+use horizon_conversation::{AgentState, ComposerAction, ComposerError, ComposerLimits, ImageAttachmentData};
+use horizon_core::{
+    ModelChipClickState, ModelSelection, PanelAgentState, agent_kind_supports_model_picker, model_chip_click_state,
+    plan_composer_messages,
 };
-use horizon_core::{ModelSelection, PanelAgentState, plan_composer_messages};
 
 use super::attachments::show_attachment_tiles;
 use super::focus_height::{ComposerFrameLayout, show_multiline_field};
@@ -58,7 +59,18 @@ pub(super) fn process_open_model_picker_keys(
     effective_selection: &ModelSelection,
     actions: &mut Vec<ComposerAction>,
 ) -> bool {
-    if !enabled || props.model_catalog.is_none() {
+    let panel_state = panel_agent_state(props);
+    let card_open =
+        props.permission_prompt.is_some() || (props.agent_state == AgentState::Asking && props.question.is_some());
+    let has_catalog = props.model_catalog.is_some_and(|c| !c.models.is_empty());
+    let click_state = model_chip_click_state(
+        props.agent_kind,
+        panel_state,
+        card_open,
+        has_catalog,
+        props.model_read_only,
+    );
+    if !enabled || !click_state.can_open() {
         state.close_model_picker();
     }
     let picker_was_open = state.model_picker.is_open();
@@ -136,7 +148,7 @@ pub(super) fn show_floating_popups(
         state,
         text_edit_id,
         composer_rect,
-        !question_open && props.permission_prompt.is_none(),
+        !question_open && props.permission_prompt.is_none() && !props.model_change_pending,
         enabled,
     )
 }
@@ -286,13 +298,13 @@ pub(super) fn show_composer_frame(
             ui,
             state,
             panel_state,
+            props.model_change_pending,
             text_edit_id,
             &row_props,
             &row_result,
             ActionRowClickContext {
                 height_focused: frame_layout.height_focused,
                 panel_active: props.active,
-                has_model_catalog: props.model_catalog.is_some(),
                 insert_slash,
             },
             output,
@@ -393,7 +405,6 @@ fn record_action_row_geometry(
 struct ActionRowClickContext {
     height_focused: bool,
     panel_active: bool,
-    has_model_catalog: bool,
     insert_slash: bool,
 }
 
@@ -405,6 +416,7 @@ fn handle_action_row_clicks(
     ui: &Ui,
     state: &mut ComposerWidgetState,
     panel_state: PanelAgentState,
+    model_change_pending: bool,
     text_edit_id: Id,
     row_props: &ActionRowProps<'_>,
     row_result: &ActionRowResult,
@@ -426,25 +438,23 @@ fn handle_action_row_clicks(
         }
     }
     if row_result.send_clicked && row_props.enabled {
-        if let Some(err) = panel_state.send_blocked_error() {
+        if model_change_pending {
+            state.set_send_refusal(ComposerError::ModelSwitchInFlight.to_string(), panel_state);
+        } else if let Some(err) = panel_state.send_blocked_error() {
             state.set_send_refusal(err.to_string(), panel_state);
         } else {
             commit_submit(state, actions);
         }
     }
     if row_result.model_clicked && row_props.model_enabled {
-        if click_ctx.has_model_catalog {
-            let opened = state.model_picker.toggle();
-            if opened {
-                state.height.latch_picker_focus(click_ctx.height_focused);
-            } else {
-                state.height.clear_picker_lock();
-                if click_ctx.panel_active {
-                    return_focus_to_composer(ui.ctx(), state, text_edit_id);
-                }
+        let opened = state.model_picker.toggle();
+        if opened {
+            state.height.latch_picker_focus(click_ctx.height_focused);
+        } else {
+            state.height.clear_picker_lock();
+            if click_ctx.panel_active {
+                return_focus_to_composer(ui.ctx(), state, text_edit_id);
             }
-        } else if panel_state.allows_model_control() {
-            actions.push(ComposerAction::OpenModelPicker);
         }
     }
     if click_ctx.insert_slash && row_props.slash_enabled {
@@ -500,15 +510,21 @@ fn build_action_row_props<'a>(
     enabled: bool,
     hint: Option<&'a str>,
 ) -> ActionRowProps<'a> {
-    let send_allowed = panel_state.can_send();
-    let slash_enabled = enabled && props.slash_popup_allowed && panel_state.allows_slash_popup();
-    let has_catalog = props.model_catalog.is_some();
-    let model_supported = has_catalog
-        || props
-            .agent_kind
-            .is_some_and(|kind| model_command_for_agent(kind).is_some());
-    let model_allows_control = panel_state.allows_model_control();
-    let model_enabled = enabled && (has_catalog || model_allows_control);
+    let send_allowed = panel_state.can_send() && !props.model_change_pending;
+    let slash_enabled =
+        enabled && props.slash_popup_allowed && panel_state.allows_slash_popup() && !props.model_change_pending;
+    let has_catalog = props.model_catalog.is_some_and(|c| !c.models.is_empty());
+    let card_open =
+        props.permission_prompt.is_some() || (props.agent_state == AgentState::Asking && props.question.is_some());
+    let model_supported = props.agent_kind.is_some_and(agent_kind_supports_model_picker);
+    let click_state = model_chip_click_state(
+        props.agent_kind,
+        panel_state,
+        card_open,
+        has_catalog,
+        props.model_read_only,
+    );
+    let model_enabled = enabled && click_state == ModelChipClickState::CanOpen;
     ActionRowProps {
         agent_state: props.agent_state,
         process_life: props.process_life,
@@ -520,7 +536,8 @@ fn build_action_row_props<'a>(
         model_chip: props.model_chip,
         model_supported,
         model_enabled,
-        model_muted: !model_allows_control,
+        model_muted: !model_enabled,
+        model_disabled_reason: click_state.disabled_reason(),
         hint,
     }
 }

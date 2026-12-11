@@ -766,3 +766,188 @@ fn sync_remote_model_switch_succeeds_while_home_service_lock_is_contended() {
     app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
     assert_eq!(app.sync.agent_model_catalog(SyncPanelKind::Codex), None);
 }
+
+fn away_model_summary(board_rev: u64, agent_model: &str, agent_effort: &str) -> horizon_core::sync::SyncBoardSummary {
+    use horizon_core::sync::{SyncBoardSummary, SyncNodeSummary, SyncPanelSummary, SyncWorkspaceSummary};
+    SyncBoardSummary {
+        store_id: "s1".into(),
+        board_rev,
+        nodes: vec![SyncNodeSummary {
+            node_id: "home-desk".into(),
+            display_name: "home-desk".into(),
+            online: true,
+            ..SyncNodeSummary::default()
+        }],
+        workspaces: vec![SyncWorkspaceSummary {
+            node_id: "home-desk".into(),
+            workspace_id: "w1".into(),
+            name: "Tide Pool".into(),
+            sort_order: 0,
+            ..SyncWorkspaceSummary::default()
+        }],
+        panels: vec![SyncPanelSummary {
+            node_id: "home-desk".into(),
+            workspace_id: "w1".into(),
+            panel_id: "p1".into(),
+            name: "Claude Code".into(),
+            kind: SyncPanelKind::Claude as i32,
+            position_x: 20.0,
+            position_y: 20.0,
+            width: 720.0,
+            height: 520.0,
+            agent_model: agent_model.into(),
+            agent_effort: agent_effort.into(),
+            ..SyncPanelSummary::default()
+        }],
+        agent_models: vec![SyncAgentModelCatalog {
+            node_id: "home-desk".into(),
+            kind: SyncPanelKind::Claude as i32,
+            fetched_at_ms: 1,
+            models: vec![
+                SyncAgentModelOption {
+                    id: "claude-opus-5-5".into(),
+                    label: "Opus 5.5".into(),
+                    efforts: vec!["low".into(), "medium".into(), "high".into()],
+                    default_effort: "medium".into(),
+                    ..SyncAgentModelOption::default()
+                },
+                SyncAgentModelOption {
+                    id: "claude-sonnet-5-5".into(),
+                    label: "Sonnet 5.5".into(),
+                    efforts: vec!["low".into(), "medium".into(), "high".into()],
+                    default_effort: "medium".into(),
+                    ..SyncAgentModelOption::default()
+                },
+            ],
+        }],
+        ..SyncBoardSummary::default()
+    }
+}
+
+#[test]
+fn away_panel_uses_home_catalog_and_retains_last_known_model() {
+    use horizon_core::sync::SyncDeviceRole;
+
+    let (tmp, mut app) = test_app();
+    app.sync.pub_sub.1 = Some(super::mk_sub(&tmp, "away-model-picker.db", SyncDeviceRole::Full));
+
+    let sum1 = away_model_summary(1, "claude-opus-5-5", "high");
+    let _ = app
+        .sync
+        .reconcile(&app.template_config, &sum1, &mut app.board, &app.output_wake);
+    app.sync.cached_summary = Some(sum1);
+    let away_pid = app.board.panels.last().expect("mirror panel").id;
+
+    assert_eq!(
+        app.sync
+            .remote_agent_model_catalog("home-desk", SyncPanelKind::Claude)
+            .expect("remote catalog")
+            .models
+            .len(),
+        2
+    );
+    let model1 = app.sync.remote_model_in_use(away_pid).expect("remote model_in_use");
+    assert_eq!(model1.model, "claude-opus-5-5");
+    assert_eq!(model1.effort, "high");
+
+    // Subsequent summary without agent_model retains the last known model on the mirror panel.
+    let sum2 = away_model_summary(2, "", "");
+    let _ = app
+        .sync
+        .reconcile(&app.template_config, &sum2, &mut app.board, &app.output_wake);
+    app.sync.cached_summary = Some(sum2);
+    let model2 = app
+        .sync
+        .remote_model_in_use(away_pid)
+        .expect("retained remote model_in_use");
+    assert_eq!(model2.model, "claude-opus-5-5");
+}
+
+#[test]
+fn away_panel_model_switch_refuses_offline_and_reconciles_outcomes() {
+    use horizon_conversation::AgentKind;
+    use horizon_core::sync::{SyncDeviceRole, SyncInputRecord};
+    use horizon_core::{ModelChangeState, PanelAgentState};
+
+    let ctx = egui::Context::default();
+    let (tmp, mut app) = test_app();
+    app.sync.pub_sub.1 = Some(super::mk_sub(&tmp, "away-model-switch.db", SyncDeviceRole::Full));
+
+    let sum1 = away_model_summary(1, "claude-opus-5-5", "high");
+    let _ = app
+        .sync
+        .reconcile(&app.template_config, &sum1, &mut app.board, &app.output_wake);
+    app.sync.cached_summary = Some(sum1);
+    let away_pid = app.board.panels.last().expect("mirror panel").id;
+
+    // Stub subscriber is offline so home_node_reachable is false; verify guard refuses cleanly.
+    let now = Instant::now();
+    app.execute_remote_select_model_action(
+        &ctx,
+        away_pid,
+        "home-desk",
+        "p1",
+        AgentKind::Claude,
+        PanelAgentState::WaitingForInput,
+        "claude-sonnet-5-5",
+        "medium",
+        None,
+        now,
+    );
+    assert!(matches!(
+        app.sync.local_model_changes.get(&away_pid),
+        Some(ModelChangeState::Failed { .. })
+    ));
+    assert!(
+        app.sync.pub_sub.1.as_ref().expect("sub").input_records().is_empty(),
+        "offline away device must refuse with zero board actions sent"
+    );
+
+    // Reconciling a settled Delivered outcome transitions Pending -> Done, and Refused -> Failed.
+    app.sync.away_model_switches.insert(
+        away_pid,
+        super::super::PendingAwayModelSwitch {
+            input_seq: 42,
+            model_id: "claude-sonnet-5-5".into(),
+            effort: "medium".into(),
+        },
+    );
+    app.sync.local_model_changes.insert(
+        away_pid,
+        ModelChangeState::Pending {
+            model_id: "claude-sonnet-5-5".into(),
+            effort: "medium".into(),
+        },
+    );
+    let delivered = SyncInputRecord {
+        input_seq: 42,
+        outcome: Some(SyncInputOutcome::Delivered),
+        ..SyncInputRecord::default()
+    };
+    assert!(app.reconcile_away_model_switches(&[delivered], now + Duration::from_secs(1)));
+    assert!(matches!(
+        app.sync.local_model_changes.get(&away_pid),
+        Some(ModelChangeState::Done { model_id, effort, .. })
+            if model_id == "claude-sonnet-5-5" && effort == "medium"
+    ));
+
+    app.sync.away_model_switches.insert(
+        away_pid,
+        super::super::PendingAwayModelSwitch {
+            input_seq: 43,
+            model_id: "claude-opus-5-5".into(),
+            effort: "high".into(),
+        },
+    );
+    let refused = SyncInputRecord {
+        input_seq: 43,
+        outcome: Some(SyncInputOutcome::Refused),
+        detail: "agent busy on home".into(),
+        ..SyncInputRecord::default()
+    };
+    assert!(app.reconcile_away_model_switches(&[refused], now + Duration::from_secs(2)));
+    assert!(matches!(
+        app.sync.local_model_changes.get(&away_pid),
+        Some(ModelChangeState::Failed { detail, .. }) if detail == "agent busy on home"
+    ));
+}
