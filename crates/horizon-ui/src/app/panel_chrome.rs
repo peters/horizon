@@ -34,10 +34,13 @@ pub(super) use mirror::{
 };
 pub(super) use text_size::{OpenTextSizeMenu, TextSizeLabelWidthCache, TextSizeToolInput, show_text_size_tool};
 pub(super) use titlebar::{TITLE_FONT_SIZE, panel_title_content_rect, show_inline_rename_editor};
+// The Cast tool is the only user outside this module, and it exists on Linux only.
+#[cfg(target_os = "linux")]
+pub(super) use tool::head_tool_hover_fill;
 pub(super) use tool::{
-    HeadToolStyle, TOOL_FONT_SIZE, TOOL_PAD_X, TOOL_PASSIVE_PAD_X, head_tool_hover_fill, head_tool_word_color,
-    paint_device_glyph, paint_fit_glyph, paint_head_tool, paint_head_tool_galley, paint_head_tool_truncated,
-    paint_link_glyph, paint_upload_glyph,
+    HeadToolStyle, TOOL_FONT_SIZE, TOOL_PAD_X, TOOL_PASSIVE_PAD_X, head_tool_word_color, paint_device_glyph,
+    paint_fit_glyph, paint_head_tool, paint_head_tool_galley, paint_head_tool_truncated, paint_link_glyph,
+    paint_upload_glyph,
 };
 #[cfg(test)]
 pub(super) use view_toggle::segment_tooltip;
