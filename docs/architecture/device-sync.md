@@ -1220,7 +1220,22 @@ document identity (`stream_epoch`, `revision`, `block_id`, `embed_index`,
 is one `Ok` chunk with `seq == 0`, `last == true`, no `data`, and
 `total_size == 0`.
 
-No home, hub, or away device handles these messages yet; they are later changes.
+On the home workstation, `SyncPublisher` declares `conversation-files-v1`
+whenever `conversation-v1` is enabled and handles inbound requests in
+`ConversationPublisher` (`crates/horizon-core/src/sync/conversation/publisher/files.rs`
+and `crates/horizon-core/src/sync/conversation/files/`). Each request is checked
+against subscription, `stream_epoch`, active or retained revision, block and
+embed index, and exact membership of `embed.asset` in `doc.agent_sent_files`.
+Opening, canonical-path checking against the shared `panel_file_refuse` list,
+`fstat` regular-file/owner/size verification on the opened handle, and the first
+chunk read (`seq = 0`) run on a bounded `horizon-convo-file` worker thread (at
+most `4` concurrent opens, `15 s` open timeout). Later chunks (at most
+`256 KiB` each) are read on `horizon-sync-pub` only after the matching
+`ConversationFileChunkAck`. At most `8` transfers run at a time across all
+subscribers (`30 s` idle timeout, `30 min` total limit), and cancel,
+unsubscribe, panel close, epoch rotation, or session reset closes open handles.
+Hub relay and away-side download are later changes; no hub relays
+`conversation-files-v1` yet.
 
 ## Consequences
 
