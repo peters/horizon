@@ -188,6 +188,11 @@ pub enum PictureVisualState<T = (), F = ()> {
         dims: PictureDimensions,
         motion: MotionMode,
     },
+    WaitingForCapacity {
+        gate: LoadingGateStage,
+        dims: PictureDimensions,
+        motion: MotionMode,
+    },
     RetryWait {
         gate: LoadingGateStage,
         dims: PictureDimensions,
@@ -218,6 +223,7 @@ impl<T, F> PictureVisualState<T, F> {
             | Self::Decoding { gate, .. }
             | Self::HandoffFrame { gate, .. }
             | Self::WaitingForBudget { gate, .. }
+            | Self::WaitingForCapacity { gate, .. }
             | Self::RetryWait { gate, .. }
             | Self::Ready { gate, .. }
             | Self::Failed { gate, .. } => *gate,
@@ -283,6 +289,13 @@ pub const fn visual_for<T: Copy, F: Copy>(state: PictureVisualState<T, F>) -> Pi
             (G::Visible, D::Known | D::Unknown, M::Normal) => V::Placeholder(P::Loading { shimmer: true }),
             (G::Visible, D::Known | D::Unknown, M::Reduced)
             | (G::MinVisibleHold, D::Known | D::Unknown, M::Normal | M::Reduced) => {
+                V::Placeholder(P::Loading { shimmer: false })
+            }
+        },
+
+        S::WaitingForCapacity { gate, dims, motion } => match (gate, dims, motion) {
+            (G::Pending, D::Known | D::Unknown, M::Normal | M::Reduced) => V::Placeholder(P::AntiFlashDelay),
+            (G::Idle | G::Visible | G::MinVisibleHold, D::Known | D::Unknown, M::Normal | M::Reduced) => {
                 V::Placeholder(P::Loading { shimmer: false })
             }
         },
@@ -637,6 +650,10 @@ pub(super) enum EntryJobState {
         requested_max_side: u32,
     },
     WaitingForBudget,
+    /// Shared backend capacity (device-wide in-flight cap or worker queue) is
+    /// full now. Not a failure: paints the waiting loading visual with zero
+    /// repaints at rest and retries once capacity frees.
+    WaitingForCapacity,
     /// A transient failure waits for its retry. The box or the texture stays.
     RetryWait {
         retry_at: Instant,
@@ -715,6 +732,7 @@ impl ImageEntry {
                 | EntryJobState::Decoding { .. }
                 | EntryJobState::ReadyToUpload { .. }
                 | EntryJobState::WaitingForBudget
+                | EntryJobState::WaitingForCapacity
                 | EntryJobState::RetryWait { .. }
                 | EntryJobState::SubmitRefused { .. },
                 Some(uploaded),
@@ -732,6 +750,7 @@ impl ImageEntry {
             (EntryJobState::Decoding { .. }, None) => PictureVisualState::Decoding { gate, dims, motion },
             (EntryJobState::ReadyToUpload { .. }, None) => PictureVisualState::HandoffFrame { gate, dims, motion },
             (EntryJobState::WaitingForBudget, None) => PictureVisualState::WaitingForBudget { gate, dims, motion },
+            (EntryJobState::WaitingForCapacity, None) => PictureVisualState::WaitingForCapacity { gate, dims, motion },
             (EntryJobState::RetryWait { .. }, None) => {
                 if self.transient_attempts >= MAX_SELF_SCHEDULED_TRANSIENT_RETRIES {
                     PictureVisualState::Failed {
@@ -817,6 +836,7 @@ impl ImageEntry {
             EntryJobState::Idle
             | EntryJobState::ReadyToUpload { .. }
             | EntryJobState::WaitingForBudget
+            | EntryJobState::WaitingForCapacity
             | EntryJobState::RetryWait { .. }
             | EntryJobState::Missing { .. }
             | EntryJobState::SubmitRefused { .. }
@@ -841,7 +861,8 @@ impl ImageEntry {
             | EntryJobState::ReprobingMissing { .. }
             | EntryJobState::Decoding { .. }
             | EntryJobState::ReadyToUpload { .. }
-            | EntryJobState::WaitingForBudget => false,
+            | EntryJobState::WaitingForBudget
+            | EntryJobState::WaitingForCapacity => false,
         }
     }
 
@@ -906,6 +927,7 @@ impl ImageEntry {
                     EntryJobState::Idle
                     | EntryJobState::ReadyToUpload { .. }
                     | EntryJobState::WaitingForBudget
+                    | EntryJobState::WaitingForCapacity
                     | EntryJobState::RetryWait { .. }
                     | EntryJobState::Missing { .. }
                     | EntryJobState::SubmitRefused { .. }
@@ -922,6 +944,7 @@ impl ImageEntry {
                     | EntryJobState::Decoding { .. }
                     | EntryJobState::ReadyToUpload { .. }
                     | EntryJobState::WaitingForBudget
+                    | EntryJobState::WaitingForCapacity
                     | EntryJobState::RetryWait { .. }
                     | EntryJobState::SubmitRefused { .. }
                     | EntryJobState::Failed(_) => 0,

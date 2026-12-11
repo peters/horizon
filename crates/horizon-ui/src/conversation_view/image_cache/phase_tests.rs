@@ -43,7 +43,7 @@ impl ImageDecodeBackend for ScriptBackend {
         _asset: AssetRef,
         _roots: ConversationAssetRoots,
         phase: ImageLoadPhase,
-    ) -> Option<Arc<AtomicBool>> {
+    ) -> Result<Arc<AtomicBool>, super::ImageSubmitRefusal> {
         let cancel = Arc::new(AtomicBool::new(false));
         let is_probe = matches!(phase, ImageLoadPhase::ProbeHeader);
         self.0
@@ -51,7 +51,7 @@ impl ImageDecodeBackend for ScriptBackend {
             .expect("script")
             .submits
             .push((is_probe, Arc::clone(&cancel)));
-        Some(cancel)
+        Ok(cancel)
     }
 
     fn try_recv(&self) -> Option<ImageWorkerOutcome> {
@@ -80,6 +80,7 @@ enum Phase {
     Decoding,
     ReadyToUpload,
     WaitingForBudget,
+    WaitingForCapacity,
     RetryWait,
     Missing(u8),
     SubmitRefused(ImageLoadFailure),
@@ -252,6 +253,7 @@ impl Rig {
             EntryJobState::Decoding { .. } => Phase::Decoding,
             EntryJobState::ReadyToUpload { .. } => Phase::ReadyToUpload,
             EntryJobState::WaitingForBudget => Phase::WaitingForBudget,
+            EntryJobState::WaitingForCapacity => Phase::WaitingForCapacity,
             EntryJobState::RetryWait { .. } => Phase::RetryWait,
             EntryJobState::Missing { missing_retries, .. } => Phase::Missing(missing_retries),
             EntryJobState::SubmitRefused { failure, .. } => Phase::SubmitRefused(failure),

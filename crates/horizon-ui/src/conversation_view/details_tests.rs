@@ -55,7 +55,7 @@ impl ImageDecodeBackend for StubBackend {
         asset: AssetRef,
         _roots: ConversationAssetRoots,
         phase: ImageLoadPhase,
-    ) -> Option<Arc<AtomicBool>> {
+    ) -> Result<Arc<AtomicBool>, super::image_cache::ImageSubmitRefusal> {
         let mut st = self.state.lock().expect("lock");
         let spec = st.specs.get(&asset).copied().unwrap_or(Err(ImageLoadFailure::Missing));
         let outcome = match phase {
@@ -103,7 +103,7 @@ impl ImageDecodeBackend for StubBackend {
         if let Some(w) = &self.wake {
             w();
         }
-        Some(Arc::new(AtomicBool::new(false)))
+        Ok(Arc::new(AtomicBool::new(false)))
     }
 
     fn try_recv(&self) -> Option<ImageWorkerOutcome> {

@@ -17,8 +17,8 @@ use super::embed::{
     paint_image_embed_with_policy, paint_unknown_embed_with_policy,
 };
 use super::image_cache::{
-    ConversationImageCache, ImageDecodeBackend, MAX_MISSING_REPROBES, MAX_SELF_SCHEDULED_TRANSIENT_RETRIES,
-    missing_reprobe_interval,
+    ConversationImageCache, ImageDecodeBackend, ImageSubmitRefusal, MAX_MISSING_REPROBES,
+    MAX_SELF_SCHEDULED_TRANSIENT_RETRIES, PlaceholderVisual, missing_reprobe_interval,
 };
 use super::style::ConversationMetrics;
 use super::{ConversationAction, ConversationView, ConversationViewOptions, ConversationViewOutput, EmbedPainter};
@@ -94,16 +94,20 @@ fn assert_idle_repaint_delay(full: &egui::FullOutput, context: &str) {
 
 struct ScriptedBackend {
     accept_submits: AtomicBool,
-    refusal_reason: Mutex<ImageLoadFailure>,
+    refusal: Mutex<ImageSubmitRefusal>,
     submits: AtomicUsize,
     outcomes: Mutex<VecDeque<ImageWorkerOutcome>>,
 }
 
 impl ScriptedBackend {
     fn new(accept_submits: bool, refusal_reason: ImageLoadFailure) -> Arc<Self> {
+        Self::with_refusal(accept_submits, ImageSubmitRefusal::Final(refusal_reason))
+    }
+
+    fn with_refusal(accept_submits: bool, refusal: ImageSubmitRefusal) -> Arc<Self> {
         Arc::new(Self {
             accept_submits: AtomicBool::new(accept_submits),
-            refusal_reason: Mutex::new(refusal_reason),
+            refusal: Mutex::new(refusal),
             submits: AtomicUsize::new(0),
             outcomes: Mutex::new(VecDeque::new()),
         })
@@ -127,20 +131,16 @@ impl ImageDecodeBackend for ScriptedBackendHandle {
         _asset: AssetRef,
         _roots: ConversationAssetRoots,
         _phase: ImageLoadPhase,
-    ) -> Option<Arc<AtomicBool>> {
+    ) -> Result<Arc<AtomicBool>, ImageSubmitRefusal> {
         if !self.0.accept_submits.load(Ordering::SeqCst) {
-            return None;
+            return Err(*self.0.refusal.lock().expect("refusal"));
         }
         self.0.submits.fetch_add(1, Ordering::SeqCst);
-        Some(Arc::new(AtomicBool::new(false)))
+        Ok(Arc::new(AtomicBool::new(false)))
     }
 
     fn try_recv(&self) -> Option<ImageWorkerOutcome> {
         self.0.outcomes.lock().expect("outcomes").pop_front()
-    }
-
-    fn submit_refusal_reason(&self, _asset: &AssetRef) -> ImageLoadFailure {
-        *self.0.refusal_reason.lock().expect("refusal")
     }
 }
 
@@ -593,4 +593,181 @@ fn away_open_control_is_disabled_with_reason_across_all_embed_cards_and_local_st
             "unexpected local Open action: {actions:?}"
         );
     }
+}
+
+fn run_frame_at_time(
+    ctx: &Context,
+    view: &mut ConversationView,
+    doc: &ConversationDocument,
+    painter: &mut dyn EmbedPainter,
+    viewport: Vec2,
+    time_secs: f64,
+) -> (ConversationViewOutput, egui::FullOutput) {
+    let mut out = ConversationViewOutput::default();
+    let mut input = raw_input(viewport);
+    input.time = Some(time_secs);
+    let mut full = ctx.run_ui(input, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
+            out = view.show_with_embed_painter(ui, doc, ConversationViewOptions::default(), painter);
+        });
+    });
+    full.textures_delta.clear();
+    (out, full)
+}
+
+#[test]
+fn capacity_refusal_draws_waiting_visual_with_zero_idle_repaints_and_loads_when_room_returns() {
+    let ctx = setup_ctx();
+    let clock = Arc::new(Mutex::new(Instant::now()));
+    let viewport = Vec2::new(720.0, 520.0);
+    let asset = AssetRef::new("queued-tide.gif");
+    let embed = Embed {
+        kind: EmbedKind::Image,
+        asset: asset.clone(),
+        width: 320,
+        height: 200,
+        fallback: "queued-tide.gif".to_owned(),
+    };
+    let doc = single_image_doc(&asset, 320, 200);
+    let backend = ScriptedBackend::with_refusal(false, ImageSubmitRefusal::CapacityFull);
+    let mut cache = scripted_cache(&backend, &clock);
+    let mut view = ConversationView::new(9310);
+
+    // Frame 1 at t = 0.0: capacity full -> enters WaitingForCapacity (anti-flash delay).
+    let _ = run_frame_at_time(&ctx, &mut view, &doc, &mut cache, viewport, 0.0);
+    // Frame 2 past 120 ms delay: paints the waiting loading skeleton; frame 3 verifies rest.
+    let _ = run_frame_at_time(&ctx, &mut view, &doc, &mut cache, viewport, 0.20);
+    let (_, waiting_out) = run_frame_at_time(&ctx, &mut view, &doc, &mut cache, viewport, 0.25);
+    assert_eq!(
+        cache.paint_state_for_embed(&embed),
+        ImageEmbedPaintState::Placeholder {
+            known_size: Some([320, 200]),
+            byte_len: None,
+            visual: PlaceholderVisual::Loading { shimmer: false },
+        }
+    );
+    assert_eq!(cache.failure(&asset), None);
+    let waiting_text = collect_painted_text(&waiting_out.shapes);
+    assert!(
+        waiting_text.iter().any(|t| t.contains("Loading picture")),
+        "capacity-waiting card must paint the queued loading caption, got {waiting_text:?}"
+    );
+    assert!(
+        !waiting_text.iter().any(|t| t.contains("Picture not loaded")),
+        "capacity-waiting card must never paint a failure label, got {waiting_text:?}"
+    );
+    assert_idle_repaint_delay(&waiting_out, "capacity-waiting card at rest must request zero repaints");
+
+    // Room returns on the same document revision without reconnect or scroll.
+    backend.accept_submits.store(true, Ordering::SeqCst);
+    let _ = run_frame_at_time(&ctx, &mut view, &doc, &mut cache, viewport, 0.30);
+    assert_eq!(
+        backend.submit_count(),
+        1,
+        "waiting card must submit once capacity frees"
+    );
+    backend.push_outcome(ImageWorkerOutcome {
+        generation: 1,
+        asset: asset.clone(),
+        result: Ok(ImageWorkerPayload::Decoded {
+            preview: synthetic_preview_4x4(),
+            byte_len: 128,
+        }),
+    });
+    let _ = run_frame_at_time(&ctx, &mut view, &doc, &mut cache, viewport, 0.50);
+    assert!(
+        cache.has_uploaded_texture(&asset),
+        "picture must upload once capacity frees and decode completes"
+    );
+}
+
+fn assert_unsupported_by_home_recovers_on_wake(ctx: &Context, clock: &Arc<Mutex<Instant>>, viewport: Vec2) {
+    let asset = AssetRef::new("unsupported-tide.gif");
+    let doc = single_image_doc(&asset, 0, 0);
+    let backend = ScriptedBackend::new(false, ImageLoadFailure::UnsupportedByHome);
+    let mut cache = scripted_cache(&backend, clock);
+    let mut view = ConversationView::new(9311);
+
+    for _ in 0..3 {
+        let _ = run_frame_with_output(ctx, &mut view, &doc, &mut cache, viewport);
+    }
+    let (_, out) = run_frame_with_output(ctx, &mut view, &doc, &mut cache, viewport);
+    let texts = collect_painted_text(&out.shapes);
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("Picture not loaded: home does not send pictures")),
+        "expected UnsupportedByHome label, got {texts:?}"
+    );
+    assert_idle_repaint_delay(&out, "UnsupportedByHome at rest must request zero repaints");
+
+    backend.accept_submits.store(true, Ordering::SeqCst);
+    cache.wake_transient_retries();
+    let _ = run_frame_with_output(ctx, &mut view, &doc, &mut cache, viewport);
+    backend.push_outcome(ImageWorkerOutcome {
+        generation: 1,
+        asset: asset.clone(),
+        result: Ok(ImageWorkerPayload::Decoded {
+            preview: synthetic_preview_4x4(),
+            byte_len: 128,
+        }),
+    });
+    let _ = run_frame_with_output(ctx, &mut view, &doc, &mut cache, viewport);
+    assert!(cache.has_uploaded_texture(&asset));
+}
+
+fn assert_stream_not_ready_recovers_on_revision(ctx: &Context, clock: &Arc<Mutex<Instant>>, viewport: Vec2) {
+    let asset = AssetRef::new("stream-tide.gif");
+    let doc_r1 = single_image_doc(&asset, 0, 0);
+    let mut builder_r2 = ConversationDocumentBuilder::new(2).has_conversation_form(true);
+    builder_r2
+        .push_block(Block {
+            id: BlockId::new(1),
+            body: BlockBody::Agent(vec![Node::Embed(Embed {
+                kind: EmbedKind::Image,
+                asset: asset.clone(),
+                width: 0,
+                height: 0,
+                fallback: asset.as_str().to_owned(),
+            })]),
+        })
+        .expect("valid block");
+    let doc_r2 = builder_r2.build();
+    let backend = ScriptedBackend::new(false, ImageLoadFailure::StreamNotReady);
+    let mut cache = scripted_cache(&backend, clock);
+    let mut view = ConversationView::new(9312);
+
+    for _ in 0..3 {
+        let _ = run_frame_with_output(ctx, &mut view, &doc_r1, &mut cache, viewport);
+    }
+    let (_, out) = run_frame_with_output(ctx, &mut view, &doc_r1, &mut cache, viewport);
+    let texts = collect_painted_text(&out.shapes);
+    assert!(
+        texts.iter().any(|t| t.contains("Picture not loaded: stream not ready")),
+        "expected StreamNotReady label, got {texts:?}"
+    );
+    assert_idle_repaint_delay(&out, "StreamNotReady at rest must request zero repaints");
+
+    backend.accept_submits.store(true, Ordering::SeqCst);
+    let _ = run_frame_with_output(ctx, &mut view, &doc_r2, &mut cache, viewport);
+    let _ = run_frame_with_output(ctx, &mut view, &doc_r2, &mut cache, viewport);
+    backend.push_outcome(ImageWorkerOutcome {
+        generation: 1,
+        asset: asset.clone(),
+        result: Ok(ImageWorkerPayload::Decoded {
+            preview: synthetic_preview_4x4(),
+            byte_len: 128,
+        }),
+    });
+    let _ = run_frame_with_output(ctx, &mut view, &doc_r2, &mut cache, viewport);
+    assert!(cache.has_uploaded_texture(&asset));
+}
+
+#[test]
+fn final_submit_refusals_show_typed_reasons_and_recover_on_wake_or_revision() {
+    let ctx = setup_ctx();
+    let clock = Arc::new(Mutex::new(Instant::now()));
+    let viewport = Vec2::new(720.0, 520.0);
+    assert_unsupported_by_home_recovers_on_wake(&ctx, &clock, viewport);
+    assert_stream_not_ready_recovers_on_revision(&ctx, &clock, viewport);
 }

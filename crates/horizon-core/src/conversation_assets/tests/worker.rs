@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 use horizon_conversation::AssetRef;
 use tempfile::TempDir;
 
+use super::super::worker::WorkerJob;
 use super::super::{
     ConversationAssetRoots, ConversationImageWorker, ImageLoadFailure, ImageLoadPhase, ImageWorkerPayload,
-    MAX_PENDING_IMAGE_REQUESTS,
+    ImageWorkerSubmitRefusal, MAX_PENDING_IMAGE_REQUESTS,
 };
 use super::make_png;
 
@@ -244,4 +245,99 @@ fn cancelled_queued_jobs_do_not_starve_new_submissions() {
 
     let _ = release_tx.send(());
     assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
+}
+
+#[test]
+fn try_submit_distinguishes_capacity_full_from_stopped_and_wakes_waiter() {
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Arc::new(Mutex::new(release_rx));
+
+    let runner = Arc::new(move |_job: &WorkerJob, _stop: &AtomicBool| {
+        let _ = started_tx.send(());
+        let _ = release_rx
+            .lock()
+            .expect("release lock")
+            .recv_timeout(Duration::from_secs(2));
+        Ok(ImageWorkerPayload::Header {
+            file_size: [4, 4],
+            byte_len: 16,
+        })
+    });
+
+    let worker = ConversationImageWorker::spawn_with_test_runner(None, 2, runner);
+    let roots = ConversationAssetRoots::default();
+
+    // Occupy the running slot and fill the 2-slot queue.
+    assert!(
+        worker
+            .try_submit(
+                1,
+                AssetRef::new("running.png"),
+                roots.clone(),
+                ImageLoadPhase::ProbeHeader
+            )
+            .is_ok()
+    );
+    started_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("running job started");
+    assert!(
+        worker
+            .try_submit(
+                2,
+                AssetRef::new("queued-1.png"),
+                roots.clone(),
+                ImageLoadPhase::ProbeHeader
+            )
+            .is_ok()
+    );
+    assert!(
+        worker
+            .try_submit(
+                3,
+                AssetRef::new("queued-2.png"),
+                roots.clone(),
+                ImageLoadPhase::ProbeHeader
+            )
+            .is_ok()
+    );
+
+    // Another client hits CapacityFull and registers its wake hook.
+    let waiter_wakes = Arc::new(AtomicUsize::new(0));
+    let waiter_wakes_clone = Arc::clone(&waiter_wakes);
+    let client_b = worker.client(Some(Arc::new(move || {
+        waiter_wakes_clone.fetch_add(1, Ordering::Release);
+    })));
+    assert_eq!(
+        client_b
+            .try_submit(
+                4,
+                AssetRef::new("panel-b.png"),
+                roots.clone(),
+                ImageLoadPhase::ProbeHeader
+            )
+            .err(),
+        Some(ImageWorkerSubmitRefusal::CapacityFull)
+    );
+    assert_eq!(waiter_wakes.load(Ordering::Acquire), 0);
+
+    // Release the running job: popping the next queued job frees a slot and wakes client_b.
+    let _ = release_tx.send(());
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while waiter_wakes.load(Ordering::Acquire) == 0 {
+        assert!(Instant::now() < deadline, "timed out waiting for capacity wake");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // After shutdown, try_submit returns Stopped (class b), not CapacityFull.
+    let _ = release_tx.send(());
+    let _ = release_tx.send(());
+    assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
+    assert_eq!(
+        client_b
+            .try_submit(5, AssetRef::new("after-stop.png"), roots, ImageLoadPhase::ProbeHeader)
+            .err(),
+        Some(ImageWorkerSubmitRefusal::Stopped)
+    );
 }

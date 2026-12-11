@@ -9,7 +9,8 @@ use horizon_sync_protocol::{
 };
 
 use super::conversation_pictures::{
-    ConversationPictureDelivery, ConversationPictureFetchRequest, ConversationPictureSubState,
+    ConversationPictureDelivery, ConversationPictureFetchRequest, ConversationPictureRequestRefusal,
+    ConversationPictureSubState,
 };
 use super::{PanelKey, SubRun, SyncSubscriber, send_payload};
 use crate::panel::conversation::RepaintHook;
@@ -77,15 +78,15 @@ impl ConversationSubState {
         self.pictures.session_epoch()
     }
 
-    pub(super) fn request_picture(
+    pub(super) fn try_request_picture(
         &mut self,
         req: ConversationPictureFetchRequest,
         correlation_id: u64,
         reply_tx: Sender<ConversationPictureDelivery>,
         wake: Option<RepaintHook>,
         now: Instant,
-    ) -> Option<u64> {
-        self.pictures.request(req, correlation_id, reply_tx, wake, now)
+    ) -> Result<u64, ConversationPictureRequestRefusal> {
+        self.pictures.try_request(req, correlation_id, reply_tx, wake, now)
     }
 
     pub(super) fn cancel_picture(&mut self, request_id: u64) -> bool {

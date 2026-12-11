@@ -20,7 +20,7 @@ use horizon_conversation::{AssetRef, BlockId, Embed, EmbedKind};
 use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::conversation_assets::{
     ConversationAssetRoots, ConversationImageClient, ImageLoadFailure, ImageLoadPhase, ImageWorkerOutcome,
-    ImageWorkerPayload,
+    ImageWorkerPayload, ImageWorkerSubmitRefusal,
 };
 use horizon_core::picture::valid_picture_dims;
 
@@ -88,16 +88,36 @@ pub(super) fn retry_time(now: Instant, retry_count: u8) -> Instant {
     now.checked_add(missing_reprobe_interval(retry_count)).unwrap_or(now)
 }
 
+/// Class of a backend refusal when [`ImageDecodeBackend::submit`] does not
+/// start a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageSubmitRefusal {
+    /// Class (a): a shared limit or queue is full now and will have room once
+    /// an active request finishes, cancels, or drains. Not a failure; the card
+    /// stays in its waiting visual with zero repaints until woken.
+    CapacityFull,
+    /// Class (b): final for this stream state (missing capability, stream not
+    /// ready, stopped worker, or policy refusal). Transitions the card to
+    /// `SubmitRefused` with its typed failure label.
+    Final(ImageLoadFailure),
+}
+
 /// Pluggable off-UI-thread probe and decode backend used by [`ConversationImageCache`].
 pub trait ImageDecodeBackend {
     /// Submit a header probe or decode job without blocking.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ImageSubmitRefusal::CapacityFull`] when a shared queue or
+    /// device-wide in-flight limit is full, or [`ImageSubmitRefusal::Final`]
+    /// when the request is refused for this stream state.
     fn submit(
         &self,
         generation: u64,
         asset: AssetRef,
         roots: ConversationAssetRoots,
         phase: ImageLoadPhase,
-    ) -> Option<Arc<AtomicBool>>;
+    ) -> Result<Arc<AtomicBool>, ImageSubmitRefusal>;
 
     /// Poll one completed outcome without blocking.
     fn try_recv(&self) -> Option<ImageWorkerOutcome>;
@@ -115,11 +135,12 @@ pub trait ImageDecodeBackend {
     fn supports_non_budget_shrink(&self) -> bool {
         true
     }
+}
 
-    /// Typed reason when [`Self::submit`] returns `None` with no other request
-    /// in flight.
-    fn submit_refusal_reason(&self, _asset: &AssetRef) -> ImageLoadFailure {
-        ImageLoadFailure::RequestRefused
+const fn map_worker_submit_refusal(refusal: ImageWorkerSubmitRefusal) -> ImageSubmitRefusal {
+    match refusal {
+        ImageWorkerSubmitRefusal::CapacityFull => ImageSubmitRefusal::CapacityFull,
+        ImageWorkerSubmitRefusal::Stopped => ImageSubmitRefusal::Final(ImageLoadFailure::RequestRefused),
     }
 }
 
@@ -131,8 +152,8 @@ impl ImageDecodeBackend for ConversationImageWorker {
         asset: AssetRef,
         roots: ConversationAssetRoots,
         phase: ImageLoadPhase,
-    ) -> Option<Arc<AtomicBool>> {
-        Self::submit(self, generation, asset, roots, phase)
+    ) -> Result<Arc<AtomicBool>, ImageSubmitRefusal> {
+        Self::try_submit(self, generation, asset, roots, phase).map_err(map_worker_submit_refusal)
     }
 
     fn try_recv(&self) -> Option<ImageWorkerOutcome> {
@@ -147,8 +168,8 @@ impl ImageDecodeBackend for ConversationImageClient {
         asset: AssetRef,
         roots: ConversationAssetRoots,
         phase: ImageLoadPhase,
-    ) -> Option<Arc<AtomicBool>> {
-        Self::submit(self, generation, asset, roots, phase)
+    ) -> Result<Arc<AtomicBool>, ImageSubmitRefusal> {
+        Self::try_submit(self, generation, asset, roots, phase).map_err(map_worker_submit_refusal)
     }
 
     fn try_recv(&self) -> Option<ImageWorkerOutcome> {
@@ -420,7 +441,9 @@ impl ConversationImageCache {
         let now = (self.clock)();
         for entry in self.entries.values_mut() {
             match entry.job {
-                EntryJobState::RetryWait { .. } | EntryJobState::SubmitRefused { .. } => {
+                EntryJobState::RetryWait { .. }
+                | EntryJobState::SubmitRefused { .. }
+                | EntryJobState::WaitingForCapacity => {
                     entry.job = EntryJobState::Idle;
                     entry.reset_request_rate();
                 }
@@ -572,7 +595,8 @@ impl ConversationImageCache {
             | EntryJobState::ReprobingMissing { .. }
             | EntryJobState::Decoding { .. }
             | EntryJobState::ReadyToUpload { .. }
-            | EntryJobState::WaitingForBudget => None,
+            | EntryJobState::WaitingForBudget
+            | EntryJobState::WaitingForCapacity => None,
         })
     }
 

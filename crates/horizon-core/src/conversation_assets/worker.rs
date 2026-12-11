@@ -24,6 +24,21 @@ use super::{
 type WakeHook = Arc<dyn Fn() + Send + Sync>;
 type AssetOpener = Arc<dyn Fn(&Path) + Send + Sync>;
 
+/// Maximum number of capacity-waiter wake hooks retained while the local
+/// worker queue is full.
+const MAX_CAPACITY_WAITERS: usize = 64;
+
+/// Reason a local [`ConversationImageWorker`] or [`ConversationImageClient`]
+/// did not enqueue a probe or decode job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageWorkerSubmitRefusal {
+    /// The shared worker queue is full now and will have room when a queued
+    /// job pops or finishes.
+    CapacityFull,
+    /// The worker has shut down and will accept no further jobs.
+    Stopped,
+}
+
 pub(super) struct WorkerJob {
     pub(super) generation: u64,
     pub(super) asset: AssetRef,
@@ -63,6 +78,7 @@ type JobRunner = Arc<dyn Fn(&WorkerJob, &AtomicBool) -> Result<ImageWorkerPayloa
 #[derive(Default)]
 struct WorkerState {
     queued: VecDeque<QueuedWork>,
+    capacity_waiters: Vec<WakeHook>,
     running: bool,
     shutdown: bool,
 }
@@ -111,14 +127,19 @@ impl WorkerShared {
         phase: ImageLoadPhase,
         reply_tx: Sender<ImageWorkerOutcome>,
         wake: Option<WakeHook>,
-    ) -> Option<Arc<AtomicBool>> {
+    ) -> Result<Arc<AtomicBool>, ImageWorkerSubmitRefusal> {
         let mut state = self.lock();
         if state.shutdown {
-            return None;
+            return Err(ImageWorkerSubmitRefusal::Stopped);
         }
         state.queued.retain(|work| !work.is_cancelled());
         if state.queued.len() >= self.queue_limit {
-            return None;
+            if let Some(hook) = wake
+                && state.capacity_waiters.len() < MAX_CAPACITY_WAITERS
+            {
+                state.capacity_waiters.push(hook);
+            }
+            return Err(ImageWorkerSubmitRefusal::CapacityFull);
         }
         let cancelled = Arc::new(AtomicBool::new(false));
         state.queued.push_back(QueuedWork::Load(WorkerJob {
@@ -133,7 +154,7 @@ impl WorkerShared {
         self.ensure_started(&mut state);
         drop(state);
         self.changed.notify_one();
-        Some(cancelled)
+        Ok(cancelled)
     }
 }
 
@@ -156,6 +177,31 @@ impl std::fmt::Debug for ConversationImageClient {
 }
 
 impl ConversationImageClient {
+    /// Submit a header probe or decode job to the shared worker without blocking,
+    /// returning a typed refusal class when the job was not queued.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ImageWorkerSubmitRefusal::CapacityFull`] when the shared queue
+    /// is full or [`ImageWorkerSubmitRefusal::Stopped`] when the worker has shut
+    /// down.
+    pub fn try_submit(
+        &self,
+        generation: u64,
+        asset: AssetRef,
+        roots: ConversationAssetRoots,
+        phase: ImageLoadPhase,
+    ) -> Result<Arc<AtomicBool>, ImageWorkerSubmitRefusal> {
+        self.shared.submit_load(
+            generation,
+            asset,
+            roots,
+            phase,
+            self.reply_tx.clone(),
+            self.wake.clone(),
+        )
+    }
+
     /// Submit a header probe or decode job to the shared worker without blocking.
     #[must_use]
     pub fn submit(
@@ -165,14 +211,7 @@ impl ConversationImageClient {
         roots: ConversationAssetRoots,
         phase: ImageLoadPhase,
     ) -> Option<Arc<AtomicBool>> {
-        self.shared.submit_load(
-            generation,
-            asset,
-            roots,
-            phase,
-            self.reply_tx.clone(),
-            self.wake.clone(),
-        )
+        self.try_submit(generation, asset, roots, phase).ok()
     }
 
     /// Non-blocking poll for one completed outcome addressed to this client.
@@ -300,6 +339,31 @@ impl ConversationImageWorker {
         true
     }
 
+    /// Enqueue a header probe or decode job without blocking the caller,
+    /// returning a typed refusal class when the job was not queued.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ImageWorkerSubmitRefusal::CapacityFull`] when the bounded queue
+    /// is full or [`ImageWorkerSubmitRefusal::Stopped`] when the worker has shut
+    /// down.
+    pub fn try_submit(
+        &self,
+        generation: u64,
+        asset: AssetRef,
+        roots: ConversationAssetRoots,
+        phase: ImageLoadPhase,
+    ) -> Result<Arc<AtomicBool>, ImageWorkerSubmitRefusal> {
+        self.shared.submit_load(
+            generation,
+            asset,
+            roots,
+            phase,
+            self.default_tx.clone(),
+            self.shared.wake.clone(),
+        )
+    }
+
     /// Enqueue a header probe or decode job without blocking the caller.
     ///
     /// Returns `Some(cancel_flag)` when accepted, or `None` when the bounded queue is full
@@ -312,14 +376,7 @@ impl ConversationImageWorker {
         roots: ConversationAssetRoots,
         phase: ImageLoadPhase,
     ) -> Option<Arc<AtomicBool>> {
-        self.shared.submit_load(
-            generation,
-            asset,
-            roots,
-            phase,
-            self.default_tx.clone(),
-            self.shared.wake.clone(),
-        )
+        self.try_submit(generation, asset, roots, phase).ok()
     }
 
     /// Non-blocking poll for one completed outcome. Never blocks the UI thread.
@@ -334,6 +391,7 @@ impl ConversationImageWorker {
         self.shared.shutdown_flag.store(true, Ordering::Release);
         let mut state = self.shared.lock();
         state.shutdown = true;
+        state.capacity_waiters.clear();
         for work in state.queued.drain(..) {
             work.cancel();
         }
@@ -349,6 +407,7 @@ impl ConversationImageWorker {
         self.shared.shutdown_flag.store(true, Ordering::Release);
         let mut state = self.shared.lock();
         state.shutdown = true;
+        state.capacity_waiters.clear();
         for work in state.queued.drain(..) {
             work.cancel();
         }
@@ -424,21 +483,30 @@ fn worker_loop(shared: &WorkerShared) {
     let _guard = RunningGuard { shared };
 
     loop {
-        let work = {
+        let (work, waiters) = {
             let mut state = shared.lock();
             loop {
                 if state.shutdown {
                     return;
                 }
                 if let Some(work) = state.queued.pop_front() {
+                    let waiters = std::mem::take(&mut state.capacity_waiters);
                     if work.is_cancelled() {
+                        drop(state);
+                        for wake in waiters {
+                            wake();
+                        }
+                        state = shared.lock();
                         continue;
                     }
-                    break work;
+                    break (work, waiters);
                 }
                 state = shared.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
             }
         };
+        for wake in waiters {
+            wake();
+        }
 
         if shared.is_stopped() {
             return;

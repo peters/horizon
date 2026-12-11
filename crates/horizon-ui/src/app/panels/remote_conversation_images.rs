@@ -123,11 +123,11 @@ use horizon_core::picture::{PictureError, decode_preview, valid_picture_dims};
 use horizon_core::sync::{
     AwayPictureContent, AwayPictureContentAction, AwayPictureContentEvent, CONVERSATION_PICTURE_MAX_SIDE,
     ConversationPictureAbortReason, ConversationPictureClientHandle, ConversationPictureDelivery,
-    ConversationPictureFetchRequest, ConversationPictureResult, SyncConversationPictureOutcome,
-    away_picture_content_transition,
+    ConversationPictureFetchRequest, ConversationPictureRequestRefusal, ConversationPictureResult,
+    SyncConversationPictureOutcome, away_picture_content_transition,
 };
 
-use crate::conversation_view::image_cache::{ConversationImageCache, ImageDecodeBackend};
+use crate::conversation_view::image_cache::{ConversationImageCache, ImageDecodeBackend, ImageSubmitRefusal};
 
 /// Transport client abstraction for `conversation-pictures-v1`, implemented by
 /// [`ConversationPictureClientHandle`] in production and fake clients in tests.
@@ -140,7 +140,7 @@ pub(crate) trait RemotePictureClient: Send + Sync {
         correlation_id: u64,
         reply_tx: Sender<ConversationPictureDelivery>,
         wake: Option<RepaintHook>,
-    ) -> Option<u64>;
+    ) -> Result<u64, ConversationPictureRequestRefusal>;
 
     fn cancel(&self, request_id: u64);
 }
@@ -156,8 +156,8 @@ impl RemotePictureClient for ConversationPictureClientHandle {
         correlation_id: u64,
         reply_tx: Sender<ConversationPictureDelivery>,
         wake: Option<RepaintHook>,
-    ) -> Option<u64> {
-        Self::request(self, req, correlation_id, reply_tx, wake)
+    ) -> Result<u64, ConversationPictureRequestRefusal> {
+        Self::try_request(self, req, correlation_id, reply_tx, wake)
     }
 
     fn cancel(&self, request_id: u64) {
@@ -508,7 +508,7 @@ impl RemoteConversationImageBackend {
             embed_index,
             max_side,
         };
-        let Some(wire_req_id) = self
+        let Ok(wire_req_id) = self
             .client
             .request(req, correlation_id, delivery_tx, Some(Arc::clone(&self.wake)))
         else {
@@ -642,13 +642,20 @@ impl ImageDecodeBackend for RemoteConversationImageBackend {
         asset: AssetRef,
         _roots: ConversationAssetRoots,
         phase: ImageLoadPhase,
-    ) -> Option<Arc<AtomicBool>> {
+    ) -> Result<Arc<AtomicBool>, ImageSubmitRefusal> {
         self.cancel_dropped_jobs();
-        if !self.client.is_supported() || self.stream_epoch == 0 {
-            return None;
+        if !self.client.is_supported() {
+            return Err(ImageSubmitRefusal::Final(ImageLoadFailure::UnsupportedByHome));
         }
-        let delivery_tx = self.worker.delivery_sender()?;
-        let (stream_epoch, revision, block_id, embed_index) = self.embed_position(&asset)?;
+        if self.stream_epoch == 0 {
+            return Err(ImageSubmitRefusal::Final(ImageLoadFailure::StreamNotReady));
+        }
+        let Some(delivery_tx) = self.worker.delivery_sender() else {
+            return Err(ImageSubmitRefusal::Final(ImageLoadFailure::RequestRefused));
+        };
+        let Some((stream_epoch, revision, block_id, embed_index)) = self.embed_position(&asset) else {
+            return Err(ImageSubmitRefusal::Final(ImageLoadFailure::StreamNotReady));
+        };
 
         let max_side = match phase {
             ImageLoadPhase::ProbeHeader => CONVERSATION_PICTURE_MAX_SIDE,
@@ -679,21 +686,32 @@ impl ImageDecodeBackend for RemoteConversationImageBackend {
             embed_index,
             max_side,
         };
-        let Some(wire_req_id) = self
+        let wire_req_id = match self
             .client
             .request(req, correlation_id, delivery_tx, Some(Arc::clone(&self.wake)))
-        else {
-            self.rollback_pending_job(&asset, correlation_id);
-            return None;
+        {
+            Ok(id) => id,
+            Err(refusal) => {
+                self.rollback_pending_job(&asset, correlation_id);
+                return Err(match refusal {
+                    ConversationPictureRequestRefusal::CapacityFull => ImageSubmitRefusal::CapacityFull,
+                    ConversationPictureRequestRefusal::UnsupportedByHome => {
+                        ImageSubmitRefusal::Final(ImageLoadFailure::UnsupportedByHome)
+                    }
+                    ConversationPictureRequestRefusal::StreamNotReady => {
+                        ImageSubmitRefusal::Final(ImageLoadFailure::StreamNotReady)
+                    }
+                });
+            }
         };
 
         if !self.bind_wire_request_id(&asset, correlation_id, wire_req_id) {
             self.worker.remove_pending(correlation_id);
             self.client.cancel(wire_req_id);
-            return None;
+            return Err(ImageSubmitRefusal::Final(ImageLoadFailure::RequestRefused));
         }
 
-        Some(cancel)
+        Ok(cancel)
     }
 
     fn try_recv(&self) -> Option<ImageWorkerOutcome> {
@@ -716,16 +734,6 @@ impl ImageDecodeBackend for RemoteConversationImageBackend {
 
     fn supports_non_budget_shrink(&self) -> bool {
         false
-    }
-
-    fn submit_refusal_reason(&self, asset: &AssetRef) -> ImageLoadFailure {
-        if !self.client.is_supported() {
-            ImageLoadFailure::UnsupportedByHome
-        } else if self.stream_epoch == 0 || self.embed_position(asset).is_none() {
-            ImageLoadFailure::StreamNotReady
-        } else {
-            ImageLoadFailure::RequestRefused
-        }
     }
 }
 

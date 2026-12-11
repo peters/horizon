@@ -34,7 +34,7 @@ use crate::picture::{MAX_PICTURE_FILE_BYTES, PreviewPicture};
 
 pub use resolve::{MAX_SYMLINK_HOPS, open_resolved_asset, resolve_asset, resolve_asset_for_open};
 pub use upload::PanelUploadScope;
-pub use worker::{ConversationImageClient, ConversationImageWorker};
+pub use worker::{ConversationImageClient, ConversationImageWorker, ImageWorkerSubmitRefusal};
 
 /// Maximum file size in bytes accepted for a conversation image asset (20 MiB).
 pub const MAX_CONVERSATION_ASSET_BYTES: u64 = MAX_PICTURE_FILE_BYTES;

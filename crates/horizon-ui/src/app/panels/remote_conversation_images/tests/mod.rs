@@ -224,9 +224,9 @@ impl ImageDecodeBackend for MockRetryBackend {
         _asset: AssetRef,
         _roots: ConversationAssetRoots,
         _phase: ImageLoadPhase,
-    ) -> Option<Arc<AtomicBool>> {
+    ) -> Result<Arc<AtomicBool>, ImageSubmitRefusal> {
         self.submits.fetch_add(1, Ordering::Relaxed);
-        Some(Arc::new(AtomicBool::new(false)))
+        Ok(Arc::new(AtomicBool::new(false)))
     }
 
     fn try_recv(&self) -> Option<ImageWorkerOutcome> {
