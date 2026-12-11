@@ -74,6 +74,7 @@ use crate::reader::common::{
 };
 use crate::reader::input::{TerminalColor, TerminalLine};
 use crate::reader::layout::collapsed_tool;
+use crate::reader::wrap::compute_wrap_info;
 
 use super::super::is_result_hook;
 use super::banners::{
@@ -150,6 +151,7 @@ impl ClaudeLinePositions {
     pub(crate) fn classify(plain_slice: &[String], terminal_slice: &[TerminalLine], len: usize) -> Self {
         let len = len.min(plain_slice.len()).min(terminal_slice.len());
         let any_ansi = terminal_slice[..len].iter().any(TerminalLine::has_ansi);
+        let wrap = compute_wrap_info(plain_slice, terminal_slice, len, None, false);
         let mut positions = Vec::with_capacity(len);
         let mut fences: Vec<(usize, Option<usize>)> = Vec::new();
         let mut overridden_fences: Vec<OverriddenFence> = Vec::new();
@@ -213,8 +215,10 @@ impl ClaudeLinePositions {
             } else if active == ActiveRegion::AgentProse {
                 // Fences open only inside AgentProse (never inside
                 // ToolCallOrResult, PersonMessage, LeadingPreamble, or
-                // TurnBoundary).
-                update_fence(&mut in_fence, trimmed);
+                // TurnBoundary) and never on a wrapped prose continuation row.
+                if !wrap.is_wrapped(idx) {
+                    update_fence(&mut in_fence, trimmed);
+                }
                 if in_fence.is_some() {
                     fences.push((idx, None));
                     positions.push(ClaudeLinePosition::CodeFence);

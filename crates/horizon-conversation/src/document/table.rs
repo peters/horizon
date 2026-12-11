@@ -6,6 +6,7 @@ use crate::markdown::write;
 use crate::model::{DocumentLimits, Inline};
 use crate::reader::RawParagraph;
 use crate::reader::layout::TABLE_RULE;
+use crate::reader::wrap::is_pipe_table_row;
 
 /// Format a pipe-delimited [`RawParagraph`] as a GFM Markdown table.
 ///
@@ -17,7 +18,7 @@ pub(crate) fn format_table_paragraph(para: &RawParagraph) -> Option<String> {
         .text
         .split('\n')
         .filter(|line| !line.trim().is_empty())
-        .all(|line| line.trim_start().starts_with('|'))
+        .all(|line| is_pipe_table_row(line.trim()))
     {
         return None;
     }

@@ -242,6 +242,27 @@ that names the design.
      view and in the Horizon composer, and the working draft in Terminal view
      never create a false turn or switch views; each submitted prompt appears
      once in full after `Enter`.
+- **CV-78** Check that hard-newlined wrapped continuation rows stay in their
+  parent block whatever leading markers land first, while real Markdown tables,
+  lists, quotes, and headings keep their blocks (`CONV-74`):
+  1. Run `cargo nextest run --locked -p horizon-conversation --test wrapped_continuation --test lane_reader`
+     and `cargo nextest run --locked -p horizon-conversation reader::wrap::tests`.
+     Result: all tests pass across the 10 scrubbed real Claude Code and Codex
+     captures at widths 60, 80, 100, 120, and 140 columns, the width 40 to 160
+     sweep (including wide CJK and emoji cases), all class-audit regressions,
+     the five wrapped lane-line tests, post-resize sessions, incremental builds,
+     and paged-join parity across page sizes 1, 2, 3, 5, 7, and 13.
+  2. Start the frozen candidate binary on an isolated desktop with a private
+     home in `/home/demo/tide-pool`. Open real Claude Code and real Codex
+     panels in Conversation view at three panel widths (narrow, medium, and
+     wide).
+  3. Ask each agent to print one long prose line with ` | ` separators, one
+     long prose line with ` - `, `1. `, `> `, and `# ` sequences, and one reply
+     with a real Markdown bullet list, ordered list, quote, heading, and table.
+     Result: at every width for both programs, each long prose line renders as
+     one continuous paragraph with no broken table, list, or quote in the
+     middle, and the real table, lists, quote, and heading in the same session
+     still draw as a table, lists, quote, and heading.
 
 ### 6.3 Drawing
 
