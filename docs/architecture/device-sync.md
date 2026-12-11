@@ -1234,8 +1234,34 @@ most `4` concurrent opens, `15 s` open timeout). Later chunks (at most
 `ConversationFileChunkAck`. At most `8` transfers run at a time across all
 subscribers (`30 s` idle timeout, `30 min` total limit), and cancel,
 unsubscribe, panel close, epoch rotation, or session reset closes open handles.
-Hub relay and away-side download are later changes; no hub relays
-`conversation-files-v1` yet.
+
+In `horizon-hub` (`crates/horizon-hub/src/conversation/files.rs`), the hub
+names `conversation-files-v1` in `Welcome` only when the peer declares it with
+`conversation-v1` and `conversation-epoch-v1`. The hub relays the bytes in RAM
+only, with zero disk or SQLite writes, and runs five ordered `begin` checks:
+away session with `DeviceRole::Full` (`NotAllowed`), away capability
+(`Unavailable`), active panel conversation subscription (`NotAllowed`), one
+transfer for each device and `20` requests in `60 s` on counters of their own
+(`RateLimited`), and a connected home with the capability (`Unavailable`). The
+hub holds at most one chunk for each transfer, and the last chunk keeps the
+slot of its session until the hub sends it (`RateLimited` for a new request
+before that). The hub checks the sequence, the chunk size, a stable
+`total_size <= min(max_bytes, 256 MiB)`, the exact place of `last`, the one
+frame of an empty file, and the pacing of one chunk in flight. A home that
+breaks a rule loses its session, and the away device gets `Refused`. The hub
+ends a transfer after `30 s` idle or `30 min` in total (`TimedOut`) and on
+disconnect, revoke, unsubscribe, or a removed panel.
+
+On the away workstation, `SyncSubscriber` declares `conversation-files-v1` with
+`conversation-v1` and exposes `supports_conversation_files` and
+`request_conversation_file` (`crates/horizon-core/src/sync/subscriber/conversation_file_client.rs`,
+`crates/horizon-core/src/sync/subscriber/conversation_files.rs`). The engine
+never trusts the home or hub, keeps at most two chunks in memory by sending
+`ConversationFileChunkAck` only after the consumer takes each chunk, queues up
+to `8` waiting requests (`Busy` above `8`), enforces `45 s` idle and `30 min`
+total timeouts, sends `ConversationFileCancel` on `cancel()` or `Drop`, and
+never blocks the UI thread or writes to disk. Away-side file saving and
+Conversation UI rows are a later change.
 
 ## Consequences
 
