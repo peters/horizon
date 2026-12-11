@@ -331,6 +331,14 @@ const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
         "codex-tool-rows.json",
         "Strips program-appended muted key hint (^t to view transcript) from tool result preview lines",
     ),
+    (
+        "codex-stop-a-before-reply.json",
+        "Keeps the leading # comment line inside the 4-line Python code block instead of splitting it into prose above the code card (CONV-91)",
+    ),
+    (
+        "codex-stop-a-next.json",
+        "Keeps the leading # comment line inside the 4-line Python code block instead of splitting it into prose above the code card (CONV-91)",
+    ),
 ];
 
 /// Standard FIPS 180-4 SHA-256 digest formatted as lowercase hex, used to compare

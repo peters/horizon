@@ -7,7 +7,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::common::trim_spaces;
 use super::input::{
-    CellAttributes, StyleRun, TerminalColor, TerminalLine, find_line_runs, inspect_line_runs, is_zero_width,
+    CellAttributes, LineSgrSummary, StyleRun, TerminalColor, TerminalLine, find_line_runs, inspect_line_runs,
+    inspect_line_runs_from, is_zero_width,
 };
 use super::raw::{RawParagraph, list_item};
 use super::stability::LayoutStability;
@@ -130,6 +131,7 @@ where
         terminal_lines,
         end,
         &normalized.in_table,
+        &body,
         prov.color,
         &wrap,
     );
@@ -179,7 +181,6 @@ fn is_not_code_head(ch: char) -> bool {
             | '→'
             | '←'
             | '$'
-            | '#'
             | '+'
             | '▣'
             | '▸'
@@ -202,8 +203,255 @@ fn is_preceded_by_codex_bullet(lines: &[String], idx: usize) -> bool {
 
 struct CodeRunItem {
     idx: usize,
+    marker_prefix: Option<usize>,
     color_count: usize,
     prose_words: usize,
+    is_code_colored: bool,
+    is_whole_row_colored: bool,
+    is_blank: bool,
+    is_answer: bool,
+}
+
+fn agent_marker_prefix_len(line: &str) -> Option<usize> {
+    ["● ", "⏺ ", "• "]
+        .iter()
+        .find(|&&prefix| line.starts_with(prefix))
+        .map(|prefix| prefix.len())
+}
+
+fn is_whole_row_code_colored(summary: &LineSgrSummary) -> bool {
+    let count = summary.extra_color_count;
+    count > 0
+        && !(summary.all_bold && count <= 1)
+        && summary.prose_words == 0
+        && summary.default_words == 0
+        && summary.uncolored_non_space == 0
+}
+
+fn is_code_colored(summary: &LineSgrSummary) -> bool {
+    let count = summary.extra_color_count;
+    if count == 0 || (summary.all_bold && count <= 1) {
+        return false;
+    }
+    if is_whole_row_code_colored(summary) {
+        return true;
+    }
+    if summary.ends_with_uncolored_sentence_stop {
+        return false;
+    }
+    if summary.ends_with_uncolored_colon && !summary.has_uncolored_code_syntax {
+        return false;
+    }
+    let prose_words = summary.prose_words.max(summary.default_words);
+    prose_words == 0 || (count >= 2 && prose_words < 3) || (prose_words < 3 && summary.has_uncolored_code_syntax)
+}
+
+#[derive(Default)]
+struct CodeRunState {
+    items: Vec<CodeRunItem>,
+    pending_blanks: Vec<usize>,
+    block_indent: Option<usize>,
+}
+
+impl CodeRunState {
+    fn is_confirmed(&self) -> bool {
+        let colored_count = self
+            .items
+            .iter()
+            .filter(|item| !item.is_blank && item.is_code_colored)
+            .count();
+        colored_count >= 2
+            || self
+                .items
+                .iter()
+                .any(|item| !item.is_blank && item.is_code_colored && item.color_count >= 2 && item.prose_words < 3)
+    }
+
+    fn can_bridge_blank(&self) -> bool {
+        self.is_confirmed()
+            || self
+                .items
+                .iter()
+                .any(|item| !item.is_blank && item.is_whole_row_colored)
+    }
+
+    fn last_idx(&self) -> Option<usize> {
+        self.pending_blanks
+            .last()
+            .copied()
+            .or_else(|| self.items.last().map(|item| item.idx))
+    }
+
+    fn last_is_answer(&self) -> bool {
+        self.items.last().is_some_and(|item| item.is_answer)
+    }
+
+    fn flush(&mut self, out: &mut [String], in_code: &mut HashSet<usize>) {
+        let non_blank_len = self.items.iter().filter(|item| !item.is_blank).count();
+        let should_mark = non_blank_len >= 2
+            || self
+                .items
+                .iter()
+                .any(|item| !item.is_blank && item.is_code_colored && item.color_count >= 2 && item.prose_words < 3);
+        if should_mark {
+            let indent = self
+                .items
+                .iter()
+                .filter(|item| item.marker_prefix.is_none() && !item.is_blank)
+                .map(|item| out[item.idx].bytes().take_while(|&b| b == b' ').count())
+                .min()
+                .unwrap_or(0);
+            for item in &self.items {
+                in_code.insert(item.idx);
+                out[item.idx] = mark_code_line(&out[item.idx], item, indent);
+            }
+        }
+        self.items.clear();
+        self.pending_blanks.clear();
+        self.block_indent = None;
+    }
+
+    fn push_indented(
+        &mut self,
+        idx: usize,
+        line_indent: usize,
+        is_answer: bool,
+        summary: Option<&LineSgrSummary>,
+        out: &mut [String],
+        in_code: &mut HashSet<usize>,
+    ) {
+        let count = summary.map_or(0, |s| s.extra_color_count);
+        let prose_words = summary.map_or(0, |s| s.prose_words.max(s.default_words));
+        let is_heading_styled = summary.is_some_and(|s| s.all_bold && s.extra_color_count <= 1);
+        let colored = summary.is_some_and(is_code_colored);
+        let whole_row_colored = summary.is_some_and(is_whole_row_code_colored);
+        let item = CodeRunItem {
+            idx,
+            marker_prefix: None,
+            color_count: count,
+            prose_words,
+            is_code_colored: colored,
+            is_whole_row_colored: whole_row_colored,
+            is_blank: false,
+            is_answer,
+        };
+
+        if self.items.is_empty() {
+            if count > 0 && !is_heading_styled {
+                self.items.push(item);
+                self.block_indent = Some(line_indent);
+            }
+            return;
+        }
+
+        let marker_unconfirmed =
+            self.items.first().is_some_and(|first| first.marker_prefix.is_some()) && !self.is_confirmed();
+
+        if self.pending_blanks.is_empty() {
+            let accept_colored = if marker_unconfirmed {
+                colored
+            } else {
+                count > 0 && !is_heading_styled
+            };
+            if accept_colored || (is_answer && self.last_is_answer() && self.is_confirmed()) {
+                self.items.push(item);
+                if count > 0 {
+                    self.block_indent = Some(self.block_indent.map_or(line_indent, |b| b.min(line_indent)));
+                }
+            } else {
+                self.flush(out, in_code);
+                if marker_unconfirmed && count > 0 && !is_heading_styled {
+                    self.items.push(item);
+                    self.block_indent = Some(line_indent);
+                }
+            }
+        } else if is_answer && (colored || (self.is_confirmed() && self.block_indent.is_some_and(|b| line_indent > b)))
+        {
+            for blank_idx in self.pending_blanks.drain(..) {
+                self.items.push(CodeRunItem {
+                    idx: blank_idx,
+                    marker_prefix: None,
+                    color_count: 0,
+                    prose_words: 0,
+                    is_code_colored: false,
+                    is_whole_row_colored: false,
+                    is_blank: true,
+                    is_answer: true,
+                });
+            }
+            self.items.push(item);
+            if colored {
+                self.block_indent = Some(self.block_indent.map_or(line_indent, |b| b.min(line_indent)));
+            }
+        } else {
+            self.flush(out, in_code);
+            if count > 0 && !is_heading_styled {
+                self.items.push(item);
+                self.block_indent = Some(line_indent);
+            }
+        }
+    }
+}
+
+fn mark_code_line(line: &str, item: &CodeRunItem, indent: usize) -> String {
+    if let Some(marker_len) = item.marker_prefix {
+        let mut marked = String::with_capacity(line.len() + CODE_MARK.len_utf8());
+        marked.push_str(&line[..marker_len]);
+        marked.push(CODE_MARK);
+        marked.push_str(&line[marker_len..]);
+        marked
+    } else if item.is_blank {
+        let mut marked = String::with_capacity(indent + CODE_MARK.len_utf8());
+        for _ in 0..indent {
+            marked.push(' ');
+        }
+        marked.push(CODE_MARK);
+        marked
+    } else {
+        let mut marked = String::with_capacity(line.len() + CODE_MARK.len_utf8());
+        let rest = &line[indent..];
+        for _ in 0..indent {
+            marked.push(' ');
+        }
+        marked.push(CODE_MARK);
+        marked.push_str(rest);
+        marked
+    }
+}
+
+fn classify_marker_code_line(
+    idx: usize,
+    line: &str,
+    marker_len: usize,
+    terminal_line: &TerminalLine,
+    skip: &HashSet<usize>,
+    prose_color: TerminalColor,
+) -> Option<CodeRunItem> {
+    let body = line[marker_len..].trim_start_matches(' ');
+    let head = body.chars().next()?;
+    if skip.contains(&idx)
+        || !terminal_line.has_ansi()
+        || is_not_code_head(head)
+        || (head.is_numeric() && body.chars().skip(1).find(|c| !c.is_numeric()) == Some('.'))
+        || trim_spaces(line).ends_with("(ctrl+o to expand)")
+    {
+        return None;
+    }
+    let summary = inspect_line_runs_from(terminal_line, marker_len, 260, prose_color);
+    if summary.is_full_row_band || !is_code_colored(&summary) {
+        return None;
+    }
+    let prose_words = summary.prose_words.max(summary.default_words);
+    Some(CodeRunItem {
+        idx,
+        marker_prefix: Some(marker_len),
+        color_count: summary.extra_color_count,
+        prose_words,
+        is_code_colored: true,
+        is_whole_row_colored: is_whole_row_code_colored(&summary),
+        is_blank: false,
+        is_answer: true,
+    })
 }
 
 fn mark_code(
@@ -211,54 +459,53 @@ fn mark_code(
     terminal_lines: &[TerminalLine],
     end: usize,
     skip: &HashSet<usize>,
+    answers: &[AnswerLine],
     prose_color: TerminalColor,
     wrap: &WrapInfo,
 ) -> (Vec<String>, HashSet<usize>) {
     let mut in_code = HashSet::new();
+    let answer_indices: HashSet<usize> = answers.iter().filter(|a| !a.quoted).map(|a| a.index).collect();
 
-    let mut run: Vec<CodeRunItem> = Vec::new();
+    let mut run = CodeRunState::default();
     let mut after_codex_hook_indent: Option<usize> = None;
-    let close_run = |run: &mut Vec<CodeRunItem>, out: &mut [String], in_code: &mut HashSet<usize>| {
-        let should_mark = run.len() >= 2 || run.iter().any(|item| item.color_count >= 2 && item.prose_words < 3);
-        if should_mark {
-            let indent = run
-                .iter()
-                .map(|item| out[item.idx].bytes().take_while(|&b| b == b' ').count())
-                .min()
-                .unwrap_or(0);
-            for item in run.iter() {
-                in_code.insert(item.idx);
-                let rest = &out[item.idx][indent..];
-                let mut marked = String::with_capacity(out[item.idx].len() + CODE_MARK.len_utf8());
-                for _ in 0..indent {
-                    marked.push(' ');
-                }
-                marked.push(CODE_MARK);
-                marked.push_str(rest);
-                out[item.idx] = marked;
-            }
-        }
-        run.clear();
-    };
 
     for i in 0..end {
+        let marker_prefix = answer_indices
+            .contains(&i)
+            .then(|| agent_marker_prefix_len(&out[i]))
+            .flatten();
+        if let Some(marker_len) = marker_prefix {
+            after_codex_hook_indent = None;
+            run.flush(&mut out, &mut in_code);
+            if let Some(item) = classify_marker_code_line(i, &out[i], marker_len, &terminal_lines[i], skip, prose_color)
+            {
+                run.items.push(item);
+                run.block_indent = Some(2);
+            }
+            continue;
+        }
+
         let line = &out[i];
         let body = line.trim_start_matches(' ');
         let line_indent = line.len() - body.len();
         let Some(head) = body.chars().next() else {
             after_codex_hook_indent = None;
-            close_run(&mut run, &mut out, &mut in_code);
+            if run.last_is_answer() && run.can_bridge_blank() {
+                run.pending_blanks.push(i);
+            } else {
+                run.flush(&mut out, &mut in_code);
+            }
             continue;
         };
 
         if body.starts_with("└ ") && line_indent > 0 && line_indent <= 4 && is_preceded_by_codex_bullet(&out, i) {
             after_codex_hook_indent = Some(line_indent);
-            close_run(&mut run, &mut out, &mut in_code);
+            run.flush(&mut out, &mut in_code);
             continue;
         }
         if let Some(hook_indent) = after_codex_hook_indent {
             if line_indent > hook_indent {
-                close_run(&mut run, &mut out, &mut in_code);
+                run.flush(&mut out, &mut in_code);
                 continue;
             }
             after_codex_hook_indent = None;
@@ -266,39 +513,40 @@ fn mark_code(
 
         if body.len() == line.len()
             || skip.contains(&i)
-            || !terminal_lines[i].has_ansi()
             || is_not_code_head(head)
             || (head.is_numeric() && body.chars().skip(1).find(|c| !c.is_numeric()) == Some('.'))
             || trim_spaces(line).ends_with("(ctrl+o to expand)")
         {
-            close_run(&mut run, &mut out, &mut in_code);
+            run.flush(&mut out, &mut in_code);
             continue;
         }
 
-        let is_hard = run.last().is_some_and(|item| item.idx + 1 == i) || !wrap.is_wrapped(i);
+        let is_hard = run.last_idx().is_some_and(|prev| prev + 1 == i) || !wrap.is_wrapped(i);
         if !is_hard {
-            close_run(&mut run, &mut out, &mut in_code);
+            run.flush(&mut out, &mut in_code);
             continue;
         }
 
-        let summary = inspect_line_runs(&terminal_lines[i], 260, prose_color);
-        if summary.is_full_row_band {
-            close_run(&mut run, &mut out, &mut in_code);
-            continue;
-        }
-        let count = summary.extra_color_count;
-        let prose_words = summary.prose_words.max(summary.default_words);
-        if count == 0 {
-            close_run(&mut run, &mut out, &mut in_code);
+        let summary = if terminal_lines[i].has_ansi() {
+            let s = inspect_line_runs(&terminal_lines[i], 260, prose_color);
+            if s.is_full_row_band {
+                run.flush(&mut out, &mut in_code);
+                continue;
+            }
+            Some(s)
         } else {
-            run.push(CodeRunItem {
-                idx: i,
-                color_count: count,
-                prose_words,
-            });
-        }
+            None
+        };
+        run.push_indented(
+            i,
+            line_indent,
+            answer_indices.contains(&i),
+            summary.as_ref(),
+            &mut out,
+            &mut in_code,
+        );
     }
-    close_run(&mut run, &mut out, &mut in_code);
+    run.flush(&mut out, &mut in_code);
     (out, in_code)
 }
 

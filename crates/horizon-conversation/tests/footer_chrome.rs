@@ -1765,11 +1765,16 @@ fn codex_timing_and_footer_text_stays_inside_code_quote_and_prose() {
             _ => None,
         })
         .collect();
+    let has_fenced_dim_timing = agent_nodes.iter().any(|n| {
+        matches!(
+            n,
+            Node::Code { text, .. }
+                if text.contains("Worked for 6s • 22:55\n? for shortcuts · 84% context left")
+        )
+    });
     assert!(
-        para_texts
-            .iter()
-            .any(|t| t.contains("```text") && t.contains("Worked for 6s • 22:55")),
-        "fenced literal block must keep dim timing line: {para_texts:?}"
+        has_fenced_dim_timing,
+        "fenced literal block must keep dim timing line inside Code node: {agent_nodes:?}"
     );
     assert!(
         para_texts

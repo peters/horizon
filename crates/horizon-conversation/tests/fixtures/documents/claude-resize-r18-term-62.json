@@ -778,23 +778,26 @@
       "body": {
         "Agent": [
           {
-            "Paragraph": [
-              {
-                "text": "/model",
-                "style": 4,
-                "link": null
-              },
-              {
-                "text": " ",
-                "style": 0,
-                "link": null
-              },
-              {
-                "text": "/effort",
-                "style": 4,
-                "link": null
-              }
-            ]
+            "Code": {
+              "language": null,
+              "text": "/model\n/effort",
+              "tokens": [
+                {
+                  "range": {
+                    "start": 0,
+                    "end": 6
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 7,
+                    "end": 14
+                  },
+                  "class": "Keyword"
+                }
+              ]
+            }
           }
         ]
       }
@@ -1171,23 +1174,26 @@
       "body": {
         "Agent": [
           {
-            "Paragraph": [
-              {
-                "text": "/model",
-                "style": 4,
-                "link": null
-              },
-              {
-                "text": " ",
-                "style": 0,
-                "link": null
-              },
-              {
-                "text": "/effort",
-                "style": 4,
-                "link": null
-              }
-            ]
+            "Code": {
+              "language": null,
+              "text": "/model\n/effort",
+              "tokens": [
+                {
+                  "range": {
+                    "start": 0,
+                    "end": 6
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 7,
+                    "end": 14
+                  },
+                  "class": "Keyword"
+                }
+              ]
+            }
           }
         ]
       }
