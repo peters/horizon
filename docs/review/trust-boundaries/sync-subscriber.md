@@ -978,7 +978,10 @@ enabled.
   display data and opaque identifiers only. The away side must never open them
   as local files: `RemoteConversationState` offers no local file resolution for
   them, and `panel_conversation_asset_roots` returns empty
-  `ConversationAssetRoots` for transient and synced-mirror panels. Each entry is
+  `ConversationAssetRoots` for transient and synced-mirror panels. An away
+  device with `DeviceRole::Full` can request the bytes of an embed from the home
+  by document position over `conversation-files-v1` (see below), never by
+  sending a path. Each entry is
   bounded by `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT` (`512`) count and
   `DocumentLimits::MAX_ASSET_REF_BYTES` (`512`) bytes and checked against
   `horizon_conversation::is_valid_embed_path_syntax` (rejecting empty values,
@@ -1065,3 +1068,101 @@ reassemble, and decode conversation picture bytes on an away desktop when
   memory limits. A stamp is a pair of dimensions: a picture that changes on the
   home and keeps its dimensions gets no new stamp, so the away device keeps the
   old picture until it fetches the picture again for a different cause.
+
+## Conversation sent-file receiver (`conversation-files-v1`)
+
+`crates/horizon-core/src/sync/subscriber/conversation_file_client.rs` and
+`crates/horizon-core/src/sync/subscriber/conversation_files.rs` implement the
+away-side streaming client engine for `conversation-files-v1` when
+`enable_conversation_sync` is enabled and `Welcome.capabilities` includes
+`conversation-v1`, `conversation-epoch-v1`, and `conversation-files-v1`. The
+away desktop declares `conversation-files-v1` in `Hello` alongside
+`conversation-v1`. The away-side save engine and automatic-save decision state
+live in `crates/horizon-core/src/sync/conversation_file_save/`. Nothing in
+`horizon-ui` calls the save engine yet; Conversation UI rows and the setting
+are a later change.
+
+- **Untrusted input.** Every field of every inbound `ConversationFileChunk` and
+  all received file bytes from the hub or home are untrusted.
+- **Capability and role gating.** `SyncSubscriber::supports_conversation_files`
+  returns `true` only while connected with negotiated `conversation-files-v1`
+  and `DeviceRole::Full`. `SyncSubscriber::request_conversation_file` returns
+  `Offline`, `Unsupported`, or `RoleDenied` without sending any wire frame
+  when those preconditions are not met. A request that the wire rules refuse
+  (an invalid id, a zero `stream_epoch`, `revision` or `max_bytes`, or an
+  `embed_index` above the limit) returns `Protocol`, also without a wire
+  frame.
+- **Strict stream validation and memory bound.** `ConversationFileClientState`
+  never trusts the home or hub: it checks `seq` order, chunk size
+  `<= 256 KiB`, stable `total_size <= min(max_bytes, 256 MiB)`, exact `last`
+  placement, empty-file single-frame shape (`Started { total_size: 0 }` then
+  `Finished` with no data chunk), and 1-in-flight pacing. Any protocol break
+  ends the transfer with `ConversationFileFetchError::Protocol` and sends
+  `ConversationFileCancel`. The engine never collects the full file: at most two
+  chunks of one transfer are in memory at a time, and `ConversationFileChunkAck`
+  leaves only after the consumer takes that chunk from
+  `ConversationFileFetchHandle`.
+- **Queue, timeouts, cancel, and threads.** One transfer runs at a time per
+  away client (separate from panel file fetch and upload), with a FIFO queue of
+  at most `8` waiting requests (`Busy` above `8`). Client timeouts are `45 s`
+  idle without progress and `30 min` total (`TimedOut` + wire cancel).
+  `cancel()` and `Drop` send `ConversationFileCancel` for active transfers;
+  disconnect fails all active and queued transfers with `Disconnected`.
+  `supports_conversation_files`, `request_conversation_file`, `try_recv`,
+  `progress`, `cancel`, and `Drop` never block the UI thread; wire I/O runs on
+  `horizon-sync-sub`, and blocking `recv_timeout` runs only on consumer or
+  worker threads.
+- **Not guaranteed.** The engine does not scan file bytes for malware.
+
+### Away-side sent-file save (`conversation_file_save`)
+
+`crates/horizon-core/src/sync/conversation_file_save/` writes a received
+`conversation-files-v1` stream to disk on a `sync-file-save` worker thread and
+decides when an embed saves automatically. Nothing calls this module yet.
+
+- **Untrusted input.** Every chunk field, all file bytes, and the embed asset
+  text that gives the file name are untrusted.
+- **Fixed folder and safe name.** `conversation_files_folder` returns the
+  Downloads folder joined with `Horizon`. `sanitize_conversation_file_name`
+  keeps only the last path component (split on `/` and `\`), removes control
+  characters, NUL, bidirectional controls (`U+202A` to `U+202E`, `U+2066` to
+  `U+2069`), and `<>:"|?*`, trims leading dots and spaces and trailing dots and
+  spaces, cuts to 120 bytes on a UTF-8 boundary, keeps an extension only up to
+  16 ASCII letters or digits, and falls back to `file`.
+- **Safe write and cleanup.** The writer opens the target folder with
+  `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` (creating missing folders with mode
+  `0700` and refusing a symlink target folder). It writes chunks to a new
+  `.horizon-<uuid>.part` file (`create_new`, mode `0600`, `O_NOFOLLOW`), calls
+  `sync_all`, checks that the byte count on disk equals `total_size`, reserves
+  the first free final name (`name.ext`, `name (2).ext`, up to 1000 tries,
+  `create_new`, mode `0600`, `O_NOFOLLOW`), and renames the part file over that
+  reservation. It never replaces an existing file, symlink, or folder and never
+  sets an execute bit. Failure, cancel, or drop removes the part file and any
+  empty reservation. At the start of a save, regular `.horizon-<uuid>.part`
+  files older than one day are removed without following symlinks, examining at
+  most 64 entries.
+- **Thread, memory, and logging bounds.** `start_conversation_file_save` takes
+  an existing `ConversationFileFetchHandle`, so the away engine queue (1 active
+  plus 8 queued) bounds live save threads to 9. The worker writes each chunk
+  before it takes the next chunk, keeping memory at the engine bound of two
+  chunks. The calling thread never touches the disk and never waits. Progress
+  wakes run at most 10 times a second, and the last event always wakes. Disk
+  errors carry only `std::io::ErrorKind`; logs record only the error kind and
+  `request_id`, never a file name or path.
+- **Automatic-save bounds.** `ConversationFileAutoSaveState` is pure state with
+  no I/O. It allows automatic saves only when the setting is on, the panel is a
+  mirrored panel with capability and **Full access**, the embed is a non-picture
+  sent file that arrived while the Conversation view was shown and not in the
+  initial document, the `(asset, size)` pair was not saved in this stream epoch,
+  and the panel stayed below 20 automatic saves and 256 MiB in this run. Every
+  refusal returns `OfferDownload`. The decision does not know the size of a
+  file: the caller sends the automatic request with `max_bytes` =
+  `CONVERSATION_FILE_AUTO_SAVE_MAX_BYTES` (25 MiB), and the home refuses a
+  larger file. A file counts toward the 256 MiB total when its save finishes,
+  so saves that already run can take the total above 256 MiB; the bound of 20
+  files keeps one panel below 500 MiB in one run. The panel map holds at most 256 panels
+  (evicting the least recently used panel first) and at most 64 deduplication
+  pairs per panel (FIFO).
+- **Not guaranteed.** The save engine does not scan file content for malware
+  and never opens or runs a saved file. A person who opens a saved file opens
+  untrusted content.

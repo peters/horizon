@@ -1133,6 +1133,13 @@ board for the run before and the run after.
   match inside that run. Result: zero bytes go to the PTY and the draft stays
   empty; during streaming the active tool run stays open, the current match
   stays on its text, and the counter grows.
+- **CV-101** Open a Conversation view panel with an empty composer draft. Press
+  `Ctrl+F` (`Cmd+F` on macOS) to open the find bar, move keyboard focus to the
+  Close button, and press `Space`. Open the find bar again, focus the Close
+  button, and press `Enter`. Result: each key closes the find bar and returns
+  focus to the composer, the composer draft stays empty (no space is inserted),
+  the composer height does not change, the placeholder `Message the agent` stays
+  visible, and zero bytes reach the PTY.
 
 ## 7. Pass criteria
 
