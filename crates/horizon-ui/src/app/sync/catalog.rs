@@ -596,19 +596,11 @@ impl HorizonApp {
             .attention
             .git_facts(&panel.local_id)
             .and_then(|facts| facts.model_in_use.clone());
-        let screen_info = panel
+        let Some(screen_info) = panel
             .conversation()
             .model_info()
             .or_else(|| panel.conversation().last_known_model_info())
-            .cloned()
-            .or_else(|| {
-                let agent_kind = panel.kind.conversation_agent_kind()?;
-                let terminal = panel.terminal()?;
-                let mut tracker = horizon_core::ConversationScrollTracker::default();
-                let lines = horizon_core::extract_terminal_lines(terminal, &mut tracker);
-                horizon_conversation::reader::extract_model_info(agent_kind, &lines)
-            });
-        let Some(screen_info) = screen_info else {
+        else {
             return transcript;
         };
         let screen_label = screen_info.display_label();
