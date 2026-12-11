@@ -146,29 +146,101 @@ clauses define the rule.
 ### What the source guard checks
 
 The source-scan test `crates/horizon-ui/tests/background_work_guard.rs` scans
-non-test Rust tokens across every `crates/*/src` crate in the workspace. It
-checks three exact rules.
+the non-test Rust tokens of every `crates/*/src` crate in the workspace.
+
+The guard makes one claim. In each scanned file, each hit is in exactly one
+site, and each site with a hit has exactly one table row that gives the exact
+number of hits in that site.
+
+- **Hit.** A hit is one matched token. A raw-spawn hit is one use of a thread
+  or runtime constructor (`thread::spawn`, `thread::Builder`, `thread::scope`,
+  `tokio::spawn`, `tokio::task::spawn_blocking`, `tokio::runtime::Builder`,
+  `rayon`, `crossbeam::scope`), also through an imported name or alias. A
+  method call `.spawn(..)` with an argument is also a raw-spawn hit, unless
+  its first argument is a `WorkSource::` path. A wall-clock hit is one
+  `elapsed()`, one `duration_since` call, one subtraction from
+  `Instant::now()`, or one comparison that contains a time name. One
+  expression can give two hits, thus a hit count is not a count of timers.
+- **Site.** A site is a file together with a site name. The site name is the
+  list of the `mod`, `trait` and `impl` headers around the function, then the
+  outermost function, for example `impl LocalCloneDriver / fn poll` or
+  `impl Drop for Worker / fn drop`. The complete `impl` header is part of the
+  name, with its generic parameters and its `where` clause. A `cfg` attribute
+  on a function or on a header is part of the name. A line number is not part
+  of the name. A function, a closure or an `impl` block in a function body
+  belongs to that outermost function. A `macro_rules!` body is one site. The
+  tokens of a scope that are not in a function are one site with the name
+  `<outside fn>`. `impl` blocks with the same header share one scope.
+
+The guard fails in each of these cases:
+
+- A site has hits and no row.
+- The count in a row is different from the number of hits in its site. A
+  second private timer in a listed function changes the count. A migrated
+  timer in a function with two timers also changes the count.
+- A row names a site that has no hits.
+- Two rows name one site, a row has no reason, or the number of rows or the
+  total of hits in a table is different from its asserted number.
+- Two functions in one file have the same site name, and that site has hits.
+- A `use` statement is a glob import or a re-export of a thread module or a
+  thread constructor.
+- The delimiters of a file do not balance after the `#[cfg(test)]` items are
+  removed.
+
+The guard applies the claim with three rules.
 
 - **G1 (UI spawns).** In `crates/horizon-ui/src/app/**`, `dir_picker/**`,
-  `conversation_view/image_cache/**`, and `G1_EXTRA_FILES`, every raw
-  `std::thread`, `tokio`, `rayon`, or `crossbeam` spawn or import must match
-  `G1_ALLOWLIST` with an exact count. Stale entries fail the test.
-- **G2 (Workspace classification).** In every other `crates/*/src` file outside
-  `background_work.rs`, every raw spawn or runtime builder must appear in
-  `G2_CLASSIFIED` with its exact count and class (`Ticketed`, `PanelOutput`, or
-  `NotWindow`). Stale entries fail the test.
+  `conversation_view/image_cache/**`, and `G1_EXTRA_FILES`, the raw-spawn hits
+  must agree with `G1_ALLOWLIST`.
+- **G2 (Workspace classification).** In every other `crates/*/src` file, the
+  raw-spawn hits must agree with `G2_CLASSIFIED`, which also gives each site
+  its class (`Ticketed`, `PanelOutput`, or `NotWindow`). The registry file
+  `background_work.rs` must agree with `REGISTRY_SPAWN_SITES`.
 - **G3 (Wall-clock gates).** In every G1 UI file, every `horizon-core` file
-  classified as `Ticketed`, every `horizon-core` file that uses
-  `BackgroundWork`, `G3_EXTRA_CORE_FILES`, and `background_work.rs` outside
-  `impl PeriodicGate`, any wall-clock elapsed check or wall-clock comparison is
-  a finding unless it has a reasoned entry in `G3_ALLOWLIST`. `G3_ALLOWLIST` is
-  exact in both directions: stale entries fail, and its size is asserted.
+  that has a `Ticketed` site, every `horizon-core` file that names
+  `BackgroundWork`, `WorkSource`, `WorkTicket` or `PeriodicGate`,
+  `G3_EXTRA_CORE_FILES`, and `background_work.rs` outside `impl PeriodicGate`,
+  the wall-clock hits must agree with `G3_ALLOWLIST`. Each row has a reason.
+
+To see the sites and hits of the current tree, run
+`cargo test -p horizon-ui --test background_work_guard -- --ignored --nocapture dump_real_tree_sites`.
 
 ### Stated limits of the source guard
 
-The source guard does not statically prove five cases. Runtime checks or Rust
-types cover them instead.
+A token scan does not know types, values or the call graph. Thus the guard
+does not prove the cases below. Runtime checks, Rust types or the review cover
+them. The test `stated_limits_of_the_token_scan` keeps the first four cases as
+examples that pass.
 
+- **A changed timer or thread with the same count.** A row gives a site and a
+  count. If an edit replaces a listed timer with a different timer in the same
+  function, the count stays the same and the guard passes. The same is true
+  for a thread start. The review must read each change to a listed function.
+- **A time check in a shape that is not a hit.** The scan finds a comparison
+  only when the expression contains `Instant::now()`, a `Duration` or interval
+  name, or a time name such as `now`, `deadline`, `next_due`, `retry_at`,
+  `last_*` or `next_*`. A comparison between two time values with other names
+  is not a hit. A time check that uses only `min`, `max` or `match` is not a
+  hit.
+- **A time check or a thread start behind a call.** A call to a function in
+  an unscanned file, or to a function that has its own row, is not a hit in
+  the caller. Thus a function can start a thread or check an interval through
+  a helper, and only the helper is a site.
+- **A method that starts a thread with a different shape.** A `.spawn(..)`
+  call whose first argument is a `WorkSource::` path is not a hit, because the
+  scan cannot see the type of the receiver. A thread-start method that has no
+  argument or a name that is not in `SPAWN_METHODS` is not a hit.
+- **Thread and runtime crates that are not in the list.** The scan knows
+  `std::thread`, `tokio`, `rayon` and `crossbeam`. A different executor crate
+  or an `extern crate` alias is not a hit.
+- **Files outside the scope.** G3 does not scan a file that is not in its
+  scope list above. The scan does not read a file whose path is a test path
+  (`tests/`, `*_tests/`, `tests.rs`, `*_tests.rs`, `test_support.rs`), and it
+  removes each `#[cfg(test)]` item with a token rule, not with the compiler.
+- **Macro expansion and generated code.** The token scan does not expand
+  `macro_rules!` invocations, procedural macros or `include!`. A
+  `macro_rules!` body in a scanned file is a site, but the scan does not know
+  where the macro is used.
 - **R2 delivery order.** The token scan cannot trace whether an arbitrary
   closure calls `request_repaint()` only inside `WorkTicket::finish`. Unit
   tests and runtime `IdleWindow::close` check this order.
@@ -187,8 +259,6 @@ types cover them instead.
   not compare wall-clock time, because animations, caret blink, toasts, and
   idle backoff also use `request_repaint_after`. Runtime idle-repaint tests
   catch sub-second repaints on an idle board.
-- **Macro expansion.** The token scan does not expand `macro_rules!` or
-  procedural macros. No workspace macro generates thread spawns or time gates.
 
 ### Register a new worker thread
 
@@ -211,7 +281,7 @@ types cover them instead.
    `PeriodicGate::due`, `due_since`, `is_due`, or `remaining`.
 10. Run `cargo test -p horizon-ui --test background_work_guard`.
     Result: The guard passes with zero unclassified spawns, zero unguarded
-    wall-clock gates, and zero stale allowlist entries.
+    wall-clock gates, and zero stale or inexact table rows.
 
 ## Patterns
 

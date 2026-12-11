@@ -201,6 +201,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   with a shrink-only allowlist, classifies every spawn across `crates/*/src`,
   and requires either `PeriodicGate` or an exact reasoned `G3_ALLOWLIST` entry
   for every wall-clock gate in guarded UI and `horizon-core` `Ticketed` files.
+  Each table row names one function (with its `impl` header) and its exact
+  hit count.
   See `docs/architecture/ui-thread.md` for the exact guard scope and stated
   limits.
 - `config.rs` owns configuration loading, validation and aggregate settings.
