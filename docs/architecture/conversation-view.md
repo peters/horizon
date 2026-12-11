@@ -150,8 +150,22 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   real Codex keeps `BOLD` and `DIM` vs `BOLD`-only even under `TERM=xterm` and
   `NO_COLOR=1`, and real Codex refuses `TERM=dumb`).
 - **Claude Code and boxed-format body.** Claude Code drops borders, empty
-  prompts, `●` or `⏺` background notices, and footer hint lines when no block
-  is active. Immediately after a proved Claude Code startup or redrawn banner
+  prompts, collapsed thinking previews (italic muted previews ending with
+  `(ctrl+o to expand)`, `∴` thinking previews, and standalone 2-space-indented
+  muted `Thought for <duration>` rows), muted `› Message from @... (ctrl+o to
+  expand)` notices, and footer hint lines when no block is active. Chromatic
+  `●` or `⏺` background command, agent, monitor, and task completion notices
+  (single-line or wrapped onto 2-space-indented continuation rows) become tool
+  events (`ToolCall` with `name = "Background"`, quoted label as `argument`,
+  and outcome in `preview`) so they join an adjacent tool group's count or
+  render as a quiet one-line row (with failure outcomes in the existing failure
+  color) when standing alone, never as agent prose or a person turn. Program-
+  appended muted parenthesised key hints (`(ctrl+o to expand)`,
+  `(↓ to manage)`, `(↓ to manage · ctrl+o to expand)`, `(^t to view
+  transcript)`, and similar `<key> to <action>` hints) are stripped from tool
+  arguments, tool result previews, and notices while identical text inside
+  normal agent paragraphs and fenced code blocks stays verbatim. Immediately
+  after a proved Claude Code startup or redrawn banner
   (column 0 or 1 with styled block-drawing logo cells, or column-0 boxed or
   leading banner before the next conversation marker), it drops proved banner
   notice lines (`⚠ ... · run /...` at column 0 with warning color, muted

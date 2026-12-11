@@ -118,12 +118,19 @@ that names the design.
   lines.` Result: each of the six parts shows as its own block type.
 
 - **CV-17** In the checkout, run
-  `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial --test footer_chrome --test claude_history --test permission_prompts --test lane_reader`
-  and `cargo nextest run -p horizon-conversation --lib reader::timing`.
+  `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial --test footer_chrome --test claude_history --test permission_prompts --test lane_reader --test program_notices`,
+  `cargo nextest run -p horizon-conversation --lib reader::timing`, and
+  `cargo nextest run -p horizon-ui quiet_blocks_tests`.
   Result: the run passes. All recorded captures match with zero skipped,
-  adversarial marker and plain-versus-raw checks pass for every family, and
-  Claude Code history integrity checks verify start-screen notices (including
-  when the logo scrolls off in a long session and bounded unknown notices
+  adversarial marker and plain-versus-raw checks pass for every family,
+  program-authored background completion notices become tool events (joining
+  adjacent tool groups or rendering as a quiet one-line row with failure color
+  when alone), collapsed thinking previews and program-appended muted key hints
+  stay out of conversation prose while identical text in normal paragraphs and
+  fenced code blocks stays verbatim across one-shot, incremental, and paged
+  readers, and Claude Code history integrity checks verify start-screen notices
+  (including when the logo scrolls off in a long session and bounded unknown
+  notices
   between a redrawn banner and `/clear` or `/compact`), expanded `/model`
   confirmation and session-only redraw deduplication, Rewind overlay
   classification with differential preservation checks, Turn 1 numbered list

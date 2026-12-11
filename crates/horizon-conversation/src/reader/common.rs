@@ -4,6 +4,7 @@
 use super::input::{ReaderLimits, TerminalColor, TerminalLine, advance_escape, clamp_utf8};
 use super::layout::tables::clamp_pipe_table_columns;
 use super::layout::{CODE_MARK, LayoutColors, QUOTE_BAR, TABLE_RULE};
+use super::program_notices::{strip_program_key_hint_plain_and_raw, strip_program_key_hint_suffix};
 use super::raw::{RawBlockContent, RawParagraph};
 pub(crate) use super::wrap::update_fence;
 use super::wrap::{WrapInfo, is_pipe_table_row, is_standalone};
@@ -922,8 +923,10 @@ impl ActiveBlock {
                     } else {
                         (cut.body, cut.body.replace(CODE_MARK, ""))
                     };
-                    p_lines.push(clamp_utf8(plain_part, ReaderLimits::MAX_TEXT_BYTES).to_owned());
-                    r_lines.push(clamp_utf8(&raw_line, ReaderLimits::MAX_TEXT_BYTES).to_owned());
+                    let (cleaned_plain, cleaned_raw) =
+                        strip_program_key_hint_plain_and_raw(plain_part, &raw_line, Some(terminal_line));
+                    p_lines.push(clamp_utf8(cleaned_plain, ReaderLimits::MAX_TEXT_BYTES).to_owned());
+                    r_lines.push(clamp_utf8(&cleaned_raw, ReaderLimits::MAX_TEXT_BYTES).to_owned());
                 }
             }
         }
@@ -963,8 +966,8 @@ impl ActiveBlock {
             }
             Self::Tool { name, arg, .. } => {
                 let bounded_name = clamp_utf8(&name, ReaderLimits::MAX_TEXT_BYTES).to_owned();
-                let cleaned = arg.replace("(ctrl+o to expand)", "");
-                let clean = clamp_utf8(trim_spaces(&cleaned), ReaderLimits::MAX_TEXT_BYTES).to_owned();
+                let cleaned = strip_program_key_hint_suffix(&arg, None);
+                let clean = clamp_utf8(trim_spaces(cleaned), ReaderLimits::MAX_TEXT_BYTES).to_owned();
                 let preview = truncate_argument(&clean);
                 Some(RawBlockContent::Tool {
                     name: bounded_name,

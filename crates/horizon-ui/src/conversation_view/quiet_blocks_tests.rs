@@ -730,3 +730,84 @@ fn selection_and_copy_work_for_inline_code_table_cell_and_bubble() {
         );
     }
 }
+
+#[test]
+fn background_notice_renders_quiet_one_line_row_with_failure_color_and_zero_idle_repaints() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let ctx = test_ctx();
+    let mut view = ConversationView::new(506);
+    let options = ConversationViewOptions::default();
+    let doc = ConversationDocument::from_parts(
+        true,
+        vec![
+            Block {
+                id: BlockId::new(1),
+                body: BlockBody::ToolRun(vec![ToolCall {
+                    name: horizon_conversation::BACKGROUND_NOTICE_TOOL_NAME.to_owned(),
+                    argument: "Check tide pool sensor readings".to_owned(),
+                    preview: vec!["completed (exit code 0)".to_owned()],
+                }]),
+            },
+            Block {
+                id: BlockId::new(2),
+                body: BlockBody::ToolRun(vec![ToolCall {
+                    name: horizon_conversation::BACKGROUND_NOTICE_TOOL_NAME.to_owned(),
+                    argument: "Deploy tide-pool staging pipeline".to_owned(),
+                    preview: vec!["failed with exit code 1".to_owned()],
+                }]),
+            },
+        ],
+        None,
+        1,
+        Vec::new(),
+    );
+
+    let size = Vec2::new(936.0, 400.0);
+    let (frame, _) = run_view_frame(&ctx, size, Vec::new(), &mut view, &doc, options);
+    let mut shapes = Vec::new();
+    collect_shapes(&frame.shapes, &mut shapes);
+
+    // Must NOT show "1 tool call" for standalone background notices; must show
+    // each label and its result, with failure in `theme::PALETTE_RED()`.
+    assert!(
+        !shapes
+            .iter()
+            .any(|s| matches!(s, Shape::Text(t) if t.galley.job.text.contains("1 tool call"))),
+        "standalone background notice must not render as '1 tool call'"
+    );
+
+    let ok_result = shapes
+        .iter()
+        .find_map(|s| match s {
+            Shape::Text(t) if t.galley.job.text == "completed (exit code 0)" => Some(t),
+            _ => None,
+        })
+        .expect("success background notice result text");
+    assert_eq!(
+        ok_result.galley.job.sections[0].format.color,
+        super::style::muted_text(ResolvedTheme::Dark)
+    );
+
+    let fail_result = shapes
+        .iter()
+        .find_map(|s| match s {
+            Shape::Text(t) if t.galley.job.text == "failed with exit code 1" => Some(t),
+            _ => None,
+        })
+        .expect("failure background notice result text");
+    assert_eq!(fail_result.galley.job.sections[0].format.color, theme::PALETTE_RED());
+
+    // Steady frame must request zero repaints.
+    let _ = run_view_frame(&ctx, size, Vec::new(), &mut view, &doc, options);
+    let (steady, _) = run_view_frame(&ctx, size, Vec::new(), &mut view, &doc, options);
+    let repaint_delay = steady
+        .viewport_output
+        .values()
+        .map(|vo| vo.repaint_delay)
+        .min()
+        .unwrap_or(std::time::Duration::MAX);
+    assert!(
+        repaint_delay >= std::time::Duration::from_secs(3600),
+        "steady frame with background notice rows requested repaint after {repaint_delay:?}"
+    );
+}

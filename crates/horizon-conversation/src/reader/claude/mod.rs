@@ -22,12 +22,16 @@ use crate::reader::permission::{
     extract_trailing_permission_with_claude_positions, is_prompt_option_line_in_list, permission_tail_lookback_start,
     strip_embedded_prompt_menus,
 };
+use crate::reader::program_notices::{
+    background_notice_tool_name, is_claude_background_notice_pending_at_tail, is_claude_collapsed_thinking_line,
+    is_claude_muted_agent_message_notice, parse_claude_background_notice, strip_program_key_hint_plain_and_raw,
+};
 use crate::reader::raw::{RawBlock, RawBlockContent, RawDocument, RawParagraph, RawQuestionState, RawStatus};
 use crate::reader::stability::{ReaderStability, TurnDedupKey};
 use crate::reader::wrap::is_pipe_table_row;
 
 pub(crate) use blank_marker::is_known_tool_name;
-use blank_marker::{detect_blank_marker, find_blank_marker_index};
+use blank_marker::{detect_blank_marker, find_blank_marker_index, promote_indented_tool_calls};
 use history::{
     CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, ClaudeLinePositions, ClaudeTurn,
     dedup_claude_redraw_turns, is_proved_compacted_saved_path_line, preprocess_claude_history,
@@ -116,13 +120,6 @@ pub(crate) fn read_with_stability_with_min_width(
     let claude_tail_busy = trailing_question.is_none()
         && trailing_permission.is_none()
         && has_claude_interrupt_footer(&plain_slice, terminal_slice, body_end);
-    for line in plain_slice.iter_mut().take(body_end) {
-        if let Some(rest) = line.strip_prefix("● ").or_else(|| line.strip_prefix("⏺ "))
-            && is_background_notice(rest)
-        {
-            line.clear();
-        }
-    }
     let prepass = preprocess_claude_history(&mut plain_slice, terminal_slice, &positions, body_end);
     let unstripped_menu_start = strip_embedded_prompt_menus(&mut plain_slice, body_end);
     promote_indented_tool_calls(&mut plain_slice, body_end);
@@ -223,33 +220,6 @@ fn detect_claude_trailing_card(
     }
 }
 
-fn promote_indented_tool_calls(plain_slice: &mut [String], body_end: usize) {
-    for i in 1..body_end.max(1) {
-        if i >= body_end {
-            break;
-        }
-        if plain_slice[i - 1].is_empty()
-            && let Some(rest) = plain_slice[i].strip_prefix("  ")
-            && rest.chars().next().is_some_and(char::is_uppercase)
-        {
-            let wrap = ((i + 1)..body_end)
-                .find(|&j| !plain_slice[j].starts_with("   "))
-                .unwrap_or(body_end);
-            let last = &plain_slice[wrap - 1];
-            let next_raw = if wrap < body_end {
-                plain_slice[wrap].as_str()
-            } else {
-                ""
-            };
-            let next = trim_spaces(next_raw);
-            if parse_tool_call(rest).is_some() && (is_result_hook(next_raw) || (next.is_empty() && last.ends_with(')')))
-            {
-                plain_slice[i] = format!("● {rest}");
-            }
-        }
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn build_claude_stability(
     window_base: u64,
@@ -292,6 +262,7 @@ fn build_claude_stability(
         unstripped_menu_start,
         Some(permission_lookback_start),
         body_out.blank_marker_idx,
+        body_out.pending_background_notice_idx,
         question_start,
         perm_start,
     ]
@@ -392,6 +363,33 @@ impl ClaudeParserState {
         });
     }
 
+    fn push_background_notice(&mut self, line_no: u64, label: &str, result: &str) {
+        self.flush();
+        self.latest_status = None;
+        self.latest_status_idx = None;
+        self.saw_marker = true;
+        let argument = clamp_utf8(label, ReaderLimits::MAX_TEXT_BYTES).to_owned();
+        let preview = crate::reader::common::truncate_argument(&argument);
+        self.push_block(RawBlock {
+            id: line_no,
+            content: RawBlockContent::Tool {
+                name: background_notice_tool_name().to_owned(),
+                argument,
+                preview,
+            },
+        });
+        if !result.is_empty() {
+            let line = clamp_utf8(result, ReaderLimits::MAX_TEXT_BYTES).to_owned();
+            self.push_block(RawBlock {
+                id: line_no,
+                content: RawBlockContent::Result {
+                    plain_lines: vec![line.clone()],
+                    raw_lines: vec![line],
+                },
+            });
+        }
+    }
+
     fn flush(&mut self) {
         if let Some(block) = self.active.take()
             && let Some(content) = block.finish()
@@ -459,7 +457,9 @@ impl ClaudeParserState {
                 };
                 let (plain_part, raw_line) =
                     cut.split_plain_and_raw(&ctx.plain_slice[idx], terminal_line, on_answer.is_some());
-                block.append_result(plain_part, &raw_line);
+                let (clean_plain, clean_raw) =
+                    strip_program_key_hint_plain_and_raw(plain_part, &raw_line, Some(terminal_line));
+                block.append_result(clean_plain, &clean_raw);
             }
             return;
         }
@@ -530,9 +530,11 @@ impl ClaudeParserState {
                     body: &first_plain,
                 };
                 let (_, raw_line) = cut.split_plain_and_raw(&ctx.plain_slice[idx], terminal_line, on_answer.is_some());
+                let (clean_plain, clean_raw) =
+                    strip_program_key_hint_plain_and_raw(&first_plain, &raw_line, Some(terminal_line));
                 self.active = Some(ActiveBlock::Result {
-                    plain: vec![first_plain],
-                    raw: vec![raw_line],
+                    plain: vec![clean_plain.to_owned()],
+                    raw: vec![clean_raw],
                 });
             }
             ClaudeMarker::Status { .. } => {}
@@ -683,6 +685,19 @@ impl ClaudeParserState {
         }
         let in_prose = matches!(self.active, Some(ActiveBlock::Prose { .. }));
         let in_fence = self.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
+        let allow_bare_thought_for = !matches!(
+            self.active,
+            Some(ActiveBlock::Prose {
+                is_person: false,
+                new_para: false,
+                ..
+            })
+        );
+        if is_claude_collapsed_thinking_line(plain, terminal_line, in_fence, allow_bare_thought_for)
+            || is_claude_muted_agent_message_notice(plain, terminal_line, in_fence)
+        {
+            return;
+        }
         if !in_prose && !in_fence && ctx.prepass.is_compacted_divider(idx) {
             self.push_divider(line_no, CONVERSATION_COMPACTED_LABEL);
             self.skip_compacted_saved_path = true;
@@ -731,6 +746,7 @@ struct ClaudeBodyOutput {
     pre_dedup_turn_keys: Vec<TurnDedupKey>,
     post_dedup_turn_keys: Vec<TurnDedupKey>,
     blank_marker_idx: Option<usize>,
+    pending_background_notice_idx: Option<usize>,
     last_active_start_line: Option<u64>,
     has_open_fence: bool,
     has_early_option_lookback: bool,
@@ -765,6 +781,7 @@ fn parse_claude_body(
             pre_dedup_turn_keys: Vec::new(),
             post_dedup_turn_keys: Vec::new(),
             blank_marker_idx: None,
+            pending_background_notice_idx: None,
             last_active_start_line: None,
             has_open_fence: false,
             has_early_option_lookback: false,
@@ -794,22 +811,15 @@ fn parse_claude_body(
         state.push_divider(window_base.saturating_add(clear_idx as u64), CONVERSATION_CLEARED_LABEL);
     }
 
-    for (idx, terminal_line) in terminal_slice.iter().enumerate().take(body_end).skip(body_start) {
-        let line_no = window_base.saturating_add(idx as u64);
-        if prepass.is_orphaned_local_command_result(idx) {
-            state.pending_redraw_seam = true;
-        }
-        if prepass.is_redrawn_banner_start(idx) {
-            state.flush();
-            state.latest_status = None;
-            state.pending_redraw_seam = true;
-        }
-        if prepass.fallback_compact_divider_idx == Some(idx) {
-            state.push_divider(line_no, CONVERSATION_COMPACTED_LABEL);
-            continue;
-        }
-        state.process_body_line(idx, line_no, terminal_line, blank_marker_idx, &ctx, &mut on_answer);
-    }
+    let pending_background_notice_idx = scan_claude_body_lines(
+        &mut state,
+        terminal_slice,
+        body_start,
+        window_base,
+        blank_marker_idx,
+        &ctx,
+        &mut on_answer,
+    );
 
     let has_open_fence = state.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
     let last_active_start_line = state.active.as_ref().map(|_| state.active_start_line);
@@ -844,10 +854,56 @@ fn parse_claude_body(
         pre_dedup_turn_keys,
         post_dedup_turn_keys,
         blank_marker_idx,
+        pending_background_notice_idx,
         last_active_start_line,
         has_open_fence,
         has_early_option_lookback,
     }
+}
+
+fn scan_claude_body_lines(
+    state: &mut ClaudeParserState,
+    terminal_slice: &[TerminalLine],
+    body_start: usize,
+    window_base: u64,
+    blank_marker_idx: Option<usize>,
+    ctx: &ClaudeBodyCtx<'_>,
+    on_answer: &mut Option<&mut dyn FnMut(AnswerLine)>,
+) -> Option<usize> {
+    let mut pending_background_notice_idx: Option<usize> = None;
+    let mut idx = body_start;
+    while idx < ctx.body_end {
+        let terminal_line = &terminal_slice[idx];
+        let line_no = window_base.saturating_add(idx as u64);
+        if ctx.prepass.is_orphaned_local_command_result(idx) {
+            state.pending_redraw_seam = true;
+        }
+        if ctx.prepass.is_redrawn_banner_start(idx) {
+            state.flush();
+            state.latest_status = None;
+            state.pending_redraw_seam = true;
+        }
+        if ctx.prepass.fallback_compact_divider_idx == Some(idx) {
+            state.push_divider(line_no, CONVERSATION_COMPACTED_LABEL);
+            idx += 1;
+            continue;
+        }
+        let in_fence = state.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
+        if let Some(notice) =
+            parse_claude_background_notice(ctx.plain_slice, terminal_slice, idx, ctx.body_end, in_fence)
+        {
+            state.push_background_notice(line_no, &notice.label, &notice.result);
+            idx = notice.next_idx;
+            continue;
+        }
+        if !in_fence && is_claude_background_notice_pending_at_tail(ctx.plain_slice, terminal_slice, idx, ctx.body_end)
+        {
+            pending_background_notice_idx = Some(pending_background_notice_idx.map_or(idx, |cur| cur.min(idx)));
+        }
+        state.process_body_line(idx, line_no, terminal_line, blank_marker_idx, ctx, on_answer);
+        idx += 1;
+    }
+    pending_background_notice_idx
 }
 
 fn detect_early_option_lookback(plain_slice: &[String], body_start: usize, body_end: usize) -> bool {
@@ -912,16 +968,6 @@ fn detect_marker_at(
         });
     }
     None
-}
-
-fn is_background_notice(text: &str) -> bool {
-    const PREFIXES: &[&str] = &["Background command \"", "Agent \"", "Monitor \""];
-    const SUFFIXES: &[&str] = &[" completed", " failed", " was stopped", " exited"];
-    if !PREFIXES.iter().any(|p| text.starts_with(p)) {
-        return false;
-    }
-    let parts: Vec<&str> = text.splitn(3, '"').collect();
-    parts.len() == 3 && SUFFIXES.iter().any(|s| parts[2].starts_with(s))
 }
 
 fn apply_claude_tail_busy(doc: &mut RawDocument, claude_tail_busy: bool) {

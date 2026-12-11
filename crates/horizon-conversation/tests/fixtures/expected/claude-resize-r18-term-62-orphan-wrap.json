@@ -682,14 +682,14 @@
         " ```rust",
         "fn cut_off() {",
         "// 01",
-        "… +14 lines (ctrl+o to expand)",
+        "… +14 lines",
         " Allowed by auto mode"
       ],
       "rawLines": [
         "\u001b[38;2;153;153;153m \u001b[39m```rust",
         "fn cut_off() {",
         "// 01",
-        "\u001b[2m… +14 lines (ctrl+o to expand)\u001b[0m",
+        "\u001b[2m… +14 lines\u001b[0m",
         "\u001b[38;2;153;153;153m Allowed by auto mode\u001b[0m"
       ]
     },
