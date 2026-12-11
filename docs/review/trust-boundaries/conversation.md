@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-core/src/sync/agent_model_switch.rs,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/conversation_body/**,crates/horizon-ui/src/app/panels/conversation_paging.rs,crates/horizon-ui/src/app/panels/conversation_paging_tests.rs,crates/horizon-ui/src/app/panels/conversation_why.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/sync/actions/model_switch.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-ui/src/terminal_widget/input/keyboard.rs,crates/horizon-core/src/sync/conversation/**"
+applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-core/src/sync/agent_model_switch.rs,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/conversation_body/**,crates/horizon-ui/src/app/panels/conversation_paging.rs,crates/horizon-ui/src/app/panels/conversation_paging_tests.rs,crates/horizon-ui/src/app/panels/conversation_why.rs,crates/horizon-ui/src/app/panels/conversation_why/**,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/sync/actions/model_switch.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-ui/src/terminal_widget/input/keyboard.rs,crates/horizon-core/src/sync/conversation/**"
 ---
 
 # Trust boundary of the conversation reader and renderer
@@ -1067,37 +1067,47 @@ sizing, and width-reflow scroll restore on local panels.
 - Rich loading skeleton states and animation pacing belong to a later change;
   this layer draws only a plain static loading row.
 
-## Untrusted: terminal text in the session why strip
+## Untrusted: terminal text and agent brief goal in the session why strip
 
 `crates/horizon-ui/src/conversation_view/why_strip/` (`mod.rs`, `layout.rs`,
-`paint.rs`, and `plan.rs`) and `crates/horizon-ui/src/app/panels/conversation_why.rs`
-display a `WhySummary` (including `WhySummary::lane`) derived from
-`ConversationDocument` blocks (local terminal output or synced blocks from a
-home workstation). The summary derivation, bounds, and deceptive-character
-sanitisation live in `crates/horizon-conversation/src/why.rs` and
-`crates/horizon-conversation/src/lane.rs`. Every byte of text shown in the
-strip, plan ticks, `PLAN` section, and overlay sheet comes from untrusted
-terminal input.
+`paint.rs`, `plan.rs`, and `started_with.rs`) and
+`crates/horizon-ui/src/app/panels/conversation_why.rs` display a `WhySummary`
+(including `WhySummary::lane`) derived from `ConversationDocument` blocks
+(local terminal output or synced blocks from a home workstation) plus the
+session's initial `AgentBrief::goal` (from local transcript files or from a
+synced home over Device Sync) in the sheet's `STARTED WITH` section. The
+summary derivation, goal matching, bounds, and deceptive-character sanitisation
+live in `crates/horizon-conversation/src/why.rs`,
+`crates/horizon-conversation/src/lane.rs`, and
+`crates/horizon-conversation/src/started_with.rs`. Every byte of text shown in
+the strip, plan ticks, `PLAN` section, `STARTED WITH` section, and overlay
+sheet comes from untrusted terminal, transcript, or synced brief input.
 
 ## What the why strip guarantees
 
 - **Bounded, sanitised plain display text.** The strip UI displays only the
   bounded, display-escaped strings produced by
-  `crates/horizon-conversation/src/why.rs` and
-  `crates/horizon-conversation/src/lane.rs`. It renders all text (including lane
-  titles, plan steps, step notes, and `NOW` lines) as plain text and never
-  parses Markdown or HTML.
+  `crates/horizon-conversation/src/why.rs`,
+  `crates/horizon-conversation/src/lane.rs`, and
+  `crates/horizon-conversation/src/started_with.rs` (`sanitize_started_with`
+  bounds `AgentBrief::goal` to `WHY_ASK_MAX_CHARS` and escapes control,
+  bidirectional, and invisible format characters before caching or layout). It
+  renders all text (including `STARTED WITH`, lane titles, plan steps, step
+  notes, and `NOW` lines) as plain text and never parses Markdown or HTML.
 - **Display-only with no side effects.** Neither `why_strip/` nor
   `conversation_why.rs` performs file or network I/O, starts threads, modifies
   `ConversationDocument` or sync wire messages, or writes bytes to a terminal.
-  Jump links call only `ConversationView::scroll_to_block` with a `BlockId`,
-  `NotLoaded` entries do nothing on click, and plan rows are not links or focus
+  Jump links (including a matched `STARTED WITH` link) call only
+  `ConversationView::scroll_to_block` with a `BlockId`, `NotLoaded` entries and
+  `Standalone` goals do nothing on click, and plan rows are not links or focus
   stops.
 - **Off-UI-thread and cached work.** Local panels consume the summary that
-  `ConversationWorker` builds off the UI thread. Remote panels cache the
-  summary by `(node_id, remote_panel_id, stream_epoch, doc.revision,
-  agent_active)`. Strip and sheet text galleys cache across hover and idle
-  frames and request zero idle repaints.
+  `ConversationWorker` builds off the UI thread and the `AgentBrief::goal` that
+  the attention worker reads off the UI thread. Remote panels cache the summary
+  by `(node_id, remote_panel_id, stream_epoch, doc.revision, agent_active)`.
+  Strip and sheet text galleys (including `STARTED WITH`, keyed by
+  `GoalFingerprint`) cache across hover and idle frames and request zero idle
+  repaints.
 
 ## What the why strip does not guarantee
 
