@@ -244,7 +244,7 @@ fn render_away_conversation_frame(
     let clipboard_images = crate::clipboard_image::ClipboardImages::new();
     let mut find_state = super::super::ConversationFindState::default();
     let find_worker = horizon_core::ConversationFindWorker::new();
-    let sent_file_downloads = crate::app::sync::file_download::ConversationFileDownloads::default();
+    let mut sent_file_downloads = crate::app::sync::file_download::ConversationFileDownloads::default();
     let mut outcome = None;
     let mut full = ctx.run_ui(raw_input([900.0, 640.0], None), |ui| {
         let mut input_blocked_triggered = false;
@@ -282,7 +282,8 @@ fn render_away_conversation_frame(
             },
             None,
             Some((&sub, "home-node", "remote-claude-1")),
-            &sent_file_downloads,
+            &mut sent_file_downloads,
+            true,
             0.0,
             false,
             crate::terminal_widget::ConversationPtyPolicy::default(),

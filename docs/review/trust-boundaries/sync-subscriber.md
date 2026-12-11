@@ -1078,11 +1078,13 @@ away-side streaming client engine for `conversation-files-v1` when
 `conversation-v1`, `conversation-epoch-v1`, and `conversation-files-v1`. The
 away desktop declares `conversation-files-v1` in `Hello` alongside
 `conversation-v1`. The away-side save engine and automatic-save decision state
-live in `crates/horizon-core/src/sync/conversation_file_save/`. Clicking
-**Download** on a non-picture sent-file row in a mirrored panel
+live in `crates/horizon-core/src/sync/conversation_file_save/`. Clicking **Download** on a non-picture sent-file row in a mirrored panel
 (`crates/horizon-ui/src/app/sync/file_download/`) calls
-`request_conversation_file` and `start_conversation_file_save`. Automatic save
-and its setting are not wired yet.
+`request_conversation_file` and `start_conversation_file_save`. When
+`features.conversation_auto_save_files` (default `true`) is on, newly arrived
+non-picture sent-file rows painted live in Conversation view start the same
+save path automatically with `max_bytes = CONVERSATION_FILE_AUTO_SAVE_MAX_BYTES`
+(`25 MiB`).
 
 - **Untrusted input.** Every field of every inbound `ConversationFileChunk` and
   all received file bytes from the hub or home are untrusted.
@@ -1120,10 +1122,10 @@ and its setting are not wired yet.
 
 `crates/horizon-core/src/sync/conversation_file_save/` writes a received
 `conversation-files-v1` stream to disk on a `sync-file-save` worker thread and
-decides when an embed saves automatically. Clicking **Download** on a mirrored
-sent-file row (`crates/horizon-ui/src/app/sync/file_download/`) calls
-`start_conversation_file_save`; nothing calls `ConversationFileAutoSaveState`
-yet.
+decides when an embed saves automatically. Clicking **Download** on a mirrored sent-file row, or live arrival with
+`features.conversation_auto_save_files` enabled
+(`crates/horizon-ui/src/app/sync/file_download/`), calls
+`start_conversation_file_save` through the shared request builder.
 
 - **Untrusted input.** Every chunk field, all file bytes, and the embed asset
   text that gives the file name are untrusted.
@@ -1160,20 +1162,26 @@ yet.
   wakes run at most 10 times a second, and the last event always wakes. Disk
   errors carry only `std::io::ErrorKind`; logs record only the error kind and
   `request_id`, never a file name or path.
-- **Automatic-save bounds.** `ConversationFileAutoSaveState` is pure state with
-  no I/O. It allows automatic saves only when the setting is on, the panel is a
-  mirrored panel with capability and **Full access**, the embed is a non-picture
-  sent file that arrived while the Conversation view was shown and not in the
-  initial document, the `(asset, size)` pair was not saved in this stream epoch,
-  and the panel stayed below 20 automatic saves and 256 MiB in this run. Every
-  refusal returns `OfferDownload`. The decision does not know the size of a
-  file: the caller sends the automatic request with `max_bytes` =
-  `CONVERSATION_FILE_AUTO_SAVE_MAX_BYTES` (25 MiB), and the home refuses a
-  larger file. A file counts toward the 256 MiB total when its save finishes,
-  so saves that already run can take the total above 256 MiB; the bound of 20
-  files keeps one panel below 500 MiB in one run. The panel map holds at most 256 panels
-  (evicting the least recently used panel first) and at most 64 deduplication
-  pairs per panel (FIFO).
+- **Automatic-save untrusted input and bounds.** For automatic save, the
+  conversation document, the asset text, the size text, the revision order, and
+  the times of arrival all come from the home and are untrusted.
+  `AutoSaveTracker` (`crates/horizon-ui/src/app/sync/file_download/auto.rs`)
+  and `ConversationFileAutoSaveState` are pure state with no I/O. The change
+  guarantees: no automatic save of an older row (each new watch, stream epoch,
+  or full document baselines all existing rows; a new revision is live only when
+  painted within `AUTO_SAVE_LIVE_WINDOW = 2 s` of `unobserved_since`); at most
+  `20` files and `256 MiB` for a panel in a run (a file counts toward the
+  `256 MiB` total when its save finishes, so saves that already run can take
+  the total above `256 MiB` while the `20`-file cap keeps one panel below
+  `500 MiB`); at most `25 MiB` for one automatic file, enforced by the home
+  through `max_bytes` and again by the save engine; bounded tracker state
+  (`4096` known `(asset, size)` pair hashes per panel failing closed until the
+  next baseline, `256` watched panels LRU, `64` per-epoch dedupe pairs FIFO);
+  nothing is opened or run automatically; and every automatic-save failure ends
+  quietly in Ready with **Download** and no error text.
 - **Not guaranteed.** The save engine does not scan file content for malware
   and never opens or runs a saved file. A person who opens a saved file opens
-  untrusted content.
+  untrusted content. A home with **Full access** pairing can send up to these
+  bounds of unwanted files into `Downloads/Horizon` while the Conversation view
+  is open; turning `features.conversation_auto_save_files` off stops automatic
+  saves while keeping manual **Download**.

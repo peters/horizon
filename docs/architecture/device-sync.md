@@ -1299,7 +1299,21 @@ render the base row unchanged. Clicking **Download** requests up to
 Row state lives in memory for the current run of the app and resets to Ready
 after a restart. Clicking **Open** or **Show in folder** checks existence and
 invokes `horizon_core::open_url` on a worker thread off the UI thread.
-Automatic save and its setting are a later change.
+
+When `features.conversation_auto_save_files` (default `true`, toggled in
+**Settings > Agents** as **Save sent files automatically**) is on, a mirrored
+Conversation panel also saves newly arrived non-picture agent-sent files up to
+`CONVERSATION_FILE_AUTO_SAVE_MAX_BYTES` (`25 MiB`) automatically while the view
+is open. `RemoteConversationState` tracks `full_generation` and
+`unobserved_since`, and `AutoSaveTracker` (`file_download/auto.rs`) baselines
+each full document (older rows keep **Download**), returns immediately on
+unchanged revisions, and promotes unseen tail-block sent-file rows only when
+painted within `AUTO_SAVE_LIVE_WINDOW` (`2 s`). Each candidate passes through
+`ConversationFileAutoSaveState::decide` (`20` files and `256 MiB` per panel in
+a run, with `record_auto_save_bytes` called at `Saved`), uses the shared
+request builder with `max_bytes = 25 MiB`, fails quietly back to Ready with
+**Download** (updating the Ready size label when `TooLarge` reports the real
+size), and never opens or runs a file automatically.
 
 ## Consequences
 

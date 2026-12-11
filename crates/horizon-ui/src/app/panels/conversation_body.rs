@@ -27,7 +27,9 @@ use horizon_core::{
 
 use super::super::HorizonApp;
 use super::super::sync::SyncController;
-use super::super::sync::file_download::{ConversationFileDownloads, PendingSentFileAction};
+use super::super::sync::file_download::{
+    AutoSaveCandidate, ConversationFileDownloads, PendingSentFileAction, mirrored_sent_files_supported,
+};
 use super::conversation_find::{self, ConversationFindState, FindPaintSummary, FindPreShowInput};
 use super::conversation_why::{PreparedConversationDoc, WhyFrameInput, WhyGoalFrame, show_why_strip_row};
 use crate::conversation_composer::{self, ComposerLayoutInput, ComposerWidgetState, FieldText};
@@ -174,6 +176,7 @@ pub(super) enum ConversationBodyOutcome {
         clicked: bool,
         composer_actions: Vec<ComposerAction>,
         sent_file_actions: Vec<PendingSentFileAction>,
+        auto_save_candidates: Vec<AutoSaveCandidate>,
         preview_attachment: Option<ComposerAttachment>,
         agent_state: PanelAgentState,
     },
@@ -210,7 +213,8 @@ pub(super) fn show_conversation_body(
     why_goal: WhyGoalFrame,
     started_with: Option<&str>,
     remote_sync: Option<(&SyncSubscriber, &str, &str)>,
-    sent_file_downloads: &ConversationFileDownloads,
+    sent_file_downloads: &mut ConversationFileDownloads,
+    auto_save_files_enabled: bool,
     terminal_scrollbar_bottom_clearance: f32,
     terminal_resize_locked: bool,
     conversation_pty_policy: ConversationPtyPolicy,
@@ -219,12 +223,19 @@ pub(super) fn show_conversation_body(
     let is_remote = remote_sync.is_some();
     let remote_conversation_active = remote_sync.is_some_and(|(sub, _, _)| sub.hub_supports_conversation());
     let selected_docs = match why_goal.prepared_doc {
-        PreparedConversationDoc::RemoteSnapshot(snap) => {
-            snap.map(|(doc, stream_epoch)| (Arc::clone(&doc), doc, stream_epoch, 0))
-        }
+        PreparedConversationDoc::RemoteSnapshot(snap) => snap.map(|prepared| {
+            (
+                Arc::clone(&prepared.doc),
+                prepared.doc,
+                prepared.stream_epoch,
+                prepared.full_generation,
+                prepared.unobserved_since,
+                0,
+            )
+        }),
         PreparedConversationDoc::LocalUpdated => {
             super::conversation_paging::select_local_conversation_doc(panel, conversation_view)
-                .map(|docs| (docs.tail_doc, docs.render_doc, 0, docs.history_generation))
+                .map(|docs| (docs.tail_doc, docs.render_doc, 0, 0, None, docs.history_generation))
         }
         PreparedConversationDoc::Unchecked => {
             if let Some((sub, node_id, remote_panel_id)) = remote_sync
@@ -232,7 +243,14 @@ pub(super) fn show_conversation_body(
             {
                 sub.remote_conversation(node_id, remote_panel_id)
                     .and_then(|snap| match snap.status {
-                        RemoteConversationStatus::Document(doc) => Some((Arc::clone(&doc), doc, snap.stream_epoch, 0)),
+                        RemoteConversationStatus::Document(doc) => Some((
+                            Arc::clone(&doc),
+                            doc,
+                            snap.stream_epoch,
+                            snap.full_generation,
+                            snap.unobserved_since,
+                            0,
+                        )),
                         RemoteConversationStatus::Fallback(_) | RemoteConversationStatus::Loading => None,
                     })
             } else {
@@ -241,7 +259,7 @@ pub(super) fn show_conversation_body(
                     .set_repaint_hook(Some(Arc::clone(repaint_hook)));
                 panel.update_conversation(worker, true, true);
                 super::conversation_paging::select_local_conversation_doc(panel, conversation_view)
-                    .map(|docs| (docs.tail_doc, docs.render_doc, 0, docs.history_generation))
+                    .map(|docs| (docs.tail_doc, docs.render_doc, 0, 0, None, docs.history_generation))
             }
         }
     };
@@ -249,11 +267,42 @@ pub(super) fn show_conversation_body(
         ui.ctx().request_repaint_after(delay);
     }
 
-    let Some((doc, render_doc, remote_stream_epoch, history_generation)) = selected_docs else {
+    let Some((
+        doc,
+        render_doc,
+        remote_stream_epoch,
+        remote_full_generation,
+        remote_unobserved_since,
+        history_generation,
+    )) = selected_docs
+    else {
         if composer.has_focus(ui.ctx()) {
             composer.release_focus(ui.ctx());
         }
         return ConversationBodyOutcome::Fallback;
+    };
+
+    let now = stop_guard_now(ui.ctx());
+    let auto_save_candidates = if let Some((sub, node_id, remote_panel_id)) = remote_sync
+        && remote_conversation_active
+    {
+        let supported = mirrored_sent_files_supported(remote_sync, remote_stream_epoch);
+        let outcome = sent_file_downloads.observe_painted_document(
+            panel.id,
+            auto_save_files_enabled,
+            supported,
+            remote_stream_epoch,
+            remote_full_generation,
+            remote_unobserved_since,
+            &doc,
+            now,
+        );
+        if outcome.mark_observed {
+            sub.mark_conversation_observed(node_id, remote_panel_id, remote_stream_epoch, doc.revision);
+        }
+        outcome.candidates
+    } else {
+        Vec::new()
     };
 
     let body_rect = ui.available_rect_before_wrap();
@@ -264,7 +313,6 @@ pub(super) fn show_conversation_body(
         derive_agent_state_with_status(Some(&doc), process_life, alternate_screen, panel.agent_status());
     let model_change_pending = model_change.is_some_and(ModelChangeState::is_pending);
     let switch_gate = ModelSwitchComposerGate::derive(raw_agent_state, model_change_pending);
-    let now = stop_guard_now(ui.ctx());
     let status_text = active_status_text(Some(&doc));
     let agent_state =
         panel
@@ -610,6 +658,7 @@ pub(super) fn show_conversation_body(
         clicked: clicked || why_frame.press_in_ui() || find_pre.clicked_bar,
         composer_actions: composer_output.actions,
         sent_file_actions,
+        auto_save_candidates,
         preview_attachment: composer_output.preview_attachment,
         agent_state: raw_effective_state,
     }

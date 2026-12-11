@@ -1,22 +1,79 @@
 //! Action dispatch and per-frame polling integration with [`HorizonApp`].
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use egui::Context;
-use horizon_conversation::parse_sent_file_size_bytes;
+use horizon_conversation::{BlockId, parse_sent_file_size_bytes};
 use horizon_core::PanelId;
+use horizon_core::agent_work::AgentBrief;
 use horizon_core::sync::{
-    ConversationFileFetchRequest, ConversationFileSaveWake, MAX_CONVERSATION_FILE_BYTES, start_conversation_file_save,
+    ConversationFileFetchRequest, ConversationFileSaveError, ConversationFileSaveWake, MAX_CONVERSATION_FILE_BYTES,
+    SyncSubscriber, start_conversation_file_save,
 };
 
 use crate::app::HorizonApp;
 use crate::app::sync::SyncController;
 use crate::conversation_view::ConversationAction;
 
-use super::{DownloadPollOutcome, DownloadRowKey, PanelDownloadStatus};
+use super::{
+    AutoSaveCandidate, ConversationFileDownloads, DownloadPollOutcome, DownloadRowKey, PanelDownloadStatus, SaveHandle,
+    mirrored_sent_files_supported,
+};
+
+/// Build a sent-file fetch request for both manual clicks (`MAX_CONVERSATION_FILE_BYTES`) and
+/// automatic saves (`CONVERSATION_FILE_AUTO_SAVE_MAX_BYTES`).
+#[must_use]
+pub(super) fn build_sent_file_fetch_request(
+    node_id: String,
+    remote_panel_id: String,
+    stream_epoch: u64,
+    revision: u64,
+    block_id: BlockId,
+    embed_index: u32,
+    max_bytes: u64,
+) -> ConversationFileFetchRequest {
+    ConversationFileFetchRequest {
+        node_id,
+        panel_id: remote_panel_id,
+        stream_epoch,
+        revision,
+        block_id: block_id.line(),
+        embed_index,
+        max_bytes,
+    }
+}
+
+fn start_subscriber_save(
+    sub: &SyncSubscriber,
+    req: ConversationFileFetchRequest,
+    target_dir: PathBuf,
+    asset_text: &str,
+    save_wake: ConversationFileSaveWake,
+) -> Result<Box<dyn SaveHandle>, ConversationFileSaveError> {
+    let fetch_handle = sub.request_conversation_file(req)?;
+    let save_handle = start_conversation_file_save(fetch_handle, target_dir, asset_text, Some(save_wake))?;
+    Ok(Box::new(save_handle))
+}
 
 impl SyncController {
+    /// Split borrows of subscriber, remote brief, and file downloads for Conversation body rendering.
+    pub(in crate::app) fn conversation_body_downloads_parts(
+        &mut self,
+        panel_id: PanelId,
+    ) -> (
+        Option<&SyncSubscriber>,
+        Option<&AgentBrief>,
+        &mut ConversationFileDownloads,
+    ) {
+        let remote_brief = self
+            .remote_state
+            .get(&panel_id)
+            .and_then(|r| (!r.brief.is_empty()).then_some(&r.brief));
+        (self.pub_sub.1.as_ref(), remote_brief, &mut self.file_downloads)
+    }
+
     pub(in crate::app::sync) fn advance_file_downloads_if_live<F>(
         &mut self,
         now: Instant,
@@ -90,25 +147,22 @@ impl HorizonApp {
                     let Some(sub) = sub else {
                         continue;
                     };
-                    if !sub.supports_conversation_files(&node_id) {
+                    if !mirrored_sent_files_supported(Some((sub, &node_id, &remote_panel_id)), pending.stream_epoch) {
                         continue;
                     }
                     let key = DownloadRowKey::new(panel_id, pending.stream_epoch, asset.as_str(), &pending.size_text);
-                    let request = ConversationFileFetchRequest {
+                    let request = build_sent_file_fetch_request(
                         node_id,
-                        panel_id: remote_panel_id,
-                        stream_epoch: pending.stream_epoch,
-                        revision: pending.revision,
-                        block_id: block_id.line(),
-                        embed_index: pending.embed_index,
-                        max_bytes: MAX_CONVERSATION_FILE_BYTES,
-                    };
+                        remote_panel_id,
+                        pending.stream_epoch,
+                        pending.revision,
+                        block_id,
+                        pending.embed_index,
+                        MAX_CONVERSATION_FILE_BYTES,
+                    );
                     let started =
                         file_downloads.start_download(key, request, wake, |req, target_dir, asset_text, save_wake| {
-                            let fetch_handle = sub.request_conversation_file(req)?;
-                            let save_handle =
-                                start_conversation_file_save(fetch_handle, target_dir, asset_text, Some(save_wake))?;
-                            Ok(Box::new(save_handle))
+                            start_subscriber_save(sub, req, target_dir, asset_text, save_wake)
                         });
                     if started {
                         ctx.request_repaint();
@@ -134,6 +188,46 @@ impl HorizonApp {
                 | ConversationAction::QuestionOptionChosen { .. }
                 | ConversationAction::EmbedOpenRequested { .. } => {}
             }
+        }
+    }
+
+    /// Start automatic saves for live candidates collected while painting `panel_id`.
+    pub(in crate::app) fn handle_sent_file_auto_save_candidates(
+        &mut self,
+        ctx: &Context,
+        panel_id: PanelId,
+        candidates: &[AutoSaveCandidate],
+    ) {
+        if candidates.is_empty() || !self.template_config.features.conversation_auto_save_files {
+            return;
+        }
+        let Some((node_id, remote_panel_id)) = self.sync.remote_panel_key(panel_id) else {
+            return;
+        };
+        let auto_save_enabled = self.template_config.features.conversation_auto_save_files;
+        let (sub, file_downloads) = self.sync.subscriber_and_file_downloads();
+        let Some(sub) = sub else {
+            return;
+        };
+        let stream_epoch = candidates[0].stream_epoch;
+        let supported = mirrored_sent_files_supported(Some((sub, &node_id, &remote_panel_id)), stream_epoch);
+        if !supported {
+            return;
+        }
+        let wake = repaint_wake(ctx);
+        let started = file_downloads.start_auto_save_candidates(
+            panel_id,
+            &node_id,
+            &remote_panel_id,
+            auto_save_enabled,
+            supported,
+            candidates,
+            Instant::now(),
+            &wake,
+            |req, target_dir, asset_text, save_wake| start_subscriber_save(sub, req, target_dir, asset_text, save_wake),
+        );
+        if started {
+            ctx.request_repaint();
         }
     }
 

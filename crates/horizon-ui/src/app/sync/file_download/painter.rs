@@ -3,12 +3,28 @@
 use egui::Ui;
 use horizon_conversation::{AssetRef, BlockId, ConversationDocument, Embed, EmbedKind};
 use horizon_core::PanelId;
-use horizon_core::sync::{find_block_embed_by_index, find_embed_index_in_block};
+use horizon_core::sync::{SyncSubscriber, find_block_embed_by_index, find_embed_index_in_block};
 
 use crate::conversation_view::style::ConversationMetrics;
 use crate::conversation_view::{ConversationAction, EmbedPainter, SentFileRowState};
 
 use super::ConversationFileDownloads;
+
+/// Single source of truth for whether a mirrored panel supports sent-file downloads
+/// (`conversation-files-v1` negotiated with the home, `DeviceRole::Full`, and active stream epoch).
+#[must_use]
+pub(in crate::app) fn mirrored_sent_files_supported(
+    remote_sync: Option<(&SyncSubscriber, &str, &str)>,
+    stream_epoch: u64,
+) -> bool {
+    stream_epoch > 0 && remote_sync.is_some_and(|(sub, node_id, _)| sub.supports_conversation_files(node_id))
+}
+
+/// Whether `embed` is a non-picture agent-sent file row in `doc`.
+#[must_use]
+pub(in crate::app) fn is_non_picture_sent_file(doc: &ConversationDocument, embed: &Embed) -> bool {
+    !matches!(embed.kind, EmbedKind::Image) && doc.agent_sent_files.iter().any(|sent| sent == &embed.asset)
+}
 
 /// Adapter around a mirrored panel's [`EmbedPainter`] that supplies [`SentFileRowState`]
 /// only for non-picture embeds listed in `doc.agent_sent_files` when the home supports
@@ -57,10 +73,7 @@ impl<P: EmbedPainter> EmbedPainter for MirroredSentFilePainter<'_, P> {
     }
 
     fn sent_file_row_state(&self, embed: &Embed) -> Option<SentFileRowState> {
-        if !self.supported || self.stream_epoch == 0 || matches!(embed.kind, EmbedKind::Image) {
-            return None;
-        }
-        if !self.doc.agent_sent_files.iter().any(|sent| sent == &embed.asset) {
+        if !self.supported || self.stream_epoch == 0 || !is_non_picture_sent_file(self.doc, embed) {
             return None;
         }
         Some(self.downloads.row_state(self.panel_id, self.stream_epoch, embed))

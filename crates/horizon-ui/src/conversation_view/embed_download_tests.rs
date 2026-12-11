@@ -139,7 +139,10 @@ fn sent_file_row_renders_expected_text_buttons_actions_and_a11y_labels_in_every_
     let embed = sample_embed("/home/demo/tide-pool-report.pdf", "12.4 MB");
 
     // 1. Ready -> Download
-    let ready = SentFileRowState::Ready { busy: false };
+    let ready = SentFileRowState::Ready {
+        busy: false,
+        known_size: None,
+    };
     let (out, _, _) = paint_row_frame(&ctx, &embed, &ready, 1.0, None);
     assert!(find_label_by_text(&out, "tide-pool-report.pdf · 12.4 MB"));
     let dl_rect = find_button_rect_by_a11y_label(&out, "Download tide-pool-report.pdf")
@@ -272,8 +275,14 @@ fn sent_file_row_keeps_identical_height_across_all_states_at_two_zooms() {
     let ctx = Context::default();
     let embed = sample_embed("/home/demo/tide-pool-report.pdf", "12.4 MB");
     let states = [
-        SentFileRowState::Ready { busy: false },
-        SentFileRowState::Ready { busy: true },
+        SentFileRowState::Ready {
+            busy: false,
+            known_size: None,
+        },
+        SentFileRowState::Ready {
+            busy: true,
+            known_size: None,
+        },
         SentFileRowState::Waiting,
         SentFileRowState::Saving {
             received: 3_250_586,
@@ -358,7 +367,13 @@ fn sent_file_row_keeps_identical_height_across_all_states_at_two_zooms() {
 #[test]
 fn sent_file_row_sanitizes_hostile_display_names_and_size_text() {
     let embed = sample_embed("/home/demo/report\u{202E}fdp.exe\x07", "12\u{202E} MB\x1B");
-    let label = sent_file_row_label(&embed, &SentFileRowState::Ready { busy: false });
+    let label = sent_file_row_label(
+        &embed,
+        &SentFileRowState::Ready {
+            busy: false,
+            known_size: None,
+        },
+    );
     assert!(!label.contains('\u{202E}'), "bidi override must be stripped");
     assert!(!label.contains('\x07'), "control char must be stripped");
     assert!(!label.contains('\x1B'), "escape char must be stripped");

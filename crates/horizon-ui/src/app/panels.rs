@@ -718,7 +718,7 @@ impl HorizonApp {
                         let conversation_image_worker = &self.conversation_image_worker;
                         let conversation_embed_opener = &self.conversation_embed_opener;
                         let remote_sync_key = self.sync.remote_panel_key(panel_id);
-                        let remote_sync_sub = self.sync.subscriber();
+                        let auto_save_files_enabled = self.template_config.features.conversation_auto_save_files;
                         if let Some(panel) = board.panel_mut(panel_id) {
                             let grid_cache = if panel.terminal().is_some() {
                                 Some(terminal_grid_cache.entry(panel_id).or_default())
@@ -762,6 +762,14 @@ impl HorizonApp {
                                     let model_read_only = remote_sync_key
                                         .as_ref()
                                         .is_some_and(|(node_id, _)| self.sync.is_remote_model_read_only(node_id));
+                                    let (remote_sync_sub, remote_brief, sent_file_downloads) =
+                                        self.sync.conversation_body_downloads_parts(panel_id);
+                                    let started_with = remote_brief
+                                        .or_else(|| {
+                                            self.attention.brief(&panel.local_id).filter(|brief| !brief.is_empty())
+                                        })
+                                        .map(|brief| brief.goal.as_str())
+                                        .filter(|goal| !goal.is_empty());
                                     ConversationBodyContext {
                                         view: conversation_views
                                             .entry(panel_id)
@@ -784,18 +792,12 @@ impl HorizonApp {
                                         pending_actions: &mut pending_composer_actions,
                                         frame_index: conversation_frame_index,
                                         why_goal,
-                                        started_with: Self::panel_brief_by_parts(
-                                            &self.sync,
-                                            &self.attention,
-                                            panel_id,
-                                            &panel.local_id,
-                                        )
-                                        .map(|brief| brief.goal.as_str())
-                                        .filter(|goal| !goal.is_empty()),
+                                        started_with,
                                         remote_sync: remote_sync_sub
                                             .zip(remote_sync_key.as_ref())
                                             .map(|(sub, key)| (sub, key.0.as_str(), key.1.as_str())),
-                                        sent_file_downloads: &self.sync.file_downloads,
+                                        sent_file_downloads,
+                                        auto_save_files_enabled,
                                     }
                                 })
                             });
@@ -843,6 +845,13 @@ impl HorizonApp {
                             }
                             if !pending.sent_file_actions.is_empty() {
                                 self.handle_sent_file_download_actions(ui.ctx(), panel_id, pending.sent_file_actions);
+                            }
+                            if !pending.auto_save_candidates.is_empty() {
+                                self.handle_sent_file_auto_save_candidates(
+                                    ui.ctx(),
+                                    panel_id,
+                                    &pending.auto_save_candidates,
+                                );
                             }
                             if let Some(attachment) = pending.preview_attachment {
                                 self.open_composer_attachment_preview(ui.ctx(), panel_id, attachment);

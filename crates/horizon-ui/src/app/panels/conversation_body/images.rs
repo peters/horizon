@@ -16,7 +16,9 @@ use horizon_core::sync::{AwayPictureContent, ConversationPictureClientHandle, Sy
 use horizon_core::{Panel, PanelId, PanelView, RepaintHook};
 
 use super::super::super::HorizonApp;
-use super::super::super::sync::file_download::{ConversationFileDownloads, MirroredSentFilePainter};
+use super::super::super::sync::file_download::{
+    ConversationFileDownloads, MirroredSentFilePainter, mirrored_sent_files_supported,
+};
 use super::super::remote_conversation_images::{
     RemoteConversationImageBackend, RemoteDocEmbedMap, reconcile_remote_doc_update,
 };
@@ -580,7 +582,7 @@ fn show_remote_conversation_list(
     find_paint: Option<&mut FindPaint<'_>>,
     find_marks: Option<ScrollbarFindMarks<'_>>,
 ) -> ConversationViewOutput {
-    let files_supported = sub.supports_conversation_files(node_id) && remote_stream_epoch > 0;
+    let files_supported = mirrored_sent_files_supported(Some((sub, node_id, remote_panel_id)), remote_stream_epoch);
     if sub.hub_supports_conversation_pictures() && remote_stream_epoch > 0 {
         if image_caches
             .get(&panel_id)
