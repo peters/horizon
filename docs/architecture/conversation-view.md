@@ -286,8 +286,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   2-space continuation indent rather than terminal soft wrap. Block kind is
   decided once at the row where the block starts: a row that is a wrapped
   continuation of the row before it stays in that row's block whatever its
-  leading characters are (`|`, `- `, `* `, `+ `, `1. `, `> `, `▎`, `# `,
-  ```` ``` ````, `───`, syntax-colored words, single-space `⎿`, or collapsed
+  leading characters are (`|`, `- `, `* `, `+ `, `1. `, `> `, `▎`,
+  `# `, ```` ``` ````, `───`, syntax-colored words, single-space `⎿`, or collapsed
   tool phrases). One function (`reader::wrap::is_wrapped_continuation`) decides
   wrapped continuation for every reachable reader, layout, banner, tail-trim,
   and fence pass, combining three checks: (a) no blank row between the rows and
