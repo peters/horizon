@@ -346,7 +346,7 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   `tab or esc to clear notes | enter to submit answer` while the notes field
   is open. The rule lives in `reader/line_format/unknown_prompt.rs`. It does
   not cover a header that the terminal wraps, the `Queued follow-up inputs`
-  form that Codex shows with other models, or the question forms of Agy and
+  form that Codex shows outside Plan mode, or the question forms of Agy and
   Grok. These keep the earlier behavior.
 - **Wrapped continuation rows (`reader/wrap.rs`, `CONV-74`).** Both Claude Code
   and Codex wrap long prose lines with hard newlines (`WRAPLINE = false`) and a
