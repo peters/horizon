@@ -97,6 +97,29 @@ fn unstyled_command_of_three_lines_is_one_tool_call() {
     );
 }
 
+/// The header search of a command without the style of the program reads at
+/// most 64 command rows before the result hook.
+#[test]
+fn unstyled_command_is_a_tool_call_up_to_64_later_lines() {
+    let body = |later: usize| {
+        let mut body = vec!["• Ran printf 0".to_owned()];
+        body.extend((1..=later).map(|n| format!("  │ printf {n}")));
+        body.push("  └ done".to_owned());
+        body
+    };
+    let at_limit = body(64);
+    let doc = document(&at_limit.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{doc:#?}");
+    let argument = &calls(&doc)[0].argument;
+    assert_eq!(argument.lines().count(), 65);
+    assert!(argument.ends_with("printf 64"));
+
+    let above_limit = body(65);
+    let doc = document(&above_limit.iter().map(String::as_str).collect::<Vec<_>>());
+    assert!(calls(&doc).is_empty(), "{doc:#?}");
+    assert!(agent_text(&doc).contains("Ran printf 0"));
+}
+
 #[test]
 fn running_command_of_two_lines_keeps_both_lines() {
     let running = "\x1b[1m\x1b[38;2;231;231;231m•\x1b[0m \x1b[1mRunning\x1b[0m \x1b[38;2;137;180;250mprintf\x1b[38;2;205;214;244m a\x1b[39m";

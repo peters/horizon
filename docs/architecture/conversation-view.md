@@ -207,7 +207,9 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   `  │ ` row for each later line; the reader adds each row to the argument of
   the `Ran` or `Running` tool call as a new line. Codex uses the same row for
   a command line that it wraps, so a wrapped command line also becomes a new
-  line. A file change has the header `• Added`, `• Edited` or `• Deleted`
+  line. For a command header without the style of the program, the reader
+  reads at most 64 of these rows before it looks for the result hook; with
+  more rows, the header and its rows stay text of a reply. A file change has the header `• Added`, `• Edited` or `• Deleted`
   with the change count `(+A -R)`. The header is a tool call when a diff row
   (four spaces, a line number, then `+`, `-` or a space) or a `└` result hook
   is directly below it, and the diff rows are the result of the tool call. A
