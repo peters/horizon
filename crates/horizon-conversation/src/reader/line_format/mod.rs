@@ -26,17 +26,18 @@ use crate::reader::live_status::{
 use crate::reader::permission::{
     extract_trailing_permission, is_prompt_option_line_in_list, strip_embedded_prompt_menus_for_kind,
 };
-use crate::reader::program_notices::strip_program_key_hint_plain_and_raw;
 use crate::reader::raw::{RawDocument, RawStatus};
 use crate::reader::stability::ReaderStability;
 use crate::reader::timing::{is_codex_timestamp_token, is_duration_token};
 use crate::reader::wrap::compute_wrap_info_with_min_width;
 use crate::reader::{OpenReply, ParseWindow};
 
+mod codex_cut_prompt;
 mod codex_rows;
 mod codex_tool_header;
+mod codex_tool_rows;
 
-use codex_tool_header::is_codex_styled_tool_header;
+use codex_tool_rows::codex_tool_header;
 
 const LINE_RESULT_CONTINUATION_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
 
@@ -302,7 +303,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             return;
         }
         let is_wrapped = self.builder.active_prose_can_wrap() && self.builder.wrap().is_wrapped(idx);
-        if !is_wrapped && self.take_codex_boundary_row(plain_slice, idx, body_end, line_no) {
+        if !is_wrapped && self.take_codex_boundary_row(plain_slice, terminal_line, idx, body_end, line_no) {
             return;
         }
         if is_wrapped {
@@ -390,6 +391,9 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
         if !self.builder.active.as_ref().is_some_and(ActiveBlock::is_tool_or_result) {
             return false;
         }
+        if self.try_codex_tool_row(plain, terminal_line, line_no) {
+            return true;
+        }
         if matches!(self.builder.active, Some(ActiveBlock::Tool { closed: false, .. }))
             && parse_result_hook(plain).is_none()
         {
@@ -399,30 +403,21 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             return true;
         }
         if let Some(cut) = parse_result_hook(plain) {
-            let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, self.builder.is_dry_run());
-            let (clean_plain, clean_raw) =
-                strip_program_key_hint_plain_and_raw(plain_part, &raw_line, Some(terminal_line));
-            self.builder.append_result(clean_plain, &clean_raw, line_no);
+            self.append_result_row(&cut, plain, terminal_line, line_no);
             return true;
         }
         if self.kind == AgentKind::Grok
             && self.tool_has_rail
             && let Some(cut) = cut_line_prefix(plain, GROK_TOOL_RAIL_PREFIX)
         {
-            let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, self.builder.is_dry_run());
-            let (clean_plain, clean_raw) =
-                strip_program_key_hint_plain_and_raw(plain_part, &raw_line, Some(terminal_line));
-            self.builder.append_result(clean_plain, &clean_raw, line_no);
+            self.append_result_row(&cut, plain, terminal_line, line_no);
             return true;
         }
         if self.builder.active.as_ref().is_some_and(ActiveBlock::is_result)
             && (self.kind == AgentKind::Codex || (self.kind == AgentKind::Grok && plain.starts_with("  ")))
             && let Some(cut) = cut_line_prefix(plain, LINE_RESULT_CONTINUATION_PREFIX)
         {
-            let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, self.builder.is_dry_run());
-            let (clean_plain, clean_raw) =
-                strip_program_key_hint_plain_and_raw(plain_part, &raw_line, Some(terminal_line));
-            self.builder.append_result(clean_plain, &clean_raw, line_no);
+            self.append_result_row(&cut, plain, terminal_line, line_no);
             return true;
         }
         if self.kind != AgentKind::Codex {
@@ -608,7 +603,12 @@ fn parse_line_format(
         };
     }
 
-    let body_start = if window.open_reply.is_some() {
+    let cut_prompt = if kind == AgentKind::Codex && window.open_reply.is_none() {
+        codex_cut_prompt::find_cut_prompt(terminal_slice, plain_slice, body_end, tail_live_status)
+    } else {
+        None
+    };
+    let body_start = if window.open_reply.is_some() || cut_prompt.is_some() {
         0
     } else {
         find_line_format_body_start(kind, terminal_slice, plain_slice, body_end, tail_live_status)
@@ -630,7 +630,10 @@ fn parse_line_format(
     if let Some(open) = window.open_reply {
         state.builder.continue_open_reply(open);
     }
-    for idx in body_start..body_end {
+    let first_row = cut_prompt.map_or(body_start, |cut| {
+        state.start_cut_prompt(cut, terminal_slice, plain_slice)
+    });
+    for idx in first_row..body_end {
         if live_status_idx == Some(idx)
             && !state.builder.active.as_ref().is_some_and(ActiveBlock::is_in_fence)
             && let Some(status) = parse_line_format_live_status(kind, &plain_slice[idx])
@@ -712,7 +715,7 @@ fn is_codex_worked_timing_line(
         return false;
     }
     let Some(rest) = trimmed.strip_prefix("Worked for ") else {
-        return false;
+        return codex_rows::is_restored_clock_row(&plain_slice[idx]);
     };
     if let Some((duration, time_part)) = rest.split_once(" • ").or_else(|| rest.split_once(" · ")) {
         is_duration_token(trim_spaces(duration)) && is_codex_timestamp_token(trim_spaces(time_part))
@@ -850,18 +853,13 @@ fn parse_line_bullet(
                 has_rail: false,
             });
         }
-        if let Some((verb, arg)) = split_verb_arg(rest, AGENT_TOOL_VERBS, false) {
-            let has_result_hook = ((idx + 1)..body_end.min(idx + 3))
-                .find(|&j| !plain_slice[j].is_empty())
-                .is_some_and(|next| parse_result_hook(&plain_slice[next]).is_some());
-            if has_result_hook || is_codex_styled_tool_header(terminal_line, &verb, &arg) {
-                return Some(LineBullet {
-                    tool_name: Some(verb),
-                    text: arg,
-                    closed: true,
-                    has_rail: false,
-                });
-            }
+        if let Some((name, arg)) = codex_tool_header(rest, terminal_line, plain_slice, idx, body_end) {
+            return Some(LineBullet {
+                tool_name: Some(name),
+                text: arg,
+                closed: true,
+                has_rail: false,
+            });
         }
         return Some(LineBullet {
             tool_name: None,

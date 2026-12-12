@@ -8,13 +8,14 @@ use horizon_core::{
     plan_composer_messages,
 };
 
+use super::card_space::{CardFrame, CardSpace, alone_card_note, card_key, keep_hidden_field_focus};
 use super::focus_height::{AttachmentTrayLayout, ComposerFrameLayout, show_multiline_field};
 use super::input::{
     collect_clipboard_image_pastes, lock_composer_focus, panel_agent_state, pointer_in_rect, return_focus_to_composer,
     update_ime_state,
 };
 use super::key_dispatch::handle_keyboard_events;
-use super::model_picker::{ModelPickerOutcome, handle_model_picker_keys, show_model_picker_popup};
+use super::model_picker::{ModelPickerOutcome, handle_model_picker_keys, parse_fallback_chip, show_model_picker_popup};
 use super::paint::{
     ActionRowProps, ActionRowResult, SECTION_GAP, StoppedDraftBannerAction, composer_container_frame, show_action_row,
     show_question_card, show_stopped_draft_banner,
@@ -47,6 +48,7 @@ pub(super) fn resolve_show_frame_layout(
                 file_drop_hovered: props.file_drop_hovered,
                 field_text: props.field_text,
                 outer_margin: 0.0,
+                card_open: props.card_open(),
             },
         )
     })
@@ -76,6 +78,7 @@ pub(super) fn process_open_model_picker_keys(
         state.close_model_picker();
     }
     let picker_was_open = state.model_picker.is_open();
+    sync_running_model(state, props, effective_selection);
     if picker_was_open
         && let Some(outcome) = handle_model_picker_keys(
             ctx,
@@ -90,6 +93,28 @@ pub(super) fn process_open_model_picker_keys(
     picker_was_open
 }
 
+/// Gives the open picker the name of a running model that the model list does
+/// not hold, read from the same sources as the chip so the two agree.
+fn sync_running_model(state: &mut ComposerWidgetState, props: &ComposerProps<'_>, selection: &ModelSelection) {
+    if !state.model_picker.is_open() {
+        return;
+    }
+    if selection.model_id.is_some() {
+        state.model_picker.set_running_model(None);
+        return;
+    }
+    let fallback_chip = props
+        .model_label
+        .filter(|label| !label.is_empty())
+        .map(parse_fallback_chip);
+    let name = props
+        .model_chip
+        .or(fallback_chip.as_ref())
+        .map(|chip| chip.model.as_str())
+        .filter(|name| !name.is_empty());
+    state.model_picker.set_running_model(name);
+}
+
 pub(super) fn finalize_composer_frame(
     ui: &Ui,
     state: &mut ComposerWidgetState,
@@ -99,7 +124,9 @@ pub(super) fn finalize_composer_frame(
     output: &mut ComposerOutput,
 ) {
     output.has_focus = ui.memory(|mem| mem.has_focus(text_edit_id));
-    if enabled && props.active && output.has_focus && !output.model_picker_active {
+    // A picture that the person pastes while the composer is not shown would
+    // be staged out of view.
+    if enabled && props.active && output.has_focus && !output.model_picker_active && !state.card_owned_body {
         collect_clipboard_image_pastes(ui, state, props, &mut output.actions);
     }
     if enabled && output.has_focus && !state.model_picker.is_open() {
@@ -129,6 +156,11 @@ pub(super) fn show_floating_popups(
     enabled: bool,
     actions: &mut Vec<ComposerAction>,
 ) -> bool {
+    sync_running_model(state, props, effective_selection);
+    // No popup of the composer shows while the composer is not shown.
+    if state.card_owned_body {
+        return false;
+    }
     if state.model_picker.is_open()
         && let Some(chip_rect) = state.last_model_chip_rect
         && let Some(outcome) = show_model_picker_popup(
@@ -187,34 +219,91 @@ fn show_slash_popup_if_open(
     true
 }
 
+/// The state of the composer that an open card reads.
+#[derive(Clone, Copy)]
+pub(super) struct CardInput<'a> {
+    pub(super) enabled: bool,
+    pub(super) option_keys_disabled: bool,
+    pub(super) notice: Option<(&'a str, horizon_core::CardNoticeTone)>,
+}
+
 pub(super) fn show_active_card(
     ui: &mut Ui,
     state: &mut ComposerWidgetState,
     props: &ComposerProps<'_>,
-    enabled: bool,
-    option_keys_disabled: bool,
-    card_notice: Option<(&str, horizon_core::CardNoticeTone)>,
+    input: CardInput<'_>,
+    layout: &ComposerFrameLayout,
     actions: &mut Vec<ComposerAction>,
 ) {
+    let CardInput {
+        enabled,
+        option_keys_disabled,
+        notice: card_notice,
+    } = input;
+    let space = layout.card;
+    let question = props.question.filter(|_| props.agent_state == AgentState::Asking);
+    let with_composer = card_notice;
+    let alone = alone_card_note(with_composer, question.is_some(), option_keys_disabled);
+    let card_notice = if layout.card_owns_body { alone } else { with_composer };
+    let key = card_key(props.permission_prompt, question);
+    // A measure of other card content does not apply to this card.
+    let before = state.card_measure.take();
+    let had_card = before.is_some();
+    let previous = before.filter(|measure| measure.key == key);
+    let card = CardFrame {
+        id_salt: props.id_salt,
+        key,
+        space: if previous.is_some() {
+            space
+        } else {
+            CardSpace::default()
+        },
+        previous: previous.as_ref(),
+    };
     if let Some(prompt) = props.permission_prompt {
         let before = actions.len();
-        show_permission_card(
-            ui,
-            props.id_salt,
-            prompt,
-            enabled,
-            option_keys_disabled,
-            card_notice,
-            actions,
-        );
+        let mut measure = show_permission_card(ui, card, prompt, enabled, option_keys_disabled, card_notice, actions);
+        measure.key = key;
+        measure.settle_fixed_heights(ui, with_composer, alone);
+        state.card_measure = Some(measure);
         if actions.len() > before {
             state.clear_submit_error();
         }
-    } else if props.agent_state == AgentState::Asking
-        && let Some(question) = props.question
-    {
-        show_question_card(ui, question, enabled, card_notice, actions);
+    } else if let Some(question) = question {
+        let mut measure = show_question_card(ui, card, question, enabled, card_notice, actions);
+        measure.key = key;
+        measure.settle_fixed_heights(ui, with_composer, alone);
+        state.card_measure = Some(measure);
     }
+    // The plan of the next frame reads this measure. Without a new frame, a
+    // card that opened, changed or closed would keep the form of the old plan
+    // until the next input.
+    let settled = match (&previous, &state.card_measure) {
+        (Some(previous), Some(measure)) => previous == measure,
+        (None, None) => !had_card,
+        _ => false,
+    };
+    if !settled {
+        ui.ctx().request_repaint();
+    }
+}
+
+/// The composer while an open card has the panel body alone: no field, no
+/// tray and no action row. The draft and the staged attachments stay in
+/// `state`. Returns an empty rectangle at the place of the composer.
+pub(super) fn hide_composer_frame(ui: &Ui, state: &mut ComposerWidgetState, text_edit_id: Id) -> Rect {
+    keep_hidden_field_focus(ui, text_edit_id);
+    state.last_action_row_rect = None;
+    state.last_model_chip_rect = None;
+    state.last_stop_button_rect = None;
+    state.last_send_button_rect = None;
+    state.tray_anchor_rect = None;
+    #[cfg(test)]
+    {
+        state.last_stop_button_screen_rect = None;
+        state.last_send_button_screen_rect = None;
+    }
+    Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO)
 }
 
 #[expect(

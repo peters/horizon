@@ -412,6 +412,8 @@ pub(super) fn show_conversation_body(
     conv_options.columns = Some(conv_columns);
     let field_text = FieldText::for_body_size(conv_columns.layout.body_size, ui.ctx().pixels_per_point());
     let (composer_inner_x_min, composer_inner_x_max) = composer_inner_horizontal_bounds(body_rect, &conv_columns);
+    let question_open = matches!(agent_state, PanelAgentState::QuestionOpen(_)) && question.is_some();
+    let card_open = permission_prompt.is_some() || question_open;
     let planned_layout = composer.plan_frame_layout(
         ui,
         ComposerLayoutInput {
@@ -423,6 +425,7 @@ pub(super) fn show_conversation_body(
             file_drop_hovered,
             field_text,
             outer_margin: COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN,
+            card_open,
         },
     );
     let reserved_h = clamp_reserved_composer_height(
@@ -487,7 +490,6 @@ pub(super) fn show_conversation_body(
         repaint_hook,
     );
     let find_pre = conversation_find::run_find_pre_show(ui, find_state, conversation_view, composer, &find_in);
-    let question_open = matches!(agent_state, PanelAgentState::QuestionOpen(_)) && question.is_some();
     let nav_ctx = conversation_find::build_nav_key_context(
         ui,
         panel.id,
@@ -495,7 +497,7 @@ pub(super) fn show_conversation_body(
         composer_kbd_id,
         terminal_kbd_id,
         picker_open,
-        permission_prompt.is_some() || question_open,
+        card_open,
         &find_pre,
     );
     let nav_actions = take_conversation_nav_actions(ui.ctx(), nav_ctx);
