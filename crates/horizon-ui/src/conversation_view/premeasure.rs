@@ -415,11 +415,6 @@ impl ConversationView {
             self.last_frame_offscreen_premeasures = self.last_frame_offscreen_premeasures.saturating_add(1);
         }
 
-        if matches!(block.body, BlockBody::Divider(_)) {
-            let height = (metrics.body_line_height + 6.0 * metrics.zoom).max(20.0 * metrics.zoom);
-            return Some((height, 0.0));
-        }
-
         let pixels_per_point = ui.ctx().pixels_per_point();
         let expanded = self.is_tool_run_drawn_expanded(block.id, options.expand_tool_runs_by_default);
         let cache_key = block_layout_cache_key(
