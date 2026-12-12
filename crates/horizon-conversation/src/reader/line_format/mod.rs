@@ -1,6 +1,8 @@
 //! Terminal conversation reader for the line-format agent family
 //! (Codex, Agy, and Grok).
 
+mod unknown_prompt;
+
 use crate::model::{AgentKind, PermissionPromptKind};
 use crate::reader::agent_common::codex::{
     drop_codex_tail_with_info, is_codex_live_composer_prompt, is_codex_model_change_notice,
@@ -78,6 +80,7 @@ pub(crate) fn read_with_stability_with_min_width(
         recognized_permission_start,
         has_trailing_sentinel,
     );
+    let body_end = unknown_prompt::body_end_above_question_form(&plain_slice, body_end, trailing_permission.as_ref());
     if body_end == 0 && trailing_permission.is_none() {
         let mut stability = ReaderStability::default();
         if let Some(idx) = unproved_plain_tail_cut {

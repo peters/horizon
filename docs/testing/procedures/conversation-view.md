@@ -1369,6 +1369,21 @@ board for the run before and the run after.
   tail. Known limits: a message on an older page that is not loaded after the
   restart is not restored (the panel opens at the live tail), and text in the
   composer that was not sent is not kept through a restart.
+- **CV-124** Start Codex in a Conversation view panel with a model that shows
+  the question form `Question <n>/<m> (<k> unanswered)`. Press `Shift+Tab`
+  until the footer shows `Plan mode`. Send
+  `Plan a label for notes.txt. Ask via request_user_input: Sand or Rock. One-line plan. No files or shell.`
+  and wait for the question. Result: the question, its options and its key
+  hints show one time, in the **Unrecognized prompt** card, and the reply
+  above the card does not show them. Press `Ctrl+F` and search for
+  `unanswered`. Result: Find reports no match in an agent message. Click
+  **Open terminal view**. Result: the terminal shows one question. Do the
+  task again with the panel at a narrow width, where the key hints fill two
+  or more lines, and with a prompt that asks two questions in one call.
+  Result: each question shows one time. Known limits: a model that shows the
+  question as `Queued follow-up inputs` uses a different form, which this
+  step does not cover, and a header that the terminal wraps keeps the earlier
+  behavior (the lines show in the reply and in the card).
 
 ## 7. Pass criteria
 
