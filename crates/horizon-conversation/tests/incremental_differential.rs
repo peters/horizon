@@ -877,6 +877,41 @@ fn codex_wrapped_program_rows_in_tail_match_full_build() {
     );
 }
 
+#[test]
+fn codex_cut_prompt_at_the_first_row_matches_full_build() {
+    const BAND: &str = "48;2;53;56;64";
+    let band_row = |text: &str| TerminalLine::from_raw(&format!("\x1b[0;{BAND}m{text:120}\x1b[0m"));
+    let mut lines: Vec<TerminalLine> = (0..40usize).map(|n| band_row(&format!("  sample-{n:03}"))).collect();
+    lines.push(band_row(""));
+    lines.push(TerminalLine::from_raw(""));
+    lines.push(TerminalLine::from_raw("\x1b[2m• \x1b[0mDone"));
+    lines.push(TerminalLine::from_raw(""));
+    for t in 0..12usize {
+        lines.push(band_row(""));
+        lines.push(TerminalLine::from_raw(&format!(
+            "\x1b[0;1;2;{BAND}m› \x1b[0;{BAND}m{:118}\x1b[0m",
+            format!("Codex prompt {t}")
+        )));
+        lines.push(band_row(""));
+        lines.push(TerminalLine::from_raw(""));
+        lines.push(TerminalLine::from_raw(&format!(
+            "\x1b[2m• \x1b[0mCodex reply {t} completed."
+        )));
+        lines.push(TerminalLine::from_raw(""));
+    }
+    lines.push(TerminalLine::from_raw(
+        "  gpt-5.4 high · 95% left · /home/demo/tide-pool",
+    ));
+
+    let input = TerminalLines { base_line: 0, lines };
+    let lengths: Vec<usize> = (1..=input.lines.len()).collect();
+    let stats = replay_with_lengths("codex_cut_prompt", AgentKind::Codex, &input, &lengths);
+    assert!(
+        stats.incremental_hits > 0,
+        "expected incremental hits below a cut Codex prompt"
+    );
+}
+
 fn run_sliding_window_2000_lines(steps: usize) -> (usize, usize, Vec<f64>, Vec<f64>) {
     use horizon_conversation::reader::ReaderLimits;
     use std::time::Instant;

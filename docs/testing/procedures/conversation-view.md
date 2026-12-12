@@ -315,6 +315,27 @@ that names the design.
   6. Open the same panel on an away device.
      Result: the away device shows the same dividers and replies.
 
+- **CV-126** Check that a long Codex prompt stays text of the person when
+  its first row is above the first lines that the panel reads (`CONV-121`):
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_cut_prompt`,
+     `cargo nextest run --locked -p horizon-conversation codex_cut_prompt_at_the_first_row_matches_full_build`
+     and `cargo nextest run --locked -p horizon-core cut_prompt`.
+     Result: all tests pass.
+  2. Make the Codex panel 200 columns wide or wider. Paste a prompt of 520
+     short lines (for example `sample-000` to `sample-519`) that ends with
+     the line `Reply with the one word Done.` and send it. Wait for the reply.
+  3. Close Codex. Start `codex resume --last` in the same panel and select
+     the Conversation tab.
+     Result: the first block of the transcript is a prompt of the person
+     that ends with the last lines of the pasted text. The reply `Done` is
+     below it. No reply holds a `sample-` line.
+  4. Scroll to the top until the older history loads.
+     Result: the transcript shows one prompt of the person with all 520
+     lines, and the reply below it.
+  5. Open the same panel on an away device.
+     Result: the away device shows the prompt as text of the person and the
+     reply `Done`. No reply holds a `sample-` line.
+
 ### 6.3 Drawing
 
 You can run the standalone gallery before full panel integration:

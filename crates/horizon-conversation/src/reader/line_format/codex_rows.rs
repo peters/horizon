@@ -40,7 +40,7 @@ pub(super) struct CodexBoundaryRow {
 /// never starts there: Codex puts a marker in the first column or indents
 /// the text. The compaction row has the marker of a reply, so only the row
 /// with exactly the words of the program counts.
-fn codex_boundary_row(plain_slice: &[String], idx: usize, body_end: usize) -> Option<CodexBoundaryRow> {
+pub(super) fn codex_boundary_row(plain_slice: &[String], idx: usize, body_end: usize) -> Option<CodexBoundaryRow> {
     let plain = plain_slice.get(idx)?;
     if has_prefix_words(plain, INTERRUPTED_PREFIX) {
         let continuation = plain_slice[idx + 1..body_end.max(idx + 1)]

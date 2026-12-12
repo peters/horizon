@@ -31,6 +31,7 @@ use crate::reader::timing::{is_codex_timestamp_token, is_duration_token};
 use crate::reader::wrap::compute_wrap_info_with_min_width;
 use crate::reader::{OpenReply, ParseWindow};
 
+mod codex_cut_prompt;
 mod codex_rows;
 mod codex_tool_header;
 
@@ -605,7 +606,12 @@ fn parse_line_format(
         };
     }
 
-    let body_start = if window.open_reply.is_some() {
+    let cut_prompt = if kind == AgentKind::Codex && window.open_reply.is_none() {
+        codex_cut_prompt::find_cut_prompt(terminal_slice, plain_slice, body_end, tail_live_status)
+    } else {
+        None
+    };
+    let body_start = if window.open_reply.is_some() || cut_prompt.is_some() {
         0
     } else {
         find_line_format_body_start(kind, terminal_slice, plain_slice, body_end, tail_live_status)
@@ -627,7 +633,10 @@ fn parse_line_format(
     if let Some(open) = window.open_reply {
         state.builder.continue_open_reply(open);
     }
-    for idx in body_start..body_end {
+    let first_row = cut_prompt.map_or(body_start, |cut| {
+        state.start_cut_prompt(cut, terminal_slice, plain_slice)
+    });
+    for idx in first_row..body_end {
         if live_status_idx == Some(idx)
             && !state.builder.active.as_ref().is_some_and(ActiveBlock::is_in_fence)
             && let Some(status) = parse_line_format_live_status(kind, &plain_slice[idx])
