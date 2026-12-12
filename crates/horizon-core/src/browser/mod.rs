@@ -4,6 +4,7 @@
 //! UI-independent `horizon-browser` crate. This module adapts that engine to
 //! Horizon persistence, panels, and private MCP host coordination.
 
+mod handoff;
 #[doc(hidden)]
 pub mod manifest;
 mod orientation;
@@ -41,6 +42,7 @@ pub mod teach;
 pub use browserctl_core::remote;
 pub use browserctl_core::remote_config;
 pub use browserctl_core::{cdp, frames, input, process, session};
+use handoff::PanelHandoff;
 use remote::RemoteOrientationView;
 pub use remote_session::{RemoteRequestError, browser_family, build_remote_session_request};
 pub use teach::{ReviewRow, TeachMode};
@@ -85,7 +87,9 @@ pub struct BrowserPanelState {
     pub requested_url: Option<String>,
     /// Agent currently driving this panel (from manifest heartbeats).
     pub owner: Option<String>,
-    /// Pending handoff request from the agent, with its reason.
+    handoff: PanelHandoff,
+    /// A pending request. Only the local panel gets the agent's text.
+    /// A mirror uses an empty reason so the same steering guards apply.
     pub handoff_reason: Option<String>,
     /// Manifest failure from the most recent hand-back attempt.
     pub handoff_error: Option<String>,
@@ -170,6 +174,7 @@ impl BrowserPanelState {
             panel_local_id: "inert".to_string(),
             requested_url: None,
             owner: None,
+            handoff: PanelHandoff::default(),
             handoff_reason: None,
             handoff_error: None,
             handoff_resolution_pending: false,
@@ -245,6 +250,7 @@ impl BrowserPanelState {
             requested_url: initial_url.clone(),
             panel_local_id,
             owner: None,
+            handoff: PanelHandoff::default(),
             handoff_reason: None,
             handoff_error: None,
             handoff_resolution_pending: false,
@@ -367,6 +373,7 @@ impl BrowserPanelState {
         if let Some(session) = self.session.take() {
             self.teardown_signal = Some(Box::new(BrowserSession::shutdown_signal(*session)));
         }
+        self.clear_agent_state_for_relaunch();
         if !self.retry_ready() {
             debug_assert!(remote.is_none(), "a remote panel has no previous driver to wait for");
             self.pending_relaunch = Some(PendingRelaunch { initial_url });
@@ -395,9 +402,10 @@ impl BrowserPanelState {
             // numbers stay monotonic, so a retried session's first frame is
             // never mistaken for an unchanged one by the UI's seq check.
             frame_slot: Arc::clone(&self.frame_slot),
-            coordination: Some(Arc::new(manifest::ManifestCoordination::with_remote_allocation(
-                remote.as_ref().map(|request| request.recovery.clone()),
-            ))),
+            coordination: Some(
+                self.handoff
+                    .new_driver(remote.as_ref().map(|request| request.recovery.clone())),
+            ),
             capture_directory: Some(capture_directory),
             video: Arc::new(browserctl_core::VideoCaptureHandle::default()),
             remote,
@@ -415,7 +423,6 @@ impl BrowserPanelState {
                 // commits a navigation (see sync_committed_url): a startup
                 // that dies before navigate_to must keep it so Retry
                 // re-targets the user's request, not the stale URL.
-                self.clear_agent_state_for_relaunch();
                 self.status = BrowserStatus::Starting;
                 self.loading = true;
                 self.session = Some(Box::new(handle));
@@ -445,6 +452,7 @@ impl BrowserPanelState {
 
     fn clear_agent_state_for_relaunch(&mut self) {
         self.owner = None;
+        self.handoff = PanelHandoff::default();
         self.handoff_reason = None;
         self.handoff_error = None;
         self.handoff_resolution_pending = false;
@@ -565,17 +573,6 @@ impl BrowserPanelState {
     /// Take a Safari request to restore focus to the host viewport.
     pub fn take_host_focus_request(&mut self) -> Option<bool> {
         self.host_focus_request.take()
-    }
-
-    /// Tell the driver the user handed the panel back to the agent.
-    pub fn hand_back(&mut self) {
-        self.handoff_error = None;
-        if self.try_send(BrowserCommand::HandoffDone) {
-            self.handoff_resolution_pending = true;
-        } else {
-            self.handoff_resolution_pending = false;
-            self.handoff_error = Some("browser driver unavailable; retry after recovery".to_string());
-        }
     }
 
     /// Stop the driver asynchronously (panel close during a session):
@@ -848,16 +845,15 @@ impl BrowserPanelState {
             }
             BrowserEvent::Stopped { code } => self.apply_stopped(code, output),
             BrowserEvent::RemoteSession(event) => self.apply_remote_session_event(event, output),
-            BrowserEvent::HandoffRequested(reason) => {
-                self.handoff_reason = Some(reason);
-                self.handoff_error = None;
-                self.handoff_resolution_pending = false;
+            BrowserEvent::HandoffRequested(_) => {
+                self.show_driver_handoff();
                 if self.teach.is_some() {
                     self.pause_teach();
                 }
                 output.had_output = true;
             }
             BrowserEvent::HandoffCleared => {
+                self.handoff.token = 0;
                 self.handoff_error = None;
                 self.handoff_resolution_pending = false;
                 if self.handoff_reason.is_some() {
@@ -866,9 +862,12 @@ impl BrowserPanelState {
                 }
             }
             BrowserEvent::HandoffResolutionFailed(message) => {
-                self.handoff_error = Some(message);
-                self.handoff_resolution_pending = false;
-                output.had_output = true;
+                // A replacement request can arrive ahead of the old acknowledgement.
+                if self.handoff_resolution_pending {
+                    self.handoff_error = Some(message);
+                    self.handoff_resolution_pending = false;
+                    output.had_output = true;
+                }
             }
             BrowserEvent::ClipboardText(text) => {
                 self.pending_clipboard_text = Some(text);
@@ -1047,6 +1046,7 @@ mod tests {
             panel_local_id: "submit-test".to_string(),
             requested_url: None,
             owner: None,
+            handoff: PanelHandoff::default(),
             handoff_reason: None,
             handoff_error: None,
             handoff_resolution_pending: false,
@@ -1099,6 +1099,7 @@ mod tests {
             panel_local_id: "retry-test".to_string(),
             requested_url: None,
             owner: None,
+            handoff: PanelHandoff::default(),
             handoff_reason: None,
             handoff_error: None,
             handoff_resolution_pending: false,
@@ -1145,6 +1146,7 @@ mod tests {
             panel_local_id: "backend-persistence-test".to_string(),
             requested_url: None,
             owner: None,
+            handoff: PanelHandoff::default(),
             handoff_reason: None,
             handoff_error: None,
             handoff_resolution_pending: false,
@@ -1199,6 +1201,7 @@ mod tests {
             panel_local_id: "shutdown-wait-test".to_string(),
             requested_url: None,
             owner: None,
+            handoff: PanelHandoff::default(),
             handoff_reason: None,
             handoff_error: None,
             handoff_resolution_pending: false,
@@ -1270,6 +1273,7 @@ mod tests {
             panel_local_id: "queued-retry-test".to_string(),
             requested_url: None,
             owner: None,
+            handoff: PanelHandoff::default(),
             handoff_reason: None,
             handoff_error: None,
             handoff_resolution_pending: false,
@@ -1302,6 +1306,10 @@ mod tests {
         assert!(state.continue_pending_relaunch());
         assert!(state.pending_relaunch.is_none());
         assert!(state.session.is_some());
+        assert!(
+            state.handoff.has_driver(),
+            "the new session must keep its coordination handle"
+        );
         // The deliberately missing executable closes its receiver asynchronously.
         // A retained session handle must not keep accepting commands after that exit.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -1365,6 +1373,7 @@ mod tests {
             panel_local_id: "handoff-test".to_string(),
             requested_url: None,
             owner: Some("agent".to_string()),
+            handoff: PanelHandoff::default(),
             handoff_reason: Some("captcha".to_string()),
             handoff_error: None,
             handoff_resolution_pending: false,
@@ -1413,6 +1422,7 @@ mod tests {
             panel_local_id: "final-url-test".to_string(),
             requested_url: None,
             owner: None,
+            handoff: PanelHandoff::default(),
             handoff_reason: None,
             handoff_error: None,
             handoff_resolution_pending: false,
@@ -1460,6 +1470,7 @@ mod tests {
             panel_local_id: "requested-url-test".to_string(),
             requested_url: Some("https://example.com/requested".to_string()),
             owner: None,
+            handoff: PanelHandoff::default(),
             handoff_reason: None,
             handoff_error: None,
             handoff_resolution_pending: false,
@@ -1510,6 +1521,7 @@ mod tests {
             panel_local_id: "relaunch-test".to_string(),
             requested_url: None,
             owner: Some("agent".to_string()),
+            handoff: PanelHandoff::default(),
             handoff_reason: Some("captcha".to_string()),
             handoff_error: Some("driver unavailable".to_string()),
             handoff_resolution_pending: true,

@@ -212,6 +212,7 @@ fn browser_publish(node_id: &str, panel_id: &str, url: &str) -> NodePublish {
                 engine: 0,
                 available_engines: Vec::new(),
                 viewport_control: 0,
+                handoff: None,
             }),
             ..Default::default()
         }],

@@ -272,6 +272,14 @@ Notes:
   starts again there. On a **View &
   approve** device the close hides the mirror only there; reopen it under
   **Dismissed mirrors**.
+- When `browser_handoff` pauses an agent on a supported local browser of
+  the home, use **Done — hand back to agent** below the toolbar. This works
+  on the local panel and its **Full access** mirror, including a mirror of
+  a headless home. A **View & approve** device can see the pause only.
+  The mirror omits the private reason. A timeout leaves the control available.
+  Wait for the home to clear the pause. If delivery fails, try again on the
+  same panel. Keep that panel open to preserve the session. Older versions
+  of the home, hub or away desktop can omit the control.
 - A mirrored browser panel on an away desktop has one view menu in its
   toolbar. The button shows the browser engine of the home panel and the
   picture quality in words, for example `Chromium · Balanced`. **Browser

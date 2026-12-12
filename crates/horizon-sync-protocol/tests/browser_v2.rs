@@ -2,9 +2,9 @@ use prost::Message;
 
 use horizon_sync_protocol::{
     BROWSER_ACTION_MAX_TTL_MS, BrowserAction, BrowserActionKind, BrowserDirtyRect, BrowserEngine, BrowserFrame,
-    BrowserFrameAck, BrowserFrameFormat, BrowserHostRef, BrowserKeyEvent, BrowserPanelMeta, BrowserPointerEvent,
-    BrowserViewportControl, BrowserViewportResize, BrowserWatch, BrowserWatchTarget, BrowserWheelEvent,
-    CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1,
+    BrowserFrameAck, BrowserFrameFormat, BrowserHandoff, BrowserHostRef, BrowserKeyEvent, BrowserPanelMeta,
+    BrowserPointerEvent, BrowserViewportControl, BrowserViewportResize, BrowserWatch, BrowserWatchTarget,
+    BrowserWheelEvent, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1,
     CAPABILITY_BROWSER_VIDEO_V1, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, InputOutbox,
     InputOutcome, MAX_BROWSER_AVAILABLE_ENGINES, MAX_BROWSER_FPS, MAX_BROWSER_FRAME_BYTES, MAX_BROWSER_QUALITY,
     MAX_BROWSER_URL_LEN, MAX_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_WATCH_TARGETS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY,
@@ -247,6 +247,20 @@ fn browser_frame_bounds_magic_and_dirty_rect_are_enforced() {
     );
 }
 
+fn browser_input(action: BrowserActionKind, ttl_ms: u32) -> ClientInput {
+    ClientInput {
+        device_id: "dev-1".into(),
+        input_seq: 1,
+        target_node_id: "node-a".into(),
+        target_panel_id: "br-1".into(),
+        created_at_ms: 10_000,
+        ttl_ms,
+        payload: Some(ClientInputPayload::BrowserAction(BrowserAction {
+            action: Some(action),
+        })),
+    }
+}
+
 #[test]
 fn browser_action_url_coordinates_ttl_and_role_enforcement() {
     assert_eq!(
@@ -272,20 +286,8 @@ fn browser_action_url_coordinates_ttl_and_role_enforcement() {
         assert!(validate_browser_navigation_url(bad).is_err(), "must reject {bad}");
     }
 
-    let mk_input = |action: BrowserActionKind, ttl_ms: u32| ClientInput {
-        device_id: "dev-1".into(),
-        input_seq: 1,
-        target_node_id: "node-a".into(),
-        target_panel_id: "br-1".into(),
-        created_at_ms: 10_000,
-        ttl_ms,
-        payload: Some(ClientInputPayload::BrowserAction(BrowserAction {
-            action: Some(action),
-        })),
-    };
-
     // Valid actions roundtrip and clamp TTL to BROWSER_ACTION_MAX_TTL_MS (5000 ms)
-    let click = mk_input(
+    let click = browser_input(
         BrowserActionKind::Pointer(BrowserPointerEvent {
             norm_x: 0.5,
             norm_y: 0.25,
@@ -322,7 +324,7 @@ fn browser_action_url_coordinates_ttl_and_role_enforcement() {
     // Outbox enforces 5s TTL on browser actions
     let mut outbox = InputOutbox::new("dev-1");
     let queued = outbox
-        .enqueue(mk_input(
+        .enqueue(browser_input(
             BrowserActionKind::NavigateUrl("https://horizon.dev".into()),
             0,
         ))
@@ -332,19 +334,34 @@ fn browser_action_url_coordinates_ttl_and_role_enforcement() {
 }
 
 #[test]
-fn browser_action_rejects_invalid_and_accepts_valid_variants() {
-    let mk_input = |action: BrowserActionKind, ttl_ms: u32| ClientInput {
-        device_id: "dev-1".into(),
-        input_seq: 1,
-        target_node_id: "node-a".into(),
-        target_panel_id: "br-1".into(),
-        created_at_ms: 10_000,
-        ttl_ms,
-        payload: Some(ClientInputPayload::BrowserAction(BrowserAction {
-            action: Some(action),
-        })),
+fn sync_browser_action_hand_back_checks_token_role_and_expiry() {
+    let done = browser_input(BrowserActionKind::HandBack(73), 60_000);
+    let EnvelopePayload::ClientInput(done) = roundtrip(EnvelopePayload::ClientInput(done)).expect("hand back") else {
+        panic!("expected ClientInput");
     };
+    assert_eq!(done.ttl_ms, BROWSER_ACTION_MAX_TTL_MS);
+    assert_eq!(
+        evaluate_node_input(DeviceRole::ViewAndApprove, &done, 11_000, true, None),
+        InputOutcome::RoleDenied
+    );
+    assert_eq!(
+        evaluate_node_input(DeviceRole::Full, &done, 11_000, true, None),
+        InputOutcome::Delivered
+    );
+    assert_eq!(
+        evaluate_node_input(DeviceRole::Full, &done, 15_001, true, None),
+        InputOutcome::Expired
+    );
+    assert!(matches!(
+        done.payload,
+        Some(ClientInputPayload::BrowserAction(BrowserAction {
+            action: Some(BrowserActionKind::HandBack(73))
+        }))
+    ));
+}
 
+#[test]
+fn browser_action_rejects_invalid_and_accepts_valid_variants() {
     // Invalid pointer / wheel / key / resize / false bool flags are rejected
     let invalid_actions = [
         BrowserActionKind::Pointer(BrowserPointerEvent {
@@ -382,10 +399,11 @@ fn browser_action_rejects_invalid_and_accepts_valid_variants() {
         }),
         BrowserActionKind::NavigateUrl("javascript:alert(1)".into()),
         BrowserActionKind::GoBack(false),
+        BrowserActionKind::HandBack(0),
         BrowserActionKind::Resize(BrowserViewportResize { width: 50, height: 600 }),
     ];
     for act in invalid_actions {
-        assert!(roundtrip(EnvelopePayload::ClientInput(mk_input(act, 1_000))).is_err());
+        assert!(roundtrip(EnvelopePayload::ClientInput(browser_input(act, 1_000))).is_err());
     }
 
     // Valid resize, wheel, key, insert_text, reload
@@ -411,10 +429,59 @@ fn browser_action_rejects_invalid_and_accepts_valid_variants() {
             height: MIN_BROWSER_VIEWPORT_HEIGHT,
         }),
     ] {
-        assert!(roundtrip(EnvelopePayload::ClientInput(mk_input(act, 2_000))).is_ok());
+        assert!(roundtrip(EnvelopePayload::ClientInput(browser_input(act, 2_000))).is_ok());
     }
     assert_eq!(MIN_BROWSER_FPS, 1);
     assert_eq!(MAX_BROWSER_QUALITY, 85);
+}
+
+#[test]
+fn sync_browser_panel_meta_handoff_round_trip_and_legacy_peer() {
+    #[derive(Clone, PartialEq, Message)]
+    struct LegacyBrowserMeta {
+        #[prost(string, tag = "1")]
+        url: String,
+    }
+
+    for token in [0, u64::MAX] {
+        let handoff = BrowserHandoff { token, failed: true };
+        let local = PanelSummary {
+            node_id: "node-a".into(),
+            panel_id: "br-1".into(),
+            workspace_id: "ws-1".into(),
+            kind: PanelKind::Browser as i32,
+            browser_meta: Some(BrowserPanelMeta {
+                handoff: Some(handoff),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let publish = horizon_sync_protocol::NodePublish {
+            node_id: "node-a".into(),
+            catalog_rev: 1,
+            panels: vec![local],
+            ..Default::default()
+        };
+        let EnvelopePayload::NodePublish(clean) = roundtrip(EnvelopePayload::NodePublish(publish)).expect("local")
+        else {
+            panic!("expected NodePublish");
+        };
+        let kept = clean.panels[0].browser_meta.as_ref().expect("browser").handoff;
+        assert_eq!(kept, (token != 0).then_some(handoff));
+    }
+
+    let current = BrowserPanelMeta {
+        url: "https://example.test/".into(),
+        handoff: Some(BrowserHandoff {
+            token: 42,
+            failed: false,
+        }),
+        ..Default::default()
+    };
+    let old = LegacyBrowserMeta::decode(current.encode_to_vec().as_slice()).expect("legacy reader");
+    assert_eq!(old.url, current.url);
+    let relayed = BrowserPanelMeta::decode(old.encode_to_vec().as_slice()).expect("current reader");
+    assert!(relayed.handoff.is_none());
 }
 
 #[test]
@@ -442,6 +509,10 @@ fn browser_panel_meta_and_backward_compat_with_older_peers() {
             engine: 0,
             available_engines: Vec::new(),
             viewport_control: 0,
+            handoff: Some(BrowserHandoff {
+                token: 42,
+                failed: false,
+            }),
         }),
         ..Default::default()
     };
@@ -463,6 +534,7 @@ fn browser_panel_meta_and_backward_compat_with_older_peers() {
     assert_eq!(meta.page_title, "Example Docs");
     assert_eq!(meta.viewport_width, MAX_BROWSER_VIEWPORT_WIDTH);
     assert_eq!(meta.viewport_height, 800);
+    assert!(meta.handoff.is_none(), "a browser host cannot offer hand-back");
     let host_ref = meta.browser_host_ref.as_ref().expect("host_ref");
     assert_eq!(
         (

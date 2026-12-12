@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/capabilities.rs,crates/horizon-core/src/sync/conversation/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_file_worker.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/sync/repo_clone_node.rs,crates/horizon-core/src/sync/repo_clone_node/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/browser_mirror_stamp.rs,crates/horizon-ui/src/app/device_mirror_status.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/capabilities.rs,crates/horizon-core/src/sync/conversation/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_file_worker.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/sync/repo_clone_node.rs,crates/horizon-core/src/sync/repo_clone_node/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/browser/handoff.rs,crates/horizon-core/src/browser/mod.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/browser_mirror_stamp.rs,crates/horizon-ui/src/app/device_mirror_status.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -1056,3 +1056,14 @@ loop.
   the page is that complete block, so it can repeat rows of the first live tail
   block. Its block line is below `before_line`. While a request waits or a page
   is loaded, the worker builds each snapshot two times, one time for each side.
+
+## Browser handoff (`SYNC-160`)
+
+A return action can be late, repeated or for another request. Compare the
+token with the current request before the driver command. At acknowledgement,
+require a single confirmation for the same request ID and the normal manifest
+check. A new driver or a replacement request must discard old permission.
+
+Publish only the token and the failure flag for a handoff. Keep the reason,
+the request ID and the error text on the home. A device with **Full access**
+can send the action without a physical click.

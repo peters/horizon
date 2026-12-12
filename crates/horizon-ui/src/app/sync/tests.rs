@@ -302,6 +302,7 @@ fn synced_browser_panel_reconciles_watches_by_visibility_and_falls_back_on_unmat
         engine: 0,
         available_engines: Vec::new(),
         viewport_control: 0,
+        handoff: None,
     });
     let sum = SyncBoardSummary {
         store_id: "s1".into(),
@@ -376,6 +377,7 @@ fn matching_browser_host_ref_stays_on_sync_mirror_without_colliding_on_panel_act
             engine: 0,
             available_engines: Vec::new(),
             viewport_control: 0,
+            handoff: None,
         });
         SyncBoardSummary {
             store_id: "s1".into(),

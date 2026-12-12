@@ -364,3 +364,37 @@ fn home_catalog_publishes_the_page_size_and_republishes_when_it_changes() {
     let catalog = app.next_sync_catalog().expect("a new page size is a new catalog");
     assert_eq!(published(&catalog), (40, 80, resizable));
 }
+
+#[test]
+fn sync_browser_catalog_publishes_handoff_changes_on_a_static_page() {
+    let (_tmp, mut app) = test_app();
+    let ws = app.board.create_workspace("Web");
+    let (state, _hold_tx) = live_local_browser_panel();
+    let local_id = add_test_browser_panel(&mut app, ws, state);
+    let initial = app.next_sync_catalog().expect("initial catalog");
+    let request = |catalog: &horizon_core::sync::SyncNodeCatalog| {
+        catalog
+            .panels
+            .iter()
+            .find(|p| p.summary.panel_id == local_id)
+            .and_then(|p| p.summary.browser_meta.as_ref())
+            .expect("browser meta")
+            .handoff
+            .map(|r| (r.token, r.failed))
+    };
+    assert_eq!(request(&initial), None);
+    for (token, failed) in [(31, false), (31, true), (31, false), (32, false), (0, false)] {
+        let browser = app
+            .board
+            .panels
+            .iter_mut()
+            .find(|p| p.local_id == local_id)
+            .and_then(Panel::browser_mut)
+            .expect("browser");
+        browser.set_handoff_for_tests(token);
+        browser.handoff_error = failed.then(|| "local error".into());
+        let next = app.next_sync_catalog().expect("published handoff change");
+        assert_eq!(request(&next), (token != 0).then_some((token, failed)));
+        assert!(app.next_sync_catalog().is_none(), "stable handoff");
+    }
+}

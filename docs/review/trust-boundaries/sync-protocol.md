@@ -569,3 +569,11 @@ fields on `ConversationFull` and `ConversationDelta` (`has_more_above`,
   new optional extent fields ignore them on `ConversationFull` and
   `ConversationDelta` under proto3 rules.
 - **Limits.** History row counts are estimates reported by the home workstation.
+
+## Browser handoff (`SYNC-160`)
+
+Treat `BrowserPanelMeta.handoff` and `BrowserAction.hand_back` as untrusted.
+Discard a zero token in metadata and a request on a browser host reference.
+Reject a return action with a zero token. Apply the browser action lifetime and
+the **Full access** check. The token grants no rights. Only the home can
+compare it with the current request.

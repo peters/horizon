@@ -636,6 +636,7 @@ mod tests {
             engine: 0,
             available_engines: Vec::new(),
             viewport_control: 0,
+            handoff: None,
         };
         SyncPanelRegistration::new_browser("br-1", "ws-1", "Browser", meta, handle)
     }

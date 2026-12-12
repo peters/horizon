@@ -185,6 +185,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 - `horizon-core::browser::manifest` re-exports `browserctl_control::manifest`
   and adds Horizon's `device` manifest queue (`browser/manifest/device.rs`) for
   native VNC Device panels.
+- `horizon-core/src/browser/handoff.rs` binds a person's click to the
+  request that the driver observed. It delegates storage and audit to the
+  existing coordinator. See the [browser handoff decision](browser-handoff.md).
 - `horizon-ui/src/mcp.rs` composes `browserctl_mcp::HorizonBrowserMcp` with
   Horizon's `device_panel` tool so `horizon --browser-mcp` serves both
   `browser_*` and `device_panel` over stdio.

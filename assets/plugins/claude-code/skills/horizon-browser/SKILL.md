@@ -258,9 +258,13 @@ Do not describe Firefox WebSocket instrumentation as undetectable.
 
 When the user must steer, first check that the panel advertises `handoff`.
 Remote sessions, and a page that runs on another machine behind the bridge,
-return `unsupported_backend` without starting a handoff or wait: the person who
-steers must sit at the machine that runs the page. For supported local sessions, announce what the user needs to do in a
-progress message, then call `browser_handoff` with a concise reason. Keep this turn active until
+return `unsupported_backend` without a handoff or wait. A local browser on a
+Device Sync home can still offer `handoff`. The person can use the local
+panel or its mirror with **Full access**. The home, the hub and the away
+desktop must all support hand-back. A **View & approve** device shows the
+restriction. The mirror omits the private reason, so tell the person what to
+do in a progress message. Call `browser_handoff` with a concise reason.
+Keep this turn active until
 the user selects **Done — hand back to agent**. Omit `timeout_millis` for the
 15-minute human wait; do not substitute a short page-action timeout such as
 60000 ms. Leave `wait` true (the default) and stop issuing page actions while
@@ -270,6 +274,11 @@ A yielded or backgrounded tool invocation is still running: keep awaiting that
 same invocation using the client's wait mechanism until its result arrives.
 Do not send a final response saying you are waiting: ending the turn leaves no
 pending call for the Done button to resume.
+
+The control is below the toolbar on the original panel. A timeout or the loss
+of the waiter leaves the person in control. Keep the panel open to preserve
+the session. If the control is absent on a mirror, check the device role and
+the versions of all three components. Use the local panel if available.
 
 If the handoff times out, call `browser_panel` once. If `handoff_pending` is
 still true, call blocking `browser_handoff` again

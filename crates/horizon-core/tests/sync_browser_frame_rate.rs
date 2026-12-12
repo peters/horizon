@@ -66,6 +66,7 @@ fn browser_catalog(slot: Arc<FrameSlot>) -> SyncNodeCatalog {
         engine: 0,
         available_engines: Vec::new(),
         viewport_control: 0,
+        handoff: None,
     };
     let ws = SyncWorkspaceSummary {
         workspace_id: "ws-1".into(),
