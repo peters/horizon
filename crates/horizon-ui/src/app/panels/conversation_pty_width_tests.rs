@@ -194,6 +194,7 @@ fn commit_current_panel_viewport(ctx: &egui::Context, app: &mut HorizonApp, pane
         Vec2::from(panel.layout.size),
         app.panel_has_row2(panel),
         app.panel_body_insets(panel),
+        1.0,
     );
     let vp = viewport_for_available_space(ctx, body);
     let _ = app.commit_local_terminal_resize(panel_id, vp.rows, vp.cols, vp.cell_width, vp.cell_height);
@@ -437,7 +438,8 @@ fn follow_panel_replays_exact_pty_resize_messages_matching_main_oracle() {
             let (mut oracle_msgs, mut actual_msgs) = (Vec::new(), Vec::new());
             let has_row2 = app.board.panel(panel_id).is_some_and(|p| app.panel_has_row2(p));
 
-            let init_body = panel_body_size_for_panel_size(Vec2::new(520.0, 340.0), has_row2, PanelBodyInsets::ZERO);
+            let init_body =
+                panel_body_size_for_panel_size(Vec2::new(520.0, 340.0), has_row2, PanelBodyInsets::ZERO, 1.0);
             let init_vp = viewport_for_available_space(&ctx, init_body);
             let init_target = main_oracle_target_grid(init_vp.rows, init_vp.cols, None, None);
             let init_cell = (init_vp.cell_width, init_vp.cell_height);
@@ -454,7 +456,7 @@ fn follow_panel_replays_exact_pty_resize_messages_matching_main_oracle() {
                 if toggle_view && conversation_view && kind.conversation_agent_kind().is_some() {
                     app.toggle_focused_panel_conversation_view(&ctx);
                 }
-                let body = panel_body_size_for_panel_size(Vec2::from(size), has_row2, PanelBodyInsets::ZERO);
+                let body = panel_body_size_for_panel_size(Vec2::from(size), has_row2, PanelBodyInsets::ZERO, 1.0);
                 if headless_step {
                     assert!(app.board.resize_panel(panel_id, size));
                     let vp = initial_viewport_for_available_space(body);

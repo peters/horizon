@@ -161,10 +161,11 @@ impl PanelBriefGalleyCache {
         self.entries.remove(&(panel_id, BriefLineSlot::PromptText));
     }
 
-    fn goal_label_galley(&mut self, ui: &Ui, color: Color32) -> Arc<egui::Galley> {
+    fn goal_label_galley(&mut self, ui: &Ui, color: Color32, boost: f32) -> Arc<egui::Galley> {
         self.sync_atlas_epoch(ui.ctx());
         let ppp_bits = ui.ctx().pixels_per_point().to_bits();
-        let size_bits = GOAL_FONT_SIZE.to_bits();
+        let font_size = GOAL_FONT_SIZE * boost;
+        let size_bits = font_size.to_bits();
         if let Some(((cached_ppp, cached_size, cached_color), galley)) = &self.goal_label
             && *cached_ppp == ppp_bits
             && *cached_size == size_bits
@@ -172,7 +173,7 @@ impl PanelBriefGalleyCache {
         {
             return Arc::clone(galley);
         }
-        let font = FontId::proportional(GOAL_FONT_SIZE);
+        let font = FontId::proportional(font_size);
         let galley = ui.painter().layout_no_wrap(GOAL_LABEL_TEXT.to_owned(), font, color);
         self.goal_label = Some(((ppp_bits, size_bits, color), Arc::clone(&galley)));
         galley
@@ -325,7 +326,13 @@ impl HorizonApp {
     }
 
     /// Paints the single-line `Goal` strip directly under the title bar.
-    pub(in crate::app) fn render_panel_goal_line(&mut self, ui: &mut Ui, panel_id: PanelId, goal_rect: Rect) {
+    pub(in crate::app) fn render_panel_goal_line(
+        &mut self,
+        ui: &mut Ui,
+        panel_id: PanelId,
+        goal_rect: Rect,
+        boost: f32,
+    ) {
         let Some(goal) = self
             .board
             .panel(panel_id)
@@ -336,6 +343,7 @@ impl HorizonApp {
             return;
         };
 
+        let boost = horizon_core::sanitize_chrome_boost(boost);
         let painter = ui.painter_at(goal_rect);
         painter.line_segment(
             [
@@ -348,18 +356,19 @@ impl HorizonApp {
         let label_galley = self
             .panel_render_caches
             .brief_galleys
-            .goal_label_galley(ui, theme::FG_DIM());
-        let label_x = goal_rect.min.x + GOAL_HORIZONTAL_PAD;
+            .goal_label_galley(ui, theme::FG_DIM(), boost);
+        let pad_x = GOAL_HORIZONTAL_PAD * boost;
+        let label_x = goal_rect.min.x + pad_x;
         let center_y = goal_rect.center().y;
-        let text_x = label_x + label_galley.size().x + GOAL_LABEL_GAP;
-        let max_text_width = (goal_rect.max.x - GOAL_HORIZONTAL_PAD - text_x).max(0.0);
+        let text_x = label_x + label_galley.size().x + GOAL_LABEL_GAP * boost;
+        let max_text_width = (goal_rect.max.x - pad_x - text_x).max(0.0);
         let text_galley = self.panel_render_caches.brief_galleys.layout_line(
             ui,
             BriefLineSpec {
                 panel_id,
                 slot: BriefLineSlot::Goal,
                 text: &goal,
-                font_size: GOAL_FONT_SIZE,
+                font_size: GOAL_FONT_SIZE * boost,
                 color: theme::FG_SOFT(),
                 max_width: max_text_width,
             },
@@ -388,6 +397,7 @@ impl HorizonApp {
 
     /// Renders the unified bottom prompt bar inside `bar_rect` for either a
     /// local waiting agent panel or an away mirror panel.
+    #[expect(clippy::too_many_arguments, reason = "panel prompt bar entry point")]
     pub(in crate::app) fn render_panel_prompt_bar(
         &mut self,
         ui: &mut Ui,
@@ -395,12 +405,14 @@ impl HorizonApp {
         bar_rect: Rect,
         interactive: bool,
         right_clearance: f32,
+        boost: f32,
         fullscreen: bool,
     ) -> SyncPromptBarOutcome {
         let Some(state) = self.panel_prompt_state(panel_id) else {
             return SyncPromptBarOutcome::default();
         };
 
+        let boost = horizon_core::sanitize_chrome_boost(boost);
         let fill = theme::blend(theme::BG_ELEVATED(), theme::PALETTE_YELLOW(), 0.08);
         let corner = if fullscreen {
             CornerRadius::same(8)
@@ -419,20 +431,24 @@ impl HorizonApp {
             Stroke::new(1.0, theme::alpha(theme::PALETTE_YELLOW(), 120)),
         );
 
-        let right_pad = PROMPT_HORIZONTAL_PAD.max(right_clearance);
+        let pad_x = PROMPT_HORIZONTAL_PAD * boost;
+        let pad_y = 6.0 * boost;
+        let right_pad = pad_x.max(right_clearance);
         let inner = Rect::from_min_max(
-            Pos2::new(bar_rect.min.x + PROMPT_HORIZONTAL_PAD, bar_rect.min.y + 6.0),
+            Pos2::new(bar_rect.min.x + pad_x, bar_rect.min.y + pad_y),
             Pos2::new(
-                (bar_rect.max.x - right_pad).max(bar_rect.min.x + PROMPT_HORIZONTAL_PAD),
-                bar_rect.max.y - 6.0,
+                (bar_rect.max.x - right_pad).max(bar_rect.min.x + pad_x),
+                bar_rect.max.y - pad_y,
             ),
         );
 
         let (pending_action, outcome) = match state.controls {
             PromptBarControls::PermissionButtons => {
-                self.render_permission_prompt_row(ui, panel_id, inner, &state, interactive)
+                self.render_permission_prompt_row(ui, panel_id, inner, &state, boost, interactive)
             }
-            PromptBarControls::ReplyField => self.render_reply_prompt_rows(ui, panel_id, inner, &state, interactive),
+            PromptBarControls::ReplyField => {
+                self.render_reply_prompt_rows(ui, panel_id, inner, &state, boost, interactive)
+            }
         };
 
         if let Some(action) = pending_action {
@@ -447,13 +463,18 @@ impl HorizonApp {
         panel_id: PanelId,
         inner: Rect,
         state: &PanelPromptState,
+        boost: f32,
         interactive: bool,
     ) -> (Option<SyncPromptAction>, SyncPromptBarOutcome) {
         let mut pending_action = None;
         let mut outcome = SyncPromptBarOutcome::default();
 
-        let buttons_width = PROMPT_DENY_WIDTH + PROMPT_BUTTON_GAP + PROMPT_ALLOW_WIDTH;
-        let text_right = (inner.max.x - buttons_width - 10.0).max(inner.min.x);
+        let deny_w = PROMPT_DENY_WIDTH * boost;
+        let allow_w = PROMPT_ALLOW_WIDTH * boost;
+        let btn_gap = PROMPT_BUTTON_GAP * boost;
+        let btn_h = PROMPT_BUTTON_HEIGHT * boost;
+        let buttons_width = deny_w + btn_gap + allow_w;
+        let text_right = (inner.max.x - buttons_width - 10.0 * boost).max(inner.min.x);
         let text_rect = Rect::from_min_max(inner.min, Pos2::new(text_right, inner.max.y));
 
         let display_text = prompt_display_text(&state.detail, &state.label);
@@ -463,7 +484,7 @@ impl HorizonApp {
                 panel_id,
                 slot: BriefLineSlot::PromptText,
                 text: display_text,
-                font_size: PROMPT_FONT_SIZE,
+                font_size: PROMPT_FONT_SIZE * boost,
                 color: theme::FG(),
                 max_width: text_rect.width(),
             },
@@ -483,17 +504,15 @@ impl HorizonApp {
             text_resp.on_hover_text(tip);
         }
 
-        let button_y = inner.center().y - PROMPT_BUTTON_HEIGHT * 0.5;
-        let allow_rect = Rect::from_min_size(
-            Pos2::new(inner.max.x - PROMPT_ALLOW_WIDTH, button_y),
-            Vec2::new(PROMPT_ALLOW_WIDTH, PROMPT_BUTTON_HEIGHT),
-        );
+        let button_y = inner.center().y - btn_h * 0.5;
+        let allow_rect = Rect::from_min_size(Pos2::new(inner.max.x - allow_w, button_y), Vec2::new(allow_w, btn_h));
         let deny_rect = Rect::from_min_size(
-            Pos2::new(allow_rect.min.x - PROMPT_BUTTON_GAP - PROMPT_DENY_WIDTH, button_y),
-            Vec2::new(PROMPT_DENY_WIDTH, PROMPT_BUTTON_HEIGHT),
+            Pos2::new(allow_rect.min.x - btn_gap - deny_w, button_y),
+            Vec2::new(deny_w, btn_h),
         );
 
-        let deny_btn = egui::Button::new(RichText::new("Deny").size(12.5).strong().color(theme::FG()))
+        let btn_font_size = 12.5 * boost;
+        let deny_btn = egui::Button::new(RichText::new("Deny").size(btn_font_size).strong().color(theme::FG()))
             .fill(theme::PANEL_BG_ALT())
             .stroke(Stroke::new(1.0, theme::BORDER_STRONG()))
             .corner_radius(CornerRadius::same(8));
@@ -510,7 +529,7 @@ impl HorizonApp {
             outcome.consumed_keyboard = true;
         }
 
-        let allow_btn = egui::Button::new(RichText::new("Allow").size(12.5).strong().color(theme::BG()))
+        let allow_btn = egui::Button::new(RichText::new("Allow").size(btn_font_size).strong().color(theme::BG()))
             .fill(theme::PALETTE_YELLOW())
             .corner_radius(CornerRadius::same(8));
         let allow_resp = ui
@@ -535,20 +554,21 @@ impl HorizonApp {
         panel_id: PanelId,
         inner: Rect,
         state: &PanelPromptState,
+        boost: f32,
         interactive: bool,
     ) -> (Option<SyncPromptAction>, SyncPromptBarOutcome) {
         let mut pending_action = None;
         let mut outcome = SyncPromptBarOutcome::default();
         let display_text = prompt_display_text(&state.detail, &state.label);
-        let header_height = 20.0;
+        let header_height = 20.0 * boost;
         let header_rect = Rect::from_min_max(inner.min, Pos2::new(inner.max.x, inner.min.y + header_height));
-        let controls_rect = Rect::from_min_max(Pos2::new(inner.min.x, header_rect.max.y + 4.0), inner.max);
+        let controls_rect = Rect::from_min_max(Pos2::new(inner.min.x, header_rect.max.y + 4.0 * boost), inner.max);
 
-        let dot_center = Pos2::new(header_rect.min.x + 4.0, header_rect.center().y);
+        let dot_center = Pos2::new(header_rect.min.x + 4.0 * boost, header_rect.center().y);
         ui.painter_at(header_rect)
-            .circle_filled(dot_center, 3.2, theme::PALETTE_YELLOW());
-        let text_x = header_rect.min.x + 14.0;
-        let view_only_reserve = if state.view_only { 92.0 } else { 0.0 };
+            .circle_filled(dot_center, 3.2 * boost, theme::PALETTE_YELLOW());
+        let text_x = header_rect.min.x + 14.0 * boost;
+        let view_only_reserve = if state.view_only { 92.0 * boost } else { 0.0 };
         let text_max_w = (header_rect.max.x - view_only_reserve - text_x).max(0.0);
         let galley = self.panel_render_caches.brief_galleys.layout_line(
             ui,
@@ -556,7 +576,7 @@ impl HorizonApp {
                 panel_id,
                 slot: BriefLineSlot::PromptText,
                 text: display_text,
-                font_size: 11.5,
+                font_size: 11.5 * boost,
                 color: theme::FG(),
                 max_width: text_max_w,
             },
@@ -587,7 +607,11 @@ impl HorizonApp {
                     .max_rect(header_rect)
                     .layout(Layout::right_to_left(Align::Center)),
                 |ui| {
-                    ui.label(RichText::new("View & approve").size(10.0).color(theme::FG_DIM()));
+                    ui.label(
+                        RichText::new("View & approve")
+                            .size(10.0 * boost)
+                            .color(theme::FG_DIM()),
+                    );
                 },
             );
         }
@@ -598,12 +622,14 @@ impl HorizonApp {
                 .max_rect(controls_rect)
                 .layout(Layout::left_to_right(Align::Center)),
             |ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
-                let edit_width = (ui.available_width() - PROMPT_SEND_BUTTON_WIDTH - 8.0).max(72.0);
+                ui.spacing_mut().item_spacing = Vec2::new(6.0 * boost, 0.0);
+                let send_btn_w = PROMPT_SEND_BUTTON_WIDTH * boost;
+                let edit_width = (ui.available_width() - send_btn_w - 8.0 * boost).max(72.0);
                 let reply_id = Id::unique(("sync_prompt_reply", panel_id.0));
                 let had_reply_focus = ui.memory(|memory| memory.has_focus(reply_id));
                 let edit = TextEdit::singleline(reply_draft)
                     .id(reply_id)
+                    .font(FontId::proportional(PROMPT_FONT_SIZE * boost))
                     .hint_text("Reply…")
                     .desired_width(edit_width)
                     .interactive(interactive);
@@ -616,7 +642,7 @@ impl HorizonApp {
                     && edit_resp.lost_focus()
                     && ui.input(|input| input.key_pressed(Key::Enter));
                 let can_send = interactive && !reply_draft.trim().is_empty();
-                let send_btn = egui::Button::new(RichText::new("Send").size(11.0).color(theme::FG()))
+                let send_btn = egui::Button::new(RichText::new("Send").size(11.0 * boost).color(theme::FG()))
                     .corner_radius(CornerRadius::same(6));
                 let submit_click = ui.add_enabled(can_send, send_btn).clicked();
                 if (submit_enter || submit_click) && !reply_draft.trim().is_empty() {
@@ -840,7 +866,7 @@ mod tests {
             let mut line = None;
             let _ = ctx
                 .run_ui(egui::RawInput::default(), |ui| {
-                    label = Some(cache.goal_label_galley(ui, Color32::WHITE));
+                    label = Some(cache.goal_label_galley(ui, Color32::WHITE, 1.0));
                     line = Some(cache.layout_line(
                         ui,
                         BriefLineSpec {

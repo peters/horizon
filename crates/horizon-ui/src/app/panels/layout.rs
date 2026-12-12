@@ -112,10 +112,16 @@ pub(in crate::app) fn panel_body_size_for_panel_size(
     panel_size: Vec2,
     has_row2: bool,
     insets: PanelBodyInsets,
+    boost: f32,
 ) -> Vec2 {
-    PanelFrame::with_insets(Rect::from_min_size(Pos2::ZERO, panel_size), has_row2, insets)
-        .body
-        .size()
+    horizon_core::panel_body_size(
+        panel_size.into(),
+        has_row2,
+        insets.goal_height,
+        insets.prompt_bar_height,
+        boost,
+    )
+    .into()
 }
 
 pub(super) struct PanelFrame {
@@ -129,10 +135,22 @@ pub(super) struct PanelFrame {
 }
 
 impl PanelFrame {
+    #[cfg(test)]
     pub(in crate::app::panels) fn with_insets(panel_rect: Rect, has_row2: bool, insets: PanelBodyInsets) -> Self {
-        let head = PanelHead::for_rect(panel_rect, has_row2);
+        Self::with_insets_and_boost(panel_rect, has_row2, insets, 1.0)
+    }
+
+    pub(in crate::app::panels) fn with_insets_and_boost(
+        panel_rect: Rect,
+        has_row2: bool,
+        insets: PanelBodyInsets,
+        boost: f32,
+    ) -> Self {
+        let boost = horizon_core::sanitize_chrome_boost(boost);
+        let head = PanelHead::for_rect_with_boost(panel_rect, has_row2, boost);
+        let scaled_insets = PanelBodyInsets::new(insets.goal_height * boost, insets.prompt_bar_height * boost);
         let content_rect = Rect::from_min_max(Pos2::new(panel_rect.min.x, head.head_rect.max.y), panel_rect.max);
-        let layout = panel_content_layout(content_rect, insets);
+        let layout = panel_content_layout(content_rect, scaled_insets);
 
         Self {
             panel: panel_rect,
@@ -169,6 +187,10 @@ impl CanvasClippedArea for egui::Area {
 }
 
 impl HorizonApp {
+    pub(in crate::app) fn panel_chrome_boost(&self) -> f32 {
+        horizon_core::panel_chrome_boost(self.canvas_view.zoom, self.template_config.features.zoom_text_boost)
+    }
+
     pub(in crate::app) fn panel_has_row2(&self, panel: &Panel) -> bool {
         panel_shows_view_tabs(panel.kind, self.template_config.features.conversation_view)
     }
@@ -226,8 +248,13 @@ impl HorizonApp {
         let screen_rect = clip_screen_rect_to_canvas(unclipped_screen_rect, canvas_rect)?;
         let body_screen_rect = || {
             let panel_rect = Rect::from_min_size(canvas_position, canvas_size);
-            let body_rect =
-                PanelFrame::with_insets(panel_rect, self.panel_has_row2(panel), self.panel_body_insets(panel)).body;
+            let body_rect = PanelFrame::with_insets_and_boost(
+                panel_rect,
+                self.panel_has_row2(panel),
+                self.panel_body_insets(panel),
+                self.panel_chrome_boost(),
+            )
+            .body;
             clip_screen_rect_to_canvas(
                 Rect::from_min_size(
                     self.canvas_to_screen(canvas_rect, body_rect.min),

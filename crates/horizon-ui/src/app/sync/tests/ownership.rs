@@ -85,7 +85,7 @@ fn render_overlay_texts_in(ctx: &egui::Context, app: &mut HorizonApp, panel_id: 
     let output = ctx
         .run_ui(egui::RawInput::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
-                let mirror_input = app.prepare_mirror_head_input(ui, panel_id);
+                let mirror_input = app.prepare_mirror_head_input(ui, panel_id, 1.0);
                 let layout = crate::app::panel_chrome::HeadLayout::compute(
                     head,
                     crate::app::panel_chrome::HeadLayoutInput {
@@ -401,7 +401,7 @@ fn away_owner_links_cache_updates_on_create_rename_and_removal_and_reuses_galley
         .owner_links
         .get(&a_br2)
         .and_then(|e| e.cached_galley.as_ref())
-        .map(|(_, _, _, g)| std::sync::Arc::clone(g))
+        .map(|(_, _, _, _, g)| std::sync::Arc::clone(g))
         .expect("cached galley after first render");
     let _ = render_overlay_texts_in(&ctx, &mut app, a_br2);
     let galley_second = app
@@ -409,7 +409,7 @@ fn away_owner_links_cache_updates_on_create_rename_and_removal_and_reuses_galley
         .owner_links
         .get(&a_br2)
         .and_then(|e| e.cached_galley.as_ref())
-        .map(|(_, _, _, g)| std::sync::Arc::clone(g))
+        .map(|(_, _, _, _, g)| std::sync::Arc::clone(g))
         .expect("cached galley after second render");
     assert!(std::sync::Arc::ptr_eq(&galley_first, &galley_second));
 
@@ -421,7 +421,7 @@ fn away_owner_links_cache_updates_on_create_rename_and_removal_and_reuses_galley
         .owner_links
         .get(&a_br2)
         .and_then(|e| e.cached_galley.as_ref())
-        .map(|(_, _, _, g)| std::sync::Arc::clone(g))
+        .map(|(_, _, _, _, g)| std::sync::Arc::clone(g))
         .expect("cached galley after font atlas reset");
     assert!(!std::sync::Arc::ptr_eq(&galley_second, &galley_after_reset));
 

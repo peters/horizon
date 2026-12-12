@@ -17,14 +17,14 @@ pub(super) fn format_history_text(history_size: usize, scrollback_limit: usize) 
     )
 }
 
-/// Paints plain monospace 10.5 `FG_DIM` history text inside `rect` (no capsule, no track).
+/// Paints plain monospace `HISTORY_FONT_SIZE * boost` `FG_DIM` history text inside `rect` (no capsule, no track).
 #[profiling::function]
-pub(super) fn paint_history_text(painter: &Painter, rect: Rect, text: &str) {
+pub(super) fn paint_history_text(painter: &Painter, rect: Rect, text: &str, boost: f32) {
     painter.text(
         pos2(rect.min.x, rect.center().y),
         Align2::LEFT_CENTER,
         text,
-        FontId::monospace(HISTORY_FONT_SIZE),
+        FontId::monospace(HISTORY_FONT_SIZE * boost),
         theme::FG_DIM(),
     );
 }

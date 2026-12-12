@@ -228,9 +228,10 @@ fn panel(local_id: &str) -> PanelState {
 
 /// A titlebar point: `along` is the share of the titlebar's width from its left end.
 fn titlebar_point(rect: Rect, zoom: f32, along: f32) -> Pos2 {
+    let boost = horizon_core::panel_chrome_boost(zoom, true);
     Pos2::new(
         rect.min.x + rect.width() * along,
-        rect.min.y + super::super::panel_chrome::ROW1_HEIGHT * zoom * 0.5,
+        rect.min.y + super::super::panel_chrome::ROW1_HEIGHT * boost * zoom * 0.5,
     )
 }
 
@@ -248,8 +249,8 @@ fn titlebar_drags_move_the_panel(delivery: Delivery) {
     let mut fixture = Fixture::new(vec![panel("only")], None, 1.0);
     let id = fixture.panels()[0].0;
     let home = fixture.app.board.panel(id).expect("the only panel").layout.position;
-    // The title text starts at the left; the right part of the titlebar is blank.
-    for (region, along) in [("title", 0.2), ("blank", 0.6)] {
+    // The title text starts at the left; the middle of the titlebar is blank even when zoomed out.
+    for (region, along) in [("title", 0.2), ("blank", 0.45)] {
         for zoom in [0.5, 1.0, 1.5] {
             for focused in [true, false] {
                 for movement in [Vec2::new(0.0, 90.0), Vec2::new(0.0, -70.0), Vec2::new(120.0, 0.0)] {
@@ -278,7 +279,7 @@ fn a_vertical_titlebar_drag_swaps_arranged_rows_in_one_batch_or_a_frame_per_even
                 panic!("two arranged rows: {rows:?}");
             };
             fixture.drag(
-                titlebar_point(upper_rect, zoom, 0.6),
+                titlebar_point(upper_rect, zoom, 0.45),
                 lower_rect.min - upper_rect.min,
                 delivery,
             );
@@ -306,7 +307,7 @@ fn without_the_split_a_one_batch_vertical_drag_is_lost_and_a_frame_per_event_is_
             fixture.split = false;
             let (id, before) = fixture.panels()[0];
             let movement = Vec2::new(0.0, 90.0);
-            fixture.drag(titlebar_point(before, zoom, 0.6), movement, delivery);
+            fixture.drag(titlebar_point(before, zoom, 0.45), movement, delivery);
             let moved = fixture.screen_rect(id).min - before.min;
             assert_eq!(
                 (moved - movement).length() < delivery.allowed_shortfall(movement),

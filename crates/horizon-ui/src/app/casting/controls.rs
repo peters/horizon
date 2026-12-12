@@ -148,7 +148,7 @@ impl HorizonApp {
             let show_word = slot.show_word;
             let id = panel.id;
             let workspace = panel.workspace_id;
-            let scale = self.canvas_view.zoom;
+            let scale = self.canvas_view.zoom * slot.boost;
             // Only where the whole button lies inside both the visible panel and the canvas,
             // never sliding over history when the panel is clipped on the right or floating
             // over the sidebar or toolbar.

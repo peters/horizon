@@ -1171,7 +1171,12 @@ Horizon separates four coordinate units when it renders a terminal panel on the 
 - **`pixels_per_point`** is the display DPI scale from the operating system. Physical pixel size on screen is `layer points * canvas zoom * pixels_per_point`.
 - **Physical pixels** are the final framebuffer pixels after both transforms.
 
-When `features.zoom_text_boost` is on and `canvas zoom < 1.0`, local terminals multiply the base font size by `min(zoom^-0.65, 1.5)` (quantized to `0.25 pt` steps) in layer points, so the PTY adopts fewer columns and text stays readable. While zoom changes, PTY resizes defer for `200 ms` and the current grid draws with `GridFit::FitBoth`. Mirrors and remote fit leases do not boost because the home owns their grid dimensions, and hidden terminals behind Conversation view stay unboosted so canvas zoom never sends `SIGWINCH` to a hidden agent.
+When `features.zoom_text_boost` is on and `canvas zoom < 1.0`, both local terminal text and panel chrome (the title bar, row-2 view tabs, buttons, status marks, Goal strip, and bottom prompt bar) apply the same boost curve `min(zoom^-0.65, 1.5)` in layer points:
+
+- Local terminals multiply the base `13.0` font size by the boost (quantized to `0.25 pt` steps) in layer points, so the PTY adopts fewer columns and text stays readable.
+- Canvas panels of all kinds (terminal, agent, mirror, browser, device) scale their title bar and status line text, icons, hit targets, and bar heights by the boost while keeping their outer canvas size fixed; the panel body takes the remaining height. Existing title-bar overflow rules apply (the panel name truncates first and buttons never overlap).
+- While zoom changes, PTY resizes (from both font size and boosted bar height) defer for `200 ms` and the current grid draws with `GridFit::FitBoth`, committing one resize after the gesture stops.
+- Mirrors and remote fit leases keep their home terminal grid and unboosted terminal text (while their title bar and status line still boost). Hidden terminals behind Conversation view stay unboosted so canvas zoom never sends `SIGWINCH` to a hidden agent. Full-screen panels, workspace headers, the minimap, the sidebar, the top bar, and the Conversation view body are not boosted.
 
 ## States, focus and keyboard
 

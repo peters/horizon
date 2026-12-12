@@ -192,7 +192,7 @@ impl HorizonApp {
             &ui.painter_at(head.row1),
             slot.rect,
             HeadToolStyle {
-                scale: 1.0,
+                scale: head.boost,
                 pad_x: TOOL_PASSIVE_PAD_X,
                 show_word: slot.show_word,
                 bg_fill: None,

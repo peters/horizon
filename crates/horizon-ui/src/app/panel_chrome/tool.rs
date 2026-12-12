@@ -72,9 +72,15 @@ pub(in crate::app) fn paint_head_tool_chrome(
 
 /// Computes the canvas-point width of a head tool with or without its word.
 #[must_use]
-pub(in crate::app) fn head_tool_width(word_width: f32, pad_x: f32, show_word: bool, compact_width: f32) -> f32 {
+pub(in crate::app) fn head_tool_width(
+    word_width: f32,
+    pad_x: f32,
+    show_word: bool,
+    compact_width: f32,
+    boost: f32,
+) -> f32 {
     if show_word {
-        pad_x * 2.0 + TOOL_GLYPH_SIZE + TOOL_ICON_LABEL_GAP + word_width
+        (pad_x * 2.0 + TOOL_GLYPH_SIZE + TOOL_ICON_LABEL_GAP) * boost + word_width
     } else {
         compact_width
     }
@@ -284,6 +290,7 @@ pub(in crate::app) fn show_find_tool(
     panel_id: horizon_core::PanelId,
     rect: Rect,
     bar_open: bool,
+    boost: f32,
     interactive: bool,
 ) -> FindToolOutcome {
     let button_id = ui.make_persistent_id(("panel_find_tool", panel_id.0));
@@ -309,7 +316,7 @@ pub(in crate::app) fn show_find_tool(
         head_tool_word_color(theme::FG_SOFT())
     };
     let style = HeadToolStyle {
-        scale: 1.0,
+        scale: boost,
         pad_x: 0.0,
         show_word: false,
         bg_fill,

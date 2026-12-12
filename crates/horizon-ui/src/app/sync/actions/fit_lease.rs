@@ -159,7 +159,7 @@ impl HorizonApp {
         else {
             return false;
         };
-        let body_size = panel_body_size_for_panel_size(panel_size, has_row2, insets);
+        let body_size = panel_body_size_for_panel_size(panel_size, has_row2, insets, self.panel_chrome_boost());
         let viewport = viewport_for_available_space(ctx, body_size);
         let rows = viewport.rows.max(1);
         let cols = viewport.cols.max(2);
@@ -200,11 +200,15 @@ impl HorizonApp {
         if !self.sync.is_away_panel_fitted(panel_id) {
             return;
         }
+        let chrome_boost = self.panel_chrome_boost();
+        if crate::terminal_widget::zoom_chrome_resize_settling(ctx, chrome_boost) {
+            return;
+        }
         let has_row2 = self
             .board
             .panel(panel_id)
             .is_some_and(|panel| self.panel_has_row2(panel));
-        let body_size = panel_body_size_for_panel_size(panel_size, has_row2, insets);
+        let body_size = panel_body_size_for_panel_size(panel_size, has_row2, insets, chrome_boost);
         let viewport = viewport_for_available_space(ctx, body_size);
         self.update_sync_panel_fit_if_active(panel_id, viewport.rows, viewport.cols);
     }

@@ -87,6 +87,7 @@ impl HorizonApp {
                 details_rect,
                 ctx.head_layout.details_show_word,
                 details_open,
+                ctx.head.boost,
                 ctx.interactive,
             );
             if details_tool.toggled {

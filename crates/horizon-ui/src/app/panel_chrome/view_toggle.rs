@@ -36,6 +36,7 @@ const FALLBACK_REASON_MIN_WIDTH: f32 = 24.0;
 pub(in crate::app) struct ViewToggleGalleyCache {
     theme: Option<theme::ResolvedTheme>,
     pixels_per_point_bits: u32,
+    boost_bits: u32,
     conv_width: f32,
     term_width: f32,
 }
@@ -44,34 +45,37 @@ impl ViewToggleGalleyCache {
     pub(in crate::app) fn invalidate(&mut self) {
         self.theme = None;
         self.pixels_per_point_bits = 0;
+        self.boost_bits = 0;
         self.conv_width = 0.0;
         self.term_width = 0.0;
     }
 
-    fn sync_context(&mut self, painter: &Painter) {
+    fn sync_context(&mut self, painter: &Painter, boost: f32) {
         let current = theme::current_theme();
         let ppp_bits = painter.ctx().pixels_per_point().to_bits();
-        if self.theme != Some(current) || self.pixels_per_point_bits != ppp_bits {
+        let boost_bits = boost.to_bits();
+        if self.theme != Some(current) || self.pixels_per_point_bits != ppp_bits || self.boost_bits != boost_bits {
             self.invalidate();
             self.theme = Some(current);
             self.pixels_per_point_bits = ppp_bits;
+            self.boost_bits = boost_bits;
         }
     }
 
-    pub(in crate::app) fn label_widths(&mut self, painter: &Painter) -> (f32, f32) {
-        self.sync_context(painter);
+    pub(in crate::app) fn label_widths(&mut self, painter: &Painter, boost: f32) -> (f32, f32) {
+        self.sync_context(painter, boost);
         if self.conv_width <= 0.0 {
             let color = theme::FG();
-            let conv = Self::galley(painter, CONVERSATION_LABEL, color);
-            let term = Self::galley(painter, TERMINAL_LABEL, color);
+            let conv = Self::galley(painter, CONVERSATION_LABEL, color, boost);
+            let term = Self::galley(painter, TERMINAL_LABEL, color, boost);
             self.conv_width = conv.size().x.ceil();
             self.term_width = term.size().x.ceil();
         }
         (self.conv_width, self.term_width)
     }
 
-    fn galley(painter: &Painter, text: &'static str, color: Color32) -> Arc<Galley> {
-        painter.layout_no_wrap(text.to_owned(), FontId::proportional(LABEL_FONT_SIZE), color)
+    fn galley(painter: &Painter, text: &'static str, color: Color32, boost: f32) -> Arc<Galley> {
+        painter.layout_no_wrap(text.to_owned(), FontId::proportional(LABEL_FONT_SIZE * boost), color)
     }
 }
 
@@ -83,6 +87,7 @@ pub(in crate::app) struct ViewToggleRects {
     pub conversation: Rect,
     pub terminal: Rect,
     pub hairline_y: f32,
+    pub boost: f32,
 }
 
 impl ViewToggleRects {
@@ -92,7 +97,7 @@ impl ViewToggleRects {
         self.terminal_word.max.x
     }
 
-    /// The 2 px accent segment sitting in the hairline directly above the active word.
+    /// The accent segment sitting in the hairline directly above the active word.
     #[must_use]
     pub(in crate::app) fn active_segment_rect(self, active: PanelView) -> Rect {
         let word = match active {
@@ -101,7 +106,7 @@ impl ViewToggleRects {
         };
         Rect::from_min_max(
             pos2(word.min.x, self.hairline_y),
-            pos2(word.max.x, self.hairline_y + SEGMENT_HEIGHT),
+            pos2(word.max.x, self.hairline_y + SEGMENT_HEIGHT * self.boost),
         )
     }
 }
@@ -172,22 +177,24 @@ pub(in crate::app) fn layout_view_toggle(
     head: PanelHead,
 ) -> Option<ViewToggleRects> {
     let row2 = head.row2?;
-    let (conv_w, term_w) = cache.label_widths(painter);
+    let boost = head.boost;
+    let (conv_w, term_w) = cache.label_widths(painter, boost);
     let ppp = painter.ctx().pixels_per_point().max(1.0);
     let hairline_y = (row2.min.y * ppp).round() / ppp;
+    let hit_pad = TAB_HIT_PAD_X * boost;
 
     let conv_left = row2.min.x + head.pad_x;
     let conversation_word = Rect::from_min_max(pos2(conv_left, row2.min.y), pos2(conv_left + conv_w, row2.max.y));
-    let term_left = conversation_word.max.x + TAB_WORD_GAP;
+    let term_left = conversation_word.max.x + TAB_WORD_GAP * boost;
     let terminal_word = Rect::from_min_max(pos2(term_left, row2.min.y), pos2(term_left + term_w, row2.max.y));
 
     let conversation = Rect::from_min_max(
-        pos2((conversation_word.min.x - TAB_HIT_PAD_X).max(row2.min.x), row2.min.y),
-        pos2(conversation_word.max.x + TAB_HIT_PAD_X, row2.max.y),
+        pos2((conversation_word.min.x - hit_pad).max(row2.min.x), row2.min.y),
+        pos2(conversation_word.max.x + hit_pad, row2.max.y),
     );
     let terminal = Rect::from_min_max(
-        pos2(terminal_word.min.x - TAB_HIT_PAD_X, row2.min.y),
-        pos2((terminal_word.max.x + TAB_HIT_PAD_X).min(row2.max.x), row2.max.y),
+        pos2(terminal_word.min.x - hit_pad, row2.min.y),
+        pos2((terminal_word.max.x + hit_pad).min(row2.max.x), row2.max.y),
     );
 
     Some(ViewToggleRects {
@@ -196,22 +203,25 @@ pub(in crate::app) fn layout_view_toggle(
         conversation,
         terminal,
         hairline_y,
+        boost,
     })
 }
 
-/// Paint the row-2 `Conversation` and `Terminal` tabs, the 2 px accent segment
-/// on the hairline, the 15 px soft glow mesh under it, and any active automatic
+/// Paint the row-2 `Conversation` and `Terminal` tabs, the accent segment
+/// on the hairline, the soft glow mesh under it, and any active automatic
 /// fallback reason.
 #[profiling::function]
 pub(in crate::app) fn paint_view_toggle(painter: &Painter, rects: ViewToggleRects, state: ViewToggleChrome) {
+    let boost = rects.boost;
     let shown_view = displayed_view(state.active_view, state.fallback);
     let segment_color = state.accent;
     let segment_rect = rects.active_segment_rect(shown_view);
+    let glow_extra = GLOW_EXTRA_SIDE * boost;
     let glow_rect = Rect::from_min_max(
-        pos2(segment_rect.min.x - GLOW_EXTRA_SIDE, rects.hairline_y + 1.0),
+        pos2(segment_rect.min.x - glow_extra, rects.hairline_y + 1.0),
         pos2(
-            segment_rect.max.x + GLOW_EXTRA_SIDE,
-            rects.hairline_y + 1.0 + GLOW_HEIGHT,
+            segment_rect.max.x + glow_extra,
+            rects.hairline_y + 1.0 + GLOW_HEIGHT * boost,
         ),
     );
     painter.add(Shape::mesh(build_segment_glow_mesh(glow_rect, segment_color)));
@@ -230,7 +240,7 @@ pub(in crate::app) fn paint_view_toggle(painter: &Painter, rects: ViewToggleRect
         theme::FG_SOFT()
     };
 
-    let conv_galley = ViewToggleGalleyCache::galley(painter, CONVERSATION_LABEL, conv_color);
+    let conv_galley = ViewToggleGalleyCache::galley(painter, CONVERSATION_LABEL, conv_color, boost);
     painter.galley(
         pos2(
             rects.conversation_word.min.x,
@@ -240,7 +250,7 @@ pub(in crate::app) fn paint_view_toggle(painter: &Painter, rects: ViewToggleRect
         Color32::TRANSPARENT,
     );
 
-    let term_galley = ViewToggleGalleyCache::galley(painter, TERMINAL_LABEL, term_color);
+    let term_galley = ViewToggleGalleyCache::galley(painter, TERMINAL_LABEL, term_color, boost);
     painter.galley(
         pos2(
             rects.terminal_word.min.x,
@@ -251,12 +261,12 @@ pub(in crate::app) fn paint_view_toggle(painter: &Painter, rects: ViewToggleRect
     );
 
     if let Some(reason) = fallback_inline_reason(state.active_view, state.fallback) {
-        let reason_left = rects.terminal_word.max.x + FALLBACK_REASON_GAP;
+        let reason_left = rects.terminal_word.max.x + FALLBACK_REASON_GAP * boost;
         let avail_w = state.reason_max_x - reason_left;
-        if avail_w >= FALLBACK_REASON_MIN_WIDTH {
+        if avail_w >= FALLBACK_REASON_MIN_WIDTH * boost {
             let reason_galley = painter.layout_no_wrap(
                 reason.to_owned(),
-                FontId::proportional(FALLBACK_REASON_FONT_SIZE),
+                FontId::proportional(FALLBACK_REASON_FONT_SIZE * boost),
                 theme::FG_DIM(),
             );
             let clip_rect = Rect::from_min_max(

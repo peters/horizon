@@ -396,8 +396,14 @@ impl HorizonApp {
             .interactable(!pane_owns_pointer)
             .show(ctx, |ui| {
                 self.apply_canvas_layer_transform(ui, canvas_rect);
+                let chrome_boost = self.panel_chrome_boost();
                 let (panel_rect, _) = ui.allocate_exact_size(snapshot.canvas_size, Sense::hover());
-                let rects = PanelFrame::with_insets(panel_rect, snapshot.view_toggle.is_some(), snapshot.insets);
+                let rects = PanelFrame::with_insets_and_boost(
+                    panel_rect,
+                    snapshot.view_toggle.is_some(),
+                    snapshot.insets,
+                    chrome_boost,
+                );
                 let drag_response = ui.interact(
                     rects.titlebar,
                     ui.make_persistent_id(("panel_drag", panel_id.0)),
@@ -447,7 +453,7 @@ impl HorizonApp {
                 );
 
                 // Compute mirror head inputs before borrowing the board (zero work for local panels).
-                let mirror_input = self.prepare_mirror_head_input(ui, panel_id);
+                let mirror_input = self.prepare_mirror_head_input(ui, panel_id, chrome_boost);
 
                 // Compute display_title and the session badge from the board on demand.
                 let panel = self.board.panel(panel_id);
@@ -482,9 +488,11 @@ impl HorizonApp {
                     .view_toggle
                     .is_some_and(|(view, fallback)| view == PanelView::Conversation && fallback.is_none());
                 let text_size_full_width = show_text_size.then(|| {
-                    self.panel_render_caches
-                        .text_size_widths
-                        .tool_width(ui.painter(), snapshot.conversation_text_size)
+                    self.panel_render_caches.text_size_widths.tool_width(
+                        ui.painter(),
+                        snapshot.conversation_text_size,
+                        chrome_boost,
+                    )
                 });
                 let chrome = PanelChrome {
                     kind: snapshot.kind,
@@ -540,7 +548,7 @@ impl HorizonApp {
                         .conversation_finds
                         .get(&panel_id)
                         .is_some_and(ConversationFindState::is_open);
-                    let find_tool = show_find_tool(ui, panel_id, find_rect, bar_open, interactive);
+                    let find_tool = show_find_tool(ui, panel_id, find_rect, bar_open, chrome_boost, interactive);
                     if find_tool.clicked {
                         let state = self.panel_render_caches.conversation_finds.entry(panel_id).or_default();
                         state.toggle_from_tool(panel_id, &self.conversation_find_worker);
@@ -568,6 +576,7 @@ impl HorizonApp {
                             view_width: rects.body.width(),
                             show_word: head_layout.text_size_show_word,
                             current: snapshot.conversation_text_size,
+                            boost: chrome_boost,
                             interactive,
                         },
                         &mut self.panel_render_caches.open_text_size_menu,
@@ -643,22 +652,37 @@ impl HorizonApp {
                         ui,
                         rect,
                         &mut self.panel_rename_buffer,
-                        egui::FontId::proportional(TITLE_FONT_SIZE),
+                        egui::FontId::proportional(TITLE_FONT_SIZE * chrome_boost),
                     );
                 }
 
+                let unboosted_pty_body_size = panel_body_size_for_panel_size(
+                    snapshot.canvas_size,
+                    snapshot.view_toggle.is_some(),
+                    snapshot.insets,
+                    1.0,
+                );
                 let why_goal = self.prepare_panel_goal_and_why(
                     ui,
                     panel_id,
                     rects.goal_bar,
                     rects.body,
-                    snapshot.insets.goal_height,
+                    snapshot.insets.goal_height * chrome_boost,
+                    unboosted_pty_body_size,
+                    chrome_boost,
                 );
                 if let Some(prompt_rect) = rects.prompt_bar {
                     let right_clearance =
                         resize::grip_canvas_span(rects.panel, self.canvas_view.zoom, rects.head.height) + 4.0;
-                    let prompt_bar =
-                        self.render_panel_prompt_bar(ui, panel_id, prompt_rect, interactive, right_clearance, false);
+                    let prompt_bar = self.render_panel_prompt_bar(
+                        ui,
+                        panel_id,
+                        prompt_rect,
+                        interactive,
+                        right_clearance,
+                        chrome_boost,
+                        false,
+                    );
                     if prompt_bar.interacted {
                         outcome.request_focus();
                     }
@@ -889,6 +913,8 @@ impl HorizonApp {
     }
 }
 
+#[cfg(test)]
+mod chrome_boost_tests;
 #[cfg(test)]
 mod conversation_composer_tests;
 #[cfg(test)]

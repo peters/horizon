@@ -75,8 +75,6 @@ impl HorizonApp {
         } else {
             clamp_panel_size(snapshot.canvas_size + outcome.resize_delta)
         };
-        let body_size =
-            panel_body_size_for_panel_size(resized_panel_size, snapshot.view_toggle.is_some(), snapshot.insets);
         let is_mirror = self
             .board
             .panel(panel_id)
@@ -85,6 +83,17 @@ impl HorizonApp {
         let in_conversation_view = snapshot
             .view_toggle
             .is_some_and(|(view, fallback)| view == horizon_core::PanelView::Conversation && fallback.is_none());
+        let chrome_boost = if in_conversation_view {
+            1.0
+        } else {
+            self.panel_chrome_boost()
+        };
+        let body_size = panel_body_size_for_panel_size(
+            resized_panel_size,
+            snapshot.view_toggle.is_some(),
+            snapshot.insets,
+            chrome_boost,
+        );
         let zoom = (!is_mirror && !in_conversation_view && self.template_config.features.zoom_text_boost)
             .then_some(self.canvas_view.zoom);
         let viewport = viewport_for_available_space_with_zoom(ctx, body_size, zoom);
@@ -346,7 +355,7 @@ mod tests {
         let has_row2 = app.board.panel(panel_id).is_some_and(|panel| app.panel_has_row2(panel));
         let full_height = viewport_for_available_space(
             &ctx,
-            panel_body_size_for_panel_size(goal_size, has_row2, PanelBodyInsets::ZERO),
+            panel_body_size_for_panel_size(goal_size, has_row2, PanelBodyInsets::ZERO, 1.0),
         );
         assert!(committed_goal.0 < full_height.rows);
 
@@ -384,7 +393,12 @@ mod tests {
             assert_drag_resize_matches_settled_grid(&ctx, &mut app, ws, panel_id, canvas_rect, waiting_size);
         let goal_only = viewport_for_available_space(
             &ctx,
-            panel_body_size_for_panel_size(waiting_size, has_row2, PanelBodyInsets::new(insets.goal_height, 0.0)),
+            panel_body_size_for_panel_size(
+                waiting_size,
+                has_row2,
+                PanelBodyInsets::new(insets.goal_height, 0.0),
+                1.0,
+            ),
         );
         assert!(committed_waiting.0 < goal_only.rows);
 

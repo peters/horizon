@@ -48,6 +48,7 @@ use self::resize_budget::resize_within_frame_budget;
 pub(crate) use self::scroll_state::{TerminalScrollState, scroll_terminal_to_search_match};
 use self::scroll_state::{reset_scrollback_for_input, vertical_to_combined};
 use self::scrollbar::{render_horizontal_scrollbar, render_scrollbar};
+pub(crate) use self::zoom_boost::zoom_chrome_resize_settling;
 use super::primary_selection::PrimarySelection;
 
 pub(super) const FONT_SIZE: f32 = 13.0;
@@ -499,8 +500,8 @@ impl<'a> TerminalView<'a> {
                 } else {
                     GridFit::Exact
                 };
-                let settle = if effective_zoom.is_some() {
-                    zoom_boost::zoom_resize_settle(ctx, target_font_size)
+                let settle = if let Some(zoom) = effective_zoom {
+                    zoom_boost::zoom_resize_settle(ctx, horizon_core::zoom_boost(zoom))
                 } else {
                     zoom_boost::ZoomSettle::Idle
                 };
