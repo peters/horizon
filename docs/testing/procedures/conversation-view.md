@@ -518,6 +518,13 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-26** Select text from one block into the next and copy it. Click
   **Copy** on a code block. Result: the clipboard has the selected text, then
   the code only.
+  Click the empty composer field. Then, without a click in the transcript,
+  drag across two paragraphs of an agent answer and press the copy shortcut
+  (`Ctrl+C` on Linux, `Command+C` on macOS). Result: the clipboard has the
+  selected text and the agent gets no key. Click the empty composer field
+  again, so that no text is selected, and press `Ctrl+C`. Result: the agent
+  gets the interrupt key. Do the same steps on an away panel. Result: the
+  same.
 - **CV-27** Click an `https` link. Result: it opens. Make the agent print a
   `file:` link and a `javascript:` link. Result: they are plain text.
 - **CV-27a** Display a colored OSC 8 `https` link inside parentheses, for
@@ -1207,6 +1214,9 @@ board for the run before and the run after.
   1. Run
      `cargo nextest run --locked -p horizon-conversation --test code_fence_first_line`.
      Result: all 13 tests pass.
+     Then run
+     `cargo nextest run --locked -p horizon-conversation --test code_run_first_line_blank`.
+     Result: all 3 tests pass.
   2. Start the candidate binary on an isolated desktop with a private home and
      an agent session in the synthetic `tide-pool` folder.
   3. Ask the agent for code blocks covering:
@@ -1215,7 +1225,9 @@ board for the run before and the run after.
      - a `//` comment first line in Rust,
      - a `#` comment first line in Python and a multi-line call ending with a
        lone `)`,
-     - a blank first line in Rust and a Lua function ending with `end`.
+     - a blank first line in Rust and a Lua function ending with `end`,
+     - a Python example after a sentence, with the lines `import math`, a blank
+       line, `def tide(t):` and an indented `return math.sin(t)`.
      Result: every line from the first line through the closing line renders
      inside its one code card during streaming and after the reply ends, and
      the prose paragraph after the blank line renders below the card.
@@ -1223,7 +1235,10 @@ board for the run before and the run after.
      **Conversation** view.
      Result: every first line, interior blank line, and closing line stays
      inside its code card.
-  5. Close Horizon normally and start Horizon again on the same session.
+  5. Click **Copy** on the Python code card and paste into the empty composer.
+     Do not send. Result: the pasted text starts with `import math`, has the
+     blank line, and ends with `return math.sin(t)`.
+  6. Close Horizon normally and start Horizon again on the same session.
      Result: every code card stays complete from first line to last line in the
      restored view.
 
