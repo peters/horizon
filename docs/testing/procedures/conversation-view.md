@@ -1369,6 +1369,20 @@ board for the run before and the run after.
   tail. Known limits: a message on an older page that is not loaded after the
   restart is not restored (the panel opens at the live tail), and text in the
   composer that was not sent is not kept through a restart.
+- **CV-122** Use a home and an away desktop that are paired, as in
+  [the away screens procedure](sync-away-screens.md), both with the candidate
+  binary. On the home, start a Claude panel with a stand-in session that
+  prints one person message and one agent answer, then the text of a `/clear`
+  (the `Conversation cleared` divider), then one more person message and one
+  agent answer. On the away desktop, open the mirrored panel in the
+  Conversation view at a width that shows the turn outline. Result: the
+  divider shows as a quiet centered divider row with the label
+  `Conversation cleared`, not as italic agent text. Result: the turn outline
+  has no agent reply row for the divider. Open the why sheet. Result: it shows
+  only the person message after the divider. Known limit: with a home, or a
+  hub between the two, that is older than this rule, the label shows as
+  italic agent text and the why sheet also shows the person message before
+  it.
 
 ## 7. Pass criteria
 

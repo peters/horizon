@@ -447,6 +447,15 @@ protocol version `2` capability `conversation-v1`.
   `permission_prompt = Some(_)` with `ProtocolValidationError::InvalidPayload`
   so an open permission prompt is never silently stripped on the wire.
 
+- **Divider mark (`SYNC-163`).** `ConversationBlock.divider` (field `6`) is
+  valid only on an agent block with exactly one paragraph node. Sanitization
+  refuses the mark on a person block and on an agent block with another node
+  list (`conversation_block.divider`), and on a tool run or a question
+  (`conversation_block.unused_fields`). Conversion makes a divider block only
+  from a marked block of that form and uses the text of its inlines as the
+  label. A block without the mark converts as before, so a peer that drops the
+  field loses no row. Conversion never reads paragraph text to find a divider.
+
 ## Conversation pictures (`conversation-pictures-v1`)
 
 `crates/horizon-sync-protocol/src/conversation/pictures.rs` defines wire

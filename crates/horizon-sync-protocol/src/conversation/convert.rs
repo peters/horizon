@@ -66,6 +66,7 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
             nodes: nodes.iter().map(node_from_model).collect(),
             tool_calls: Vec::new(),
             question: None,
+            divider: false,
         },
         BlockBody::Agent(nodes) => ConversationBlock {
             id: block.id.line(),
@@ -73,6 +74,7 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
             nodes: nodes.iter().map(node_from_model).collect(),
             tool_calls: Vec::new(),
             question: None,
+            divider: false,
         },
         BlockBody::ToolRun(calls) => ConversationBlock {
             id: block.id.line(),
@@ -87,6 +89,7 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
                 })
                 .collect(),
             question: None,
+            divider: false,
         },
         BlockBody::Question(q) => ConversationBlock {
             id: block.id.line(),
@@ -94,6 +97,7 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
             nodes: Vec::new(),
             tool_calls: Vec::new(),
             question: Some(question_from_model(q)),
+            divider: false,
         },
         BlockBody::Divider(label) => ConversationBlock {
             id: block.id.line(),
@@ -105,6 +109,7 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
             }]))],
             tool_calls: Vec::new(),
             question: None,
+            divider: true,
         },
     }
 }
@@ -122,12 +127,15 @@ pub fn conversation_block_to_model(pb: &ConversationBlock) -> Result<Block, Prot
                 .map(|node| node_to_model(node, 0))
                 .collect::<Result<Vec<_>, _>>()?,
         ),
-        ConversationBlockKind::Agent => BlockBody::Agent(
-            pb.nodes
-                .iter()
-                .map(|node| node_to_model(node, 0))
-                .collect::<Result<Vec<_>, _>>()?,
-        ),
+        ConversationBlockKind::Agent => match divider_label(pb) {
+            Some(label) => BlockBody::Divider(label),
+            None => BlockBody::Agent(
+                pb.nodes
+                    .iter()
+                    .map(|node| node_to_model(node, 0))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+        },
         ConversationBlockKind::ToolRun => BlockBody::ToolRun(
             pb.tool_calls
                 .iter()
@@ -166,12 +174,15 @@ pub fn conversation_block_into_model(pb: ConversationBlock) -> Result<Block, Pro
                 .map(|node| node_into_model(node, 0))
                 .collect::<Result<Vec<_>, _>>()?,
         ),
-        ConversationBlockKind::Agent => BlockBody::Agent(
-            pb.nodes
-                .into_iter()
-                .map(|node| node_into_model(node, 0))
-                .collect::<Result<Vec<_>, _>>()?,
-        ),
+        ConversationBlockKind::Agent => match divider_label(&pb) {
+            Some(label) => BlockBody::Divider(label),
+            None => BlockBody::Agent(
+                pb.nodes
+                    .into_iter()
+                    .map(|node| node_into_model(node, 0))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+        },
         ConversationBlockKind::ToolRun => BlockBody::ToolRun(
             pb.tool_calls
                 .into_iter()
@@ -192,6 +203,18 @@ pub fn conversation_block_into_model(pb: ConversationBlock) -> Result<Block, Pro
         id: BlockId::new(pb.id),
         body,
     })
+}
+
+/// `true` when `nodes` is the one paragraph that a divider block holds on the wire.
+pub(crate) fn is_divider_shape(nodes: &[ConversationNode]) -> bool {
+    matches!(nodes, [node] if node.kind == ConversationNodeKind::Paragraph as i32)
+}
+
+/// The label of a block that the home marked as a divider. A peer that does not know the mark
+/// reads the same block as an agent paragraph, so the mark never changes the nodes.
+fn divider_label(pb: &ConversationBlock) -> Option<String> {
+    (pb.divider && is_divider_shape(&pb.nodes))
+        .then(|| pb.nodes[0].inlines.iter().map(|inline| inline.text.as_str()).collect())
 }
 
 fn node_from_model(node: &Node) -> ConversationNode {

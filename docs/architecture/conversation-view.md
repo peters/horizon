@@ -1012,6 +1012,12 @@ them: a revision number, the new and changed blocks by ID, the removed IDs and
 the status line.
 
 - An away device draws the blocks with its own renderer. It has no reader.
+- A divider of the home is a divider on a mirrored panel (`CONV-117`,
+  `SYNC-163`). The home marks the block on the wire, and the away device makes
+  a divider block from it. Thus a divider is not an agent reply in the turn
+  outline, and a `Conversation cleared` divider ends the session of the why
+  strip, as on a local panel. With a home that sends no mark, the label shows
+  as italic agent text, as before.
 - An away device without the capability, or a home workstation without it,
   uses the terminal mirror as before.
 - The limits of the terminal mirror apply: a bounded message size, a bounded
@@ -1578,6 +1584,8 @@ contract.
 
 The feature has three levels of checks. Each requirement in
 [the conversation contract](conversation-contract.md) names its check.
+The divider of a mirrored panel (`CONV-117`) has the tests
+`sync_conversation_divider_*` and the procedure step `CV-122`.
 
 1. **Fixture tests.** The crate has recorded terminal text for each agent kind
    and the expected blocks for each file. The tests run in CI on Linux and

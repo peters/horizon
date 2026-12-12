@@ -1150,6 +1150,9 @@ message ConversationBlock {
   repeated ConversationNode nodes = 3;
   repeated ConversationToolCall tool_calls = 4;
   ConversationQuestion question = 5;
+  // Set on an agent block that holds one paragraph: the block is a conversation divider and the
+  // paragraph text is its label. A peer that does not know the field shows the paragraph.
+  bool divider = 6;
 }
 
 // Single-line transient status indicator shown outside message blocks.

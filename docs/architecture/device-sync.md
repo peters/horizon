@@ -1133,6 +1133,26 @@ sees local enablement plus both `conversation-v1` and `conversation-epoch-v1` in
 `Welcome.capabilities`, and emit zero conversation frames otherwise. The protocol crate depends on `horizon-conversation` so every document bound
 comes from `DocumentLimits`, `is_allowed_link_target`, and
 `is_valid_embed_path_syntax` in one place without copied literals.
+
+**Divider mark (`SYNC-163`).** A conversation divider, such as `Conversation cleared`,
+has no block kind of its own on the wire. An older peer refuses a document that
+holds a block kind that it does not know, so a new kind would remove the
+Conversation view from each older away device. Thus the home sends a divider as
+an agent block with one italic paragraph that holds the label, and sets the
+optional proto3 field `ConversationBlock.divider` (field `6`) on it. This adds
+no capability and does not change `PROTOCOL_VERSION`.
+
+- An away device that knows the field makes a divider block from the marked
+  block, with the paragraph text as its label. The Conversation view, the turn
+  outline and the why strip then apply the divider rules of a local panel.
+- An away device that does not know the field ignores it and shows the italic
+  paragraph, as before.
+- An older home, and a hub that decodes and encodes the blocks without the
+  field, send no mark. Then a new away device shows the italic paragraph, as
+  before. The away device does not identify a divider from the text of a
+  paragraph, because an agent can write the same text.
+- The mark is valid only on an agent block with exactly one paragraph. The
+  protocol refuses a document or a delta with the mark on another block.
 `ConversationFull` carries `agent_sent_files` (field `11`) on its final chunk,
 and `ConversationDelta` carries an optional `ConversationAgentSentFiles`
 submessage (field `10`) only when the list changed from `base_revision` (empty
@@ -1447,6 +1467,19 @@ with a home and an away desktop. Run
 | Refuse a tile without a path on the home (`SYNC-93`) | A **Send** before the home saved the file writes nothing, keeps the draft and shows the upload message. | `sync_composer_send_on_a_mirror_never_writes_a_path_of_the_away_desktop` |
 | Upload each new tile (`SYNC-93`) | A new tile on a mirrored panel starts one upload and shows its progress. A tile on a local panel starts no upload. | `sync_composer_tile_uploads_to_a_live_home_and_reports_its_refusal`, `sync_composer_tile_on_a_local_panel_starts_no_upload` |
 | Remove a tile that cannot go to the home (`SYNC-93`) | An offline home, a home with panel files off or a saved path that the composer cannot send removes the tile, and the card gives the cause. | `sync_composer_tile_on_a_mirror_with_an_offline_home_is_removed_with_the_cause`, `sync_composer_tile_uploads_to_a_live_home_and_reports_its_refusal`, `sync_composer_tile_refuses_a_home_path_that_the_composer_cannot_send` |
+
+### Divider on a mirrored panel
+
+Run `cargo nextest run -p horizon-sync-protocol -p horizon-core -- sync_conversation_divider`
+for the automated checks and
+[CV-122](../testing/procedures/conversation-view.md) with a home and an away desktop.
+
+| Rule | Expected result | Regression test |
+|---|---|---|
+| Keep the divider kind (`SYNC-163`) | A divider of the home is a divider block in the document of a mirrored panel, from a full document and from a delta. The why strip of the mirror reads the same session as the home. | `sync_conversation_divider_arrives_as_a_divider_in_a_full_and_in_a_delta`, `sync_conversation_divider_keeps_its_kind_and_ends_the_session_on_a_mirror` |
+| Keep the row on an older away device (`SYNC-163`) | An away device that decodes the block without field `6` gets an agent block with the label in one italic paragraph. | `sync_conversation_divider_from_a_new_home_is_an_italic_paragraph_on_an_older_client` |
+| Do not guess with an older home (`SYNC-163`) | An italic paragraph without the mark stays agent text, also when it has the words of a divider. | `sync_conversation_divider_from_an_older_home_stays_an_italic_paragraph_on_a_new_client` |
+| Refuse a mark that cannot be a divider (`SYNC-163`) | The protocol refuses the mark on a person block, a tool run, a question and an agent block that does not hold exactly one paragraph. | `sync_conversation_divider_mark_is_refused_on_a_block_that_cannot_be_a_divider` |
 
 ### Mandatory verification for changes
 

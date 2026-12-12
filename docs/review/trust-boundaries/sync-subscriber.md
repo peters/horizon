@@ -1256,9 +1256,10 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   older pages and the tail. The receiver makes this divider itself, with the
   end line as its block id. It keeps the older pages and holds no rows that
   the tail released, so memory stays bounded.
-- **`/clear` rule.** The wire gives the divider of a `/clear` no form that the
-  away device can identify: the divider arrives as a block of agent text. Thus
-  the away device does not look for the divider. It uses the statement of the
+- **`/clear` rule.** A home can mark a divider on the wire (`SYNC-163`), but
+  an older home sends the divider of a `/clear` as a block of agent text that
+  the away device cannot identify. Thus the away device does not look for the
+  divider to decide about history. It uses the statement of the
   home. While the tail of the home holds the divider, each full document and
   each delta of the home says that no history is above the tail
   (`has_more_above` is `false`). When an applied full document or delta says
@@ -1275,6 +1276,18 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   person returns to the live bottom, which releases the older pages, and
   scrolls up again. The hole rule compares lines, so it can show the divider
   when the hidden lines belong to a block that is still partly in the tail.
+
+## Divider mark (`SYNC-163`)
+
+The mark `ConversationBlock.divider` comes from the home and is untrusted. The
+protocol accepts it only on an agent block with exactly one paragraph, and the
+away device uses the paragraph text, with the text limits of each inline, as
+the label of a divider block. The mark changes how the row shows, where the
+turn outline counts replies and where the why strip ends its session. It gives
+no access and starts no request. A home can thus hide earlier asks from the
+why strip of its own mirrored panel, which a home can also do with the blocks
+that it sends. The away device never makes a divider from paragraph text
+without the mark.
 
 ## Browser handoff (`SYNC-160`)
 

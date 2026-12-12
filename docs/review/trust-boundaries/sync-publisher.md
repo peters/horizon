@@ -1038,7 +1038,9 @@ loop.
   rows are below its start. `NoMoreHistory` is the answer only when no kept
   line is below `before_line`.
 - **No page across a `/clear`.** The divider of a `/clear` is a divider block
-  with the label `"Conversation cleared"`. It has no block kind of its own, and
+  with the label `"Conversation cleared"`. It has no block kind of its own on
+  the wire: the publisher sends each divider as an agent block with one italic
+  paragraph and the mark `ConversationBlock.divider` (`SYNC-163`). On the home,
   `Block::is_clear_divider` is the one function that identifies it. While the
   live tail that the publisher sends holds that divider, the publisher sends
   `has_more_above` as `false` with each full document and each delta. It

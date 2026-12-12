@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use horizon_conversation::{DocumentLimits, InlineStyle, is_allowed_link_target, is_valid_embed_path_syntax};
 use prost::Message as _;
 
+use super::convert::is_divider_shape;
 use super::{MAX_CONVERSATION_FULL_BYTES, MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES};
 use crate::{
     ConversationBlock, ConversationBlockKind, ConversationCodeToken, ConversationDelta, ConversationEmbed,
@@ -314,13 +315,17 @@ pub(crate) fn sanitize_block(block: &mut ConversationBlock) -> VResult<usize> {
                 block.tool_calls.is_empty() && block.question.is_none(),
                 VErr::InvalidPayload("conversation_block.unused_fields"),
             )?;
+            ensure(
+                !block.divider || (kind == ConversationBlockKind::Agent && is_divider_shape(&block.nodes)),
+                VErr::InvalidPayload("conversation_block.divider"),
+            )?;
             let mut block_embeds = 0usize;
             sanitize_nodes(&mut block.nodes, 0, &mut block_embeds)?;
             Ok(block_embeds)
         }
         ConversationBlockKind::ToolRun => {
             ensure(
-                block.nodes.is_empty() && block.question.is_none(),
+                block.nodes.is_empty() && block.question.is_none() && !block.divider,
                 VErr::InvalidPayload("conversation_block.unused_fields"),
             )?;
             validate_tool_calls(&block.tool_calls)?;
@@ -328,7 +333,7 @@ pub(crate) fn sanitize_block(block: &mut ConversationBlock) -> VResult<usize> {
         }
         ConversationBlockKind::Question => {
             ensure(
-                block.nodes.is_empty() && block.tool_calls.is_empty(),
+                block.nodes.is_empty() && block.tool_calls.is_empty() && !block.divider,
                 VErr::InvalidPayload("conversation_block.unused_fields"),
             )?;
             let Some(question) = &block.question else {
