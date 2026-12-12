@@ -7,7 +7,7 @@ use horizon_core::{PanelKind, PanelView};
 use super::{
     IDLE_CLAUDE_TRANSCRIPT, add_capturing_panel, app_with_flag, find_text_rect, frame, take_writes, wait_for_doc,
 };
-use crate::conversation_composer::{copy_event_forwards_ctrl_c, has_transcript_selection};
+use crate::conversation_composer::copy_event_forwards_ctrl_c;
 
 fn platform_copy_events(ctx: &egui::Context) -> Vec<Event> {
     let modifiers = if copy_event_forwards_ctrl_c(ctx.os()) {
@@ -16,6 +16,12 @@ fn platform_copy_events(ctx: &egui::Context) -> Vec<Event> {
         Modifiers::MAC_CMD | Modifiers::COMMAND
     };
     vec![Event::ModifiersChanged(modifiers), Event::Copy]
+}
+
+fn has_transcript_selection(ctx: &egui::Context) -> bool {
+    ctx.plugin::<egui::text_selection::LabelSelectionState>()
+        .lock()
+        .has_selection()
 }
 
 fn pointer_button(pos: Pos2, pressed: bool) -> Event {
