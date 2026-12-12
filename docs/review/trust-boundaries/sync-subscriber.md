@@ -27,6 +27,7 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/panel_file_client.rs`,
 `crates/horizon-core/src/sync/panel_upload_client.rs`,
 `crates/horizon-core/src/sync/subscriber.rs`,
+`crates/horizon-core/src/sync/subscriber/queued_questions.rs`,
 `crates/horizon-core/src/sync/subscriber/browser_video.rs`,
 `crates/horizon-core/src/sync/subscriber/connection.rs`,
 `crates/horizon-core/src/sync/subscriber/dead_link.rs`,
@@ -1006,6 +1007,24 @@ enabled.
   partial assembly state. Uniquely owned documents update in linear time
   without cloning unchanged blocks, and every committed full document is
   re-validated with `ConversationDocument::validate`.
+- **Waiting question opener (CONV-127, SYNC-121).** Only a person with Full
+  access can ask to open the form. Require a live node, the same panel,
+  stream epoch and current document, no resync and no earlier pending
+  input for this panel. The subscriber checks these conditions under its
+  lock. Only the fixed `Shift+Left` bytes enter the existing sequenced
+  outbox. This action never grants approval or submits an answer. The
+  worker checks the connection, panel and waiting group again at dispatch.
+  Only the live batch holds the key. The cache keeps its sequence and
+  500 ms lifetime with a null payload. On a new connection, the cache
+  expires the unacknowledged entry even if the same questions return.
+  On the same connection a new click first expires overdue unacknowledged
+  input. An acknowledged input without a final status still blocks a new
+  opener. The one-second pause in the UI never retries or skips a sequence.
+  Ordinary input keeps its sequence and replay rules, including a manual
+  press of the same key. The key on the wire carries no question or
+  stream identifier. A disconnect cannot recall input already sent.
+  The home can still change screens in flight. Clock skew may shorten
+  or extend the delivery window.
 - **No automatic execution or network fetch, and no local file access for `agent_sent_files`.**
   Received conversation blocks are pure data; composer submissions travel only
   through explicit user actions over existing `ClientInputPayload::RawBytes`.

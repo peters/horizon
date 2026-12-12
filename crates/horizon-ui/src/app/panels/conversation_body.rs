@@ -15,7 +15,9 @@ use std::time::Instant;
 
 use alacritty_terminal::term::TermMode;
 use egui::{Align, Layout, Rect, Ui, UiBuilder, pos2};
-use horizon_conversation::{ComposerAction, ComposerAttachment, ConversationDocument};
+use horizon_conversation::{
+    Block, BlockBody, ComposerAction, ComposerAttachment, ConversationDocument, QuestionCardForm,
+};
 use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::sync::{RemoteConversationStatus, SyncAgentModelCatalog, SyncSubscriber};
@@ -79,6 +81,39 @@ pub(in crate::app) fn current_conversation_doc(
             });
     }
     panel.conversation().current()
+}
+
+pub(in crate::app) fn queued_questions_are_current(
+    board: &horizon_core::Board,
+    sync: &SyncController,
+    panel_id: PanelId,
+    composer: &ComposerWidgetState,
+    doc: Option<&ConversationDocument>,
+) -> bool {
+    let Some(doc) = doc else {
+        return false;
+    };
+    let Some(Block {
+        id,
+        body: BlockBody::Question(question),
+    }) = doc.blocks.last()
+    else {
+        return false;
+    };
+    if let Some((node, remote)) = sync.remote_panel_key(panel_id) {
+        return !sync.is_remote_model_read_only(&node)
+            && sync
+                .subscriber()
+                .and_then(|sub| sub.queued_question_generation(&node, &remote, doc))
+                .is_some_and(|generation| composer.can_open_questions(*id, generation, question));
+    }
+    !sync.is_mirror_panel(panel_id)
+        && composer.can_open_questions(*id, 0, question)
+        && board.panel(panel_id).is_some_and(|panel| {
+            panel
+                .terminal()
+                .is_some_and(|terminal| panel.conversation().is_settled(terminal))
+        })
 }
 
 /// Resolve `(process_life, alternate_screen)` for a conversation panel.
@@ -290,6 +325,8 @@ pub(super) fn show_conversation_body(
         history_generation,
     )) = selected_docs
     else {
+        // The open form can switch an away panel to the terminal fallback.
+        composer.set_question_block(None, 0);
         // The caller decides what the composer does during a fallback.
         return ConversationBodyOutcome::Fallback;
     };
@@ -341,6 +378,20 @@ pub(super) fn show_conversation_body(
     let question = (!switch_gate.block_composer_writes)
         .then(|| active_question(Some(&doc)).cloned())
         .flatten();
+    let queued = question
+        .as_ref()
+        .is_some_and(|q| QuestionCardForm::from_question(q) == QuestionCardForm::Queued);
+    let generation = if let Some((sub, node, remote)) = remote_sync.filter(|_| queued) {
+        sub.queued_question_generation(node, remote, &doc)
+    } else {
+        Some(0)
+    };
+    let model_read_only = model_read_only || generation.is_none();
+    composer.set_question_block(
+        question.as_ref().and_then(|_| doc.blocks.last().map(|block| block.id)),
+        generation.unwrap_or(0),
+    );
+    composer.refresh_opening_questions(ui.ctx(), now);
     let permission_prompt = (!switch_gate.block_composer_writes)
         .then(|| active_permission(Some(&doc)).cloned())
         .flatten();
@@ -648,6 +699,7 @@ pub(super) fn show_conversation_body(
     let composer_has_panel_focus = is_focused && (composer_output.has_focus || composer_claims_focus);
     let panel_input_has_focus = composer_has_panel_focus || (is_focused && find_pre.bar_has_focus);
     let terminal_active = is_focused
+        && !composer.question_holds_keyboard(ui.ctx())
         && !composer_claims_focus
         && !find_pre.claims_keyboard()
         && !why_claims_keyboard

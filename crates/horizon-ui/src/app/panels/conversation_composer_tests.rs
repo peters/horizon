@@ -12,6 +12,7 @@ use super::super::test_support::{
 
 mod attachment_thumbnails;
 mod background_shell;
+mod codex_queue;
 mod composer_column;
 mod copy_selection;
 mod fallback_draft;

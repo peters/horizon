@@ -1101,6 +1101,89 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   the card and press `Enter`. Result: the answer arrives at the agent, the
   input becomes empty, no error shows and the card does not change into a
   confirmation.
+- **CV-132** Check the Codex questions that can wait (CONV-127).
+  1. In the test workspace, start a local Codex panel with the stand-in
+     below as its command. Use a terminal of 120 columns and 30 rows.
+
+     ```sh
+     python3 scripts/conversation-smoke/codex_queued.py
+     ```
+
+     The stand-in replays the four frames of
+     `crates/horizon-conversation/tests/fixtures/codex-queued.pty`.
+     Result: one card shows **The agent asks 2 questions**, **Which color?**,
+     **Which shape?** and one **Answer** button. The reply above the card
+     has no second copy of the questions, queue or `Working` row.
+  2. Type `2 ideas` in the composer.
+     Result: the text stays in the field. The digit selects no option.
+  3. Examine the card as the stand-in changes the count of seconds.
+     Result: one quiet line changes from `20s` to `19s` and then goes
+     away. The questions, **Answer** and the draft stay in view.
+  4. Decrease the panel width to 380 points.
+     Result: both questions fit inside the card. The composer stays in view.
+  5. Click **Answer**.
+     Result: the stand-in gets only `1b 5b 31 3b 32 44` (hexadecimal).
+     The card goes away. The draft stays in the field.
+  6. Select **Terminal**.
+     Result: the form shows `1 of 2` and `Which color?`.
+  7. Repeat the test on an away desktop with **Full access** to a fresh
+     stand-in panel on the home.
+     Result: the home gets the same bytes. Both panels show the same form
+     in **Terminal**.
+  8. Run the boundary checks in the checkout.
+
+     ```sh
+     cargo nextest run -p horizon-conversation -p horizon-core -p horizon-ui -- codex_queue
+     ```
+
+     Result: one long question gives one card. An incomplete queue, a
+     different turn or a code fence gives no **Answer** button.
+     An interrupt, another group, unread terminal output or an open
+     form between a message and its delayed Enter sends no Enter.
+  9. On both desktops, start a new panel with a real agent in default
+     mode. Use a model that supports asynchronous questions. Ask it to
+     ask three questions together about the color, shape and type size of
+     a badge. Ask for long questions that wrap at 72 columns.
+     Use the true-color terminal with colored queue rows.
+     Check the card while the working symbol changes and after the
+     countdown ends. Make the panel shorter until the list scrolls.
+     Result: the card stays in view. Scroll to the third question.
+     The timer does not reset the list. **Answer** stays visible.
+  10. Type a draft. Select **Answer**. If the panel still shows
+      **Conversation**, select **Terminal** in the title bar. This tab
+      stays in reach at 380 points.
+      Answer each question in the terminal. Return to **Conversation**.
+      Result: the agent receives the answers. The draft stays in the
+      field. With **View & approve** access, **Answer** sends no key.
+  11. Press **Answer** and hold the pointer button. Change the question
+      group from another desktop. Release the pointer button. Repeat
+      during a reconnect with the same questions.
+      Result: the new group stays closed. If the view cannot prove
+      which group is active, use **Terminal** to answer.
+  12. Run `cargo nextest run -p horizon-core -- sync_queued_question`.
+      Result: earlier input on the same panel blocks the opener. The
+      subscriber sends no delayed `Shift+Left` after 500 ms or on any
+      reconnect. Unacknowledged input for a different panel stays in order.
+  13. Pause the away connection before the home receives **Answer**.
+      Change the group on the home. Reconnect in less than 500 ms and
+      repeat with a longer pause.
+      Result: the new group stays closed. A new click opens the form once.
+      Select **Terminal** and type a key. The home receives it once.
+  14. Repeat on a local panel and an away desktop. Start the stand-in
+      with `--ignore-first`. Wait for the countdown to disappear. Type
+      `2 ideas` and click **Answer**. Leave the panel idle for two seconds.
+      Result: the form stays closed. After one second the draft and
+      **Answer** are available again. No automatic retry occurs. A fresh
+      click opens the form once. Repeat with the pointer or Enter held
+      during the pause. Releasing it must not open the form or send text.
+  15. On the away desktop, delay outgoing traffic for more than one
+      second after the click. Keep the connection and the group unchanged.
+      Click **Answer** again before the first acknowledgement. Resume
+      traffic within 500 ms of the second click.
+      Result: the first opener expires. Only the second key reaches the
+      terminal. Later input stays in order. If an earlier input is still
+      pending, the card asks the person to check the connection and sends
+      no key. A change of group or loss of access prevents a stale retry.
 - **CV-39g** In Claude Code, open `/model`, expand `More models`, open `/status`,
   and dismiss each overlay. In Codex, open `/model` (`Select Model and Effort`)
   and the effort picker (`Select Reasoning Level`), check that a fresh Codex

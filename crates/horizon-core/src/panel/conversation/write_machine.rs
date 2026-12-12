@@ -82,6 +82,7 @@ impl ExpectedPanelStates {
                 PanelAgentState::QuestionOpen(
                     QuestionCardForm::SingleSelect { .. }
                     | QuestionCardForm::Review { .. }
+                    | QuestionCardForm::Queued
                     | QuestionCardForm::Fallback,
                 )
                 | PanelAgentState::PermissionOpen(_)
@@ -102,13 +103,16 @@ impl ExpectedPanelStates {
     pub const fn for_submit_enter(initial_state: PanelAgentState) -> Self {
         match initial_state {
             PanelAgentState::WaitingForInput => Self::WaitingForInput,
-            PanelAgentState::QuestionOpen(form) => Self::FreeTextQuestionEdit { initial_form: form },
-            PanelAgentState::PermissionOpen(_)
+            // For Queued, this Enter submits an ordinary message and must
+            // never land in the form that opens after Shift+Left.
+            PanelAgentState::QuestionOpen(QuestionCardForm::Queued)
+            | PanelAgentState::PermissionOpen(_)
             | PanelAgentState::OverlayOpen
             | PanelAgentState::Working
             | PanelAgentState::Starting
             | PanelAgentState::Exited
             | PanelAgentState::AlternateScreen => Self::Exact(initial_state),
+            PanelAgentState::QuestionOpen(form) => Self::FreeTextQuestionEdit { initial_form: form },
         }
     }
 }
@@ -334,6 +338,12 @@ impl DelayedTerminalWrites {
         self.entries.is_empty()
     }
 
+    /// A card action must not open a form between a paste and its Enter.
+    #[must_use]
+    pub fn has_pending_for_panel(&self, panel_id: PanelId) -> bool {
+        self.entries.iter().any(|entry| entry.panel_id == panel_id)
+    }
+
     /// Schedule a checked multi-step `sequence` for `panel_id` starting at `now`.
     pub fn schedule_sequence(&mut self, panel_id: PanelId, now: Instant, sequence: CheckedWriteSequence) {
         let Some(delay) = sequence.next_delay() else {
@@ -383,7 +393,18 @@ impl DelayedTerminalWrites {
     pub fn advance_due(
         &mut self,
         now: Instant,
+        state_for_panel: impl FnMut(PanelId) -> Option<PanelAgentState>,
+    ) -> Vec<(PanelId, StepAdvanceOutcome)> {
+        self.advance_due_guarded(now, state_for_panel, |_, _| true)
+    }
+
+    /// The live state can still have the same form after its contents
+    /// change. Let the caller reject a stale target before a write.
+    pub fn advance_due_guarded(
+        &mut self,
+        now: Instant,
         mut state_for_panel: impl FnMut(PanelId) -> Option<PanelAgentState>,
+        mut is_current: impl FnMut(PanelId, PanelAgentState) -> bool,
     ) -> Vec<(PanelId, StepAdvanceOutcome)> {
         if self.entries.is_empty() {
             return Vec::new();
@@ -399,6 +420,16 @@ impl DelayedTerminalWrites {
             let Some(current_state) = state_for_panel(panel_id) else {
                 continue;
             };
+            if !is_current(panel_id, current_state) {
+                outcomes.push((
+                    panel_id,
+                    StepAdvanceOutcome::Aborted {
+                        reason: ComposerError::SubmitStateChanged,
+                        restore_draft: entry.sequence.restore_draft,
+                    },
+                ));
+                continue;
+            }
             if let Some(outcome) = entry.sequence.advance(current_state) {
                 if let StepAdvanceOutcome::Write {
                     next_delay: Some(delay),

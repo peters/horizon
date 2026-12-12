@@ -9,8 +9,77 @@ use crate::reader::{RawQuestionForm, RawQuestionState};
 #[must_use]
 pub(crate) fn convert_question(state: &RawQuestionState) -> Question {
     match state {
+        RawQuestionState::Queued {
+            questions,
+            seconds_left,
+        } => convert_queued(questions, *seconds_left),
         RawQuestionState::Parsed(form) => convert_parsed_form(form),
         RawQuestionState::Fallback { raw_lines } => convert_fallback(raw_lines),
+    }
+}
+
+const QUEUED_TITLE: &str = "The agent asks ";
+
+fn question_unit(count: usize) -> &'static str {
+    if count == 1 { "question" } else { "questions" }
+}
+
+impl Question {
+    /// Check the reserved shape on both local and received documents. A
+    /// title alone must never turn a fallback into an actionable card.
+    pub(crate) fn is_queued(&self) -> bool {
+        let count = self.tabs.len();
+        (1..=DocumentLimits::MAX_QUESTION_TABS).contains(&count)
+            && self.options.is_empty()
+            && self.active_tab.is_none()
+            && self.review.is_empty()
+            && !self.multi_select
+            && !self.allow_free_text
+            && self
+                .tabs
+                .iter()
+                .all(|tab| !tab.answered && !tab.title.trim().is_empty())
+            && self.prompt.as_deref().is_none_or(|prompt| {
+                prompt.strip_suffix("s remaining").is_some_and(|n| {
+                    n.bytes().all(|b| b.is_ascii_digit())
+                        && (n.len() == 1 || !n.starts_with('0'))
+                        && n.parse::<u16>().is_ok()
+                })
+            })
+            && self
+                .title
+                .strip_prefix(QUEUED_TITLE)
+                .and_then(|s| s.split_once(' '))
+                .is_some_and(|(n, unit)| {
+                    n.starts_with(|c: char| matches!(c, '1'..='9'))
+                        && n.parse::<usize>() == Ok(count)
+                        && unit == question_unit(count)
+                })
+    }
+}
+
+// conversation-v1 already carries an ordered list of unanswered questions.
+// No choice, review or active tab is available until Codex opens the form.
+fn convert_queued(questions: &[String], seconds_left: Option<u16>) -> Question {
+    let tabs: Vec<_> = questions
+        .iter()
+        .take(DocumentLimits::MAX_QUESTION_TABS)
+        .map(|question| QuestionTab {
+            title: clamp_text(question),
+            answered: false,
+        })
+        .collect();
+    let count = tabs.len();
+    let unit = question_unit(count);
+    Question {
+        title: format!("{QUEUED_TITLE}{count} {unit}"),
+        prompt: seconds_left.map(|s| format!("{s}s remaining")),
+        options: Vec::new(),
+        multi_select: false,
+        tabs,
+        active_tab: None,
+        review: Vec::new(),
+        allow_free_text: false,
     }
 }
 

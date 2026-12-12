@@ -60,7 +60,7 @@ pub(super) fn sync_view(cache: &SyncSubscriberCache, sh: &SharedSub) -> bool {
     let Ok((next_seq, mut recs)) = v else { return false };
     let mut m = sh.lock();
     let max_db = recs.last().map_or(0, |r| r.input_seq);
-    for inp in m.outbox.1.iter().filter(|i| i.input_seq > max_db) {
+    for inp in m.outbox.1.iter().map(|s| &s.input).filter(|i| i.input_seq > max_db) {
         recs.push(record_from_input(inp));
     }
     (m.outbox.2, m.outbox.0) = (recs, m.outbox.0.max(next_seq));

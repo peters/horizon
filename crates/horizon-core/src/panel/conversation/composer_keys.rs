@@ -241,6 +241,7 @@ const fn rule_question_open(key: ComposerKeyClass, form: QuestionCardForm) -> Co
         QuestionCardForm::Review {
             tab_count, has_cursor, ..
         } => rule_structured_question(key, false, tab_count, false, has_cursor),
+        QuestionCardForm::Queued => rule_waiting_for_input(key),
         QuestionCardForm::Fallback => match key {
             ComposerKeyClass::SubmitText => ComposerKeyRule::new(ComposerKeyWrite::Refuse, true, false),
             ComposerKeyClass::Esc | ComposerKeyClass::CtrlC => {
