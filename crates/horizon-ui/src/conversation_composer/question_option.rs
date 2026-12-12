@@ -103,7 +103,7 @@ pub(super) fn show_question_option(
     selected: bool,
     multi_select: bool,
     enabled: bool,
-) -> bool {
+) -> (bool, Rect) {
     let width = ui.available_width();
     let text_color = if enabled { theme::FG() } else { theme::FG_DIM() };
     let layout = layout_option(ui, index, label, description, text_color, width);
@@ -174,5 +174,5 @@ pub(super) fn show_question_option(
         }
     }
 
-    enabled && response.clicked()
+    (enabled && response.clicked(), rect)
 }

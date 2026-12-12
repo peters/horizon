@@ -175,6 +175,8 @@ fn plan_dock(ui: &Ui, panel: &Panel, composer: &mut ComposerWidgetState, state: 
             file_drop_hovered: state.file_drop_hovered,
             field_text,
             outer_margin: COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN,
+            // The docked composer shows no card.
+            card_open: false,
         },
     );
     let reserved_h = clamp_reserved_composer_height(

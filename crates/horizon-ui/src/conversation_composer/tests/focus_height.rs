@@ -380,6 +380,7 @@ pub(super) fn run_split_frame_with(
                         file_drop_hovered: props.file_drop_hovered,
                         field_text: props.field_text,
                         outer_margin: TOP_GAP + BOTTOM_MARGIN,
+                        card_open: props.card_open(),
                     },
                 );
                 let reserved_h = (planned.predicted_composer_height + TOP_GAP + BOTTOM_MARGIN).min(body.height());
