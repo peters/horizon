@@ -116,6 +116,7 @@ fn plan_and_paint_use_same_field_text_within_a_frame() {
                             composer_width: ui.available_width(),
                             file_drop_hovered: false,
                             field_text: planned_ft,
+                            outer_margin: 0.0,
                         },
                     );
                     props.frame_layout = Some(planned);
@@ -187,6 +188,7 @@ fn short_panel_140pt_keeps_action_row_in_view_at_18pt_body() {
                             composer_width: body_rect.width(),
                             file_drop_hovered: false,
                             field_text,
+                            outer_margin: 0.0,
                         },
                     );
                     let short_h = short_panel_composer_height(body_rect.height(), field_text.line_height);

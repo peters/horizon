@@ -836,6 +836,47 @@ fn codex_interrupted_notice_in_tail_matches_full_build() {
     );
 }
 
+#[test]
+fn codex_wrapped_program_rows_in_tail_match_full_build() {
+    let mut lines: Vec<TerminalLine> = Vec::new();
+    for t in 0..12usize {
+        lines.push(TerminalLine::from_raw(&format!("› Codex prompt {t}")));
+        lines.push(TerminalLine::from_raw(""));
+        lines.push(TerminalLine::from_raw(&format!("• Codex reply {t} completed.")));
+        lines.push(TerminalLine::from_raw(""));
+    }
+    for row in [
+        ">> Code review started: changes against the base",
+        "branch of the tide table <<",
+        "",
+        "• The review found no fault.",
+        "",
+        "<< Code review finished >>",
+        "",
+        "› Follow-up prompt",
+        "",
+        "■ Conversation interrupted - tell the model what to do",
+        "  differently. Something went wrong? Hit `/feedback` to",
+        "  report the issue.",
+        "",
+        "› Next prompt",
+        "",
+        "• Codex reply to the next prompt.",
+        "",
+        "  gpt-5.4 high · 95% left · /home/demo/tide-pool",
+    ] {
+        lines.push(TerminalLine::from_raw(row));
+    }
+
+    let input = TerminalLines { base_line: 0, lines };
+    let lengths: Vec<usize> = (1..=input.lines.len()).collect();
+    let stats = replay_with_lengths("codex_wrapped_program_rows", AgentKind::Codex, &input, &lengths);
+    assert!(
+        stats.incremental_hits > 0,
+        "expected incremental hits on a Codex transcript with wrapped program rows"
+    );
+}
+
 fn run_sliding_window_2000_lines(steps: usize) -> (usize, usize, Vec<f64>, Vec<f64>) {
     use horizon_conversation::reader::ReaderLimits;
     use std::time::Instant;
