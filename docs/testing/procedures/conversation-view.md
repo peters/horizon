@@ -1321,7 +1321,7 @@ board for the run before and the run after.
   out prose or shifting the reading position. Open the why sheet and click
   `Go to the message`. Result: the message stops with the same small gap below
   the why strip.
-- **CV-103** Use an agent stand-in that records each byte that it receives.
+- **CV-107** Use an agent stand-in that records each byte that it receives.
   Open its panel in Conversation view, click the field and type `har`. Make
   the stand-in enter the alternate screen, then type `bor` and more keys.
   Result: the panel shows the terminal, the field stays at the bottom with the

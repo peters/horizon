@@ -84,7 +84,7 @@ key binding; you can bind a key in **Settings > Shortcuts**.
   `first_key_in_the_fallback_frame_goes_to_the_empty_composer`,
   `conversation_tab_after_a_terminal_tab_shows_the_hidden_composer_again`,
   `fallback_without_draft_or_typing_gives_the_keys_to_the_terminal` and step
-  CV-103 of the procedure.
+  CV-107 of the procedure.
 
 ### 2. One reader crate, at the home workstation
 

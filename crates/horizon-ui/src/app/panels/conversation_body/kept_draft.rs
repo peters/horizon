@@ -180,6 +180,8 @@ fn plan_dock(ui: &Ui, panel: &Panel, composer: &mut ComposerWidgetState, state: 
         planned_layout.predicted_composer_height + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN,
         body_rect.height(),
         field_text.line_height,
+        // The kept composer shows no choice card.
+        false,
     );
     let split_y = (body_rect.max.y - reserved_h).max(body_rect.min.y);
     let notice_top = (split_y - NOTICE_HEIGHT).max(body_rect.min.y);
