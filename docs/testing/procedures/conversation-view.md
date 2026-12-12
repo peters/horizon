@@ -518,6 +518,13 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-26** Select text from one block into the next and copy it. Click
   **Copy** on a code block. Result: the clipboard has the selected text, then
   the code only.
+  Click the empty composer field. Then, without a click in the transcript,
+  drag across two paragraphs of an agent answer and press the copy shortcut
+  (`Ctrl+C` on Linux, `Command+C` on macOS). Result: the clipboard has the
+  selected text and the agent gets no key. Click the empty composer field
+  again, so that no text is selected, and press `Ctrl+C`. Result: the agent
+  gets the interrupt key. Do the same steps on an away panel. Result: the
+  same.
 - **CV-27** Click an `https` link. Result: it opens. Make the agent print a
   `file:` link and a `javascript:` link. Result: they are plain text.
 - **CV-27a** Display a colored OSC 8 `https` link inside parentheses, for

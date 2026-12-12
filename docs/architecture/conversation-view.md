@@ -1114,6 +1114,16 @@ The conversation view has a text field below the conversation.
   text in the field, plain `Esc` cancels or closes it and keeps the draft.
   While the agent is idle with text in the field, plain `Esc` does nothing and
   writes zero bytes.
+- Selected text owns the copy shortcut. While text is selected in the
+  transcript or in the field, the copy shortcut copies that text and Horizon
+  writes zero bytes to the agent. This rule applies when the field has
+  keyboard focus and is empty, and it is the same on a local panel and an
+  away panel. On Linux the copy shortcut is `Ctrl+C`, so `Ctrl+C` interrupts
+  the agent only when no text is selected. On macOS the copy shortcut is
+  `Command+C`, and `Ctrl+C` stays an agent key. A click outside the selected
+  text clears the selection. The check is
+  `copy_shortcut_copies_transcript_selection_and_writes_nothing_while_composer_has_focus`
+  and step CV-26 of the procedure.
 - While the composer of a focused agent panel has focus and the Horizon window
   is focused, Horizon reports the panel terminal as focused once on focus
   entry and emits zero repeated `ESC[O` / `ESC[I` focus bytes across frames.
