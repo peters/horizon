@@ -708,7 +708,7 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   render styled spans (`https`-only link
   filtering), quiet trailing agent lane rows, syntax-colored unwrapped code blocks, horizontally scrollable
   tables, person bubbles, lists, quotes, tool runs, question cards, decoded
-  image embeds, compact failure states, unknown-kind chips, and the
+  image embeds, failure states in the reserved box, unknown-kind chips, and the
   budget-bounded, fixed-point GPU texture cache (`ConversationImageCache`) via
   `EmbedPainter`. `why_strip/` (`mod.rs`, `layout.rs`, `paint.rs`, `plan.rs`,
   `started_with.rs`, `why_strip_tests.rs`, `plan_tests.rs`, and

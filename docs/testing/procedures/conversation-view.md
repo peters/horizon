@@ -967,10 +967,16 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   file exists, then create that PNG on disk and trigger a document update (or
   wait 2 to 30 seconds on an active frame). Also test a refused path outside
   allowed sources. Run this task in dark and light themes. Result: the missing
-  path first shows `Image unavailable` without **Open**. After creation, the
-  picture loads off the UI thread, replaces `Image unavailable` at the correct
-  aspect ratio with its dimensions and **Open**, and the text below does not
-  jump. The refused path stays on `Image unavailable` and does not re-check.
+  path first shows `Image unavailable` without **Open**, in a box that has the
+  same height as the loading placeholder. After creation, the picture loads
+  off the UI thread, replaces `Image unavailable` in the same box at the
+  correct aspect ratio with its dimensions and **Open**, and the text below
+  does not jump. Record the screen Y coordinate of the text line below the
+  picture in each state (loading, `Image unavailable`, picture). The
+  coordinate must be the same in each state. Then scroll the picture fully out
+  of view and back. Result: the picture has the box of its size, and the lines
+  that were in view while it was out of view did not move. The refused path
+  stays on `Image unavailable` and does not re-check.
 - **CV-41** Scroll a conversation with 30 images. Result: no frame above the
   frame budget in the trace, and the texture memory stays below the budget.
 - **CV-42** Ask the agent to name a file of a kind without a drawer. Result: a
@@ -1044,7 +1050,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      transient retries (`home is busy`), refused backend submit (`request
      refused`), home without `conversation-pictures-v1` (`home does not send
      pictures`), and unready stream (`stream not ready`).
-     Result: each card renders as a compact failed row with its typed reason
+     Result: each card shows its typed reason in the reserved box of the picture
      (never a bare static placeholder), requests zero repaints at rest, and is
      replaced when a later request succeeds (new stream or scroll back into
      view).
@@ -1075,18 +1081,20 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   5. On a local panel, show a picture with a name of 120 characters whose file
      is not a valid picture (`DecodeError`). Set the panel width to
      approximately 380 pt.
-     Result: the failed row is fully in the panel. The name is on one line and
-     ends with an ellipsis. The text `Could not decode image` and **Open** are
-     fully in the card, in that sequence after the name.
+     Result: the failed card is fully in the panel and has the height of the
+     loading placeholder. The text `Could not decode image` is in the middle of
+     the card. In the caption bar, the name is on one line and ends with an
+     ellipsis, and **Open** is fully in the card after the name.
   6. On a local panel, write only the first half of a PNG file, and show it as
      a picture. Do not change the document and let the time advance.
      Result: the failed row shows `Could not decode image`. The cache sends no
      new request and requests zero repaints at rest.
      Then write the complete file and let the document revision advance one
      time (for example with a new reply).
-     Result: the picture replaces the failed row. A file that stays corrupt
-     gets at most one request for each new revision, within the per-picture
-     rate limit, and keeps the failed row with no change of the layout.
+     Result: the picture replaces the failure text in the same box. A file
+     that stays corrupt gets at most one request for each new revision, within
+     the per-picture rate limit, and keeps the failed card with no change of
+     the layout.
 
 ### 6.6 Performance
 

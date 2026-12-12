@@ -41,8 +41,9 @@
 //! | `RetryingDecode`, `DecodeFailed` | any | Failure tile (`DecodeError`) |
 //! | `Failed(f)` | any | Failure tile (`f`) |
 //!
-//! The box of a placeholder or a picture comes from `ImageEntry::known_size`, or from the valid
-//! dimensions of the embed if the entry has no size. With no size, the box has the default height.
+//! The box of a row in each painted state comes from `ImageEntry::box_size`: the size of the
+//! entry, or the valid dimensions of the embed. With no size, the row has the standard box. A
+//! failure tile has the same box. See [`super::standard_box`] for a size that arrives late.
 //! For a remote panel, the backend sets `known_size` only from the box source of the content
 //! state of the entry (`horizon_core::sync::AwayPictureContent::box_source`).
 //!
@@ -105,7 +106,7 @@ use super::super::image_budget::MAX_REDECODES_PER_IMAGE_PER_WINDOW;
 
 /// A transient failure asks for its own repaint at the retry time only this
 /// many times in sequence. Once reached, requests stop and the card paints the
-/// compact failed row with a typed reason instead of a bare resting placeholder.
+/// failed state in its reserved box with a typed reason instead of a bare resting placeholder.
 pub const MAX_SELF_SCHEDULED_TRANSIENT_RETRIES: u8 = 6;
 
 /// Maximum number of re-probes in sequence that the end of a wait starts for a
@@ -123,7 +124,7 @@ pub const LOADING_MIN_VISIBLE_SECS: f64 = 0.250;
 
 /// Floating-point tolerance (1 microsecond) so stepped-clock boundary checks at
 /// exact `started_at + 0.120` or `shown_at + 0.250` never miss by `1e-16` s.
-const GATE_TIME_EPSILON_SECS: f64 = 1e-6;
+pub(super) const GATE_TIME_EPSILON_SECS: f64 = 1e-6;
 
 /// Output of advancing [`PlaceholderLoadingGate`] for one visible frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -674,7 +675,7 @@ pub(super) enum EntryJobState {
         missing_retries: u8,
     },
     /// Backend refused to start a request with no other in-flight job to wake
-    /// it. Paints a compact failed row with `failure` at rest and retries on a
+    /// it. Paints the failed state with `failure` at rest and retries on a
     /// new document revision, reconnect wake, or scroll back into view.
     SubmitRefused {
         failure: ImageLoadFailure,
@@ -694,7 +695,9 @@ pub(super) enum EntryJobState {
 }
 
 pub(super) struct ImageEntry {
+    /// The size of the picture file. Set it only with [`ImageEntry::learn_size`].
     pub(super) known_size: Option<[u32; 2]>,
+    pub(super) standard_box: super::standard_box::StandardBox,
     pub(super) byte_len: Option<u64>,
     pub(super) uploaded: Option<UploadedTexture>,
     pub(super) job: EntryJobState,
@@ -709,6 +712,7 @@ impl ImageEntry {
     pub(super) const fn new(known_size: Option<[u32; 2]>, job: EntryJobState, frame: u64) -> Self {
         Self {
             known_size,
+            standard_box: super::standard_box::StandardBox::NotShown,
             byte_len: None,
             uploaded: None,
             job,
@@ -826,8 +830,9 @@ impl ImageEntry {
         frame_time_secs: f64,
         reduced_motion: bool,
     ) -> ImageEmbedPaintState {
-        let box_size = self.known_size.or(hint_size);
-        let dims = if box_size.is_some() {
+        let file_size = self.known_size.or(hint_size);
+        let box_size = self.box_size(hint_size);
+        let dims = if file_size.is_some() {
             PictureDimensions::Known
         } else {
             PictureDimensions::Unknown
@@ -846,10 +851,11 @@ impl ImageEntry {
             },
             PictureVisual::Ready(texture_id) => ImageEmbedPaintState::Ready {
                 texture_id,
-                file_size: box_size.unwrap_or([1, 1]),
+                file_size: file_size.unwrap_or([1, 1]),
                 byte_len: self.byte_len,
+                standard_box: box_size.is_none() && file_size.is_some(),
             },
-            PictureVisual::Failed(failure) => ImageEmbedPaintState::Failed(failure),
+            PictureVisual::Failed(failure) => ImageEmbedPaintState::Failed { failure, box_size },
         }
     }
 

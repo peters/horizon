@@ -277,7 +277,7 @@ impl Rig {
         match self.cache.paint_state_for_embed(embed) {
             ImageEmbedPaintState::Placeholder { known_size, .. } => Painted::Placeholder(known_size),
             ImageEmbedPaintState::Ready { file_size, .. } => Painted::Picture(file_size),
-            ImageEmbedPaintState::Failed(failure) => Painted::Tile(failure),
+            ImageEmbedPaintState::Failed { failure, .. } => Painted::Tile(failure),
         }
     }
 }
@@ -700,7 +700,9 @@ fn phase_table_refetch_forget_and_box_size_cells() {
         assert_eq!(rig.phase(&embed), Phase::Idle, "Refetch in {start:?}");
         assert!(!rig.has_texture(&embed));
         assert_eq!(rig.cache.known_size(&embed.asset), Some(NEW_STAMP));
-        assert_eq!(rig.painted(&embed), Painted::Placeholder(Some(NEW_STAMP)));
+        // A row that showed the standard box keeps it; each other row has the box of the size.
+        let kept = rig.cache.keeps_standard_box(&embed.asset);
+        assert_eq!(rig.painted(&embed), Painted::Placeholder((!kept).then_some(NEW_STAMP)));
         assert_eq!(rig.sends(), sends, "Refetch sends nothing before the entry is visible");
         assert_eq!(rig.cancels(), cancels + usize::from(is_in_flight(start)));
 

@@ -351,7 +351,7 @@ fn anchor_exact_zero_px_on_picture_decode_and_failure_above_viewport() {
     let y_probe_n1 = find_text_y(&probe_n1.shapes, &tag).expect("anchor visible in N+1");
     assert_exact_y(y_probe_n1, y_probe_n, "image header probe frame N+1");
 
-    // 2. Picture fails to load -> collapses from tall box to compact failure row.
+    // 2. Picture fails to load -> the failed state keeps the reserved box.
     outcomes
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -362,10 +362,10 @@ fn anchor_exact_zero_px_on_picture_decode_and_failure_above_viewport() {
         });
     let fail_n = capture_frame(&ctx, &mut clock, size, &mut view, &doc, options, &mut cache);
     let y_fail_n = find_text_y(&fail_n.shapes, &tag).expect("anchor visible after image failure");
-    assert_exact_y(y_fail_n, y_prev, "image failure shrink above viewport frame N");
+    assert_exact_y(y_fail_n, y_prev, "image failure above viewport frame N");
     let fail_n1 = capture_frame(&ctx, &mut clock, size, &mut view, &doc, options, &mut cache);
     let y_fail_n1 = find_text_y(&fail_n1.shapes, &tag).expect("anchor visible in N+1");
-    assert_exact_y(y_fail_n1, y_fail_n, "image failure shrink frame N+1");
+    assert_exact_y(y_fail_n1, y_fail_n, "image failure frame N+1");
 
     // Part B: custom EmbedPainter without `measure_embed_height` grows +120 px above viewport
     // -> M2 `request_discard` corrects in the exact same frame.
