@@ -1,11 +1,15 @@
 //! Conversation text size tool in row 2 of the panel head and its stop menu.
 
+use std::sync::Arc;
+
 use egui::{
-    Color32, CornerRadius, CursorIcon, FontId, Frame, Key, Modifiers, Painter, Popup, PopupAnchor, PopupCloseBehavior,
-    Pos2, Rect, Role, Sense, Stroke, Style, Ui, Vec2, WidgetInfo, pos2,
+    Align, Color32, CornerRadius, CursorIcon, FontId, Frame, Galley, Id, Key, Modifiers, Painter, Popup,
+    PopupCloseBehavior, PopupKind, Pos2, Rect, Role, ScrollArea, Sense, Stroke, Ui, UiKind, UiStackInfo, Vec2,
+    WidgetInfo, pos2, vec2,
 };
 use horizon_core::{ConversationTextSize, PanelId};
 
+use crate::conversation_composer::popup_place::{POPUP_WINDOW_MARGIN, place_popup};
 use crate::conversation_view::style::{AUTO_BODY_MAX, AUTO_BODY_MIN, muted_text, text_layout};
 use crate::theme;
 
@@ -18,6 +22,10 @@ const MENU_WIDTH: f32 = 232.0;
 const MENU_MIN_OUTER_WIDTH: f32 = 120.0;
 const MENU_PANEL_MARGIN: f32 = 4.0;
 const MENU_ROW_HEIGHT: f32 = 28.0;
+const MENU_ROW_GAP: f32 = 2.0;
+const MENU_SEPARATOR_PAD: f32 = 4.0;
+const MENU_SEPARATOR_HEIGHT: f32 = 1.0;
+const MENU_HELP_PAD_Y: f32 = 2.0;
 const MENU_CHECK_WIDTH: f32 = 16.0;
 const MENU_CHECK_GAP: f32 = 6.0;
 const MENU_ROW_PAD_X: f32 = 8.0;
@@ -80,13 +88,13 @@ impl TextSizeLabelWidthCache {
 /// computes `text_layout` once instead of every frame.
 #[derive(Clone, Debug)]
 pub(in crate::app) struct OpenTextSizeMenu {
-    panel_id: PanelId,
+    id: Id,
     view_width_bits: u32,
     stop_size_labels: [String; ConversationTextSize::STOPS.len()],
 }
 
 impl OpenTextSizeMenu {
-    fn for_view(panel_id: PanelId, view_width: f32) -> Self {
+    fn for_view(id: Id, view_width: f32) -> Self {
         let stop_size_labels = std::array::from_fn(|index| {
             let percent = ConversationTextSize::STOPS[index];
             let size = ConversationTextSize::from_percent(percent);
@@ -98,14 +106,18 @@ impl OpenTextSizeMenu {
             }
         });
         Self {
-            panel_id,
+            id,
             view_width_bits: view_width.to_bits(),
             stop_size_labels,
         }
     }
 
-    fn matches(&self, panel_id: PanelId, view_width: f32) -> bool {
-        self.panel_id == panel_id && self.view_width_bits == view_width.to_bits()
+    fn matches(&self, id: Id, view_width: f32) -> bool {
+        self.id == id && self.view_width_bits == view_width.to_bits()
+    }
+
+    pub(in crate::app) fn contains_pointer(&self, ctx: &egui::Context, pos: Pos2) -> bool {
+        Popup::is_id_open(ctx, self.id) && ctx.layer_id_at(pos).is_some_and(|layer| layer.id == self.id)
     }
 }
 
@@ -178,7 +190,7 @@ fn format_auto_range() -> String {
 }
 
 /// Renders the Text size tool in row 2 of the panel head and, when open, its
-/// eight-stop menu below the tool.
+/// eight-stop menu in the top layer.
 pub(in crate::app) fn show_text_size_tool(
     ui: &mut Ui,
     input: TextSizeToolInput,
@@ -244,17 +256,17 @@ pub(in crate::app) fn show_text_size_tool(
     if !escape_consumed && (was_open || (input.interactive && response.clicked())) {
         let needs_rebuild = !open_menu
             .as_ref()
-            .is_some_and(|existing| existing.matches(input.panel_id, input.view_width));
+            .is_some_and(|existing| existing.matches(menu_id, input.view_width));
         if needs_rebuild {
-            *open_menu = Some(OpenTextSizeMenu::for_view(input.panel_id, input.view_width));
+            *open_menu = Some(OpenTextSizeMenu::for_view(menu_id, input.view_width));
         }
         if let Some(menu_cache) = open_menu.as_ref() {
-            selected = show_text_size_menu(ui, &response, menu_id, input, &menu_cache.stop_size_labels);
+            selected = show_text_size_menu(ui, &response, input, menu_cache, was_open);
         }
-        if !Popup::is_id_open(ui.ctx(), menu_id) && open_menu.as_ref().is_some_and(|m| m.panel_id == input.panel_id) {
+        if !Popup::is_id_open(ui.ctx(), menu_id) && open_menu.as_ref().is_some_and(|m| m.id == menu_id) {
             *open_menu = None;
         }
-    } else if open_menu.as_ref().is_some_and(|m| m.panel_id == input.panel_id) {
+    } else if open_menu.as_ref().is_some_and(|m| m.id == menu_id) {
         *open_menu = None;
     }
 
@@ -318,157 +330,208 @@ fn paint_check_mark(painter: &Painter, rect: Rect, color: Color32) {
     painter.line_segment([p2, p3], stroke);
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
 struct TextSizeMenuGeometry {
     outer_width: f32,
     content_width: f32,
     pos: Pos2,
+    height_limit: Option<f32>,
+    help: Arc<Galley>,
 }
 
-fn text_size_menu_frame(style: &Style) -> Frame {
-    Frame::popup(style)
-}
-
-fn text_size_menu_geometry(tool_rect: Rect, panel_rect: Rect, frame: &Frame) -> TextSizeMenuGeometry {
-    let frame_extra_x = frame.total_margin().sum().x;
+fn text_size_menu_geometry(painter: &Painter, tool_rect: Rect, panel_rect: Rect, frame: Frame) -> TextSizeMenuGeometry {
+    let window = painter.ctx().content_rect();
+    let frame_extra = frame.total_margin().sum();
     let max_panel_width = (panel_rect.width() - MENU_PANEL_MARGIN * 2.0).max(MENU_MIN_OUTER_WIDTH);
-    let outer_width = MENU_WIDTH.min(max_panel_width);
-    let content_width = (outer_width - frame_extra_x).max(1.0);
-    let min_x = panel_rect.min.x + MENU_PANEL_MARGIN;
-    let max_x = (panel_rect.max.x - MENU_PANEL_MARGIN - outer_width).max(min_x);
-    let menu_x = (tool_rect.max.x - outer_width).clamp(min_x, max_x);
-    let menu_y = tool_rect.max.y + MENU_PANEL_MARGIN;
+    let max_window_width = (window.width() - POPUP_WINDOW_MARGIN * 2.0).max(1.0);
+    let outer_width = MENU_WIDTH.min(max_panel_width).min(max_window_width);
+    let content_width = (outer_width - frame_extra.x).max(1.0);
+    let min_x = panel_rect.left() + MENU_PANEL_MARGIN;
+    let max_x = (panel_rect.right() - MENU_PANEL_MARGIN - outer_width).max(min_x);
+    let menu_x = (tool_rect.right() - outer_width).clamp(min_x, max_x);
+    // place_popup aligns left edges. Keep the tool's right alignment within the panel first.
+    let anchor = Rect::from_min_size(pos2(menu_x, tool_rect.top()), vec2(outer_width, tool_rect.height()));
+
+    let help = painter.layout(
+        MENU_HELP_TEXT.to_owned(),
+        FontId::proportional(MENU_HELP_FONT_SIZE),
+        muted_text(theme::current_theme()),
+        (content_width - MENU_ROW_PAD_X * 2.0).max(1.0),
+    );
+    let rows: f32 = ConversationTextSize::STOPS
+        .iter()
+        .map(|_| MENU_ROW_HEIGHT + MENU_ROW_GAP)
+        .sum();
+    let separator = MENU_SEPARATOR_HEIGHT + 2.0 * MENU_SEPARATOR_PAD + MENU_ROW_GAP;
+    let full_height = frame_extra.y + rows + separator + help.size().y + 2.0 * MENU_HELP_PAD_Y;
+    let place = place_popup(anchor, vec2(outer_width, full_height), window);
     TextSizeMenuGeometry {
         outer_width,
         content_width,
-        pos: pos2(menu_x, menu_y),
+        pos: place.pos,
+        height_limit: (place.height < full_height).then_some((place.height - frame_extra.y).max(0.0)),
+        help,
     }
 }
 
 fn show_text_size_menu(
-    ui: &mut Ui,
+    ui: &Ui,
     button_response: &egui::Response,
-    menu_id: egui::Id,
     input: TextSizeToolInput,
-    stop_size_labels: &[String; ConversationTextSize::STOPS.len()],
+    menu: &OpenTextSizeMenu,
+    was_open: bool,
 ) -> Option<ConversationTextSize> {
     let to_global = ui.ctx().layer_transform_to_global(ui.layer_id());
     let tool_screen = to_global.map_or(input.rect, |t| t * input.rect);
     let panel_screen = to_global.map_or(input.panel_rect, |t| t * input.panel_rect);
+    let frame = Frame::popup(ui.style());
+    let geometry = text_size_menu_geometry(ui.painter(), tool_screen, panel_screen, frame);
+    // A reopen can follow dismissal in the very next frame. Tell egui that the
+    // opening click belongs to this menu even if it still has the previous area.
+    let command = button_response
+        .clicked()
+        .then_some(egui::SetOpenCommand::Bool(!was_open));
 
-    let frame = text_size_menu_frame(ui.style());
-    let geometry = text_size_menu_geometry(tool_screen, panel_screen, &frame);
-    let content_width = geometry.content_width;
-
-    let mut chosen = None;
-    let popup = Popup::menu(button_response)
-        .id(menu_id)
+    // A focused panel already uses Foreground. Keep menu semantics on the higher layer
+    // and do not let egui choose a second placement from the previous frame's size.
+    Popup::menu(button_response)
+        .kind(PopupKind::Tooltip)
+        .info(UiStackInfo::new(UiKind::Menu))
+        .id(menu.id)
+        .open_memory(command)
+        .sizing_pass(!was_open)
         .frame(frame)
-        .anchor(PopupAnchor::Position(geometry.pos))
+        .at_position(geometry.pos)
+        .align_alternatives(&[])
         .width(geometry.outer_width)
-        .close_behavior(PopupCloseBehavior::CloseOnClickOutside);
-
-    popup.show(|ui| {
-        ui.set_width(content_width);
-        ui.spacing_mut().item_spacing.y = 2.0;
-
-        for (index, &percent) in ConversationTextSize::STOPS.iter().enumerate() {
-            let stop = ConversationTextSize::from_percent(percent);
-            let is_current = stop == input.current;
-            let (row_rect, row_resp) =
-                ui.allocate_exact_size(Vec2::new(content_width, MENU_ROW_HEIGHT), Sense::click());
-            let hovered = row_resp.hovered();
-            if is_current {
-                ui.painter().rect_filled(
-                    row_rect,
-                    CornerRadius::same(5),
-                    theme::blend(theme::BG_ELEVATED(), theme::ACCENT(), 0.16),
-                );
-            } else if hovered {
-                ui.painter().rect_filled(
-                    row_rect,
-                    CornerRadius::same(5),
-                    theme::blend(theme::BG_ELEVATED(), theme::FG(), 0.08),
-                );
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.set_width(geometry.content_width);
+            ui.spacing_mut().item_spacing.y = MENU_ROW_GAP;
+            if let Some(limit) = geometry.height_limit {
+                ui.set_height(limit);
+                ScrollArea::vertical()
+                    .min_scrolled_height(0.0)
+                    .max_height(limit)
+                    .animated(false)
+                    .show(ui, |ui| {
+                        show_menu_contents(
+                            ui,
+                            input.current,
+                            &menu.stop_size_labels,
+                            geometry.help,
+                            ui.is_sizing_pass(),
+                        )
+                    })
+                    .inner
+            } else {
+                show_menu_contents(ui, input.current, &menu.stop_size_labels, geometry.help, false)
             }
-            if hovered {
-                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-            }
+        })?
+        .inner
+}
 
-            let check_rect = Rect::from_min_size(
-                pos2(row_rect.min.x + MENU_ROW_PAD_X, row_rect.min.y),
-                Vec2::new(MENU_CHECK_WIDTH, row_rect.height()),
+fn show_menu_contents(
+    ui: &mut Ui,
+    current: ConversationTextSize,
+    stop_size_labels: &[String; ConversationTextSize::STOPS.len()],
+    help: Arc<Galley>,
+    reveal_current: bool,
+) -> Option<ConversationTextSize> {
+    let mut chosen = None;
+    let content_width = ui.available_width();
+    for (index, &percent) in ConversationTextSize::STOPS.iter().enumerate() {
+        let stop = ConversationTextSize::from_percent(percent);
+        let is_current = stop == current;
+        let (row_rect, row_resp) = ui.allocate_exact_size(Vec2::new(content_width, MENU_ROW_HEIGHT), Sense::click());
+        if is_current && reveal_current {
+            row_resp.scroll_to_me(Some(Align::Center));
+        }
+        let hovered = row_resp.hovered();
+        if is_current {
+            ui.painter().rect_filled(
+                row_rect,
+                CornerRadius::same(5),
+                theme::blend(theme::BG_ELEVATED(), theme::ACCENT(), 0.16),
             );
-            if is_current {
-                paint_check_mark(ui.painter(), check_rect, theme::ACCENT());
-            }
-
-            let label_galley = ui.painter().layout_no_wrap(
-                text_size_label(stop).to_owned(),
-                FontId::proportional(TOOL_FONT_SIZE),
-                theme::FG(),
+        } else if hovered {
+            ui.painter().rect_filled(
+                row_rect,
+                CornerRadius::same(5),
+                theme::blend(theme::BG_ELEVATED(), theme::FG(), 0.08),
             );
-            let label_pos = pos2(
-                check_rect.max.x + MENU_CHECK_GAP,
-                row_rect.center().y - label_galley.size().y * 0.5,
-            );
-            ui.painter().galley(label_pos, label_galley, Color32::TRANSPARENT);
-
-            let size_galley = ui.painter().layout_no_wrap(
-                stop_size_labels[index].clone(),
-                FontId::monospace(MENU_SIZE_FONT_SIZE),
-                theme::FG_DIM(),
-            );
-            let size_pos = pos2(
-                row_rect.max.x - MENU_ROW_PAD_X - size_galley.size().x,
-                row_rect.center().y - size_galley.size().y * 0.5,
-            );
-            ui.painter().galley(size_pos, size_galley, Color32::TRANSPARENT);
-
-            if row_resp.clicked() {
-                chosen = Some(stop);
-                ui.close();
-            }
+        }
+        if hovered {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
 
-        ui.add_space(4.0);
-        let (sep_rect, _) = ui.allocate_exact_size(Vec2::new(content_width, 1.0), Sense::hover());
-        ui.painter().rect_filled(sep_rect, 0.0, theme::BORDER_SUBTLE());
-        ui.add_space(4.0);
-
-        let help_color = muted_text(theme::current_theme());
-        let help_wrap = (content_width - MENU_ROW_PAD_X * 2.0).max(80.0);
-        let help_galley = ui.painter().layout(
-            MENU_HELP_TEXT.to_owned(),
-            FontId::proportional(MENU_HELP_FONT_SIZE),
-            help_color,
-            help_wrap,
+        let check_rect = Rect::from_min_size(
+            pos2(row_rect.min.x + MENU_ROW_PAD_X, row_rect.min.y),
+            Vec2::new(MENU_CHECK_WIDTH, row_rect.height()),
         );
-        let (help_rect, _) =
-            ui.allocate_exact_size(Vec2::new(content_width, help_galley.size().y + 4.0), Sense::hover());
-        ui.painter().galley(
-            pos2(help_rect.min.x + MENU_ROW_PAD_X, help_rect.min.y + 2.0),
-            help_galley,
-            Color32::TRANSPARENT,
-        );
-    });
+        if is_current {
+            paint_check_mark(ui.painter(), check_rect, theme::ACCENT());
+        }
 
+        let label_galley = ui.painter().layout_no_wrap(
+            text_size_label(stop).to_owned(),
+            FontId::proportional(TOOL_FONT_SIZE),
+            theme::FG(),
+        );
+        let label_pos = pos2(
+            check_rect.max.x + MENU_CHECK_GAP,
+            row_rect.center().y - label_galley.size().y * 0.5,
+        );
+        ui.painter().galley(label_pos, label_galley, Color32::TRANSPARENT);
+
+        let size_galley = ui.painter().layout_no_wrap(
+            stop_size_labels[index].clone(),
+            FontId::monospace(MENU_SIZE_FONT_SIZE),
+            theme::FG_DIM(),
+        );
+        let size_pos = pos2(
+            row_rect.max.x - MENU_ROW_PAD_X - size_galley.size().x,
+            row_rect.center().y - size_galley.size().y * 0.5,
+        );
+        ui.painter().galley(size_pos, size_galley, Color32::TRANSPARENT);
+
+        if row_resp.clicked() {
+            chosen = Some(stop);
+            ui.close();
+        }
+    }
+
+    ui.add_space(MENU_SEPARATOR_PAD);
+    let (sep_rect, _) = ui.allocate_exact_size(vec2(content_width, MENU_SEPARATOR_HEIGHT), Sense::hover());
+    ui.painter().rect_filled(sep_rect, 0.0, theme::BORDER_SUBTLE());
+    ui.add_space(MENU_SEPARATOR_PAD);
+
+    let (help_rect, _) = ui.allocate_exact_size(
+        vec2(content_width, help.size().y + 2.0 * MENU_HELP_PAD_Y),
+        Sense::hover(),
+    );
+    ui.painter().galley(
+        help_rect.min + vec2(MENU_ROW_PAD_X, MENU_HELP_PAD_Y),
+        help,
+        Color32::TRANSPARENT,
+    );
     chosen
 }
 
 #[cfg(test)]
 mod tests {
-    use egui::{CentralPanel, Context, Popup, RawInput, Rect, Vec2, pos2};
-    use horizon_core::{ConversationTextSize, PanelId};
+    mod popup;
 
-    use super::{
-        MENU_PANEL_MARGIN, MENU_WIDTH, OpenTextSizeMenu, TextSizeToolInput, format_auto_range, format_points,
-        show_text_size_tool, text_size_label, text_size_menu_frame, text_size_menu_geometry,
-    };
+    use egui::{Rect, Vec2, pos2};
+    use horizon_core::ConversationTextSize;
+
+    use popup::render_open_menu_outer_rect;
+
+    use super::{MENU_PANEL_MARGIN, MENU_WIDTH, OpenTextSizeMenu, format_auto_range, format_points, text_size_label};
+    use crate::conversation_composer::popup_place::POPUP_ANCHOR_GAP;
 
     #[test]
     fn stop_labels_at_936_pt_match_design_table() {
-        let menu = OpenTextSizeMenu::for_view(PanelId(1), 936.0);
+        let menu = OpenTextSizeMenu::for_view(egui::Id::unique("menu"), 936.0);
         let expected = [
             "14.5 pt",
             "16 pt",
@@ -497,52 +560,6 @@ mod tests {
         assert_eq!(format_points(22.5), "22.5 pt");
     }
 
-    fn render_open_menu_outer_rect(panel_rect: Rect, tool_rect: Rect) -> Rect {
-        let ctx = Context::default();
-        let mut open_menu = None;
-        let panel_id = PanelId(42);
-        let raw_input = RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), Vec2::new(1400.0, 1000.0))),
-            ..Default::default()
-        };
-
-        let mut menu_id = None;
-        let mut run_frame = |open_now: bool| {
-            let mut popup_rect = None;
-            let mut output = ctx.run_ui(raw_input.clone(), |ui| {
-                CentralPanel::default().show(ui, |ui| {
-                    let id = ui.make_persistent_id(("panel_text_size_menu", panel_id.0));
-                    menu_id = Some(id);
-                    if open_now {
-                        Popup::open_id(ui.ctx(), id);
-                    }
-                    let _ = show_text_size_tool(
-                        ui,
-                        TextSizeToolInput {
-                            panel_id,
-                            rect: tool_rect,
-                            panel_rect,
-                            view_width: panel_rect.width() - 16.0,
-                            show_word: panel_rect.width() >= 420.0,
-                            current: ConversationTextSize::AUTO,
-                            boost: 1.0,
-                            interactive: true,
-                        },
-                        &mut open_menu,
-                    );
-                    popup_rect = ui.ctx().memory(|m| m.area_rect(id));
-                });
-            });
-            output.textures_delta.clear();
-            popup_rect
-        };
-
-        // Pass 1 opens the popup (sizing pass); pass 2 settles the final outer rect.
-        let _ = run_frame(true);
-        let rect = run_frame(false);
-        rect.expect("open text size menu should have a painted area rect")
-    }
-
     #[test]
     fn menu_outer_rect_is_232_pt_right_aligned_and_clamped_with_4_pt_margin() {
         // 1. Standard 952 pt panel: tool right edge at 1062, plenty of room on left.
@@ -551,15 +568,7 @@ mod tests {
 
         let expected_min_x = tool_rect.max.x - MENU_WIDTH;
         let expected_max_x = tool_rect.max.x;
-        let expected_min_y = tool_rect.max.y + MENU_PANEL_MARGIN;
-
-        let style = egui::Style::default();
-        let frame = text_size_menu_frame(&style);
-        let geom = text_size_menu_geometry(tool_rect, panel_rect, &frame);
-        let geom_outer_max_x = geom.pos.x + geom.content_width + frame.total_margin().sum().x;
-        assert!((geom.pos.x - expected_min_x).abs() < 0.01);
-        assert!((geom_outer_max_x - expected_max_x).abs() < 0.01);
-        assert!((geom.pos.y - expected_min_y).abs() < 0.01);
+        let expected_min_y = tool_rect.max.y + POPUP_ANCHOR_GAP;
 
         let actual_rect = render_open_menu_outer_rect(panel_rect, tool_rect);
         assert!(

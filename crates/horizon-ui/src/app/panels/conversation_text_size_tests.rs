@@ -26,30 +26,18 @@ fn frame(ctx: &egui::Context, app: &mut HorizonApp, events: Vec<Event>) -> FullO
     run_app_frame_with_input(ctx, app, input)
 }
 
+fn primary_button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
 fn click_at(ctx: &egui::Context, app: &mut HorizonApp, pos: Pos2) -> FullOutput {
-    let _ = frame(
-        ctx,
-        app,
-        vec![
-            Event::PointerMoved(pos),
-            Event::PointerButton {
-                pos,
-                button: PointerButton::Primary,
-                pressed: true,
-                modifiers: Modifiers::NONE,
-            },
-        ],
-    );
-    frame(
-        ctx,
-        app,
-        vec![Event::PointerButton {
-            pos,
-            button: PointerButton::Primary,
-            pressed: false,
-            modifiers: Modifiers::NONE,
-        }],
-    )
+    let _ = frame(ctx, app, vec![Event::PointerMoved(pos), primary_button(pos, true)]);
+    frame(ctx, app, vec![primary_button(pos, false)])
 }
 
 fn collect_texts(output: &FullOutput) -> Vec<(String, Rect)> {
@@ -209,6 +197,101 @@ fn select_text_size_from_menu(
     let stop_rect = find_exact_text_rect(&open_output, stop_label).expect("text size menu row");
     let _ = click_at(ctx, app, stop_rect.center());
     frame(ctx, app, Vec::new())
+}
+
+#[test]
+fn text_size_menu_gets_the_click_over_the_draft() {
+    let (_temp, ctx, mut app) = test_app_with_config_and_startup(
+        &fixture_config(),
+        StartupDecision::Ephemeral {
+            runtime_state: Box::new(RuntimeState::default()),
+        },
+    );
+    let id = add_static_panel(&mut app, PanelKind::Claude, SYNTHETIC_CLAUDE_TRANSCRIPT, [520.0, 220.0]);
+    let _ = settle_conversation_build(&ctx, &mut app, id);
+    let output = frame(&ctx, &mut app, vec![Event::Text("Harbor".into())]);
+    let button = find_exact_text_rect(&output, "Auto").expect("text size tool");
+    let _ = click_at(&ctx, &mut app, button.center());
+    let _ = frame(&ctx, &mut app, Vec::new());
+    assert!(app.panel_render_caches.open_text_size_menu.is_some());
+    let field = app.panel_render_caches.conversation_composers[&id]
+        .last_field_screen_rect()
+        .expect("draft field");
+    // A click outside the menu raises the panel. A quick click then raises both in one frame.
+    let _ = click_at(&ctx, &mut app, field.left_center() + egui::vec2(8.0, 0.0));
+    assert!(app.panel_render_caches.open_text_size_menu.is_none());
+    let pos = button.center();
+    let _ = frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::PointerMoved(pos),
+            primary_button(pos, true),
+            primary_button(pos, false),
+        ],
+    );
+    assert!(app.panel_render_caches.open_text_size_menu.is_some(), "reopen menu");
+    let menu = frame(&ctx, &mut app, Vec::new());
+    let row = find_exact_text_rect(&menu, "90 %").expect("second menu choice");
+    let target = row.center() + egui::vec2(0.0, 10.0);
+    assert!(field.contains(target), "choice {row:?} must cover the field {field:?}");
+    let layer = ctx.layer_id_at(target).expect("layer over the field");
+    let _ = frame(
+        &ctx,
+        &mut app,
+        vec![Event::PointerMoved(target), primary_button(target, true)],
+    );
+    assert!(!app.panel_render_caches.conversation_composers[&id].has_focus(&ctx));
+    let _ = frame(&ctx, &mut app, vec![primary_button(target, false)]);
+    let _ = frame(&ctx, &mut app, Vec::new());
+    assert_eq!(
+        app.board.panel(id).expect("panel").conversation_text_size(),
+        ConversationTextSize::from_percent(90)
+    );
+    assert!(app.panel_render_caches.open_text_size_menu.is_none());
+    let composer = &app.panel_render_caches.conversation_composers[&id];
+    assert_eq!(composer.draft.text, "Harbor");
+    assert!(!composer.has_focus(&ctx), "click reached the field behind the menu");
+    assert_eq!(layer.order, egui::Order::Tooltip);
+}
+
+#[test]
+fn wheel_in_the_text_size_menu_above_the_panel_does_not_pan_the_board() {
+    let (_temp, ctx, mut app) = test_app_with_config_and_startup(
+        &fixture_config(),
+        StartupDecision::Ephemeral {
+            runtime_state: Box::new(RuntimeState::default()),
+        },
+    );
+    let id = add_static_panel(&mut app, PanelKind::Claude, SYNTHETIC_CLAUDE_TRANSCRIPT, [520.0, 220.0]);
+    let output = settle_conversation_build(&ctx, &mut app, id);
+    let first = find_exact_text_rect(&output, "Auto").expect("text size tool");
+    app.canvas_view.pan_offset[1] += 305.0 - first.center().y;
+    let output = frame(&ctx, &mut app, Vec::new());
+    let button = find_exact_text_rect(&output, "Auto").expect("moved tool");
+    let _ = click_at(&ctx, &mut app, button.center());
+    let mut short = |events| {
+        let mut input = raw_input([VIEWPORT[0], 600.0], None);
+        input.events = events;
+        run_app_frame_with_input(&ctx, &mut app, input)
+    };
+    let _ = short(vec![]);
+    let before = short(vec![]);
+    let row = find_exact_text_rect(&before, "125 %").expect("menu row");
+    assert!(row.bottom() < button.top());
+    let _ = short(vec![
+        Event::PointerMoved(row.center()),
+        Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -80.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        },
+    ]);
+    let after = short(vec![]);
+    assert_eq!(find_exact_text_rect(&after, "Auto"), Some(button));
+    assert!(find_exact_text_rect(&after, "125 %").expect("scrolled row").top() < row.top());
 }
 
 #[test]

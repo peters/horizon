@@ -116,17 +116,17 @@ pub(super) fn filter_terminal_nav_key_events(
 
 pub(in crate::app::panels) fn primary_press_inside(ui: &Ui, rect: Rect) -> bool {
     let from_global = ui.ctx().layer_transform_from_global(ui.layer_id());
-    ui.input(|input| {
-        input.events.iter().any(|event| {
-            matches!(
-                event,
-                egui::Event::PointerButton {
-                    pos,
-                    button: PointerButton::Primary,
-                    pressed: true,
-                    ..
-                } if rect.contains(from_global.map_or(*pos, |transform| transform * *pos))
-            )
+    let press = ui.input(|input| {
+        input.events.iter().find_map(|event| match event {
+            egui::Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                ..
+            } if rect.contains(from_global.map_or(*pos, |transform| transform * *pos)) => Some(*pos),
+            _ => None,
         })
-    })
+    });
+    // Raw presses also include clicks on a popup over the draft.
+    press.is_some_and(|pos| ui.ctx().layer_id_at(pos) == Some(ui.layer_id()))
 }
