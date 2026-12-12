@@ -7,19 +7,21 @@
 
 use std::sync::Arc;
 
-use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{
-    Align, Color32, CornerRadius, CursorIcon, FontId, Layout, Rect, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder,
-    Vec2, WidgetInfo, pos2,
+    Align, CornerRadius, CursorIcon, Layout, Rect, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo,
+    pos2,
 };
 use horizon_conversation::{BlockBody, BlockId, ConversationDocument, sanitize_outline_row_text};
 
 use crate::theme::{self, ResolvedTheme};
-use crate::typeface::{self, Weight};
 
 use super::style::{ConversationMetrics, muted_text};
 use super::virtual_list::BlockSlot;
 use super::{exact_clicked, exact_hovered};
+
+mod galley;
+
+use galley::{CachedOutlineGalley, OutlineGalleyKey, RowSpec, layout_header_galley, layout_outline_row_galley};
 
 /// Header label painted at the top of the wide-mode turn outline.
 pub(super) const OUTLINE_HEADER_LABEL: &str = "Turns";
@@ -62,32 +64,6 @@ pub(super) struct TurnOutlineOutput {
     pub(super) has_focus: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct OutlineGalleyKey {
-    width_bits: u32,
-    font_size_bits: u32,
-    theme: ResolvedTheme,
-    pixels_per_point_bits: u32,
-    atlas_epoch: u64,
-}
-
-impl OutlineGalleyKey {
-    fn new(width: f32, font_size: f32, theme: ResolvedTheme, pixels_per_point: f32, atlas_epoch: u64) -> Self {
-        Self {
-            width_bits: width.to_bits(),
-            font_size_bits: font_size.to_bits(),
-            theme,
-            pixels_per_point_bits: pixels_per_point.to_bits(),
-            atlas_epoch,
-        }
-    }
-}
-
-struct CachedOutlineGalley {
-    key: OutlineGalleyKey,
-    galley: Arc<egui::Galley>,
-}
-
 struct OutlineRow {
     block_id: BlockId,
     content_hash: u64,
@@ -95,11 +71,24 @@ struct OutlineRow {
     cached_galley: Option<CachedOutlineGalley>,
 }
 
+/// Inputs of one outline frame from the conversation view.
+pub(super) struct OutlineFrame<'a> {
+    pub(super) id_salt: u64,
+    pub(super) scroll_rect: Rect,
+    pub(super) first_visible_block: Option<BlockId>,
+    pub(super) atlas_epoch: u64,
+    pub(super) pointer_interactive: bool,
+    pub(super) metrics: &'a ConversationMetrics,
+}
+
 /// Stateful wide-mode turn outline cached per conversation view.
 #[derive(Default)]
 pub(super) struct TurnOutlineState {
     synced_key: Option<(u64, u64)>,
     rows: Vec<OutlineRow>,
+    /// Top and bottom of each row in list coordinates, for `row_spans_key`.
+    row_spans: Vec<(f32, f32)>,
+    row_spans_key: Option<OutlineGalleyKey>,
     cached_header: Option<CachedOutlineGalley>,
     scroll_offset_y: f32,
     last_content_height: f32,
@@ -115,6 +104,10 @@ pub(super) struct TurnOutlineState {
     row_allocations: usize,
     #[cfg(test)]
     galley_layouts: usize,
+    #[cfg(test)]
+    row_span_rebuilds: usize,
+    #[cfg(test)]
+    last_rows_visited: usize,
     #[cfg(test)]
     last_outline_rect: Option<Rect>,
     #[cfg(test)]
@@ -134,6 +127,7 @@ impl TurnOutlineState {
         for row in &mut self.rows {
             row.cached_galley = None;
         }
+        self.row_spans_key = None;
     }
 
     /// Synchronize loaded `Person` rows with `doc` when `(doc.revision, history_generation)`
@@ -187,6 +181,7 @@ impl TurnOutlineState {
             self.keep_current_in_view = true;
         }
         self.rows = new_rows;
+        self.row_spans_key = None;
     }
 
     /// Rect in which the outline takes the wheel. `None` below the wide step and
@@ -229,17 +224,7 @@ impl TurnOutlineState {
     }
 
     /// Paint the wide-mode turn outline and return any clicked turn or focus state.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn show(
-        &mut self,
-        ui: &mut Ui,
-        id_salt: u64,
-        scroll_rect: Rect,
-        first_visible_block: Option<BlockId>,
-        atlas_epoch: u64,
-        pointer_interactive: bool,
-        metrics: &ConversationMetrics,
-    ) -> TurnOutlineOutput {
+    pub(super) fn show(&mut self, ui: &mut Ui, frame: &OutlineFrame<'_>) -> TurnOutlineOutput {
         #[cfg(test)]
         {
             self.last_outline_rect = None;
@@ -247,9 +232,11 @@ impl TurnOutlineState {
             self.last_row_rects.clear();
             self.last_current_row = None;
             self.last_focused_row = None;
+            self.last_rows_visited = 0;
         }
 
-        let Some(outline_rect) = outline_rect_for_scroll_rect(scroll_rect, metrics) else {
+        let metrics = frame.metrics;
+        let Some(outline_rect) = outline_rect_for_scroll_rect(frame.scroll_rect, metrics) else {
             return TurnOutlineOutput::default();
         };
         if self.rows.is_empty() || outline_rect.width() <= 8.0 || outline_rect.height() <= 8.0 {
@@ -261,16 +248,30 @@ impl TurnOutlineState {
             self.last_outline_rect = Some(outline_rect);
         }
 
-        let current_block = current_row_for_first_visible(&self.rows, first_visible_block);
+        let current_index = current_row_index(&self.rows, frame.first_visible_block);
+        let current_block = current_index.map(|idx| self.rows[idx].block_id);
         let pixels_per_point = ui.ctx().pixels_per_point();
         let text_inset = (OUTLINE_TEXT_INSET_EM * metrics.body_size).round();
         let text_width = (outline_rect.width() - text_inset).max(40.0);
         let header_font_size = OUTLINE_HEADER_SIZE_EM * metrics.body_size;
-        let row_font_size = OUTLINE_TEXT_SIZE_EM * metrics.body_size;
-        let row_line_height = row_font_size * OUTLINE_LINE_HEIGHT_FACTOR;
-        let row_gap = OUTLINE_ROW_GAP_EM * metrics.body_size;
+        let font_size = OUTLINE_TEXT_SIZE_EM * metrics.body_size;
+        let spec = RowSpec {
+            key: OutlineGalleyKey::new(
+                text_width,
+                font_size,
+                metrics.theme,
+                pixels_per_point,
+                frame.atlas_epoch,
+            ),
+            text_width,
+            font_size,
+            line_height: font_size * OUTLINE_LINE_HEIGHT_FACTOR,
+            gap: OUTLINE_ROW_GAP_EM * metrics.body_size,
+            text_inset,
+        };
 
-        let header_galley = self.header_galley(ui, header_font_size, pixels_per_point, atlas_epoch, metrics.theme);
+        let header_galley =
+            self.header_galley(ui, header_font_size, pixels_per_point, frame.atlas_epoch, metrics.theme);
         let header_top = outline_rect.min.y + metrics.scroll_pad_top;
         let header_pos = pos2(outline_rect.min.x + text_inset, header_top);
         let header_rect = Rect::from_min_size(header_pos, header_galley.size());
@@ -281,7 +282,7 @@ impl TurnOutlineState {
             self.last_current_row = current_block;
         }
 
-        let list_top = header_rect.max.y + row_gap;
+        let list_top = header_rect.max.y + spec.gap;
         let list_bottom = (outline_rect.max.y - metrics.scroll_pad_bottom).max(list_top);
         let list_rect = Rect::from_min_max(
             pos2(outline_rect.min.x, list_top),
@@ -289,20 +290,14 @@ impl TurnOutlineState {
         );
         let viewport_height = list_rect.height().max(0.0);
 
-        let row_key = OutlineGalleyKey::new(text_width, row_font_size, metrics.theme, pixels_per_point, atlas_epoch);
-        let (content_height, current_bounds) = self.measure_rows(
-            ui,
-            row_key,
-            text_width,
-            row_font_size,
-            row_line_height,
-            row_gap,
-            current_block,
-        );
+        if self.row_spans_key != Some(spec.key) || self.row_spans.len() != self.rows.len() {
+            self.rebuild_row_spans(ui, &spec);
+        }
+        let content_height = self.row_spans.last().map_or(0.0, |span| span.1);
         self.last_content_height = content_height;
         self.last_viewport_height = viewport_height;
 
-        let row_geometry = Some((text_width.to_bits(), row_font_size.to_bits()));
+        let row_geometry = Some((text_width.to_bits(), font_size.to_bits()));
         if self.last_row_geometry != row_geometry {
             self.last_row_geometry = row_geometry;
             self.keep_current_in_view = true;
@@ -312,7 +307,7 @@ impl TurnOutlineState {
         if current_block != self.last_current_block || self.keep_current_in_view {
             self.last_current_block = current_block;
             self.keep_current_in_view = false;
-            if let Some((row_top, row_bottom)) = current_bounds {
+            if let Some((row_top, row_bottom)) = current_index.and_then(|idx| self.row_spans.get(idx).copied()) {
                 if row_top < self.scroll_offset_y {
                     self.scroll_offset_y = row_top.clamp(0.0, max_scroll);
                 } else if row_bottom > self.scroll_offset_y + viewport_height {
@@ -328,36 +323,26 @@ impl TurnOutlineState {
             return TurnOutlineOutput::default();
         }
 
-        self.paint_visible_rows(
-            ui,
-            id_salt,
-            list_rect,
-            viewport_height,
-            text_inset,
-            row_line_height,
-            row_gap,
-            current_block,
-            pointer_interactive,
-        )
+        self.paint_visible_rows(ui, frame, &spec, list_rect, current_block)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Paint the rows that cross the visible part of the list. The first one is
+    /// found by a binary search in `row_spans`, so the cost follows the rows on
+    /// screen and not the rows of the conversation.
     fn paint_visible_rows(
         &mut self,
         ui: &mut Ui,
-        id_salt: u64,
+        frame: &OutlineFrame<'_>,
+        spec: &RowSpec,
         list_rect: Rect,
-        viewport_height: f32,
-        text_inset: f32,
-        row_line_height: f32,
-        row_gap: f32,
         current_block: Option<BlockId>,
-        pointer_interactive: bool,
     ) -> TurnOutlineOutput {
         let mut output = TurnOutlineOutput::default();
         let scroll_y = self.scroll_offset_y;
         let vis_top = scroll_y;
-        let vis_bottom = scroll_y + viewport_height;
+        let vis_bottom = scroll_y + list_rect.height();
+        let pointer_interactive = frame.pointer_interactive;
+        let first = self.row_spans.partition_point(|span| span.1 <= vis_top);
 
         ui.scope_builder(
             UiBuilder::new()
@@ -365,81 +350,81 @@ impl TurnOutlineState {
                 .layout(Layout::top_down(Align::Min)),
             |list_ui| {
                 list_ui.set_clip_rect(list_ui.clip_rect().intersect(list_rect));
-                let mut y = 0.0_f32;
-                for (idx, row) in self.rows.iter().enumerate() {
-                    if idx > 0 {
-                        y += row_gap;
+                let rows = self.rows.get(first..).unwrap_or_default();
+                let spans = self.row_spans.get(first..).unwrap_or_default();
+                for (row, &(y, row_bottom)) in rows.iter().zip(spans) {
+                    if y >= vis_bottom {
+                        break;
+                    }
+                    #[cfg(test)]
+                    {
+                        self.last_rows_visited = self.last_rows_visited.saturating_add(1);
                     }
                     let Some(cached) = row.cached_galley.as_ref() else {
                         continue;
                     };
-                    let row_h = cached.galley.size().y.max(row_line_height);
-                    let row_bottom = y + row_h;
-                    if row_bottom > vis_top && y < vis_bottom {
-                        let row_rect = Rect::from_min_size(
-                            pos2(list_rect.min.x, list_rect.min.y + y - scroll_y),
-                            Vec2::new(list_rect.width(), row_h),
+                    let row_h = row_bottom - y;
+                    let row_rect = Rect::from_min_size(
+                        pos2(list_rect.min.x, list_rect.min.y + y - scroll_y),
+                        Vec2::new(list_rect.width(), row_h),
+                    );
+                    let row_id =
+                        list_ui.make_persistent_id(("horizon_conv_outline_row", frame.id_salt, row.block_id.line()));
+                    #[cfg(test)]
+                    self.last_row_rects.push((row.block_id, row_id, row_rect));
+
+                    let sense = if pointer_interactive {
+                        Sense::click_and_drag()
+                    } else {
+                        Sense::focusable_noninteractive()
+                    };
+                    let row_resp = list_ui.interact(row_rect, row_id, sense);
+                    row_resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &row.text));
+
+                    let hovered = pointer_interactive && exact_hovered(&row_resp, row_rect);
+                    let is_current = current_block == Some(row.block_id);
+                    let focused = row_resp.has_focus();
+                    if hovered {
+                        list_ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                    }
+
+                    let painter = list_ui.painter();
+                    if is_current {
+                        let bar_rect = Rect::from_min_size(row_rect.min, Vec2::new(OUTLINE_ACCENT_BAR_WIDTH, row_h));
+                        painter.rect_filled(bar_rect, 0.0, theme::ACCENT());
+                    }
+                    if focused {
+                        painter.rect_stroke(
+                            row_rect,
+                            CornerRadius::same(4),
+                            Stroke::new(1.5, theme::FG()),
+                            StrokeKind::Inside,
                         );
-                        let row_id =
-                            list_ui.make_persistent_id(("horizon_conv_outline_row", id_salt, row.block_id.line()));
+                        output.has_focus = true;
                         #[cfg(test)]
-                        self.last_row_rects.push((row.block_id, row_id, row_rect));
-
-                        let sense = if pointer_interactive {
-                            Sense::click_and_drag()
-                        } else {
-                            Sense::focusable_noninteractive()
-                        };
-                        let row_resp = list_ui.interact(row_rect, row_id, sense);
-                        row_resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &row.text));
-
-                        let hovered = pointer_interactive && exact_hovered(&row_resp, row_rect);
-                        let is_current = current_block == Some(row.block_id);
-                        let focused = row_resp.has_focus();
-                        if hovered {
-                            list_ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                        }
-
-                        let painter = list_ui.painter();
-                        if is_current {
-                            let bar_rect =
-                                Rect::from_min_size(row_rect.min, Vec2::new(OUTLINE_ACCENT_BAR_WIDTH, row_h));
-                            painter.rect_filled(bar_rect, 0.0, theme::ACCENT());
-                        }
-                        if focused {
-                            painter.rect_stroke(
-                                row_rect,
-                                CornerRadius::same(4),
-                                Stroke::new(1.5, theme::FG()),
-                                StrokeKind::Inside,
-                            );
-                            output.has_focus = true;
-                            #[cfg(test)]
-                            {
-                                self.last_focused_row = Some(row.block_id);
-                            }
-                        }
-
-                        let text_color = if is_current || hovered {
-                            theme::FG()
-                        } else {
-                            theme::FG_SOFT()
-                        };
-                        painter.galley(
-                            pos2(row_rect.min.x + text_inset, row_rect.min.y),
-                            Arc::clone(&cached.galley),
-                            text_color,
-                        );
-
-                        let pointer_click = pointer_interactive
-                            && exact_clicked(&row_resp, row_rect)
-                            && row_resp.interact_pointer_pos().is_some();
-                        let kbd_click = focused && row_resp.clicked() && row_resp.interact_pointer_pos().is_none();
-                        if pointer_click || kbd_click {
-                            output.clicked_block = Some(row.block_id);
+                        {
+                            self.last_focused_row = Some(row.block_id);
                         }
                     }
-                    y = row_bottom;
+
+                    let text_color = if is_current || hovered {
+                        theme::FG()
+                    } else {
+                        theme::FG_SOFT()
+                    };
+                    painter.galley(
+                        pos2(row_rect.min.x + spec.text_inset, row_rect.min.y),
+                        Arc::clone(&cached.galley),
+                        text_color,
+                    );
+
+                    let pointer_click = pointer_interactive
+                        && exact_clicked(&row_resp, row_rect)
+                        && row_resp.interact_pointer_pos().is_some();
+                    let kbd_click = focused && row_resp.clicked() && row_resp.interact_pointer_pos().is_none();
+                    if pointer_click || kbd_click {
+                        output.clicked_block = Some(row.block_id);
+                    }
                 }
             },
         );
@@ -461,12 +446,7 @@ impl TurnOutlineState {
         {
             return Arc::clone(&cached.galley);
         }
-        let font = FontId::proportional(font_size);
-        let job = LayoutJob::single_section(
-            OUTLINE_HEADER_LABEL.to_owned(),
-            typeface::format(&font, muted_text(resolved_theme), Weight::Medium),
-        );
-        let galley = ui.painter().layout_job(job);
+        let galley = layout_header_galley(ui, font_size, resolved_theme);
         #[cfg(test)]
         {
             self.galley_layouts = self.galley_layouts.saturating_add(1);
@@ -478,70 +458,45 @@ impl TurnOutlineState {
         galley
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn measure_rows(
-        &mut self,
-        ui: &Ui,
-        row_key: OutlineGalleyKey,
-        text_width: f32,
-        font_size: f32,
-        line_height: f32,
-        row_gap: f32,
-        current_block: Option<BlockId>,
-    ) -> (f32, Option<(f32, f32)>) {
+    /// Lay out each row that has no galley for `spec.key` and record the top and
+    /// bottom of every row. This is the only walk over all rows; `show` calls it
+    /// when the rows or the row geometry changed, not on a steady frame.
+    fn rebuild_row_spans(&mut self, ui: &Ui, spec: &RowSpec) {
+        #[cfg(test)]
+        {
+            self.row_span_rebuilds = self.row_span_rebuilds.saturating_add(1);
+        }
+        self.row_spans.clear();
+        self.row_spans.reserve(self.rows.len());
         let mut y = 0.0_f32;
-        let mut current_bounds = None;
         for (idx, row) in self.rows.iter_mut().enumerate() {
             if idx > 0 {
-                y += row_gap;
+                y += spec.gap;
             }
-            let needs_layout = row.cached_galley.as_ref().is_none_or(|c| c.key != row_key);
-            if needs_layout {
-                let galley = layout_outline_row_galley(ui, &row.text, text_width, font_size, line_height);
+            if row.cached_galley.as_ref().is_none_or(|cached| cached.key != spec.key) {
                 #[cfg(test)]
                 {
                     self.galley_layouts = self.galley_layouts.saturating_add(1);
                 }
-                row.cached_galley = Some(CachedOutlineGalley { key: row_key, galley });
+                let galley = layout_outline_row_galley(ui, &row.text, spec);
+                row.cached_galley = Some(CachedOutlineGalley { key: spec.key, galley });
             }
             let row_h = row
                 .cached_galley
                 .as_ref()
-                .map_or(line_height, |c| c.galley.size().y.max(line_height));
-            if current_block == Some(row.block_id) {
-                current_bounds = Some((y, y + row_h));
-            }
+                .map_or(spec.line_height, |cached| cached.galley.size().y.max(spec.line_height));
+            self.row_spans.push((y, y + row_h));
             y += row_h;
         }
-        (y, current_bounds)
+        self.row_spans_key = Some(spec.key);
     }
 }
 
-fn layout_outline_row_galley(
-    ui: &Ui,
-    text: &str,
-    text_width: f32,
-    font_size: f32,
-    line_height: f32,
-) -> Arc<egui::Galley> {
-    let font = FontId::proportional(font_size);
-    let mut format = TextFormat::simple(font, Color32::PLACEHOLDER);
-    format.line_height = Some(line_height);
-    let mut job = LayoutJob::single_section(text.to_owned(), format);
-    job.wrap = TextWrapping {
-        max_width: text_width,
-        max_rows: 2,
-        break_anywhere: false,
-        overflow_character: Some('…'),
-    };
-    ui.painter().layout_job(job)
-}
-
+/// Index of the last row at or above `first_visible`, by binary search.
 #[must_use]
-fn current_row_for_first_visible(rows: &[OutlineRow], first_visible: Option<BlockId>) -> Option<BlockId> {
+fn current_row_index(rows: &[OutlineRow], first_visible: Option<BlockId>) -> Option<usize> {
     let fv = first_visible?;
-    let idx = rows.partition_point(|row| row.block_id <= fv);
-    if idx > 0 { Some(rows[idx - 1].block_id) } else { None }
+    rows.partition_point(|row| row.block_id <= fv).checked_sub(1)
 }
 
 impl super::ConversationView {
@@ -569,15 +524,15 @@ impl super::ConversationView {
         options: super::ConversationViewOptions,
         metrics: &ConversationMetrics,
     ) -> bool {
-        let outline_out = self.outline.show(
-            ui,
-            self.id_salt,
+        let frame = OutlineFrame {
+            id_salt: self.id_salt,
             scroll_rect,
-            self.virtual_list.first_visible_block(metrics.scroll_pad_top),
+            first_visible_block: self.virtual_list.first_visible_block(metrics.scroll_pad_top),
             atlas_epoch,
-            options.pointer_interactive,
+            pointer_interactive: options.pointer_interactive,
             metrics,
-        );
+        };
+        let outline_out = self.outline.show(ui, &frame);
         if let Some(target_block) = outline_out.clicked_block
             && self.animate_scroll_to_block(target_block, super::BlockAlign::Top) == super::ScrollToBlock::Scheduled
         {
@@ -601,10 +556,21 @@ impl TurnOutlineState {
         self.galley_layouts
     }
 
+    /// Walks over all rows to lay them out and record their positions.
+    pub(super) const fn row_span_rebuilds(&self) -> usize {
+        self.row_span_rebuilds
+    }
+
+    /// Rows that the last frame looked at when it painted.
+    pub(super) const fn last_rows_visited(&self) -> usize {
+        self.last_rows_visited
+    }
+
     pub(super) fn reset_test_counters(&mut self) {
         self.sync_scans = 0;
         self.row_allocations = 0;
         self.galley_layouts = 0;
+        self.row_span_rebuilds = 0;
     }
 
     pub(super) const fn row_count(&self) -> usize {

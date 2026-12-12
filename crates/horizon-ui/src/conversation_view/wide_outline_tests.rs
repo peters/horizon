@@ -7,7 +7,9 @@ use horizon_conversation::{
     sanitize_outline_row_text,
 };
 
-use super::style::{COLUMN_EM, OUTLINE_EM, OUTLINE_GAP_EM, STAGE_MAX_EM, column_bounds, text_layout, wide_layout};
+use super::style::{
+    COLUMN_EM, OUTLINE_EM, OUTLINE_GAP_EM, STAGE_MAX_EM, ViewColumns, column_bounds, text_layout, wide_layout,
+};
 use super::{ConversationView, ConversationViewOptions, HistoryExtentInput, ScrollToBlock};
 use crate::test_egui::{DiscardTextures as _, with_theme};
 use crate::theme::ResolvedTheme;
@@ -727,4 +729,87 @@ fn current_outline_row_stays_in_view_after_text_size_change() {
         current_rect.min.y >= outline_rect.min.y - 0.5 && current_rect.max.y <= outline_rect.max.y + 0.5,
         "current row {current_rect:?} must stay inside the outline {outline_rect:?} after the text size change"
     );
+}
+
+#[test]
+fn steady_and_pointer_only_frames_do_not_walk_all_outline_rows() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let ctx = Context::default();
+    let mut view = ConversationView::new(324);
+    let mut doc = make_doc(200, 1);
+    let size = vec2(1450.0, 720.0);
+    let options = ConversationViewOptions::default();
+    let layout = text_layout(size.x, 1.0);
+    let wide = wide_layout(size.x, &layout).expect("wide mode at 1450 pt");
+    let over_outline = pos2(wide.outline_left + 40.0, size.y * 0.5);
+    let over_column = pos2(wide.column_left + 40.0, size.y * 0.5);
+
+    let mut time = 0.0;
+    for _ in 0..3 {
+        let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, time, vec![]));
+        time += 0.1;
+    }
+    assert_eq!(view.outline_state().row_count(), 200);
+    assert!(
+        view.outline_state().row_span_rebuilds() >= 1,
+        "the first frames must lay the rows out"
+    );
+
+    view.outline_state_mut().reset_test_counters();
+    for frame in 0..12_u8 {
+        let events = match frame {
+            0..4 => vec![],
+            4..8 => vec![Event::PointerMoved(over_outline + vec2(0.0, f32::from(frame)))],
+            _ => vec![Event::PointerMoved(over_column + vec2(0.0, f32::from(frame)))],
+        };
+        let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, time, events));
+        time += 0.1;
+        let outline = view.outline_state();
+        assert_eq!(
+            outline.row_span_rebuilds(),
+            0,
+            "frame {frame}: a steady or pointer-only frame must not walk all rows"
+        );
+        assert_eq!(outline.galley_layouts(), 0, "frame {frame}: no galley layout");
+        assert_eq!(
+            outline.last_rows_visited(),
+            outline.last_row_rects().len(),
+            "frame {frame}: the paint pass must look only at the rows it paints"
+        );
+        assert!(
+            outline.last_rows_visited() > 0 && outline.last_rows_visited() < 40,
+            "frame {frame}: {} rows visited of 200",
+            outline.last_rows_visited()
+        );
+    }
+
+    doc.blocks.push(person_block(5000, "One more turn on revision 2."));
+    doc.revision = 2;
+    let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, time, vec![]));
+    assert_eq!(
+        view.outline_state().row_span_rebuilds(),
+        1,
+        "a new revision rebuilds the row positions one time"
+    );
+    assert_eq!(view.outline_state().galley_layouts(), 1, "only the new row is laid out");
+}
+
+#[test]
+fn view_columns_are_reused_only_for_the_same_width_and_text_size() {
+    let given = ViewColumns::for_view(1450.0, 1.0);
+    assert_eq!(ViewColumns::resolve(Some(given), 1450.0, 1.0), given);
+    assert_eq!(
+        ViewColumns::resolve(Some(given), 1000.0, 1.0),
+        ViewColumns::for_view(1000.0, 1.0),
+        "geometry of another width must not be used"
+    );
+    assert_eq!(
+        ViewColumns::resolve(Some(given), 1450.0, 1.5),
+        ViewColumns::for_view(1450.0, 1.5),
+        "geometry of another text size must not be used"
+    );
+    assert_eq!(ViewColumns::resolve(None, 1450.0, 1.0), given);
+    let layout = text_layout(1450.0, 1.0);
+    assert_eq!(given.wide, wide_layout(1450.0, &layout));
+    assert_eq!(given.column_left, column_bounds(1450.0, &layout).0);
 }

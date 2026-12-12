@@ -13,7 +13,7 @@ use horizon_core::{
 use crate::conversation_composer::{
     self, AttachmentTileCacheState, ComposerFrameLayout, ComposerOutput, ComposerProps, ComposerWidgetState, FieldText,
 };
-use crate::conversation_view::style::{TextLayout, wide_layout};
+use crate::conversation_view::style::ViewColumns;
 
 /// Minimum upper bound for the composer reservation clamp on short panels.
 const MIN_COMPOSER_RESERVATION_CEILING: f32 = 96.0;
@@ -24,8 +24,11 @@ pub(super) const COMPOSER_BOTTOM_MARGIN: f32 = 12.0;
 /// Outer top gap between the conversation/status area and the composer frame.
 pub(super) const COMPOSER_TOP_GAP: f32 = 4.0;
 
-pub(super) fn composer_inner_horizontal_bounds(body_rect: Rect, layout: &TextLayout) -> (f32, f32) {
-    if let Some(wide) = wide_layout(body_rect.width(), layout) {
+/// Left and right edge of the composer. In a wide view both come from the
+/// `columns` value that the conversation view paints its reading column with.
+pub(super) fn composer_inner_horizontal_bounds(body_rect: Rect, columns: &ViewColumns) -> (f32, f32) {
+    let layout = &columns.layout;
+    if let Some(wide) = columns.wide {
         let x_min = body_rect.min.x + wide.column_left;
         let x_max = (x_min + wide.column_width).min(body_rect.max.x).max(x_min + 40.0);
         return (x_min, x_max);

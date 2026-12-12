@@ -159,6 +159,50 @@ pub fn column_bounds(view_width: f32, layout: &TextLayout) -> (f32, f32) {
     }
 }
 
+/// Horizontal geometry of one conversation view. The transcript, its chrome and
+/// the composer read the reading column from this one value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewColumns {
+    view_width: f32,
+    text_factor: f32,
+    /// Body size and column width for the view width and text size.
+    pub layout: TextLayout,
+    /// Outline and column positions at or above the wide step.
+    pub wide: Option<WideLayout>,
+    /// Distance from the left edge of the view to the reading column.
+    pub column_left: f32,
+}
+
+impl ViewColumns {
+    /// Compute the geometry for a view `view_width` points wide at `text_factor`.
+    #[must_use]
+    pub fn for_view(view_width: f32, text_factor: f32) -> Self {
+        let text_factor = clamp_zoom(text_factor);
+        let layout = text_layout(view_width, text_factor);
+        let (column_left, _) = column_bounds(view_width, &layout);
+        Self {
+            view_width,
+            text_factor,
+            layout,
+            wide: wide_layout(view_width, &layout),
+            column_left,
+        }
+    }
+
+    /// Return `given` when it was computed for this width and text size, and a
+    /// new value if not, so a caller cannot paint with the geometry of another view.
+    #[must_use]
+    pub fn resolve(given: Option<Self>, view_width: f32, text_factor: f32) -> Self {
+        let text_factor = clamp_zoom(text_factor);
+        given
+            .filter(|columns| {
+                columns.view_width.to_bits() == view_width.to_bits()
+                    && columns.text_factor.to_bits() == text_factor.to_bits()
+            })
+            .unwrap_or_else(|| Self::for_view(view_width, text_factor))
+    }
+}
+
 /// View-scaled metrics and resolved colors for one frame of conversation rendering.
 #[derive(Clone, Copy, Debug)]
 pub struct ConversationMetrics {
@@ -171,8 +215,6 @@ pub struct ConversationMetrics {
     pub column_left: f32,
     pub wide: Option<WideLayout>,
     pub scroll_pad_top: f32,
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub scroll_pad_x: f32,
     pub scroll_pad_bottom: f32,
     pub block_gap: f32,
     pub node_gap: f32,
@@ -218,10 +260,16 @@ impl ConversationMetrics {
     /// Construct view-scaled metrics for `view_width`, `text_factor`, and the active theme.
     #[must_use]
     pub fn for_view(view_width: f32, text_factor: f32, resolved_theme: ResolvedTheme) -> Self {
-        let picture_scale = clamp_zoom(text_factor);
-        let layout = text_layout(view_width, picture_scale);
-        let wide = wide_layout(view_width, &layout);
-        let (column_left, _) = column_bounds(view_width, &layout);
+        Self::for_columns(&ViewColumns::for_view(view_width, text_factor), resolved_theme)
+    }
+
+    /// Construct view-scaled metrics from the horizontal geometry of the view.
+    #[must_use]
+    pub fn for_columns(columns: &ViewColumns, resolved_theme: ResolvedTheme) -> Self {
+        let picture_scale = columns.text_factor;
+        let layout = columns.layout;
+        let wide = columns.wide;
+        let column_left = columns.column_left;
         let z = layout.zoom;
         let body_size = layout.body_size;
         let em = |v: f32| v * body_size;
@@ -235,7 +283,6 @@ impl ConversationMetrics {
             column_left,
             wide,
             scroll_pad_top: 18.0 * z,
-            scroll_pad_x: layout.side_pad,
             scroll_pad_bottom: 10.0 * z,
             block_gap: em(1.1),
             node_gap: em(0.75),
@@ -560,7 +607,7 @@ mod tests {
         assert_eq!(m.body_size, 18.0);
         assert_eq!(m.column_width, 720.0);
         assert_eq!(m.max_column_width, 720.0);
-        assert_eq!(m.scroll_pad_x, 27.0);
+        assert_eq!(text_layout(936.0, 1.0).side_pad, 27.0);
         assert_eq!(m.picture_scale, 1.0);
         assert!((m.zoom - 18.0 / 14.0).abs() < 1e-6);
         assert!((m.heading_font(1).size - 27.0).abs() < 1e-4);

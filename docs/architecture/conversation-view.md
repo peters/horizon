@@ -440,8 +440,12 @@ the full document in each frame and has no block model.
   and 774 points) multiplied by the per-panel text size factor (80 % to 200 %,
   rounded to half points), independent of canvas zoom. The text column is at
   most 40 em of the body text size (at most 720 points at the automatic size).
-  Two layout modes come from one pure geometry source (`wide_layout` and
-  `column_bounds` in `conversation_view/style.rs`): below 60.5 em (1,089 points
+  Two layout modes come from one pure geometry source (`ViewColumns` in
+  `conversation_view/style.rs`, which holds the results of `text_layout`,
+  `column_bounds` and `wide_layout`). The panel body calculates that value one
+  time for each frame, gives it to the composer and sends it to the view in
+  `ConversationViewOptions::columns`; the view uses it only when its width and
+  its text size are those of the view. Below 60.5 em (1,089 points
   at 100 % text size) the text column sits in the center of the panel; at and
   above 60.5 em a 14.5 em turn outline (`conversation_view/outline.rs`) sits
   3 em to the left of the 40 em column and the combined 57.5 em group sits in
@@ -449,7 +453,10 @@ the full document in each frame and has no block model.
   composer, the status line, and the **Jump to live** pill all read their
   column x from that one source, while the why strip, the find bar, and the
   vertical scroll bar keep the view width. Crossing the 60.5 em step changes
-  only x positions (zero prose relayout, zero height change). The code text is
+  only x positions (zero prose relayout, zero height change). The outline
+  keeps the top and the bottom of each row (`row_spans`) for one galley key
+  and finds the current row and the first visible row by binary search, so a
+  steady frame does no work for the rows that are not on the screen. The code text is
   0.78 em of the body text size, so a code line of 80 characters fits in a
   column of 40 em.
 - Ordered lists widen their marker column to fit multi-digit numbers (`10.`,

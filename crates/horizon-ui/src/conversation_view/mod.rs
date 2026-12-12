@@ -156,6 +156,9 @@ pub struct ConversationViewOptions {
     /// What the source knows about the first loaded line (selects the top status row).
     pub history_start: HistoryStart,
     pub lane_rows: bool,
+    /// Horizontal geometry that the caller computed for this view and also laid
+    /// its own chrome out with. `None` lets the view compute it.
+    pub columns: Option<style::ViewColumns>,
 }
 
 impl Default for ConversationViewOptions {
@@ -170,8 +173,19 @@ impl Default for ConversationViewOptions {
             history_paging_supported: false,
             history_start: HistoryStart::default(),
             lane_rows: true,
+            columns: None,
         }
     }
+}
+
+/// Metrics for one frame, from the caller's horizontal geometry when it fits this view.
+fn frame_metrics(
+    view_width: f32,
+    options: ConversationViewOptions,
+    resolved_theme: theme::ResolvedTheme,
+) -> ConversationMetrics {
+    let columns = style::ViewColumns::resolve(options.columns, view_width, options.zoom);
+    ConversationMetrics::for_columns(&columns, resolved_theme)
 }
 
 /// User interaction emitted by [`ConversationView::show`] as pure data.
@@ -540,7 +554,7 @@ impl ConversationView {
         doc: &ConversationDocument,
         options: ConversationViewOptions,
     ) -> bool {
-        let metrics = ConversationMetrics::for_view(full_rect.width(), options.zoom, theme::current_theme());
+        let metrics = frame_metrics(full_rect.width(), options, theme::current_theme());
         let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
         let status_height = if options.show_status_line && doc.status.is_some() {
             metrics.status_height
@@ -652,7 +666,7 @@ impl ConversationView {
         let atlas_epoch = crate::typeface::font_atlas_epoch(ui.ctx());
         let resolved_theme = theme::current_theme();
         let full_rect = ui.available_rect_before_wrap();
-        let metrics = ConversationMetrics::for_view(full_rect.width(), options.zoom, resolved_theme)
+        let metrics = frame_metrics(full_rect.width(), options, resolved_theme)
             .with_italic_face(crate::typeface::has_italic_face(ui.ctx()));
         if self.cache.sync_atlas_epoch(atlas_epoch) {
             self.virtual_list.invalidate_all_measured(metrics.scroll_pad_top);
