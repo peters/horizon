@@ -426,6 +426,7 @@ pub(super) fn show_conversation_body(
         planned_layout.predicted_composer_height + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN,
         body_rect.height(),
         field_text.line_height,
+        question.is_some() || permission_prompt.is_some(),
     );
     let split_y = (body_rect.max.y - reserved_h).max(body_rect.min.y);
 
