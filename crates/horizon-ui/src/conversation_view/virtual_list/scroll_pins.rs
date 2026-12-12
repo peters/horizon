@@ -397,6 +397,24 @@ impl VirtualListState {
         raw.clamp(0.0, max_scroll)
     }
 
+    /// Space that [`BlockAlign::TopInset`] keeps above `block_id`: one
+    /// `scroll_pad_top`, but not more than the gap to the block before it, so
+    /// nothing of that block shows above the target.
+    fn top_inset(&self, block_id: BlockId, scroll_pad_top: f32) -> f32 {
+        let slots = self.slots();
+        let Some(index) = self.find_slot_index(block_id) else {
+            return scroll_pad_top;
+        };
+        let target_top = slots[index].y_start;
+        slots[..index]
+            .iter()
+            .rev()
+            .find(|slot| slot.height > 0.0)
+            .map_or(scroll_pad_top, |before| {
+                (target_top - (before.y_start + before.height)).clamp(0.0, scroll_pad_top)
+            })
+    }
+
     #[must_use]
     fn resolve_block_align(
         &self,
@@ -421,7 +439,7 @@ impl VirtualListState {
                 if self.top_reserve_height() <= 0.0 && slot.y_start <= 0.0 {
                     0.0
                 } else {
-                    block_top - f64::from(scroll_pad_top)
+                    block_top - f64::from(self.top_inset(block_id, scroll_pad_top))
                 }
             }
             BlockAlign::Center => block_top + f64::from(slot.height) * 0.5 - f64::from(viewport_height) * 0.5,

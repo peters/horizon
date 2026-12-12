@@ -134,7 +134,7 @@ impl Stage {
 }
 
 #[test]
-fn outline_click_puts_the_block_top_on_the_line_of_the_outline_header() {
+fn outline_click_puts_the_block_top_below_the_top_of_the_transcript() {
     let _guard = with_theme(ResolvedTheme::Dark);
     let mut stage = Stage::new(401, 30, vec2(1450.0, 600.0));
     let (target, _, target_rect) = stage.view.outline_state().last_row_rects()[3];
@@ -145,15 +145,47 @@ fn outline_click_puts_the_block_top_on_the_line_of_the_outline_header() {
     let header = stage.view.outline_state().last_header_rect().expect("header rect");
     let scroll_rect = stage.view.last_layout().scroll_rect;
     let top = stage.block_top(target);
+    // The inset is one scroll pad, or the block gap when that is smaller.
     assert!(
-        (top - header.min.y).abs() <= 0.5,
-        "block top {top} must be on the header line {}",
+        top <= header.min.y + 0.5,
+        "block top {top} must not be below the header line {}",
         header.min.y
     );
     assert!(
         top - scroll_rect.min.y >= 10.0,
         "block top {top} must not touch the top of the transcript {}",
         scroll_rect.min.y
+    );
+    assert_eq!(stage.view.outline_state().last_current_row(), Some(target));
+}
+
+#[test]
+fn outline_click_leaves_nothing_of_the_block_before_the_target_in_view() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let mut stage = Stage::new(406, 30, vec2(1450.0, 600.0));
+    let (target, _, target_rect) = stage.view.outline_state().last_row_rects()[3];
+    let index = stage
+        .doc
+        .blocks
+        .iter()
+        .position(|block| block.id == target)
+        .expect("target block");
+    let before = stage.doc.blocks[index - 1].id;
+
+    stage.frames(1, click_events(target_rect.center()));
+    stage.frames(8, vec![]);
+
+    let scroll_top = stage.view.last_layout().scroll_rect.min.y;
+    let before_height = stage.view.virtual_list.find_slot(before).expect("slot").height;
+    let before_bottom = stage.block_top(before) + before_height;
+    assert!(
+        before_bottom <= scroll_top + 0.01,
+        "the block before the target ends at {before_bottom}, inside the transcript that starts at {scroll_top}"
+    );
+    let top = stage.block_top(target);
+    assert!(
+        top - scroll_top >= 10.0,
+        "block top {top} must not touch the top of the transcript {scroll_top}"
     );
     assert_eq!(stage.view.outline_state().last_current_row(), Some(target));
 }
@@ -305,7 +337,9 @@ fn top_inset_keeps_the_first_block_at_offset_zero() {
     );
     stage.frames(3, vec![]);
     let header = stage.view.outline_state().last_header_rect().expect("header rect");
-    assert!((stage.block_top(later) - header.min.y).abs() <= 0.5);
+    let scroll_top = stage.view.last_layout().scroll_rect.min.y;
+    let later_top = stage.block_top(later);
+    assert!(later_top - scroll_top >= 10.0 && later_top <= header.min.y + 0.5);
 
     assert_eq!(
         stage.view.scroll_to_block(first, BlockAlign::TopInset),

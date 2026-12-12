@@ -460,7 +460,8 @@ the full document in each frame and has no block model.
   `ViewColumns::placed` puts the left edge of the outline and of the column
   of a wide view on whole physical pixels. An outline click and the jump
   from the why sheet use `BlockAlign::TopInset`: the top of the message
-  stops one `scroll_pad_top` below the top of the transcript. The code text is
+  stops one `scroll_pad_top` below the top of the transcript, or the gap to
+  the earlier block when that gap is smaller. The code text is
   0.78 em of the body text size, so a code line of 80 characters fits in a
   column of 40 em.
 - Ordered lists widen their marker column to fit multi-digit numbers (`10.`,

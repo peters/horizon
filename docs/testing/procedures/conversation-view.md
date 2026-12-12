@@ -1267,8 +1267,9 @@ board for the run before and the run after.
   column, the composer, status line, loading row, and **Jump to live** pill
   align to the column, and the why strip, find bar, and vertical scroll bar
   keep the full view width. Clicking or pressing `Enter` or `Space` on a row
-  smoothly scrolls that turn until the top of its message is on the line of
-  the `Turns` header (a small gap stays between the why strip and the message)
+  smoothly scrolls that turn until the top of its message is near the line of
+  the `Turns` header (a small gap stays between the why strip and the message,
+  and no part of the earlier block shows in that gap)
   and moves the 2 px accent bar to that row; a click in the space between two
   rows goes to the nearer row; `Tab` and `Shift+Tab` move focus through the
   rows, and when focus moves to a row outside the visible part, the outline
