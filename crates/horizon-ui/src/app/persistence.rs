@@ -108,7 +108,15 @@ impl HorizonApp {
         }
 
         ctx.input(|input| {
-            if let Some(rect) = input.viewport().inner_rect {
+            // A session stores the bounds to use when the window returns to normal.
+            let viewport = input.viewport();
+            if self.root_is_maximized(viewport) == Some(true)
+                || viewport.fullscreen == Some(true)
+                || viewport.minimized == Some(true)
+            {
+                return;
+            }
+            if let Some(rect) = viewport.inner_rect {
                 let new_w = rect.width();
                 let new_h = rect.height();
                 if (new_w - self.window_config.width).abs() > 1.0 || (new_h - self.window_config.height).abs() > 1.0 {
@@ -117,7 +125,7 @@ impl HorizonApp {
                     self.mark_runtime_dirty();
                 }
             }
-            if let Some(pos) = input.viewport().outer_rect {
+            if let Some(pos) = viewport.outer_rect {
                 let new_x = pos.min.x;
                 let new_y = pos.min.y;
                 let changed = self.window_config.x.is_none_or(|x| (x - new_x).abs() > 1.0)

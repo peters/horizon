@@ -28,14 +28,17 @@ in sidebar order.
 
 - The candidate binary and its recorded SHA-256.
 - A task-owned isolated desktop. On Linux, use
-  `python3 scripts/device-smoke/serve.py --native-view`.
+  `python3 scripts/device-smoke/serve.py --native-view`. For a restart test,
+  use `--saved-session` and `--reuse-state`. Start the same binary without
+  `--new-session` in the private desktop for the next run.
 - An empty private Horizon home for the candidate (`HORIZON_HOME`).
 
 ## 5. Setup
 
 1. Start the candidate on the isolated desktop with the empty home.
 
-   Result: The candidate window opens with one workspace.
+   Result: The main window opens maximized with one workspace. The window
+   controls stay visible.
 
 2. Make the workspaces `alpha`, `beta` and `gamma`. Add three **Shell** panels
    to `alpha`, one panel to `beta` and two panels to `gamma`.
@@ -76,18 +79,18 @@ in sidebar order.
 1. Drag the panels of `beta` and move `alpha` below the row. Close the
    candidate normally. Start it again with the same home.
 
-   Result: A short **Preparing session view…** overlay shows. Then the
-   panels of each workspace are arranged, and the workspaces are in one row in
-   sidebar order.
+   Result: A short **Preparing session view…** overlay shows. The main
+   window maximizes. Horizon arranges the panels of each workspace and
+   puts the workspaces in one row in sidebar order.
 
-2. Open **Settings**, clear **Organize Workspaces on Session Load** and save.
+2. Open **Settings**, clear **Organize workspaces on session load** and save.
    Move `alpha` below the row. Close and start the candidate again.
 
    Result: `alpha` stays below the row. No overlay shows.
 
 ### 6.4 TIDY-04 — Detached workspace
 
-1. Set **Organize Workspaces on Session Load** again. Detach `beta` into its
+1. Set **Organize workspaces on session load** again. Detach `beta` into its
    own window. Push **Ctrl+Shift+A** in the main window.
 
    Result: `alpha` and `gamma` line up in one row. The window of `beta` and
@@ -118,6 +121,103 @@ Use a paired **Full access** device for the first two steps and a **View & appro
 
    Result: Horizon explains that the board requires **Full access**. The home
    keeps its positions.
+
+### 6.6 TIDY-06 — Main window and layout at startup
+
+Use a saved local session with the three attached workspaces of section 5.
+For each restart, close the candidate normally. Start it with the same
+home and configuration path. Omit `--new-session` on each restart.
+
+1. Open **Settings** on **This device**.
+
+   Result: **General → Window → Start maximized** and **Workspaces →
+   Organize workspaces on session load** are on by default. The search
+   finds each control by name. Both labels and switches fit in the window.
+
+2. Clear **Start maximized**.
+
+   Result: The current window stays maximized.
+
+3. Clear **Organize workspaces on session load**.
+
+   Result: Both switches are off.
+
+4. Select **Save**.
+
+   Result: The status shows **Saved**.
+
+5. Restore the window to its normal size.
+
+   Result: The main window has its normal frame.
+
+6. Change the window size to 1100 × 720.
+
+   Result: The window keeps the new size.
+
+7. Move `beta` below the row.
+
+   Result: The minimap shows `beta` below the other workspaces.
+
+8. Restart the candidate.
+
+   Result: The window uses the saved normal size. The workspaces keep
+   their positions.
+
+9. Set only **Start maximized** in **Settings**.
+
+   Result: The window stays at its current size.
+
+10. Select **Save**.
+
+    Result: The status shows **Saved**.
+
+11. Restart the candidate.
+
+    Result: The main window opens maximized. The workspaces keep their
+    positions. No **Preparing session view…** overlay shows.
+
+12. Set **Organize workspaces on session load**.
+
+    Result: Both switches are on.
+
+13. Select **Save**.
+
+    Result: The status shows **Saved**.
+
+14. Select `gamma` in the sidebar.
+
+    Result: The view shows `gamma`.
+
+15. Restart the candidate.
+
+    Result: The window maximizes before the layout settles. The three
+    workspaces have one top edge. The view shows `gamma` at the saved zoom.
+
+16. Push **Ctrl+Shift+A**.
+
+    Result: The view and the layout stay in place.
+
+17. Move `beta` below the row again.
+
+    Result: The minimap shows the new position.
+
+18. Restore the main window.
+
+    Result: The normal size is still 1100 × 720. No automatic layout
+    moves `beta`.
+
+19. Clear only **Start maximized**.
+
+    Result: Automatic organization stays on.
+
+20. Select **Save**.
+
+    Result: The status shows **Saved**.
+
+21. Restart the candidate.
+
+    Result: The window opens at the saved normal size. The workspaces
+    form one row.
 
 ## 7. Pass criteria
 

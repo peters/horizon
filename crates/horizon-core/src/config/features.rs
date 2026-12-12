@@ -22,6 +22,8 @@ pub enum ConversationPtyWidthMode {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct FeaturesConfig {
+    /// Open the main window maximized. Session and detached window geometry stay independent.
+    pub start_maximized: bool,
     #[serde(alias = "organize_workspaces_on_startup")]
     pub organize_workspaces_on_session_load: bool,
     pub sidebar_accordion: bool,
@@ -63,6 +65,7 @@ pub struct FeaturesConfig {
 impl Default for FeaturesConfig {
     fn default() -> Self {
         Self {
+            start_maximized: true,
             organize_workspaces_on_session_load: true,
             sidebar_accordion: false,
             sidebar_workspace_order: crate::SidebarWorkspaceOrder::default(),
@@ -127,6 +130,23 @@ const fn default_true() -> bool {
 #[cfg(test)]
 mod tests {
     use super::{ConversationPtyWidthMode, FeaturesConfig};
+
+    #[test]
+    fn start_maximized_defaults_on_and_round_trips_independently_of_tidy() {
+        let defaults = FeaturesConfig::default();
+        assert!(defaults.start_maximized && defaults.organize_workspaces_on_session_load);
+        let older: FeaturesConfig =
+            serde_yaml::from_str("organize_workspaces_on_startup: false\n").expect("old settings");
+        assert!(older.start_maximized);
+        assert!(!older.organize_workspaces_on_session_load);
+
+        let windowed: FeaturesConfig = serde_yaml::from_str("start_maximized: false\n").expect("windowed");
+        assert!(windowed.organize_workspaces_on_session_load);
+        let stored = serde_json::to_string(&windowed).expect("encode settings");
+        let restored: FeaturesConfig = serde_json::from_str(&stored).expect("read settings");
+        assert!(!restored.start_maximized);
+        assert_eq!(restored, windowed);
+    }
 
     #[test]
     fn conversation_pty_width_defaults_to_fixed_and_round_trips() {

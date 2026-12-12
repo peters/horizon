@@ -412,13 +412,20 @@ presets:
     kind: browser
 
 features:
-  # Tidy the board whenever a session loads, including startup (default: true)
+  # Start the main window maximized
+  start_maximized: true
+  # Tidy the board whenever a session loads, including startup
   organize_workspaces_on_session_load: true
   # Optional: collapse inactive workspaces in the sidebar
   sidebar_accordion: true
 ```
 
-`features.organize_workspaces_on_session_load` defaults to `true`. Horizon then tidies the board the same way as **Ctrl+Shift+A** whenever a restored session is ready, both at startup and after an in-app session switch: each workspace gets its layout again (Grid if you placed its panels by hand), and the workspaces line up left to right in sidebar order. Detached workspaces don't change. On a Device Sync away device, a session load tidies only local workspaces, while **Ctrl+Shift+A** also asks the home to arrange its mirrored workspaces. A short **Preparing session view…** overlay blocks root-window input while restored window geometry settles. Set it to `false` to keep your panels exactly where you left them; that path doesn't show the overlay. Changing the setting in the live editor takes effect when a session is next loaded.
+Horizon starts maximized by default. Once the main window reaches its final size, Horizon runs **Tidy Workspaces** (**Ctrl+Shift+A** by default) and shows the active workspace. You can change either choice in **Settings** on **This device**. Select **Save** to keep your changes.
+
+- **General → Window → Start maximized** controls the next launch. Turn it off to use the normal window size and position. A new session uses the launch settings. A saved session uses its own window bounds.
+- **Workspaces → Organize workspaces on session load** also applies when you switch sessions. Horizon arranges the panels in each workspace using its layout (Grid for manual placement), then lines up the workspaces in sidebar order. Turn it off to keep your layout and skip the **Preparing session view…** overlay.
+
+Both switches default to on. A session load only arranges local workspaces in the main window. Detached workspaces and the layout on a connected home stay as they are. To tidy the home board, select it and press **Ctrl+Shift+A** with **Full access**.
 
 `features.sidebar_accordion` defaults to `false`. When enabled, only the active workspace lists panels in the sidebar; other workspaces collapse to a name, accent, and panel count. Enable it from Settings → Workspaces → Layout, or by setting the flag in the YAML under Settings → Advanced. Like the other switches, the Settings editor applies the change immediately as a live preview; save to persist it, or close/revert without saving to restore the previous value.
 
