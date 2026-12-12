@@ -231,6 +231,9 @@ pub struct ConversationViewOutput {
     /// First block whose bottom edge extends below the top of the scroll viewport.
     #[allow(dead_code)]
     pub first_visible_block: Option<BlockId>,
+    /// Part `0.0..=1.0` of the height of `first_visible_block` that is above
+    /// the top of the scroll viewport.
+    pub first_visible_fraction: f32,
     /// `true` when the viewport is scrolled up within the prefetch threshold of
     /// the top of loaded content while older history remains above.
     pub request_older_history: bool,
@@ -535,6 +538,13 @@ impl ConversationView {
         self.virtual_list.scroll_to_block_offset(block_id, offset_in_block)
     }
 
+    /// Put the part `fraction` of the height of `block_id` above the top of the
+    /// viewport and stop following the tail (a restored reading position).
+    pub fn restore_reading_position(&mut self, block_id: BlockId, fraction: f32) {
+        self.virtual_list.pin_block_fraction(block_id, fraction);
+        self.paging_state.last_reading_anchor = Some(block_id);
+    }
+
     /// Smoothly animate to `block_id` aligned at `align` inside the viewport
     /// (or jump immediately under reduced motion).
     #[allow(dead_code)]
@@ -817,12 +827,14 @@ impl ConversationView {
         viewport_height: f32,
         outline_has_focus: bool,
     ) -> ConversationViewOutput {
+        let top = self.virtual_list.capture_anchor(metrics.scroll_pad_top);
         ConversationViewOutput {
             actions,
             is_at_bottom: self.virtual_list.is_following_tail(),
             visible_block_count,
             total_height: self.virtual_list.total_height(),
-            first_visible_block: self.virtual_list.first_visible_block(metrics.scroll_pad_top),
+            first_visible_block: top.map(|anchor| anchor.block_id),
+            first_visible_fraction: top.map_or(0.0, |anchor| anchor.within_fraction),
             request_older_history: self
                 .virtual_list
                 .should_prefetch_older(metrics.scroll_pad_top, viewport_height),

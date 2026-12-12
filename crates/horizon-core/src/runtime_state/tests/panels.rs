@@ -607,3 +607,77 @@ fn non_agent_panel_drops_text_size_on_spawn_and_setter() {
     assert_eq!(panel.conversation_text_size(), crate::ConversationTextSize::AUTO);
     board.shutdown_terminal_panels();
 }
+
+#[test]
+fn reading_position_round_trips_and_is_omitted_at_the_live_tail() {
+    use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, Inline, InlineStyle, Node};
+
+    let mut board = Board::new();
+    let ws = board.create_workspace("tide-pool");
+    let mut spawn = |name: &str| {
+        board
+            .create_panel(
+                PanelOptions {
+                    name: Some(name.to_string()),
+                    kind: PanelKind::Claude,
+                    command: Some("/bin/sh".to_string()),
+                    args: vec!["-c".to_string(), "sleep 30".to_string()],
+                    ..PanelOptions::default()
+                },
+                ws,
+            )
+            .expect("spawn claude panel")
+    };
+    let reading = spawn("Reading");
+    let _at_tail = spawn("At the tail");
+
+    let block = |id: u64, text: &str| Block {
+        id: BlockId::new(id),
+        body: BlockBody::Agent(vec![Node::Paragraph(vec![Inline {
+            text: text.to_owned(),
+            style: InlineStyle::NONE,
+            link: None,
+        }])]),
+    };
+    let doc = ConversationDocument::from_parts(
+        true,
+        vec![block(0, "Tide table."), block(3, "Harbour gauge.")],
+        None,
+        1,
+        Vec::new(),
+    );
+    board
+        .panel_mut(reading)
+        .expect("reading panel")
+        .record_conversation_reading_position(&doc, Some((BlockId::new(3), 0.25)));
+    let position = board
+        .panel(reading)
+        .and_then(crate::panel::Panel::conversation_reading_position)
+        .expect("position off the tail");
+
+    let state = RuntimeState::from_board(&board, WindowConfig::default(), CanvasViewState::default());
+    assert_eq!(state.workspaces[0].panels[0].reading_position, Some(position));
+    assert_eq!(state.workspaces[0].panels[1].reading_position, None);
+
+    let yaml = state.to_yaml().expect("serialize runtime state");
+    assert_eq!(yaml.matches("reading_position:").count(), 1);
+    assert!(!yaml.contains("Harbour gauge"), "runtime state holds message text");
+
+    let restored: RuntimeState = serde_yaml::from_str(&yaml).expect("deserialize runtime state");
+    assert_eq!(restored.workspaces[0].panels[0].reading_position, Some(position));
+    assert_eq!(restored.workspaces[0].panels[1].reading_position, None);
+    board.shutdown_terminal_panels();
+
+    let mut reopened = Board::from_runtime_state(&restored).expect("restore board");
+    let saved: Vec<_> = reopened
+        .panels
+        .iter()
+        .map(crate::panel::Panel::conversation_reading_position)
+        .collect();
+    assert_eq!(
+        saved,
+        vec![Some(position), None],
+        "a restored panel keeps its saved position"
+    );
+    reopened.shutdown_terminal_panels();
+}

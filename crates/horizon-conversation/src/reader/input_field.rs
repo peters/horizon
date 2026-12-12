@@ -355,11 +355,8 @@ mod tests {
             other => panic!("expected trailing person bubble before interrupt notice, got {other:?}"),
         }
         match &last_two[1].body {
-            BlockBody::Agent(nodes) => {
-                let text = plain_text_of_nodes(nodes);
-                assert_eq!(text, "Conversation interrupted - use /feedback if something went wrong");
-            }
-            other => panic!("expected agent notice block after Stop, got {other:?}"),
+            BlockBody::Divider(label) => assert_eq!(label, "Conversation interrupted"),
+            other => panic!("expected the interruption divider after Stop, got {other:?}"),
         }
 
         let stop_next = load_fixture("codex-stop-a-next.txt");

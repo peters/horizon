@@ -223,6 +223,10 @@ pub struct PanelState {
     /// Explicit Conversation text size percent for an agent panel; omitted at Auto.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_size: Option<u16>,
+    /// Reading position of the Conversation view; omitted at the live tail.
+    /// It holds fingerprints and no text of the conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading_position: Option<crate::panel::ReadingPosition>,
     pub command: Option<String>,
     pub args: Vec<String>,
     pub cwd: Option<String>,
@@ -317,6 +321,7 @@ impl PanelState {
             kind: panel.kind,
             view: None,
             text_size: None,
+            reading_position: None,
             command: command.clone(),
             args: args.clone(),
             cwd: cwd.clone(),
@@ -439,6 +444,7 @@ impl Default for PanelState {
             kind: PanelKind::default(),
             view: None,
             text_size: None,
+            reading_position: None,
             command: None,
             args: Vec::new(),
             cwd: None,

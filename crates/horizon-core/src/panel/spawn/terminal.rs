@@ -298,7 +298,12 @@ pub(in crate::panel) fn apply_panel_start(panel: &mut Panel, mut start: super::P
     if start.error.is_none() && !buffered_input.is_empty() {
         new_terminal.write_input(&buffered_input);
     }
+    let kept_through_restart = new_terminal.kept_through_restart();
     panel.content = PanelContent::Terminal(new_terminal);
+    panel
+        .conversation
+        .reading
+        .terminal_replaced(panel.conversation.next_request_seq(), kept_through_restart);
     panel.conversation.reset_generation_tracking();
     if start.session_binding.is_some() {
         panel.session_binding = start.session_binding.take();

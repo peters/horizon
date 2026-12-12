@@ -85,6 +85,11 @@ that names the design.
   Record the terminal size (`stty size` in a shell panel is not enough; read the
   size from the panel debug overlay) before and after. Result: the view changes
   each time. The size is the same. The agent got no input.
+  Then start a synthetic agent script that enables DECSET 1004
+  (`\x1b[?1004h`) and logs each received byte. Click the composer, click
+  **Terminal**, wait 1 second, click **Conversation** and wait 1 second.
+  Result: the byte log has no `ESC[O` and no `ESC[I` from the two clicks, and
+  the composer has the text cursor.
 - **CV-03** Open two Claude Code panels. Set the second Claude Code panel to
   Terminal. Result: the first Claude Code panel stays in Conversation and the
   second shows Terminal. Restart the candidate. Result: the first Claude Code
@@ -252,6 +257,15 @@ that names the design.
      view and in the Horizon composer, and the working draft in Terminal view
      never create a false turn or switch views; each submitted prompt appears
      once in full after `Enter`.
+  8. Run `cargo nextest run --locked -p horizon-conversation --test codex_model_notice`.
+     Result: all 3 tests pass.
+  9. Open a new Codex panel as in step 2. Do not type a prompt. Press
+     `Shift+Tab` one time and wait until Codex shows the line
+     `Model changed to` with the new model.
+     Result: the panel stays in Terminal view with `No conversation yet`.
+  10. Send one short prompt and wait for the reply.
+      Result: the panel changes to Conversation view. The first item is the
+      prompt. The line `Model changed to` is not in Conversation view.
 - **CV-78** Check that hard-newlined wrapped continuation rows stay in their
   parent block whatever leading markers land first, while real Markdown tables,
   lists, quotes, and headings keep their blocks (`CONV-74`):
@@ -273,6 +287,33 @@ that names the design.
      one continuous paragraph with no broken table, list, or quote in the
      middle, and the real table, lists, quote, and heading in the same session
      still draw as a table, lists, quote, and heading.
+
+- **CV-111** Check that rows of the Codex program are not shown as replies
+  (`CONV-106`):
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_program_rows`
+     and `cargo nextest run --locked -p horizon-conversation codex_rows`.
+     Result: all tests pass.
+  2. Open a new Codex panel in a Git repository that has one uncommitted
+     change. Send one short prompt and wait for the reply.
+     Result: Conversation view shows the prompt and one reply. No startup tip
+     of Codex is in Conversation view.
+  3. Send a prompt that asks for a long text. Press `Esc` while the agent
+     works.
+     Result: the transcript shows the quiet divider `Conversation interrupted`.
+     The interruption text is not a reply of the agent.
+  4. Send `/review` and select the review of the uncommitted changes. Wait
+     for the review.
+     Result: the transcript shows the quiet dividers
+     `Code review started: current changes` and `Code review finished`, and
+     the review as a reply of the agent. No row that starts with `>>` or `<<`
+     is in a reply.
+  5. Repeat steps 3 and 4 with the panel at a width of 60 columns, and use
+     the custom review instructions with an instruction of more than 60
+     characters.
+     Result: each divider shows one time with its full text. No part of a
+     wrapped row is a reply.
+  6. Open the same panel on an away device.
+     Result: the away device shows the same dividers and replies.
 
 ### 6.3 Drawing
 
@@ -538,6 +579,14 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   **Light** under **Theme**, click **Save**, and close **Settings**. Switch
   back to **Dark** the same way. Result: each conversation line in each visible
   panel stays readable after each switch, with no wrong or missing glyphs.
+  Known limit: use text that the bundled fonts have for this step (Latin,
+  Greek, Cyrillic, Chinese, Japanese or Korean). Hebrew letters, Arabic
+  letters and some emoji show as empty boxes in the two views and at each
+  text size, because the fonts of Horizon do not have them and Horizon does
+  not shape right-to-left text. Other emoji show as symbols in one color.
+  This is not a failure of the step. See
+  [the platform support](../../platform-support.md#panels-and-the-board),
+  note 4.
 - **CV-66** Do the checks of the why summary. Run
   `cargo nextest run --locked -p horizon-conversation -- why lane`,
   `cargo nextest run --locked -p horizon-conversation --test lane_reader`, and
@@ -700,16 +749,20 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Result: the field height is not more than 30 % of the panel body height,
       and the field scrolls inside. The full action row stays in view. The
       transcript can be out of view at this panel height.
-  14. Hold the primary pointer button on **Send** with a draft, then release it.
+  14. Hold the primary pointer button on **Send** with a draft for 2 seconds,
+      then release it.
       Result: **Send** does not move between press and release, and release
       sends the draft.
-  15. While the agent runs, hold the primary pointer button on **Stop**, then
-      release it.
+  15. While the agent runs, hold the primary pointer button on **Stop** for
+      2 seconds, then release it.
       Result: **Stop** does not move between press and release, and release
       interrupts the agent.
-  16. Move the pointer across the unfocused composer without a click.
+  16. Type a draft. Hold the primary pointer button on **Send**, move the
+      pointer off the composer, then release it.
+      Result: Horizon sends nothing, and the draft stays in the field.
+  17. Move the pointer across the unfocused composer without a click.
       Result: Horizon runs no continuous repaint once the pointer stops.
-  17. With two lines of text in the field, widen the panel from 600 to 900
+  18. With two lines of text in the field, widen the panel from 600 to 900
       points.
       Result: the field text changes size three times together with the
       conversation text, wraps again at each new size, and the first visible
@@ -731,6 +784,38 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   and one on a second panel. Result: each local file shows its tile in less
   than 1 second, and after 10 seconds the panel with the 9 files shows the
   inline message `cannot read attachment`.
+- **CV-32b** Use a panel that is 936 points wide. Type `A`, `B`, `C` and `D`
+  on four lines with `Shift+Enter`. Set **Text size** to 200 %. Paste one
+  small picture from the clipboard. Make the panel shorter in steps, down to
+  the smallest height that the panel permits, in the dark theme and the light
+  theme.
+  Result: at each height the full action row with **Send**, the attach
+  button and the model chip is inside the panel. First the message list
+  becomes shorter until it has no height. Then the tile changes to the line
+  `1 attachment`. Then the draft shows fewer lines, at least one, and scrolls.
+  Then the line goes away, and the action row shows an attachment icon and
+  `1 attachment` in place of the hint text. Nothing is drawn outside the
+  panel, and at each height the tile, the line or the number is visible.
+  At a height that shows the line, click the line `1 attachment`. Result: a
+  popup opens inside the window with the tile, and the action row stays
+  inside the panel. Click the line again. Result: the popup closes.
+  Set **Text size** to 100 % and make the panel 190 points high. Result: the
+  line `1 attachment` shows. Click the line. Result: the line changes to
+  `Hide 1 attachment`, the full tile shows below the line, no popup opens,
+  and the action row stays inside the panel. Click the line again. Result:
+  the tile is hidden. Set **Text size** to 200 % again.
+  Make the panel 220 points high. Result: the action row shows the number
+  `1 attachment`. Click the number. Result: a popup opens inside the window
+  with the tile, its remove control and the name of the file. Type `E`.
+  Result: the draft gets the `E` and the popup stays open. Press `Escape`.
+  Result: the popup closes, and the agent receives nothing. Click the number
+  again, paste a second picture, and then click the remove control of one
+  tile. Result: the popup shows one tile and the number is `1 attachment`.
+  Remove the last tile. Result: the popup closes, and the action row shows
+  no number.
+  Paste one picture again.
+  Make the panel tall again. Result: the tile shows without the line, and the
+  draft has its four lines `A`, `B`, `C` and `D`.
 - **CV-33** Send `What is in these files?` with the three files. Result: the
   agent reads each file. On an away mirror panel, each tile first shows the
   progress of its upload to the home and **Send** waits for it. Result: the
@@ -776,7 +861,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   disabled **Send** button stay visible. Click **Stop**, and in a second run
   press `Esc` while the composer has focus. Result: the agent receives the
   interrupt byte (`\x1b`), the state returns to idle, the transcript shows the
-  interrupted notice, and any draft stays in the field. In Claude Code, send a
+  `Conversation interrupted` divider, and any draft stays in the field. In Claude Code, send a
   prompt and press `Esc` or click the stop button before the agent emits any
   reply. Result: the stopped prompt returns to the empty conversation composer,
   the terminal input field is cleared, and the next message sends without
@@ -1205,7 +1290,10 @@ board for the run before and the run after.
   head. Type `hash`. Press `Enter` through all matches and `Shift+Enter` back.
   Click the `Code` chip, toggle `Aa`, and resize the panel to 476 pt and 380 pt
   width. Scroll away from the current match with the mouse wheel, then jump to
-  a match at column 300 of a long code line. Result: the bar spans edge to edge
+  a match at column 300 of a long code line. Then, with a table of 12 columns
+  that is wider than the panel, find a word that is only in the last column,
+  then a word that is only in the first column, then a word in a column that
+  is in view. Result: the bar spans edge to edge
   inside the panel outline (the same horizontal extent as the why strip), sits
   flush under the panel head (or under the why strip when present) at 48 pt
   height (84 pt in two rows when view width is below 620 pt), aligns the search
@@ -1215,7 +1303,10 @@ board for the run before and the run after.
   frame of the key press, the counter shows `N of M` (or `No matches` for
   `zebra`), `Enter` and `Shift+Enter` wrap around and scroll to each match,
   scrolling away stays put, and the long code line scrolls sideways without
-  moving the conversation vertically. When older history is unloaded on a local
+  moving the conversation vertically. The wide table pans to the right until
+  the whole match in the last column is in view with a margin at the right
+  edge, pans back to the left for the match in the first column, and does not
+  move for the match that is in view. When older history is unloaded on a local
   panel, the bar shows "Older messages are not searched" when it fits after the
   chips, "Older not searched" when only the short form fits (for example at
   540 pt with three-digit counts), and nothing when neither fits, without
@@ -1335,6 +1426,38 @@ board for the run before and the run after.
   out prose or shifting the reading position. Open the why sheet and click
   `Go to the message`. Result: the message stops with the same small gap below
   the why strip.
+- **CV-106** Set `features.keep_agents_through_restart` to `true` in the
+  private settings store and start Horizon with a saved session, as in
+  [the agent kept through a restart procedure](agent-kept-through-restart.md).
+  Open a Conversation view panel with a stand-in session of at least 30
+  messages. Scroll up until a message in the middle of the conversation is at
+  the top of the view, with a part of it above the top. Record the message and
+  the part that shows. Close Horizon with the window close button and start it
+  again with the same private state. Result: the panel shows the same message
+  at the top with the same part above the top, **Jump to live** shows, and the
+  view does not move when the agent writes a new message. Click
+  **Jump to live**, close Horizon and start it again. Result: the panel opens
+  at the live tail. Scroll up again, set
+  `features.keep_agents_through_restart` to `false`, close Horizon and start
+  it again. Result: the agent program is new and the panel opens at the live
+  tail. Known limits: a message on an older page that is not loaded after the
+  restart is not restored (the panel opens at the live tail), and text in the
+  composer that was not sent is not kept through a restart.
+- **CV-107** Use an agent stand-in that records each byte that it receives.
+  Open its panel in Conversation view, click the field and type `har`. Make
+  the stand-in enter the alternate screen, then type `bor` and more keys.
+  Result: the panel shows the terminal, the field stays at the bottom with the
+  full draft `harbor`, the line
+  `Conversation view is not available for this output. Your draft is kept.`
+  shows above the field, and the stand-in received zero bytes. Click in the
+  terminal. Result: the field and the line go away and the next keys go to the
+  agent. Click the **Conversation** tab. Result: the field shows again with
+  the same draft and has keyboard focus. Delete the full draft and type a key.
+  Result: the field stays and the stand-in receives no byte. Make the stand-in
+  leave the alternate screen. Result: the Conversation view shows the field
+  with the draft. Do the fallback again with an empty field that has keyboard
+  focus and no key. Result: the panel shows the terminal only, and the next
+  keys go to the agent. Do the first part on an away panel. Result: the same.
 
 ## 7. Pass criteria
 

@@ -8,8 +8,7 @@ use horizon_core::{
     plan_composer_messages,
 };
 
-use super::attachments::show_attachment_tiles;
-use super::focus_height::{ComposerFrameLayout, show_multiline_field};
+use super::focus_height::{AttachmentTrayLayout, ComposerFrameLayout, show_multiline_field};
 use super::input::{
     collect_clipboard_image_pastes, lock_composer_focus, panel_agent_state, pointer_in_rect, return_focus_to_composer,
     update_ime_state,
@@ -21,7 +20,9 @@ use super::paint::{
     show_question_card, show_stopped_draft_banner,
 };
 use super::prompt_card::show_permission_card;
+use super::short_panel::show_planned_tray;
 use super::slash_popup::{handle_slash_popup_keys, show_floating_slash_popup};
+use super::space_order::TrayMode;
 use super::{
     ComposerLayoutInput, ComposerOutput, ComposerProps, ComposerWidgetState, clear_error_if_valid, commit_submit,
 };
@@ -45,6 +46,7 @@ pub(super) fn resolve_show_frame_layout(
                 composer_width: ui.available_width(),
                 file_drop_hovered: props.file_drop_hovered,
                 field_text: props.field_text,
+                outer_margin: 0.0,
             },
         )
     })
@@ -266,7 +268,7 @@ pub(super) fn show_composer_frame(
             ui,
             state,
             props.attachment_thumbs,
-            frame_layout.attachment_tray.columns,
+            frame_layout.attachment_tray,
             enabled,
             output,
         );
@@ -353,18 +355,11 @@ fn show_attachment_tray(
     ui: &mut Ui,
     state: &mut ComposerWidgetState,
     thumbs: &[super::AttachmentTileCacheState],
-    columns: usize,
+    tray_layout: AttachmentTrayLayout,
     enabled: bool,
     output: &mut ComposerOutput,
 ) {
-    let tray = show_attachment_tiles(
-        ui,
-        &state.draft.attachments,
-        thumbs,
-        columns,
-        enabled,
-        &mut output.actions,
-    );
+    let tray = show_planned_tray(ui, state, thumbs, tray_layout, enabled, &mut output.actions);
     if let Some(preview_index) = tray.preview_index {
         output.preview_attachment = state.draft.attachments.get(preview_index).cloned();
     }
@@ -401,6 +396,9 @@ fn record_action_row_geometry(
         None
     };
     state.last_send_button_rect = row_result.send_button_rect;
+    if let Some((clicked, rect)) = row_result.tray_count {
+        state.note_tray_control(clicked, rect);
+    }
     #[cfg(test)]
     {
         let to_global = ui.ctx().layer_transform_to_global(ui.layer_id());
@@ -410,6 +408,9 @@ fn record_action_row_geometry(
         state.last_send_button_screen_rect = state
             .last_send_button_rect
             .map(|rect| to_global.map_or(rect, |transform| transform * rect));
+        state.last_tray_count_screen_rect = row_result
+            .tray_count
+            .map(|(_, rect)| to_global.map_or(rect, |transform| transform * rect));
         state.last_model_chip_screen_rect = state
             .last_model_chip_rect
             .map(|rect| to_global.map_or(rect, |transform| transform * rect));
@@ -563,6 +564,11 @@ fn build_action_row_props<'a>(
         model_muted: !model_enabled,
         model_disabled_reason: click_state.disabled_reason(),
         hint,
+        attachment_count: if state.tray_mode == TrayMode::Count {
+            state.draft.attachments.len()
+        } else {
+            0
+        },
     }
 }
 
