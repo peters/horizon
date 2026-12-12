@@ -26,7 +26,7 @@ use crate::app::panel_chrome::{
     HeadToolStyle, MirrorItemSlot, TOOL_PAD_X, TOOL_PASSIVE_PAD_X, head_tool_word_color, paint_device_glyph,
     paint_fit_glyph, paint_head_tool, paint_head_tool_truncated,
 };
-use crate::app::{HorizonApp, TOOLBAR_HEIGHT, util};
+use crate::app::{HorizonApp, util};
 use crate::theme;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -313,7 +313,11 @@ impl HorizonApp {
         } else {
             return;
         };
-        let vp = util::viewport_local_rect(ctx);
+        let bounds = if ctx.viewport_id() == egui::ViewportId::ROOT {
+            self.canvas_rect(ctx)
+        } else {
+            util::viewport_local_rect(ctx)
+        };
         let mut dismiss = false;
         let color = if success {
             theme::PALETTE_GREEN()
@@ -322,8 +326,8 @@ impl HorizonApp {
         };
         egui::Area::new(Id::unique("sync_input_notice"))
             .order(Order::Foreground)
-            .anchor(Align2::CENTER_TOP, Vec2::new(0.0, TOOLBAR_HEIGHT + 10.0))
-            .constrain_to(vp)
+            .anchor(Align2::CENTER_TOP, Vec2::new(0.0, 10.0))
+            .constrain_to(bounds)
             .show(ctx, |ui| {
                 let fill = if success {
                     theme::blend(theme::BG_ELEVATED(), color, 0.10)
@@ -337,17 +341,20 @@ impl HorizonApp {
                     .inner_margin(Margin::symmetric(12, 8))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            if success {
+                            let label = if success {
                                 let color = theme::blend(color, theme::FG(), 0.18);
                                 ui.label(RichText::new("✓").size(15.0).strong().color(color));
-                                ui.add(
-                                    egui::Label::new(RichText::new(message).size(13.0).strong().color(color)).wrap(),
-                                );
+                                RichText::new(message).size(13.0).strong().color(color)
                             } else {
                                 let (dot_r, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
                                 ui.painter().circle_filled(dot_r.center(), 3.5, color);
-                                ui.label(RichText::new(message).size(12.0).color(theme::FG()));
-                            }
+                                RichText::new(message).size(12.0).color(theme::FG())
+                            };
+                            ui.scope(|ui| {
+                                // Leave room for the icon, padding and Dismiss even on a narrow board.
+                                ui.set_max_width((bounds.width() - 150.0).clamp(64.0, 480.0));
+                                ui.add(egui::Label::new(label).wrap());
+                            });
                             dismiss = ui.small_button("Dismiss").clicked();
                         });
                     });

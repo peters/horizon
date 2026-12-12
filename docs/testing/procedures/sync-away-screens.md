@@ -345,7 +345,7 @@ and at the normal window size.
 3. Open the link again and click **Pair & Connect**.
 
    Result: The toolbar and the board show the first home. A green
-   **Connected to <home>** message appears once. Click **Dismiss** to
+   **Connected to _home name_** message appears once. Click **Dismiss** to
    close it. The first workspace fits the window without a sidebar click.
 
 4. In the mirror panel, Ctrl-click an OSC 8 label for the second home.
@@ -378,12 +378,15 @@ and at the normal window size.
 
 8. Click **Pair & Connect**. Repeat on a fresh away device with a link
    from the first mirror panel. Repeat with a second home that has no
-   workspaces.
+   workspaces. Use a display name of 128 characters for the last check.
+   Keep the sidebar open.
 
    Result: The second board opens. The list shows both homes and selects
    the second home. A home without workspaces shows its own welcome page.
    Only the new live board shows a green message after the token is saved.
-   The message closes after five seconds. A reconnect does not repeat it.
+   The message replaces a notice from the previous board. The full name
+   and **Dismiss** fit next to the sidebar. The message closes after five
+   seconds. A reconnect does not repeat it.
 
 9. Ctrl-click a link for a saved home. Click **Cancel**.
 

@@ -131,10 +131,12 @@ board. A summary from the offline cache must not select the board during
 pairing. If the home refuses the code, the previous saved home can connect
 again.
 
-The green **Connected to <home>** message belongs to one pairing attempt
+The green **Connected to _home name_** message belongs to one pairing attempt
 (`SYNC-50`). It needs a saved access token and a live connection to the
-board on screen. The message expires after five seconds. A change of board,
-a disconnect or an error clears it. Ordinary reconnects do not show it.
+board on screen. The message replaces a notice from the previous board.
+A long name wraps beside the sidebar. The message expires after five
+seconds. A change of board, a disconnect or an error clears it.
+Ordinary reconnects do not show it.
 
 Each peer `Hello` frame also carries two additive optional string fields under
 protocol version `2` (`SYNC-149`). `client_software` (field `9`, max `32` bytes)
@@ -1425,6 +1427,7 @@ on an isolated Linux or macOS desktop with two test homes. Run
 | Keep the address (`SYNC-47`) | A discovery refresh cannot change the home in a pasted link. An invalid link makes no request. | `pasted_link_keeps_its_endpoint_when_discovery_refreshes`, `invalid_paste_consumes_neither_the_old_code_nor_a_new_one` |
 | Select the live board (`SYNC-49`) | The new board opens even if it has no workspaces. A refused code leaves the previous home available. | `pasted_link_selects_its_live_empty_board_and_hides_local_work`, [AWAY-LINK](../testing/procedures/sync-away-screens.md#68-away-link--confirm-a-link-and-open-the-correct-board) |
 | Report success (`SYNC-50`) | The green message names the connected home for five seconds. It clears on a switch. It does not appear if the token write fails. | `pasted_link_selects_its_live_empty_board_and_hides_local_work`, `pairing_again_uses_the_new_role_once_and_leaving_the_board_clears_the_message`, `no_green_confirmation_when_the_home_token_cannot_be_saved` |
+| Keep feedback visible (`SYNC-50`) | A previous notice cannot hide the new message. A name of 128 characters and **Dismiss** fit next to the sidebar at 800 × 600. | `pasted_link_selects_its_live_empty_board_and_hides_local_work`, `pairing_feedback_fits_beside_the_sidebar_with_a_long_home_name` |
 
 ### Mandatory verification for changes
 

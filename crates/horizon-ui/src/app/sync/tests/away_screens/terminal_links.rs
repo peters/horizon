@@ -258,6 +258,7 @@ fn pasted_link_selects_its_live_empty_board_and_hides_local_work() {
     garden.set_catalog(build_home_catalog(&[], &[]).1);
     app.sync.away.set_discovered_homes_for_test(Some(Vec::new()));
     app.open_connect_home_view(SyncPopoverView::ChooseRole);
+    app.sync.show_view_and_approve_notice();
     app.sync.away.draft.pairing_input = link_for(&garden, SyncDeviceRole::Full);
     app.sync.away.on_pairing_input_changed();
     app.submit_away_pair(&ctx);
@@ -425,4 +426,38 @@ fn pairing_again_uses_the_new_role_once_and_leaving_the_board_clears_the_message
     }
     app.shutdown_sync_for_test();
     study.stop(Duration::from_secs(2));
+}
+
+#[test]
+fn pairing_feedback_fits_beside_the_sidebar_with_a_long_home_name() {
+    let ctx = Context::default();
+    let (tmp, mut app) = test_app();
+    app.sidebar_visible = true;
+    let name = "Workshop".repeat(16);
+    let mut home = start_fast_home(&tmp.path().join("long"), "long", &name);
+    home.set_catalog(build_home_catalog(&[], &[]).1);
+    click_link(&ctx, &mut app, false, &link_for(&home, SyncDeviceRole::Full));
+    app.submit_away_pair(&ctx);
+    pump_until(&ctx, &mut app, "long home name", |a| {
+        a.paired_home_name() == Some(name.as_str())
+    });
+    for success in [true, false] {
+        if !success {
+            app.sync.show_view_and_approve_notice();
+        }
+        render_with_input(&mut app, &ctx, vec![]);
+        let out = render_with_input(&mut app, &ctx, vec![]);
+        let text = collect_rendered_texts(&out).join("\n");
+        assert!(text.contains("Dismiss"));
+        if success {
+            assert!(text.contains(&format!("Connected to {name}")));
+        }
+        let card = ctx
+            .memory(|m| m.area_rect(egui::Id::unique("sync_input_notice")))
+            .expect("notice");
+        let canvas = app.canvas_rect(&ctx);
+        assert!(canvas.contains_rect(card), "notice {card:?} must fit in {canvas:?}");
+    }
+    app.shutdown_sync_for_test();
+    home.stop(Duration::from_secs(2));
 }

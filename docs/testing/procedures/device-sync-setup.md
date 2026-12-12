@@ -144,7 +144,7 @@ separate-hub upgrade continuity (`SYNC-53`), and `horizon home join` (`SYNC-47`)
 4. Paste the link into **Pairing code or pairing link**. Check **Pair with
    this home?** and click **Pair & Connect**.
 
-   Result: The green **Connected to <home>** message appears on the new
+   Result: The green **Connected to _home name_** message appears on the new
    home board. The confirmation does not show the code.
 
 5. Stop the timer when the home board appears and record the elapsed time.

@@ -150,7 +150,7 @@ paste it into **Device Sync**.
 3. To open the home board, click **Pair & Connect**.
 
    Result: The home board opens, even if it has no workspaces. A green
-   **Connected to <home>** message confirms the live connection after
+   **Connected to _home name_** message confirms the live connection after
    Horizon saves the access token.
 
 To paste a link or type a code, use the steps below.

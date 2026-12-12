@@ -577,6 +577,8 @@ impl HorizonApp {
             if let Some(state) = &mut self.sync.away.confirmation {
                 state.shown_until = Some(now + VISIBLE);
             }
+            // A notice from the previous board must not outlive the new connection.
+            self.sync.notice = None;
             ctx.request_repaint_after(VISIBLE);
         }
     }

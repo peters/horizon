@@ -164,7 +164,7 @@ SSH and wants it to act as a headless Horizon Home (`horizon home`).
    > code and device name to that home. Pairing again replaces saved access.
 
    Click **Pair & Connect**. The home board opens even if it is empty.
-   A green **Connected to <home>** message confirms the connection after
+   A green **Connected to _home name_** message confirms the connection after
    Horizon saves the token. Horizon does not register a URL handler with
    the operating system. You can also
    [pair from a shell](#pair-an-away-device-from-a-shell).
