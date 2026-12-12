@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-ui/src/browser_widget/chrome.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-core/src/terminal/mirror/**,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-core/src/picture.rs,crates/horizon-core/src/pasted_paths.rs,crates/horizon-ui/src/pasted_path_check.rs"
+applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-ui/src/browser_widget/chrome.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-core/src/terminal/mirror/**,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-terminal/src/lib.rs,crates/horizon-terminal/src/links.rs,crates/horizon-terminal/src/logical_line.rs,crates/horizon-core/src/picture.rs,crates/horizon-core/src/pasted_paths.rs,crates/horizon-ui/src/pasted_path_check.rs"
 ---
 
 # Trust boundary of the sync subscriber, cache, mirror terminals, and sync UI
@@ -766,6 +766,22 @@ probe reply is untrusted input.
   `SyncHomeService::stop` (**Stop being home**) run on `horizon-sync-ctrl`,
   disconnect affected sessions at once, and keep paired device records in
   `sync-home.sqlite`.
+- **Terminal and clipboard text is untrusted, including text from a saved home.**
+  A click on a `horizon://` target goes to `PairingLink::parse` before the
+  desktop opener or the home file request. A clipped `//pair?` target with
+  a code fails this check. A parse error shows a fixed message. The click
+  handler does not log the target or put it on the clipboard.
+  A valid link opens the same confirmation for plain text, an OSC 8 label,
+  an encoded address and a paste in the pairing field. It shows the parsed
+  destination and hides the code. A discovery refresh cannot change that
+  destination. No click on terminal output authorizes a connection.
+  **Pair & Connect** sends the code and device name. A local home, a busy
+  controller or advanced setup refuses the terminal request.
+  The home sets the role. A refused code keeps the previous credentials.
+  Only the live board of the accepted pairing with a saved token can show
+  the green confirmation. This does not prove who printed the link or who
+  controls the address. Terminal history, mirror caches and the clipboard
+  can already contain the original text.
 - **Pairing codes and pairing links stay in memory with strict field checks.**
   `PairingLink::parse` (`parse_pairing_link`) and `parse_pairing_input` parse a
   pairing link of the form `horizon://pair?home=<host>[:<port>]&code=<code>` in
@@ -775,9 +791,9 @@ probe reply is untrusted input.
   IPv4 address, or `[<ipv6>]` address with no initial `-`, space, or control
   character, refuses an unbracketed IPv6 address, and adds brackets in
   `format_pairing_link`. It checks an optional `<port>` as a non-zero TCP port
-  and checks `<code>` as an eight-character pairing code. Horizon keeps the
-  pairing code in a `Zeroizing` buffer, redacts it in `Debug`, and never writes
-  a pairing code, pairing link, or pairing QR matrix to disk.
+  and checks `<code>` as an eight-character pairing code. The pairing controller
+  keeps the pairing code in a `Zeroizing` buffer, redacts it in `Debug`, and
+  never writes a pairing code, pairing link, or pairing QR matrix to disk.
   `PairingQrMatrix::encode` (`crates/horizon-core/src/sync/pairing_qr.rs`)
   enforces the same `MAX_PAIRING_LINK_LEN` (`512` bytes) cap before encoding at
   error correction level M.

@@ -25,12 +25,35 @@ fn input_box_frame(margin_y: i8) -> Frame {
 }
 
 pub(super) fn show_connect_home_popover(app: &mut HorizonApp, ctx: &Context) {
+    if let Some(pending) = &app.sync.away.pending_pair {
+        show_guided_popover_frame(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new("Connecting…").strong().size(15.0).color(theme::FG()));
+            });
+            ui.add(Label::new(RichText::new(&pending.endpoint.resolved_name).color(theme::FG_SOFT())).wrap());
+        });
+        return;
+    }
+    if !app.sync.away.draft.reviewing_link
+        && let Some(link) = take_pasted_link(ctx)
+    {
+        app.sync.away.draft.pairing_input = link;
+        app.sync.away.on_pairing_input_changed();
+        if !app.sync.away.draft.reviewing_link {
+            app.sync.away.draft.pairing_input = zeroize::Zeroizing::new(String::new());
+        }
+    }
+    if app.sync.away.draft.reviewing_link {
+        show_pairing_confirmation(app, ctx);
+        return;
+    }
     app.sync.away.poll_discovery(ctx, false);
     if app.sync.away.draft.device_name.trim().is_empty() {
         app.sync.away.draft.device_name = app.template_config.sync.effective_identity().2;
     }
 
-    let is_pairing = app.sync.flags[0] || app.sync.away.pending_pair.is_some();
+    let is_pairing = app.sync.flags[0];
     let (pill_text, pill_state) = if is_pairing {
         ("Connecting…", SyncVisualState::Connecting)
     } else {
@@ -46,14 +69,16 @@ pub(super) fn show_connect_home_popover(app: &mut HorizonApp, ctx: &Context) {
         }
         render_pairing_input_field(app, ui, &mut do_pair, is_pairing);
         render_discovered_homes_section(app, ui, &mut refresh_discovery, &mut do_pair, is_pairing);
-        render_device_name_field(app, ui, &mut do_pair, is_pairing);
+        do_pair |= render_device_name_field(app, ui, is_pairing);
         render_pair_button_and_hint(app, ui, &mut do_pair, is_pairing);
     });
 
     if refresh_discovery {
         app.sync.away.poll_discovery(ctx, true);
     }
-    if go_back {
+    if app.sync.away.draft.reviewing_link {
+        ctx.request_repaint();
+    } else if go_back {
         app.sync.away.draft.form_error = None;
         let to_connected = app.sync.away.draft.return_view == SyncPopoverView::ConnectedAway
             && !app.template_config.sync.homes.is_empty();
@@ -65,6 +90,91 @@ pub(super) fn show_connect_home_popover(app: &mut HorizonApp, ctx: &Context) {
     } else if do_pair && !is_pairing && app.sync.away.can_submit_pair() {
         app.submit_away_pair(ctx);
     }
+}
+
+fn show_pairing_confirmation(app: &mut HorizonApp, ctx: &Context) {
+    let (mut cancel, mut confirm) = (false, false);
+    show_guided_popover_frame(ctx, |ui| {
+        let draft = &app.sync.away.draft;
+        let saved = app
+            .template_config
+            .sync
+            .find_home_by_address(&draft.manual_address)
+            .is_some();
+        let title = if saved {
+            "Pair with this home again?"
+        } else {
+            "Pair with this home?"
+        };
+        ui.horizontal(|ui| {
+            let (badge, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
+            paint_device_badge(ui.painter(), badge, true, DeviceGlyphKind::Server);
+            ui.label(RichText::new(title).size(16.0).strong().color(theme::FG()));
+        });
+        input_box_frame(10).show(ui, |ui| {
+            ui.set_width(GUIDED_CONTENT_WIDTH - 26.0);
+            let name = RichText::new(&draft.manual_address)
+                .monospace()
+                .size(13.5)
+                .color(theme::FG());
+            ui.add(Label::new(name).wrap());
+        });
+        let info = if saved {
+            "This sends your pairing code and device name to the home above and replaces your saved access."
+        } else {
+            "Only continue if you trust this address. The home will receive your pairing code and device name."
+        };
+        ui.add(Label::new(RichText::new(info).size(12.5).color(theme::FG_SOFT())).wrap());
+        if let Some(err) = draft.form_error.as_deref() {
+            render_form_error(ui, err);
+        }
+        let busy = app.sync.flags[0];
+        render_device_name_field(app, ui, busy);
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            let height = 38.0;
+            let secondary = egui::Button::new(RichText::new("Cancel").size(13.0).color(theme::FG()))
+                .fill(theme::PANEL_BG_ALT())
+                .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
+                .corner_radius(9)
+                .min_size(Vec2::new(113.0, height));
+            cancel = ui.add(secondary).on_hover_cursor(CursorIcon::PointingHand).clicked();
+            let primary = egui::Button::new(RichText::new("Pair & Connect").size(13.0).strong().color(theme::BG()))
+                .fill(theme::ACCENT())
+                .stroke(Stroke::NONE)
+                .corner_radius(9)
+                .min_size(Vec2::new(ui.available_width(), height));
+            confirm = ui
+                .add_enabled(
+                    !busy && app.sync.away.can_submit_pair() && !app.sync.away.draft.device_name.trim().is_empty(),
+                    primary,
+                )
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .clicked();
+        });
+    });
+    if cancel {
+        super::close_guided_popover(app);
+    } else if confirm {
+        app.submit_away_pair(ctx);
+    }
+}
+
+fn take_pasted_link(ctx: &Context) -> Option<zeroize::Zeroizing<String>> {
+    if !ctx.memory(|m| m.has_focus(Id::unique("sync_a1_pairing_input"))) {
+        return None;
+    }
+    // A link replaces the whole field. Keep it out of the editor's undo history.
+    ctx.input_mut(|input| {
+        let index = input.events.iter().position(|event| {
+            matches!(event, egui::Event::Paste(text)
+            if text.trim_ascii_start().get(..8).is_some_and(|p| p.eq_ignore_ascii_case("horizon:")))
+        })?;
+        let egui::Event::Paste(link) = input.events.remove(index) else {
+            return None;
+        };
+        Some(zeroize::Zeroizing::new(link))
+    })
 }
 
 fn render_back_subheader(ui: &mut Ui, go_back: &mut bool) {
@@ -274,7 +384,7 @@ fn paint_discovered_home_card(ui: &mut Ui, home: &DiscoveredHome, selected: bool
     resp.clicked()
 }
 
-fn render_device_name_field(app: &mut HorizonApp, ui: &mut Ui, do_pair: &mut bool, is_pairing: bool) {
+fn render_device_name_field(app: &mut HorizonApp, ui: &mut Ui, is_pairing: bool) -> bool {
     ui.label(RichText::new("Name of this device").size(12.0).color(theme::FG_SOFT()));
     let resp = input_box_frame(9)
         .show(ui, |ui| {
@@ -286,9 +396,7 @@ fn render_device_name_field(app: &mut HorizonApp, ui: &mut Ui, do_pair: &mut boo
             ui.add_enabled(!is_pairing, ed)
         })
         .inner;
-    if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-        *do_pair = true;
-    }
+    resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
 }
 
 fn render_pair_button_and_hint(app: &HorizonApp, ui: &mut Ui, do_pair: &mut bool, is_pairing: bool) {

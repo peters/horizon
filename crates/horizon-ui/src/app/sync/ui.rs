@@ -26,7 +26,7 @@ use crate::app::panel_chrome::{
     HeadToolStyle, MirrorItemSlot, TOOL_PAD_X, TOOL_PASSIVE_PAD_X, head_tool_word_color, paint_device_glyph,
     paint_fit_glyph, paint_head_tool, paint_head_tool_truncated,
 };
-use crate::app::{HorizonApp, TOOLBAR_HEIGHT, util};
+use crate::app::{HorizonApp, util};
 use crate::theme;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -315,33 +315,69 @@ impl HorizonApp {
     }
 
     pub(in crate::app) fn render_sync_notice(&mut self, ctx: &Context) {
-        let Some((message, _)) = self.sync.notice.clone() else {
+        let (message, success) = if let Some((notice, _)) = &self.sync.notice {
+            (notice.clone(), false)
+        } else if let Some(name) = self.paired_home_name() {
+            (format!("Connected to {name}"), true)
+        } else {
             return;
         };
-        let vp = util::viewport_local_rect(ctx);
+        let root = ctx.viewport_id() == egui::ViewportId::ROOT;
+        if root && self.sync.flags[3] && (success || self.sync.draft.popover_view == SyncPopoverView::ConnectHome) {
+            return;
+        }
+        let bounds = if root {
+            self.canvas_rect(ctx)
+        } else {
+            util::viewport_local_rect(ctx)
+        };
         let mut dismiss = false;
+        let color = if success {
+            theme::PALETTE_GREEN()
+        } else {
+            theme::PALETTE_YELLOW()
+        };
         egui::Area::new(Id::unique("sync_input_notice"))
             .order(Order::Foreground)
-            .anchor(Align2::CENTER_TOP, Vec2::new(0.0, TOOLBAR_HEIGHT + 10.0))
-            .constrain_to(vp)
+            .anchor(Align2::CENTER_TOP, Vec2::new(0.0, 10.0))
+            .constrain_to(bounds)
             .show(ctx, |ui| {
-                let stroke = Stroke::new(1.0, theme::alpha(theme::PALETTE_YELLOW(), 190));
-                let card = Frame::new()
-                    .fill(theme::BG_ELEVATED())
-                    .corner_radius(CornerRadius::same(10));
-                card.stroke(stroke)
+                let fill = if success {
+                    theme::blend(theme::BG_ELEVATED(), color, 0.10)
+                } else {
+                    theme::BG_ELEVATED()
+                };
+                Frame::new()
+                    .fill(fill)
+                    .corner_radius(CornerRadius::same(10))
+                    .stroke(Stroke::new(1.0, theme::alpha(color, 148)))
                     .inner_margin(Margin::symmetric(12, 8))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            let (dot_r, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-                            ui.painter().circle_filled(dot_r.center(), 3.5, theme::PALETTE_YELLOW());
-                            ui.label(RichText::new(message).size(12.0).color(theme::FG()));
+                            let label = if success {
+                                let color = theme::blend(color, theme::FG(), 0.18);
+                                ui.label(RichText::new("✓").size(15.0).strong().color(color));
+                                RichText::new(message).size(13.0).strong().color(color)
+                            } else {
+                                let (dot_r, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                                ui.painter().circle_filled(dot_r.center(), 3.5, color);
+                                RichText::new(message).size(12.0).color(theme::FG())
+                            };
+                            ui.scope(|ui| {
+                                // Leave room for the icon, padding and Dismiss even on a narrow board.
+                                ui.set_max_width((bounds.width() - 150.0).clamp(64.0, 480.0));
+                                ui.add(egui::Label::new(label).wrap());
+                            });
                             dismiss = ui.small_button("Dismiss").clicked();
                         });
                     });
             });
         if dismiss {
-            self.sync.notice = None;
+            if success {
+                self.sync.away.confirmation = None;
+            } else {
+                self.sync.notice = None;
+            }
         }
     }
 

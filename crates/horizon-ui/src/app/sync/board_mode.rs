@@ -420,7 +420,9 @@ impl HorizonApp {
         if let Some(ws_id) = target_ws {
             let needs_frame =
                 snap.as_ref().and_then(|s| s.camera).is_none() || !self.workspace_intersects_viewport(ctx, ws_id);
-            if needs_frame {
+            if needs_frame && self.opening_paired_home() {
+                let _ = self.fit_workspace_visible(ctx, ws_id);
+            } else if needs_frame {
                 let _ = self.align_initial_view_to_workspace(ctx, ws_id);
             }
         }

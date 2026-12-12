@@ -217,7 +217,20 @@ fn url_continues_on_next_row(grid: &Grid<Cell>, cols: usize, line: Line) -> bool
         row_chars(lower, continuation_body).any(|character| URL_DELIMITERS.contains(&character))
     };
     let continuation_is_url_word = !continuation_is_path && continuation_is_row_content && !continuation_ends_sentence;
-    if cols - 1 - upper_end <= MAX_WRAP_PADDING {
+    // A mirror can drop the wrap marker after a label such as "Link  ". Even a
+    // short final part of the code then belongs to this URL.
+    let at_edge = cols - 1 - upper_end <= MAX_WRAP_PADDING;
+    if (at_edge || upper[Column(upper_end)].c == '-')
+        && (continuation_has_delimiters || continuation_is_url_word)
+        && row_chars(upper, segment.clone())
+            .chain(row_chars(lower, continuation.clone()))
+            .map(|ch| ch.to_ascii_lowercase())
+            .take("horizon://pair?".len())
+            .eq("horizon://pair?".chars())
+    {
+        return true;
+    }
+    if at_edge {
         return if segment_is_row_content {
             continuation_has_delimiters || continuation_is_url_word
         } else {

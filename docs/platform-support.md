@@ -74,9 +74,11 @@ through `$SHELL -ic` (`crates/horizon-core/src/panel/spawn.rs`).
 | Separate `horizon-hub` program (**Advanced setup**) | Yes (note 3) | Yes (note 3) |
 
 1. Standard Device Sync requires Tailscale in the same tailnet on each computer
-   (`crates/horizon-core/src/sync/discover.rs`). Neither platform registers a
-   URL handler for `horizon://pair`; paste the pairing link into **Device Sync**
-   (`crates/horizon-core/src/sync/pairing_link.rs`).
+   (`crates/horizon-core/src/sync/discover.rs`). In a local or mirrored Horizon
+   terminal, Ctrl-click a pairing link (Command-click on macOS). Check the
+   address before you [connect to a home](guides/device-sync.md#connect-another-computer).
+   Outside Horizon, paste the link into **Device Sync**. Neither platform
+   registers a URL handler for `horizon://pair`.
 2. `horizon home` runs the state loop with no window on both platforms
    (`crates/horizon-ui/src/app/headless.rs`,
    [Home workstation with no window](architecture/headless-home.md)). It

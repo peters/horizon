@@ -5,7 +5,9 @@ use alacritty_terminal::index::{Column, Point};
 use alacritty_terminal::term::Term;
 use alacritty_terminal::term::cell::{Cell, Flags, Hyperlink};
 
-const URL_SCHEMES: [&str; 3] = ["https://", "http://", "file://"];
+// Claim a malformed one-slash Horizon URL here too. Its query can contain a pairing code.
+const HORIZON_PREFIX: &str = "horizon:/";
+const URL_SCHEMES: [&str; 4] = ["https://", "http://", "file://", HORIZON_PREFIX];
 
 /// The OSC 8 hyperlink with a URI at `point`, also on the spacer cell of a wide glyph. It shares
 /// the cell's hyperlink without a copy of the URI, so a check on every pointer move costs no
@@ -31,20 +33,21 @@ fn nonempty_hyperlink(cell: &Cell) -> Option<Hyperlink> {
 }
 
 pub(crate) fn find_url_at_column(chars: &[char], col: usize) -> Option<String> {
-    for scheme in URL_SCHEMES {
-        let scheme_chars: Vec<char> = scheme.chars().collect();
-        let scheme_len = scheme_chars.len();
-        if chars.len() < scheme_len {
+    // Take the outer URL first. A scheme inside its query is not a second click target.
+    for (start, ch) in chars.iter().enumerate().take(col.saturating_add(1)) {
+        if !matches!(ch, 'h' | 'H' | 'f' | 'F') {
             continue;
         }
-        for start in 0..=chars.len() - scheme_len {
-            if chars[start..start + scheme_len] != *scheme_chars {
-                continue;
-            }
-            let end = url_end_column(chars, start);
-            if col >= start && col < end {
-                return Some(chars[start..end].iter().collect());
-            }
+        if !URL_SCHEMES.iter().any(|scheme| {
+            chars
+                .get(start..start + scheme.len())
+                .is_some_and(|prefix| prefix.iter().map(char::to_ascii_lowercase).eq(scheme.chars()))
+        }) {
+            continue;
+        }
+        let end = url_end_column(chars, start);
+        if col < end {
+            return Some(chars[start..end].iter().collect());
         }
     }
     None
@@ -53,7 +56,7 @@ pub(crate) fn find_url_at_column(chars: &[char], col: usize) -> Option<String> {
 fn url_end_column(chars: &[char], start: usize) -> usize {
     let mut end = chars.len();
     for (index, character) in chars.iter().enumerate().skip(start) {
-        if character.is_whitespace() || matches!(character, '<' | '>' | '"' | '\'') {
+        if character.is_whitespace() || matches!(character, '<' | '>' | '"' | '\'' | '`') {
             end = index;
             break;
         }
@@ -96,7 +99,16 @@ pub(crate) fn find_file_path_at_column(chars: &[char], col: usize) -> Option<Str
         let is_path_start = (chars[index] == '/'
             || (chars[index] == '~' && index + 1 < chars.len() && chars[index + 1] == '/'))
             && (index == 0 || is_path_boundary(chars[index - 1]));
-        if !is_path_start {
+        // A click on a closing quote or punctuation must not recover a URL as a file.
+        let follows_horizon = || {
+            let end = index + 1;
+            end >= HORIZON_PREFIX.len()
+                && chars[end - HORIZON_PREFIX.len()..end]
+                    .iter()
+                    .map(char::to_ascii_lowercase)
+                    .eq(HORIZON_PREFIX.chars())
+        };
+        if !is_path_start || follows_horizon() {
             index += 1;
             continue;
         }

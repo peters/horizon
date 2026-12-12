@@ -29,7 +29,7 @@ use logical_line::{RowJoin, logical_line_at};
 pub enum Target {
     /// The URI of an OSC 8 hyperlink.
     Hyperlink(String),
-    /// An `https://`, `http://` or `file://` URL in the text.
+    /// An `https://`, `http://`, `file://` or `horizon://` URL in the text.
     Url(String),
     /// An absolute or home-relative file path in the text.
     Path(String),

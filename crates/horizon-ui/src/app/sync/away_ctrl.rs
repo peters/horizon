@@ -9,9 +9,9 @@ use egui::Context;
 pub(in crate::app) use horizon_core::sync::AwayPairRequest;
 pub(in crate::app::sync) use horizon_core::sync::host_display_label;
 use horizon_core::sync::{
-    AwayPairEndpoint, AwayPairProgress, AwayPairTarget, AwaySubscriberTiming, DEFAULT_HUB_PORT, DEFAULT_PROBE_TIMEOUT,
-    DEFAULT_SYNC_DISCOVERY_PORT, DiscoveredHome, MAX_LABEL_CHARS, PairingLink, ParsedPairingInput, SavedHome,
-    SyncBoardSummary, SyncHomeDiscovery, SyncMode, SyncSubscriber, SyncSubscriberAuth, apply_away_pair,
+    AwayPairEndpoint, AwayPairProgress, AwayPairTarget, AwaySubscriberTiming, DEFAULT_PROBE_TIMEOUT,
+    DEFAULT_SYNC_DISCOVERY_PORT, DiscoveredHome, MAX_LABEL_CHARS, MAX_SAVED_HOMES, PairingLink, ParsedPairingInput,
+    SavedHome, SyncBoardSummary, SyncHomeDiscovery, SyncMode, SyncSubscriber, SyncSubscriberAuth, apply_away_pair,
     away_pair_progress, away_subscriber_config, friendly_away_error, normalize_home_ws_url, parse_pairing_input,
     probe_ws_home_name, sanitize_label,
 };
@@ -22,6 +22,7 @@ use super::ui::SyncDraft;
 use super::ui::popover::SyncPopoverView;
 use super::{CtrlOp, POLL_STEP, RECONN_MAX, RECONN_MIN, StartPairResult};
 use crate::app::HorizonApp;
+use crate::terminal_widget::{PairingClick, take_pairing_click};
 
 const DISCOVERY_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 pub(crate) const AWAY_SUBSCRIBER_TIMING: AwaySubscriberTiming = AwaySubscriberTiming {
@@ -35,10 +36,25 @@ pub(in crate::app::sync) struct AwayConnectDraft {
     pub pairing_input: Zeroizing<String>,
     pub selected_discovered_url: Option<String>,
     pub use_manual_address: bool,
+    pub reviewing_link: bool,
     pub manual_address: String,
     pub device_name: String,
     pub return_view: SyncPopoverView,
     pub form_error: Option<String>,
+}
+
+const INVALID_LINK: &str = "Invalid pairing link. Copy a new link from the home.";
+const HOME_LIST_FULL: &str = "The list of homes is full. Unpair a home before you add another one.";
+
+impl AwayConnectDraft {
+    fn review_link(&mut self, link: PairingLink) {
+        // Discovery may change while this address is on screen. Only send to the address shown.
+        self.manual_address = pairing_address(&link);
+        self.use_manual_address = true;
+        self.reviewing_link = true;
+        self.pairing_input = link.code;
+        self.form_error = None;
+    }
 }
 
 pub(in crate::app::sync) struct PendingAwayPair {
@@ -56,9 +72,15 @@ pub(in crate::app::sync) struct AwayUiController {
     saved_reachability: HashMap<String, bool>,
     last_saved_probe_at: Option<Instant>,
     pub pending_pair: Option<PendingAwayPair>,
+    pub(super) confirmation: Option<PairingConfirmation>,
     pub confirm_start_local_home: bool,
     #[cfg(test)]
     injected_homes: Option<Vec<DiscoveredHome>>,
+}
+
+fn pairing_address(link: &PairingLink) -> String {
+    link.port
+        .map_or_else(|| link.host.clone(), |port| format!("{}:{port}", link.host))
 }
 
 impl AwayUiController {
@@ -102,38 +124,19 @@ impl AwayUiController {
     pub fn on_pairing_input_changed(&mut self) {
         self.draft.form_error = None;
         let trimmed = self.draft.pairing_input.trim_ascii();
-        let Some(link) = trimmed
-            .get(..10)
-            .filter(|p| p.eq_ignore_ascii_case("horizon://"))
-            .and_then(|_| PairingLink::parse(trimmed).ok())
-        else {
-            return;
-        };
-        let link_ws = link.ws_hub_url(DEFAULT_HUB_PORT);
-        let addr_display = link
-            .port
-            .map_or_else(|| link.host.clone(), |p| format!("{}:{p}", link.host));
-        self.draft.pairing_input = Zeroizing::new(link.canonical_code().to_string());
-        let matched = self
-            .discovered_homes()
-            .iter()
-            .find(|d| discovered_matches_ws_url(d, &link_ws))
-            .map(|d| d.ws_url.clone());
-        self.draft.use_manual_address = matched.is_none();
-        if let Some(ws_url) = matched {
-            self.draft.selected_discovered_url = Some(ws_url);
+        if trimmed.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("horizon:")) {
+            match PairingLink::parse(trimmed) {
+                Ok(link) => self.draft.review_link(link),
+                Err(_) => self.draft.form_error = Some(INVALID_LINK.into()),
+            }
         }
-        self.draft.manual_address = addr_display;
     }
 
     #[must_use]
     pub fn can_submit_pair(&self) -> bool {
         let raw = self.draft.pairing_input.trim_ascii();
-        if raw.is_empty() {
+        if raw.is_empty() || raw.contains(':') {
             return false;
-        }
-        if raw.get(..10).is_some_and(|p| p.eq_ignore_ascii_case("horizon://")) {
-            return PairingLink::parse(raw).is_ok();
         }
         if self.draft.use_manual_address {
             !self.draft.manual_address.trim().is_empty()
@@ -210,6 +213,10 @@ impl AwayUiController {
 
     pub fn stop_popover_polls(&mut self) {
         self.confirm_start_local_home = false;
+        self.draft.reviewing_link = false;
+        if !self.draft.pairing_input.is_empty() {
+            self.draft.pairing_input = Zeroizing::new(String::new());
+        }
         if self.last_discovery_at.take().is_some() || self.discovery.is_in_flight() {
             self.discovery.cancel();
         }
@@ -223,6 +230,57 @@ impl HorizonApp {
     #[must_use]
     pub(in crate::app) fn is_local_home_active(&self) -> bool {
         self.sync.is_home_mode_active(&self.template_config)
+    }
+
+    pub(super) fn initialize_away_controls(&mut self) {
+        if !self.sync.flags[4] {
+            self.ensure_sync_root();
+            self.sync.cursors.0 = 1;
+            self.sync.draft = SyncDraft::from_config(&self.template_config);
+            self.sync.flags[4] = true;
+        }
+    }
+
+    pub(super) fn poll_terminal_pairing_link(&mut self, ctx: &Context) {
+        let Some(click) = take_pairing_click(ctx) else { return };
+        let sc = &self.template_config.sync;
+        let unavailable = if self.is_local_home_active() {
+            Some("This computer is a home. Open the pairing link on an away device.")
+        } else if self.sync.flags[0] || self.sync.away.pending_pair.is_some() {
+            Some("Device Sync is busy. Try the pairing link again in a moment.")
+        } else if !sc.effective_guided_setup() || self.sync_popover_route_input().legacy_hub_configured {
+            Some("Pairing links require guided setup without an advanced hub.")
+        } else {
+            None
+        };
+        if let Some(message) = unavailable {
+            self.sync.set_notice(message.into(), Instant::now());
+            ctx.request_repaint_after(super::NOTICE_TTL);
+            return;
+        }
+
+        let return_view = if sc.homes.is_empty() {
+            SyncPopoverView::ChooseRole
+        } else {
+            SyncPopoverView::ConnectedAway
+        };
+        self.initialize_away_controls();
+        self.open_connect_home_view(return_view);
+        let PairingClick::Confirm(link) = click else {
+            self.sync.away.draft.form_error = Some(INVALID_LINK.into());
+            return;
+        };
+        let address = pairing_address(&link);
+        if self.home_list_full_for(&address) {
+            self.sync.away.draft.form_error = Some(HOME_LIST_FULL.into());
+            return;
+        }
+        self.sync.away.draft.review_link(link);
+    }
+
+    fn home_list_full_for(&self, address: &str) -> bool {
+        let sc = &self.template_config.sync;
+        sc.homes.len() >= MAX_SAVED_HOMES && sc.find_home_by_address(address).is_none()
     }
 
     pub(in crate::app::sync) fn open_connect_home_view(&mut self, return_view: SyncPopoverView) {
@@ -239,6 +297,9 @@ impl HorizonApp {
     }
 
     pub(in crate::app::sync) fn submit_away_pair(&mut self, ctx: &Context) {
+        if self.sync.flags[0] || self.sync.away.pending_pair.is_some() || self.is_local_home_active() {
+            return;
+        }
         let Ok(parsed) = parse_pairing_input(&self.sync.away.draft.pairing_input)
             .map_err(|err| self.sync.away.draft.form_error = Some(err.to_string()))
         else {
@@ -246,15 +307,8 @@ impl HorizonApp {
         };
         let (code, address, discovered) = match parsed {
             ParsedPairingInput::Link(link) => {
-                let ws = link.ws_hub_url(DEFAULT_HUB_PORT);
-                let disc = self
-                    .sync
-                    .away
-                    .discovered_homes()
-                    .iter()
-                    .find(|d| discovered_matches_ws_url(d, &ws))
-                    .map(|d| (d.name.clone(), d.addr));
-                (link.normalized_code(), ws, disc)
+                self.sync.away.draft.review_link(link);
+                return;
             }
             ParsedPairingInput::Code(code) if self.sync.away.draft.use_manual_address => {
                 (code, self.sync.away.draft.manual_address.trim().to_string(), None)
@@ -267,6 +321,10 @@ impl HorizonApp {
                 (code, disc.ws_url, Some((disc.name, disc.addr)))
             }
         };
+        if self.home_list_full_for(&address) {
+            self.sync.away.draft.form_error = Some(HOME_LIST_FULL.into());
+            return;
+        }
         let target = AwayPairTarget {
             address: &address,
             discovered: discovered.as_ref().map(|(name, addr)| (name.as_str(), *addr)),
@@ -280,7 +338,13 @@ impl HorizonApp {
         self.ensure_sync_root();
         self.sync.away.draft.pairing_input = Zeroizing::new(String::new());
         self.sync.away.draft.form_error = None;
-        self.reset_away_session_state();
+        self.sync.away.draft.reviewing_link = false;
+        self.sync.away.confirmation = None;
+        self.capture_current_board_mode_view();
+        self.remember_shown_board_view(ctx);
+        self.clear_away_session_state();
+        // On failure, poll_sync must reconnect the previous home. Success sets the new fingerprint.
+        self.sync.cfg_gen.1 = None;
         self.sync.away.pending_pair = Some(PendingAwayPair {
             endpoint: AwayPairEndpoint {
                 home_id: req.home_id.clone(),
@@ -290,7 +354,7 @@ impl HorizonApp {
             device_name: req.device_name.clone(),
         });
         self.sync.cfg_gen.2 = self.sync.cfg_gen.2.wrapping_add(1);
-        (self.sync.flags[2], self.sync.cursors.1) = (false, None);
+        (self.sync.flags[1], self.sync.flags[2], self.sync.cursors.1) = (false, false, None);
         let (old, root, cfg_b) = (
             (self.sync.pub_sub.0.take(), self.sync.pub_sub.1.take()),
             self.sync.cfg_gen.0.clone(),
@@ -298,6 +362,10 @@ impl HorizonApp {
         );
         let op = CtrlOp::PairAwayHome(self.sync.cfg_gen.2, old, root, cfg_b, Box::new(req));
         self.sync.flags[0] = self.sync.send_op(Some(ctx), op);
+        if !self.sync.flags[0] {
+            self.sync.away.pending_pair = None;
+            self.sync.away.draft.form_error = Some("Could not start pairing. Try again.".into());
+        }
     }
 
     pub(in crate::app::sync) fn poll_away_pair_progress(&mut self, ctx: &Context) {
@@ -324,13 +392,21 @@ impl HorizonApp {
                     self.abort_pending_away_pair(ctx);
                     return;
                 }
-                self.sync.board_mode.user_chose_local = false;
+                self.enter_awaiting_home(ctx, home_id.clone());
+                self.sync.cursors.2 = None;
                 (self.sync.flags[2], self.sync.flags[3], self.sync.cfg_gen.1) =
                     (true, false, Some(next.sync.fingerprint()));
                 (self.template_config, self.sync.draft) = (next.clone(), SyncDraft::from_config(&next));
                 self.settings_io.save_config(self.config_path.clone(), next);
                 let op = CtrlOp::SaveHomeToken(self.sync.cfg_gen.2, self.sync.cfg_gen.0.clone(), home_id, token);
-                let _ = self.sync.send_op(Some(ctx), op);
+                if self.sync.send_op(Some(ctx), op) {
+                    self.sync.away.confirmation = Some(PairingConfirmation {
+                        generation: self.sync.cfg_gen.2,
+                        shown_until: None,
+                    });
+                } else {
+                    self.sync.status_error = Some("Could not save this pairing. Try again.".into());
+                }
                 self.sync.away.stop_popover_polls();
             }
         }
@@ -477,9 +553,48 @@ pub(super) fn start_away_configured_pair(root: &Path, cfg: &Config) -> StartPair
     }
 }
 
-fn discovered_matches_ws_url(disc: &DiscoveredHome, target_ws: &str) -> bool {
-    normalize_home_ws_url(&disc.ws_url).ok().as_deref() == Some(target_ws)
-        || normalize_home_ws_url(&disc.addr.to_string()).ok().as_deref() == Some(target_ws)
+/// One success notice for the pairing attempt that installed this subscriber.
+pub(super) struct PairingConfirmation {
+    generation: u64,
+    shown_until: Option<Instant>,
+}
+
+impl HorizonApp {
+    pub(super) fn update_pairing_confirmation(&mut self, ctx: &Context, now: Instant) {
+        let Some(confirm) = &self.sync.away.confirmation else {
+            return;
+        };
+        let node = self.sync.shown_home_board();
+        let live = node.is_some_and(|id| self.sync.home_node_reachable(id));
+        if self.sync.cfg_gen.2 != confirm.generation
+            || self.sync.status_error.is_some()
+            || self.sync.is_local_board_mode()
+            || confirm.shown_until.is_some_and(|end| now >= end || !live)
+        {
+            self.sync.away.confirmation = None;
+        } else if confirm.shown_until.is_none() && self.sync.flags[1] && live {
+            const VISIBLE: Duration = Duration::from_secs(5);
+            if let Some(state) = &mut self.sync.away.confirmation {
+                state.shown_until = Some(now + VISIBLE);
+            }
+            // A notice from the previous board must not outlive the new connection.
+            self.sync.notice = None;
+            ctx.request_repaint_after(VISIBLE);
+        }
+    }
+
+    pub(super) fn opening_paired_home(&self) -> bool {
+        self.sync
+            .away
+            .confirmation
+            .as_ref()
+            .is_some_and(|state| state.generation == self.sync.cfg_gen.2 && state.shown_until.is_none())
+    }
+
+    pub(super) fn paired_home_name(&self) -> Option<&str> {
+        self.sync.away.confirmation.as_ref()?.shown_until?;
+        self.template_config.sync.active_home().map(|home| home.name.as_str())
+    }
 }
 
 pub(super) fn run_unpair_away_home(root: &Path, home_id: &str, next_cfg: &Config) -> StartPairResult {

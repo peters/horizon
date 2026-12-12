@@ -199,3 +199,66 @@ fn url_takes_priority_over_path() {
     // find_url_at_column should match file:// scheme first
     assert!(find_url_at_column(&line, 5).is_some());
 }
+
+#[test]
+fn sync_pairing_link_is_one_url_instead_of_a_home_file() {
+    for link in [
+        "horizon://pair?home=studio.example.ts.net&code=ABCD-2345",
+        "HORIZON://PAIR?code=abcd2345&home=[::1]:9443",
+    ] {
+        let term = test_term(4, 80, format!("Link  ({link}). /tmp/photo.png").as_bytes());
+        for col in 7..7 + link.len() {
+            assert_eq!(
+                target_at(&term, at(0, col)),
+                Some(Target::Url(link.into())),
+                "column {col}"
+            );
+            assert_eq!(crate::path_at_joining_full_rows(&term, at(0, col)), None);
+        }
+        assert_eq!(target_at(&term, at(0, 7 + link.len())), None);
+        assert_eq!(
+            text(target_at(&term, at(0, 11 + link.len()))).as_deref(),
+            Some("/tmp/photo.png")
+        );
+    }
+}
+
+#[test]
+fn sync_pairing_link_survives_terminal_and_program_wraps() {
+    let link = "horizon://pair?home=studio.example.ts.net:9443&code=ABCD-2345";
+    for split in [7, 37, link.len() - 4, link.len() - 1] {
+        let (head, tail) = link.split_at(split);
+        let term = test_term(4, split + 6, format!("Link  {head}\r\n{tail}").as_bytes());
+        for point in [at(0, 6), at(1, 0)] {
+            assert_eq!(target_at(&term, point), Some(Target::Url(link.into())), "split {split}");
+        }
+    }
+    for separator in ["", "\r\n"] {
+        let (head, tail) = link.split_at(40);
+        let term = test_term(4, 40, format!("{head}{separator}{tail}").as_bytes());
+        for point in [at(0, 2), at(0, 10), at(1, 3)] {
+            assert_eq!(target_at(&term, point), Some(Target::Url(link.into())));
+        }
+    }
+}
+
+#[test]
+fn sync_pairing_link_preserves_the_target_for_confirmation() {
+    let link = "horizon://pair?home=studio&code=ABCD-2345";
+    for row in [
+        format!("\x1b]8;;{link}\x07Read this\x1b]8;;\x07"),
+        format!("\x1b]8;;{link}\x07{link}\x1b]8;;\x07"),
+        link.replace("studio", "\x1b[8mstudio\x1b[28m"),
+        link.replace("studio", "studio\u{0301}"),
+        link.replace("studio", "\x1b[31;41mstudio\x1b[0m"),
+        format!("x{link}"),
+    ] {
+        let term = test_term(4, 80, row.as_bytes());
+        assert_eq!(text(target_at(&term, at(0, 3))).as_deref(), Some(link));
+    }
+    let term = test_term(4, 80, format!("`{link}`").as_bytes());
+    assert_eq!(target_at(&term, at(0, link.len() + 1)), None);
+    let url = format!("https://example.org/?next={link}");
+    let term = test_term(4, 80, url.as_bytes());
+    assert_eq!(text(target_at(&term, at(0, 32))), Some(url));
+}

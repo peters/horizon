@@ -127,32 +127,61 @@ click **Back to previous home** to return.
 
 #### Connect another computer
 
-1. On the away computer, click **Sync** in the toolbar.
+In guided setup, you can open a pairing link in a Horizon terminal. This
+also works in a mirror panel. If the link is in another application, you can
+paste it into **Device Sync**.
+
+1. On the away computer, Ctrl-click the `horizon://pair` link. On macOS,
+   use Command-click.
+
+   Result: **Pair with this home?** shows the full address and the name of
+   your device. The code stays hidden. An invalid link shows an error.
+
+2. Check the address. If you do not recognize it, click **Cancel** or press
+   Escape.
+
+   Result: If you cancel, the current board stays open. Horizon does not
+   send the code.
+
+> **CAUTION:** **Pair & Connect** sends the code and your device name to
+> that address. If you pair with a saved home again, the new access replaces
+> the previous access for this device.
+
+3. To open the home board, click **Pair & Connect**.
+
+   Result: The home board opens, even if it has no workspaces. A green
+   **Connected to _home name_** message confirms the live connection after
+   Horizon saves the access token.
+
+To paste a link or type a code, use the steps below.
+
+1. On the away computer, click **Sync** in the toolbar. If you have a saved
+   home, click the board name instead.
 
    Result: The **Device Sync** popover opens.
 
-2. Click **Connect to a home**.
+2. Click **Connect to a home** or **Add a home**.
 
-   Result: Horizon reads your tailnet peers and lists each ready home under
-   **Home** with `Found on Tailscale · home is ready`.
+   Result: The popover shows **Pairing code or pairing link**.
 
-3. In **Pairing code or pairing link**, type the eight-character pairing code
-   or paste the pairing link.
+3. Paste the link into this field or type the eight-character code.
 
-   Result: If you paste a pairing link, Horizon fills both the pairing code and
-   the home address.
+   Result: A link opens the same confirmation as a terminal click. A code
+   lets you select the home under **Home**. If the home is absent, click
+   **Type an address instead** and type the address.
 
-4. If you typed a pairing code without a link, select your home (for example
-   `home-desktop`) under **Home**.
-5. If your home is not in the list, click **Type an address instead**.
-6. If you opened the address field, type the tailnet address (for example
-   `cloud-node.example.ts.net`).
-7. If you want a custom label, edit **Name of this device** (default: the host
-   name, for example `travel-laptop`).
-8. Click **Pair & Connect**.
+4. Check the home address and **Name of this device**.
 
-   Result: The away device pairs with the home, saves a private `0600` token
-   file, and shows the home board.
+   Result: A link keeps its address even if the list of homes changes.
+   You can change the name of this device.
+
+> **CAUTION:** Continue only if this is your home. A new pairing replaces
+> the previous access for this device at the same address.
+
+5. Click **Pair & Connect**.
+
+   Result: Horizon saves a private `0600` token file and shows the live
+   home board. If the home refuses the code, get a new link from the home.
 
 ### Step 3: Work on the home board
 
@@ -586,9 +615,9 @@ needed:
   invitation card until a usable tailnet address appears, then rebinds
   automatically with no Horizon restart.
 
-Note that Horizon adds no URL handler for `horizon://pair` to the platform.
-Paste a pairing link into **Pairing code or pairing link** in **Device Sync**,
-or give it to `horizon home join` in a shell.
+Horizon handles `horizon://pair` clicks inside its terminals. It adds no URL
+handler to the platform. For a link outside Horizon, paste the link into
+**Pairing code or pairing link** in **Device Sync** or use `horizon home join`.
 
 ## Advanced setup with a separate hub
 
