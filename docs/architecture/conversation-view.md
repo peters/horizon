@@ -419,6 +419,35 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   not held. Stated limit: a prose line of fewer than three uncolored words with
   one inline span and no sentence stop, directly before a blank line and a
   code block, goes into that code block.
+- **A paragraph with a colored word is not code (`CONV-122`).** The agent
+  programs give inline code, links and file names a color. Thus the rows of a
+  normal paragraph can look like a syntax-colored code run, and the reader
+  showed two or more such rows as a code block. Before a row starts or joins
+  a code run, the reader examines its paragraph: the row and the wrapped rows
+  below it. The paragraph is prose when all of these are true: it has a
+  colored part, it has three or more uncolored words, no row has an uncolored
+  code sign, no row is colored as a whole, and its last row ends with an
+  uncolored sentence end. For a full stop, a question mark or an exclamation
+  mark, one color is sufficient, and two or more colors are accepted when the
+  first character of the paragraph is uncolored. For a colon, the first
+  character must be uncolored. Directly below a code row, the first character
+  must be uncolored in each case, because a command such as `echo` can end
+  with a full stop. The rows of a prose paragraph end an open code
+  run, so a sentence directly below code is not in the code block. The proof
+  is positive evidence of a sentence, not a word count alone: a shell command
+  with plain words, a diff row, a log line, a comment in code, a block
+  statement that ends with a colon and code with color on keywords only stay
+  code. The rule lives in `reader/layout/prose_row.rs`. Stated limits: (1) a
+  paragraph whose last row has no uncolored sentence end (it ends with a
+  colored word, a bracket or no stop) keeps the earlier behavior; (2) a
+  paragraph with two or more colors that starts with a colored word, and a
+  colon row that starts with a colored word, keep the earlier behavior,
+  because a log line has the same form; (3) a row of one color that starts
+  with a colored word, has three uncolored words and ends with a full stop is
+  prose when it is not directly below a code row, also when it is a log line; (4) while a reply streams, the rows of
+  an open paragraph can show as code until the row with the sentence end
+  arrives; (5) a sentence directly above code with no blank line between
+  them takes the first code row into its paragraph, as before.
 
 The first source is the terminal, because it works for each agent kind. A
 later source can be the transcript file of an agent, which is Markdown
@@ -1747,6 +1776,19 @@ The feature has three levels of checks. Each requirement in
    (`single_keyword_first_line_before_a_blank_line_stays_in_the_code_card`,
    `single_keyword_first_line_joins_the_card_at_each_streamed_step`,
    `prose_row_with_an_inline_span_before_a_blank_line_stays_a_paragraph`).
+   A paragraph with colored words stays prose and real code stays code
+   (`sentences_with_one_colored_word_stay_prose`,
+   `sentences_with_links_stay_prose_and_keep_the_links`,
+   `code_does_not_take_the_sentences_after_a_blank_line`,
+   `sentence_directly_below_code_is_not_code`,
+   `sentence_rows_that_end_with_a_colon_stay_prose`,
+   `sentences_with_two_colors_and_a_plain_start_stay_prose`,
+   `wrapped_paragraph_with_a_colored_word_on_each_row_stays_prose`,
+   `comment_that_is_a_full_sentence_stays_in_the_code`,
+   `shell_commands_with_plain_words_stay_code`, `diff_rows_stay_code`,
+   `log_lines_stay_code`, `code_with_color_on_keywords_only_stays_code`,
+   `block_rows_that_end_with_a_colon_stay_code`,
+   `command_row_that_ends_with_a_full_stop_stays_in_its_code`).
    A Codex model change notice before the first turn gives no conversation
    and no reply block, and a notice after a turn stays in the transcript
    (`model_change_notice_alone_does_not_start_a_conversation`,

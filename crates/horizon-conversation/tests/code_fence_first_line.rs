@@ -990,8 +990,8 @@ fn indented_prose_with_inline_spans_does_not_confirm_code_run() {
             multi_turns[0]
         );
 
-        // Two indented prose rows that each carry only an inline code span must not confirm a code run
-        // that absorbs a following uncolored indented prose row.
+        // Two indented prose rows that each carry only an inline code span are not a code run, and the
+        // uncolored indented prose row below them is part of the same paragraph (CONV-122).
         let two_span_rows = vec![
             styled_person_line(kind, "Explain settings."),
             String::new(),
@@ -1004,10 +1004,16 @@ fn indented_prose_with_inline_spans_does_not_confirm_code_run() {
         let two_doc = build(kind, &TerminalLines::from_raw_lines(1, &two_span_rows), None);
         let two_turns = agent_nodes(&two_doc);
         assert_eq!(two_turns.len(), 1, "{kind:?} two-span: expected 1 agent turn");
+        assert!(
+            two_turns[0].iter().all(|node| !matches!(node, Node::Code { .. })),
+            "{kind:?} two-span: sentence rows with an inline span must stay Paragraph, got {:?}",
+            two_turns[0]
+        );
         assert_eq!(
             paragraph_text(two_turns[0].last().expect("non-empty turn")),
-            "Existing callers keep working without edits.",
-            "{kind:?} two-span: uncolored prose row after inline-span rows must stay Paragraph, got {:?}",
+            "The max_retries setting now defaults to 5. The timeout_ms value was raised to 3000. Existing callers keep \
+             working without edits.",
+            "{kind:?} two-span: the three sentence rows are one paragraph, got {:?}",
             two_turns[0]
         );
     }

@@ -1470,6 +1470,17 @@ board for the run before and the run after.
   with the draft. Do the fallback again with an empty field that has keyboard
   focus and no key. Result: the panel shows the terminal only, and the next
   keys go to the agent. Do the first part on an away panel. Result: the same.
+- **CV-127** Start an agent program in a Conversation view panel. Send
+  `In three sentences of two lines each, say what the files notes.txt and todo.txt are for. Write each file name as inline code. Then show a shell example of three lines in a fenced block, and one sentence below it.`
+  Result: the sentences show as normal text with the file names as inline
+  code, and no sentence is in a code block. The shell example shows in one
+  code block, and **Copy** gives its three lines only. Ask for a sentence
+  with a link. Result: the sentence shows as text and the link opens. Do the
+  task with each agent kind that is available, and on an away panel. Result:
+  the same. Known limits: a paragraph whose last row does not end with a full
+  stop, a question mark, an exclamation mark or a colon can show as a code
+  block, and the rows of a paragraph can show as code while the reply
+  streams, until the end of the sentence arrives.
 
 ## 7. Pass criteria
 
