@@ -839,8 +839,8 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 200;
-pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 337;
+pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 201;
+pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 338;
 
 /// Wall-clock hits in the G3-guarded files that are not periodic starters of
 /// ticketed work: `(file, site, hits, reason)`. A periodic starter migrates to
@@ -1769,6 +1769,12 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
         "impl AwayUiController / fn poll_saved_home_probes",
         2,
         "sync saved-home probe refresh gate (PR 3)",
+    ),
+    (
+        "crates/horizon-ui/src/app/sync/away_ctrl.rs",
+        "impl HorizonApp / fn update_pairing_confirmation",
+        1,
+        "UI pairing success notice expiry, no background work",
     ),
     (
         "crates/horizon-ui/src/app/sync/board_mode.rs",

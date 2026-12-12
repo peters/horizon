@@ -16,7 +16,12 @@ tokens, or terminal commands on an away device. They also need a headless home
 on a computer with no display, and continued operation for existing separate-hub
 setups.
 
-## Architecture decisions
+An away user can receive a pairing link in terminal output or on the
+clipboard. The sender can supply a misleading label. A change to the list
+of discovered homes can also remove the selected address. The user needs
+to check the destination and see which board opens after pairing.
+
+## Decisions
 
 ### 1. One home and one or more away devices, one board at a time
 
@@ -1406,7 +1411,22 @@ opens after the window applies the reply, so it uses the new name list.
   rendering, UI screens, or OS user services change; isolated desktop and
   cross-machine checks below are mandatory.
 
-## Mandatory verification for changes
+## Verification
+
+### Pairing links and the selected board
+
+Run [AWAY-LINK](../testing/procedures/sync-away-screens.md#68-away-link--confirm-a-link-and-open-the-correct-board)
+on an isolated Linux or macOS desktop with two test homes. Run
+`cargo nextest run -p horizon-ui -- terminal_links` for the controller checks.
+
+| Rule | Expected result | Regression test |
+|---|---|---|
+| Confirm the destination (`SYNC-47`) | A local or mirrored link shows the address without the code. The home sees no device until confirmation. Escape cancels the invitation. | `terminal_click_confirms_before_pairing_from_idle_or_a_mirror`, `paste_replaces_partial_input_and_escape_discards_the_invitation` |
+| Keep the address (`SYNC-47`) | A discovery refresh cannot change the home in a pasted link. An invalid link makes no request. | `pasted_link_keeps_its_endpoint_when_discovery_refreshes`, `invalid_paste_consumes_neither_the_old_code_nor_a_new_one` |
+| Select the live board (`SYNC-49`) | The new board opens even if it has no workspaces. A refused code leaves the previous home available. | `pasted_link_selects_its_live_empty_board_and_hides_local_work`, [AWAY-LINK](../testing/procedures/sync-away-screens.md#68-away-link--confirm-a-link-and-open-the-correct-board) |
+| Report success (`SYNC-50`) | The green message names the connected home for five seconds. It clears on a switch. It does not appear if the token write fails. | `pasted_link_selects_its_live_empty_board_and_hides_local_work`, `pairing_again_uses_the_new_role_once_and_leaving_the_board_clears_the_message`, `no_green_confirmation_when_the_home_token_cannot_be_saved` |
+
+### Mandatory verification for changes
 
 Select the required verification rows from the files that a pull request
 changes. Every row that matches must pass on the candidate head before merge.

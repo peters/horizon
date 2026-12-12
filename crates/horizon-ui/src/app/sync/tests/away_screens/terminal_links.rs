@@ -272,7 +272,10 @@ fn pasted_link_selects_its_live_empty_board_and_hides_local_work() {
     render_with_input(&mut app, &ctx, vec![]);
     let out = render_with_input(&mut app, &ctx, vec![]);
     assert!(collect_rendered_texts(&out).join("\n").contains("Connected to Garden"));
-    app.update_pairing_confirmation(&ctx, Instant::now() + Duration::from_secs(6));
+    let connected = Instant::now();
+    app.update_pairing_confirmation(&ctx, connected + Duration::from_secs(3));
+    assert_eq!(app.paired_home_name(), Some("Garden"));
+    app.update_pairing_confirmation(&ctx, connected + Duration::from_secs(5));
     assert!(app.paired_home_name().is_none());
     assert!(!app.is_workspace_visible_in_board_mode(local));
     assert!(matches!(
