@@ -876,12 +876,12 @@ until validated.
   validation can still be rejected at runtime by the agent program; Horizon
   surfaces the refusal when confirmation does not arrive, restores saved
   defaults, and leaves the session usable.
-- **Device Sync safety while a permission prompt is open.** Carrying
-  `permission_prompt` on `conversation-v1` is a later change. Wire encoding
-  refuses documents with an active `permission_prompt`, `ConversationPublisher`
-  sends `ConversationFallbackReason::Unavailable` so an away device shows the
-  terminal mirror while the prompt is open and resumes with a full document
-  when it closes, and the home publisher checks inbound away composer
+- **Device Sync safety while a permission prompt is open.** The encoders
+  refuse documents with an active `permission_prompt`. The home sends
+  `Unavailable` with `approval_open` so the away device can explain the
+  terminal mirror. The flag selects a local notice only. It carries no
+  prompt content and gives no authority to answer. The next full document
+  clears the notice. The home publisher checks inbound away composer
   submissions (`RemoteTerminalInputKind::ComposerSubmit`: bracketed pastes
   starting with `ESC[200~`, continuation chunks of refused or in-flight pastes,
   their paired follow-up Enter within `PASTE_ENTER_GRACE`, and

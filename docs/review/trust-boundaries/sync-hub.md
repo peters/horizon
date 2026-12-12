@@ -538,6 +538,10 @@ messages in RAM only with zero SQLite writes.
   silently. On home node disconnect or takeover, incomplete multi-chunk full
   documents reset to `NeedsResync` (`last_revision = 0`) and deferred
   unsubscribes for that node are cleared.
+- **Permission prompt notice.** The hub relays the validated
+  `ConversationFallback.approval_open` flag from the home to the subscribed
+  session. The hub leaves it false for its own fallbacks. The flag has no
+  effect on access or routing. The hub cannot check the terminal prompt.
 - **Capability isolation and loss-free per-panel outbound bounds.** The hub
   never forwards conversation messages to a home node without `conversation-v1`
   (replying `ConversationFallback::Unavailable`). Each away session holds a

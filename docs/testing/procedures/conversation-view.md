@@ -1250,6 +1250,31 @@ board for the run before and the run after.
   terminal mirror as before.
 - **CV-63** Send three lines from the composer of the away device. Result: the
   agent gets the same paste as in `CV-31`.
+- **CV-136** Use a headless home and an away device with **Full access** on
+  the isolated desktop. Use the same candidate on both sides.
+
+  1. Open a mirrored agent panel in **Conversation** at a width of 936 pt.
+     Result: the panel shows the conversation.
+  2. Ask the agent to write a test file in a folder that needs permission.
+     Use a synthetic command prompt from `CV-39f` for an offline check.
+     Result: the panel highlights **Terminal** and shows the prompt.
+     The notice says that the agent needs approval and where to answer.
+     The panel does not show **Starting…**.
+  3. Put the pointer on each view tab in turn.
+     Result: each tooltip explains why the panel shows the terminal.
+  4. Click **Conversation**.
+     Result: the prompt stays open. The agent gets no answer.
+  5. Decrease the panel width to 380 pt.
+     Result: a shorter notice fits between the tabs and the tools.
+     If no notice fits, both tooltips still give the full explanation.
+  6. Use the key for **No** in the terminal.
+     Result: the prompt closes and the notice goes away.
+     The panel shows **Conversation** again.
+  7. Repeat the check with **Terminal** selected before you answer.
+     Result: the panel stays in **Terminal** after the answer.
+  8. Connect with **View & approve** and repeat steps 1 to 3.
+     Result: the notice explains that terminal input needs **Full access**.
+     A key in the terminal sends no answer.
 - **CV-96** Open a long synthetic conversation (600 turns, well above the first
   page) in four setups: a local panel and a synced away mirror panel, each with
   an idle agent and with an agent that keeps producing output. In each setup,

@@ -1,3 +1,4 @@
+mod approval;
 mod history;
 mod property;
 
@@ -638,16 +639,17 @@ fn permission_prompt_emits_unavailable_fallback_without_loop_and_resumes_full_wi
     live.insert("p1".into(), SyntheticPanelState::Doc(Arc::new(doc2)));
     now += CONVERSATION_MIN_UPDATE_INTERVAL;
     let (out2, _) = pub_state.step_synthetic(NODE_ID, &live, now);
-    assert!(matches!(
-        out2.as_slice(),
-        [EnvelopePayload::ConversationFallback(fb)]
-            if fb.panel_id == "p1"
-                && fb.subscriber_id == 7
-                && fb.stream_epoch == epoch
-                && fb.reason == ConversationFallbackReason::Unavailable as i32
-    ));
-    rx.apply_fallback(ConversationFallbackReason::Unavailable);
+    let [EnvelopePayload::ConversationFallback(fb)] = out2.as_slice() else {
+        panic!("expected a single approval fallback, got {out2:?}");
+    };
+    assert_eq!(fb.panel_id, "p1");
+    assert_eq!(fb.subscriber_id, 7);
+    assert_eq!(fb.stream_epoch, epoch);
+    assert_eq!(fb.reason, ConversationFallbackReason::Unavailable as i32);
+    assert!(fb.approval_open);
+    rx.apply_wire_fallback(fb);
     assert_eq!(rx.fallback_reason(), Some(ConversationFallbackReason::Unavailable));
+    assert!(rx.approval_open(), "the away state must know that an approval is open");
     assert!(rx.document().is_none());
 
     // Repeated ticks and document revisions while prompt remains open emit ZERO frames (no loop).
@@ -673,6 +675,7 @@ fn permission_prompt_emits_unavailable_fallback_without_loop_and_resumes_full_wi
         [EnvelopePayload::ConversationFull(f)] if f.revision == 4 => {
             assert_eq!(f.stream_epoch, epoch, "closing prompt keeps stream_epoch");
             assert!(rx.apply_full(f.clone()).expect("apply resumed full"));
+            assert!(!rx.approval_open(), "a document ends the approval notice");
         }
         other => panic!("expected full document after prompt closes, got {other:?}"),
     }
@@ -913,7 +916,8 @@ fn restart_to_not_started_emits_unavailable_fallback_and_resumes_document_when_a
             assert_eq!(fb.panel_id, "p-restart");
             assert_eq!(fb.subscriber_id, 7);
             assert_eq!(fb.reason, ConversationFallbackReason::Unavailable as i32);
-            rx.apply_fallback(ConversationFallbackReason::Unavailable);
+            rx.apply_wire_fallback(fb);
+            assert!(!rx.approval_open());
         }
         other => panic!("expected Unavailable fallback on first start, got {other:?}"),
     }
@@ -951,7 +955,8 @@ fn restart_to_not_started_emits_unavailable_fallback_and_resumes_document_when_a
             assert_eq!(fb.panel_id, "p-restart");
             assert_eq!(fb.subscriber_id, 7);
             assert_eq!(fb.reason, ConversationFallbackReason::Unavailable as i32);
-            rx.apply_fallback(ConversationFallbackReason::Unavailable);
+            rx.apply_wire_fallback(fb);
+            assert!(!rx.approval_open());
         }
         other => panic!("expected Unavailable fallback on restart, got {other:?}"),
     }
