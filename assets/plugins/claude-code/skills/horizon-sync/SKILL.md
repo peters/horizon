@@ -82,6 +82,7 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
 | Fix discovery, `Cannot reach <home>`, Tailscale ACLs, or service persistence | Follow [Troubleshoot Device Sync](#troubleshoot-device-sync) below |
 | Restart a home, or remove a lost away device | Follow [Restart a home](#restart-a-home) and [Protect and remove away devices](#protect-and-remove-away-devices) below |
 | Change an unlock partner of an encrypted cloud home, back it up, or test a restore | Follow steps 5, 9 and 10 of [move-home](references/move-home.md) |
+| Make sure that the person can get back to a cloud home after the loss of a laptop, a phone or the rescue computer (keys, sign-ins, paper copy, recovery contact) | Follow [Recovery of access](#recovery-of-access) below |
 | Test that a cloud home comes back after a restart, a lost disk, a bad update or a lost device, or prepare a planned absence | Follow [Recovery testing](#recovery-testing) below |
 | Update the coding agent programs (Claude Code, Codex, Agy) of a home each night, or find agent panels that run an older program | Follow [Keep the agent programs up to date](#keep-the-agent-programs-up-to-date) below |
 
@@ -763,6 +764,22 @@ Obey these rules in each test:
   repository, write a report under `docs/testing/reports/` only when the run
   must be kept. A report has generic names only.
 
+### Recovery of access
+
+A test that passes today does not show that the person can do it after a
+loss. The person needs a sign-in to the cloud owner account, a rescue
+computer with an SSH key that the home accepts, the disk passphrase and a way
+to get the password manager back. Each of these can be on the one laptop or
+phone that is lost.
+
+When the person asks about a lost device, a planned absence or the safety of
+the data, follow
+[step 13 of move-home](references/move-home.md#13-agree-on-the-recovery-of-access-with-the-person):
+find where each item is, show the faults, and ask the person to decide the
+rescue computer, a paper copy, the recovery of the phone account and the
+drill. Do not make these decisions for the person, and never write a value of
+a secret.
+
 ## Check the connection to the hub
 
 On the away device, read the round-trip time beside the home name in the toolbar.
@@ -828,7 +845,7 @@ Switching homes or restarting Horizon starts a new history.
 
 | Reference | Contents |
 |---|---|
-| [move-home](references/move-home.md) | Move a desktop home to a private cloud home: pre-flight and post-move checklists, sole-owner account, Confidential VM with no inbound ports, locked tailnet name, guest agents removed, host firewall for shared tailnets, LUKS `/home` with TPM, Tang and passphrase unlock, rerunnable copy of agent memory and code with its exclusions, switch-over, region moves, snapshots, restore drill, restart, lost devices and troubleshooting |
+| [move-home](references/move-home.md) | Move a desktop home to a private cloud home: pre-flight and post-move checklists, sole-owner account, Confidential VM with no inbound ports, locked tailnet name, guest agents removed, host firewall for shared tailnets, LUKS `/home` with TPM, Tang and passphrase unlock, rerunnable copy of agent memory and code with its exclusions, switch-over, region moves, snapshots, restore drill, restart, lost devices, recovery of access (rescue computer, paper copy, loss table) and troubleshooting |
 | [cloud-home](references/cloud-home.md) | End-to-end workflow to rent a cloud VM, join Tailscale (interactive URL or OAuth stdin), install verified Horizon, start `horizon home`, prove `/sync/probe`, and tear down cleanly |
 
 ## Panel files

@@ -32,6 +32,8 @@ Get an answer to each item before you rent a machine:
 - [ ] **Exclusions.** The person agreed to the list of items that stay on the
   desktop (step 6).
 - [ ] **Away devices.** Each away device has an encrypted disk (step 12).
+- [ ] **Recovery of access.** The person named a rescue computer and chose
+  where each recovery item is kept (step 13).
 - [ ] **Other sessions.** Each other agent session on the desktop knows the
   time of the switch and saved its state (step 7).
 
@@ -784,6 +786,94 @@ A revoked device comes back only with a new pairing code from the home. The
 home then pairs the same device ID again. Do not give a new code for a lost
 device.
 
+## 13. Agree on the recovery of access with the person
+
+The snapshots keep the data. They do not help if the person cannot sign in,
+start a restore or unlock the disk. A pairing gives access only while the home
+runs: an away device cannot start a stopped VM or unlock `/home`. The agent
+sessions on the home cannot help when the home is down, and the home holds no
+cloud credential.
+
+Do this step after the move, and again before a planned absence of the person.
+Do not decide these items for the person. Show what you found, and ask.
+
+### Find where each recovery item is
+
+Examine each item, read-only, and write the result in a table for the person.
+Write names of places only, never a value.
+
+| Item | Necessary for | Examine |
+|---|---|---|
+| Sign-in to the cloud owner account (password, second factor, backup codes) | Start, stop and restore the VM | Which devices are signed in. Whether the person can sign in on a new device without the device that gives the second factor |
+| Rescue computer: a computer that is not the home, with the cloud CLI, the restore steps and an SSH key that the home accepts | The restore, and the break-glass unlock | The CLI is installed and signed in. `ssh <home> true` works from it. Its disk is encrypted |
+| Disk passphrase | The unlock when no pin answers, and each restored VM | The password manager holds it (`REC-03`). Whether a second copy exists that does not depend on the same device |
+| Password manager | The passphrase and the other credentials | How the person gets it back on a new phone or computer, and whether that was tested |
+| Unlock partners (Tang) | The unlock with no person present | Each partner answers (`REC-02`). Which partner travels with the person |
+| LUKS header backup | The repair of a damaged header | Its date is after the last change of the bindings (step 5) |
+| Snapshots | The data | The newest snapshot of each disk, and its region (step 9) |
+| Tailnet admin access | The removal of a lost device, and a network path for a new device | Who can sign in to the admin console, and how. The key expiry date of each device of the person |
+
+Usual faults:
+
+- Only one device has the SSH key for the home, and it is the laptop that the
+  person carries.
+- No computer of the person is signed in to the cloud owner account. The
+  sign-in then depends on a phone that can be lost with the laptop.
+- The rescue computer has a tag in the tailnet. A tagged device is not in
+  `autogroup:member`, so it needs its own grant to the SSH port of the home
+  and its own rule in the host firewall of the home (step 4). Give it that
+  port only.
+- The passphrase is only in a password manager on one phone.
+- A device on the list is one that the person no longer has.
+
+### Ask the person to decide
+
+- **Rescue computer.** Which computer restores the home? A computer that stays
+  in one place and is always on is better than the laptop that travels. It
+  then holds an SSH key for the home and a sign-in to the cloud account, so
+  its disk must be encrypted and its screen must lock.
+- **A rescue computer that is also a Tang partner.** A computer with an
+  encrypted system disk does not answer Tang after a power loss until a person
+  unlocks its disk. On macOS with FileVault, no service runs before that
+  sign-in. Keep a second pin that needs no person (the TPM, a second partner),
+  and make sure that the person can do the break-glass step from a phone.
+- **Paper copy.** Does the person want the disk passphrase and the backup
+  codes of the cloud account on paper? The person writes or prints them
+  without an agent, and keeps the paper away from the devices (not in the
+  laptop bag). Paper is the only copy that does not depend on a device or an
+  account. Each person who finds the paper can use it.
+- **Recovery of the phone account.** If the password manager or the second
+  factor is on a phone, how does the person get them back on a new phone? A
+  recovery contact or a recovery key of the phone account is the decision of
+  the person. Ask the person to test the restore of the password manager on a
+  second device one time.
+- **Second factor of the cloud account.** Does the account have a second
+  factor that is not the phone, for example a hardware key or backup codes?
+- **Devices that stay on the list.** Ask the person about each paired device,
+  each SSH key and each tailnet device that was not seen for some days. Remove
+  an item only after the person names it.
+- **Drill.** When will the person do `REC-15` (access while the home is down)
+  and `REC-32` (lost device) on the devices that stay available?
+
+### Examine each loss
+
+For each row, tell the person which item gives access. If a row has no
+answer, the person must know it before the loss occurs.
+
+| Loss | The person must still have |
+|---|---|
+| The laptop | The rescue computer, or the phone with the password manager and a second computer |
+| The phone | A sign-in to the cloud account that does not need the phone. A second copy of the passphrase |
+| The laptop and the phone together (one bag) | The rescue computer with its sign-in, or the paper copy and the recovery of the accounts |
+| The rescue computer | A second computer that can get the cloud CLI, an SSH key and the sign-in. Remove the keys of the lost computer (step 12) |
+| The VM or its zone | The snapshots in another region, the quota there (step 10) and the passphrase |
+| Each unlock partner is off | The passphrase and an SSH path for the break-glass step |
+
+Record the decisions with generic words in the private notes of the home (the
+place that holds the restore steps), not in a public repository. Write the
+date. Do the examination again after each change of a device, an unlock
+partner or an account.
+
 ## Troubleshooting
 
 | Symptom | Cause | Check and fix |
@@ -820,6 +910,8 @@ The move is complete only when each item has a proof:
 - [ ] **Restore.** A restore drill ran, and its time is recorded (step 10).
 - [ ] **Recovery matrix.** Each test of the home recovery procedure passed
   (step 10).
+- [ ] **Recovery of access.** The person decided each item of step 13, and
+  each row of its loss table has an answer.
 - [ ] **Quota.** The restore region has the machine type and the disk quota.
 - [ ] **Protection.** The project has a lien, and the VM has deletion
   protection.
