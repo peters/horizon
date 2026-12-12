@@ -13,6 +13,15 @@ use crate::theme::{self, ResolvedTheme};
 /// Reading column width in em of the body size.
 pub const COLUMN_EM: f32 = 40.0;
 
+/// Width of the turn outline in wide mode, in em of the body size.
+pub const OUTLINE_EM: f32 = 14.5;
+
+/// Space between the turn outline and the reading column, in em of the body size.
+pub const OUTLINE_GAP_EM: f32 = 3.0;
+
+/// Maximum width of a wide code block or table in wide mode, in em of the body size.
+pub const STAGE_MAX_EM: f32 = 60.0;
+
 /// Mean width of a character of prose in the UI face, in em of the body size,
 /// with the loss at the end of a wrapped line; a 40 em column holds about 83 characters.
 pub const PROSE_CHAR_EM: f32 = 0.48;
@@ -93,6 +102,171 @@ pub fn text_layout(view_width: f32, text_factor: f32) -> TextLayout {
     }
 }
 
+/// Horizontal geometry of a wide conversation view (at least `60.5` em wide).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WideLayout {
+    /// Distance from the left edge of the view to the outline's left edge.
+    pub outline_left: f32,
+    /// Width of the outline (`OUTLINE_EM * body_size`).
+    pub outline_width: f32,
+    /// Distance from the left edge of the view to the reading column's left edge.
+    pub column_left: f32,
+    /// Width of the reading column (`COLUMN_EM * body_size`, always).
+    pub column_width: f32,
+    /// Widest block width; its left edge is `column_left`.
+    pub stage_width: f32,
+}
+
+/// Compute the wide-mode geometry for `view_width` and `layout`, or `None` below
+/// the `60.5` em step.
+#[must_use]
+pub fn wide_layout(view_width: f32, layout: &TextLayout) -> Option<WideLayout> {
+    if !view_width.is_finite() {
+        return None;
+    }
+    let body_size = layout.body_size;
+    let avail = view_width - 2.0 * layout.side_pad;
+    let group = (OUTLINE_EM + OUTLINE_GAP_EM + COLUMN_EM) * body_size;
+    if avail < group {
+        return None;
+    }
+    let free = avail - group;
+    let outline_width = OUTLINE_EM * body_size;
+    let column_width = COLUMN_EM * body_size;
+    let outline_left = layout.side_pad + free * 0.5;
+    let column_left = outline_left + (OUTLINE_EM + OUTLINE_GAP_EM) * body_size;
+    let stage_width = (column_width + free * 0.5).min(STAGE_MAX_EM * body_size);
+    Some(WideLayout {
+        outline_left,
+        outline_width,
+        column_left,
+        column_width,
+        stage_width,
+    })
+}
+
+/// Left offset (from the view's left edge) and width of the reading column for
+/// `view_width` and `layout`.
+#[must_use]
+pub fn column_bounds(view_width: f32, layout: &TextLayout) -> (f32, f32) {
+    if let Some(wide) = wide_layout(view_width, layout) {
+        (wide.column_left, wide.column_width)
+    } else {
+        let finite_w = if view_width.is_finite() { view_width } else { 0.0 };
+        let full_w = finite_w.max(layout.column_width);
+        let side_margin = ((full_w - layout.column_width) * 0.5).max(layout.side_pad);
+        (side_margin, layout.column_width)
+    }
+}
+
+/// Screen position of a conversation view and the display scale. With these the
+/// outline and the reading column start on whole physical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewPlacement {
+    /// Left edge of the view in logical points.
+    pub left: f32,
+    /// Physical pixels in one logical point.
+    pub pixels_per_point: f32,
+}
+
+impl ViewPlacement {
+    /// Placement of a view that paints in `view_rect` on the display of `ctx`.
+    #[must_use]
+    pub fn of(ctx: &egui::Context, view_rect: egui::Rect) -> Self {
+        Self {
+            left: view_rect.min.x,
+            pixels_per_point: ctx.pixels_per_point(),
+        }
+    }
+
+    /// Move `offset` (from the left edge of the view) by less than one physical
+    /// pixel, so that `left + offset` is on a whole physical pixel.
+    fn snap_offset(self, offset: f32) -> f32 {
+        let scale = self.pixels_per_point;
+        if !(scale.is_finite() && scale > 0.0 && self.left.is_finite()) {
+            return offset;
+        }
+        ((self.left + offset) * scale).round() / scale - self.left
+    }
+
+    fn same_as(self, other: Self) -> bool {
+        self.left.to_bits() == other.left.to_bits()
+            && self.pixels_per_point.to_bits() == other.pixels_per_point.to_bits()
+    }
+}
+
+/// Horizontal geometry of one conversation view. The transcript, its chrome and
+/// the composer read the reading column from this one value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewColumns {
+    view_width: f32,
+    text_factor: f32,
+    placement: Option<ViewPlacement>,
+    /// Body size and column width for the view width and text size.
+    pub layout: TextLayout,
+    /// Outline and column positions at or above the wide step.
+    pub wide: Option<WideLayout>,
+    /// Distance from the left edge of the view to the reading column.
+    pub column_left: f32,
+}
+
+impl ViewColumns {
+    /// Compute the geometry for a view `view_width` points wide at `text_factor`.
+    #[must_use]
+    pub fn for_view(view_width: f32, text_factor: f32) -> Self {
+        let text_factor = clamp_zoom(text_factor);
+        let layout = text_layout(view_width, text_factor);
+        let (column_left, _) = column_bounds(view_width, &layout);
+        Self {
+            view_width,
+            text_factor,
+            placement: None,
+            layout,
+            wide: wide_layout(view_width, &layout),
+            column_left,
+        }
+    }
+
+    /// Put the left edge of the outline and of the reading column of a wide view
+    /// on whole physical pixels for a view at `placement`. The narrow form does
+    /// not change.
+    #[must_use]
+    pub fn placed(mut self, placement: ViewPlacement) -> Self {
+        self.placement = Some(placement);
+        if let Some(wide) = self.wide.as_mut() {
+            wide.outline_left = placement.snap_offset(wide.outline_left);
+            wide.column_left = placement.snap_offset(wide.column_left);
+            self.column_left = wide.column_left;
+        }
+        self
+    }
+
+    /// Screen x of the reading column of a wide view with a known placement.
+    fn wide_column_x(&self) -> Option<f32> {
+        let placement = self.placement?;
+        self.wide.map(|wide| placement.left + wide.column_left)
+    }
+
+    /// Return `given` when it was computed for this width, text size and
+    /// placement, and a new value if not, so a caller cannot paint with the
+    /// geometry of another view. Without a `placement` (a caller that needs only
+    /// vertical metrics) the placement of `given` is not compared.
+    #[must_use]
+    pub fn resolve(given: Option<Self>, view_width: f32, text_factor: f32, placement: Option<ViewPlacement>) -> Self {
+        let text_factor = clamp_zoom(text_factor);
+        given
+            .filter(|columns| {
+                columns.view_width.to_bits() == view_width.to_bits()
+                    && columns.text_factor.to_bits() == text_factor.to_bits()
+                    && placement.is_none_or(|wanted| columns.placement.is_some_and(|have| have.same_as(wanted)))
+            })
+            .unwrap_or_else(|| {
+                let columns = Self::for_view(view_width, text_factor);
+                placement.map_or(columns, |placement| columns.placed(placement))
+            })
+    }
+}
+
 /// View-scaled metrics and resolved colors for one frame of conversation rendering.
 #[derive(Clone, Copy, Debug)]
 pub struct ConversationMetrics {
@@ -102,8 +276,13 @@ pub struct ConversationMetrics {
     pub theme: ResolvedTheme,
     pub max_column_width: f32,
     pub column_width: f32,
+    pub column_left: f32,
+    /// Screen x of the reading column of a wide view with a known placement.
+    /// It is on a whole physical pixel. The transcript puts the column there,
+    /// because egui can move the origin of the scroll content by part of a pixel.
+    pub column_x: Option<f32>,
+    pub wide: Option<WideLayout>,
     pub scroll_pad_top: f32,
-    pub scroll_pad_x: f32,
     pub scroll_pad_bottom: f32,
     pub block_gap: f32,
     pub node_gap: f32,
@@ -146,11 +325,28 @@ pub struct ConversationMetrics {
 }
 
 impl ConversationMetrics {
+    /// Space from `origin_x` (the left edge of the scroll content) to the
+    /// reading column. For a wide view with a known placement the column
+    /// starts on its whole physical pixel, also when egui moved the origin.
+    #[must_use]
+    pub fn column_margin(&self, origin_x: f32) -> f32 {
+        self.column_x
+            .map_or(self.column_left, |column_x| (column_x - origin_x).max(0.0))
+    }
+
     /// Construct view-scaled metrics for `view_width`, `text_factor`, and the active theme.
     #[must_use]
     pub fn for_view(view_width: f32, text_factor: f32, resolved_theme: ResolvedTheme) -> Self {
-        let picture_scale = clamp_zoom(text_factor);
-        let layout = text_layout(view_width, picture_scale);
+        Self::for_columns(&ViewColumns::for_view(view_width, text_factor), resolved_theme)
+    }
+
+    /// Construct view-scaled metrics from the horizontal geometry of the view.
+    #[must_use]
+    pub fn for_columns(columns: &ViewColumns, resolved_theme: ResolvedTheme) -> Self {
+        let picture_scale = columns.text_factor;
+        let layout = columns.layout;
+        let wide = columns.wide;
+        let column_left = columns.column_left;
         let z = layout.zoom;
         let body_size = layout.body_size;
         let em = |v: f32| v * body_size;
@@ -161,8 +357,10 @@ impl ConversationMetrics {
             theme: resolved_theme,
             max_column_width: layout.max_column_width,
             column_width: layout.column_width,
+            column_left,
+            column_x: columns.wide_column_x(),
+            wide,
             scroll_pad_top: 18.0 * z,
-            scroll_pad_x: layout.side_pad,
             scroll_pad_bottom: 10.0 * z,
             block_gap: em(1.1),
             node_gap: em(0.75),
@@ -487,7 +685,7 @@ mod tests {
         assert_eq!(m.body_size, 18.0);
         assert_eq!(m.column_width, 720.0);
         assert_eq!(m.max_column_width, 720.0);
-        assert_eq!(m.scroll_pad_x, 27.0);
+        assert_eq!(text_layout(936.0, 1.0).side_pad, 27.0);
         assert_eq!(m.picture_scale, 1.0);
         assert!((m.zoom - 18.0 / 14.0).abs() < 1e-6);
         assert!((m.heading_font(1).size - 27.0).abs() < 1e-4);

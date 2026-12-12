@@ -103,6 +103,13 @@ workstation. The receiver examines the block again.
   and `ConversationDocument::validate` enforce this rule. Other targets become
   plain text in the parser and fail validation in the model. A surface opens a
   link only after a click.
+- **Turn outline rows.** Each row label in the wide-mode turn outline
+  (`conversation_view/outline.rs`) comes from untrusted `Person` block nodes
+  and passes through one shared sanitiser
+  (`horizon_conversation::sanitize_outline_row_text`, backed by
+  `BoundedTextCollector` in `horizon-conversation/src/why.rs`, bound 160
+  characters). Control, bidi, and invisible characters become visible escapes,
+  whitespace collapses to single spaces, and no second sanitiser exists.
 - **Text is never a command.** No block and no field of a block is written to
   a terminal. Only the composer functions make bytes for the terminal, from
   the text that the person typed and from the paths of the files that the

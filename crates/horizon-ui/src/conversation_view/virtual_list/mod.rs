@@ -65,6 +65,10 @@ pub enum AnchorRestoreMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockAlign {
     Top,
+    /// Top of the block one `scroll_pad_top` below the top of the viewport, or
+    /// the gap to the block before it when that gap is smaller, so nothing of
+    /// the earlier block shows above the target.
+    TopInset,
     Center,
     Bottom,
 }

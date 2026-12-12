@@ -122,6 +122,19 @@ impl VirtualListState {
         })
     }
 
+    /// Block that crosses the reading line, one `scroll_pad_top` below the top
+    /// of the viewport. A block that [`BlockAlign::TopInset`](super::BlockAlign)
+    /// put there is this block, although the gap of the block before it is
+    /// still in view above the line.
+    #[must_use]
+    pub fn block_at_reading_line(&self, scroll_pad_top: f32) -> Option<BlockId> {
+        // One point below the line, so a block whose top is on the line counts
+        // and rounding of the offset cannot select the block before it.
+        self.capture_anchor_at(self.scroll_offset_y + scroll_pad_top + 1.0, scroll_pad_top)
+            .map(|anchor| anchor.block_id)
+            .or_else(|| self.first_visible_block(scroll_pad_top))
+    }
+
     /// Restore `anchor` to a vertical scroll offset using `mode`.
     ///
     /// If `anchor.block_id` was evicted from the loaded window, returns `0.0`.

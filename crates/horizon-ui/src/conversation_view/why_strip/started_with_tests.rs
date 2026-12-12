@@ -172,7 +172,7 @@ impl StartedWithHarness {
                     let sheet_out = self.view.why_strip_mut().show_sheet(ui, &input);
                     if let Some(block_id) = sheet_out.jump_to_block {
                         jumped = Some(block_id);
-                        if self.view.scroll_to_block(block_id, BlockAlign::Top) == ScrollToBlock::Scheduled {
+                        if self.view.scroll_to_block(block_id, BlockAlign::TopInset) == ScrollToBlock::Scheduled {
                             self.view.why_strip_mut().close();
                         }
                     }

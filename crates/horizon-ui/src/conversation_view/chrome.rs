@@ -96,9 +96,10 @@ pub(super) enum TranscriptScrollIntent {
 pub(super) fn classify_transcript_scroll_intent(
     ui: &Ui,
     scroll_rect: Rect,
+    excluded_rect: Option<Rect>,
     can_scroll_up: bool,
 ) -> TranscriptScrollIntent {
-    if !ui.rect_contains_pointer(scroll_rect) {
+    if !ui.rect_contains_pointer(scroll_rect) || excluded_rect.is_some_and(|rect| ui.rect_contains_pointer(rect)) {
         return TranscriptScrollIntent::None;
     }
     let delta = ui.input(egui::InputState::smooth_scroll_delta);
@@ -140,7 +141,11 @@ pub(super) fn paint_jump_to_live_strip(ui: &mut Ui, strip_rect: Rect, metrics: &
     let height = (28.0 * metrics.zoom).min((strip_rect.height() - 4.0).max(16.0));
     let width = pad_x * 2.0 + arrow_w + gap + galley.size().x;
 
-    let rect = Rect::from_center_size(strip_rect.center(), Vec2::new(width, height));
+    let center_x = match metrics.wide {
+        Some(wide) => strip_rect.min.x + wide.column_left + wide.column_width * 0.5,
+        None => strip_rect.center().x,
+    };
+    let rect = Rect::from_center_size(pos2(center_x, strip_rect.center().y), Vec2::new(width, height));
 
     let response = ui
         .scope(|ui| {
@@ -189,15 +194,23 @@ pub(super) fn paint_status_line(
     atlas_epoch: u64,
     metrics: &ConversationMetrics,
     cached_status: &mut Option<CachedStatusGalley>,
-) -> (usize, bool) {
-    let max_w = (metrics.max_column_width + metrics.status_pad_x * 2.0).min(status_rect.width());
-    let centered = Rect::from_min_size(
-        pos2(status_rect.center().x - max_w * 0.5, status_rect.min.y),
-        Vec2::new(max_w, status_rect.height()),
-    );
-    let inner = centered.shrink2(Vec2::new(metrics.status_pad_x, 0.0));
+) -> (usize, bool, Option<Rect>) {
+    let inner = if let Some(wide) = metrics.wide {
+        Rect::from_min_size(
+            pos2(status_rect.min.x + wide.column_left, status_rect.min.y),
+            Vec2::new(wide.column_width, status_rect.height()),
+        )
+        .intersect(status_rect)
+    } else {
+        let max_w = (metrics.max_column_width + metrics.status_pad_x * 2.0).min(status_rect.width());
+        let centered = Rect::from_min_size(
+            pos2(status_rect.center().x - max_w * 0.5, status_rect.min.y),
+            Vec2::new(max_w, status_rect.height()),
+        );
+        centered.shrink2(Vec2::new(metrics.status_pad_x, 0.0))
+    };
     if inner.width() <= 8.0 {
-        return (0, false);
+        return (0, false, None);
     }
 
     let mark_r = 4.5 * metrics.zoom;
@@ -263,9 +276,9 @@ pub(super) fn paint_status_line(
             galley,
             status_color,
         );
-        return (rows, elided);
+        return (rows, elided, Some(inner));
     }
-    (0, false)
+    (0, false, Some(inner))
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -59,7 +59,7 @@ pub use reader::{
 };
 pub use started_with::{StartedWith, sanitize_started_with, started_with_place};
 pub use why::{
-    WHY_ASK_MAX_BYTES, WHY_ASK_MAX_CHARS, WHY_MAX_ASKS, WHY_MAX_EARLIER, WHY_QUESTION_MAX_BYTES,
+    OUTLINE_ROW_MAX_CHARS, WHY_ASK_MAX_BYTES, WHY_ASK_MAX_CHARS, WHY_MAX_ASKS, WHY_MAX_EARLIER, WHY_QUESTION_MAX_BYTES,
     WHY_QUESTION_MAX_CHARS, WHY_SHORT_ANSWER_MAX_CHARS, WHY_SUMMARY_MAX_TEXT_BYTES, WhyAsk, WhyQuestion,
-    WhyQuestionKind, WhySummary, derive_why_summary,
+    WhyQuestionKind, WhySummary, derive_why_summary, sanitize_outline_row_text,
 };

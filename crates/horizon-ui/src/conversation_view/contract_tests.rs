@@ -10,7 +10,7 @@ use horizon_conversation::{
 use crate::test_egui::{DiscardTextures as _, with_theme};
 use crate::theme::ResolvedTheme;
 
-use super::style::{COLUMN_EM, ConversationMetrics, text_layout};
+use super::style::{COLUMN_EM, ConversationMetrics, text_layout, wide_layout};
 use super::tests::{linked, plain, run_frame, test_ctx};
 use super::{
     BlockAlign, ConversationAction, ConversationView, ConversationViewOptions, ConversationViewOutput, EmbedPainter,
@@ -236,13 +236,22 @@ fn column_width_is_capped_at_40_em_and_720_at_auto_size_and_centered() {
                     );
                 }
             }
-            let center_delta = (col.center().x - layout.scroll_rect.center().x).abs();
-            assert!(
-                center_delta <= 1.0,
-                "width={width}, factor={zoom}: column center {} differed from panel center {} by {center_delta}",
-                col.center().x,
-                layout.scroll_rect.center().x
-            );
+            if let Some(wide) = wide_layout(width, &expected) {
+                let expected_left = layout.scroll_rect.min.x + wide.column_left;
+                assert!(
+                    (col.min.x - expected_left).abs() <= 1.0,
+                    "width={width}, factor={zoom}: wide column left {} differed from expected {expected_left}",
+                    col.min.x
+                );
+            } else {
+                let center_delta = (col.center().x - layout.scroll_rect.center().x).abs();
+                assert!(
+                    center_delta <= 1.0,
+                    "width={width}, factor={zoom}: column center {} differed from panel center {} by {center_delta}",
+                    col.center().x,
+                    layout.scroll_rect.center().x
+                );
+            }
         }
     }
 }

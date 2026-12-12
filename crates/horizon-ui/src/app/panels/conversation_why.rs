@@ -242,7 +242,7 @@ impl WhyStripFrame {
         };
 
         if let Some(target_block) = sheet_outcome.jump_to_block
-            && conversation_view.scroll_to_block(target_block, BlockAlign::Top) == ScrollToBlock::Scheduled
+            && conversation_view.scroll_to_block(target_block, BlockAlign::TopInset) == ScrollToBlock::Scheduled
         {
             conversation_view.why_strip_mut().close();
             ui.ctx().request_repaint();

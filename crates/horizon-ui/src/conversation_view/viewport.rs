@@ -243,8 +243,8 @@ impl ConversationView {
         let visible = self.virtual_list.visible_range(adj_min_y, adj_max_y, metrics.overscan);
         let visible_count = visible.len();
 
-        let side_margin = ((full_w - column_width) * 0.5).max(metrics.scroll_pad_x);
         let origin_pos = ui.min_rect().min;
+        let side_margin = metrics.column_margin(origin_pos.x);
         let subpixel_residual = viewport_subpixel_residual(ui, scroll_rect_min_y, viewport.min.y, metrics);
         let loading_layout = LoadingRowLayout {
             column_min_x: origin_pos.x + side_margin,

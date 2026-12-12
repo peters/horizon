@@ -28,6 +28,7 @@ pub mod image_cache;
 mod inline;
 mod lane_row;
 mod nav_keys;
+mod outline;
 mod premeasure;
 mod question;
 mod scroll_anim;
@@ -80,6 +81,10 @@ mod short_viewport_tests;
 mod tests;
 #[cfg(test)]
 mod why_strip_tests;
+#[cfg(test)]
+mod wide_outline_input_tests;
+#[cfg(test)]
+mod wide_outline_tests;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -153,6 +158,9 @@ pub struct ConversationViewOptions {
     /// What the source knows about the first loaded line (selects the top status row).
     pub history_start: HistoryStart,
     pub lane_rows: bool,
+    /// Horizontal geometry that the caller computed for this view and also laid
+    /// its own chrome out with. `None` lets the view compute it.
+    pub columns: Option<style::ViewColumns>,
 }
 
 impl Default for ConversationViewOptions {
@@ -167,8 +175,20 @@ impl Default for ConversationViewOptions {
             history_paging_supported: false,
             history_start: HistoryStart::default(),
             lane_rows: true,
+            columns: None,
         }
     }
+}
+
+/// Metrics for one frame, from the caller's horizontal geometry when it fits this view.
+fn frame_metrics(
+    view_width: f32,
+    placement: Option<style::ViewPlacement>,
+    options: ConversationViewOptions,
+    resolved_theme: theme::ResolvedTheme,
+) -> ConversationMetrics {
+    let columns = style::ViewColumns::resolve(options.columns, view_width, options.zoom, placement);
+    ConversationMetrics::for_columns(&columns, resolved_theme)
 }
 
 /// User interaction emitted by [`ConversationView::show`] as pure data.
@@ -223,6 +243,8 @@ pub struct ConversationViewOutput {
     pub scroll_pad_top: f32,
     /// `true` when the person moved the transcript scroll position this frame.
     pub user_scrolled_this_frame: bool,
+    /// `true` when a wide-mode turn outline row holds keyboard focus this frame.
+    pub outline_has_focus: bool,
 }
 
 /// Extension point for painting [`Embed`] blocks (for example decoded images).
@@ -292,6 +314,7 @@ pub struct ConversationView {
     virtual_list: VirtualListState,
     paging_state: ConversationPagingState,
     why_strip: why_strip::WhyStripState,
+    outline: outline::TurnOutlineState,
     toggled_tool_runs: HashSet<BlockId>,
     find_open_tool_run: Option<BlockId>,
     cached_status: Option<CachedStatusGalley>,
@@ -313,6 +336,19 @@ impl Default for ConversationView {
     fn default() -> Self {
         Self::new(0)
     }
+}
+
+/// Metrics of a frame that paints in `full_rect`: the columns of a wide view
+/// start on whole physical pixels there.
+fn placed_frame_metrics(
+    ui: &Ui,
+    full_rect: Rect,
+    options: ConversationViewOptions,
+    resolved_theme: theme::ResolvedTheme,
+) -> ConversationMetrics {
+    let placement = style::ViewPlacement::of(ui.ctx(), full_rect);
+    frame_metrics(full_rect.width(), Some(placement), options, resolved_theme)
+        .with_italic_face(crate::typeface::has_italic_face(ui.ctx()))
 }
 
 impl ConversationView {
@@ -337,6 +373,7 @@ impl ConversationView {
             virtual_list: VirtualListState::default(),
             paging_state: ConversationPagingState::default(),
             why_strip: why_strip::WhyStripState::default(),
+            outline: outline::TurnOutlineState::default(),
             toggled_tool_runs: HashSet::new(),
             find_open_tool_run: None,
             cached_status: None,
@@ -375,6 +412,7 @@ impl ConversationView {
         self.cached_status = None;
         self.cached_loading_row = None;
         self.why_strip.release_layout_cache();
+        self.outline.release_layout_cache();
     }
 
     /// Borrow this view's session why-strip state.
@@ -532,7 +570,7 @@ impl ConversationView {
         doc: &ConversationDocument,
         options: ConversationViewOptions,
     ) -> bool {
-        let metrics = ConversationMetrics::for_view(full_rect.width(), options.zoom, theme::current_theme());
+        let metrics = frame_metrics(full_rect.width(), None, options, theme::current_theme());
         let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
         let status_height = if options.show_status_line && doc.status.is_some() {
             metrics.status_height
@@ -644,8 +682,7 @@ impl ConversationView {
         let atlas_epoch = crate::typeface::font_atlas_epoch(ui.ctx());
         let resolved_theme = theme::current_theme();
         let full_rect = ui.available_rect_before_wrap();
-        let metrics = ConversationMetrics::for_view(full_rect.width(), options.zoom, resolved_theme)
-            .with_italic_face(crate::typeface::has_italic_face(ui.ctx()));
+        let metrics = placed_frame_metrics(ui, full_rect, options, resolved_theme);
         if self.cache.sync_atlas_epoch(atlas_epoch) {
             self.virtual_list.invalidate_all_measured(metrics.scroll_pad_top);
         }
@@ -711,6 +748,7 @@ impl ConversationView {
                 metrics.scroll_pad_top,
             );
 
+        let outline_has_focus = self.show_outline_for_frame(ui, scroll_rect, atlas_epoch, options, &metrics);
         let chrome = self.paint_frame_chrome(
             ui,
             rects.jump_strip_rect,
@@ -737,7 +775,13 @@ impl ConversationView {
         #[cfg(not(test))]
         let _ = (pass_out.first_column_rect, chrome);
 
-        self.build_view_output(actions, pass_out.visible_block_count, &metrics, viewport_height)
+        self.build_view_output(
+            actions,
+            pass_out.visible_block_count,
+            &metrics,
+            viewport_height,
+            outline_has_focus,
+        )
     }
 
     fn apply_pointer_tool_run_toggles(
@@ -771,6 +815,7 @@ impl ConversationView {
         visible_block_count: usize,
         metrics: &ConversationMetrics,
         viewport_height: f32,
+        outline_has_focus: bool,
     ) -> ConversationViewOutput {
         ConversationViewOutput {
             actions,
@@ -787,6 +832,7 @@ impl ConversationView {
             scroll_viewport_height: viewport_height,
             scroll_pad_top: metrics.scroll_pad_top,
             user_scrolled_this_frame: self.virtual_list.take_user_moved_scroll_this_frame(),
+            outline_has_focus,
         }
     }
 
