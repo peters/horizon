@@ -240,7 +240,7 @@ fn show_conversation_or_fallback_body(
         }
         return clicked;
     }
-    let fallback_composer = show_fallback_composer(
+    show_fallback_body(
         ui,
         panel,
         conv.composer,
@@ -259,8 +259,23 @@ fn show_conversation_or_fallback_body(
             repaint_hook: conv.repaint_hook,
             frame_index: conv.frame_index,
         },
-    );
-    match fallback_composer {
+        conv.pending_actions,
+        body_context,
+    )
+}
+
+/// Show the terminal body of a fallback frame, with the composer docked under
+/// it while the composer keeps a draft or the keyboard.
+fn show_fallback_body(
+    ui: &mut egui::Ui,
+    panel: &mut Panel,
+    composer: &mut ComposerWidgetState,
+    mut input: FallbackComposerInput<'_>,
+    pending_actions: &mut Option<PendingComposerFrameActions>,
+    mut body_context: PanelBodyContext<'_>,
+) -> bool {
+    let (is_focused, interactive) = (input.is_focused, input.interactive);
+    match show_fallback_composer(ui, panel, composer, &mut input) {
         FallbackComposer::Plain => show_terminal_body(ui, panel, is_focused, interactive, false, body_context),
         FallbackComposer::Released => {
             // The composer held the keyboard when this frame started. No key
@@ -277,7 +292,7 @@ fn show_conversation_or_fallback_body(
             agent_state,
         }) => {
             if !composer_actions.is_empty() || preview_attachment.is_some() {
-                *conv.pending_actions = Some(PendingComposerFrameActions {
+                *pending_actions = Some(PendingComposerFrameActions {
                     actions: composer_actions,
                     sent_file_actions: Vec::new(),
                     auto_save_candidates: Vec::new(),

@@ -24,7 +24,7 @@ use super::composer::{
 use super::images::{PanelComposerAttachmentImageCache, resolve_composer_attachment_thumbs};
 use super::input::primary_press_inside;
 use super::panel_process_life_and_alt_screen;
-use crate::conversation_composer::{self, ComposerLayoutInput, ComposerWidgetState, FieldText};
+use crate::conversation_composer::{self, ComposerFrameLayout, ComposerLayoutInput, ComposerWidgetState, FieldText};
 use crate::conversation_view::style::{ViewColumns, ViewPlacement};
 use crate::terminal_widget::stop_guard_now;
 use crate::theme;
@@ -91,7 +91,7 @@ pub(in crate::app::panels) fn show_fallback_composer(
     ui: &mut Ui,
     panel: &mut Panel,
     composer: &mut ComposerWidgetState,
-    input: FallbackComposerInput<'_>,
+    input: &mut FallbackComposerInput<'_>,
 ) -> FallbackComposer {
     let composer_active = input.is_focused && input.interactive;
     let held_focus = composer.has_focus(ui.ctx());
@@ -104,41 +104,75 @@ pub(in crate::app::panels) fn show_fallback_composer(
         composer.release_focus(ui.ctx());
         return FallbackComposer::Released;
     }
+    show_docked_composer(ui, panel, composer, input, composer_active)
+}
 
+/// The agent state of a panel in fallback. No document exists, so only the
+/// process and the alternate screen decide it.
+fn fallback_agent_state(panel: &Panel, remote_sync: Option<(&SyncSubscriber, &str, &str)>) -> PanelAgentState {
+    let (process_life, alternate_screen) =
+        match remote_sync.filter(|(subscriber, _, _)| subscriber.hub_supports_conversation()) {
+            Some((subscriber, node_id, remote_panel_id)) => (
+                AgentProcessLife::Alive,
+                subscriber
+                    .remote_conversation(node_id, remote_panel_id)
+                    .is_some_and(|snapshot| {
+                        matches!(
+                            snapshot.status,
+                            RemoteConversationStatus::Fallback(SyncConversationFallbackReason::AlternateScreen)
+                        )
+                    }),
+            ),
+            None => panel_process_life_and_alt_screen(panel, false, true),
+        };
+    derive_agent_state_with_status(None, process_life, alternate_screen, panel.agent_status())
+}
+
+fn paint_kept_draft_notice(ui: &Ui, body_rect: Rect, left: f32, notice_top: f32) {
+    ui.painter().with_clip_rect(body_rect).text(
+        pos2(left, notice_top + NOTICE_HEIGHT * 0.5),
+        Align2::LEFT_CENTER,
+        KEPT_DRAFT_NOTICE,
+        FontId::proportional(NOTICE_FONT_SIZE),
+        theme::FG_DIM(),
+    );
+}
+
+struct ComposerDockState<'a> {
+    id_salt: &'a str,
+    active: bool,
+    enabled: bool,
+    file_drop_hovered: bool,
+}
+
+/// Where the terminal, the notice line and the docked composer go.
+struct DockPlan {
+    body_rect: Rect,
+    field_text: FieldText,
+    composer_inner_x_min: f32,
+    composer_inner_x_max: f32,
+    planned_layout: ComposerFrameLayout,
+    reserved_h: f32,
+    notice_top: f32,
+    terminal_rect: Rect,
+    composer_outer_rect: Rect,
+}
+
+fn plan_dock(ui: &Ui, panel: &Panel, composer: &mut ComposerWidgetState, state: ComposerDockState<'_>) -> DockPlan {
     let body_rect = ui.available_rect_before_wrap();
     let zoom = panel.conversation_text_size().factor();
     let columns = ViewColumns::for_view(body_rect.width(), zoom).placed(ViewPlacement::of(ui.ctx(), body_rect));
     let field_text = FieldText::for_body_size(columns.layout.body_size, ui.ctx().pixels_per_point());
     let (composer_inner_x_min, composer_inner_x_max) = composer_inner_horizontal_bounds(body_rect, &columns);
-    let (process_life, alternate_screen) = match input
-        .remote_sync
-        .filter(|(subscriber, _, _)| subscriber.hub_supports_conversation())
-    {
-        Some((subscriber, node_id, remote_panel_id)) => (
-            AgentProcessLife::Alive,
-            subscriber
-                .remote_conversation(node_id, remote_panel_id)
-                .is_some_and(|snapshot| {
-                    matches!(
-                        snapshot.status,
-                        RemoteConversationStatus::Fallback(SyncConversationFallbackReason::AlternateScreen)
-                    )
-                }),
-        ),
-        None => panel_process_life_and_alt_screen(panel, false, true),
-    };
-    let agent_state = derive_agent_state_with_status(None, process_life, alternate_screen, panel.agent_status());
-    let composer_enabled = agent_state.is_live();
-    let id_salt = format!("panel_{}", panel.id.0);
     let planned_layout = composer.plan_frame_layout(
         ui,
         ComposerLayoutInput {
-            id_salt: &id_salt,
-            active: composer_active,
-            enabled: composer_enabled,
+            id_salt: state.id_salt,
+            active: state.active,
+            enabled: state.enabled,
             panel_height: body_rect.height(),
             composer_width: composer_inner_x_max - composer_inner_x_min,
-            file_drop_hovered: input.file_drop_hovered,
+            file_drop_hovered: state.file_drop_hovered,
             field_text,
         },
     );
@@ -149,28 +183,54 @@ pub(in crate::app::panels) fn show_fallback_composer(
     );
     let split_y = (body_rect.max.y - reserved_h).max(body_rect.min.y);
     let notice_top = (split_y - NOTICE_HEIGHT).max(body_rect.min.y);
-    let terminal_rect = Rect::from_min_max(body_rect.min, pos2(body_rect.max.x, notice_top));
-    let composer_outer_rect = Rect::from_min_max(pos2(body_rect.min.x, split_y), body_rect.max);
+    DockPlan {
+        body_rect,
+        field_text,
+        composer_inner_x_min,
+        composer_inner_x_max,
+        planned_layout,
+        reserved_h,
+        notice_top,
+        terminal_rect: Rect::from_min_max(body_rect.min, pos2(body_rect.max.x, notice_top)),
+        composer_outer_rect: Rect::from_min_max(pos2(body_rect.min.x, split_y), body_rect.max),
+    }
+}
 
-    if input.pointer_interactive && primary_press_inside(ui, terminal_rect) {
+fn show_docked_composer(
+    ui: &mut Ui,
+    panel: &mut Panel,
+    composer: &mut ComposerWidgetState,
+    input: &mut FallbackComposerInput<'_>,
+    composer_active: bool,
+) -> FallbackComposer {
+    let agent_state = fallback_agent_state(panel, input.remote_sync);
+    let composer_enabled = agent_state.is_live();
+    let id_salt = format!("panel_{}", panel.id.0);
+    let plan = plan_dock(
+        ui,
+        panel,
+        composer,
+        ComposerDockState {
+            id_salt: &id_salt,
+            active: composer_active,
+            enabled: composer_enabled,
+            file_drop_hovered: input.file_drop_hovered,
+        },
+    );
+
+    if input.pointer_interactive && primary_press_inside(ui, plan.terminal_rect) {
         // A click into the terminal moves the keyboard there. The draft stays.
         composer.hide_in_fallback(ui.ctx());
         return FallbackComposer::Plain;
     }
     let clicked_composer =
-        composer_active && input.pointer_interactive && primary_press_inside(ui, composer_outer_rect);
+        composer_active && input.pointer_interactive && primary_press_inside(ui, plan.composer_outer_rect);
     if clicked_composer && !composer.wants_focus() && !composer.has_focus(ui.ctx()) {
         composer.request_focus();
     }
 
-    if split_y - notice_top >= NOTICE_HEIGHT {
-        ui.painter().with_clip_rect(body_rect).text(
-            pos2(composer_inner_x_min, notice_top + NOTICE_HEIGHT * 0.5),
-            Align2::LEFT_CENTER,
-            KEPT_DRAFT_NOTICE,
-            FontId::proportional(NOTICE_FONT_SIZE),
-            theme::FG_DIM(),
-        );
+    if plan.composer_outer_rect.min.y - plan.notice_top >= NOTICE_HEIGHT {
+        paint_kept_draft_notice(ui, plan.body_rect, plan.composer_inner_x_min, plan.notice_top);
     }
 
     let attachment_thumbs = resolve_composer_attachment_thumbs(
@@ -201,13 +261,13 @@ pub(in crate::app::panels) fn show_fallback_composer(
             permission_prompt: None,
             file_drop_hovered: input.file_drop_hovered,
             now: stop_guard_now(ui.ctx()),
-            body_rect,
-            composer_outer_rect,
-            composer_inner_x_min,
-            composer_inner_x_max,
-            reserved_h,
-            field_text,
-            planned_layout,
+            body_rect: plan.body_rect,
+            composer_outer_rect: plan.composer_outer_rect,
+            composer_inner_x_min: plan.composer_inner_x_min,
+            composer_inner_x_max: plan.composer_inner_x_max,
+            reserved_h: plan.reserved_h,
+            field_text: plan.field_text,
+            planned_layout: plan.planned_layout,
             clicked_composer,
             preserve_composer_focus: false,
             attachment_thumbs: &attachment_thumbs,
@@ -223,9 +283,9 @@ pub(in crate::app::panels) fn show_fallback_composer(
     let composer_holds_keys = composer_active
         && (output.has_focus || output.model_picker_active || clicked_composer || composer_wanted_focus);
     FallbackComposer::Docked(DockedComposerFrame {
-        terminal_rect,
+        terminal_rect: plan.terminal_rect,
         composer_holds_keys,
-        clicked: input.pointer_interactive && primary_press_inside(ui, body_rect),
+        clicked: input.pointer_interactive && primary_press_inside(ui, plan.body_rect),
         composer_actions: output.actions,
         preview_attachment: output.preview_attachment,
         agent_state,
