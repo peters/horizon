@@ -831,6 +831,11 @@ impl HorizonApp {
                                     predictive_echo,
                                     pasted_path_out: route_pasted_paths.then_some(&mut pasted_path_out),
                                     conversation_pty_policy,
+                                    canvas_zoom_for_text_boost: self
+                                        .template_config
+                                        .features
+                                        .zoom_text_boost
+                                        .then_some(self.canvas_view.zoom),
                                     conversation,
                                 },
                             ) {

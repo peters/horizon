@@ -9,6 +9,7 @@ mod render;
 mod resize_budget;
 mod scroll_state;
 mod scrollbar;
+mod zoom_boost;
 
 use std::time::{Duration, Instant};
 
@@ -88,6 +89,8 @@ pub struct TerminalView<'a> {
     pointer_blocked: bool,
     /// Configured conversation PTY sizing policy for this panel.
     conversation_pty_policy: ConversationPtyPolicy,
+    /// Active canvas zoom for adaptive terminal text scaling; `None` keeps base 13 pt.
+    canvas_zoom: Option<f32>,
 }
 
 /// Candidate local file paths captured from a terminal `Event::Paste` on a
@@ -140,6 +143,7 @@ impl<'a> TerminalView<'a> {
             predictive_echo: None,
             pointer_blocked: false,
             conversation_pty_policy: ConversationPtyPolicy::default(),
+            canvas_zoom: None,
         }
     }
 
@@ -165,6 +169,11 @@ impl<'a> TerminalView<'a> {
 
     pub const fn with_pointer_blocked(mut self, blocked: bool) -> Self {
         self.pointer_blocked = blocked;
+        self
+    }
+
+    pub const fn with_canvas_zoom(mut self, zoom: Option<f32>) -> Self {
+        self.canvas_zoom = zoom;
         self
     }
 
@@ -382,7 +391,7 @@ impl<'a> TerminalView<'a> {
         mut keyboard: TerminalKeyboardContext<'_>,
     ) {
         clipboard_paste::keep_frames(ui.ctx());
-        let _ = self.sync_pty_grid(ui.ctx(), available);
+        let _ = self.sync_pty_grid(ui.ctx(), available, false);
 
         let kbd_id = ui.make_persistent_id(("terminal", self.panel.id.0));
         let kbd_rect = egui::Rect::from_min_size(ui.min_rect().min, egui::Vec2::ZERO);
@@ -457,8 +466,15 @@ impl<'a> TerminalView<'a> {
         }
     }
 
-    fn sync_pty_grid(&mut self, ctx: &Context, available: Vec2) -> (CellMetrics, TerminalGridSize, GridFit) {
-        let base = grid_metrics(ctx);
+    fn sync_pty_grid(
+        &mut self,
+        ctx: &Context,
+        available: Vec2,
+        allow_zoom_boost: bool,
+    ) -> (CellMetrics, TerminalGridSize, GridFit) {
+        let effective_zoom = allow_zoom_boost.then_some(self.canvas_zoom).flatten();
+        let target_font_size = effective_zoom.map_or(FONT_SIZE, zoom_boost::boosted_font_size);
+        let base = grid_metrics_for_font_size(ctx, target_font_size);
         let pty_viewport = terminal_viewport_size(available, base.char_width, base.line_height);
         let action = resolve_panel_pty_grid(
             self.panel,
@@ -467,7 +483,14 @@ impl<'a> TerminalView<'a> {
             self.resize_locked,
         );
         let (grid, fit) = match action {
-            PanelPtyGridAction::Mirrored(size) | PanelPtyGridAction::RemoteFitLease(size) => (size, GridFit::FitBoth),
+            PanelPtyGridAction::Mirrored(size) | PanelPtyGridAction::RemoteFitLease(size) => {
+                let unboosted = if (target_font_size - FONT_SIZE).abs() <= f32::EPSILON {
+                    base
+                } else {
+                    grid_metrics(ctx)
+                };
+                return (unboosted, size, GridFit::FitBoth);
+            }
             PanelPtyGridAction::Local(target) => {
                 let target_fit = if target.cols > pty_viewport.cols || target.rows > pty_viewport.rows {
                     GridFit::FitWidthThenScroll {
@@ -476,15 +499,25 @@ impl<'a> TerminalView<'a> {
                 } else {
                     GridFit::Exact
                 };
+                let settle = if effective_zoom.is_some() {
+                    zoom_boost::zoom_resize_settle(ctx, target_font_size)
+                } else {
+                    zoom_boost::ZoomSettle::Idle
+                };
+                let immediate = settle == zoom_boost::ZoomSettle::JustSettled;
                 let current = self.panel.terminal().map(|t| (t.rows(), t.cols()));
                 let grid_changes = current.is_some_and(|grid| grid != (target.rows, target.cols));
-                if !grid_changes {
+                if settle == zoom_boost::ZoomSettle::Settling
+                    && let Some((rows, cols)) = current
+                {
+                    (TerminalGridSize::new(rows, cols), GridFit::FitBoth)
+                } else if !grid_changes {
                     let _ = apply_panel_pty_resize(
                         self.panel,
                         action,
                         pty_viewport.cell_width,
                         pty_viewport.cell_height,
-                        false,
+                        immediate,
                         PanelPtyResizeOrigin::Viewport,
                     );
                     (target, target_fit)
@@ -494,7 +527,7 @@ impl<'a> TerminalView<'a> {
                         action,
                         pty_viewport.cell_width,
                         pty_viewport.cell_height,
-                        false,
+                        immediate,
                         PanelPtyResizeOrigin::Viewport,
                     );
                 }) && let Some((rows, cols)) = current
@@ -603,7 +636,7 @@ impl<'a> TerminalView<'a> {
         ctx: &Context,
         available: Vec2,
     ) -> (GridViewport, layout::TerminalLayout) {
-        let (base, grid, fit) = self.sync_pty_grid(ctx, available);
+        let (base, grid, fit) = self.sync_pty_grid(ctx, available, true);
         let offsets = self
             .scroll_state
             .as_deref()
@@ -640,6 +673,18 @@ fn grid_metrics(ctx: &Context) -> CellMetrics {
     }
 }
 
+fn grid_metrics_for_font_size(ctx: &Context, font_size: f32) -> CellMetrics {
+    if (font_size - FONT_SIZE).abs() <= f32::EPSILON {
+        return grid_metrics(ctx);
+    }
+    let cell = measure_cell(ctx, font_size);
+    CellMetrics {
+        font_size,
+        char_width: cell.x,
+        line_height: cell.y,
+    }
+}
+
 /// The base cell size used as a fallback when a panel has not stored a
 /// rendered [`GridViewport`] yet.
 pub(crate) fn wheel_cell_size(ctx: &Context) -> Vec2 {
@@ -658,6 +703,16 @@ pub(crate) fn wheel_cell_size_for_state(base_cell_size: Vec2, scroll_state: Opti
 
 pub(crate) fn viewport_for_available_space(ctx: &Context, available: Vec2) -> layout::TerminalViewportSize {
     let base = grid_metrics(ctx);
+    terminal_viewport_size(available, base.char_width, base.line_height)
+}
+
+pub(crate) fn viewport_for_available_space_with_zoom(
+    ctx: &Context,
+    available: Vec2,
+    zoom: Option<f32>,
+) -> layout::TerminalViewportSize {
+    let font_size = zoom.map_or(FONT_SIZE, zoom_boost::boosted_font_size);
+    let base = grid_metrics_for_font_size(ctx, font_size);
     terminal_viewport_size(available, base.char_width, base.line_height)
 }
 

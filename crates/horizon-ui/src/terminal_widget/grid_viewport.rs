@@ -276,7 +276,7 @@ fn sanitize_cell(measured: Vec2) -> Vec2 {
     Vec2::new(sanitize_extent(measured.x), sanitize_extent(measured.y))
 }
 
-fn quantize_font_size(size: f32) -> f32 {
+pub(super) fn quantize_font_size(size: f32) -> f32 {
     if !size.is_finite() {
         return MIN_FIT_BOTH_FONT_SIZE;
     }

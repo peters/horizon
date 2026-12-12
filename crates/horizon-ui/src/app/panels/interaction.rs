@@ -3,7 +3,7 @@ use horizon_core::{PanelId, TerminalGridSize, WorkspaceId};
 
 use crate::app::{HorizonApp, RenameEditAction, util::clamp_panel_size};
 use crate::terminal_widget::{
-    PanelPtyResizeOrigin, apply_panel_pty_resize, resolve_panel_pty_grid, viewport_for_available_space,
+    PanelPtyResizeOrigin, apply_panel_pty_resize, resolve_panel_pty_grid, viewport_for_available_space_with_zoom,
 };
 
 use super::{PanelCommand, PanelFocusRequest, PanelSnapshot, PanelUiOutcome, panel_body_size_for_panel_size};
@@ -77,12 +77,17 @@ impl HorizonApp {
         };
         let body_size =
             panel_body_size_for_panel_size(resized_panel_size, snapshot.view_toggle.is_some(), snapshot.insets);
-        let viewport = viewport_for_available_space(ctx, body_size);
         let is_mirror = self
             .board
             .panel(panel_id)
             .and_then(horizon_core::Panel::terminal)
             .is_some_and(horizon_core::Terminal::is_synced_mirror);
+        let in_conversation_view = snapshot
+            .view_toggle
+            .is_some_and(|(view, fallback)| view == horizon_core::PanelView::Conversation && fallback.is_none());
+        let zoom = (!is_mirror && !in_conversation_view && self.template_config.features.zoom_text_boost)
+            .then_some(self.canvas_view.zoom);
+        let viewport = viewport_for_available_space_with_zoom(ctx, body_size, zoom);
         if is_mirror {
             self.update_sync_panel_fit_if_active(panel_id, viewport.rows, viewport.cols);
         } else {
@@ -241,6 +246,7 @@ mod tests {
     use horizon_core::{PanelKind, PanelOptions};
 
     use crate::app::test_support::test_app;
+    use crate::terminal_widget::viewport_for_available_space;
 
     use super::*;
 
