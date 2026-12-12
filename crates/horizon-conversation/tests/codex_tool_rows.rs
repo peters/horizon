@@ -1,0 +1,243 @@
+//! The rows of one Codex tool call stay in that tool call (CONV-107).
+
+use horizon_conversation::document::build;
+use horizon_conversation::reader::TerminalLines;
+use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, ToolCall};
+
+const PERSON: &str = "\x1b[1;2m› \x1b[0mShow the tide table";
+const REPLY: &str = "\x1b[2m• \x1b[0mDone";
+const RAN: &str = "\x1b[38;5;2m•\x1b[0m \x1b[1mRan\x1b[0m \x1b[38;2;137;180;250mprintf\x1b[38;2;205;214;244m a\x1b[39m";
+const RAN_NEXT: &str = "\x1b[2m  │ \x1b[0m\x1b[38;2;137;180;250mprintf\x1b[38;2;205;214;244m b\x1b[39m";
+const ADDED: &str = "\x1b[2m• \x1b[0;1mAdded\x1b[0m demo.txt (\x1b[38;5;2m+1\x1b[39m \x1b[38;5;1m-0\x1b[39m)";
+const ADDED_ROW: &str =
+    "\x1b[48;2;33;58;43m    \x1b[2m1 \x1b[0m\x1b[38;5;2m\x1b[48;2;33;58;43m+\x1b[38;2;205;214;244mPear\x1b[39m\x1b[49m";
+const REMOVED_ROW: &str =
+    "\x1b[48;2;74;34;29m    \x1b[2m1 \x1b[0m\x1b[38;5;1m\x1b[48;2;74;34;29m-\x1b[38;2;205;214;244mPear\x1b[39m\x1b[49m";
+
+fn composer() -> Vec<String> {
+    rows(&[
+        "",
+        "\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m",
+        "",
+        "  GPT-6-Luna medium · /home/demo/tide-pool",
+    ])
+}
+
+fn rows(lines: &[&str]) -> Vec<String> {
+    lines.iter().map(|line| (*line).to_owned()).collect()
+}
+
+fn document(body: &[&str]) -> ConversationDocument {
+    let raw: Vec<String> = [rows(&["", PERSON, ""]), rows(body), rows(&["", REPLY]), composer()].concat();
+    build(AgentKind::Codex, &TerminalLines::from_raw_lines(0, &raw), None)
+}
+
+fn kinds(doc: &ConversationDocument) -> Vec<&'static str> {
+    doc.blocks
+        .iter()
+        .map(|block| match &block.body {
+            BlockBody::Person(_) => "person",
+            BlockBody::Agent(_) => "agent",
+            BlockBody::ToolRun(_) => "tools",
+            BlockBody::Question(_) => "question",
+            BlockBody::Divider(_) => "divider",
+        })
+        .collect()
+}
+
+fn calls(doc: &ConversationDocument) -> Vec<&ToolCall> {
+    doc.blocks
+        .iter()
+        .filter_map(|block| match &block.body {
+            BlockBody::ToolRun(calls) => Some(calls.iter()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+fn call(name: &str, argument: &str, preview: &[&str]) -> ToolCall {
+    ToolCall {
+        name: name.to_owned(),
+        argument: argument.to_owned(),
+        preview: preview.iter().map(|line| (*line).to_owned()).collect(),
+    }
+}
+
+fn agent_text(doc: &ConversationDocument) -> String {
+    doc.blocks
+        .iter()
+        .filter_map(|block| match &block.body {
+            BlockBody::Agent(body) => Some(format!("{body:?}")),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn command_of_two_lines_is_one_tool_call() {
+    let doc = document(&[RAN, RAN_NEXT, "\x1b[2m  └ first\x1b[0m", "    \x1b[2msecond\x1b[0m"]);
+    assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{doc:#?}");
+    assert_eq!(calls(&doc), [&call("Ran", "printf a\nprintf b", &["first", "second"])]);
+}
+
+#[test]
+fn unstyled_command_of_three_lines_is_one_tool_call() {
+    let doc = document(&[
+        "• Ran printf a",
+        "  │ printf b",
+        "  │ printf c",
+        "  └ first",
+        "    second",
+    ]);
+    assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{doc:#?}");
+    assert_eq!(
+        calls(&doc),
+        [&call("Ran", "printf a\nprintf b\nprintf c", &["first", "second"])]
+    );
+}
+
+/// The header search of a command without the style of the program reads at
+/// most 64 command rows before the result hook.
+#[test]
+fn unstyled_command_is_a_tool_call_up_to_64_later_lines() {
+    let body = |later: usize| {
+        let mut body = vec!["• Ran printf 0".to_owned()];
+        body.extend((1..=later).map(|n| format!("  │ printf {n}")));
+        body.push("  └ done".to_owned());
+        body
+    };
+    let at_limit = body(64);
+    let doc = document(&at_limit.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{doc:#?}");
+    let argument = &calls(&doc)[0].argument;
+    assert_eq!(argument.lines().count(), 65);
+    assert!(argument.ends_with("printf 64"));
+
+    let above_limit = body(65);
+    let doc = document(&above_limit.iter().map(String::as_str).collect::<Vec<_>>());
+    assert!(calls(&doc).is_empty(), "{doc:#?}");
+    assert!(agent_text(&doc).contains("Ran printf 0"));
+}
+
+#[test]
+fn running_command_of_two_lines_keeps_both_lines() {
+    let running = "\x1b[1m\x1b[38;2;231;231;231m•\x1b[0m \x1b[1mRunning\x1b[0m \x1b[38;2;137;180;250mprintf\x1b[38;2;205;214;244m a\x1b[39m";
+    let doc = document(&[running, RAN_NEXT]);
+    assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{doc:#?}");
+    assert_eq!(calls(&doc), [&call("Running", "printf a\nprintf b", &[])]);
+}
+
+#[test]
+fn rail_row_in_a_reply_stays_reply_text() {
+    let doc = document(&["\x1b[2m• \x1b[0mRan the numbers again:", "  │ printf b"]);
+    assert_eq!(kinds(&doc), ["person", "agent", "agent"], "{doc:#?}");
+    assert!(calls(&doc).is_empty());
+}
+
+#[test]
+fn added_file_is_a_tool_call_with_its_diff() {
+    let doc = document(&[ADDED, ADDED_ROW]);
+    assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{doc:#?}");
+    assert_eq!(calls(&doc), [&call("Added", "demo.txt (+1 -0)", &["1 +Pear"])]);
+}
+
+#[test]
+fn edited_file_keeps_each_diff_row() {
+    let edited = "\x1b[2m• \x1b[0;1mEdited\x1b[0m demo.txt (\x1b[38;5;2m+1\x1b[39m \x1b[38;5;1m-1\x1b[39m)";
+    let added_plum = ADDED_ROW.replace("Pear", "Plum");
+    let doc = document(&[edited, REMOVED_ROW, "\x1b[2m      ⋮\x1b[0m", &added_plum]);
+    assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{doc:#?}");
+    assert_eq!(
+        calls(&doc),
+        [&call("Edited", "demo.txt (+1 -1)", &["1 -Pear", "  ⋮", "1 +Plum"])]
+    );
+}
+
+#[test]
+fn added_file_without_lines_is_a_tool_call() {
+    let doc = document(&[&ADDED.replace("+1", "+0")]);
+    assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{doc:#?}");
+    assert_eq!(calls(&doc), [&call("Added", "demo.txt (+0 -0)", &[])]);
+}
+
+#[test]
+fn unstyled_added_file_is_a_tool_call() {
+    let doc = document(&["• Added demo.txt (+1 -0)", "    1 +Pear"]);
+    assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{doc:#?}");
+    assert_eq!(calls(&doc), [&call("Added", "demo.txt (+1 -0)", &["1 +Pear"])]);
+}
+
+#[test]
+fn edit_of_two_files_is_one_tool_call() {
+    let doc = document(&[
+        "\x1b[2m• \x1b[0;1mEdited\x1b[0m 2 files (\x1b[38;5;2m+2\x1b[39m \x1b[38;5;1m-0\x1b[39m)",
+        "\x1b[2m  └ \x1b[0mdemo.txt (\x1b[38;5;2m+1\x1b[39m \x1b[38;5;1m-0\x1b[39m)",
+        ADDED_ROW,
+        "",
+        "\x1b[2m  └ \x1b[0mnotes.txt (\x1b[38;5;2m+1\x1b[39m \x1b[38;5;1m-0\x1b[39m)",
+        ADDED_ROW,
+    ]);
+    assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{doc:#?}");
+    assert_eq!(
+        calls(&doc),
+        [&call(
+            "Edited",
+            "2 files (+2 -0)",
+            &["demo.txt (+1 -0)", "1 +Pear", "", "notes.txt (+1 -0)", "1 +Pear"]
+        )]
+    );
+}
+
+#[test]
+fn reply_with_a_change_count_and_no_diff_stays_a_reply() {
+    let doc = document(&["\x1b[2m• \x1b[0mAdded demo.txt (+1 -0) as you asked."]);
+    assert_eq!(kinds(&doc), ["person", "agent", "agent"], "{doc:#?}");
+    let doc = document(&["\x1b[2m• \x1b[0;1m\x1b[38;5;5mAdded\x1b[0m demo.txt (+0 -0)"]);
+    assert_eq!(kinds(&doc), ["person", "agent", "agent"], "{doc:#?}");
+    let doc = document(&["• Added demo.txt (+0 -0)"]);
+    assert_eq!(kinds(&doc), ["person", "agent", "agent"], "{doc:#?}");
+    let doc = document(&["• Added demo.txt (+1 -0)", "", "    1 +Pear"]);
+    assert!(calls(&doc).is_empty(), "{doc:#?}");
+}
+
+#[test]
+fn web_actions_are_tool_calls() {
+    let doc = document(&[
+        "\x1b[1m\x1b[38;2;128;128;128m•\x1b[0m \x1b[1mBrowsing the web\x1b[0m",
+        "",
+        "\x1b[2m•\x1b[0m \x1b[1mSearched the web\x1b[0m for pear varieties",
+        "",
+        "\x1b[2m•\x1b[0m \x1b[1mOpened\x1b[0m https://example.org/pears",
+        "",
+        "\x1b[2m•\x1b[0m \x1b[1mSearched for\x1b[0m 'Conference' in https://example.org/pears",
+        "",
+        "\x1b[2m•\x1b[0m \x1b[1mSearched the web\x1b[0m",
+    ]);
+    assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{doc:#?}");
+    assert_eq!(
+        calls(&doc),
+        [
+            &call("Browsing the web", "", &[]),
+            &call("Searched the web", "pear varieties", &[]),
+            &call("Opened", "https://example.org/pears", &[]),
+            &call("Searched for", "'Conference' in https://example.org/pears", &[]),
+            &call("Searched the web", "", &[]),
+        ]
+    );
+}
+
+#[test]
+fn reply_that_starts_with_the_same_words_stays_a_reply() {
+    for reply in [
+        "\x1b[2m• \x1b[0mSearched the web for pear varieties and found three.",
+        "• Searched the web for pear varieties",
+        "\x1b[2m• \x1b[0m\x1b[1mSearched the web for pears\x1b[0m and found three.",
+        "\x1b[2m• \x1b[0mOpened https://example.org/pears for you.",
+        "\x1b[2m• \x1b[0;1mOpened\x1b[0m the pear file.",
+    ] {
+        let doc = document(&[reply]);
+        assert!(calls(&doc).is_empty(), "{reply}: {doc:#?}");
+        assert!(agent_text(&doc).contains("pear"), "{reply}");
+    }
+}

@@ -1,0 +1,406 @@
+//! The two parts of an open card that give up height in a short panel: the
+//! card body (description and command preview) and the choices list. Each
+//! part scrolls inside the height that the space order (`space_order.rs`)
+//! gives it. The card title, the card buttons and the card note keep their
+//! height.
+//!
+//! When the panel body does not hold the smallest card together with the
+//! smallest composer, the card has the body alone and the composer is not
+//! shown (`SpacePlan::card_owns_body`).
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use egui::scroll_area::ScrollBarVisibility;
+use egui::style::{ScrollAnimation, ScrollStyle};
+use egui::{Align, FontId, Id, Rect, RichText, ScrollArea, Sense, Ui, Vec2};
+
+use horizon_conversation::{ComposerAction, ComposerDraft, PermissionPrompt, Question};
+use horizon_core::CardNoticeTone;
+
+use crate::theme;
+
+use super::paint::SECTION_GAP;
+use super::space_order::{Flex, SpacePlan};
+
+/// The smallest card body: one line of a command preview in its box.
+pub(super) const CARD_BODY_LEAST: f32 = 34.0;
+
+/// Heights that the space order gives to the card parts in this frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CardSpace {
+    /// Largest height of the card body.
+    pub body: f32,
+    /// Largest height of the choices list.
+    pub choices: f32,
+}
+
+impl Default for CardSpace {
+    fn default() -> Self {
+        Self {
+            body: f32::INFINITY,
+            choices: f32::INFINITY,
+        }
+    }
+}
+
+/// Content height and visible height of one card part.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct CardPart {
+    /// Height of the full content.
+    pub(super) want: f32,
+    /// Height that the part had on screen.
+    pub(super) shown: f32,
+    /// The visible rectangle of the part.
+    pub(super) viewport: Option<Rect>,
+}
+
+/// What the open card measured in the last frame. The next frame gives
+/// these heights to the space order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct CardMeasure {
+    pub(super) body: CardPart,
+    pub(super) choices: CardPart,
+    /// Height of the choice that stays visible when the list is smallest.
+    pub(super) choice_least: f32,
+    /// The choice that the card showed as selected.
+    pub(super) selected: Option<usize>,
+    /// Rectangle of each choice, in the order of the options.
+    pub(super) choice_rects: Vec<Rect>,
+    /// Identity of the card content that these values belong to.
+    pub(super) key: u64,
+    /// Height of the full card on screen.
+    pub(super) height: f32,
+    /// Height of the note below the choices, zero without a note.
+    pub(super) note: f32,
+    /// Width that the note wraps in.
+    pub(super) note_width: f32,
+    /// Text size of a note with the body tone on this card.
+    pub(super) note_body_size: f32,
+    /// Height of the parts that keep their height while the composer is
+    /// shown: the frame, the title, the buttons and the note.
+    pub(super) fixed_with_composer: f32,
+    /// Height of the same parts while the card has the body alone.
+    pub(super) fixed_alone: f32,
+}
+
+impl CardMeasure {
+    /// The card body as a part of the space order.
+    pub(super) fn body_flex(&self) -> Flex {
+        Flex::new(self.body.want, CARD_BODY_LEAST.min(self.body.want))
+    }
+
+    /// The choices list as a part of the space order.
+    pub(super) fn choices_flex(&self) -> Flex {
+        Flex::new(self.choices.want, self.choice_least.min(self.choices.want))
+    }
+
+    /// Height that the two parts had on screen.
+    pub(super) fn shown(&self) -> f32 {
+        self.body.shown + self.choices.shown
+    }
+
+    /// Record the heights of the fixed parts for the two forms of the
+    /// surface. `with_composer` and `alone` are the notes of the two forms;
+    /// the card showed one of them in this frame.
+    pub(super) fn settle_fixed_heights(&mut self, ui: &Ui, with_composer: CardNote<'_>, alone: CardNote<'_>) {
+        let without_note = (self.height - self.shown() - self.note).max(0.0);
+        self.fixed_with_composer = without_note + self.note_height(ui, with_composer);
+        self.fixed_alone = without_note + self.note_height(ui, alone);
+    }
+
+    /// Height of `note` on this card, zero without a note.
+    fn note_height(&self, ui: &Ui, note: CardNote<'_>) -> f32 {
+        note.map_or(0.0, |(text, tone)| {
+            let (size, color) = note_style(tone, self.note_body_size);
+            ui.painter()
+                .layout(text.to_owned(), FontId::proportional(size), color, self.note_width)
+                .size()
+                .y
+        })
+    }
+}
+
+/// The note below the choices of a card: its text and its tone.
+pub(super) type CardNote<'a> = Option<(&'a str, CardNoticeTone)>;
+
+/// The note of a question card that has the body alone.
+const ALONE_QUESTION_NOTE: &str = "Make the panel taller to write an answer";
+/// The note of a card that has the body alone while the draft has text.
+const ALONE_DRAFT_NOTE: &str = "Option keys off while draft has text · click an option or make the panel taller";
+
+/// The note of a card that has the body alone. The composer is not shown,
+/// so the note does not name a key that changes the draft.
+pub(super) fn alone_card_note(
+    with_composer: CardNote<'_>,
+    question_open: bool,
+    option_keys_disabled: bool,
+) -> CardNote<'_> {
+    if option_keys_disabled {
+        Some((ALONE_DRAFT_NOTE, CardNoticeTone::Warning))
+    } else if question_open {
+        Some((ALONE_QUESTION_NOTE, CardNoticeTone::Subtle))
+    } else {
+        with_composer
+    }
+}
+
+/// Text size of a card note.
+const NOTE_SIZE: f32 = 11.5;
+
+fn note_style(tone: CardNoticeTone, body_size: f32) -> (f32, egui::Color32) {
+    match tone {
+        CardNoticeTone::Subtle => (NOTE_SIZE, theme::FG_DIM()),
+        CardNoticeTone::Body => (body_size, theme::FG_SOFT()),
+        CardNoticeTone::Warning => (NOTE_SIZE, theme::PALETTE_YELLOW()),
+    }
+}
+
+/// Show the note of the card and record its height in `measure`.
+/// `body_size` is the text size of a note with the body tone.
+pub(super) fn show_card_note(ui: &mut Ui, measure: &mut CardMeasure, note: CardNote<'_>, body_size: f32) {
+    measure.note_width = ui.available_width();
+    measure.note_body_size = body_size;
+    if let Some((text, tone)) = note {
+        let (size, color) = note_style(tone, body_size);
+        measure.note = ui.label(RichText::new(text).size(size).color(color)).rect.height();
+    }
+}
+
+/// Keep the keyboard focus of the draft field while the composer is not
+/// shown. egui takes the focus from a widget that a frame does not show, and
+/// the keys of the card act only while the field has the focus.
+pub(super) fn keep_hidden_field_focus(ui: &Ui, text_edit_id: Id) {
+    if ui.memory(|mem| mem.has_focus(text_edit_id)) {
+        let rect = Rect::from_min_size(ui.cursor().min, Vec2::ZERO);
+        ui.interact(rect, text_edit_id, Sense::focusable_noninteractive());
+    }
+}
+
+/// The card heights of `plan`. Without a measured card the heights have no
+/// limit, so a card that opens now shows its full content in its first frame.
+pub(super) fn planned_card_space(measure: Option<&CardMeasure>, plan: &SpacePlan) -> CardSpace {
+    measure.map_or_else(CardSpace::default, |_| CardSpace {
+        body: plan.card_body,
+        choices: plan.choices,
+    })
+}
+
+/// Inputs of one card frame.
+#[derive(Clone, Copy)]
+pub(super) struct CardFrame<'a> {
+    pub(super) id_salt: &'a str,
+    /// Identity of the card content. A new card starts at its first line.
+    pub(super) key: u64,
+    pub(super) space: CardSpace,
+    /// The measure of the frame before, `None` for a card that opens now.
+    pub(super) previous: Option<&'a CardMeasure>,
+}
+
+/// A scrollbar that is always visible while the part scrolls and that
+/// takes no width from the content, so that the content does not wrap again
+/// when the bar appears.
+fn card_scroll_style() -> ScrollStyle {
+    ScrollStyle {
+        bar_width: 6.0,
+        floating_width: 4.0,
+        floating_allocated_width: 0.0,
+        handle_min_length: 16.0,
+        ..ScrollStyle::thin()
+    }
+}
+
+impl CardPart {
+    /// True when `max_height` does not hold the content of this part.
+    fn scrolls_in(&self, max_height: f32) -> bool {
+        max_height.is_nan() || max_height < self.want - 0.5
+    }
+}
+
+/// Show one card part. The part scrolls only when the frame before measured
+/// more content than `max_height` holds. If not, the part has the height of
+/// its content, also when that content became larger in this frame.
+fn show_card_part(
+    ui: &mut Ui,
+    id: Id,
+    max_height: f32,
+    previous: Option<CardPart>,
+    add_contents: impl FnOnce(&mut Ui),
+) -> CardPart {
+    if !previous.is_some_and(|part| part.scrolls_in(max_height)) {
+        let rect = ui.scope(add_contents).response.rect;
+        return CardPart {
+            want: rect.height(),
+            shown: rect.height(),
+            viewport: Some(rect),
+        };
+    }
+    let max_height = if max_height.is_nan() { 0.0 } else { max_height.max(0.0) };
+    let before = ui.spacing().scroll;
+    ui.spacing_mut().scroll = card_scroll_style();
+    let out = ScrollArea::vertical()
+        .id_salt(id)
+        .max_height(max_height)
+        .min_scrolled_height(0.0)
+        .auto_shrink([false, true])
+        .scroll_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded)
+        .show(ui, |ui| {
+            ui.spacing_mut().scroll = before;
+            add_contents(ui);
+        });
+    ui.spacing_mut().scroll = before;
+    CardPart {
+        want: out.content_size.y,
+        shown: out.inner_rect.height(),
+        viewport: Some(out.inner_rect.intersect(ui.clip_rect())),
+    }
+}
+
+/// Show the card body. It scrolls inside the height of the space order.
+pub(super) fn show_card_body(ui: &mut Ui, frame: CardFrame<'_>, add_contents: impl FnOnce(&mut Ui)) -> CardPart {
+    show_card_part(
+        ui,
+        Id::unique((frame.id_salt, frame.key, "card_body")),
+        frame.space.body,
+        frame.previous.map(|previous| previous.body),
+        add_contents,
+    )
+}
+
+/// Show the choices as one list. It scrolls inside the height of the space
+/// order, with a visible scrollbar.
+pub(super) fn show_card_choices(ui: &mut Ui, frame: CardFrame<'_>, add_contents: impl FnOnce(&mut Ui)) -> CardPart {
+    show_card_part(
+        ui,
+        Id::unique((frame.id_salt, frame.key, "card_choices")),
+        frame.space.choices,
+        frame.previous.map(|previous| previous.choices),
+        add_contents,
+    )
+}
+
+/// Keep the selected choice in view: scroll to it when the list starts to
+/// scroll, when the list becomes smaller, when the selection moves and when
+/// the choice gets a different size or place in the list (a different card
+/// width wraps the labels again). A person can then scroll the list freely.
+/// `earlier` holds the choices before the selected choice.
+pub(super) fn keep_selected_choice_in_view(
+    ui: &Ui,
+    frame: CardFrame<'_>,
+    selected: Option<usize>,
+    rect: Rect,
+    earlier: &[Rect],
+) {
+    let Some(previous) = frame.previous else {
+        return;
+    };
+    let space = frame.space.choices;
+    if !previous.choices.scrolls_in(space) {
+        return;
+    }
+    let started = previous.choices.shown >= previous.choices.want - 0.5;
+    let smaller = space < previous.choices.shown - 0.5;
+    let list_top = |rects: &[Rect], own: Rect| rects.first().map_or(own.min.y, |first| first.min.y);
+    let moved = selected
+        .and_then(|index| previous.choice_rects.get(index))
+        .is_some_and(|before| {
+            let place_before = before.min.y - list_top(&previous.choice_rects, *before);
+            let place = rect.min.y - list_top(earlier, rect);
+            (before.size() - rect.size()).abs().max_elem() > 0.5 || (place_before - place).abs() > 0.5
+        });
+    if started || smaller || moved || previous.selected != selected {
+        // A choice that is higher than the list shows its start. A smaller
+        // choice goes to the middle of the list, which is the exact position
+        // when the list holds one choice.
+        let align = if rect.height() > space {
+            Align::Min
+        } else {
+            Align::Center
+        };
+        ui.scroll_to_rect_animation(rect, Some(align), ScrollAnimation::none());
+    }
+}
+
+/// The choice that stays visible in the smallest list: the selected choice,
+/// or the first choice.
+pub(super) fn least_choice_height(rects: &[Rect], selected: Option<usize>) -> f32 {
+    selected
+        .and_then(|index| rects.get(index))
+        .or_else(|| rects.first())
+        .map_or(0.0, Rect::height)
+}
+
+/// Identity of the content of the open card: the title, the body text and
+/// the labels of the choices. The selection is not part of it, so a moved
+/// selection keeps the scroll position.
+pub(super) fn card_key(prompt: Option<&PermissionPrompt>, question: Option<&Question>) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    if let Some(prompt) = prompt {
+        (0_u8, &prompt.title, &prompt.target, &prompt.description).hash(&mut hasher);
+        prompt.code.as_ref().map(|code| &code.text).hash(&mut hasher);
+        for option in &prompt.options {
+            option.label.hash(&mut hasher);
+        }
+    } else if let Some(question) = question {
+        (1_u8, &question.title, &question.prompt, question.active_tab).hash(&mut hasher);
+        for option in &question.options {
+            option.label.hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+/// True for a key that sends the draft or changes it. Such a key does
+/// nothing while the composer is not shown: the person cannot see the draft.
+pub(super) fn key_needs_shown_composer(
+    action: Option<&ComposerAction>,
+    plain_enter: bool,
+    draft: &ComposerDraft,
+) -> bool {
+    match action {
+        Some(
+            ComposerAction::Submit { .. }
+            | ComposerAction::InsertNewline
+            | ComposerAction::HistoryPrev
+            | ComposerAction::HistoryNext,
+        ) => true,
+        Some(_) => false,
+        None => plain_enter && !draft.is_empty(),
+    }
+}
+
+impl super::ComposerWidgetState {
+    /// True while the open card has the panel body alone and the composer
+    /// is not shown.
+    pub(super) const fn card_owns_body(&self) -> bool {
+        self.card_owned_body
+    }
+
+    /// Height of the parts that the space order does not size while the
+    /// composer is shown: the fixed parts of an open card with the gap below
+    /// it, the stopped-draft banner and an inline refusal.
+    pub(super) fn fixed_parts_outside_the_plan(&mut self) -> f32 {
+        let card_fixed = self
+            .card_measure
+            .as_ref()
+            .map_or(0.0, |card| card.fixed_with_composer + SECTION_GAP);
+        if !self.card_owned_body
+            && let Some(previous) = self.last_drop_rect
+            && let Some(plan_parts) = self.height.painted_plan_parts()
+        {
+            // The frame before showed the composer: its height without the
+            // parts of the plan is the height of the other parts.
+            let card = self.card_measure.as_ref();
+            let other_parts = previous.height() - plan_parts - card.map_or(0.0, CardMeasure::shown);
+            let shown_card = card.map_or(0.0, |card| card.height - card.shown() + SECTION_GAP);
+            self.composer_extras = (other_parts - shown_card).max(0.0);
+        }
+        card_fixed + self.composer_extras
+    }
+}
+
+#[cfg(test)]
+impl super::ComposerWidgetState {
+    pub(super) fn card_measure(&self) -> Option<&CardMeasure> {
+        self.card_measure.as_ref()
+    }
+}

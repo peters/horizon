@@ -830,7 +830,7 @@ pub(crate) fn row_belongs_to_band_bg(line: &TerminalLine, band_bg: TerminalColor
     all_non_default && line.text.chars().count() >= 20
 }
 
-const fn is_chromatic_color(color: TerminalColor) -> bool {
+pub(crate) const fn is_chromatic_color(color: TerminalColor) -> bool {
     match color {
         TerminalColor::Rgb(r, g, b) => is_chromatic_rgb(r, g, b),
         TerminalColor::Ansi(index) => match index {
