@@ -295,8 +295,20 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
 - **Claude Code and boxed-format body.** Claude Code drops borders, empty
   prompts, collapsed thinking previews (italic muted previews ending with
   `(ctrl+o to expand)`, `∴` thinking previews, and standalone 2-space-indented
-  muted `Thought for <duration>` rows), muted `› Message from @... (ctrl+o to
-  expand)` notices, and footer hint lines when no block is active. Chromatic
+  muted `Thought for <duration>` rows), program notice spans, and footer hint
+  lines when no block is active. A program notice span is a group of rows that
+  the program writes between the messages, for example a hook result, an
+  unknown command status or a collapsed message notification. The reader finds
+  a span from its position and its style, not from its words. A span starts at
+  column 0 with a `∷ ` row that has a colored glyph and italic text, or with a
+  fully muted `› Message from ` row. It continues on each subsequent row that
+  has an indent of two or more spaces and no cell in the default upright text
+  style. It stops at the first empty row. The reader drops each row of a span
+  in a person block, an agent block and a tool result, so a span does not
+  change a prompt, a reply, the outline or the why strip. A span does not
+  start in a code fence or on a soft-wrapped row, and the compacted notice
+  stays a divider. A row with the same words in the default text style stays
+  conversation text. Chromatic
   `●` or `⏺` background command, agent, monitor, and task completion notices
   (single-line or wrapped onto 2-space-indented continuation rows) become tool
   events (`ToolCall` with `name = "Background"`, quoted label as `argument`,
