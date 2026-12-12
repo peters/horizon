@@ -10,6 +10,9 @@
 //!   standalone `Thought for <duration>` rows, dropped as chrome.
 //! - [`strip_program_key_hint_suffix`]: trailing muted parenthesised key hints
 //!   appended by the program to tool headers, tool results, and notices.
+//!
+//! Program notice spans (hook results, unknown command statuses and collapsed
+//! message notifications) are owned by `reader::claude::notice_span`.
 
 use crate::model::BACKGROUND_NOTICE_TOOL_NAME;
 use crate::reader::claude::history::{all_visible_runs_match, is_claude_accent_fg, is_muted_fg, run_at_byte};
@@ -237,22 +240,6 @@ pub(crate) fn is_claude_collapsed_thinking_line(
         && terminal_line.has_ansi()
         && is_thought_for_duration(trimmed)
         && all_visible_runs_match(terminal_line, 2, plain.len(), |run| is_muted_fg(run.fg, run.attributes))
-}
-
-/// Return `true` when `plain` + `terminal_line` match Claude Code's muted
-/// inter-agent delivery notice `› Message from @<agent> (ctrl+o to expand)`.
-#[must_use]
-pub(crate) fn is_claude_muted_agent_message_notice(plain: &str, terminal_line: &TerminalLine, in_fence: bool) -> bool {
-    if in_fence || !terminal_line.has_ansi() {
-        return false;
-    }
-    let Some(rest) = plain.strip_prefix("› Message from @") else {
-        return false;
-    };
-    if !trim_spaces(rest).ends_with("(ctrl+o to expand)") {
-        return false;
-    }
-    all_visible_runs_match(terminal_line, 0, plain.len(), |run| is_muted_fg(run.fg, run.attributes))
 }
 
 /// Strip a trailing program-appended parenthesised key hint (such as

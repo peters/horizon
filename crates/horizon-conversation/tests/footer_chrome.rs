@@ -1467,6 +1467,22 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     },
     FixtureCase {
         dir: FixtureDir::Smoke,
+        file: "codex-dividers.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::SyntheticUnitFixture,
+        forbidden_chrome: &[],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Smoke,
+        file: "codex-review-divider.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::SyntheticUnitFixture,
+        forbidden_chrome: &[],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Smoke,
         file: "grok.txt",
         kind: AgentKind::Grok,
         origin: FixtureOrigin::SyntheticUnitFixture,

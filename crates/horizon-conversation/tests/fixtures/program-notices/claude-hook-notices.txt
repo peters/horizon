@@ -1,0 +1,31 @@
+\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231mAnswer with the single word Ready.\x1b[39m
+
+\x1b[38;5;211m\x1b[49m∷\x1b[39m \x1b[3m\x1b[38;5;211mUserPromptSubmit hook failed\x1b[0m
+  \x1b[38;5;246msubmit-broke\x1b[39m
+
+\x1b[38;5;231m●\x1b[39m Ready.
+
+\x1b[38;5;246m∷\x1b[39m \x1b[3m\x1b[38;5;246mRan \x1b[1m1\x1b[0;3m\x1b[38;5;246m stop hook \x1b[0m
+\x1b[38;5;246m  ⎿  \x1b[38;5;211mStop hook failed\x1b[39m
+     \x1b[38;5;246mthe tide gauge hook stopped because the harbour sensor
+\x1b[39m     \x1b[38;5;246mdid not answer in time and the second reading was not \x1b[39m
+     \x1b[38;5;246mstored anywhere\x1b[39m
+
+\x1b[38;5;246m✻\x1b[39m \x1b[38;5;246mCooked for 0s · done 2:00 PM
+
+\x1b[38;5;220m∷\x1b[39m \x1b[3m\x1b[38;5;246mUnknown command: /tide. Did you mean /ide?\x1b[0m
+
+\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231mAnswer with the single word Next.\x1b[39m
+
+\x1b[38;5;211m\x1b[49m∷\x1b[39m \x1b[3m\x1b[38;5;211mUserPromptSubmit hook failed\x1b[0m
+  \x1b[38;5;246msubmit-broke\x1b[39m
+
+\x1b[38;5;231m●\x1b[39m Next.
+
+\x1b[38;5;246m∷\x1b[39m \x1b[3m\x1b[38;5;246mRan \x1b[1m1\x1b[0;3m\x1b[38;5;246m stop hook \x1b[0m
+\x1b[38;5;246m  ⎿  \x1b[38;5;211mStop hook failed\x1b[39m
+     \x1b[38;5;246mthe tide gauge hook stopped because the harbour sensor
+\x1b[39m     \x1b[38;5;246mdid not answer in time and the second reading was not \x1b[39m
+     \x1b[38;5;246mstored anywhere\x1b[39m
+
+\x1b[38;5;246m✻\x1b[39m \x1b[38;5;246mCooked for 0s · done 2:00 PM

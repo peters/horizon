@@ -1,0 +1,19 @@
+\x1b[1;2m› \x1b[0mWhich animals live in a tide pool?
+
+\x1b[2m• \x1b[0mLimpets, shore crabs and shrimp all live in tide pools.
+
+\x1b[31m■ Conversation interrupted - tell the model what to do differently.\x1b[0m
+
+\x1b[1;2m› \x1b[0mWhere can I see a shore crab?
+
+\x1b[2m• \x1b[0mLook under a rocky ledge at low tide.
+
+\x1b[2m• \x1b[0mContext compacted
+
+\x1b[1;2m› \x1b[0mWhat about shrimp?
+
+\x1b[2m• \x1b[0mLook between the strands of seaweed.
+
+\x1b[1m›\x1b[0m \x1b[2mAsk a question\x1b[0m
+
+  ? for shortcuts · 84% context left

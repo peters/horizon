@@ -218,19 +218,11 @@
       "kind": "result",
       "plainLines": [
         " · Which zone? (High / Low)",
-        "· Which tool? (Net / Lens)",
-        "",
-        "∷ Unknown command: /statusCall",
-        "",
-        "∷ Args from unknown skill: AskUserQuestion: 2 questions: Zone (High, Low) and Tool (Net, Lens)."
+        "· Which tool? (Net / Lens)"
       ],
       "rawLines": [
         "\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m ·\u001b[39m \u001b[38;2;153;153;153mWhich\u001b[39m \u001b[38;2;153;153;153mzone?\u001b[39m \u001b[38;2;153;153;153m(High\u001b[39m \u001b[38;2;153;153;153m/\u001b[39m \u001b[38;2;153;153;153mLow)\u001b[39m",
-        "\u001b[38;2;153;153;153m·\u001b[39m \u001b[38;2;153;153;153mWhich\u001b[39m \u001b[38;2;153;153;153mtool?\u001b[39m \u001b[38;2;153;153;153m(Net\u001b[39m \u001b[38;2;153;153;153m/\u001b[39m \u001b[38;2;153;153;153mLens)\u001b[39m",
-        "",
-        "\u001b[38;2;255;193;7m∷\u001b[39m \u001b[3m\u001b[38;2;153;153;153mUnknown command: /statusCall\u001b[0m",
-        "",
-        "\u001b[38;2;255;193;7m∷\u001b[39m \u001b[3m\u001b[38;2;153;153;153mArgs from unknown skill: AskUserQuestion: 2 questions: Zone (High, Low) and Tool (Net, Lens).\u001b[0m"
+        "\u001b[38;2;153;153;153m·\u001b[39m \u001b[38;2;153;153;153mWhich\u001b[39m \u001b[38;2;153;153;153mtool?\u001b[39m \u001b[38;2;153;153;153m(Net\u001b[39m \u001b[38;2;153;153;153m/\u001b[39m \u001b[38;2;153;153;153mLens)\u001b[39m"
       ]
     },
     {
