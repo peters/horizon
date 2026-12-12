@@ -7,6 +7,7 @@ mod composer_table;
 mod find;
 mod find_tools;
 mod find_worker;
+mod long_reply;
 mod model_picker;
 mod model_picker_unicode;
 mod paging;

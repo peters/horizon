@@ -343,7 +343,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   frames). Composer growth and panel height resize keep the visible line fixed
   at zero pixels of shift. Narrowing keeps the anchored block in view with zero
   post-layout drift. Clicking **Jump to live** returns to the live bottom with
-  nothing covered.
+  nothing covered. During the full reply, the panel stays in Conversation
+  view: the **Terminal** tab does not highlight, `No conversation yet` does
+  not show, and the composer, the **WHY** control and **Find** stay available.
+  Known limit: one reply of more than 2,000 lines with no tool call or new
+  message shows the terminal until the next marker.
 - **CV-65** In the checkout, run
   `cargo test --locked -p horizon-ui conversation_view::anchor_tests`,
   `cargo test --locked -p horizon-ui conversation_view::short_viewport_tests`,
