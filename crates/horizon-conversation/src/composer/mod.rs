@@ -148,6 +148,8 @@ pub enum QuestionCardForm {
         active_tab: Option<usize>,
         has_cursor: bool,
     },
+    /// Codex keeps its main input open while the questions wait.
+    Queued,
     /// Unparsed fallback question card (no parsed options, no free-text entry).
     Fallback,
 }
@@ -158,6 +160,7 @@ impl QuestionCardForm {
     #[must_use]
     pub fn from_raw(raw: &RawQuestionState) -> Self {
         match raw {
+            RawQuestionState::Queued { .. } => Self::Queued,
             RawQuestionState::Fallback { .. } => Self::Fallback,
             RawQuestionState::Parsed(form) => {
                 if form.options.is_empty() {
@@ -205,7 +208,11 @@ impl QuestionCardForm {
     #[must_use]
     pub fn from_question(question: &Question) -> Self {
         if question.options.is_empty() {
-            return Self::Fallback;
+            return if question.is_queued() {
+                Self::Queued
+            } else {
+                Self::Fallback
+            };
         }
         let tab_count = question.tabs.len();
         if !question.review.is_empty() {
@@ -253,7 +260,7 @@ impl QuestionCardForm {
                     None => None,
                 }
             }
-            Self::Review { .. } | Self::Fallback => None,
+            Self::Review { .. } | Self::Queued | Self::Fallback => None,
         }
     }
 
@@ -261,7 +268,7 @@ impl QuestionCardForm {
     /// the composer.
     #[must_use]
     pub const fn accepts_free_text(self) -> bool {
-        self.free_text_digit().is_some()
+        matches!(self, Self::Queued) || self.free_text_digit().is_some()
     }
 
     /// ASCII digit byte (`b'1'..=b'9'`) that selects or toggles zero-based
@@ -278,7 +285,7 @@ impl QuestionCardForm {
                     None
                 }
             }
-            Self::Fallback => None,
+            Self::Queued | Self::Fallback => None,
         }
     }
 }
@@ -595,6 +602,8 @@ pub enum ComposerAction {
     HistoryPrev,
     /// Load the next prompt (or stashed draft) from panel history.
     HistoryNext,
+    /// Open a waiting Codex question group without choosing an answer.
+    OpenQueuedQuestions,
     /// Select or toggle a zero-based option on an active question or permission card.
     AnswerQuestion { option: usize },
     /// Choose a zero-based option on an active permission prompt card.

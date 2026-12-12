@@ -1,4 +1,5 @@
 mod bounded_lock;
+mod codex_queue;
 mod composer;
 mod composer_key_rules;
 mod composer_replay;

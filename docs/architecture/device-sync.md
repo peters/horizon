@@ -207,7 +207,17 @@ the active probe, and the subscriber sends at most one probe `Ping` per `ack_pro
 unacknowledged input, the 10-second `Ping` and 25-second silence rules stay unchanged and no extra pings
 go out. The poll timeout (`next_sub_poll_timeout`) includes the probe deadlines so the loop wakes on time
 without polling. On reconnect, the outbox replays unacknowledged inputs and the hub deduplicates by
-sequence number so every keystroke reaches the home PTY once and in order.
+sequence number. The replay keeps unexpired inputs in order.
+
+For **Answer** on a waiting question (CONV-127), a delayed key could act on a different
+prompt. A desktop with Full access rechecks the current panel and conversation under the
+subscriber lock before it enqueues the fixed opening key. The key uses a 500 ms lifetime
+in the same outbox. The operation refuses a panel with earlier pending input. The
+subscriber tracks the sequence number but keeps the key only in the current batch in
+memory. The worker checks the same waiting group again before dispatch. A disconnect
+discards the key. On the next welcome the cache expires its unacknowledged entry.
+Ordinary terminal typing keeps its lifetime and replay behavior. A change at home
+can still race delivery of a key already in transit. See [CV-132](../testing/procedures/conversation-view.md).
 
 This choice avoids raw PTY desynchronization after reconnects and blocks unsafe
 escape passthrough (such as clipboard writes or terminal queries), while

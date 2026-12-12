@@ -18,7 +18,7 @@
 
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{AgentInputField, ComposerDraft, ComposerError};
+use horizon_conversation::{AgentInputField, ComposerDraft, ComposerError, QuestionCardForm};
 
 use super::composer::PanelAgentState;
 
@@ -60,7 +60,10 @@ pub const fn check_input_field_for_composer_send(
     input_field: &AgentInputField,
     clearing_stopped_prompt: bool,
 ) -> Result<(), ComposerError> {
-    if !matches!(state, PanelAgentState::WaitingForInput) {
+    if !matches!(
+        state,
+        PanelAgentState::WaitingForInput | PanelAgentState::QuestionOpen(QuestionCardForm::Queued)
+    ) {
         return Ok(());
     }
     if clearing_stopped_prompt {

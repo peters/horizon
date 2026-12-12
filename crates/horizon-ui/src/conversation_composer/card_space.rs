@@ -9,12 +9,13 @@
 //! shown (`SpacePlan::card_owns_body`).
 
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::{Duration, Instant};
 
 use egui::scroll_area::ScrollBarVisibility;
 use egui::style::{ScrollAnimation, ScrollStyle};
 use egui::{Align, FontId, Id, Rect, RichText, ScrollArea, Sense, Ui, Vec2};
 
-use horizon_conversation::{ComposerAction, ComposerDraft, PermissionPrompt, Question};
+use horizon_conversation::{BlockId, ComposerAction, ComposerDraft, PermissionPrompt, Question, QuestionCardForm};
 use horizon_core::CardNoticeTone;
 
 use crate::theme;
@@ -329,10 +330,33 @@ pub(super) fn least_choice_height(rects: &[Rect], selected: Option<usize>) -> f3
         .map_or(0.0, Rect::height)
 }
 
+/// The home can reuse the same block ID after a reconnect or restart.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub(super) struct QuestionBlock {
+    id: BlockId,
+    generation: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum QueuedWrite {
+    /// A second click must not advance the form before its first redraw.
+    Opening(Instant),
+    /// The program has not opened the form. Only a fresh click may retry.
+    Retry,
+    /// The subscriber could not accept this click.
+    Blocked,
+    /// Card present at the paste, to recheck before its delayed Enter.
+    Message(u64),
+}
+
 /// Identity of the content of the open card: the title, the body text and
 /// the labels of the choices. The selection is not part of it, so a moved
 /// selection keeps the scroll position.
-pub(super) fn card_key(prompt: Option<&PermissionPrompt>, question: Option<&Question>) -> u64 {
+pub(super) fn card_key(
+    prompt: Option<&PermissionPrompt>,
+    question: Option<&Question>,
+    block: Option<QuestionBlock>,
+) -> u64 {
     let mut hasher = DefaultHasher::new();
     if let Some(prompt) = prompt {
         (0_u8, &prompt.title, &prompt.target, &prompt.description).hash(&mut hasher);
@@ -341,6 +365,14 @@ pub(super) fn card_key(prompt: Option<&PermissionPrompt>, question: Option<&Ques
             option.label.hash(&mut hasher);
         }
     } else if let Some(question) = question {
+        if QuestionCardForm::from_question(question) == QuestionCardForm::Queued {
+            // The changing second count does not identify a different group.
+            (2_u8, block).hash(&mut hasher);
+            for tab in &question.tabs {
+                tab.title.hash(&mut hasher);
+            }
+            return hasher.finish();
+        }
         (1_u8, &question.title, &question.prompt, question.active_tab).hash(&mut hasher);
         for option in &question.options {
             option.label.hash(&mut hasher);
@@ -369,6 +401,89 @@ pub(super) fn key_needs_shown_composer(
 }
 
 impl super::ComposerWidgetState {
+    pub(crate) fn set_question_block(&mut self, block: Option<BlockId>, generation: u64) {
+        let current = block.map(|id| QuestionBlock { id, generation });
+        if current != self.question_block {
+            self.last_queued_write = None;
+        }
+        self.question_block = current;
+    }
+
+    pub(crate) fn can_open_questions(&self, id: BlockId, generation: u64, question: &Question) -> bool {
+        !self.opening_questions()
+            && self.question_block == Some(QuestionBlock { id, generation })
+            && self
+                .card_measure
+                .as_ref()
+                .is_some_and(|card| card.key == card_key(None, Some(question), self.question_block))
+    }
+
+    pub(crate) fn question_generation(&self) -> Option<u64> {
+        self.question_block.map(|block| block.generation)
+    }
+
+    pub(crate) fn note_queued_submit(&mut self) {
+        self.last_queued_write = self.card_measure.as_ref().map(|card| QueuedWrite::Message(card.key));
+    }
+
+    pub(crate) fn same_group_as_submit(&self) -> bool {
+        self.card_measure
+            .as_ref()
+            .is_some_and(|card| self.last_queued_write == Some(QueuedWrite::Message(card.key)))
+    }
+
+    pub(crate) fn note_question_open_result(&mut self, sent: bool, now: Instant) {
+        // Allow the 500 ms delivery window plus one redraw margin. An
+        // accepted key is not proof that the program opened the form.
+        self.last_queued_write = Some(if sent {
+            QueuedWrite::Opening(now + Duration::from_secs(1))
+        } else {
+            QueuedWrite::Blocked
+        });
+    }
+
+    pub(crate) fn refresh_opening_questions(&mut self, ctx: &egui::Context, now: Instant) {
+        if let Some(QueuedWrite::Opening(until)) = self.last_queued_write {
+            if now >= until {
+                self.last_queued_write = Some(QueuedWrite::Retry);
+            } else {
+                ctx.request_repaint_after(until - now);
+            }
+        }
+    }
+
+    pub(super) fn opening_questions(&self) -> bool {
+        matches!(self.last_queued_write, Some(QueuedWrite::Opening(_)))
+    }
+
+    // Disabling the field can hand the keyboard back to the terminal.
+    // A held Enter must not submit there or in the recovered draft.
+    pub(crate) fn question_holds_keyboard(&self, ctx: &egui::Context) -> bool {
+        self.opening_questions()
+            || (self.last_queued_write == Some(QueuedWrite::Retry)
+                && ctx.input(|input| {
+                    input.events.iter().any(|event| {
+                        matches!(
+                            event,
+                            egui::Event::Key {
+                                key: egui::Key::Enter,
+                                pressed: true,
+                                repeat: true,
+                                ..
+                            }
+                        )
+                    })
+                }))
+    }
+
+    pub(super) fn question_open_hint(&self) -> Option<&'static str> {
+        match self.last_queued_write {
+            Some(QueuedWrite::Retry) => Some("Still waiting. Try again."),
+            Some(QueuedWrite::Blocked) => Some("Check the connection and pending input."),
+            _ => None,
+        }
+    }
+
     /// True while the open card has the panel body alone and the composer
     /// is not shown.
     pub(super) const fn card_owns_body(&self) -> bool {

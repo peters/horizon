@@ -10,7 +10,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use horizon_conversation::document::build;
-use horizon_conversation::reader::{TerminalLine, TerminalLines};
+use horizon_conversation::reader::{RawBlockContent, TerminalLine, TerminalLines, read};
 use horizon_conversation::{
     AgentKind, ConversationDocument, IncrementalDocumentBuilder, InterruptMarkerKind, extract_agent_input_field,
     extract_interrupt_marker, extract_model_info,
@@ -334,6 +334,70 @@ fn synthetic_claude_multi_turn_redraw_matches_full_build() {
     let input = TerminalLines::from_raw_lines(0, &raw);
     let lengths: Vec<usize> = (1..=input.lines.len()).collect();
     replay_with_lengths("multi_turn_redraw", AgentKind::Claude, &input, &lengths);
+}
+
+#[test]
+fn overlapping_redraw_windows_keep_the_newest_ids_and_genuinely_different_answers() {
+    let mut lines = Vec::new();
+    let mut starts = Vec::new();
+    // Two independent redraws shift the turn indices. The last pair repeats
+    // the same questions and status, but changes one answer.
+    for (index, id) in [0, 1, 0, 1, 2, 3, 2, 3, 2, 3].into_iter().enumerate() {
+        starts.push(lines.len() as u64);
+        let answer = if index == 8 { "Water rising" } else { "Water steady" };
+        lines.extend(claude_turn_lines(
+            id,
+            &format!("Inspect gauge {id}"),
+            answer,
+            Some("Brewed for 4s · done 10:01:02"),
+        ));
+    }
+    let input = TerminalLines::from_raw_lines(0, &lines);
+    let doc = read(AgentKind::Claude, &input);
+    let surviving: Vec<_> = doc
+        .blocks
+        .iter()
+        .filter(|b| matches!(b.content, RawBlockContent::Person { .. }))
+        .map(|b| b.id)
+        .collect();
+    assert_eq!(surviving, [2, 3, 6, 7, 8, 9].map(|i| starts[i]));
+    let changed_answers: Vec<_> = doc
+        .blocks
+        .iter()
+        .filter_map(|block| match &block.content {
+            RawBlockContent::Agent { paragraphs, .. }
+                if paragraphs
+                    .iter()
+                    .any(|paragraph| paragraph.text.contains("Water rising")) =>
+            {
+                Some(block.id)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(changed_answers, [starts[8] + 2]);
+    let lengths: Vec<_> = (1..=lines.len()).collect();
+    replay_with_lengths("overlapping_redraws", AgentKind::Claude, &input, &lengths);
+}
+
+#[test]
+fn repeated_questions_and_answers_without_a_redraw_signal_stay_visible() {
+    let lines: Vec<_> = (0..10)
+        .flat_map(|_| claude_turn_lines(1, "Inspect gauge", "Water steady", None))
+        .collect();
+    let input = TerminalLines::from_raw_lines(0, &lines);
+    let doc = read(AgentKind::Claude, &input);
+    let prompts = doc
+        .blocks
+        .iter()
+        .filter(|b| matches!(b.content, RawBlockContent::Person { .. }))
+        .count();
+    let answers = doc
+        .blocks
+        .iter()
+        .filter(|b| matches!(b.content, RawBlockContent::Agent { .. }))
+        .count();
+    assert_eq!((prompts, answers), (10, 10));
 }
 
 #[test]

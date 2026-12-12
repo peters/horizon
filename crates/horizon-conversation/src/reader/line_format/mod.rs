@@ -3,7 +3,7 @@
 
 mod unknown_prompt;
 
-use crate::model::{AgentKind, PermissionPromptKind};
+use crate::model::{AgentKind, PermissionPrompt, PermissionPromptKind};
 use crate::reader::agent_common::codex::{
     drop_codex_tail_with_info, is_codex_live_composer_prompt, is_codex_model_change_notice,
     is_proved_codex_person_line, row_belongs_to_band_bg, skip_codex_model_change_notices, skip_codex_welcome_commands,
@@ -26,13 +26,14 @@ use crate::reader::live_status::{
 use crate::reader::permission::{
     extract_trailing_permission, is_prompt_option_line_in_list, strip_embedded_prompt_menus_for_kind,
 };
-use crate::reader::raw::{RawDocument, RawStatus};
+use crate::reader::raw::{RawBlockContent, RawDocument, RawStatus};
 use crate::reader::stability::ReaderStability;
 use crate::reader::timing::{is_codex_timestamp_token, is_duration_token};
 use crate::reader::wrap::compute_wrap_info_with_min_width;
 use crate::reader::{OpenReply, ParseWindow};
 
 mod codex_cut_prompt;
+mod codex_queue;
 mod codex_rows;
 mod codex_tool_header;
 mod codex_tool_rows;
@@ -123,6 +124,16 @@ pub(crate) fn read_with_stability_with_min_width(
     let banner_open_fence = strip_embedded_banners(&mut plain_slice, body_end, &pre_wrap);
     let unstripped_menu_start = strip_embedded_prompt_menus_for_kind(kind, terminal_slice, &mut plain_slice, body_end);
 
+    // Check the original rows once. Layout can mark the two colored,
+    // indented rows of a live queue as a code block between passes.
+    let queued = (kind == AgentKind::Codex && trailing_permission.is_none())
+        .then(|| codex_queue::WaitingGroup::read(terminal_slice, &plain_slice, body_end))
+        .flatten();
+    let tail_margin = if kind == AgentKind::Codex {
+        codex_queue::tail_margin(&plain_slice[..body_end])
+    } else {
+        26
+    };
     let (mut body_out, layout) = mark_layout(
         plain_slice,
         terminal_slice,
@@ -130,10 +141,43 @@ pub(crate) fn read_with_stability_with_min_width(
         window_base,
         allow_col0_prose,
         min_window_width,
-        |lines, colors, on_answer| parse_line_format(terminal_slice, lines, body_end, window, kind, colors, on_answer),
+        |lines, colors, on_answer| {
+            let state = LineFormatState::new(kind, window_base, colors, on_answer);
+            parse_line_format(terminal_slice, lines, body_end, window, state, queued.as_ref())
+        },
     );
+    let perm_start = apply_line_format_tail_state(&mut body_out, codex_tail_busy, trailing_permission);
+
+    let stability = ReaderStability::for_line_format(
+        window_base,
+        body_end.saturating_sub(tail_margin),
+        layout,
+        body_out.has_early_option_lookback,
+        banner_open_fence.is_some() || body_out.has_open_fence,
+        &[
+            agy_trailing_rail_start,
+            pending_model_echo,
+            banner_open_fence,
+            unstripped_menu_start,
+            perm_start,
+            unproved_plain_tail_cut,
+        ],
+        body_out.last_active_start_line,
+    );
+    (body_out.doc, stability)
+}
+
+fn apply_line_format_tail_state(
+    body_out: &mut LineFormatBodyOutput,
+    codex_tail_busy: bool,
+    trailing_permission: Option<(usize, PermissionPrompt)>,
+) -> Option<usize> {
     if codex_tail_busy
         && !body_out.ended_with_completed_marker
+        && !matches!(
+            body_out.doc.blocks.last().map(|b| &b.content),
+            Some(RawBlockContent::Question(_))
+        )
         && body_out.doc.has_conversation_form
         && body_out.doc.status.is_none()
     {
@@ -152,25 +196,7 @@ pub(crate) fn read_with_stability_with_min_width(
             body_out.doc.permission_prompt = Some(prompt);
         }
     }
-
-    let tail_margin = if kind == AgentKind::Codex { 40 } else { 26 };
-    let stability = ReaderStability::for_line_format(
-        window_base,
-        body_end.saturating_sub(tail_margin),
-        layout,
-        body_out.has_early_option_lookback,
-        banner_open_fence.is_some() || body_out.has_open_fence,
-        &[
-            agy_trailing_rail_start,
-            pending_model_echo,
-            banner_open_fence,
-            unstripped_menu_start,
-            perm_start,
-            unproved_plain_tail_cut,
-        ],
-        body_out.last_active_start_line,
-    );
-    (body_out.doc, stability)
+    perm_start
 }
 
 fn resolve_line_format_body_end(
@@ -562,10 +588,10 @@ fn parse_line_format(
     plain_slice: &[String],
     body_end: usize,
     window: ParseWindow,
-    kind: AgentKind,
-    colors: &LayoutColors,
-    on_answer: Option<&mut dyn FnMut(AnswerLine)>,
+    mut state: LineFormatState<'_, '_>,
+    queued: Option<&codex_queue::WaitingGroup>,
 ) -> LineFormatBodyOutput {
+    let kind = state.kind;
     let ended_with_completed_marker =
         ends_with_line_format_completed_marker(kind, terminal_slice, plain_slice, body_end);
     let tail_live_status = line_format_live_status_index(kind, plain_slice, 0, body_end, ended_with_completed_marker);
@@ -626,7 +652,6 @@ fn parse_line_format(
             })
     });
 
-    let mut state = LineFormatState::new(kind, window.base, colors, on_answer);
     if let Some(open) = window.open_reply {
         state.builder.continue_open_reply(open);
     }
@@ -634,6 +659,12 @@ fn parse_line_format(
         state.start_cut_prompt(cut, terminal_slice, plain_slice)
     });
     for idx in first_row..body_end {
+        if let Some(group) = queued.filter(|group| group.start == idx)
+            && codex_queue::WaitingGroup::follows_turn(&state.builder, window.base)
+        {
+            group.append(&mut state.builder, window.base);
+            break;
+        }
         if live_status_idx == Some(idx)
             && !state.builder.active.as_ref().is_some_and(ActiveBlock::is_in_fence)
             && let Some(status) = parse_line_format_live_status(kind, &plain_slice[idx])

@@ -57,6 +57,16 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   a clear. An older home, separate hub or client can leave the label as an
   italic agent paragraph. Update all three for the same divider and **Why**
   behavior on the home and the away device.
+- **Codex questions can wait.** On a local panel or an away desktop with
+  **Full access**, a complete Codex question queue above the input box
+  gives one card. You can still send a message. The countdown can go away
+  while the questions stay. Select **Answer** to open the form with
+  `Shift+Left`. The draft stays in the composer. Select **Terminal** to
+  answer the questions. If the queue is incomplete, use **Terminal**.
+  If the form stays closed, the field and **Answer** return after one
+  second. Check the panel and connection before trying again. A new
+  click checks access and pending input again. Neither desktop repeats
+  the key automatically.
 - **A file that the agent sent downloads from a mirrored panel.** On an away
   desktop, the Conversation view of a mirrored panel shows **Download** on the
   row of a file that the agent sent. A click saves the file to
@@ -244,6 +254,12 @@ opens an existing home checkout without cloning); pasting a Git URL or
 run on the home with the home's own Git credentials, continue if the picker
 closes or the away device disconnects, and open the new workspace on the home
 when done.
+
+The home reads the text of an agent reply before it sends the conversation
+to a paired device. A sentence that starts with a plain capital letter
+can keep one inline color and a semicolon between two clauses. To check
+a command, compare the terminal text with **Copy** on the code block.
+A sentence that looks exactly like a command can be ambiguous.
 
 On the home board, **Ctrl+Shift+A** arranges the panels in each attached
 workspace and puts the workspace frames in one row with an even gap. This
