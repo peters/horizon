@@ -9,7 +9,7 @@ use horizon_sync_protocol::{
 };
 
 use super::super::NODE_ID;
-use super::{claude_turns, spawn_claude_terminal_with_scrollback, subscribe, transcript_rows};
+use super::{claude_turns, spawn_claude_terminal_with_scrollback, subscribe, transcript_rows, wait_for_assembled_page};
 use crate::Terminal;
 use crate::sync::conversation::receiver::{DeltaApplyOutcome, RemoteConversationState};
 use crate::sync::conversation::{CONVERSATION_MIN_UPDATE_INTERVAL, ConversationPublisher};
@@ -249,4 +249,85 @@ fn sync_conversation_history_loads_again_after_the_home_released_the_pages_below
 #[test]
 fn sync_conversation_history_loads_again_after_the_scrollback_dropped_the_first_turns() {
     assert_history_loads_again_after_growth("p-cap", 3_800, 4_900, 5, 24_000);
+}
+
+const CLEAR_REQUEST_ID: u64 = 700;
+
+/// The away device asks for older lines, and the person clears the conversation on the home
+/// before the request arrives there. The lines below the request are from before the clear, so
+/// the home sends none of them. This is also true when the history source of the home holds
+/// loaded lines from before the clear.
+#[test]
+fn sync_conversation_history_request_from_before_a_clear_gets_no_lines() {
+    for source_holds_older_lines in [false, true] {
+        let panel_id = "p-clear";
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut term = spawn_claude_terminal_with_scrollback(dir.path(), 300, 40_000);
+        let reg = SyncPanelRegistration::new(
+            panel_id,
+            "ws-1",
+            "Claude",
+            SyncPanelKind::Claude,
+            Some(term.sync_handle()),
+        );
+        let mut link = Link {
+            publisher: ConversationPublisher::default(),
+            reg: &reg,
+            panel_id,
+            wake: Arc::new(|| {}),
+            now: Instant::now(),
+            away: RemoteConversationState::new(),
+            next_request_id: 0,
+        };
+        subscribe(&mut link.publisher, &reg, panel_id, SUBSCRIBER);
+        link.pump_until("the first document", |link| {
+            let _ = link.pump();
+            link.away.document().is_some()
+        });
+        assert!(link.away.has_more_above());
+        if source_holds_older_lines {
+            assert_eq!(link.load_one_older_page(), ConversationHistoryOutcome::Ok);
+            assert!(link.away.has_more_above());
+        }
+        let stream_epoch = link.away.stream_epoch();
+        let before_line = link.away.oldest_loaded_line().expect("loaded lines");
+
+        let mut clear = String::from(
+            "\r\n \x1b[38;5;209m\u{2590}\u{259b}\u{2588}\u{2588}\u{2588}\u{259b}\u{2588}\x1b[0m   Claude Code v2.1.99\r\n \
+             \x1b[38;5;209m\u{259d}\u{259c}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{259b}\x1b[0m  Opus 5.5 \u{b7} Claude Max\r\n\r\n\
+             \x1b[38;5;250m\u{276f} /clear\x1b[0m\r\n\r\n",
+        );
+        clear.push_str(&claude_turns(301..=302));
+        term.write_input(clear.as_bytes());
+        link.pump_until("the tail with the clear divider", |link| {
+            let _ = link.pump();
+            link.away.tail_ends_history()
+        });
+        assert_eq!(link.away.stream_epoch(), stream_epoch, "a clear keeps the stream epoch");
+        assert!(!link.away.has_more_above());
+        assert!(link.away.snapshot().history_document.is_none());
+
+        let refused = link.publisher.handle_history_request(
+            NODE_ID,
+            &ConversationHistoryRequest {
+                node_id: NODE_ID.into(),
+                panel_id: panel_id.into(),
+                subscriber_id: SUBSCRIBER,
+                request_id: CLEAR_REQUEST_ID,
+                stream_epoch,
+                before_line,
+            },
+        );
+        assert!(refused.is_empty(), "the home refused the request at once");
+        let page = wait_for_assembled_page(&mut link.publisher, link.reg, &link.wake, &mut link.now);
+        assert_eq!(page.request_id, CLEAR_REQUEST_ID);
+        assert_eq!(
+            page.outcome,
+            ConversationHistoryOutcome::NoMoreHistory,
+            "source holds older lines = {source_holds_older_lines}"
+        );
+        assert!(page.blocks.is_empty(), "no line from before the clear leaves the home");
+
+        assert!(term.shutdown_with_timeout(Duration::from_secs(2)));
+    }
 }

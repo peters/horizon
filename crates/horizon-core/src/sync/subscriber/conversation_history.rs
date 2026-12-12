@@ -75,7 +75,8 @@ impl ConversationHistorySubState {
             .retain(|req| wanted.contains(&(req.node_id.clone(), req.panel_id.clone())));
     }
 
-    /// End the request and the backoff of one panel (new stream epoch, fallback, page release).
+    /// End the request and the backoff of one panel (new stream epoch, a tail with no history
+    /// above it, fallback, page release).
     /// Returns `true` when the panel had a request.
     pub(super) fn cancel_panel(&mut self, key: &PanelKey) -> bool {
         self.pending.retain(|req| req.node_id != key.0 || req.panel_id != key.1);

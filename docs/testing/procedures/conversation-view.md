@@ -1145,7 +1145,13 @@ board for the run before and the run after.
   message and press `Home` again until the top status does not change.
   Result: each page shows the turns directly above the turns that were
   loaded before it, `"No earlier messages"` does not show directly above
-  the live tail, and the oldest kept turn is in view at the end.
+  the live tail, and the oldest kept turn is in view at the end. On the away
+  mirror panel of a Claude conversation, load one older page and stay at the
+  top while `"Loading earlier messages…"` shows, then send `/clear` to the
+  agent on the home. Result: the older page goes, the divider
+  `"Conversation cleared"` shows in the live tail, the top shows
+  `"No earlier messages"` while that divider is in the live tail, and
+  `"Loading earlier messages…"` does not show.
 
 ### 6.8 Find bar
 

@@ -176,6 +176,18 @@ impl RemoteConversationState {
         self.has_more_above
     }
 
+    /// Whether the home said, with the last tail, that no history is above that tail.
+    ///
+    /// The home says this while its tail holds the divider of a `/clear`, and when no kept row
+    /// is above the tail. The divider itself has no form on the wire that this side can
+    /// identify, so the statement of the home is the fact that ends the older history here: an
+    /// open request asks for lines that the home does not serve, and no older page is kept or
+    /// accepted.
+    #[must_use]
+    pub const fn tail_ends_history(&self) -> bool {
+        !self.tail_has_more_above
+    }
+
     /// Discard any in-progress multi-chunk older-history page assembly without disturbing
     /// committed state.
     pub fn clear_partial_history(&mut self) {
@@ -223,6 +235,9 @@ impl RemoteConversationState {
             return Ok(Some(assembled.outcome));
         }
         match assembled.outcome {
+            // The home said that no history is above the tail (for example after a `/clear`).
+            // The page answers a request from before that statement.
+            ConversationHistoryOutcome::Ok if self.tail_ends_history() => {}
             ConversationHistoryOutcome::Ok => {
                 let oldest_now = self.oldest_loaded_line().unwrap_or(u64::MAX);
                 let had_wire_blocks = !assembled.blocks.is_empty();
@@ -478,18 +493,14 @@ impl RemoteConversationState {
                 return Ok(false);
             }
         }
-        let has_clear = doc
-            .blocks
-            .iter()
-            .any(|b| matches!(&b.body, BlockBody::Divider(label) if label == "Conversation cleared"));
-        self.tail_has_more_above = extent.0 && !has_clear;
+        self.tail_has_more_above = extent.0;
         self.tail_unloaded_older_rows = if self.tail_has_more_above { extent.1 } else { 0 };
         self.tail_loaded_rows = extent.2;
         self.total_embeds = doc.blocks.iter().map(count_block_embeds).sum();
         self.stream_epoch = Some(stream_epoch);
         self.status = RemoteConversationStatus::Document(Arc::new(doc));
         self.needs_resync = false;
-        if epoch_changed || has_clear {
+        if epoch_changed {
             self.older_pages.clear();
             self.older_end_line = None;
             self.composed_doc = None;
@@ -497,11 +508,8 @@ impl RemoteConversationState {
             self.has_more_above = self.tail_has_more_above;
             self.unloaded_older_rows = self.tail_unloaded_older_rows;
             self.history_generation = self.history_generation.saturating_add(1);
-        } else if self.older_pages.is_empty() {
-            self.has_more_above = self.tail_has_more_above;
-            self.unloaded_older_rows = self.tail_unloaded_older_rows;
         } else {
-            self.rebuild_composed_doc();
+            self.apply_tail_extent_to_older_pages();
         }
         self.full_generation = NEXT_FULL_GENERATION.fetch_add(1, Ordering::Relaxed);
         Ok(true)
@@ -601,11 +609,10 @@ impl RemoteConversationState {
             next_agent_sent_files,
         );
 
-        let has_clear = doc_arc
-            .blocks
-            .iter()
-            .any(|b| matches!(&b.body, BlockBody::Divider(label) if label == "Conversation cleared"));
-        self.apply_delta_tail_extent(delta_extent, has_clear);
+        self.tail_has_more_above = delta_extent.0;
+        self.tail_unloaded_older_rows = if delta_extent.0 { delta_extent.1 } else { 0 };
+        self.tail_loaded_rows = delta_extent.2;
+        self.apply_tail_extent_to_older_pages();
 
         self.total_embeds = next_embeds;
         self.clear_partial_full();
@@ -613,18 +620,15 @@ impl RemoteConversationState {
         Ok(DeltaApplyOutcome::Applied)
     }
 
-    fn apply_delta_tail_extent(&mut self, delta_extent: (bool, u32, u32), has_clear: bool) {
-        self.tail_has_more_above = delta_extent.0 && !has_clear;
-        self.tail_unloaded_older_rows = if self.tail_has_more_above { delta_extent.1 } else { 0 };
-        self.tail_loaded_rows = delta_extent.2;
-        if has_clear {
-            self.older_pages.clear();
-            self.older_end_line = None;
-            self.composed_doc = None;
+    /// Bring the older pages in step with the tail extent that a full document or a delta of
+    /// the same stream epoch just set.
+    fn apply_tail_extent_to_older_pages(&mut self) {
+        if self.tail_ends_history() {
             self.history_reassembler.clear();
-            self.has_more_above = false;
-            self.unloaded_older_rows = 0;
-            self.history_generation = self.history_generation.saturating_add(1);
+            if !self.release_older_pages() {
+                self.has_more_above = false;
+                self.unloaded_older_rows = 0;
+            }
         } else if self.older_pages.is_empty() {
             self.has_more_above = self.tail_has_more_above;
             self.unloaded_older_rows = self.tail_unloaded_older_rows;

@@ -360,11 +360,14 @@ impl ConversationSubState {
             Ok(true) => {
                 entry.note_applied(now);
                 let new_epoch = entry.stream_epoch();
-                if new_epoch == prev_epoch {
-                    self.history.full_applied(&key, now);
-                } else {
+                let ends_history_request = new_epoch != prev_epoch || entry.tail_ends_history();
+                if new_epoch != prev_epoch {
                     self.pictures.on_panel_epoch_changed(&key.0, &key.1, new_epoch);
+                }
+                if ends_history_request {
                     let _ = self.history.cancel_panel(&key);
+                } else {
+                    self.history.full_applied(&key, now);
                 }
                 self.clear_panel_resync(&key);
             }
@@ -395,8 +398,14 @@ impl ConversationSubState {
             Ok(DeltaApplyOutcome::Applied) => {
                 entry.note_applied(now);
                 let new_epoch = entry.stream_epoch();
+                // The home said that no history is above the tail (for example after a
+                // `/clear`). An open request asks for lines that the home does not serve, so it
+                // ends here, as on a new stream epoch.
+                let ends_history_request = new_epoch != prev_epoch || entry.tail_ends_history();
                 if new_epoch != prev_epoch {
                     self.pictures.on_panel_epoch_changed(&key.0, &key.1, new_epoch);
+                }
+                if ends_history_request {
                     let _ = self.history.cancel_panel(&key);
                 }
                 self.clear_panel_resync(&key);
@@ -1531,6 +1540,8 @@ mod tests {
         let late = t_timeout + CONVERSATION_HISTORY_RETRY_MAX_BACKOFF;
         assert!(history_requests(&st.take_outbound(late)).is_empty());
     }
+
+    mod clear_divider;
 
     #[test]
     fn subscriber_notes_applied_timestamps_and_clears_only_on_matching_mark_observed() {

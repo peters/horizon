@@ -1220,8 +1220,22 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   older pages and the tail. The receiver makes this divider itself, with the
   end line as its block id. It keeps the older pages and holds no rows that
   the tail released, so memory stays bounded.
-- **Limits.** Older pages are dropped on stream epoch change, fallback, or
-  `/clear` divider arrival. The receiver cannot fill a hole in place: the
+- **`/clear` rule.** The wire gives the divider of a `/clear` no form that the
+  away device can identify: the divider arrives as a block of agent text. Thus
+  the away device does not look for the divider. It uses the statement of the
+  home. While the tail of the home holds the divider, each full document and
+  each delta of the home says that no history is above the tail
+  (`has_more_above` is `false`). When an applied full document or delta says
+  this, the receiver releases the older pages and the subscriber ends the
+  request of the panel and its retry, also when the stream epoch did not
+  change. While the last tail says this, the receiver drops an `Ok` page and
+  the view sends no request. Thus no line from before the clear shows above
+  the divider. When the tail moved past the divider and the home reports more
+  history, a new request works as before. The home decides which lines it
+  serves then (see `sync-publisher.md`).
+- **Limits.** Older pages are dropped on stream epoch change, on fallback,
+  and when the home says that no history is above the tail (the home says
+  this at a `/clear`). The receiver cannot fill a hole in place: the
   person returns to the live bottom, which releases the older pages, and
   scrolls up again. The hole rule compares lines, so it can show the divider
   when the hidden lines belong to a block that is still partly in the tail.

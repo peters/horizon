@@ -6,6 +6,8 @@ pub mod permission;
 
 use serde::{Deserialize, Serialize};
 
+use crate::reader::claude::history::CONVERSATION_CLEARED_LABEL;
+
 pub use limits::{ConversationDocumentBuilder, DocumentError, DocumentLimits};
 pub use node::{AssetRef, CodeToken, Embed, EmbedKind, Inline, InlineStyle, ListItem, Node, TokenClass};
 pub use permission::{
@@ -35,6 +37,12 @@ pub struct ConversationDocument {
 }
 
 impl ConversationDocument {
+    /// Whether a block of this document is the divider of a `/clear` session boundary.
+    #[must_use]
+    pub fn has_clear_divider(&self) -> bool {
+        self.blocks.iter().any(Block::is_clear_divider)
+    }
+
     /// Construct a [`ConversationDocument`] from every one of its fields.
     ///
     /// Sync wire reassembly and away-side delta application use this function
@@ -134,6 +142,18 @@ pub struct Block {
     pub id: BlockId,
     /// Structured content of the block.
     pub body: BlockBody,
+}
+
+impl Block {
+    /// Whether this block is the divider of a `/clear` session boundary.
+    ///
+    /// The divider has no kind of its own: it is a divider with the label of the `/clear`
+    /// boundary. The home publisher decides with this function. The sync wire sends the divider
+    /// as agent text, so a receiver of that wire cannot use it.
+    #[must_use]
+    pub fn is_clear_divider(&self) -> bool {
+        matches!(&self.body, BlockBody::Divider(label) if label == CONVERSATION_CLEARED_LABEL)
+    }
 }
 
 /// Structured content of a [`Block`].

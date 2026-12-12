@@ -4,9 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use horizon_conversation::{
-    AgentKind, BlockBody, CONVERSATION_HISTORY_PAGE_LINES, ConversationDocument, changed_blocks,
-};
+use horizon_conversation::{AgentKind, CONVERSATION_HISTORY_PAGE_LINES, ConversationDocument, changed_blocks};
 use horizon_sync_protocol::{
     CONVERSATION_HISTORY_MAX_ROWS, ConversationDelta, ConversationFull, ConversationHistoryOutcome,
     ConversationHistoryRequest, EnvelopePayload, conversation_delta_from_diff, conversation_full_chunks_from_document,
@@ -57,12 +55,7 @@ impl TailHistoryExtent {
 
     #[must_use]
     pub(super) fn effective_for_doc(self, doc: &ConversationDocument) -> Self {
-        if !self.has_more_above
-            || doc
-                .blocks
-                .iter()
-                .any(|b| matches!(&b.body, BlockBody::Divider(label) if label == "Conversation cleared"))
-        {
+        if !self.has_more_above || doc.has_clear_divider() {
             return Self {
                 has_more_above: false,
                 unloaded_older_rows: 0,
@@ -205,6 +198,28 @@ impl PanelHistoryState {
     fn retire_source(&mut self) {
         if self.feed == SourceFeed::Live {
             self.feed = SourceFeed::Retired;
+        }
+    }
+
+    /// The published live tail holds the divider of a `/clear`: each line below a request is
+    /// from before the clear, so no request gets a page. The home sends the same statement in
+    /// the history extent of the tail (see [`TailHistoryExtent::effective_for_doc`]).
+    fn end_requests_at_clear(&mut self, node_id: &str, panel_id: &str, data_out: &mut Vec<EnvelopePayload>) {
+        for req in self.stale.drain(..) {
+            data_out.push(outcome_page(
+                node_id,
+                panel_id,
+                req,
+                ConversationHistoryOutcome::StaleEpoch,
+            ));
+        }
+        for (_, req) in self.pending.drain() {
+            data_out.push(outcome_page(
+                node_id,
+                panel_id,
+                req,
+                ConversationHistoryOutcome::NoMoreHistory,
+            ));
         }
     }
 
@@ -387,6 +402,10 @@ pub(super) fn step_older_history(
     data_out: &mut Vec<EnvelopePayload>,
     next_wake: &mut Option<Instant>,
 ) {
+    if doc.has_clear_divider() {
+        state.older_history.end_requests_at_clear(node_id, pid, data_out);
+        return;
+    }
     state.older_history.step(
         node_id,
         pid,
