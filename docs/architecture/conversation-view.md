@@ -570,6 +570,17 @@ variants in Conversation view:
   In the find field, `Enter` and `Down` move to the next match, and
   `Shift+Enter` and `Up` move to the previous match, keeping keyboard focus in
   the find field.
+- **Find shows the whole match in a wide table (from the 2026-12 smoke
+  round).** A table that is wider than the panel scrolls sideways. When Find
+  goes to a match in a cell that is not fully in the visible part of the
+  table, the table pans the smallest distance that puts the whole match in
+  view with a margin of 3 em on each side (a smaller margin when the match is
+  almost as wide as the visible part). A match that is fully in view does not
+  pan the table. The pan is immediate, has no animation and does not move the
+  conversation vertically. One mode value (`find::HorizontalReveal`) tells the
+  highlight paint step how the scroll area of the text pans: `Nearest` for a
+  table cell, `Center` for a code block (not changed), `None` for text that is
+  not in a horizontal scroll area.
 - **Anchor-only scrolling.** `dispatch_conversation_nav_actions` applies every
   move strictly through the unified scroll anchor (`scroll_by_page_anchor` for
   instant `PageUp` and `PageDown` by one viewport minus one body line of
@@ -1510,6 +1521,15 @@ The feature has three levels of checks. Each requirement in
 
 A change to the crate, the renderer or the capability must keep each
 requirement that has the status Pass.
+
+Find in a wide table has this invariant: the whole current match is in the
+visible part of the table after Find goes to it, and a match that is in view
+does not move the table. The tests
+`app::panels::conversation_find_tests::table_pan::find_pans_wide_table_until_whole_match_is_in_view_with_margin`
+and
+`app::panels::conversation_find_tests::table_pan::find_does_not_pan_table_when_match_is_already_in_view`
+prove it for a pan to the right, a pan back to the left and no pan, and
+`CV-92` proves it in the real window.
 
 ## Rollout
 

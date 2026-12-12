@@ -99,7 +99,7 @@ pub fn render_code_block(
                             ui,
                             &cached.galley,
                             horizon_core::FindRole::Code,
-                            true,
+                            super::find::HorizontalReveal::Center,
                             find,
                             |ui| {
                                 let response = ui.add(
