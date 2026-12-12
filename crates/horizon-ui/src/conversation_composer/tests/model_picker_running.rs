@@ -122,11 +122,12 @@ fn no_model_name_shows_model_not_reported_and_no_current_row() {
     assert_eq!(count(&texts, RUNNING_MODEL_DETAIL_TEXT), 0, "{texts:?}");
     assert_eq!(count(&texts, "unknown"), 0, "{texts:?}");
 
-    // No row is the current one: Enter on the first row selects that model.
+    // No row is the current one. Enter on the first row goes on with that
+    // model: it sends the choice or opens the effort page. Enter on a running
+    // model row closes the picker with no action instead.
     let (out, _) = frame(&ctx, press_key(Key::Enter), &mut state, &props);
-    assert_eq!(
-        out.actions.len(),
-        1,
+    assert!(
+        state.model_picker_open() || !out.actions.is_empty(),
         "the first listed model must be selectable: {:?}",
         out.actions
     );
