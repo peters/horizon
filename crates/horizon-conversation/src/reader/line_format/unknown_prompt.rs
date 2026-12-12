@@ -6,26 +6,33 @@ const SUBMIT_HINTS: [&str; 2] = ["enter to submit answer", "enter to submit all"
 
 /// The fallback card shows the lines of a Codex question form, so the body
 /// ends above the header of that form and the lines are not agent text too.
-/// The cut needs proof: the header `Question <n>/<m> (<k> unanswered)` and a
-/// submit hint below it. A prompt that the reader only guesses keeps its
+/// The cut needs proof: the header `Question <n>/<m> (<k> unanswered)` below
+/// the last message marker, and a submit hint below it in the lines of the
+/// prompt. A prompt that the reader only guesses keeps its
 /// lines in the body, because the guess can be text of the reply.
 pub(super) fn body_end_above_question_form(
     plain_slice: &[String],
     body_end: usize,
     trailing_permission: Option<&(usize, PermissionPrompt)>,
 ) -> usize {
-    let is_unknown_prompt = trailing_permission.is_some_and(|(_, prompt)| prompt.kind == PermissionPromptKind::Unknown);
-    if !is_unknown_prompt {
+    let Some((prompt_start, _)) =
+        trailing_permission.filter(|(_, prompt)| prompt.kind == PermissionPromptKind::Unknown)
+    else {
         return body_end;
-    }
+    };
+    // The form is below the last marker of a message, so an older header in
+    // an earlier message is not a proof for the prompt at the end.
     let Some(header_idx) = (0..body_end.min(plain_slice.len()))
         .rev()
+        .take_while(|&i| !is_message_marker(&plain_slice[i]))
         .find(|&i| is_question_header(&plain_slice[i]))
     else {
         return body_end;
     };
-    let has_submit_hint = plain_slice[header_idx + 1..]
+    let hint_start = (header_idx + 1).max(*prompt_start);
+    let has_submit_hint = plain_slice
         .iter()
+        .skip(hint_start)
         .any(|line| SUBMIT_HINTS.iter().any(|hint| line.contains(hint)));
     if !has_submit_hint {
         return body_end;
@@ -34,6 +41,12 @@ pub(super) fn body_end_above_question_form(
         .iter()
         .rposition(|line| !line.trim().is_empty())
         .map_or(body_end, |i| i + 1)
+}
+
+/// A person or agent marker at the start of the line. The selected option
+/// of the form has the same sign, but it is indented.
+fn is_message_marker(line: &str) -> bool {
+    line.starts_with("\u{203a} ") || line.starts_with("\u{2022} ")
 }
 
 /// `Question <n>/<m> (<k> unanswered)`, alone on its line.

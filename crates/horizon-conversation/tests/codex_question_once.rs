@@ -177,3 +177,51 @@ fn form_with_no_text_above_it_keeps_the_earlier_document() {
     assert!(!doc.has_conversation_form, "a prompt alone is not a conversation");
     assert!(doc.permission_prompt.is_none());
 }
+
+#[test]
+fn older_header_and_hint_are_no_proof_for_a_later_guessed_prompt() {
+    let screen = "\
+› Explain the Codex question form.
+
+• The form starts with this line:
+
+  Question 1/1 (1 unanswered)
+
+  The footer says enter to submit answer.
+
+› Run the deploy script.
+
+• Waiting for approval of the deploy.
+
+  Proceed with deployment? [y/N]";
+    let doc = build_from_screen(AgentKind::Codex, screen);
+    let reply = agent_text(&doc);
+    for part in [
+        "The form starts with this line:",
+        "Question 1/1 (1 unanswered)",
+        "The footer says enter to submit answer.",
+        "Waiting for approval of the deploy.",
+    ] {
+        assert!(reply.contains(part), "the reply keeps {part:?}: {reply}");
+    }
+    assert!(format!("{:?}", doc.blocks).contains("Run the deploy script."));
+}
+
+#[test]
+fn header_and_hint_above_a_guessed_prompt_in_one_reply_are_no_proof() {
+    let screen = "\
+› Explain the Codex question form, then deploy.
+
+• The form starts with this line:
+
+  Question 1/1 (1 unanswered)
+
+  The footer says enter to submit answer.
+
+  Proceed with deployment? [y/N]";
+    let doc = build_from_screen(AgentKind::Codex, screen);
+    let reply = agent_text(&doc);
+    for part in ["Question 1/1 (1 unanswered)", "The footer says enter to submit answer."] {
+        assert!(reply.contains(part), "the reply keeps {part:?}: {reply}");
+    }
+}
