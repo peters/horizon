@@ -5,7 +5,6 @@ use super::chrome::{
     JUMP_TO_LIVE_STRIP_HEIGHT, TranscriptScrollIntent, classify_transcript_scroll_intent, paint_jump_to_live_strip,
     paint_status_line,
 };
-use super::outline::outline_rect_for_scroll_rect;
 use super::style::ConversationMetrics;
 use super::viewport::{block_layout_cache_key, scroll_viewport_height};
 use super::{ConversationView, ConversationViewOptions, EmbedPainter};
@@ -97,9 +96,9 @@ impl ConversationView {
         let current_max_scroll = (self.virtual_list.total_height() + content_pad_y - base_viewport_height).max(0.0);
         let can_scroll_up =
             current_max_scroll > 1.0 && (self.virtual_list.scroll_offset_y() > 0.5 || self.virtual_list.is_animating());
-        let outline_rect = outline_rect_for_scroll_rect(base_scroll_rect, metrics);
+        let outline_wheel_rect = self.outline.wheel_rect(base_scroll_rect, metrics);
         let scroll_intent = if options.pointer_interactive && !suppress_wheel_y {
-            classify_transcript_scroll_intent(ui, base_scroll_rect, outline_rect, can_scroll_up)
+            classify_transcript_scroll_intent(ui, base_scroll_rect, outline_wheel_rect, can_scroll_up)
         } else {
             TranscriptScrollIntent::None
         };

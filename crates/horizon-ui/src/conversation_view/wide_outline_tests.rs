@@ -183,33 +183,34 @@ fn rule_c_column_loading_status_and_jump_pill_share_column_x_in_wide_mode() {
         ..ConversationViewOptions::default()
     };
 
-    let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, 0.0, vec![]));
-    view.set_scroll_offset_y(0.0);
-    let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, 0.1, vec![]));
-    let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, 0.2, vec![]));
-
     let layout = text_layout(size.x, 1.0);
     let (expected_left, expected_width) = column_bounds(size.x, &layout);
     let expected_center = expected_left + expected_width * 0.5;
+
+    // At the tail the viewport holds blocks, so the column rect exists.
+    let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, 0.0, vec![]));
+    let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, 0.05, vec![]));
+    let col = view.last_layout().column_rect.expect("column rect at the tail");
+    assert!(
+        (col.min.x - expected_left).abs() <= 1.0,
+        "col.min.x={} expected={}",
+        col.min.x,
+        expected_left
+    );
+    assert!((col.width() - expected_width).abs() <= 1.0);
+
+    // At the top the reserve for older history holds the loading row.
+    view.set_scroll_offset_y(0.0);
+    let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, 0.1, vec![]));
+    let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, 0.2, vec![]));
     let snap = view.last_layout();
 
     assert!((snap.scroll_rect.width() - size.x).abs() < 1.0);
     assert!((snap.scroll_rect.min.x).abs() < 1.0);
 
-    if let Some(col) = snap.column_rect {
-        assert!(
-            (col.min.x - expected_left).abs() <= 1.0,
-            "col.min.x={} expected={}",
-            col.min.x,
-            expected_left
-        );
-        assert!((col.width() - expected_width).abs() <= 1.0);
-    }
-
-    if let Some(loading) = snap.loading_row_rect {
-        assert!(loading.min.x >= expected_left - 1.0);
-        assert!(loading.max.x <= expected_left + expected_width + 1.0);
-    }
+    let loading = snap.loading_row_rect.expect("loading row rect");
+    assert!(loading.min.x >= expected_left - 1.0);
+    assert!(loading.max.x <= expected_left + expected_width + 1.0);
 
     let status_inner = snap.status_inner_rect.expect("status inner rect");
     assert!((status_inner.min.x - expected_left).abs() <= 1.0);
@@ -598,4 +599,74 @@ fn outline_click_and_keyboard_scroll_to_turn_and_current_row_follows_scroll() {
     }
     assert_eq!(out.first_visible_block, Some(row0_block));
     assert_eq!(view.outline_state().last_current_row(), Some(row0_block));
+}
+
+#[test]
+fn wheel_up_over_empty_outline_band_scrolls_transcript_and_leaves_tail() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let ctx = Context::default();
+    let mut view = ConversationView::new(124);
+    let agent_doc = |count: u64, revision: u64| ConversationDocument {
+        blocks: (0..count)
+            .map(|i| agent_block(i * 10 + 1, &format!("Agent note {i}: tide-pool checks pass.")))
+            .collect(),
+        revision,
+        ..ConversationDocument::default()
+    };
+    let doc = agent_doc(40, 1);
+    // Live output arrives on the same frame as the wheel.
+    let grown_doc = agent_doc(43, 2);
+    let size = vec2(1450.0, 500.0);
+    let options = ConversationViewOptions::default();
+
+    for frame in 0..3_u8 {
+        let time = f64::from(frame) * 0.1;
+        let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, time, vec![]));
+    }
+    assert_eq!(view.outline_state().row_count(), 0);
+    assert!(view.is_following_tail());
+    let offset_before = view.scroll_offset_y();
+    assert!(offset_before > 100.0, "the fixture must overflow the viewport");
+
+    let layout = text_layout(size.x, 1.0);
+    let wide = wide_layout(size.x, &layout).expect("wide mode at 1450 pt");
+    let over_outline_band = pos2(wide.outline_left + wide.outline_width * 0.5, size.y * 0.5);
+    let _ = run_view_frame(
+        &ctx,
+        &mut view,
+        &grown_doc,
+        size,
+        options,
+        raw_input(
+            size,
+            0.3,
+            vec![
+                Event::PointerMoved(over_outline_band),
+                Event::MouseWheel {
+                    source: MouseWheelSource::Trackpad,
+                    unit: MouseWheelUnit::Point,
+                    delta: vec2(0.0, 120.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        ),
+    );
+    for frame in 0..3_u8 {
+        let time = 0.4 + f64::from(frame) * 0.1;
+        let _ = run_view_frame(
+            &ctx,
+            &mut view,
+            &grown_doc,
+            size,
+            options,
+            raw_input(size, time, vec![]),
+        );
+    }
+
+    assert!(
+        !view.is_following_tail(),
+        "a wheel up over the band of an outline with no rows must leave the tail"
+    );
+    assert!(view.scroll_offset_y() < offset_before - 10.0);
 }

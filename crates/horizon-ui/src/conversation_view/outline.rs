@@ -186,6 +186,16 @@ impl TurnOutlineState {
         self.rows = new_rows;
     }
 
+    /// Rect in which the outline takes the wheel. `None` below the wide step and
+    /// while the outline has no rows, so the transcript keeps the wheel there.
+    #[must_use]
+    pub(super) fn wheel_rect(&self, scroll_rect: Rect, metrics: &ConversationMetrics) -> Option<Rect> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        outline_rect_for_scroll_rect(scroll_rect, metrics)
+    }
+
     /// Consume vertical wheel scroll when the pointer is over the wide-mode outline,
     /// scrolling the outline independently so the transcript does not move.
     pub(super) fn consume_wheel_if_hovered(
@@ -195,10 +205,10 @@ impl TurnOutlineState {
         metrics: &ConversationMetrics,
         pointer_interactive: bool,
     ) -> bool {
-        if !pointer_interactive || self.rows.is_empty() {
+        if !pointer_interactive {
             return false;
         }
-        let Some(outline_rect) = outline_rect_for_scroll_rect(scroll_rect, metrics) else {
+        let Some(outline_rect) = self.wheel_rect(scroll_rect, metrics) else {
             return false;
         };
         if !ui.rect_contains_pointer(outline_rect) {

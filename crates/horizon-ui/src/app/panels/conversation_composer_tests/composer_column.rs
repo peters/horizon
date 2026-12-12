@@ -152,8 +152,9 @@ fn wide_view_at_1816_pt_aligns_composer_to_column_and_keeps_full_width_chrome() 
     }
 
     // Find bar keeps the full panel head band width (wider than or equal to scroll_rect and centered).
-    if let Some(bar_rect) = app.panel_render_caches.conversation_finds[&panel_id].bar_rect() {
-        assert!(bar_rect.width() >= scroll_rect.width() - 1.0);
-        assert!((bar_rect.center().x - scroll_rect.center().x).abs() <= 1.0);
-    }
+    let bar_rect = app.panel_render_caches.conversation_finds[&panel_id]
+        .bar_rect()
+        .expect("rendered find bar rect");
+    assert!(bar_rect.width() >= scroll_rect.width() - 1.0);
+    assert!((bar_rect.center().x - scroll_rect.center().x).abs() <= 1.0);
 }
