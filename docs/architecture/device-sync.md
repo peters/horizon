@@ -1134,25 +1134,24 @@ sees local enablement plus both `conversation-v1` and `conversation-epoch-v1` in
 comes from `DocumentLimits`, `is_allowed_link_target`, and
 `is_valid_embed_path_syntax` in one place without copied literals.
 
-**Divider mark (`SYNC-163`).** A conversation divider, such as `Conversation cleared`,
-has no block kind of its own on the wire. An older peer refuses a document that
-holds a block kind that it does not know, so a new kind would remove the
-Conversation view from each older away device. Thus the home sends a divider as
-an agent block with one italic paragraph that holds the label, and sets the
-optional proto3 field `ConversationBlock.divider` (field `6`) on it. This adds
-no capability and does not change `PROTOCOL_VERSION`.
+**Divider mark (`SYNC-163`).** An older peer rejects an unknown block kind.
+To keep the row readable on that peer, the home sends a divider as an agent
+block and sets the proto3 flag `ConversationBlock.divider` (field `6`).
+The protocol version and the capabilities stay the same.
 
-- An away device that knows the field makes a divider block from the marked
-  block, with the paragraph text as its label. The Conversation view, the turn
-  outline and the why strip then apply the divider rules of a local panel.
-- An away device that does not know the field ignores it and shows the italic
-  paragraph, as before.
-- An older home, and a hub that decodes and encodes the blocks without the
-  field, send no mark. Then a new away device shows the italic paragraph, as
-  before. The away device does not identify a divider from the text of a
-  paragraph, because an agent can write the same text.
-- The mark is valid only on an agent block with exactly one paragraph. The
-  protocol refuses a document or a delta with the mark on another block.
+- The only payload is one paragraph with one italic inline without a link.
+  The nonblank label fits `DocumentLimits::MAX_STATUS_BYTES` and contains
+  no control character or line or paragraph separator. The same check applies
+  to a full document, a delta and an older page. An ordinary inline has a
+  larger byte limit, so its limit alone cannot protect the divider model.
+- A receiver that reads the flag restores `BlockBody::Divider` with the same
+  ID and label before it gives the document to the view. The home still
+  controls paging with `has_more_above`.
+- An older client ignores the flag. An older home or a hub that decodes and
+  re-encodes the block without field `6` sends no flag. In both cases the
+  client shows the italic paragraph. The text and the style alone cannot
+  identify a divider because an agent can write the same words.
+
 `ConversationFull` carries `agent_sent_files` (field `11`) on its final chunk,
 and `ConversationDelta` carries an optional `ConversationAgentSentFiles`
 submessage (field `10`) only when the list changed from `base_revision` (empty
@@ -1470,16 +1469,20 @@ with a home and an away desktop. Run
 
 ### Divider on a mirrored panel
 
-Run `cargo nextest run -p horizon-sync-protocol -p horizon-core -- sync_conversation_divider`
+Run `cargo nextest run -p horizon-sync-protocol -p horizon-core -p horizon-ui -- sync_conversation_divider`
 for the automated checks and
 [CV-122](../testing/procedures/conversation-view.md) with a home and an away desktop.
 
 | Rule | Expected result | Regression test |
 |---|---|---|
+| Read a terminal clear (`SYNC-163`) | The reader and the mirror have the same divider, person message and agent answer at each test width, including 120 columns by 41 rows. | `sync_conversation_divider_survives_a_terminal_clear_at_each_width` |
 | Keep the divider kind (`SYNC-163`) | A divider of the home is a divider block in the document of a mirrored panel, from a full document and from a delta. The why strip of the mirror reads the same session as the home. | `sync_conversation_divider_arrives_as_a_divider_in_a_full_and_in_a_delta`, `sync_conversation_divider_keeps_its_kind_and_ends_the_session_on_a_mirror` |
 | Keep the row on an older away device (`SYNC-163`) | An away device that decodes the block without field `6` gets an agent block with the label in one italic paragraph. | `sync_conversation_divider_from_a_new_home_is_an_italic_paragraph_on_an_older_client` |
 | Do not guess with an older home (`SYNC-163`) | An italic paragraph without the mark stays agent text, also when it has the words of a divider. | `sync_conversation_divider_from_an_older_home_stays_an_italic_paragraph_on_a_new_client` |
-| Refuse a mark that cannot be a divider (`SYNC-163`) | The protocol refuses the mark on a person block, a tool run, a question and an agent block that does not hold exactly one paragraph. | `sync_conversation_divider_mark_is_refused_on_a_block_that_cannot_be_a_divider` |
+| Check the shape (`SYNC-163`) | The protocol refuses a flag on a different kind, an extra node or inline, a link, a different style, a blank label or a line break. | `sync_conversation_divider_mark_is_refused_on_a_block_that_cannot_be_a_divider` |
+| Check the label size (`SYNC-163`) | A label at the byte limit survives a page. One more byte fails on full, delta and page input. A bad delta leaves the prior document intact and sets the resync flag. | `sync_conversation_divider_checks_label_bytes_in_full_delta_and_history`, `sync_conversation_divider_oversized_delta_leaves_the_last_good_document_in_place` |
+| Keep the history rule (`SYNC-163`) | The home can end paging even if the flag is absent. A divider alone cannot end paging. | `sync_conversation_divider_flag_is_independent_of_history_extent` |
+| Draw the row (`SYNC-163`) | The mirror centers the marked label and shows an unmarked answer at the left of the reading column. A long label fits one row. | `sync_conversation_divider_renders_on_a_mirrored_panel`, `sync_conversation_divider_keeps_a_long_label_in_its_row` |
 
 ### Mandatory verification for changes
 

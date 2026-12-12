@@ -1288,6 +1288,47 @@ board for the run before and the run after.
   `"Conversation cleared"` shows in the live tail, the top shows
   `"No earlier messages"` while that divider is in the live tail, and
   `"Loading earlier messages…"` does not show.
+- **CV-122** Check a divider on a mirrored panel (`CONV-117`, `SYNC-163`).
+
+  Use a paired home and away desktop with the same candidate.
+  A headless home and an away window on one computer can use separate private settings and different node IDs.
+
+  1. On the home, use this stand-in script as the command of a test Claude panel.
+
+     ```sh
+     #!/bin/sh
+     stty -echo
+     printf '❯ Repeat the label\n\n● Conversation cleared\n\n'
+     read -r next
+     printf '\033[38;5;209m ▐▛███▛█   Claude Code v2.1.99\n'
+     printf '▝▜██████▀  Opus 5.5 · Claude Max\n ▝▝   ▝▝   Orchard\033[0m\n\n'
+     printf '\033[38;5;250m❯ /clear\033[0m\n\n❯ Check\n\n● Ready\n'
+     exec cat
+     ```
+
+     Result: The stand-in waits after the first answer.
+  2. On the away desktop, open **Conversation** in the mirrored panel.
+     Result: `Conversation cleared` shows as an ordinary agent answer.
+  3. Select **Terminal**.
+     Result: The terminal shows the first message and answer.
+  4. Press Enter in the terminal.
+     Result: The stand-in prints the banner, `/clear`, `Check` and `Ready`.
+  5. Select **Conversation**.
+     Result: One centered `Conversation cleared` label shows between two rules.
+     The person message `Check` and the answer `Ready` follow it in that order.
+  6. Make the panel wide enough to show **Turns**.
+     Result: **Turns** lists only `Check`.
+  7. Open the **Why** sheet.
+     Result: The sheet shows only the request `Check`.
+  8. Close the sheet and open the same board again from a new away window.
+     Result: The divider and both messages keep their order.
+
+  9. Run `cargo nextest run -p horizon-ui -- sync_conversation_divider`.
+     Result: Both tests pass. A long label ends with an ellipsis in one row.
+     The document keeps the full label.
+
+  For the checks with an older peer, use
+  [CONVO-SYNC-01](sync-conversation.md).
 
 ### 6.8 Find bar
 
@@ -1476,20 +1517,6 @@ board for the run before and the run after.
   with the draft. Do the fallback again with an empty field that has keyboard
   focus and no key. Result: the panel shows the terminal only, and the next
   keys go to the agent. Do the first part on an away panel. Result: the same.
-- **CV-122** Use a home and an away desktop that are paired, as in
-  [the away screens procedure](sync-away-screens.md), both with the candidate
-  binary. On the home, start a Claude panel with a stand-in session that
-  prints one person message and one agent answer, then the text of a `/clear`
-  (the `Conversation cleared` divider), then one more person message and one
-  agent answer. On the away desktop, open the mirrored panel in the
-  Conversation view at a width that shows the turn outline. Result: the
-  divider shows as a quiet centered divider row with the label
-  `Conversation cleared`, not as italic agent text. Result: the turn outline
-  has no agent reply row for the divider. Open the why sheet. Result: it shows
-  only the person message after the divider. Known limit: with a home, or a
-  hub between the two, that is older than this rule, the label shows as
-  italic agent text and the why sheet also shows the person message before
-  it.
 
 ## 7. Pass criteria
 

@@ -1279,15 +1279,18 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
 
 ## Divider mark (`SYNC-163`)
 
-The mark `ConversationBlock.divider` comes from the home and is untrusted. The
-protocol accepts it only on an agent block with exactly one paragraph, and the
-away device uses the paragraph text, with the text limits of each inline, as
-the label of a divider block. The mark changes how the row shows, where the
-turn outline counts replies and where the why strip ends its session. It gives
-no access and starts no request. A home can thus hide earlier asks from the
-why strip of its own mirrored panel, which a home can also do with the blocks
-that it sends. The away device never makes a divider from paragraph text
-without the mark.
+Treat the flag and the label from the home as untrusted display data.
+Apply the [wire checks](sync-protocol.md) to full documents, deltas and
+history pages before use. Restore the marked block as a divider with its
+original ID. An invalid delta cannot replace the last good document.
+Without the flag, keep the agent paragraph even if the words match a
+divider. An older home or relay can omit the flag.
+
+A home can mark `Conversation cleared` to exclude earlier requests from
+**Why** on its own mirror. The flag is no proof that any text was erased.
+It grants no access, starts no operation and does not decide which pages
+are available. The receiver uses `has_more_above` for that decision.
+**Turns** continues to list only person messages.
 
 ## Browser handoff (`SYNC-160`)
 

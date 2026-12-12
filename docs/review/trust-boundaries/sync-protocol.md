@@ -447,14 +447,17 @@ protocol version `2` capability `conversation-v1`.
   `permission_prompt = Some(_)` with `ProtocolValidationError::InvalidPayload`
   so an open permission prompt is never silently stripped on the wire.
 
-- **Divider mark (`SYNC-163`).** `ConversationBlock.divider` (field `6`) is
-  valid only on an agent block with exactly one paragraph node. Sanitization
-  refuses the mark on a person block and on an agent block with another node
-  list (`conversation_block.divider`), and on a tool run or a question
-  (`conversation_block.unused_fields`). Conversion makes a divider block only
-  from a marked block of that form and uses the text of its inlines as the
-  label. A block without the mark converts as before, so a peer that drops the
-  field loses no row. Conversion never reads paragraph text to find a divider.
+- **Divider mark (`SYNC-163`).** The home controls `ConversationBlock.divider`
+  (field `6`) and the label. For full documents, delta upserts and history
+  pages, `sanitize_block` accepts a true flag only on an agent block with
+  one paragraph, one italic inline, no link and no other payload. The usual
+  style mask applies. `divider_label` rejects an empty or whitespace-only
+  label, a control character, a line or paragraph separator, or more than
+  `DocumentLimits::MAX_STATUS_BYTES` UTF-8 bytes. The larger inline limit
+  alone would let a delta put an invalid divider in the document.
+  Both model conversions check the marked block and keep its ID and text.
+  A missing or false flag leaves the paragraph as agent text. No label
+  or style proves that a terminal clear occurred.
 
 ## Conversation pictures (`conversation-pictures-v1`)
 

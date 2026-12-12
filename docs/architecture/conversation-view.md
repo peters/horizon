@@ -1104,12 +1104,13 @@ them: a revision number, the new and changed blocks by ID, the removed IDs and
 the status line.
 
 - An away device draws the blocks with its own renderer. It has no reader.
-- A divider of the home is a divider on a mirrored panel (`CONV-117`,
-  `SYNC-163`). The home marks the block on the wire, and the away device makes
-  a divider block from it. Thus a divider is not an agent reply in the turn
-  outline, and a `Conversation cleared` divider ends the session of the why
-  strip, as on a local panel. With a home that sends no mark, the label shows
-  as italic agent text, as before.
+- The receiver restores each divider from the home before the shared view
+  draws it (`CONV-117`, `SYNC-163`). The view centers its label between two
+  rules. The row has a fixed height, so a label too wide for the column ends
+  with an ellipsis. The full label stays in the document. **Turns** lists
+  person messages. A `Conversation cleared` divider limits **Why** to the new
+  session. Without the flag, even an italic answer with these words stays
+  agent text. This preserves replies and lets older peers show the label.
 - An away device without the capability, or a home workstation without it,
   uses the terminal mirror as before.
 - The limits of the terminal mirror apply: a bounded message size, a bounded
@@ -1751,8 +1752,12 @@ contract.
 
 The feature has three levels of checks. Each requirement in
 [the conversation contract](conversation-contract.md) names its check.
-The divider of a mirrored panel (`CONV-117`) has the tests
-`sync_conversation_divider_*` and the procedure step `CV-122`.
+For `CONV-117`, run `cargo nextest run -p horizon-ui -- sync_conversation_divider`
+and [CV-122](../testing/procedures/conversation-view.md). The same words first
+appear as an answer and then as one centered divider before the new turn.
+A label at the byte limit fits one row in a narrow view. The receiver tests
+in [Device Sync](device-sync.md#divider-on-a-mirrored-panel) check that the
+old request stays out of **Why** even if it is in the document.
 
 1. **Fixture tests.** The crate has recorded terminal text for each agent kind
    and the expected blocks for each file. The tests run in CI on Linux and
