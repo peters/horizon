@@ -9,6 +9,7 @@ use horizon_core::{
     ComposerKeyClass, ComposerKeyWrite, ModelSwitchComposerGate, PanelAgentState, plan_composer_key_rule,
 };
 
+use super::card_space::key_needs_shown_composer;
 use super::input::{
     ComposerFrameEvent, collect_composer_frame_events, consume_copy_event, consume_key_event,
     consume_leading_whitespace_events, consume_text_event, cursor_line_flags, has_text_selection,
@@ -143,7 +144,12 @@ fn handle_single_key_event(
         && !modifiers.command
         && !state.ime_composing;
 
-    let Some(action) = resolve_key_action(key_input, &state.draft, props.agent_state) else {
+    let action = resolve_key_action(key_input, &state.draft, props.agent_state);
+    if state.card_owns_body() && key_needs_shown_composer(action.as_ref(), plain_enter, &state.draft) {
+        consume_key_event(ctx, key);
+        return false;
+    }
+    let Some(action) = action else {
         if plain_enter && !state.draft.is_empty() {
             handle_submit_key(
                 ctx,

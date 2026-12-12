@@ -14,6 +14,8 @@ use horizon_core::{ModelRowAction, ModelSelection, effort_choices, effort_name, 
 use super::input::consume_key_event;
 use crate::theme;
 
+#[cfg(test)]
+pub(super) use self::paint::{MODEL_NOT_REPORTED_TEXT, RUNNING_MODEL_DETAIL_TEXT};
 pub(super) use self::paint::{ModelChipPaintOptions, paint_model_chip, parse_fallback_chip};
 
 const POPUP_WIDTH: f32 = 320.0;
@@ -43,6 +45,9 @@ pub(super) struct ModelPickerState {
     highlighted: usize,
     just_opened: bool,
     last_popup_rect: Option<Rect>,
+    /// Name of the running model as the chip shows it, set only while that
+    /// model is not in the model list.
+    running_model: Option<String>,
 }
 
 impl ModelPickerState {
@@ -53,6 +58,7 @@ impl ModelPickerState {
             highlighted: 0,
             just_opened: false,
             last_popup_rect: None,
+            running_model: None,
         }
     }
 
@@ -81,6 +87,15 @@ impl ModelPickerState {
         self.last_popup_rect = None;
     }
 
+    /// Records the running model that the model list does not hold. The row
+    /// for it stays in step with the chip, which the caller reads the name
+    /// from.
+    pub(super) fn set_running_model(&mut self, name: Option<&str>) {
+        if self.running_model.as_deref() != name {
+            self.running_model = name.map(str::to_owned);
+        }
+    }
+
     fn navigate_to(&mut self, page: ModelPickerPage) {
         self.page = page;
         self.highlighted = 0;
@@ -106,6 +121,10 @@ pub(super) enum ModelPickerOutcome {
 
 #[derive(Clone, Debug)]
 pub(super) enum PageEntry {
+    /// The running model when the model list does not hold it.
+    Running {
+        name: String,
+    },
     Model {
         option: Box<SyncAgentModelOption>,
         detail: String,
@@ -140,6 +159,7 @@ fn build_page_entries(
     page: &ModelPickerPage,
     catalog: Option<&SyncAgentModelCatalog>,
     selection: &ModelSelection,
+    running_model: Option<&str>,
 ) -> Vec<PageEntry> {
     let Some(cat) = catalog.filter(|c| !c.models.is_empty()) else {
         return Vec::new();
@@ -147,6 +167,11 @@ fn build_page_entries(
     match page {
         ModelPickerPage::Root => {
             let mut entries = Vec::new();
+            if selection.model_id.is_none()
+                && let Some(name) = running_model
+            {
+                entries.push(PageEntry::Running { name: name.to_owned() });
+            }
             for opt in main_models(cat) {
                 entries.push(PageEntry::Model {
                     detail: opt.description.clone(),
@@ -216,6 +241,10 @@ fn activate_entry(entry: &PageEntry, state: &mut ModelPickerState, is_busy: bool
         return None;
     }
     match entry {
+        PageEntry::Running { .. } => {
+            state.close();
+            Some(ModelPickerOutcome::Closed)
+        }
         PageEntry::Model { action, .. } => match action {
             ModelRowAction::ChooseEffort(model_id) => {
                 state.navigate_to(ModelPickerPage::Effort(model_id.clone()));
@@ -279,7 +308,7 @@ pub(super) fn handle_model_picker_keys(
     if !state.is_open() {
         return None;
     }
-    let entries = build_page_entries(&state.page, catalog, selection);
+    let entries = build_page_entries(&state.page, catalog, selection, state.running_model.as_deref());
     if !entries.is_empty() && state.highlighted >= entries.len() {
         state.highlighted = entries.len() - 1;
     }
@@ -464,7 +493,7 @@ pub(super) fn show_model_picker_popup(
     }
 
     let geom = compute_popup_geometry(ui, chip_rect, composer_frame_rect);
-    let entries = build_page_entries(&state.page, catalog, selection);
+    let entries = build_page_entries(&state.page, catalog, selection, state.running_model.as_deref());
     if !entries.is_empty() && state.highlighted >= entries.len() {
         state.highlighted = entries.len() - 1;
     }

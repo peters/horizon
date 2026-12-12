@@ -877,6 +877,102 @@ fn codex_wrapped_program_rows_in_tail_match_full_build() {
     );
 }
 
+#[test]
+fn codex_restored_rows_in_tail_match_full_build() {
+    let mut lines: Vec<TerminalLine> = Vec::new();
+    for t in 0..12usize {
+        lines.push(TerminalLine::from_raw(&format!("› Codex prompt {t}")));
+        lines.push(TerminalLine::from_raw(""));
+        lines.push(TerminalLine::from_raw(&format!("• Codex reply {t} completed.")));
+        lines.push(TerminalLine::from_raw(""));
+        lines.push(TerminalLine::from_raw(&format!(
+            "\x1b[2m  Jun {} at 3:0{} PM\x1b[0m",
+            t + 1,
+            t % 10
+        )));
+        lines.push(TerminalLine::from_raw(""));
+    }
+    for row in [
+        "› Make a plan for the orchard",
+        "",
+        "\x1b[2m• \x1b[0;1mProposed Plan\x1b[0m",
+        "",
+        "",
+        "  \x1b[1m# Orchard\x1b[0m",
+        "",
+        "  \x1b[36m• \x1b[39mPick pears",
+        "  \x1b[36m• \x1b[39mWash pears",
+        "",
+        "",
+        "\x1b[2m• \x1b[0m<EXTERNAL SESSION IMPORTED>",
+        "",
+        "\x1b[2m  3:02 PM\x1b[0m",
+        "",
+        "› Next prompt",
+        "",
+        "• Codex reply to the next prompt.",
+        "",
+        "  gpt-5.4 high · 95% left · /home/demo/tide-pool",
+    ] {
+        lines.push(TerminalLine::from_raw(row));
+    }
+
+    let input = TerminalLines { base_line: 0, lines };
+    let lengths: Vec<usize> = (1..=input.lines.len()).collect();
+    let stats = replay_with_lengths("codex_restored_rows", AgentKind::Codex, &input, &lengths);
+    assert!(
+        stats.incremental_hits > 0,
+        "expected incremental hits on a restored Codex transcript"
+    );
+}
+
+#[test]
+fn codex_tool_call_rows_in_tail_match_full_build() {
+    let mut lines: Vec<TerminalLine> = Vec::new();
+    for t in 0..12usize {
+        lines.push(TerminalLine::from_raw(&format!("› Codex prompt {t}")));
+        lines.push(TerminalLine::from_raw(""));
+        lines.push(TerminalLine::from_raw(&format!("• Codex reply {t} completed.")));
+        lines.push(TerminalLine::from_raw(""));
+    }
+    for row in [
+        "› Change the tide table",
+        "",
+        "• Ran printf a",
+        "  │ printf b",
+        "  │ printf c",
+        "  └ first",
+        "    second",
+        "",
+        "\x1b[2m•\x1b[0m \x1b[1mSearched the web\x1b[0m for tide tables",
+        "",
+        "• Added demo.txt (+1 -0)",
+        "    1 +Pear",
+        "",
+        "• Edited 2 files (+2 -1)",
+        "  └ demo.txt (+1 -1)",
+        "    1 -Pear",
+        "    1 +Plum",
+        "",
+        "  └ notes.txt (+1 -0)",
+        "    1 +Pear",
+        "",
+        "• The tide table has the new rows.",
+        "",
+        "  gpt-5.4 high · 95% left · /home/demo/tide-pool",
+    ] {
+        lines.push(TerminalLine::from_raw(row));
+    }
+
+    let input = TerminalLines { base_line: 0, lines };
+    let lengths: Vec<usize> = (1..=input.lines.len()).collect();
+    let stats = replay_with_lengths("codex_tool_call_rows", AgentKind::Codex, &input, &lengths);
+    assert!(
+        stats.incremental_hits > 0,
+        "expected incremental hits on a Codex transcript with tool call rows"
+    );
+}
+
 fn run_sliding_window_2000_lines(steps: usize) -> (usize, usize, Vec<f64>, Vec<f64>) {
     use horizon_conversation::reader::ReaderLimits;
     use std::time::Instant;

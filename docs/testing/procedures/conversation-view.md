@@ -315,6 +315,50 @@ that names the design.
   6. Open the same panel on an away device.
      Result: the away device shows the same dividers and replies.
 
+- **CV-112** Check that the rows of one Codex tool call stay in that tool
+  call (`CONV-107`):
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_tool_rows`
+     and `cargo nextest run --locked -p horizon-conversation codex_tool_rows`.
+     Result: all tests pass.
+  2. Open a new Codex panel in an empty directory. Ask the agent to run one
+     shell command that has two lines, for example `printf a` on the first
+     line and `printf b` on the second line.
+     Result: Conversation view shows one tool row for the command. When you
+     open the row, it shows the two command lines and the output. No command
+     line is text of a reply.
+  3. Ask the agent to make a file `demo.txt` with one line, and then to
+     change that line.
+     Result: Conversation view shows one tool row for each change, with the
+     name `Added` or `Edited`, the file name and the change count. When you
+     open the row, it shows the diff rows. No diff row is text of a reply.
+  4. Start Codex with web search on (`codex --search`) and ask a question
+     that needs a web search.
+     Result: each web action (`Searched the web`, `Browsing the web`,
+     `Opened`) is a tool row. No web action is text of a reply.
+  5. Ask the agent to reply with exactly the text
+     `**Opened** the pear file.`
+     Result: the text is a reply of the agent, not a tool row.
+  6. Open the same panel on an away device.
+     Result: the away device shows the same tool rows and replies.
+
+- **CV-125** Check that rows of a restored Codex conversation are not shown
+  as text of a reply (`CONV-120`):
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_restored_rows`
+     and `cargo nextest run --locked -p horizon-conversation codex_restored_rows_in_tail_match_full_build`.
+     Result: all tests pass.
+  2. In a Codex panel, select Plan mode with `Shift+Tab`. Send a prompt that
+     asks for a short plan with a heading and a list. Wait for the plan.
+     Result: the transcript shows the quiet divider `Proposed plan` and the
+     plan below it as one reply with its heading and its list. The words
+     `Proposed Plan` are not in the reply.
+  3. Close Codex. Start `codex resume --last` in the same panel.
+     Result: the transcript shows each prompt and each reply of the
+     conversation again, and the divider `Proposed plan`. No reply ends with
+     a paragraph that holds only a time or only a `Worked for` text.
+  4. Open the same panel on an away device.
+     Result: the away device shows the same prompts and replies. No reply
+     holds a row of the program.
+
 ### 6.3 Drawing
 
 You can run the standalone gallery before full panel integration:
@@ -848,6 +892,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Result: The field height stays steady with no jump when the picker opens, navigates, and closes. The picker anchors to the chip above the composer field without covering the caret line, clamps inside the panel, and runs zero idle repaints while open.
   12. Repeat steps 1, 2, and 6 on an away panel of a paired home (Claude Code and Codex).
       Result: The chip shows the home model name (never bare `Model` when known), clicking opens Horizon's picker with zero bytes sent, choosing another model sends `SetAgentModelAction` while Conversation view stays in place, and the chip updates to the new model.
+  13. Start Codex with a model that its model list does not hold (for example a model of a configured provider), complete one short turn, and click the model chip.
+      Result: The first row of the picker shows the model name of the chip, is marked as the current model, and has the text `Running now · not in the list`. The picker does not show `Model not reported`.
+  14. Press `Enter` on that first row.
+      Result: The picker closes, the draft stays, and the agent receives zero bytes.
+  15. Click the model chip of a new agent panel before the agent reports a model name (the chip shows `Model`).
+      Result: The picker shows `Model not reported` above the list and no row is marked as the current model.
 - **CV-36** During a long turn, streaming reply, or tool run in Claude Code and
   in Codex, check the composer with an empty field and with a multi-line draft.
   Result: when empty, the red **Stop** button (with the `Stop (Esc)` tooltip)
@@ -916,7 +966,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   **Review your answers** with `Submit` active, one `<tab>: <answer>` row for
   each tab, and **Submit answers** highlighted to match the terminal cursor
   (never **Cancel**). Press `Enter` or click **Submit answers**. Result: your
-  exact answers arrive at the agent.
+  exact answers arrive at the agent. Ask for a single-question choice again.
+  Type an answer that is not one of the options into the free-text input of
+  the card and press `Enter`. Result: the answer arrives at the agent, the
+  input becomes empty, no error shows and the card does not change into a
+  confirmation.
 - **CV-39g** In Claude Code, open `/model`, expand `More models`, open `/status`,
   and dismiss each overlay. In Codex, open `/model` (`Select Model and Effort`)
   and the effort picker (`Select Reasoning Level`), check that a fresh Codex
@@ -954,6 +1008,33 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   At a panel height of 640 points and a width of 380 points, the full card
   and the action row with **Send** are visible, and the message list is
   shorter.
+- **CV-115** Set the panel height to its minimum, 220 points. Show a
+  permission prompt that has a command of ten lines or more and a second
+  option with a long scope. Do the step at the panel widths 380, 440 and 520
+  points, at text size Auto and at 200 %, in the dark theme and the light
+  theme, on a local panel and on a mirrored panel.
+  Result: the card has the panel body alone. The draft field and the action
+  row are not shown, and nothing is drawn outside the panel. The title of the
+  card is one line. The choices show, with the selected choice in view. When
+  not all choices fit, the list of choices has a visible scrollbar.
+  Turn the mouse wheel on the choices. Result: the list scrolls and each
+  choice can come into view.
+  Do the step again with a question that has a text of three lines and six
+  options. Result: the same, and the card shows the line `Make the panel
+  taller to write an answer`.
+  Type some letters and push `Enter`. Result: the card stays open and the
+  agent receives nothing.
+  Make the panel 420 points high. Result: the card and the full action row
+  with **Send** are inside the panel. The command preview or the question
+  text shows one line or more and scrolls inside the card. The field is
+  empty and has the keyboard focus.
+  Type a draft, then make the panel 220 points high and then 420 points high
+  again. Result: the draft is in the field, unchanged.
+  Make the panel 220 points high. Push the key of an option of a permission
+  card with an empty draft. Result: that option runs, and when the card
+  closes the composer is in the panel again.
+  Make the panel 640 points high with a card open. Result: the card shows
+  its full content and has no scrollbar.
 - **CV-39b** For offline composer smoke without signed-in agent accounts, run
   the candidate binary in an isolated desktop with a synthetic agent script on
   `PATH` that enables bracketed paste and logs every received byte with a
@@ -1090,7 +1171,10 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-41** Scroll a conversation with 30 images. Result: no frame above the
   frame budget in the trace, and the texture memory stays below the budget.
 - **CV-42** Ask the agent to name a file of a kind without a drawer. Result: a
-  chip shows the file name and **Open**.
+  chip shows the file name and **Open**. Click **Open** three times on Linux,
+  wait until each opened program started, then run
+  `ps -o pid,stat,comm --ppid <Horizon PID>`. Result: no line has the state
+  `Z`.
 - **CV-43** Make the agent print a Markdown image with an `https` address.
   Record the network of the candidate (`ss -tnp` before and after, or the
   fixture network namespace with no route). Result: no request to that
@@ -1420,6 +1504,17 @@ board for the run before and the run after.
   out prose or shifting the reading position. Open the why sheet and click
   `Go to the message`. Result: the message stops with the same small gap below
   the why strip.
+- **CV-105** Start a real agent in Conversation view. Send a few short
+  messages first. Then ask for one reply of at least 2,600 lines of plain text
+  with no tool call (for example, the numbers 1 to 2,600 with one number on
+  each line). Look at the panel while the reply streams and after it stops.
+  Scroll up to the top. Then send three short messages. Result: the panel stays
+  in Conversation view during the full reply, the Terminal tab is not
+  highlighted and no fallback reason shows. After the reply passes 2,000
+  lines, the top of the transcript is a line of that reply, with no loading
+  row and no start label, and the short messages before it are not in the
+  transcript. The Terminal view shows the full reply. The three short messages
+  show below the reply as usual.
 - **CV-106** Set `features.keep_agents_through_restart` to `true` in the
   private settings store and start Horizon with a saved session, as in
   [the agent kept through a restart procedure](agent-kept-through-restart.md).
@@ -1465,6 +1560,17 @@ board for the run before and the run after.
   second prompt only. Switch to the Terminal view. Result: the terminal
   shows the hook notices and the unknown command notice. Do the task again
   on a mirror panel of an away device. Result: the same blocks show.
+- **CV-127** Start an agent program in a Conversation view panel. Send
+  `In three sentences of two lines each, say what the files notes.txt and todo.txt are for. Write each file name as inline code. Then show a shell example of three lines in a fenced block, and one sentence below it.`
+  Result: the sentences show as normal text with the file names as inline
+  code, and no sentence is in a code block. The shell example shows in one
+  code block, and **Copy** gives its three lines only. Ask for a sentence
+  with a link. Result: the sentence shows as text and the link opens. Do the
+  task with each agent kind that is available, and on an away panel. Result:
+  the same. Known limits: a paragraph whose last row does not end with a full
+  stop, a question mark, an exclamation mark or a colon can show as a code
+  block, and the rows of a paragraph can show as code while the reply
+  streams, until the end of the sentence arrives.
 
 ## 7. Pass criteria
 

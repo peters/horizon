@@ -10,6 +10,10 @@ use egui::{
 use horizon_conversation::{AgentState, ComposerAction, Question};
 use horizon_core::{AgentProcessLife, CardNoticeTone, ModelChipState};
 
+use super::card_space::{
+    CardFrame, CardMeasure, keep_selected_choice_in_view, least_choice_height, show_card_body, show_card_choices,
+    show_card_note,
+};
 use super::model_picker::{ModelChipPaintOptions, paint_model_chip, parse_fallback_chip};
 use super::question_option::show_question_option;
 use super::tray_line::show_tray_count;
@@ -72,21 +76,25 @@ const HINT_MIN_WIDTH: f32 = 560.0;
 
 const QUESTION_RADIUS: u8 = 12;
 
-/// Render the question answer card above the composer when the agent is asking.
+/// Render the question answer card above the composer when the agent is
+/// asking. The tabs, the title, the buttons and the note keep their height.
+/// The question text and the choices scroll inside the heights of `card`.
 pub(super) fn show_question_card(
     ui: &mut Ui,
+    card: CardFrame<'_>,
     question: &Question,
     enabled: bool,
     card_notice: Option<(&str, CardNoticeTone)>,
     actions: &mut Vec<ComposerAction>,
-) {
+) -> CardMeasure {
+    let mut measure = CardMeasure::default();
     let frame = egui::Frame::new()
         .fill(theme::BG_ELEVATED())
         .stroke(Stroke::new(1.0, theme::BORDER_STRONG()))
         .corner_radius(CornerRadius::same(QUESTION_RADIUS))
         .inner_margin(Margin::same(12));
 
-    frame.show(ui, |ui| {
+    let card = frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 8.0;
 
@@ -94,38 +102,58 @@ pub(super) fn show_question_card(
             show_question_tabs(ui, question, enabled, actions);
         }
 
+        // The title stays on one line. A title that is too long ends with
+        // an ellipsis, and the pointer shows the full title.
         let title_job = egui::text::LayoutJob::single_section(
             question.title.clone(),
             typeface_format(&FontId::proportional(13.5), theme::FG(), Weight::Bold),
         );
-        ui.label(title_job);
+        ui.add(egui::Label::new(title_job).truncate());
 
-        if let Some(prompt) = &question.prompt
-            && !prompt.is_empty()
-        {
-            ui.label(RichText::new(prompt).size(12.5).color(theme::FG_SOFT()));
+        let has_prompt = question.prompt.as_deref().is_some_and(|prompt| !prompt.is_empty());
+        if has_prompt || !question.review.is_empty() {
+            measure.body = show_card_body(ui, card, |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                if let Some(prompt) = question.prompt.as_deref().filter(|prompt| !prompt.is_empty()) {
+                    ui.label(RichText::new(prompt).size(12.5).color(theme::FG_SOFT()));
+                }
+                for item in &question.review {
+                    ui.label(
+                        RichText::new(format!("{}: {}", item.question, item.answer))
+                            .size(12.0)
+                            .color(theme::FG_SOFT()),
+                    );
+                }
+            });
         }
 
-        for item in &question.review {
-            ui.label(
-                RichText::new(format!("{}: {}", item.question, item.answer))
-                    .size(12.0)
-                    .color(theme::FG_SOFT()),
-            );
-        }
-
-        for (index, option) in question.options.iter().enumerate() {
-            if show_question_option(
-                ui,
-                index,
-                &option.label,
-                option.description.as_deref(),
-                option.selected,
-                question.multi_select,
-                enabled,
-            ) {
-                actions.push(ComposerAction::AnswerQuestion { option: index });
-            }
+        if !question.options.is_empty() {
+            let selected = question.options.iter().position(|option| option.selected);
+            let mut choice_rects = Vec::with_capacity(question.options.len());
+            measure.choices = show_card_choices(ui, card, |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                for (index, option) in question.options.iter().enumerate() {
+                    let (clicked, rect) = show_question_option(
+                        ui,
+                        index,
+                        &option.label,
+                        option.description.as_deref(),
+                        option.selected,
+                        question.multi_select,
+                        enabled,
+                    );
+                    if clicked {
+                        actions.push(ComposerAction::AnswerQuestion { option: index });
+                    }
+                    if selected == Some(index) {
+                        keep_selected_choice_in_view(ui, card, selected, rect, &choice_rects);
+                    }
+                    choice_rects.push(rect);
+                }
+            });
+            measure.choice_least = least_choice_height(&choice_rects, selected);
+            measure.selected = selected;
+            measure.choice_rects = choice_rects;
         }
 
         if question.options.is_empty() {
@@ -144,15 +172,10 @@ pub(super) fn show_question_card(
             });
         }
 
-        if let Some((notice_text, tone)) = card_notice {
-            let notice_color = match tone {
-                CardNoticeTone::Subtle => theme::FG_DIM(),
-                CardNoticeTone::Body => theme::FG_SOFT(),
-                CardNoticeTone::Warning => theme::PALETTE_YELLOW(),
-            };
-            ui.label(RichText::new(notice_text).size(11.5).color(notice_color));
-        }
+        show_card_note(ui, &mut measure, card_notice, 11.5);
     });
+    measure.height = card.response.rect.height();
+    measure
 }
 
 fn show_question_tabs(ui: &mut Ui, question: &Question, enabled: bool, actions: &mut Vec<ComposerAction>) {

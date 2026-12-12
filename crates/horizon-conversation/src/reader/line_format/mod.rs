@@ -24,16 +24,17 @@ use crate::reader::live_status::{
 use crate::reader::permission::{
     extract_trailing_permission, is_prompt_option_line_in_list, strip_embedded_prompt_menus_for_kind,
 };
-use crate::reader::program_notices::strip_program_key_hint_plain_and_raw;
 use crate::reader::raw::{RawDocument, RawStatus};
 use crate::reader::stability::ReaderStability;
 use crate::reader::timing::{is_codex_timestamp_token, is_duration_token};
 use crate::reader::wrap::compute_wrap_info_with_min_width;
+use crate::reader::{OpenReply, ParseWindow};
 
 mod codex_rows;
 mod codex_tool_header;
+mod codex_tool_rows;
 
-use codex_tool_header::is_codex_styled_tool_header;
+use codex_tool_rows::codex_tool_header;
 
 const LINE_RESULT_CONTINUATION_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
 
@@ -62,12 +63,14 @@ pub(crate) fn read_with_stability_with_min_width(
     input: &TerminalLines,
     has_trailing_sentinel: bool,
     min_window_width: usize,
+    open_reply: Option<OpenReply>,
 ) -> (RawDocument, ReaderStability) {
     if input.lines.is_empty() {
         return (RawDocument::no_conversation_form(), ReaderStability::default());
     }
     let slice_start = input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
     let window_base = input.base_line.saturating_add(slice_start as u64);
+    let window = ParseWindow::new(window_base, open_reply);
     let terminal_slice: &[TerminalLine] = &input.lines[slice_start..];
     let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
 
@@ -123,9 +126,7 @@ pub(crate) fn read_with_stability_with_min_width(
         window_base,
         allow_col0_prose,
         min_window_width,
-        |lines, colors, on_answer| {
-            parse_line_format(terminal_slice, lines, body_end, window_base, kind, colors, on_answer)
-        },
+        |lines, colors, on_answer| parse_line_format(terminal_slice, lines, body_end, window, kind, colors, on_answer),
     );
     if codex_tail_busy
         && !body_out.ended_with_completed_marker
@@ -298,7 +299,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             return;
         }
         let is_wrapped = self.builder.active_prose_can_wrap() && self.builder.wrap().is_wrapped(idx);
-        if !is_wrapped && self.take_codex_boundary_row(plain_slice, idx, body_end, line_no) {
+        if !is_wrapped && self.take_codex_boundary_row(plain_slice, terminal_line, idx, body_end, line_no) {
             return;
         }
         if is_wrapped {
@@ -386,6 +387,9 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
         if !self.builder.active.as_ref().is_some_and(ActiveBlock::is_tool_or_result) {
             return false;
         }
+        if self.try_codex_tool_row(plain, terminal_line, line_no) {
+            return true;
+        }
         if matches!(self.builder.active, Some(ActiveBlock::Tool { closed: false, .. }))
             && parse_result_hook(plain).is_none()
         {
@@ -395,30 +399,21 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             return true;
         }
         if let Some(cut) = parse_result_hook(plain) {
-            let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, self.builder.is_dry_run());
-            let (clean_plain, clean_raw) =
-                strip_program_key_hint_plain_and_raw(plain_part, &raw_line, Some(terminal_line));
-            self.builder.append_result(clean_plain, &clean_raw, line_no);
+            self.append_result_row(&cut, plain, terminal_line, line_no);
             return true;
         }
         if self.kind == AgentKind::Grok
             && self.tool_has_rail
             && let Some(cut) = cut_line_prefix(plain, GROK_TOOL_RAIL_PREFIX)
         {
-            let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, self.builder.is_dry_run());
-            let (clean_plain, clean_raw) =
-                strip_program_key_hint_plain_and_raw(plain_part, &raw_line, Some(terminal_line));
-            self.builder.append_result(clean_plain, &clean_raw, line_no);
+            self.append_result_row(&cut, plain, terminal_line, line_no);
             return true;
         }
         if self.builder.active.as_ref().is_some_and(ActiveBlock::is_result)
             && (self.kind == AgentKind::Codex || (self.kind == AgentKind::Grok && plain.starts_with("  ")))
             && let Some(cut) = cut_line_prefix(plain, LINE_RESULT_CONTINUATION_PREFIX)
         {
-            let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, self.builder.is_dry_run());
-            let (clean_plain, clean_raw) =
-                strip_program_key_hint_plain_and_raw(plain_part, &raw_line, Some(terminal_line));
-            self.builder.append_result(clean_plain, &clean_raw, line_no);
+            self.append_result_row(&cut, plain, terminal_line, line_no);
             return true;
         }
         if self.kind != AgentKind::Codex {
@@ -562,7 +557,7 @@ fn parse_line_format(
     terminal_slice: &[TerminalLine],
     plain_slice: &[String],
     body_end: usize,
-    window_base: u64,
+    window: ParseWindow,
     kind: AgentKind,
     colors: &LayoutColors,
     on_answer: Option<&mut dyn FnMut(AnswerLine)>,
@@ -572,17 +567,9 @@ fn parse_line_format(
     let tail_live_status = line_format_live_status_index(kind, plain_slice, 0, body_end, ended_with_completed_marker);
     // The whole reader input counts: a long reply keeps its one marker far
     // above the tail (CONV-06).
-    let has_marker = (0..body_end).any(|idx| {
-        parse_line_person(
-            &plain_slice[idx],
-            &terminal_slice[idx],
-            plain_slice,
-            idx,
-            body_end,
-            kind,
-        )
-        .is_some()
-            || parse_line_bullet(
+    let has_marker = window.open_reply.is_some()
+        || (0..body_end).any(|idx| {
+            parse_line_person(
                 &plain_slice[idx],
                 &terminal_slice[idx],
                 plain_slice,
@@ -590,9 +577,18 @@ fn parse_line_format(
                 body_end,
                 kind,
             )
-            .is_some_and(|_| kind != AgentKind::Codex || !is_codex_model_change_notice(&plain_slice[idx]))
-            || (kind == AgentKind::Codex && tail_live_status == Some(idx))
-    });
+            .is_some()
+                || parse_line_bullet(
+                    &plain_slice[idx],
+                    &terminal_slice[idx],
+                    plain_slice,
+                    idx,
+                    body_end,
+                    kind,
+                )
+                .is_some_and(|_| kind != AgentKind::Codex || !is_codex_model_change_notice(&plain_slice[idx]))
+                || (kind == AgentKind::Codex && tail_live_status == Some(idx))
+        });
     if !has_marker {
         return LineFormatBodyOutput {
             doc: RawDocument::no_conversation_form(),
@@ -603,7 +599,11 @@ fn parse_line_format(
         };
     }
 
-    let body_start = find_line_format_body_start(kind, terminal_slice, plain_slice, body_end, tail_live_status);
+    let body_start = if window.open_reply.is_some() {
+        0
+    } else {
+        find_line_format_body_start(kind, terminal_slice, plain_slice, body_end, tail_live_status)
+    };
     let live_status_idx =
         line_format_live_status_index(kind, plain_slice, body_start, body_end, ended_with_completed_marker);
 
@@ -617,7 +617,10 @@ fn parse_line_format(
             })
     });
 
-    let mut state = LineFormatState::new(kind, window_base, colors, on_answer);
+    let mut state = LineFormatState::new(kind, window.base, colors, on_answer);
+    if let Some(open) = window.open_reply {
+        state.builder.continue_open_reply(open);
+    }
     for idx in body_start..body_end {
         if live_status_idx == Some(idx)
             && !state.builder.active.as_ref().is_some_and(ActiveBlock::is_in_fence)
@@ -700,7 +703,7 @@ fn is_codex_worked_timing_line(
         return false;
     }
     let Some(rest) = trimmed.strip_prefix("Worked for ") else {
-        return false;
+        return codex_rows::is_restored_clock_row(&plain_slice[idx]);
     };
     if let Some((duration, time_part)) = rest.split_once(" • ").or_else(|| rest.split_once(" · ")) {
         is_duration_token(trim_spaces(duration)) && is_codex_timestamp_token(trim_spaces(time_part))
@@ -838,18 +841,13 @@ fn parse_line_bullet(
                 has_rail: false,
             });
         }
-        if let Some((verb, arg)) = split_verb_arg(rest, AGENT_TOOL_VERBS, false) {
-            let has_result_hook = ((idx + 1)..body_end.min(idx + 3))
-                .find(|&j| !plain_slice[j].is_empty())
-                .is_some_and(|next| parse_result_hook(&plain_slice[next]).is_some());
-            if has_result_hook || is_codex_styled_tool_header(terminal_line, &verb, &arg) {
-                return Some(LineBullet {
-                    tool_name: Some(verb),
-                    text: arg,
-                    closed: true,
-                    has_rail: false,
-                });
-            }
+        if let Some((name, arg)) = codex_tool_header(rest, terminal_line, plain_slice, idx, body_end) {
+            return Some(LineBullet {
+                tool_name: Some(name),
+                text: arg,
+                closed: true,
+                has_rail: false,
+            });
         }
         return Some(LineBullet {
             tool_name: None,

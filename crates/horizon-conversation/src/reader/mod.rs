@@ -12,6 +12,7 @@ pub mod layout;
 pub mod line_format;
 pub(crate) mod live_status;
 pub mod model_info;
+pub(crate) mod open_reply;
 pub mod permission;
 pub(crate) mod program_notices;
 pub mod raw;
@@ -25,6 +26,7 @@ pub use input::{CellAttributes, ReaderLimits, StyleRun, TerminalCell, TerminalCo
 pub use input_field::{AgentInputField, extract_agent_input_field};
 pub use interrupt::{InterruptMarker, InterruptMarkerKind, extract_interrupt_marker};
 pub use model_info::{MAX_EFFORT_BYTES, MAX_MODEL_NAME_BYTES, ModelInfo, extract_model_info};
+pub(crate) use open_reply::{OpenReply, ParseWindow};
 pub use raw::{
     RawBlock, RawBlockContent, RawDocument, RawInlineRun, RawParagraph, RawParagraphRow, RawQuestionForm,
     RawQuestionOption, RawQuestionReview, RawQuestionState, RawQuestionTab, RawReviewAnswer, RawStatus,
@@ -53,25 +55,34 @@ pub(crate) fn read_with_stability_for_older_page(
     input: &TerminalLines,
     has_trailing_sentinel: bool,
 ) -> (RawDocument, ReaderStability) {
-    read_with_stability_with_min_width(kind, input, has_trailing_sentinel, 0)
+    read_with_stability_with_min_width(kind, input, has_trailing_sentinel, 0, None)
 }
 
 /// Same as [`read_with_stability_for_older_page`], applying a proved lower bound
 /// `min_window_width` on the enclosing window's maximum display width.
+///
+/// `open_reply` is the reply that continues from above the parse window. Only
+/// a caller that saw the marker of that reply in an earlier, contiguous build
+/// can supply it.
 #[must_use]
 pub(crate) fn read_with_stability_with_min_width(
     kind: AgentKind,
     input: &TerminalLines,
     has_trailing_sentinel: bool,
     min_window_width: usize,
+    open_reply: Option<OpenReply>,
 ) -> (RawDocument, ReaderStability) {
     match kind {
-        AgentKind::Claude => claude::read_with_stability_with_min_width(input, min_window_width),
-        AgentKind::Codex | AgentKind::Agy | AgentKind::Grok => {
-            line_format::read_with_stability_with_min_width(kind, input, has_trailing_sentinel, min_window_width)
-        }
+        AgentKind::Claude => claude::read_with_stability_with_min_width(input, min_window_width, open_reply),
+        AgentKind::Codex | AgentKind::Agy | AgentKind::Grok => line_format::read_with_stability_with_min_width(
+            kind,
+            input,
+            has_trailing_sentinel,
+            min_window_width,
+            open_reply,
+        ),
         AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi => {
-            boxed::read_with_stability_with_min_width(kind, input, min_window_width)
+            boxed::read_with_stability_with_min_width(kind, input, min_window_width, open_reply)
         }
     }
 }

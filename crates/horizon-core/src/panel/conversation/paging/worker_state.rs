@@ -67,6 +67,13 @@ pub(crate) struct LoadOlderPagePayload {
     pub(crate) raw_copy: OlderPageRawCopy,
 }
 
+/// The tail document of one build and what its builder knows about it.
+pub(crate) struct TailBuild {
+    pub(crate) document: Arc<ConversationDocument>,
+    /// The first block continues an agent reply from above the parse window.
+    pub(crate) reply_cut: bool,
+}
+
 /// Per-panel paged history state owned exclusively by the conversation worker
 /// thread.
 pub(crate) struct PanelPagedState {
@@ -82,7 +89,7 @@ pub(crate) struct PanelPagedState {
     pub(super) merged_tail_prefix: Vec<TerminalLine>,
     pub(super) merged_tail_prefix_hrows: Vec<u64>,
     pub(super) merged_tail_prefix_base: u64,
-    recent_slid_lines: VecDeque<(u64, TerminalLine, u64)>,
+    pub(super) recent_slid_lines: VecDeque<(u64, TerminalLine, u64)>,
     pub(super) min_surviving_hrow: u64,
     pub(super) total_hist_rows_pushed: u64,
     pub(super) reached_grid_top: bool,
@@ -94,6 +101,7 @@ pub(crate) struct PanelPagedState {
     last_clear_tail_seq: u64,
     pub(super) observed_clear_floor: Option<u64>,
     pub(super) last_keep_range: Option<LineRange>,
+    pub(super) reply_cut: bool,
     #[cfg(test)]
     op_hook: Option<WorkerThreadOpHook>,
 }
@@ -145,6 +153,7 @@ impl PanelPagedState {
             last_clear_tail_seq: 0,
             observed_clear_floor: None,
             last_keep_range: None,
+            reply_cut: false,
             #[cfg(test)]
             op_hook: None,
         }
@@ -171,8 +180,9 @@ impl PanelPagedState {
         request_seq: u64,
         max_older_pages: usize,
         extracted: ExtractedTerminalLines,
-        tail_doc: Arc<ConversationDocument>,
+        tail: TailBuild,
     ) -> Option<PagedTailOutcome> {
+        let tail_doc = tail.document;
         // R-a: never mutate worker state with a stale reset_epoch.
         if reset_epoch < self.reset_epoch {
             return None;
@@ -202,6 +212,7 @@ impl PanelPagedState {
         self.tail_revision = tail_doc.revision;
         self.last_tail_doc = Some(Arc::clone(&tail_doc));
         self.record_recent_slid_lines(&prev_raw_tail, &prev_raw_hrows);
+        self.hold_reply_cut(tail.reply_cut);
 
         if self.older_store.is_empty() && self.merged_tail_prefix.is_empty() {
             return Some(self.finish_tail_only_update(request_seq, tail_doc));
@@ -234,6 +245,7 @@ impl PanelPagedState {
             || page_load_epoch < self.page_load_epoch
             || self.last_tail_doc.is_none()
             || payload.after_tail_seq < self.last_clear_tail_seq
+            || self.reply_cut_blocks_older_history()
             || is_stale()
         {
             return empty_page_outcome(job_id, reset_epoch, page_load_epoch);

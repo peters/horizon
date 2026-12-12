@@ -3,6 +3,8 @@
 
 pub(crate) mod tables;
 
+mod prose_row;
+
 use std::collections::{HashMap, HashSet};
 
 use super::common::trim_spaces;
@@ -492,6 +494,7 @@ fn mark_code(
     let answer_indices: HashSet<usize> = answers.iter().filter(|a| !a.quoted).map(|a| a.index).collect();
 
     let mut run = CodeRunState::default();
+    let mut prose = prose_row::ProseGroups::default();
     let mut after_codex_hook_indent: Option<usize> = None;
 
     for i in 0..end {
@@ -562,6 +565,11 @@ fn mark_code(
         } else {
             None
         };
+        let is_below_code = run.last_idx().is_some_and(|prev| prev + 1 == i);
+        if prose.is_prose_row(i, &out, terminal_lines, is_below_code, wrap, prose_color) {
+            run.flush(&mut out, &mut in_code);
+            continue;
+        }
         run.push_indented(
             i,
             line_indent,

@@ -104,10 +104,52 @@ It has no dependency on the UI and does no I/O.
    The input is the last 2,000 lines of the terminal with their styles.
    A marker at any line of this input makes a conversation. Thus a long reply
    that has one marker at its start stays in Conversation view while it
-   streams. Known limit: when one reply has more than 2,000 lines with no new
-   marker, its marker leaves the input and the panel shows the terminal until
-   the next marker. A subsequent change will remove this limit in the paging
-   layer.
+   streams.
+
+   When one text reply of the agent has more than 2,000 lines, its marker
+   leaves the input. The document builder of the panel keeps a memory of that
+   reply: the line of its marker and the state of a fenced code block at each
+   of its lines. With this memory the reader gives the first lines of the
+   input to the same reply. The panel stays in Conversation view, the block
+   keeps the id of its marker, and an input that starts in a fenced code block
+   stays code.
+
+   The builder never continues a reply on a guess. It uses the memory only
+   when the first eight lines of the new input are equal to the same lines of
+   the last input. An agent program can remove rows below its last output,
+   for example a status row. The input then starts above the last input. The
+   builder continues the reply in this case only when the input starts at
+   most 256 lines above the last input, the first eight lines of the last
+   input are equal to the same lines of the new input, and the memory holds
+   the state of each line between the two starts. It drops the memory when the lines do not continue the last
+   input, when a clear command is in the input, when the terminal goes to the
+   alternate screen, when the terminal restarts or changes its width, and
+   when the worker starts again. Then the usual rule applies: lines with no
+   marker are not a conversation.
+
+   Limits of the continued reply:
+
+   - While the first block of the input is a continued reply, Conversation
+     view shows only the input. Older history does not load, because a page
+     above the input cannot name the lines of that reply. Older history loads
+     again when the rest of that reply has left the input. The module
+     `paging/reply_cut.rs` is the only place that holds this rule.
+   - A local panel shows no top status row during that time. A subsequent
+     change adds a line that names the Terminal view as the place of the
+     earlier part, on local panels and on away clients.
+   - Only a text reply of the agent continues. A tool block of more than
+     2,000 lines does not.
+   - A change of the panel width during a continued reply drops the memory,
+     and the panel shows the terminal until the next marker.
+   - When the agent stops and a new agent starts in the same terminal, the
+     lines continue the last input, and the memory stays. The rest of the old
+     reply stays one block with the id of the old marker, above the turns of
+     the new agent. No line of the old reply goes into a turn of the new
+     agent (`agent_restart_in_the_same_terminal_keeps_the_old_reply_out_of_the_new_turns`).
+   - When nearly 2,000 lines or more arrive between two updates, the new
+     input has no lines of the last input. The builder then drops the memory.
+   - The builder reads the full input at each update during that time. It
+     cannot join the new lines to the last document.
 2. **Each reader writes Markdown** (CommonMark with tables, fenced code and
    task lists). A character from the terminal that has a meaning in Markdown
    is written with an escape. A property test proves that plain text in gives
@@ -181,7 +223,18 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   takes at most 16 rows and must end with its closing marker; a start row
   that does not close stays as text. A row with these words in a reply or in
   a code block stays as text. A divider is not a reply: the outline and the
-  why strip do not count it. Codex also strips `esc again to
+  why strip do not count it. A restored conversation has three more rows of
+  the program (`CONV-120`). The row that ends a restored turn without a
+  duration holds only the time, dim, with an indent of two spaces, between
+  two empty rows (`3:00 PM`, `Dec 11 at 3:01 PM` or
+  `Jun 14, 2025 at 15:02`): the reader removes it, as it removes the
+  `Worked for <duration>` row. The row with exactly the text
+  `• <EXTERNAL SESSION IMPORTED>` gives the divider
+  `External session imported`. The row with exactly the text
+  `• Proposed Plan`, in bold and alone in its paragraph, gives the divider
+  `Proposed plan`, and the plan below it stays one reply. A paragraph of a
+  reply that has exactly one of these forms is not different from the row of
+  the program, so the reader handles it in the same way. Codex also strips `esc again to
   edit` footers, drops
   `Worked for <duration>` (including `<1s`, seconds, minutes and seconds, and
   hours, with or without a `•` or `·` 12-hour, 24-hour, or date-prefixed clock
@@ -190,7 +243,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   most 2 leading spaces), parses tool headers (`• Explored`, `• Ran`,
   `• Running`, `• Edited`) into tool rows when followed by a `└` result hook or
   when the tool verb alone is styled bold (keeping unbolded prose and all-bold
-  sentences as agent prose, and keeping `└` hooks out of code blocks), and
+  sentences as agent prose, and keeping `└` hooks out of code blocks), keeps
+  the rows of one tool call in that tool call (`CONV-107`), and
   recognizes live `esc to interrupt` footers strictly below the live composer
   footer boundary so draft text containing `esc to interrupt` never sets active
   working status. Stated limits: on an ambiguous half-drawn frame caught
@@ -204,6 +258,30 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   initializes the PTY environment with `alacritty_terminal::tty::setup_env()`,
   real Codex keeps `BOLD` and `DIM` vs `BOLD`-only even under `TERM=xterm` and
   `NO_COLOR=1`, and real Codex refuses `TERM=dumb`).
+  Codex shows one tool call as one cell, and the reader keeps the rows of the
+  cell in one tool call (`CONV-107`). A command of two or more lines has a
+  `  │ ` row for each later line; the reader adds each row to the argument of
+  the `Ran` or `Running` tool call as a new line. Codex uses the same row for
+  a command line that it wraps, so a wrapped command line also becomes a new
+  line. For a command header without the style of the program, the reader
+  reads at most 64 of these rows before it looks for the result hook; with
+  more rows, the header and its rows stay text of a reply. A file change has the header `• Added`, `• Edited` or `• Deleted`
+  with the change count `(+A -R)`. The header is a tool call when a diff row
+  (four spaces, a line number, then `+`, `-` or a space) or a `└` result hook
+  is directly below it, and the diff rows are the result of the tool call. A
+  change without lines (`(+0 -0)`) has no diff row; its header is a tool call
+  when the verb is bold in the default color and the count has a color. A
+  change of two or more files has a `  └ path (+a -r)` row for each file; each
+  of these rows stays in the same result. A web action is one row with a
+  label from the fixed set of the Codex web cell (`Browsing the web`,
+  `Searched the web`, `Searching the web`, `Opened`, `Opening`,
+  `Opened page`, `Opening page`, `Searched for`, `Searching for`,
+  `Searched page`, `Searching page`). The row is a tool call with the label
+  as its name only when it has the style of the program: the label is bold in
+  the default color, the text after it is not bold, and the space after the
+  bullet is not dim. The bullet of a reply is dim together with its space, so
+  a reply that starts with the same words, bold or not, stays a reply. A row
+  without styles is not read as a web action.
 - **Claude Code and boxed-format body.** Claude Code drops borders, empty
   prompts, collapsed thinking previews (italic muted previews ending with
   `(ctrl+o to expand)`, `∴` thinking previews, and standalone 2-space-indented
@@ -286,7 +364,13 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   turn that the earlier reader did not show. It parses both multi-question tab
   bars with check boxes and single-question `Ask · <topic>` headers (including
   `Type something else`) into typed question cards without leaking the topic
-  into the person bubble. When Claude Code shows its multi-question
+  into the person bubble. While an own answer is in the free-text row of a
+  question, Claude Code shows the typed text in place of the row label and
+  changes the footer to `enter to submit`. The reader keeps that screen a
+  question and does not read it as a confirmation, so the `Enter` that follows
+  the typed answer is sent
+  (`claude_own_answer_in_the_edit_row_stays_a_question_and_gets_its_enter`).
+  When Claude Code shows its multi-question
   `Ask <tabs> Submit` tab bar above a form with a `←/→ to switch` footer, the
   reader keeps the tab bar out of the person bubble and reads the tab titles (a
   title that ends with ` ✔` is answered), the active tab (identified by SGR
@@ -383,6 +467,35 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   not held. Stated limit: a prose line of fewer than three uncolored words with
   one inline span and no sentence stop, directly before a blank line and a
   code block, goes into that code block.
+- **A paragraph with a colored word is not code (`CONV-122`).** The agent
+  programs give inline code, links and file names a color. Thus the rows of a
+  normal paragraph can look like a syntax-colored code run, and the reader
+  showed two or more such rows as a code block. Before a row starts or joins
+  a code run, the reader examines its paragraph: the row and the wrapped rows
+  below it. The paragraph is prose when all of these are true: it has a
+  colored part, it has three or more uncolored words, no row has an uncolored
+  code sign, no row is colored as a whole, and its last row ends with an
+  uncolored sentence end. For a full stop, a question mark or an exclamation
+  mark, one color is sufficient, and two or more colors are accepted when the
+  first character of the paragraph is uncolored. For a colon, the first
+  character must be uncolored. Directly below a code row, the first character
+  must be uncolored in each case, because a command such as `echo` can end
+  with a full stop. The rows of a prose paragraph end an open code
+  run, so a sentence directly below code is not in the code block. The proof
+  is positive evidence of a sentence, not a word count alone: a shell command
+  with plain words, a diff row, a log line, a comment in code, a block
+  statement that ends with a colon and code with color on keywords only stay
+  code. The rule lives in `reader/layout/prose_row.rs`. Stated limits: (1) a
+  paragraph whose last row has no uncolored sentence end (it ends with a
+  colored word, a bracket or no stop) keeps the earlier behavior; (2) a
+  paragraph with two or more colors that starts with a colored word, and a
+  colon row that starts with a colored word, keep the earlier behavior,
+  because a log line has the same form; (3) a row of one color that starts
+  with a colored word, has three uncolored words and ends with a full stop is
+  prose when it is not directly below a code row, also when it is a log line; (4) while a reply streams, the rows of
+  an open paragraph can show as code until the row with the sentence end
+  arrives; (5) a sentence directly above code with no blank line between
+  them takes the first code row into its paragraph, as before.
 
 The first source is the terminal, because it works for each agent kind. A
 later source can be the transcript file of an agent, which is Markdown
@@ -1154,7 +1267,15 @@ The conversation view has a text field below the conversation.
   note. Opening or navigating the picker keeps the composer field's focus-height
   state steady without jumping and schedules zero idle repaints while open;
   pressing `Esc` or clicking outside closes the popup, returns keyboard focus to
-  the composer, keeps the draft, and writes zero PTY bytes. One pure total
+  the composer, keeps the draft, and writes zero PTY bytes. The picker and the
+  chip never disagree about the running model. When the chip names a model
+  that the model list does not hold, the first row of the picker shows that
+  name, is marked as the current model and has the text `Running now · not in
+  the list`; its selection closes the picker and writes zero PTY bytes. Only
+  when no model name is known does the picker show `Model not reported`, and
+  then no row is marked as the current model
+  (`running_model_outside_the_list_gets_the_first_row_marked_current`,
+  `no_model_name_shows_model_not_reported_and_no_current_row`). One pure total
   function in
   `horizon-core` (`decide_model_switch`) validates every choice over
   `(AgentKind, PanelAgentState, card_open, draft_present, requested model and
@@ -1233,9 +1354,9 @@ The conversation view has a text field below the conversation.
   the height of a card depends on the panel width.
 - A panel has no minimum height for Conversation view. When the panel body is
   too short for all parts, the parts give up height in one fixed order, the
-  space order. The choices of an open card and the action row with **Send**
-  never give up height, and Horizon draws no part outside the panel body. The
-  order is:
+  space order. The action row with **Send** never gives up height while the
+  composer is shown, the choices of an open card stay in view, and Horizon
+  draws no part outside the panel body. The order is:
   1. The message list, down to no height. Thus the composer area can use the
      full height of the body.
   2. The attachment tray. It becomes one line that states the number of
@@ -1245,8 +1366,58 @@ The conversation view has a text field below the conversation.
      body is still too short, the line of the tray goes away and the number
      of attachments moves into the action row.
   4. The body of an open card (the description and the command preview), down
-     to one line.
-  5. The choices of an open card. They scroll as one list.
+     to one line. The body scrolls inside the card.
+  5. The choices of an open card, down to one choice. They scroll as one list
+     with a scrollbar that is always visible while the list scrolls.
+
+  An open card has four parts. The title is one line: a title that is too
+  long ends with an ellipsis. The body and the choices are the two parts that
+  scroll. The buttons below the choices and the note of the card keep their
+  height. The rules for the two parts that scroll are:
+
+  - The scrollbar is drawn on top of the content and takes no width. Thus the
+    text does not wrap again when the scrollbar appears, and the height of the
+    card does not change because of the scrollbar.
+  - When a card opens, when the selection moves, and when the selected choice
+    gets a different size or place in the list (a different panel width wraps
+    the labels again), the list scrolls to the selected choice. Between these
+    events the person scrolls the list freely. The smallest list holds the
+    selected choice, or the first choice when no choice is selected.
+  - A card with other content starts at its first line: the scroll position
+    belongs to the content of the card.
+  - Permission cards and question cards follow the same rules.
+  - Each frame, the card records the content height and the visible height of
+    the two parts. The plan of the next frame reads these heights. In the
+    frame in which a card opens, no height is recorded, thus the card shows
+    its full content in that frame and the plan applies from the next frame.
+
+  The smallest card has its title, one line of its body and one choice. The
+  smallest composer has one draft line and the action row. A panel with the
+  minimum height does not hold these two together. In such a body, the open
+  card has the body alone:
+
+  - Horizon does not show the draft field, the tray or the action row. The
+    reason is that the card is the question that stops the agent, and each
+    of its choices must be readable and selectable.
+  - The card keeps its title. The card body and the choices get the height
+    that the composer used. If the body is still too short, the last line of
+    the card body gives up its height before the choices do.
+  - A question card shows the line `Make the panel taller to write an
+    answer`, because a written answer needs the field.
+  - The keys of the card act as with the composer in view: the option keys,
+    the arrow keys, `Enter` on an empty draft and `Escape`.
+  - A draft that is not in view cannot go to the agent and cannot change. A
+    key that sends the draft or changes it does nothing, and typed text is
+    not added. This is a limit: Horizon does not keep text that the person
+    types or a picture that the person pastes while the composer is not
+    shown. With text in the draft, the option keys stay off, as they are
+    with the composer in view, and the card says that a click on an option or
+    a taller panel is necessary.
+  - The draft and the staged files stay in the composer state, and the field
+    keeps the keyboard focus. When the card closes, or when the body holds
+    the two smallest forms again, the composer comes back with them.
+  - `plan_space` makes this decision also (`card_owns_body` in its result).
+    The minimum panel height does not change.
 
   Staged files always have a visible sign, because **Send** delivers them:
 
@@ -1281,10 +1452,8 @@ The conversation view has a text field below the conversation.
   One pure function, `plan_space` in
   `crates/horizon-ui/src/conversation_composer/space_order.rs`, makes this
   decision from the heights that the parts ask for. The painting code reads
-  its result and makes no decision of its own. In this change the tray and
-  the draft follow the plan. Steps 4 and 5 are in the function and its test
-  table, and the cards follow them in a subsequent change. Until then, an open
-  card keeps its full height. Consequence: the draft and the staged files stay
+  its result and makes no decision of its own. The tray, the draft, the card
+  body and the card choices follow the plan. Consequence: the draft and the staged files stay
   in the composer state while the tray is one line, so no content is lost
   when the panel becomes short.
 - When the field is empty, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent.
@@ -1479,6 +1648,12 @@ text.
    repaints. A `Refused` path is never re-checked unless panel roots change.
 4. A surface has one small drawer for each kind. An unknown kind shows the
    fallback: the file name and an **Open** control.
+
+**Open**, **Show in folder** and a link start the handler of the operating
+system through `horizon_core::open_url`. Horizon collects the exit status of
+that handler on a thread of its own, so an ended handler does not stay in the
+process table as a defunct process, and the caller does not wait for the
+opened program (`ended_opener_leaves_the_process_table`).
 
 The first kind is `image`. A later kind, for example a document page, adds a
 drawer and no new message type.
@@ -1705,6 +1880,19 @@ The feature has three levels of checks. Each requirement in
    (`single_keyword_first_line_before_a_blank_line_stays_in_the_code_card`,
    `single_keyword_first_line_joins_the_card_at_each_streamed_step`,
    `prose_row_with_an_inline_span_before_a_blank_line_stays_a_paragraph`).
+   A paragraph with colored words stays prose and real code stays code
+   (`sentences_with_one_colored_word_stay_prose`,
+   `sentences_with_links_stay_prose_and_keep_the_links`,
+   `code_does_not_take_the_sentences_after_a_blank_line`,
+   `sentence_directly_below_code_is_not_code`,
+   `sentence_rows_that_end_with_a_colon_stay_prose`,
+   `sentences_with_two_colors_and_a_plain_start_stay_prose`,
+   `wrapped_paragraph_with_a_colored_word_on_each_row_stays_prose`,
+   `comment_that_is_a_full_sentence_stays_in_the_code`,
+   `shell_commands_with_plain_words_stay_code`, `diff_rows_stay_code`,
+   `log_lines_stay_code`, `code_with_color_on_keywords_only_stays_code`,
+   `block_rows_that_end_with_a_colon_stay_code`,
+   `command_row_that_ends_with_a_full_stop_stays_in_its_code`).
    A Codex model change notice before the first turn gives no conversation
    and no reply block, and a notice after a turn stays in the transcript
    (`model_change_notice_alone_does_not_start_a_conversation`,
@@ -1725,6 +1913,22 @@ The feature has three levels of checks. Each requirement in
    streams through a real terminal grid stays a conversation at each update
    (`streamed_400_line_reply_after_one_marker_never_falls_back_to_terminal`,
    `streamed_reply_of_1900_lines_after_one_marker_never_falls_back_to_terminal`).
+   A reply of 2,600 lines stays a conversation after its marker leaves the
+   input, keeps the block id of its marker, and holds older history until it
+   leaves the input
+   (`reply_longer_than_the_reader_input_stays_a_conversation_with_its_marker_id`,
+   `older_history_loads_again_after_the_cut_reply_leaves_the_reader_input`,
+   `cut_inside_a_code_fence_keeps_the_rest_as_code`). A clear command, the
+   alternate screen, a new terminal stream and lines that do not continue the
+   last input end the continued reply (`clear_ends_the_continued_reply`,
+   `alternate_screen_ends_the_continued_reply`,
+   `new_stream_epoch_ends_the_continuation`,
+   `lines_that_do_not_continue_the_last_window_end_the_continuation`).
+   An input that starts a small number of lines above the last input
+   continues the reply, also in a fenced code block, and a larger step back
+   ends it (`window_that_moves_back_keeps_the_continuation`,
+   `window_that_moves_back_inside_a_code_fence_keeps_the_rest_as_code`,
+   `window_that_moves_back_more_than_the_limit_ends_the_continuation`).
    The two passes of 2,000 lines, with one marker and with no marker, stay in
    the time budget
    (`full_input_single_marker_and_no_marker_passes_meet_timing_budget`).
@@ -1802,6 +2006,65 @@ Space order of a short panel (`CONV-99`):
   a plan with one draft line and no negative height. Check: the last rows of
   the table in `parts_give_up_height_in_the_space_order`.
 - Real window: `CV-32b` in
+  [the conversation view procedure](../testing/procedures/conversation-view.md).
+
+Cards in a short panel (`CONV-110`):
+
+- Normal case: with a permission card that has a command of twelve lines and
+  two long choices, in a body of 420 points at the widths 380, 440 and 520
+  points and at text size 100 % and 200 %, the card, the action row and
+  **Send** are inside the body. Check:
+  `conversation_composer::tests::card_space::permission_card_and_action_row_stay_inside_a_short_body`.
+- Normal case: the same is true for a question card with a long question
+  text and six choices. Check:
+  `conversation_composer::tests::card_space::question_card_and_action_row_stay_inside_a_short_body`.
+- Normal case: in a body of 138 points, which is the body of a panel with
+  the minimum height, the card has the body alone: no draft field, no action
+  row and no **Send**, the choices show inside the body, and the reserved
+  height and the painted height agree. Checks:
+  `conversation_composer::tests::card_space::permission_card_has_the_smallest_body_alone`,
+  `conversation_composer::tests::card_space::question_card_has_the_smallest_body_alone`.
+- Normal case: the planner gives the body to the card one point below the
+  sum of the two smallest forms, and the card parts give up height in order.
+  Check:
+  `conversation_composer::tests::space_order::card_has_the_body_alone_below_the_smallest_card_and_composer`.
+- Normal case: an option key answers a card that has the body alone. Check:
+  `conversation_composer::tests::card_space::option_key_answers_a_card_that_has_the_body_alone`.
+- Normal case: after the body becomes tall again, the composer is in the
+  body with the same draft and with keyboard focus. Check:
+  `conversation_composer::tests::card_space::composer_returns_with_its_draft_when_the_body_is_tall_again`.
+- Edge: the card closes in a body of the minimum height. The first frame
+  without the card shows the composer, and `Enter` in that frame sends the
+  draft. Check:
+  `conversation_composer::tests::card_space::composer_returns_in_the_frame_in_which_the_card_closes`.
+- Normal case: the card body scrolls, one full choice stays visible, and the
+  choices scroll only after the body is one line. Check:
+  `conversation_composer::tests::card_space::card_body_gives_up_height_before_the_choices_and_both_scroll_inside`.
+- Boundary case: with the third choice selected, that choice is in the visible
+  part of the list. Check:
+  `conversation_composer::tests::card_space::selected_choice_is_in_view_when_the_choices_scroll`.
+- Boundary case: after the panel width changes, the selected choice is in
+  the visible part of the list again. Check:
+  `conversation_composer::tests::card_space::selected_choice_stays_in_view_when_the_card_width_changes`.
+- Boundary case: at each body height from 120 to 460 points in steps of 10,
+  the card is inside the body, with or without the composer. Check:
+  `conversation_composer::tests::card_space::card_never_leaves_the_body_at_any_height`.
+- Boundary case: without an open card, the planner never hides the composer.
+  Check:
+  `conversation_composer::tests::space_order::surface_without_a_card_never_hides_the_composer`.
+- Failure case: with a draft that is not in view, typed text, `Enter`,
+  `ArrowUp` and `Backspace` give no action and do not change the draft.
+  Check:
+  `conversation_composer::tests::card_space::hidden_draft_is_not_sent_and_does_not_change`.
+- Boundary case: in a body of 900 points, the two parts show their full
+  content and do not scroll. Check:
+  `conversation_composer::tests::card_space::card_shows_its_full_content_in_a_tall_body`.
+- Failure case: the height that the plan reserves and the height that the
+  card paints agree after the card settles, and the form of the surface is
+  the same in the next frame, thus the card does not change its height from
+  frame to frame. Check:
+  `conversation_composer::tests::card_space::card_height_is_stable_after_it_settles`.
+- Real window: `CV-115` in
   [the conversation view procedure](../testing/procedures/conversation-view.md).
 
 The reading position has this invariant: after a restart that kept the agent
