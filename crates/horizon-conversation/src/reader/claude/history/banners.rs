@@ -35,6 +35,7 @@ use crate::reader::common::{LocalCommandEcho, classify_local_command_echo, is_ba
 use crate::reader::input::{TerminalColor, TerminalLine};
 use crate::reader::layout::collapsed_tool;
 
+use super::local_actions::prepare_local_actions;
 use super::local_commands::{
     hide_proved_claude_local_command_echoes, is_proved_claude_local_command_echo, is_proved_claude_person_prompt_line,
     strip_orphaned_local_command_results,
@@ -65,6 +66,8 @@ const MAX_CONTIGUOUS_BANNER_ROWS: usize = 12;
 /// Result of pre-scanning Claude Code session chrome and `/clear` / `/compact`
 /// boundaries over `plain_slice[..body_end]`.
 pub(crate) struct ClaudeHistoryPrepass {
+    /// Command rows that start a shell call of the person.
+    pub(super) shell_rows: Vec<usize>,
     /// If `/clear` followed a redrawn startup banner, the index of that
     /// `❯ /clear` line. Lines before it belong to the cleared session.
     pub clear_divider_idx: Option<usize>,
@@ -115,13 +118,23 @@ pub(crate) struct ClaudeHistoryPrepass {
     /// only by blank lines through `body_end`, so a future proved `❯` prompt
     /// could trigger stripping and redraw-seam marking.
     pub pending_start_notice_start: Option<usize>,
-    /// Whether the first non-empty line of the body slice is a local slash
-    /// command echo (meaning a tail splice at this line could miss an active
+    /// Whether the first non-empty line of the body slice is a local action
+    /// echo (meaning a tail splice at this line could miss an active
     /// `in_tool_call` state from before the slice).
     pub starts_with_local_command_echo: bool,
 }
 
 impl ClaudeHistoryPrepass {
+    /// Stop the startup banner scan at markers that only the prepass can prove.
+    pub(crate) fn first_body_marker(&self) -> Option<usize> {
+        self.compacted_divider_indices
+            .first()
+            .into_iter()
+            .chain(self.shell_rows.first())
+            .copied()
+            .min()
+    }
+
     #[must_use]
     pub(crate) fn is_compacted_divider(&self, idx: usize) -> bool {
         self.compacted_divider_indices.binary_search(&idx).is_ok()
@@ -223,13 +236,17 @@ pub(crate) fn preprocess_claude_history(
     // an ANSI-proved result row cut at the very top of the parse window is not
     // misclassified as a mid-body Ink redraw orphan.
     let first_non_empty_before_echo_hide = (start..body_end).find(|&j| !trim_spaces(&plain_slice[j]).is_empty());
-    let starts_with_local_command_echo =
-        first_non_empty_before_echo_hide.is_some_and(|j| classify_local_command_echo(&plain_slice[j]).is_some());
+    let starts_with_local_command_echo = first_non_empty_before_echo_hide.is_some_and(|j| {
+        classify_local_command_echo(&plain_slice[j]).is_some()
+            || matches!(
+                positions.at(j),
+                ClaudeLinePosition::LocalControl | ClaudeLinePosition::ShellCommand
+            )
+    });
+    let shell_rows = prepare_local_actions(plain_slice, positions, start, body_end);
 
-    // Hide paired local command echoes + their immediate result rows first
-    // using the full recorded Claude ANSI style signature. Paired echoes are
-    // ordinary conversation flow and never mark a redraw seam; plain (unstyled)
-    // recordings are left untouched.
+    // The remaining overlay commands require the recorded ANSI style.
+    // A paired echo does not mark a redraw seam.
     let pending_local_command_start =
         hide_proved_claude_local_command_echoes(plain_slice, terminal_slice, positions, start, body_end);
 
@@ -254,6 +271,7 @@ pub(crate) fn preprocess_claude_history(
         .collect();
 
     ClaudeHistoryPrepass {
+        shell_rows,
         clear_divider_idx,
         compacted_divider_indices,
         redrawn_banner_starts,

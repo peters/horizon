@@ -715,11 +715,11 @@ impl ClaudeParserState {
             self.skip_compacted_saved_path = true;
             return;
         }
-        let allow_completed_status = !in_fence;
         let is_live_status_row = ctx.live_status_span.as_ref().is_some_and(|span| span.start == idx);
         let allow_live_status = !in_fence
             && (is_live_status_row || !matches!(self.active, Some(ActiveBlock::Prose { is_person: false, .. })));
-        let detected = detect_marker_at(plain, !in_fence, allow_completed_status, allow_live_status).filter(|marker| {
+        let detected = ctx.prepass.body_marker(idx, plain, in_fence, allow_live_status);
+        let detected = detected.filter(|marker| {
             !matches!(marker, ClaudeMarker::Person(_))
                 || (!is_styled_unshaded_claude_live_draft(plain, terminal_line)
                     && !is_prompt_option_line_in_list(ctx.plain_slice, idx, ctx.body_end, &['❯']))
@@ -778,9 +778,10 @@ fn parse_claude_body(
     let window_base = window.base;
     // The whole reader input counts: a long reply keeps its one marker far
     // above the tail (CONV-06).
+    let first_body_marker = prepass.first_body_marker();
     let found_marker = window.open_reply.is_some()
         || prepass.clear_divider_idx.is_some()
-        || !prepass.compacted_divider_indices.is_empty()
+        || first_body_marker.is_some()
         || prepass.fallback_compact_divider_idx.is_some()
         || trailing_question.is_some()
         || (0..body_end).any(|i| {
@@ -808,9 +809,8 @@ fn parse_claude_body(
     } else if window.open_reply.is_some() {
         0
     } else {
-        let first_compacted = prepass.compacted_divider_indices.first().copied();
         let leading = skip_leading_banner(plain_slice, body_end, |line| detect_marker(line, false).is_some());
-        first_compacted.map_or(leading, |idx| leading.min(idx))
+        first_body_marker.map_or(leading, |idx| leading.min(idx))
     };
     let blank_marker_idx = find_blank_marker_index(plain_slice, body_start, body_end);
     let has_early_option_lookback = detect_early_option_lookback(plain_slice, body_start, body_end);

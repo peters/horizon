@@ -116,8 +116,9 @@
 //!
 //! # Limits
 //!
-//! - Plain (unstyled) recordings without ANSI cell attributes never fire local
-//!   command hiding or orphan stripping.
+//! - This overlay table and orphan cleanup require ANSI cell attributes.
+//!   The separate rules for local actions in plain recordings are in
+//!   `local_actions` (CONV-114).
 //! - The proof relies on the layout of the program: Claude Code indents each
 //!   row of tool output (`  ⎿ \u{00A0}` / 5 spaces) and each continuation row
 //!   of an answer (2 spaces). A tool can print SGR with a background colour,
@@ -134,6 +135,7 @@
 //! - Paired local command echoes are ordinary flow and never mark a redraw seam.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use crate::reader::common::{LocalCommandEcho, classify_local_command_echo, parse_status, trim_spaces};
 use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine};
@@ -248,31 +250,15 @@ fn classify_claude_local_command_result_kind(body: &str) -> ProvedLocalCommandRe
     }
 }
 
-/// Return `true` when `plain` + `terminal_line` match a recorded Claude Code
-/// local-command result row directly below a proved command echo row.
-///
-/// Requires `has_ansi()`, exact `"  ⎿ \u{00A0}"` prefix, muted `⎿` at byte 2
-/// with default background and no bold/italic, and non-empty body on default
-/// background. The value's foreground colour is intentionally unconstrained so
-/// plain-foreground results (`/effort` `Cancelled` / `Set effort level to ...`,
-/// `/config`, `/status`) and accented results (`/model`) share one proof.
+/// The caller checks the hook padding. The hook is muted and the body has
+/// a default background. The body foreground can include model accents.
 #[must_use]
-fn is_proved_paired_local_command_result(plain: &str, terminal_line: &TerminalLine) -> bool {
-    if !terminal_line.has_ansi() {
-        return false;
-    }
-    let Some(body) = plain.strip_prefix(CLAUDE_LOCAL_HOOK_PREFIX) else {
-        return false;
-    };
-    if trim_spaces(body).is_empty() {
-        return false;
-    }
-    if !has_proved_muted_hook_glyph(terminal_line) {
-        return false;
-    }
-    all_visible_runs_match(terminal_line, CLAUDE_LOCAL_HOOK_PREFIX.len(), plain.len(), |run| {
-        run.bg == TerminalColor::DefaultBackground
-    })
+pub(super) fn has_control_result_style(line: &TerminalLine, body: Range<usize>) -> bool {
+    line.has_ansi()
+        && has_proved_muted_hook_glyph(line)
+        && all_visible_runs_match(line, body.start, body.end, |run| {
+            run.bg == TerminalColor::DefaultBackground
+        })
 }
 
 /// Prove a Claude Code local command echo at `echo_row` paired with its
@@ -311,10 +297,13 @@ pub(crate) fn prove_claude_local_command_pair<'a>(
     let result_term = &terminal_slice[result_row];
 
     let first_body = if require_ansi {
-        if !is_proved_paired_local_command_result(result_plain, result_term) {
+        let body = result_plain.strip_prefix(CLAUDE_LOCAL_HOOK_PREFIX)?;
+        if trim_spaces(body).is_empty()
+            || !has_control_result_style(result_term, CLAUDE_LOCAL_HOOK_PREFIX.len()..result_plain.len())
+        {
             return None;
         }
-        result_plain.strip_prefix(CLAUDE_LOCAL_HOOK_PREFIX)?
+        body
     } else {
         let body = trim_spaces(result_plain.strip_prefix("  ⎿ ")?);
         if body.is_empty() {

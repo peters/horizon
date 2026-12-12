@@ -166,6 +166,8 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
         if let Some(positions) = &claude_positions {
             match positions.at(idx) {
                 ClaudeLinePosition::CodeFence
+                | ClaudeLinePosition::LocalControl
+                | ClaudeLinePosition::ShellCommand
                 | ClaudeLinePosition::ToolCallOrResult
                 | ClaudeLinePosition::PersonMessage => {
                     claude_banner_preamble_end = None;

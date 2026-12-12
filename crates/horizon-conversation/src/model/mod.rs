@@ -175,6 +175,9 @@ pub enum BlockBody {
 /// notices emitted by agent programs.
 pub const BACKGROUND_NOTICE_TOOL_NAME: &str = "Background";
 
+/// A shell command the person ran directly from the Claude Code prompt.
+pub(crate) const PERSON_SHELL_TOOL_NAME: &str = "Shell (you)";
+
 /// One tool invocation inside a [`BlockBody::ToolRun`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCall {
