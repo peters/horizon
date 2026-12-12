@@ -1005,7 +1005,10 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-41** Scroll a conversation with 30 images. Result: no frame above the
   frame budget in the trace, and the texture memory stays below the budget.
 - **CV-42** Ask the agent to name a file of a kind without a drawer. Result: a
-  chip shows the file name and **Open**.
+  chip shows the file name and **Open**. Click **Open** three times on Linux,
+  wait until each opened program started, then run
+  `ps -o pid,stat,comm --ppid <Horizon PID>`. Result: no line has the state
+  `Z`.
 - **CV-43** Make the agent print a Markdown image with an `https` address.
   Record the network of the candidate (`ss -tnp` before and after, or the
   fixture network namespace with no route). Result: no request to that

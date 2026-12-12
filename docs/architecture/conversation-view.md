@@ -1305,6 +1305,12 @@ text.
 4. A surface has one small drawer for each kind. An unknown kind shows the
    fallback: the file name and an **Open** control.
 
+**Open**, **Show in folder** and a link start the handler of the operating
+system through `horizon_core::open_url`. Horizon collects the exit status of
+that handler on a thread of its own, so an ended handler does not stay in the
+process table as a defunct process, and the caller does not wait for the
+opened program (`ended_opener_leaves_the_process_table`).
+
 The first kind is `image`. A later kind, for example a document page, adds a
 drawer and no new message type.
 
