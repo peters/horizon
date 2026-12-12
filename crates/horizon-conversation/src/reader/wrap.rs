@@ -142,10 +142,10 @@ fn quote_rail_prefix(trimmed: &str) -> Option<(QuoteRail, &str)> {
     None
 }
 
-/// Display width of a leading list marker (`- `, `• `, `◦ `, or `<digits>. `),
+/// Display width of a leading bullet, painted checkbox or number,
 /// if `body` starts a list item.
-fn list_marker_display_width(body: &str) -> Option<usize> {
-    for prefix in ["- ", "• ", "◦ "] {
+pub(super) fn list_marker_display_width(body: &str) -> Option<usize> {
+    for prefix in ["- ", "• ", "◦ ", "☑ ", "☐ "] {
         if body.starts_with(prefix) {
             return Some(str_display_width(prefix));
         }

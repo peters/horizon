@@ -23,6 +23,13 @@ pub(crate) fn ensure_code_mark(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Only text that entered a paragraph can supply a list marker column.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ProsePosition {
+    paragraphs: usize,
+    bytes: usize,
+}
+
 /// Callback receiving cleaned non-person prose lines during dry-run layout passes.
 pub(crate) type ContinuationSink<'a> = &'a mut dyn FnMut(&str, bool);
 
@@ -252,6 +259,54 @@ impl ActiveBlock {
         *last_len = text.chars().count();
     }
 
+    pub(super) fn prepare_list_row(&mut self, plain: &str) -> Option<ProsePosition> {
+        let Self::Prose {
+            is_person: false,
+            paragraphs,
+            new_para,
+            in_fence: None,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        // A blank line can separate two items in one list. Keep the parent
+        // column only when an indented marker follows another list row.
+        if *new_para
+            && let Some(last) = paragraphs.last()
+            && last.continues_list(plain)
+        {
+            *new_para = false;
+        }
+        self.prose_position()
+    }
+
+    fn prose_position(&self) -> Option<ProsePosition> {
+        let Self::Prose { paragraphs, .. } = self else {
+            return None;
+        };
+        Some(ProsePosition {
+            paragraphs: paragraphs.len(),
+            bytes: paragraphs.last()?.text.len(),
+        })
+    }
+
+    pub(super) fn record_list_indent(&mut self, plain: &str, before: Option<ProsePosition>) {
+        if self.prose_position() == before {
+            return;
+        }
+        if let Self::Prose {
+            is_person: false,
+            paragraphs,
+            in_fence: None,
+            ..
+        } = self
+            && let Some(last) = paragraphs.last_mut()
+        {
+            last.record_list_indent(plain);
+        }
+    }
+
     pub fn append_continuation(
         &mut self,
         plain: &str,
@@ -284,6 +339,8 @@ impl ActiveBlock {
                     sink(trimmed, quoted);
                 }
                 let line_for_para = if on_answer.is_none() { Some(terminal_line) } else { None };
+                let record = !in_fence && !quoted && !is_wrapped && line_for_para.is_some();
+                let before = if record { self.prepare_list_row(plain) } else { None };
                 self.append_prose(
                     trimmed,
                     line_for_para,
@@ -292,6 +349,9 @@ impl ActiveBlock {
                     colors.reference(index, quoted),
                     colors.linked_tables.get(&index),
                 );
+                if record {
+                    self.record_list_indent(plain, before);
+                }
             }
             Self::PreMarker(lines) => {
                 if lines.len() < ReaderLimits::MAX_PARAGRAPHS_PER_BLOCK {

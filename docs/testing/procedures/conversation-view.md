@@ -687,6 +687,20 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: all tests pass, including all five state words, drop order at 476,
      380, and 300 points, contrast ratios in both themes, keyboard order, ten
      steps scroll, and zero idle layout rebuilds or repaint requests.
+- **CV-128** Open a Conversation panel on the home. Ask the agent to
+  `Make a list. Put Fruit and Bread at the top level. Put Apples under
+  Fruit and Pears under Apples. After a blank line put Lemons at the
+  same level as Apples. Add a numbered list with a checked task inside
+  the first item. End with a sentence outside the lists.`
+  In **Terminal**, check that each inner marker is at least two spaces
+  to the right of its parent. In **Conversation**, check that Fruit and
+  Bread start at the same column. Apples starts to the right of Fruit.
+  Pears starts to the right of Apples. Lemons lines up with Apples.
+  The checked task is under the first numbered item. The last sentence
+  is outside the list. Use **Find** for
+  `Pears` and copy the item text. Check the match and the clipboard.
+  Narrow the panel. A wrapped row stays in its item. Repeat on the
+  paired away panel. Do the check with Claude Code and Codex.
 - **CV-82** Open the conversation gallery at view width 936 points in dark and
   light themes and scroll to the emphasis block. Result: emphasised prose words,
   bold emphasised words, emphasised links, and emphasised words in headings,

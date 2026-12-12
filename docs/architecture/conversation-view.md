@@ -519,6 +519,24 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   completely unstyled plain text across a terminal resize to a wider width with
   no padded prompt band, a narrow earlier turn uses the window maximum width
   (ordinary Horizon panels always carry ANSI styling and prompt bands).
+- **Lists inside a reply (`CONV-123`).** For Claude Code and Codex, first
+  apply the wrap rule above. Keep the column of each separate list marker
+  after the two spaces at the left of the reply. Count spaces only.
+  Store the column with the start of the row in the paragraph. This keeps
+  the text and the positions of links and styles unchanged.
+  The first marker sets the outer level. A move of at least two spaces
+  to the right opens one level, even when the marker changes from a
+  number to a bullet or a task. A blank row before an indented marker
+  keeps the list open if the last line was a list item. A program can
+  draw a task as `☑` or `☐` without a bullet. Treat that box as a task
+  only on an indented row after a list item. A box alone stays text.
+  One space keeps the current level.
+  A move to the left returns to the nearest earlier column at or to the
+  left of the marker. A marker to the left of the first column sets a
+  new outer column. Each level keeps its column until the list leaves
+  that level. At `DocumentLimits::MAX_NESTING_DEPTH`, keep deeper items
+  in the last list. Preserve a new starting number there. A marker that
+  meets the wrap test stays text in the current item.
 - A syntax-colored code run can start at an indented line that has one code
   color and fewer than three uncolored words, for example `import math` with
   only `import` in color. Such a line is not code evidence by itself. When
@@ -2053,6 +2071,13 @@ appear as an answer and then as one centered divider before the new turn.
 A label at the byte limit wraps without truncation. The receiver tests
 in [Device Sync](device-sync.md#divider-on-a-mirrored-panel) check that the
 old request stays out of **Why** even if it is in the document.
+
+For `CONV-123`, run
+`cargo test -p horizon-conversation --test list_depth` and
+[CV-128](../testing/procedures/conversation-view.md). Check the same reply
+on the home and on the away device. The tests cover mixed marker types,
+links, wrapped text, a first marker farther to the right than the next,
+and the limits on depth and item count.
 
 For CONV-127, replay the Codex frames in
 [CV-132](../testing/procedures/conversation-view.md). Both desktops show

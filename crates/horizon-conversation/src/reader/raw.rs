@@ -10,7 +10,7 @@ use super::input::{
     CellAttributes, ReaderLimits, StyleRun, TerminalColor, TerminalLine, clamp_utf8, find_line_runs, opt_arc_eq,
 };
 use super::layout::{CODE_MARK, QUOTE_BAR, preferred_prose_color, prose_word_starts_runs};
-use super::wrap::is_pipe_table_row;
+use super::wrap::{is_pipe_table_row, list_marker_display_width};
 
 /// Raw conversation document emitted by a terminal reader pass.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -115,6 +115,7 @@ pub struct RawParagraph {
     prose_color: Option<TerminalColor>,
     spans: Vec<ParagraphSpan>,
     code_tokens: Vec<CodeToken>,
+    list_indents: Vec<(usize, usize)>,
 }
 
 impl RawParagraph {
@@ -127,6 +128,7 @@ impl RawParagraph {
             prose_color: None,
             spans: Vec::new(),
             code_tokens: Vec::new(),
+            list_indents: Vec::new(),
         }
     }
 
@@ -187,6 +189,7 @@ impl RawParagraph {
             prose_color: initial_prose,
             spans: Vec::new(),
             code_tokens: Vec::new(),
+            list_indents: Vec::new(),
         };
 
         let Some(line) = terminal_line else {
@@ -319,6 +322,61 @@ impl RawParagraph {
     #[must_use]
     pub(crate) fn code_tokens(&self) -> &[CodeToken] {
         &self.code_tokens
+    }
+
+    fn indented_marker(plain: &str) -> Option<(usize, &str)> {
+        let row = plain.strip_prefix("  ")?;
+        let body = row.trim_start_matches(' ');
+        let indent = row.len() - body.len();
+        if indent == 0 || !is_list_marker(body) {
+            return None;
+        }
+        Some((indent, body.trim_end()))
+    }
+
+    pub(super) fn continues_list(&self, plain: &str) -> bool {
+        let Some((_, text)) = Self::indented_marker(plain) else {
+            return false;
+        };
+        !self.text.starts_with([CODE_MARK, QUOTE_BAR])
+            && self.text.len() + 1 + text.len() <= ReaderLimits::MAX_TEXT_BYTES
+            && self.text.rsplit('\n').next().is_some_and(is_list_marker)
+    }
+
+    /// Keep terminal columns separate from the trimmed text used for styled
+    /// spans and wrapping. Only a complete, separate list row has a column.
+    pub(crate) fn record_list_indent(&mut self, plain: &str) {
+        let Some((indent, text)) = Self::indented_marker(plain) else {
+            return;
+        };
+        let Some(prefix) = self.text.strip_suffix(text) else {
+            return;
+        };
+        let start = prefix.len();
+        if self.list_indents.len() >= ReaderLimits::MAX_PARAGRAPHS_PER_BLOCK
+            || self.list_indents.last().is_some_and(|&(offset, _)| offset >= start)
+        {
+            return;
+        }
+        let painted = text.starts_with(['☑', '☐']);
+        if painted && !prefix.trim_end().rsplit('\n').next().is_some_and(is_list_marker) {
+            return;
+        }
+        if !prefix.is_empty() && !prefix.ends_with('\n') {
+            // A painted checkbox can reach prose with a single joining space.
+            // Replace just that separator, leaving all span offsets intact.
+            if !painted || !prefix.ends_with(' ') {
+                return;
+            }
+            self.text.replace_range(start - 1..start, "\n");
+        }
+        self.list_indents.push((start, indent));
+    }
+
+    pub(crate) fn list_indent(&self, line_start: usize) -> usize {
+        self.list_indents
+            .binary_search_by_key(&line_start, |&(offset, _)| offset)
+            .map_or(0, |index| self.list_indents[index].1)
     }
 
     /// Append another paragraph onto this one with `separator` between them.
@@ -582,6 +640,10 @@ fn find_double_star(chars: &[char], from: usize) -> Option<usize> {
         return None;
     }
     (from..chars.len() - 1).find(|&idx| chars[idx] == '*' && chars[idx + 1] == '*')
+}
+
+fn is_list_marker(text: &str) -> bool {
+    list_marker_display_width(text).is_some()
 }
 
 /// Extract a leading bullet or numbered list marker from a line.
