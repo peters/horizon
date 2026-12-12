@@ -113,7 +113,7 @@ fn shows(texts: &[String], part: &str) -> bool {
 }
 
 /// A drop of `names` on `panel` whose reader thread sent nothing yet.
-fn job(app: &HorizonApp, panel: PanelId, names: &[(&str, u64)]) -> UploadJob {
+pub(super) fn job(app: &HorizonApp, panel: PanelId, names: &[(&str, u64)]) -> UploadJob {
     let (_tx, files) = std::sync::mpsc::sync_channel(1);
     UploadJob {
         panel_id: panel,
@@ -131,6 +131,7 @@ fn job(app: &HorizonApp, panel: PanelId, names: &[(&str, u64)]) -> UploadJob {
         sending: None,
         saved: Vec::new(),
         original_paste: None,
+        composer_asset: None,
         since: Instant::now(),
     }
 }

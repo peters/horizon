@@ -732,7 +732,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   than 1 second, and after 10 seconds the panel with the 9 files shows the
   inline message `cannot read attachment`.
 - **CV-33** Send `What is in these files?` with the three files. Result: the
-  agent reads each file.
+  agent reads each file. On an away mirror panel, each tile first shows the
+  progress of its upload to the home and **Send** waits for it. Result: the
+  agent on the home reads each file from a path on the home, and the
+  Terminal view shows no path of the away desktop
+  ([FDROP-07](sync-mirror-file-drop.md)).
 - **CV-34** Type `/`. Result: the command list of the agent opens. Choose one
   command. Result: the agent gets it.
 - **CV-35** Run this procedure in Claude Code and in Codex, in dark and light themes:
