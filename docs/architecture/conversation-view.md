@@ -311,6 +311,17 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   completely unstyled plain text across a terminal resize to a wider width with
   no padded prompt band, a narrow earlier turn uses the window maximum width
   (ordinary Horizon panels always carry ANSI styling and prompt bands).
+- A syntax-colored code run can start at an indented line that has one code
+  color and fewer than three uncolored words, for example `import math` with
+  only `import` in color. Such a line is not code evidence by itself. When
+  blank lines follow it, the reader holds the line and the blank lines until
+  the next line. If that line has code evidence, the first line and the blank
+  lines go into the same code block, and **Copy** gives the full example. If
+  not, the first line stays prose. A line that ends with an uncolored sentence
+  stop or colon, or that has three or more uncolored words, is prose and is
+  not held. Stated limit: a prose line of fewer than three uncolored words with
+  one inline span and no sentence stop, directly before a blank line and a
+  code block, goes into that code block.
 
 The first source is the terminal, because it works for each agent kind. A
 later source can be the transcript file of an agent, which is Markdown
@@ -1483,6 +1494,12 @@ The feature has three levels of checks. Each requirement in
 1. **Fixture tests.** The crate has recorded terminal text for each agent kind
    and the expected blocks for each file. The tests run in CI on Linux and
    macOS.
+   A code run keeps a first line that has one colored keyword before a blank
+   line, in one pass and at each streamed update, and prose before a blank
+   line stays outside the code block
+   (`single_keyword_first_line_before_a_blank_line_stays_in_the_code_card`,
+   `single_keyword_first_line_joins_the_card_at_each_streamed_step`,
+   `prose_row_with_an_inline_span_before_a_blank_line_stays_a_paragraph`).
 2. **Property and limit tests.** Random text keeps its content through the
    Markdown step. Input above each limit is cut and does not stop the reader.
    A reply of 200, 400 and 1,997 lines after one marker stays a conversation
