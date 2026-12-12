@@ -225,3 +225,12 @@ fn header_and_hint_above_a_guessed_prompt_in_one_reply_are_no_proof() {
         assert!(reply.contains(part), "the reply keeps {part:?}: {reply}");
     }
 }
+
+#[test]
+fn blank_lines_below_the_form_keep_the_proof() {
+    let screen = format!("{CODEX_QUESTION}\n\n\n");
+    let doc = build_from_screen(AgentKind::Codex, &screen);
+    let reply = agent_text(&doc);
+    assert!(reply.contains("I will ask for the label now."), "{reply}");
+    assert!(!reply.contains("unanswered"), "{reply}");
+}

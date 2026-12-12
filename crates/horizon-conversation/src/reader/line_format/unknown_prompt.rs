@@ -7,8 +7,8 @@ const SUBMIT_HINTS: [&str; 2] = ["enter to submit answer", "enter to submit all"
 /// The fallback card shows the lines of a Codex question form, so the body
 /// ends above the header of that form and the lines are not agent text too.
 /// The cut needs proof: the header `Question <n>/<m> (<k> unanswered)` below
-/// the last message marker, and a submit hint below it in the lines of the
-/// prompt. A prompt that the reader only guesses keeps its
+/// the last message marker, and a submit hint in the last lines of the
+/// prompt, below the last blank line. A prompt that the reader only guesses keeps its
 /// lines in the body, because the guess can be text of the reply.
 pub(super) fn body_end_above_question_form(
     plain_slice: &[String],
@@ -29,7 +29,16 @@ pub(super) fn body_end_above_question_form(
     else {
         return body_end;
     };
-    let hint_start = (header_idx + 1).max(*prompt_start);
+    // The key hints are the last lines of the form, with no blank line
+    // between them and the end.
+    let Some(last_text) = plain_slice.iter().rposition(|line| !line.trim().is_empty()) else {
+        return body_end;
+    };
+    let footer_start = plain_slice[..last_text]
+        .iter()
+        .rposition(|line| line.trim().is_empty())
+        .map_or(0, |blank| blank + 1);
+    let hint_start = footer_start.max(header_idx + 1).max(*prompt_start);
     let has_submit_hint = plain_slice
         .iter()
         .skip(hint_start)

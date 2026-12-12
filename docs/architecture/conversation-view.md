@@ -379,7 +379,10 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   `[y/N]`) and the lines can be text of the reply. The Codex question form is
   the exception, because it has a proof: the header line
   `Question <n>/<m> (<k> unanswered)` alone on its line, and below it a line
-  with `enter to submit answer` or `enter to submit all`. With both signs the
+  with `enter to submit answer` or `enter to submit all`. The header must be below
+  the last person or agent marker, and the hint must be in the last lines of
+  the prompt, below its last blank line, so an older header in the history is
+  not a proof for a later guessed prompt. With both signs the
   reply ends above the header, and the form shows only in the card. Real Codex
   0.177.3 paints the header on one line at 36, 60 and 160 columns, for one
   question and for two. The key hints change with the width and the state:
@@ -1771,7 +1774,10 @@ The feature has three levels of checks. Each requirement in
    `narrow_form_with_a_wrapped_footer_shows_once`,
    `form_with_the_notes_field_open_shows_once`,
    `guessed_prompt_keeps_its_lines_in_the_reply`,
-   `header_in_a_reply_without_the_submit_hint_is_no_proof`).
+   `header_in_a_reply_without_the_submit_hint_is_no_proof`,
+   `older_header_and_hint_are_no_proof_for_a_later_guessed_prompt`,
+   `header_and_hint_above_a_guessed_prompt_in_one_reply_are_no_proof`,
+   `blank_lines_below_the_form_keep_the_proof`).
 2. **Property and limit tests.** Random text keeps its content through the
    Markdown step. Input above each limit is cut and does not stop the reader.
    A reply of 200, 400 and 1,997 lines after one marker stays a conversation
