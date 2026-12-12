@@ -25,8 +25,8 @@ use super::super::HorizonApp;
 use super::super::shortcut_inventory::{global_shortcut_bindings, ssh_reconnect_shortcut_conflicts};
 use super::super::sync::file_download::{AutoSaveCandidate, ConversationFileDownloads, PendingSentFileAction};
 use super::conversation_body::{
-    ConversationBodyOutcome, ConversationEmbedOpener, PanelComposerAttachmentImageCache, PanelConversationImageCache,
-    show_conversation_body,
+    ConversationBodyOutcome, ConversationEmbedOpener, DockedComposerFrame, FallbackComposer, FallbackComposerInput,
+    PanelComposerAttachmentImageCache, PanelConversationImageCache, show_conversation_body, show_fallback_composer,
 };
 use super::conversation_find::ConversationFindState;
 use super::conversation_why::WhyGoalFrame;
@@ -163,66 +163,158 @@ pub(super) fn show_panel_body_contents(
         _ => {
             if let Some(conv) = body_context.conversation.take()
                 && panel.effective_view(true) == PanelView::Conversation
-                && let ConversationBodyOutcome::Rendered {
-                    clicked,
-                    composer_actions,
-                    sent_file_actions,
-                    auto_save_candidates,
+            {
+                return show_conversation_or_fallback_body(ui, panel, is_focused, interactive, conv, body_context);
+            }
+            show_terminal_body(ui, panel, is_focused, interactive, false, body_context)
+        }
+    }
+}
+
+fn show_conversation_or_fallback_body(
+    ui: &mut egui::Ui,
+    panel: &mut Panel,
+    is_focused: bool,
+    interactive: bool,
+    conv: ConversationBodyContext<'_>,
+    mut body_context: PanelBodyContext<'_>,
+) -> bool {
+    let pointer_interactive = interactive && !body_context.pointer_blocked;
+    let outcome = show_conversation_body(
+        ui,
+        panel,
+        is_focused,
+        interactive,
+        pointer_interactive,
+        conv.view,
+        conv.find_state,
+        &mut *conv.composer,
+        conv.file_drop_hovered,
+        conv.local_node_id.as_deref(),
+        conv.model_catalog.as_ref(),
+        conv.model_in_use.as_ref(),
+        conv.model_change.as_ref(),
+        conv.model_read_only,
+        conv.worker,
+        conv.find_worker,
+        conv.image_caches,
+        &mut *conv.composer_image_caches,
+        conv.image_worker,
+        conv.embed_opener,
+        conv.repaint_hook,
+        conv.frame_index,
+        conv.why_goal,
+        conv.started_with,
+        conv.remote_sync,
+        conv.sent_file_downloads,
+        conv.auto_save_files_enabled,
+        body_context.terminal_scrollbar_bottom_clearance,
+        body_context.terminal_resize_locked,
+        body_context.conversation_pty_policy,
+        terminal_keyboard_context(&mut body_context),
+    );
+    if let ConversationBodyOutcome::Rendered {
+        clicked,
+        composer_actions,
+        sent_file_actions,
+        auto_save_candidates,
+        preview_attachment,
+        agent_state,
+    } = outcome
+    {
+        if let Some(scroll_state) = body_context.terminal_scroll_state {
+            scroll_state.note_non_terminal_view();
+        }
+        if !composer_actions.is_empty()
+            || !sent_file_actions.is_empty()
+            || !auto_save_candidates.is_empty()
+            || preview_attachment.is_some()
+        {
+            *conv.pending_actions = Some(PendingComposerFrameActions {
+                actions: composer_actions,
+                sent_file_actions,
+                auto_save_candidates,
+                preview_attachment,
+                agent_state,
+            });
+        }
+        return clicked;
+    }
+    show_fallback_body(
+        ui,
+        panel,
+        conv.composer,
+        FallbackComposerInput {
+            is_focused,
+            interactive,
+            pointer_interactive,
+            remote_sync: conv.remote_sync,
+            file_drop_hovered: conv.file_drop_hovered,
+            model_catalog: conv.model_catalog.as_ref(),
+            model_in_use: conv.model_in_use.as_ref(),
+            model_change: conv.model_change.as_ref(),
+            model_read_only: conv.model_read_only,
+            composer_image_caches: conv.composer_image_caches,
+            image_worker: conv.image_worker,
+            repaint_hook: conv.repaint_hook,
+            frame_index: conv.frame_index,
+        },
+        conv.pending_actions,
+        body_context,
+    )
+}
+
+/// Show the terminal body of a fallback frame, with the composer docked under
+/// it while the composer keeps a draft or the keyboard.
+fn show_fallback_body(
+    ui: &mut egui::Ui,
+    panel: &mut Panel,
+    composer: &mut ComposerWidgetState,
+    mut input: FallbackComposerInput<'_>,
+    pending_actions: &mut Option<PendingComposerFrameActions>,
+    mut body_context: PanelBodyContext<'_>,
+) -> bool {
+    let (is_focused, interactive) = (input.is_focused, input.interactive);
+    match show_fallback_composer(ui, panel, composer, &mut input) {
+        FallbackComposer::Plain => show_terminal_body(ui, panel, is_focused, interactive, false, body_context),
+        FallbackComposer::Released => {
+            // The composer held the keyboard when this frame started. No key
+            // of this frame may reach the agent.
+            body_context.keyboard_events = &[];
+            show_terminal_body(ui, panel, is_focused, interactive, false, body_context)
+        }
+        FallbackComposer::Docked(DockedComposerFrame {
+            terminal_rect,
+            composer_holds_keys,
+            clicked,
+            composer_actions,
+            preview_attachment,
+            agent_state,
+        }) => {
+            if !composer_actions.is_empty() || preview_attachment.is_some() {
+                *pending_actions = Some(PendingComposerFrameActions {
+                    actions: composer_actions,
+                    sent_file_actions: Vec::new(),
+                    auto_save_candidates: Vec::new(),
                     preview_attachment,
                     agent_state,
-                } = show_conversation_body(
-                    ui,
-                    panel,
-                    is_focused,
-                    interactive,
-                    pointer_interactive,
-                    conv.view,
-                    conv.find_state,
-                    conv.composer,
-                    conv.file_drop_hovered,
-                    conv.local_node_id.as_deref(),
-                    conv.model_catalog.as_ref(),
-                    conv.model_in_use.as_ref(),
-                    conv.model_change.as_ref(),
-                    conv.model_read_only,
-                    conv.worker,
-                    conv.find_worker,
-                    conv.image_caches,
-                    conv.composer_image_caches,
-                    conv.image_worker,
-                    conv.embed_opener,
-                    conv.repaint_hook,
-                    conv.frame_index,
-                    conv.why_goal,
-                    conv.started_with,
-                    conv.remote_sync,
-                    conv.sent_file_downloads,
-                    conv.auto_save_files_enabled,
-                    body_context.terminal_scrollbar_bottom_clearance,
-                    body_context.terminal_resize_locked,
-                    body_context.conversation_pty_policy,
-                    terminal_keyboard_context(&mut body_context),
-                )
-            {
-                if let Some(scroll_state) = body_context.terminal_scroll_state {
-                    scroll_state.note_non_terminal_view();
-                }
-                if !composer_actions.is_empty()
-                    || !sent_file_actions.is_empty()
-                    || !auto_save_candidates.is_empty()
-                    || preview_attachment.is_some()
-                {
-                    *conv.pending_actions = Some(PendingComposerFrameActions {
-                        actions: composer_actions,
-                        sent_file_actions,
-                        auto_save_candidates,
-                        preview_attachment,
-                        agent_state,
-                    });
-                }
-                return clicked;
+                });
             }
-            show_terminal_body(ui, panel, is_focused, interactive, body_context)
+            if composer_holds_keys {
+                body_context.keyboard_events = &[];
+            }
+            let terminal_clicked = ui
+                .scope_builder(
+                    UiBuilder::new()
+                        .max_rect(terminal_rect)
+                        .layout(Layout::top_down(Align::Min)),
+                    |ui| {
+                        ui.set_clip_rect(ui.clip_rect().intersect(terminal_rect));
+                        show_terminal_body(ui, panel, is_focused, interactive, composer_holds_keys, body_context)
+                    },
+                )
+                .inner;
+            clicked || terminal_clicked
         }
     }
 }
@@ -232,6 +324,7 @@ fn show_terminal_body(
     panel: &mut Panel,
     is_focused: bool,
     interactive: bool,
+    panel_input_has_focus: bool,
     body_context: PanelBodyContext<'_>,
 ) -> bool {
     TerminalView::new(
@@ -245,6 +338,7 @@ fn show_terminal_body(
     .with_predictive_echo(body_context.predictive_echo)
     .with_pointer_blocked(body_context.pointer_blocked)
     .with_canvas_zoom(body_context.canvas_zoom_for_text_boost)
+    .with_panel_input_focus(panel_input_has_focus)
     .show(
         ui,
         is_focused,

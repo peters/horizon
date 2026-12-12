@@ -30,6 +30,7 @@
 
 mod attachments;
 mod drops;
+mod fallback_dock;
 mod focus_height;
 mod frame;
 mod input;
@@ -60,6 +61,7 @@ pub use self::attachments::AttachmentTileCacheState;
 pub(crate) use self::attachments::{AttachmentTileVisual, attachment_remove_rect, cover_uv, tile_visual_for};
 use self::drops::validate_dropped_files;
 pub use self::drops::{ComposerDropRefusal, DroppedFileOffer};
+use self::fallback_dock::FallbackDock;
 #[cfg(test)]
 pub(crate) use self::focus_height::composer_field_layout;
 pub use self::focus_height::{ComposerFrameLayout, ComposerLayoutInput, composer_text_edit_id};
@@ -133,6 +135,7 @@ pub struct ComposerWidgetState {
     slash: SlashPopupState,
     model_picker: ModelPickerState,
     last_model_chip_rect: Option<Rect>,
+    fallback_dock: FallbackDock,
 }
 
 impl Default for ComposerWidgetState {
@@ -178,6 +181,7 @@ impl ComposerWidgetState {
             slash: SlashPopupState::new(),
             model_picker: ModelPickerState::new(),
             last_model_chip_rect: None,
+            fallback_dock: FallbackDock::new(),
         }
     }
 

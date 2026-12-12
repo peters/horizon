@@ -67,6 +67,24 @@ key binding; you can bind a key in **Settings > Shortcuts**.
   the panel head (`No conversation yet`, `Full-screen app`, or `Starting…`), and
   the tooltip on both tabs gives the full reason. No text is lost, and the stored
   view choice does not change.
+- A fallback never sends the draft to the agent. Keyboard focus does not move
+  from the field to the terminal by itself. If the field holds a draft at the
+  moment of the fallback, or holds keyboard focus and receives a key in that
+  frame, the field stays at the bottom of the panel below the terminal, and
+  one quiet line above it says
+  `Conversation view is not available for this output. Your draft is kept.`
+  Each key goes to the draft, and Horizon writes zero bytes to the agent. Send
+  uses the usual delivery path. The kept field goes away after a send, after a
+  click into the terminal (the draft stays stored), or when it loses keyboard
+  focus with an empty draft. A click on the **Conversation** tab shows the
+  kept field again. When the Conversation view comes back, the field and the
+  draft are there. If the field has no draft and receives no key, the fallback
+  shows the terminal only, and the terminal gets keyboard focus. The checks are
+  `fallback_mid_word_keeps_draft_and_writes_nothing_to_agent`,
+  `first_key_in_the_fallback_frame_goes_to_the_empty_composer`,
+  `conversation_tab_after_a_terminal_tab_shows_the_hidden_composer_again`,
+  `fallback_without_draft_or_typing_gives_the_keys_to_the_terminal` and step
+  CV-107 of the procedure.
 
 ### 2. One reader crate, at the home workstation
 
