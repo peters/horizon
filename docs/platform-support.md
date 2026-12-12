@@ -108,14 +108,19 @@ through `$SHELL -ic` (`crates/horizon-core/src/panel/spawn.rs`).
    [the release flow](release-flow.md).
 2. The release workflow and the packaging scripts have no signing or
    notarization step.
-3. Horizon draws text with its bundled fonts only, on each platform: Inter,
-   JetBrains Mono, Noto Sans CJK SC and Noto Sans Symbols 2. See
-   [the font families](design/guidelines.md#families). These fonts have no
-   Hebrew or Arabic letters and no color emoji, and Horizon does not shape
-   right-to-left text. A character that the fonts do not have shows as an
-   empty box, in the Terminal view and in the Conversation view. Most emoji
-   show as empty boxes. An emoji that Noto Sans Symbols 2 has shows as a
-   symbol in one color.
+3. Horizon draws text with the same fonts on each platform, and does not use
+   the fonts of the operating system. The fonts are Inter, JetBrains Mono,
+   Noto Sans CJK SC and Noto Sans Symbols 2
+   ([the font families](design/guidelines.md#families)), and behind them the
+   default fonts of the UI library: Ubuntu Light, Hack, a Noto Emoji subset
+   and an emoji icon font (`configure_fonts` in
+   `crates/horizon-ui/src/app/bootstrap.rs`). These fonts have no Hebrew or
+   Arabic letters, and Horizon does not shape right-to-left text, so each
+   such letter shows as an empty box in the Terminal view and in the
+   Conversation view. An emoji that the fonts have shows as a symbol in one
+   color. An emoji that the fonts do not have shows as an empty box, and an
+   emoji sequence (for example with a skin tone or a joiner) can show as
+   separate symbols or boxes.
 
 ## Agent skills
 
