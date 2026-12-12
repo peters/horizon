@@ -139,11 +139,14 @@ impl HorizonApp {
     pub(in crate::app) fn sync_composer_focus_for_view(&mut self, ctx: &Context, panel_id: PanelId, view: PanelView) {
         match view {
             PanelView::Conversation => {
-                self.panel_render_caches
+                let composer = self
+                    .panel_render_caches
                     .conversation_composers
                     .entry(panel_id)
-                    .or_default()
-                    .request_focus();
+                    .or_default();
+                // A change to Conversation always shows a kept composer again.
+                let _ = composer.reopen_in_fallback();
+                composer.request_focus();
             }
             PanelView::Terminal => {
                 if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {

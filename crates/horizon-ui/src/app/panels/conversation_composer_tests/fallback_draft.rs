@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use egui::Event;
-use horizon_core::{ConversationFallback, PanelId, PanelKind};
+use horizon_core::{ConversationFallback, PanelId, PanelKind, PanelView};
 
 use super::{
     CapturedWrites, HorizonApp, IDLE_CLAUDE_TRANSCRIPT, add_capturing_panel, app_with_flag, frame, take_writes,
@@ -127,6 +127,49 @@ fn fallback_mid_word_keeps_draft_and_writes_nothing_to_agent() {
     run_until_fallback(&ctx, &mut app, panel_id, None, None);
     typist.type_many(&ctx, &mut app, 3);
     assert_no_agent_bytes(&writes, "typing after Conversation view returned");
+    assert_eq!(draft_text(&app, panel_id), typist.typed);
+}
+
+#[test]
+fn conversation_tab_after_a_terminal_tab_shows_the_hidden_composer_again() {
+    let (_tmp, ctx, mut app) = app_with_flag(true);
+    app.minimap_visible = false;
+    let (panel_id, writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        IDLE_CLAUDE_TRANSCRIPT,
+        [40.0, 40.0],
+        [820.0, 560.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, panel_id);
+    let mut typist = Typist::default();
+    typist.type_many(&ctx, &mut app, 3);
+    feed(&app, panel_id, ENTER_ALTERNATE_SCREEN);
+    run_until_fallback(
+        &ctx,
+        &mut app,
+        panel_id,
+        None,
+        Some(ConversationFallback::AlternateScreen),
+    );
+
+    // The person clicks into the terminal, then uses the two tabs.
+    app.panel_render_caches
+        .conversation_composers
+        .get_mut(&panel_id)
+        .expect("composer")
+        .hide_in_fallback(&ctx);
+    let _ = frame(&ctx, &mut app, Vec::new());
+    app.set_panel_conversation_view(&ctx, panel_id, PanelView::Terminal);
+    let _ = frame(&ctx, &mut app, Vec::new());
+    app.set_panel_conversation_view(&ctx, panel_id, PanelView::Conversation);
+    for _ in 0..3 {
+        let _ = frame(&ctx, &mut app, Vec::new());
+    }
+    let _ = take_writes(&writes);
+
+    typist.type_many(&ctx, &mut app, 4);
+    assert_no_agent_bytes(&writes, "typing after the Conversation tab showed the composer again");
     assert_eq!(draft_text(&app, panel_id), typist.typed);
 }
 

@@ -82,6 +82,7 @@ key binding; you can bind a key in **Settings > Shortcuts**.
   shows the terminal only, and the terminal gets keyboard focus. The checks are
   `fallback_mid_word_keeps_draft_and_writes_nothing_to_agent`,
   `first_key_in_the_fallback_frame_goes_to_the_empty_composer`,
+  `conversation_tab_after_a_terminal_tab_shows_the_hidden_composer_again`,
   `fallback_without_draft_or_typing_gives_the_keys_to_the_terminal` and step
   CV-103 of the procedure.
 
