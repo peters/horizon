@@ -1589,7 +1589,8 @@ board for the run before and the run after.
      Result: The view shows the same part of the recorded message at the top.
      **Jump to live** shows.
   3. Repeat the restart. Before the away device connects again, let the
-     agent print the transcript and more than 512 new lines.
+     agent print the transcript and more than 512 new lines. Let the agent
+     continue to print new lines while the view loads older pages.
 
      Result: The view loads older pages. It shows the same part of the
      recorded message at the top.

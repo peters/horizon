@@ -1264,9 +1264,9 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   one divider with the label `"Some messages are not loaded here"` between the
   older pages and the tail. The receiver makes this divider itself, with the
   end line as its block id. It keeps the older pages and holds no rows that
-  the tail released, so memory stays bounded. A restore can release pages
-  to search a gap if the live tail moved. With the same tail, the restore
-  continues past the pages that the page limit removed.
+  the tail released, so memory stays bounded. A restore releases pages
+  only to search lines that the live tail skipped before a search covered
+  them. New output and the page limit do not restart the search.
 - **`/clear` rule.** The wire gives the divider of a `/clear` no form that the
   away device can identify: the divider arrives as a block of agent text. Thus
   the away device does not look for the divider. It uses the statement of the

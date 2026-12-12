@@ -126,8 +126,9 @@ pub(crate) struct RemoteRestoreState {
     pub(crate) searched: Option<(usize, u64, usize)>,
     /// Block of the message in the document that the restore searched last.
     pub(crate) found: Option<BlockId>,
-    /// First line of the live tail from which this search started loading older pages.
-    pub(crate) paged_from: Option<u64>,
+    /// Lines that the restore searched without a break up to the live end: the first line
+    /// and the line of the newest block of the last search.
+    pub(crate) searched_lines: Option<(u64, u64)>,
     /// Time when the new epoch started. The restore stops after a fixed time from here.
     pub(crate) started: std::time::Instant,
     /// `true` when a new stream epoch started the restore. Its live tail can still grow,

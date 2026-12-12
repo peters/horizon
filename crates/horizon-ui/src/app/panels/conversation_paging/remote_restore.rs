@@ -99,9 +99,7 @@ pub(super) fn drive(
     if new_document {
         restore.searched = searched;
         restore.found = restore.position.resolve(render_doc).map(|target| target.block_id);
-    }
-    if snap.history_document.is_none() && !snap.loading_older {
-        restore.paged_from = snap.tail_first_line();
+        restore.searched_lines = searched_lines(restore.searched_lines, snap, render_doc);
     }
     view.paging_state_mut().remote_restore = Some(restore);
     match restore.found {
@@ -117,9 +115,11 @@ pub(super) fn drive(
         Some(block_id) if !restore.new_epoch || in_kept_older_page(snap, block_id) => {
             view.paging_state_mut().remote_restore = None;
         }
-        // A moving tail can leave a gap with the message in it. With an unchanged tail,
-        // the page limit dropped pages we already searched. Starting over would loop.
-        None if !hold_older_pages && restore.paged_from != snap.tail_first_line() && snap.history_has_hole() => {
+        // New output moves the live tail past the loaded pages, and the page limit drops pages
+        // next to the tail. The restore searched those lines already, so it keeps its pages and
+        // continues toward older messages. Only lines that the tail skipped before any search
+        // need a new search from the live end.
+        None if !hold_older_pages && hole_has_unsearched_lines(snap, restore.searched_lines) => {
             if remote.0.release_older_conversation_pages(remote.1, remote.2) {
                 view.paging_state_mut().last_prefetch_attempt = None;
                 ui.ctx().request_repaint();
@@ -146,7 +146,7 @@ pub(super) fn interrupt(view: &mut ConversationView, output: &ConversationViewOu
 }
 
 /// Keep the message across restarts. A pause within an epoch keeps the original deadline
-/// and the starting line of the search, even if the document needs another search.
+/// and the searched lines, even if the document needs another search.
 fn restore_to_start(
     active: Option<RemoteRestoreState>,
     reading: Option<RemoteReading>,
@@ -166,10 +166,48 @@ fn restore_to_start(
         position,
         searched: None,
         found: None,
-        paged_from: None,
+        searched_lines: None,
         started: Instant::now(),
         new_epoch,
     })
+}
+
+/// Lines that the restore searched without a break up to the live end, after a search of
+/// `render_doc`: the first line and the line of the newest block.
+///
+/// The live tail of `render_doc` adds to the last searched lines while the newest block of the
+/// last search is still in the tail. A tail that jumped past that block can have skipped lines,
+/// so the searched lines then start again at the tail. The loaded older pages add to the
+/// searched lines when no unsearched line is between them.
+fn searched_lines(
+    last: Option<(u64, u64)>,
+    snap: &RemoteConversationSnapshot,
+    render_doc: &ConversationDocument,
+) -> Option<(u64, u64)> {
+    let (Some(first), Some(newest)) = (render_doc.blocks.first(), render_doc.blocks.last()) else {
+        return last;
+    };
+    let (first, newest) = (first.id.line(), newest.id.line());
+    // Without a hole, the document is one part from its first line to the live end.
+    let (older_end, tail_first) = snap
+        .history_hole_line()
+        .zip(snap.tail_first_line())
+        .unwrap_or((first, first));
+    let mut from = match last {
+        Some((from, last_newest)) if tail_first <= last_newest => from.min(tail_first),
+        _ => tail_first,
+    };
+    if older_end >= from {
+        from = from.min(first);
+    }
+    Some((from, newest))
+}
+
+/// `true` when the hole between the loaded older pages and the live tail has lines that no
+/// search of this restore covered.
+fn hole_has_unsearched_lines(snap: &RemoteConversationSnapshot, searched: Option<(u64, u64)>) -> bool {
+    snap.history_hole_line()
+        .is_some_and(|hole| searched.is_none_or(|(from, _)| hole < from))
 }
 
 /// `true` when `render_doc` is the document that `snap` holds.

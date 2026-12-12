@@ -213,12 +213,18 @@ fn restore_after_new_output(extra_turns: usize, pages: usize) {
     let mut fx = setup_away_mirrored_app();
     let before = read_older_message(&mut fx, 3);
     assert!(before.position.offset > 0, "part of the message must be above the top");
-    let old = snapshot(&fx);
+    restart_after_new_output(&mut fx, extra_turns, pages);
+    assert_restored(&mut fx, before);
+}
 
+/// Restart the home with `extra_turns` more turns, so that the new live tail starts more than
+/// `pages` pages after the old live tail.
+fn restart_after_new_output(fx: &mut AwayMirrorFixture, extra_turns: usize, pages: usize) {
+    let old = snapshot(fx);
     // The home adds seven lines per turn before the first full document.
-    restart_home_on_the_same_address(&mut fx, TURNS + extra_turns);
+    restart_home_on_the_same_address(fx, TURNS + extra_turns);
     assert!(
-        step_until(&mut fx, Duration::from_secs(10), |fx| {
+        step_until(fx, Duration::from_secs(10), |fx| {
             let snap = snapshot(fx);
             snap.stream_epoch != old.stream_epoch
                 && snap
@@ -230,7 +236,6 @@ fn restore_after_new_output(extra_turns: usize, pages: usize) {
         }),
         "the new live tail must start more than {pages} pages later"
     );
-    assert_restored(&mut fx, before);
 }
 
 #[test]
@@ -241,6 +246,74 @@ fn sync_away_view_restores_older_message_after_more_than_one_page_of_new_output(
 #[test]
 fn sync_away_view_pages_past_the_history_limit_after_a_home_restart() {
     restore_after_new_output(1350, MAX_LOADED_HISTORY_PAGES);
+}
+
+/// The agent keeps printing while the view pages toward a message that is more than three
+/// pages above the new live tail. After each older page, the home prints turns until the live
+/// tail moves, and no frame runs before that, so the live tail moves between any two pages.
+#[test]
+fn sync_away_view_restores_a_deep_message_while_the_home_streams() {
+    const EXTRA_TURNS: usize = 300;
+    let mut fx = setup_away_mirrored_app();
+    let before = read_older_message(&mut fx, 3);
+    restart_after_new_output(&mut fx, EXTRA_TURNS, 1);
+    let depth = snapshot(&fx)
+        .tail_first_line()
+        .expect("live tail")
+        .saturating_sub(before.key.1.line());
+    assert!(
+        depth > (3 * CONVERSATION_HISTORY_PAGE_LINES) as u64,
+        "the message must be more than three pages above the live tail, not {depth} lines"
+    );
+
+    let mut turn = TURNS + EXTRA_TURNS + 1;
+    let mut generation = snapshot(&fx).history_generation;
+    let (mut page_changes, mut tail_moves) = (0_usize, 0_usize);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while !(older_history_is_loaded(&snapshot(&fx)) && reading(&fx).is_some()) {
+        assert!(
+            Instant::now() < deadline,
+            "paging stopped before the recorded message: {page_changes} page changes, {tail_moves} tail moves"
+        );
+        let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+        let snap = snapshot(&fx);
+        if snap.history_generation != generation {
+            generation = snap.history_generation;
+            page_changes += 1;
+            print_until_the_tail_moves(&mut fx, &mut turn);
+            tail_moves += 1;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert!(
+        tail_moves >= 3,
+        "the live tail must move during the restore: {page_changes} page changes, {tail_moves} tail moves"
+    );
+    assert_eq!(
+        reading(&fx).map(|r| r.position),
+        Some(before.position),
+        "the same part of the same message must be at the top without input"
+    );
+}
+
+/// Print turns in the home panel until the first line of the live tail moves. No frame runs
+/// meanwhile.
+fn print_until_the_tail_moves(fx: &mut AwayMirrorFixture, turn: &mut usize) {
+    let tail = snapshot(fx).tail_first_line();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        fx.src_term
+            .write_input(&build_synthetic_claude_history("harbour", *turn, TURNS_PER_FRAME));
+        *turn += TURNS_PER_FRAME;
+        let batch_end = Instant::now() + Duration::from_millis(100);
+        while Instant::now() < batch_end {
+            if snapshot(fx).tail_first_line() != tail {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(Instant::now() < deadline, "the live tail must move after new turns");
+    }
 }
 
 #[test]

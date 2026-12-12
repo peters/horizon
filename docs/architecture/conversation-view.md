@@ -962,11 +962,16 @@ the single S3 scroll-anchor path (`CONV-69`):
   `has_more_above`. When there is no more history, requests stop. The
   agent can still print the message later.
 
-  If the live tail moved past the loaded pages, the view can release those
-  pages to search the gap from the new tail. The 16-page limit can also
-  cause a gap when it removes a page that the view already searched.
-  In this case the view continues toward older messages. A new search
-  from the same tail would load the same pages again.
+  The restore records the lines that it searched without a break up to
+  the live end. New output moves the live tail past the loaded pages. The
+  lines in that gap were in an earlier live tail, and the view searched
+  them there. The 16-page limit can also cause a gap when it removes a
+  page that the view already searched. In both cases the view keeps its
+  pages and continues toward older messages. A new search from the live
+  end would load the same pages again, and output that does not stop
+  would prevent the search from reaching older messages. The view
+  releases the pages only when the live tail jumped past lines that no
+  search covered. Then it searches the gap from the new tail.
 
   Until the message arrives, the view shows the new live tail. When the
   message arrives, the view holds it at the top at the saved offset.
@@ -2140,6 +2145,10 @@ must return to the top without input in these cases:
   adds more than 512 lines before the away device connects again.
 - `sync_away_view_pages_past_the_history_limit_after_a_home_restart` adds
   more than 16 pages.
+- `sync_away_view_restores_a_deep_message_while_the_home_streams` puts the
+  message more than three pages above the new live tail. After each older
+  page, the agent prints new turns until the live tail moves, so the live
+  tail moves between pages.
 
 In `sync_away_view_stops_at_the_history_start_and_keeps_the_deadline`,
 the home has no earlier page. The view waits for new output without a
