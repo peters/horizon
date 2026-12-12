@@ -315,6 +315,32 @@ that names the design.
   6. Open the same panel on an away device.
      Result: the away device shows the same dividers and replies.
 
+- **CV-112** Check that the rows of one Codex tool call stay in that tool
+  call (`CONV-107`):
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_tool_rows`
+     and `cargo nextest run --locked -p horizon-conversation codex_tool_rows`.
+     Result: all tests pass.
+  2. Open a new Codex panel in an empty directory. Ask the agent to run one
+     shell command that has two lines, for example `printf a` on the first
+     line and `printf b` on the second line.
+     Result: Conversation view shows one tool row for the command. When you
+     open the row, it shows the two command lines and the output. No command
+     line is text of a reply.
+  3. Ask the agent to make a file `demo.txt` with one line, and then to
+     change that line.
+     Result: Conversation view shows one tool row for each change, with the
+     name `Added` or `Edited`, the file name and the change count. When you
+     open the row, it shows the diff rows. No diff row is text of a reply.
+  4. Start Codex with web search on (`codex --search`) and ask a question
+     that needs a web search.
+     Result: each web action (`Searched the web`, `Browsing the web`,
+     `Opened`) is a tool row. No web action is text of a reply.
+  5. Ask the agent to reply with exactly the text
+     `**Opened** the pear file.`
+     Result: the text is a reply of the agent, not a tool row.
+  6. Open the same panel on an away device.
+     Result: the away device shows the same tool rows and replies.
+
 - **CV-125** Check that rows of a restored Codex conversation are not shown
   as text of a reply (`CONV-120`):
   1. Run `cargo nextest run --locked -p horizon-conversation --test codex_restored_rows`

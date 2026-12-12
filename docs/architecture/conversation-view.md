@@ -243,7 +243,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   most 2 leading spaces), parses tool headers (`• Explored`, `• Ran`,
   `• Running`, `• Edited`) into tool rows when followed by a `└` result hook or
   when the tool verb alone is styled bold (keeping unbolded prose and all-bold
-  sentences as agent prose, and keeping `└` hooks out of code blocks), and
+  sentences as agent prose, and keeping `└` hooks out of code blocks), keeps
+  the rows of one tool call in that tool call (`CONV-107`), and
   recognizes live `esc to interrupt` footers strictly below the live composer
   footer boundary so draft text containing `esc to interrupt` never sets active
   working status. Stated limits: on an ambiguous half-drawn frame caught
@@ -257,6 +258,30 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   initializes the PTY environment with `alacritty_terminal::tty::setup_env()`,
   real Codex keeps `BOLD` and `DIM` vs `BOLD`-only even under `TERM=xterm` and
   `NO_COLOR=1`, and real Codex refuses `TERM=dumb`).
+  Codex shows one tool call as one cell, and the reader keeps the rows of the
+  cell in one tool call (`CONV-107`). A command of two or more lines has a
+  `  │ ` row for each later line; the reader adds each row to the argument of
+  the `Ran` or `Running` tool call as a new line. Codex uses the same row for
+  a command line that it wraps, so a wrapped command line also becomes a new
+  line. For a command header without the style of the program, the reader
+  reads at most 64 of these rows before it looks for the result hook; with
+  more rows, the header and its rows stay text of a reply. A file change has the header `• Added`, `• Edited` or `• Deleted`
+  with the change count `(+A -R)`. The header is a tool call when a diff row
+  (four spaces, a line number, then `+`, `-` or a space) or a `└` result hook
+  is directly below it, and the diff rows are the result of the tool call. A
+  change without lines (`(+0 -0)`) has no diff row; its header is a tool call
+  when the verb is bold in the default color and the count has a color. A
+  change of two or more files has a `  └ path (+a -r)` row for each file; each
+  of these rows stays in the same result. A web action is one row with a
+  label from the fixed set of the Codex web cell (`Browsing the web`,
+  `Searched the web`, `Searching the web`, `Opened`, `Opening`,
+  `Opened page`, `Opening page`, `Searched for`, `Searching for`,
+  `Searched page`, `Searching page`). The row is a tool call with the label
+  as its name only when it has the style of the program: the label is bold in
+  the default color, the text after it is not bold, and the space after the
+  bullet is not dim. The bullet of a reply is dim together with its space, so
+  a reply that starts with the same words, bold or not, stays a reply. A row
+  without styles is not read as a web action.
 - **Claude Code and boxed-format body.** Claude Code drops borders, empty
   prompts, collapsed thinking previews (italic muted previews ending with
   `(ctrl+o to expand)`, `∴` thinking previews, and standalone 2-space-indented
