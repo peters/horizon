@@ -513,12 +513,12 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
 - **Tail isolation for sync and cards (I4).** `ConversationSource::current()`
   stays the live tail document only. Composer cards, working state, and
   `ConversationPublisher` stay unchanged, and away devices receive identical
-  wire bytes whether or not older pages are loaded locally. Find counts the
-  document that the view draws (prose, code, and tool call names, arguments, and
-  output previews), on the find worker, and writes nothing to the
-  source, the worker state or the paging state; its one effect on paging is
-  holding older pages at the live bottom while the find bar is open with a
-  non-empty query.
+  wire bytes whether or not older pages are loaded locally. The Find worker
+  counts matches in the document that the view draws. It searches prose,
+  code, divider labels and the names, arguments and output previews of tool
+  calls. It writes nothing to the source, the conversation worker or the
+  paging state. At the live bottom, the view keeps older pages while the
+  find bar is open with a non-empty query.
 - **Bounded memory and top reachability (I5).** `release_outside(keep_range)`
   and `enforce_history_window(keep_range, max_older_pages)` release far older
   pages through `PagedDocument::enforce_window`. The live tail is never
@@ -678,6 +678,15 @@ variants in Conversation view:
   In the find field, `Enter` and `Down` move to the next match, and
   `Shift+Enter` and `Up` move to the previous match, keeping keyboard focus in
   the find field.
+- **Find in divider labels (`CONV-118`).** The agent program can print a
+  longer notice than the label that the reader keeps. Find uses the label
+  in `BlockBody::Divider` so that each match has text to highlight.
+  The worker and the view use the **Agent** scope for this text because
+  the agent program supplies the notice. This rule applies only to Find.
+  The divider stays out of the replies in the turn outline and the why strip.
+  The view measures the full label before it places the divider. A long
+  label can wrap in a narrow panel. Its matches must stay inside the
+  divider when Find scrolls to them and when the panel width changes.
 - **Find shows the whole match in a wide table (from the 2026-12 smoke
   round).** A table that is wider than the panel scrolls sideways. When Find
   goes to a match in a cell that is not fully in the visible part of the
@@ -1912,6 +1921,14 @@ and
 `app::panels::conversation_find_tests::table_pan::find_does_not_pan_table_when_match_is_already_in_view`
 prove it for a pan to the right, a pan back to the left and no pan, and
 `CV-92` proves it in the real window.
+
+For divider labels, `divider_label_is_searchable_text_of_the_agent` and
+`app::panels::conversation_find_tests::divider` check the count and highlights.
+`CV-123` checks both directions of navigation in a real window. **All** and
+**Agent** include the two labels. The other scopes show no matches.
+The part of the notice that the reader removed gives no match.
+In a narrow panel, the last match in a long review label stays above the
+next reply. The same word keeps its highlight after a width change.
 
 ## Rollout
 
