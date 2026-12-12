@@ -252,11 +252,13 @@ fn is_code_colored(summary: &LineSgrSummary) -> bool {
 /// be the first line of a run that a code-evidenced line confirms later.
 fn is_code_candidate(summary: &LineSgrSummary) -> bool {
     let count = summary.extra_color_count;
-    count > 0
-        && !(summary.all_bold && count <= 1)
-        && !summary.ends_with_uncolored_sentence_stop
-        && !summary.ends_with_uncolored_colon
-        && summary.prose_words.max(summary.default_words) < 3
+    if count == 0 || (summary.all_bold && count <= 1) {
+        return false;
+    }
+    if summary.ends_with_uncolored_sentence_stop || summary.ends_with_uncolored_colon {
+        return false;
+    }
+    summary.prose_words.max(summary.default_words) < 3
 }
 
 #[derive(Default)]
