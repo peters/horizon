@@ -12,7 +12,7 @@ use horizon_core::{
 use super::input::{
     ComposerFrameEvent, collect_composer_frame_events, consume_copy_event, consume_key_event,
     consume_leading_whitespace_events, consume_text_event, cursor_line_flags, has_text_selection,
-    insert_newline_at_cursor, is_plain_ctrl_c_modifiers, map_egui_key, set_cursor_to_end,
+    has_transcript_selection, insert_newline_at_cursor, is_plain_ctrl_c_modifiers, map_egui_key, set_cursor_to_end,
 };
 use super::prompt_card::permission_option_for_key;
 use super::{
@@ -197,7 +197,9 @@ fn handle_plain_ctrl_c_copy(
     modifiers: Modifiers,
     actions: &mut Vec<ComposerAction>,
 ) {
-    if frame_ctx.selection_active {
+    // A selection owns the copy shortcut. The event stays in the frame so
+    // that egui copies the selected text, and the agent gets no interrupt.
+    if frame_ctx.selection_active || has_transcript_selection(ctx) {
         return;
     }
     let key_input = KeyInput {
