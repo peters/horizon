@@ -1134,7 +1134,13 @@ board for the run before and the run after.
   shows `"Loading earlier messages…"`, start it again after 20 seconds and do
   not touch the away panel. Result: the older history loads in at most 30
   seconds after the home is connected again, without a restart of the away
-  device.
+  device. On the away mirror panel of a conversation with more than 3,000
+  turns, press `Home` until `"Start of conversation"` shows, stay there until
+  the agent has written 750 more turns at a slow rate, go to the newest
+  message and press `Home` again until the top status does not change.
+  Result: each page shows the turns directly above the turns that were
+  loaded before it, `"Start of conversation"` does not show directly above
+  the live tail, and the oldest kept turn is in view at the end.
 
 ### 6.8 Find bar
 

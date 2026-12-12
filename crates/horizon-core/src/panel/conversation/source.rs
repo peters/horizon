@@ -488,7 +488,7 @@ impl ConversationSource {
         self.paging.request_page_containing(
             line,
             self.panel_id,
-            terminal,
+            super::paging::CopySource::Terminal(terminal),
             &self.scroll_tracker,
             self.last_submitted_generation,
             self.last_applied_seq,
@@ -687,15 +687,19 @@ impl ConversationSource {
         }
     }
 
-    /// Sync-publisher adapter: copy one bounded older scrollback page from a
-    /// [`crate::terminal::SyncTerminalHandle`] and schedule parsing on `worker`.
+    /// Sync-publisher adapter: copy one bounded scrollback page from a
+    /// [`crate::terminal::SyncTerminalHandle`] toward the page that contains
+    /// `line`, and schedule parsing on `worker`. The page is above the oldest
+    /// loaded page or inside a gap between two loaded pages.
     ///
     /// `tracker` and `tracked_generation` belong to the caller, which made
     /// every snapshot that [`Self::submit_tracked_snapshot`] received. The
     /// page then gets its line numbers from the tracker that numbers the live
-    /// tail.
-    pub(crate) fn request_older_page_with_tracker(
+    /// tail. Returns [`PageRequestStatus::NoMoreHistory`] only when paging is
+    /// not available for this panel.
+    pub(crate) fn request_page_containing_with_tracker(
         &mut self,
+        line: u64,
         handle: &crate::terminal::SyncTerminalHandle,
         tracker: &ConversationScrollTracker,
         tracked_generation: Option<u64>,
@@ -705,7 +709,8 @@ impl ConversationSource {
             return PageRequestStatus::NoMoreHistory;
         }
         let reply_tx = self.ensure_channel();
-        self.paging.request_older_page(
+        self.paging.request_page_containing(
+            line,
             self.panel_id,
             super::paging::CopySource::SyncHandle(handle),
             tracker,

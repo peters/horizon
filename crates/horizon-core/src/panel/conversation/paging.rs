@@ -570,7 +570,7 @@ impl SourcePagingState {
         &mut self,
         line: u64,
         panel_id: PanelId,
-        terminal: &Terminal,
+        source: CopySource<'_>,
         tracker: &ConversationScrollTracker,
         last_submitted_generation: Option<u64>,
         after_tail_seq: u64,
@@ -613,7 +613,7 @@ impl SourcePagingState {
             return self.schedule_copy_and_job(
                 ScheduleCopyArgs {
                     panel_id,
-                    source: CopySource::Terminal(terminal),
+                    source,
                     tracker,
                     last_submitted_generation,
                     after_tail_seq,
@@ -644,7 +644,7 @@ impl SourcePagingState {
         self.schedule_copy_and_job(
             ScheduleCopyArgs {
                 panel_id,
-                source: CopySource::Terminal(terminal),
+                source,
                 tracker,
                 last_submitted_generation,
                 after_tail_seq,

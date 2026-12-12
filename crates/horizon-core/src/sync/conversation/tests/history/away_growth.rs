@@ -1,0 +1,252 @@
+//! A home publisher and an away receiver, joined in one test: the away device loads the complete
+//! history, the transcript grows, and the away device loads history again.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use horizon_sync_protocol::{
+    ConversationHistoryOutcome, ConversationHistoryRequest, ConversationResync, EnvelopePayload,
+};
+
+use super::super::NODE_ID;
+use super::{claude_turns, spawn_claude_terminal_with_scrollback, subscribe, transcript_rows};
+use crate::Terminal;
+use crate::sync::conversation::receiver::{DeltaApplyOutcome, RemoteConversationState};
+use crate::sync::conversation::{CONVERSATION_MIN_UPDATE_INTERVAL, ConversationPublisher};
+use crate::sync::{SyncPanelKind, SyncPanelRegistration};
+
+const SUBSCRIBER: u64 = 42;
+
+struct Link<'a> {
+    publisher: ConversationPublisher,
+    reg: &'a SyncPanelRegistration,
+    panel_id: &'a str,
+    wake: crate::RepaintHook,
+    now: Instant,
+    away: RemoteConversationState,
+    next_request_id: u64,
+}
+
+impl Link<'_> {
+    /// One publisher step. The away receiver takes each message, as the subscriber does.
+    fn pump(&mut self) -> Option<ConversationHistoryOutcome> {
+        self.now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out, _) = self.publisher.step(NODE_ID, &[self.reg], &self.wake, self.now);
+        let mut outcome = None;
+        for payload in out {
+            match payload {
+                EnvelopePayload::ConversationFull(full) => {
+                    let _ = self.away.apply_full(full).expect("full");
+                }
+                EnvelopePayload::ConversationDelta(delta) => {
+                    if let DeltaApplyOutcome::NeedsResync {
+                        stream_epoch,
+                        last_revision,
+                    } = self.away.apply_delta(delta).expect("delta")
+                    {
+                        self.publisher.handle_resync(
+                            NODE_ID,
+                            &ConversationResync {
+                                node_id: NODE_ID.into(),
+                                panel_id: self.panel_id.into(),
+                                last_revision,
+                                subscriber_id: SUBSCRIBER,
+                                stream_epoch,
+                            },
+                        );
+                    }
+                }
+                EnvelopePayload::ConversationHistoryPage(page) => {
+                    if let Some(done) = self.away.apply_history_page(page).expect("page") {
+                        outcome = Some(done);
+                    }
+                }
+                _ => {}
+            }
+        }
+        outcome
+    }
+
+    fn pump_until(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !done(self) {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+
+    /// The away view is at the top of the loaded lines and asks for the page above them.
+    fn load_one_older_page(&mut self) -> ConversationHistoryOutcome {
+        let before_line = self.away.oldest_loaded_line().expect("loaded lines");
+        self.next_request_id += 1;
+        let refused = self.publisher.handle_history_request(
+            NODE_ID,
+            &ConversationHistoryRequest {
+                node_id: NODE_ID.into(),
+                panel_id: self.panel_id.into(),
+                subscriber_id: SUBSCRIBER,
+                request_id: self.next_request_id,
+                stream_epoch: self.away.stream_epoch(),
+                before_line,
+            },
+        );
+        assert!(refused.is_empty(), "the home refused the request at once");
+        let mut outcome = None;
+        self.pump_until("a history page", |link| {
+            outcome = link.pump();
+            outcome.is_some()
+        });
+        outcome.expect("outcome")
+    }
+
+    fn load_to_the_start(&mut self) -> usize {
+        let mut pages = 0;
+        while self.away.has_more_above() {
+            let outcome = self.load_one_older_page();
+            assert!(
+                matches!(
+                    outcome,
+                    ConversationHistoryOutcome::Ok | ConversationHistoryOutcome::NoMoreHistory
+                ),
+                "unexpected outcome {outcome:?}"
+            );
+            pages += 1;
+            assert!(pages < 200, "the start of the line space was not reached");
+        }
+        pages
+    }
+
+    fn stream_turns(&mut self, term: &Terminal, turns: std::ops::RangeInclusive<usize>, batch: usize) {
+        let all: Vec<usize> = turns.collect();
+        for chunk in all.chunks(batch) {
+            if let (Some(&first), Some(&last)) = (chunk.first(), chunk.last()) {
+                term.write_input(claude_turns(first..=last).as_bytes());
+            }
+            for _ in 0..3 {
+                let _ = self.pump();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let mut stable_since = Instant::now();
+        let mut generation = term.content_generation();
+        self.pump_until("stable terminal content", |link| {
+            let _ = link.pump();
+            let current = term.content_generation();
+            if current != generation {
+                generation = current;
+                stable_since = Instant::now();
+            }
+            stable_since.elapsed() >= Duration::from_millis(400)
+        });
+    }
+
+    fn drawn_rows(&self) -> Vec<usize> {
+        let snap = self.away.snapshot();
+        let doc = snap
+            .history_document
+            .or_else(|| self.away.document())
+            .expect("away document");
+        transcript_rows(&doc.blocks)
+    }
+}
+
+/// The rule: the away device may show the start of the conversation only when its loaded lines
+/// start at the first line of the line space.
+fn assert_history_loads_again_after_growth(
+    panel_id: &str,
+    turns_at_start: usize,
+    turns_total: usize,
+    batch: usize,
+    scrollback: usize,
+) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut term = spawn_claude_terminal_with_scrollback(dir.path(), turns_at_start, scrollback);
+    let reg = SyncPanelRegistration::new(
+        panel_id,
+        "ws-1",
+        "Claude",
+        SyncPanelKind::Claude,
+        Some(term.sync_handle()),
+    );
+    let mut link = Link {
+        publisher: ConversationPublisher::default(),
+        reg: &reg,
+        panel_id,
+        wake: Arc::new(|| {}),
+        now: Instant::now(),
+        away: RemoteConversationState::new(),
+        next_request_id: 0,
+    };
+    subscribe(&mut link.publisher, &reg, panel_id, SUBSCRIBER);
+    link.pump_until("the first document", |link| {
+        let _ = link.pump();
+        link.away.document().is_some()
+    });
+    assert!(link.away.has_more_above());
+
+    // The away view goes to the start of the conversation and stays there.
+    let pages = link.load_to_the_start();
+    assert!(pages > 1);
+    assert_eq!(link.drawn_rows().first().copied(), Some(4), "the first turn is loaded");
+
+    link.stream_turns(&term, turns_at_start + 1..=turns_total, batch);
+
+    // The away view goes to the live bottom, which releases the older pages, and goes up again.
+    let _ = link.away.release_older_pages();
+    let tail_first_row = *link.drawn_rows().first().expect("tail rows");
+    assert!(
+        tail_first_row > turns_at_start * 4,
+        "the live tail must be past the old pages"
+    );
+    assert!(
+        link.away.has_more_above(),
+        "after the release, history remains above the live tail (first row {tail_first_row})"
+    );
+    let outcome = link.load_one_older_page();
+    assert_eq!(outcome, ConversationHistoryOutcome::Ok);
+    assert!(
+        link.drawn_rows().contains(&(tail_first_row - 1)),
+        "the page must end directly above the live tail"
+    );
+    assert!(
+        link.away.has_more_above(),
+        "the start of the conversation is not above row {:?}",
+        link.drawn_rows().first()
+    );
+    let pages = link.load_to_the_start();
+    let rows = link.drawn_rows();
+    if turns_total * 5 < scrollback {
+        assert_eq!(rows.first().copied(), Some(4), "the first turn is reachable again");
+    } else {
+        assert!(pages > 1, "the kept history above the live tail is reachable again");
+    }
+
+    assert!(term.shutdown_with_timeout(Duration::from_secs(2)));
+}
+
+/// The growth is slow, so the home keeps the line space and the stream epoch.
+#[test]
+fn sync_conversation_history_loads_again_after_the_tail_left_the_loaded_pages() {
+    assert_history_loads_again_after_growth("p-grow", 300, 1_050, 5, 40_000);
+}
+
+/// The home cannot follow one large burst line by line, so it restarts the line space and the
+/// stream epoch. The away device then holds only the new live tail, and loads history from there.
+#[test]
+fn sync_conversation_history_loads_again_after_one_burst_moved_the_tail() {
+    assert_history_loads_again_after_growth("p-burst", 300, 1_000, 700, 40_000);
+}
+
+/// The history source of the home keeps a bounded window of pages. When the away device loads
+/// to the start, the source releases the pages next to the live tail, so a gap is directly
+/// below the tail.
+#[test]
+fn sync_conversation_history_loads_again_after_the_home_released_the_pages_below_the_tail() {
+    assert_history_loads_again_after_growth("p-window", 4_800, 6_100, 5, 40_000);
+}
+
+/// The growth moves the oldest lines out of the terminal scrollback.
+#[test]
+fn sync_conversation_history_loads_again_after_the_scrollback_dropped_the_first_turns() {
+    assert_history_loads_again_after_growth("p-cap", 3_800, 4_900, 5, 24_000);
+}

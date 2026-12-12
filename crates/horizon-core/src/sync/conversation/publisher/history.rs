@@ -330,39 +330,34 @@ impl PanelHistoryState {
         // is never above the first line of the published live tail.
         let line_limit = tail_first_line.map_or(live_end_line, |first| first.min(live_end_line));
 
-        let mut needs_older_page = false;
+        let mut missing_line = None;
         self.pending.retain(|_, req| {
-            let answer = if req.before_line > line_limit {
-                Some(vec![outcome_page(
-                    node_id,
-                    panel_id,
-                    *req,
-                    ConversationHistoryOutcome::Unavailable,
-                )])
-            } else if let Some(payloads) = try_slice_loaded_page(source, node_id, panel_id, *req) {
-                Some(payloads)
-            } else if source.has_more_history_above() {
-                None
+            let outcome = if req.before_line > line_limit {
+                ConversationHistoryOutcome::Unavailable
             } else {
-                Some(vec![outcome_page(
-                    node_id,
-                    panel_id,
-                    *req,
-                    ConversationHistoryOutcome::NoMoreHistory,
-                )])
+                match slice_loaded_page(source, node_id, panel_id, *req) {
+                    LoadedPage::Ready(payloads) => {
+                        data_out.extend(payloads);
+                        return false;
+                    }
+                    LoadedPage::Missing { line } => {
+                        missing_line.get_or_insert(line);
+                        return true;
+                    }
+                    LoadedPage::StartOfHistory => ConversationHistoryOutcome::NoMoreHistory,
+                    LoadedPage::Unsendable => ConversationHistoryOutcome::Unavailable,
+                }
             };
-            if let Some(payloads) = answer {
-                data_out.extend(payloads);
-                false
-            } else {
-                needs_older_page = true;
-                true
-            }
+            data_out.push(outcome_page(node_id, panel_id, *req, outcome));
+            false
         });
 
-        if needs_older_page && !source.is_page_job_in_flight() {
-            match source.request_older_page_with_tracker(term, tracker, tracked_generation, worker) {
-                PageRequestStatus::Scheduled | PageRequestStatus::InFlight | PageRequestStatus::AlreadyLoaded => {}
+        if let Some(line) = missing_line
+            && !source.is_page_job_in_flight()
+        {
+            match source.request_page_containing_with_tracker(line, term, tracker, tracked_generation, worker) {
+                PageRequestStatus::Scheduled | PageRequestStatus::InFlight => {}
+                // Paging is not available for this panel.
                 PageRequestStatus::NoMoreHistory => {
                     for (_, req) in self.pending.drain() {
                         data_out.push(outcome_page(
@@ -373,7 +368,7 @@ impl PanelHistoryState {
                         ));
                     }
                 }
-                PageRequestStatus::NotLoaded => wake_at(next_wake, retry),
+                PageRequestStatus::AlreadyLoaded | PageRequestStatus::NotLoaded => wake_at(next_wake, retry),
             }
         }
     }
@@ -406,32 +401,71 @@ pub(super) fn step_older_history(
     );
 }
 
-/// Cut one page out of the loaded history: the blocks strictly below `req.before_line` that
-/// belong to the newest loaded range starting below it. The caller checked that `before_line`
-/// is inside the line space and not above the published live tail.
-fn try_slice_loaded_page(
+/// The answer of the loaded history to one request.
+enum LoadedPage {
+    /// The page that ends directly below `before_line`.
+    Ready(Vec<EnvelopePayload>),
+    /// The history source does not hold `line`, which is in the kept history.
+    Missing { line: u64 },
+    /// No kept line is below `before_line`.
+    StartOfHistory,
+    /// The page does not fit the wire limits.
+    Unsendable,
+}
+
+/// Cut one page out of the loaded history: the blocks strictly below `req.before_line`, from
+/// the start of the loaded range that holds the line directly below it. The caller checked that
+/// `before_line` is inside the line space and not above the published live tail.
+///
+/// The page never crosses a gap between two loaded ranges. The source can have such a gap after
+/// its page window released pages, or after the live tail moved away from the loaded pages. A
+/// page from below a gap would make the away device show old messages directly above newer ones,
+/// and it could end the history although lines remain above the page.
+fn slice_loaded_page(
     source: &ConversationSource,
     node_id: &str,
     panel_id: &str,
     req: PendingHistoryRequest,
-) -> Option<Vec<EnvelopePayload>> {
-    let doc = source
-        .history_view()
-        .map(|hv| hv.document)
-        .or_else(|| source.current())?;
-    let cut_idx = doc.blocks.partition_point(|b| b.id.line() < req.before_line);
-    if cut_idx == 0 {
-        return None;
-    }
-
+) -> LoadedPage {
+    let Some(newest_line) = req.before_line.checked_sub(1) else {
+        return LoadedPage::StartOfHistory;
+    };
     let ranges = source.loaded_page_ranges();
-    let page_idx = ranges.iter().rposition(|r| r.start_line < req.before_line)?;
-    let page_start_line = ranges.get(page_idx)?.start_line;
-    let start_idx = doc.blocks[..cut_idx].partition_point(|b| b.id.line() < page_start_line);
-    let slice = &doc.blocks[start_idx..cut_idx];
-    if slice.is_empty() {
-        return None;
-    }
+    let Some(mut page_idx) = ranges.iter().position(|r| r.contains_line(newest_line)) else {
+        let below_all_loaded = ranges.first().is_none_or(|oldest| newest_line < oldest.start_line);
+        return if below_all_loaded && !source.has_more_history_above() {
+            LoadedPage::StartOfHistory
+        } else {
+            LoadedPage::Missing { line: newest_line }
+        };
+    };
+    let Some(doc) = source.history_view().map(|hv| hv.document).or_else(|| source.current()) else {
+        return LoadedPage::Missing { line: newest_line };
+    };
+    let cut_idx = doc.blocks.partition_point(|b| b.id.line() < req.before_line);
+
+    // A range without a block start below `before_line` continues a block of the range below it.
+    let (page_start_line, slice) = loop {
+        let page_start_line = ranges[page_idx].start_line;
+        let start_idx = doc.blocks[..cut_idx].partition_point(|b| b.id.line() < page_start_line);
+        if start_idx < cut_idx {
+            break (page_start_line, &doc.blocks[start_idx..cut_idx]);
+        }
+        let Some(line_below) = page_start_line.checked_sub(1) else {
+            return LoadedPage::StartOfHistory;
+        };
+        if page_idx == 0 {
+            return if source.has_more_history_above() {
+                LoadedPage::Missing { line: line_below }
+            } else {
+                LoadedPage::StartOfHistory
+            };
+        }
+        if ranges[page_idx - 1].end_line != page_start_line {
+            return LoadedPage::Missing { line: line_below };
+        }
+        page_idx -= 1;
+    };
 
     let older_pages_below_this = page_idx;
     let has_more_above = older_pages_below_this > 0 || source.has_more_history_above();
@@ -451,7 +485,7 @@ fn try_slice_loaded_page(
     )
     .unwrap_or(CONVERSATION_HISTORY_MAX_ROWS);
 
-    let chunks = conversation_history_page_chunks_from_blocks(
+    match conversation_history_page_chunks_from_blocks(
         node_id,
         panel_id,
         req.subscriber_id,
@@ -462,14 +496,15 @@ fn try_slice_loaded_page(
         has_more_above,
         unloaded_above,
         page_rows,
-    )
-    .ok()?;
-    Some(
-        chunks
-            .into_iter()
-            .map(EnvelopePayload::ConversationHistoryPage)
-            .collect(),
-    )
+    ) {
+        Ok(chunks) => LoadedPage::Ready(
+            chunks
+                .into_iter()
+                .map(EnvelopePayload::ConversationHistoryPage)
+                .collect(),
+        ),
+        Err(_) => LoadedPage::Unsendable,
+    }
 }
 
 impl ConversationPublisher {

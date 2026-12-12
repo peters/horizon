@@ -1027,6 +1027,16 @@ loop.
   the published live tail, or above the end of the line space, gets
   `Unavailable`. A page holds only blocks that start below `before_line`. The
   publisher does not return live tail blocks as an older page.
+- **A page joins `before_line`.** A page starts at the start of the loaded
+  range that holds the line directly below `before_line`. Thus no line is
+  absent between the page and `before_line`. The history source can have a gap
+  between two loaded ranges: its page window releases pages, and the live tail
+  can move away from the loaded pages. When the line directly below
+  `before_line` is in a gap, the publisher loads the page for that line first
+  and the request waits. The publisher does not answer from a range below the
+  gap. A page has `has_more_above` set while a loaded range or kept terminal
+  rows are below its start. `NoMoreHistory` is the answer only when no kept
+  line is below `before_line`.
 - **Limits.** Requests for an unsubscribed panel or stale epoch return
   `Unavailable` or `StaleEpoch` without reading terminal scrollback. The
   publisher answers a request only while the panel publishes a document. During

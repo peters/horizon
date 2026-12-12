@@ -673,6 +673,12 @@ the single S3 scroll-anchor path (`CONV-69`):
   between the older pages and the tail, so the two parts never join silently.
   A return to the live bottom releases the older pages and removes the
   divider, and the next scroll up loads the history from the tail again.
+- **Home page rule.** The home answers a history request with the page that
+  ends directly below the requested line. When its history source has a gap
+  at that line, the home loads the page for that line first. It does not
+  answer from an older loaded range below the gap, and it does not end the
+  history there. Thus `"Start of conversation"` shows on an away panel only
+  when no kept line is above the loaded lines.
 - **Stated limits.** An away panel connected to a home or hub without
   `conversation-history-v1` keeps the live tail with zero history requests.
   An away panel cannot fill a marked hole in place.
