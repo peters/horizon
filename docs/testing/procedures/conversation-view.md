@@ -1470,25 +1470,44 @@ board for the run before and the run after.
   with the draft. Do the fallback again with an empty field that has keyboard
   focus and no key. Result: the panel shows the terminal only, and the next
   keys go to the agent. Do the first part on an away panel. Result: the same.
-- **CV-116** On a home, start an agent panel with a conversation of at least
-  1,500 turns. On an away desktop, open the mirror of that panel in the
-  Conversation view. Scroll up until two or more older pages are loaded and a
-  message in the middle of the older history is at the top of the view, with
-  a part of it above the top. Record the message and the part that shows.
-  Stop the home, start it again after 20 seconds and do not touch the away
-  panel. Result: when the agent of the home panel has printed its transcript
-  again, the view shows the recorded message at the top with the same part
-  above the top, not the newest message, without a restart of the away
-  device. **Jump to live** shows. Scroll up again, then stop and start the
-  home, and turn the mouse wheel one step while the view shows the new live
-  tail. Result: the view stays where the person put it and does not move to
-  the older message. Click **Jump to live**, then stop and start the home.
-  Result: the view stays at the live bottom. Scroll up again, then stop
-  the connection of the away device to the home for 20 seconds without a
-  stop of the home, and connect again. Result: the view shows the same
-  message at the top again. Known limit: a message that the
-  new transcript of the agent does not hold is not shown again; the view
-  stays at the new live tail.
+- **CV-116** Use a home and an away device with a test conversation of
+  1,500 turns or more. Give each turn a different number.
+  1. Open the mirror panel in Conversation view. Scroll up through at least
+     two older pages. Put part of an older message above the top of the view.
+     Record the number and the part that shows.
+  2. Stop the home for 20 seconds. Start it again with the same transcript.
+     Keep the away window open. Give the panel no input.
+
+     Result: The view shows the same part of the recorded message at the top.
+     **Jump to live** shows.
+  3. Repeat the restart. Before the away device connects again, let the
+     agent print the transcript and more than 512 new lines.
+
+     Result: The view loads older pages. It shows the same part of the
+     recorded message at the top.
+  4. Repeat step 3 with more than 8,192 new lines. Keep the recorded message
+     in the history of the home.
+
+     Result: The search continues after the view loads 16 pages. The view
+     shows the recorded message at the same position.
+  5. Click **Jump to live**.
+
+     Result: The last new turn shows.
+  6. Scroll up again. Restart the home. While the view shows the new live tail,
+     turn the mouse wheel one step.
+
+     Result: The view stays where you put it.
+  7. Click **Jump to live**. Restart the home.
+
+     Result: The view stays at the live bottom.
+  8. Scroll up again. Record the message at the top. Stop the connection for
+     20 seconds with the home still on. Connect again.
+
+     Result: The view shows the same message at the top.
+  9. Restart the home with a short transcript that omits the recorded message.
+
+     Result: The view stays at the new live tail. The view requests no page
+     when the home reports no more history. After 90 seconds the restore stops.
 
 ## 7. Pass criteria
 

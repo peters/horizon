@@ -79,7 +79,7 @@ pub(super) fn drive(
     // The restore itself moves the view only with a pin, so an animated scroll is a jump that
     // the person started.
     let person_took_over = output.user_scrolled_this_frame || view.is_scroll_animating();
-    if person_took_over || restore.started.elapsed() > RESTORE_LIMIT {
+    if person_took_over || restore.started.elapsed() >= RESTORE_LIMIT {
         view.paging_state_mut().remote_restore = None;
         return false;
     }
@@ -92,6 +92,9 @@ pub(super) fn drive(
     if new_document {
         restore.searched = searched;
         restore.found = restore.position.resolve(render_doc).map(|target| target.block_id);
+    }
+    if snap.history_document.is_none() && !snap.loading_older {
+        restore.paged_from = snap.tail_first_line();
     }
     view.paging_state_mut().remote_restore = Some(restore);
     match restore.found {
@@ -107,21 +110,18 @@ pub(super) fn drive(
         Some(block_id) if !restore.new_epoch || in_kept_older_page(snap, block_id) => {
             view.paging_state_mut().remote_restore = None;
         }
-        // The live tail moved away from the older pages and the message is in the lines
-        // between them. The next page request must start at the live tail again.
-        None if snap.history_has_hole() && !hold_older_pages => {
+        // A moving tail can leave a gap with the message in it. With an unchanged tail,
+        // the page limit dropped pages we already searched. Starting over would loop.
+        None if !hold_older_pages && restore.paged_from != snap.tail_first_line() && snap.history_has_hole() => {
             if remote.0.release_older_conversation_pages(remote.1, remote.2) {
                 view.paging_state_mut().last_prefetch_attempt = None;
                 ui.ctx().request_repaint();
             }
         }
-        // The old document held `depth_lines` from the message to its end. A document that
-        // is shorter can get the message from an older page; a longer one waits for the
-        // agent to print the message again.
-        None if loaded_lines(render_doc) < restore.depth_lines => {
-            request_older_remote_page(remote, snap, view, render_doc);
-        }
-        Some(_) | None => {}
+        // New output can put the message arbitrarily far from the old end. The home
+        // tells us when paging stops. A short initial tail can still grow later.
+        None => request_older_remote_page(remote, snap, view, render_doc),
+        Some(_) => {}
     }
     true
 }
@@ -138,23 +138,28 @@ pub(super) fn interrupt(view: &mut ConversationView, output: &ConversationViewOu
     }
 }
 
-/// Restore for a new document. A restore that is in progress keeps its message; without one,
-/// the last reading position gives the message.
+/// Keep the message across restarts. A pause within an epoch keeps the original deadline
+/// and the starting line of the search, even if the document needs another search.
 fn restore_to_start(
     active: Option<RemoteRestoreState>,
     reading: Option<RemoteReading>,
     new_epoch: bool,
 ) -> Option<RemoteRestoreState> {
-    let (position, depth_lines, new_epoch) = match (active, reading) {
-        (Some(restore), _) => (restore.position, restore.depth_lines, new_epoch || restore.new_epoch),
-        (None, Some(reading)) => (reading.position, reading.depth_lines, new_epoch),
-        (None, None) => return None,
+    let position = match active {
+        Some(restore) if !new_epoch => {
+            return Some(RemoteRestoreState {
+                searched: None,
+                ..restore
+            });
+        }
+        Some(restore) => restore.position,
+        None => reading?.position,
     };
     Some(RemoteRestoreState {
         position,
-        depth_lines,
         searched: None,
         found: None,
+        paged_from: None,
         started: Instant::now(),
         new_epoch,
     })
@@ -194,18 +199,5 @@ fn record(
         return Some(reading);
     }
     let position = ReadingPosition::capture(render_doc, block_id, output.first_visible_fraction)?;
-    let last_line = render_doc.blocks.last().map_or(0, |block| block.id.line());
-    Some(RemoteReading {
-        key,
-        position,
-        depth_lines: last_line.saturating_sub(block_id.line()),
-    })
-}
-
-/// Logical lines from the first block to the last block of `render_doc`.
-fn loaded_lines(render_doc: &ConversationDocument) -> u64 {
-    match (render_doc.blocks.first(), render_doc.blocks.last()) {
-        (Some(first), Some(last)) => last.id.line().saturating_sub(first.id.line()),
-        _ => 0,
-    }
+    Some(RemoteReading { key, position })
 }

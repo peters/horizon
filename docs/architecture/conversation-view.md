@@ -870,40 +870,42 @@ the single S3 scroll-anchor path (`CONV-69`):
   cause never ends the paging. A reconnect, a new stream epoch, a fallback and
   a return to the live bottom end the retry; a new full document of the same
   epoch makes it due at once.
-- **Away restart rule.** A home that starts again, and a burst that the home
-  cannot follow, give the panel a new stream epoch. The away receiver then
-  drops the older pages. The block ids of the new document are not those of
-  the old one, and the new live tail can start short and grow while the agent
-  prints its transcript again. While the home is connected and the view is
-  not at the live bottom, the view keeps a reading position
-  (`ReadingPosition`, the type of the local restart rule): fingerprints of
-  the message at its top and of the message before it, and the part of the
-  height of the message that is above the top. It also keeps the number of
-  logical lines from that message to the end of the document. At a new stream
-  epoch with a reading position, the view starts a restore. It searches each
-  new document for the message one time. When the document is shorter than
-  the recorded number of lines, the view asks for an older page with no input
-  from the person. When the live tail moved away from the loaded older pages
-  and the message is in neither, the view releases those pages, so the next
-  request starts at the live tail. When the message is loaded, the view holds
-  it at the top with the same part above the top. Until then the view shows
-  the new live tail. The restore ends when the message is in an older page
-  that the view keeps, because new output cannot move it out of that page. A
-  scroll by the person, a jump to the live bottom, or 90 seconds from the new
-  stream epoch also stops the restore, and the view stays where it is. A
-  frame that still shows the document of the old stream epoch changes
-  nothing. While the connection to the home is lost, the panel shows its
-  terminal mirror in the same view, and that document moves the scroll
-  position of the view. The view does not record a reading position from
-  such a frame. At the first frame that shows the mirrored document again,
-  the view starts the same restore from the last recorded reading position,
-  also when the stream epoch did not change. In the same stream epoch the
-  restore ends when the message is at the top again. A scroll by the person during
-  the lost connection removes the reading position. A restore that is in
-  progress at a new stream epoch keeps its message. A view at the live
-  bottom has no reading position and does not
-  move. A message that the new transcript does not hold is not found, and the
-  view stays at the new live tail (`CONV-111`).
+- **Away restart rule.** A home restart or a burst of output that the home
+  cannot follow starts a new stream epoch. The receiver drops its older
+  pages. Block ids can change. The first document can be short while the
+  agent prints the transcript again.
+
+  Above the live bottom, a connected mirror keeps the reading position
+  (`ReadingPosition`) of the message at the top. It keeps fingerprints of
+  that message and its predecessor, and the fraction of the message above
+  the top. At the live bottom there is no position to restore.
+
+  At a new epoch, the view searches each new document once for the saved
+  message. Output during a disconnect can add many pages after that
+  message. Thus the old distance from the end cannot bound the search.
+  The view requests one older page at a time while the home reports
+  `has_more_above`. When there is no more history, requests stop. The
+  agent can still print the message later.
+
+  If the live tail moved past the loaded pages, the view can release those
+  pages to search the gap from the new tail. The 16-page limit can also
+  cause a gap when it removes a page that the view already searched.
+  In this case the view continues toward older messages. A new search
+  from the same tail would load the same pages again.
+
+  Until the message arrives, the view shows the new live tail. When the
+  message arrives, the view holds it at the top at the saved offset.
+  The restore ends when a retained older page holds the message because
+  new output cannot remove it from that page. A scroll or a jump by the
+  person also ends the restore. A new epoch keeps the same target.
+  The 90-second limit bounds the search in each epoch if the message
+  never returns (`CONV-111`).
+
+  When the connection fails, the panel can show its terminal mirror. This
+  can move the view. Only a scroll by the person during the interruption
+  clears the reading position. When the mirrored document returns in the
+  same epoch, the view restores the message once. An interruption in the
+  same epoch does not extend the time limit.
 - **Away hole rule.** The home moves the start of its live tail forward while
   the agent writes, and the page limit can drop the older page next to the
   tail. Then some lines are in no loaded part. The away receiver keeps the
@@ -1920,15 +1922,23 @@ Focus reports at a change of view (`CONV-03`):
 - Real window: `CV-02` in
   [the conversation view procedure](../testing/procedures/conversation-view.md).
 
-The away restart rule (`CONV-111`) has a test with a real home service that
-stops and starts again on the same address while the away view shows older
-history (`sync_away_view_loads_older_history_again_after_a_home_restart`).
-The panel of the new home starts with a short transcript and prints the other
-turns later, and the test fails unless the view shows the same message at its
-top again without input. A second test moves the view during frames that do
-not show the mirrored document and fails unless the view shows the same
-message again
-(`sync_away_view_shows_the_same_message_after_frames_without_the_mirrored_document`). `CV-116` proves the rule in the real window.
+For `CONV-111`, the tests restart a home service on the same address while
+the away view shows older history. The same part of the recorded message
+must return to the top without input in these cases:
+
+- `sync_away_view_loads_older_history_again_after_a_home_restart` starts
+  with a short transcript. The agent prints the remaining turns later.
+- `sync_away_view_restores_older_message_after_more_than_one_page_of_new_output`
+  adds more than 512 lines before the away device connects again.
+- `sync_away_view_pages_past_the_history_limit_after_a_home_restart` adds
+  more than 16 pages.
+
+In `sync_away_view_stops_at_the_history_start_and_keeps_the_deadline`,
+the home has no earlier page. The view waits for new output without a
+request. An interruption in the same epoch does not extend the 90 seconds.
+In `sync_away_view_shows_the_same_message_after_frames_without_the_mirrored_document`,
+the same message must return after frames that did not show the mirror.
+Use `CV-116` for the checks in a real window.
 
 A change to the crate, the renderer or the capability must keep each
 requirement that has the status Pass.

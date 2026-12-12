@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-core/src/sync/agent_model_switch.rs,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/conversation_body/**,crates/horizon-ui/src/app/panels/conversation_paging.rs,crates/horizon-ui/src/app/panels/conversation_paging_tests.rs,crates/horizon-ui/src/app/panels/conversation_why.rs,crates/horizon-ui/src/app/panels/conversation_why/**,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/sync/actions/model_switch.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-ui/src/terminal_widget/input/keyboard.rs,crates/horizon-core/src/sync/conversation/**"
+applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-core/src/sync/agent_model_switch.rs,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/conversation_body/**,crates/horizon-ui/src/app/panels/conversation_paging.rs,crates/horizon-ui/src/app/panels/conversation_paging/**,crates/horizon-ui/src/app/panels/conversation_paging_tests.rs,crates/horizon-ui/src/app/panels/conversation_why.rs,crates/horizon-ui/src/app/panels/conversation_why/**,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/sync/actions/model_switch.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-ui/src/terminal_widget/input/keyboard.rs,crates/horizon-core/src/sync/conversation/**"
 ---
 
 # Trust boundary of the conversation reader and renderer
@@ -1099,6 +1099,10 @@ or from tool output.
 `HistorySnapshot` row counts and `ConversationDocument` values produced from
 untrusted terminal scrollback and drive on-demand page loading, top-reserve
 sizing, and width-reflow scroll restore on local panels.
+`crates/horizon-ui/src/app/panels/conversation_paging/remote_restore.rs`
+also reads untrusted blocks and history counts from the home. See the
+[older history receiver](sync-subscriber.md#conversation-older-history-receiver-conversation-history-v1)
+for the request limits.
 
 ## What desktop UI paged history guarantees
 
@@ -1117,8 +1121,10 @@ sizing, and width-reflow scroll restore on local panels.
 - **No animation or idle repaint loop.** The static `"Loading earlier messages…"`
   row reuses one `LayoutInputs`-keyed cached galley without calling the content
   hasher on steady frames and requests zero repaints.
-- **Away-device and live-tail isolation.** Away panels pass `is_remote = true`,
-  receive zero top reserve, and issue zero local page requests. Local panels
+- **Away-device and live-tail isolation.** Away panels issue no local page
+  requests. A mirror uses the history extent from the home. A restore
+  requests one page at a time while the home reports more history. A gap
+  from the page limit alone cannot restart the search. Local panels
   keep `ConversationSource::current()` isolated for composer cards, working
   state, `StopGuard`, and `ConversationPublisher`.
 
@@ -1128,8 +1134,9 @@ sizing, and width-reflow scroll restore on local panels.
   and can differ from exact rendered height when unloaded turns have a very
   different line density from loaded turns (smoothed to keep single-page thumb
   shifts bounded).
-- Older history paging on away devices is not supported; away devices scroll the
-  live tail published by the home workstation.
+- A home without `conversation-history-v1` supplies only the live tail.
+  A mirror cannot restore a message that the home no longer has. The view
+  stops the search after 90 seconds.
 - Rich loading skeleton states and animation pacing belong to a later change;
   this layer draws only a plain static loading row.
 

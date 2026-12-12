@@ -113,8 +113,6 @@ pub(crate) struct RemoteReading {
     pub(crate) key: (u64, BlockId),
     /// Message at the top of the view, by content.
     pub(crate) position: ReadingPosition,
-    /// Logical lines from the top-visible block to the last block of the document.
-    pub(crate) depth_lines: u64,
 }
 
 /// Restore state armed when a new stream epoch replaces the document of a mirrored panel, or
@@ -124,12 +122,12 @@ pub(crate) struct RemoteReading {
 pub(crate) struct RemoteRestoreState {
     /// Message that was at the top of the view in the old epoch.
     pub(crate) position: ReadingPosition,
-    /// Logical lines that the old document held from that message to its end.
-    pub(crate) depth_lines: u64,
     /// Document that the restore searched last: address, revision and block count.
     pub(crate) searched: Option<(usize, u64, usize)>,
     /// Block of the message in the document that the restore searched last.
     pub(crate) found: Option<BlockId>,
+    /// First line of the live tail from which this search started loading older pages.
+    pub(crate) paged_from: Option<u64>,
     /// Time when the new epoch started. The restore stops after a fixed time from here.
     pub(crate) started: std::time::Instant,
     /// `true` when a new stream epoch started the restore. Its live tail can still grow,

@@ -4,7 +4,10 @@ use std::time::{Duration, Instant};
 
 use egui::{Event, Modifiers, MouseWheelUnit, TouchPhase, Vec2};
 
-use horizon_core::sync::{RemoteConversationSnapshot, RemoteConversationStatus};
+use horizon_conversation::{CONVERSATION_HISTORY_PAGE_LINES, MAX_LOADED_HISTORY_PAGES};
+use horizon_core::sync::RemoteConversationSnapshot;
+
+use crate::conversation_view::{ConversationView, RemoteReading};
 
 use super::{
     AwayMirrorFixture, ScrollInputKind, TURNS, VIEWPORT, build_synthetic_claude_history, drive_input_to_top, raw_input,
@@ -24,13 +27,6 @@ fn snapshot(fx: &AwayMirrorFixture) -> RemoteConversationSnapshot {
         .expect("snap")
 }
 
-fn tail_first_line(snap: &RemoteConversationSnapshot) -> Option<u64> {
-    match &snap.status {
-        RemoteConversationStatus::Document(doc) => doc.blocks.first().map(|block| block.id.line()),
-        RemoteConversationStatus::Fallback(_) | RemoteConversationStatus::Loading => None,
-    }
-}
-
 fn older_history_is_loaded(snap: &RemoteConversationSnapshot) -> bool {
     let oldest_loaded = snap
         .history_document
@@ -38,16 +34,16 @@ fn older_history_is_loaded(snap: &RemoteConversationSnapshot) -> bool {
         .and_then(|doc| doc.blocks.first().map(|block| block.id.line()));
     !snap.loading_older
         && oldest_loaded
-            .zip(tail_first_line(snap))
+            .zip(snap.tail_first_line())
             .is_some_and(|(oldest, tail)| oldest < tail)
 }
 
 /// Step frames without input until `done` holds. Returns `false` at the time limit.
-fn step_until(fx: &mut AwayMirrorFixture, limit: Duration, done: impl Fn(&RemoteConversationSnapshot) -> bool) -> bool {
+fn step_until(fx: &mut AwayMirrorFixture, limit: Duration, done: impl Fn(&AwayMirrorFixture) -> bool) -> bool {
     let deadline = Instant::now() + limit;
     loop {
         let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
-        if done(&snapshot(fx)) {
+        if done(fx) {
             return true;
         }
         if Instant::now() >= deadline {
@@ -58,14 +54,7 @@ fn step_until(fx: &mut AwayMirrorFixture, limit: Duration, done: impl Fn(&Remote
 }
 
 fn wheel(fx: &mut AwayMirrorFixture, delta_y: f32, frames: usize) {
-    let center = fx
-        .app
-        .panel_render_caches
-        .conversation_views
-        .get(&fx.mirror_id)
-        .expect("view")
-        .last_scroll_rect()
-        .center();
+    let center = view(fx).last_scroll_rect().center();
     for _ in 0..frames {
         let wheel = Event::MouseWheel {
             source: egui::MouseWheelSource::Trackpad,
@@ -83,9 +72,8 @@ fn wheel(fx: &mut AwayMirrorFixture, delta_y: f32, frames: usize) {
     }
 }
 
-/// Start the home again on the same address. As a real home does, the agent of the panel
-/// starts again: its transcript starts with `FIRST_TURNS` turns and gets the other turns later.
-fn restart_home_on_the_same_address(fx: &mut AwayMirrorFixture) {
+/// Restart with the specified transcript already in the terminal before the next subscription.
+fn restart_home_on_the_same_address(fx: &mut AwayMirrorFixture, turns: usize) {
     let url = fx.home.loopback_ws_url();
     let port: u16 = url
         .trim_end_matches("/sync")
@@ -107,12 +95,11 @@ fn restart_home_on_the_same_address(fx: &mut AwayMirrorFixture) {
         let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
         std::thread::sleep(Duration::from_millis(15));
     }
-    let view = fx.app.panel_render_caches.conversation_views.get_mut(&fx.mirror_id);
-    let _ = view.expect("view").scroll_to_loaded_top();
+    let _ = view_mut(fx).scroll_to_loaded_top();
     for _ in 0..5 {
         let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
     }
-    let (home, src_term) = start_home_service_with_claude_panel(&fx.temp, port, FIRST_TURNS);
+    let (home, src_term) = start_home_service_with_claude_panel(&fx.temp, port, turns);
     fx.home = home;
     fx.src_term = src_term;
 }
@@ -130,18 +117,29 @@ fn print_the_other_turns(fx: &mut AwayMirrorFixture) {
     }
 }
 
-/// Logical line of the block at the top of the view, `None` at the live bottom.
-fn reading_line(fx: &AwayMirrorFixture) -> Option<u64> {
-    let view = fx.app.panel_render_caches.conversation_views.get(&fx.mirror_id);
-    let reading = view.expect("view").paging_state().remote_reading?;
-    Some(reading.key.1.line())
+fn view(fx: &AwayMirrorFixture) -> &ConversationView {
+    fx.app
+        .panel_render_caches
+        .conversation_views
+        .get(&fx.mirror_id)
+        .expect("view")
 }
 
-#[test]
-fn sync_away_view_loads_older_history_again_after_a_home_restart() {
-    let mut fx = setup_away_mirrored_app();
-    for page in 1..=3_u64 {
-        let generation = snapshot(&fx).history_generation;
+fn view_mut(fx: &mut AwayMirrorFixture) -> &mut ConversationView {
+    fx.app
+        .panel_render_caches
+        .conversation_views
+        .get_mut(&fx.mirror_id)
+        .expect("view")
+}
+
+fn reading(fx: &AwayMirrorFixture) -> Option<RemoteReading> {
+    view(fx).paging_state().remote_reading
+}
+
+fn read_older_message(fx: &mut AwayMirrorFixture, pages: usize) -> RemoteReading {
+    for page in 1..=pages {
+        let generation = snapshot(fx).history_generation;
         drive_input_to_top(
             &fx.ctx,
             &mut fx.app,
@@ -151,46 +149,133 @@ fn sync_away_view_loads_older_history_again_after_a_home_restart() {
             |_, _| {},
         );
         assert!(
-            step_until(&mut fx, Duration::from_secs(10), |snap| {
-                older_history_is_loaded(snap) && snap.history_generation > generation
+            step_until(fx, Duration::from_secs(10), |fx| {
+                let snap = snapshot(fx);
+                older_history_is_loaded(&snap) && snap.history_generation > generation
             }),
             "older page {page} must load before the restart"
         );
     }
-    wheel(&mut fx, -600.0, 2);
-    let _ = step_until(&mut fx, Duration::from_secs(1), |_| false);
-    let epoch_before = snapshot(&fx).stream_epoch;
-    let line_before = reading_line(&fx).expect("the view reads older history before the restart");
+    wheel(fx, -600.0, 2);
     assert!(
-        tail_first_line(&snapshot(&fx)).is_some_and(|tail| line_before < tail),
-        "the reading line must be in the older history before the restart"
-    );
-
-    restart_home_on_the_same_address(&mut fx);
-    assert!(
-        step_until(&mut fx, Duration::from_secs(20), |snap| {
-            snap.stream_epoch != 0 && snap.stream_epoch != epoch_before
+        step_until(fx, Duration::from_secs(5), |fx| {
+            !fx.ctx.input(egui::InputState::is_scrolling) && reading(fx).is_some()
         }),
-        "the restarted home must publish a new stream epoch"
+        "wheel input must settle before the restart"
     );
-    print_the_other_turns(&mut fx);
-
+    let before = reading(fx).expect("the view reads older history");
     assert!(
-        step_until(&mut fx, Duration::from_secs(30), older_history_is_loaded),
-        "the older history must load again after the home restart without input"
+        snapshot(fx)
+            .tail_first_line()
+            .is_some_and(|tail| before.key.1.line() < tail),
+        "the message must be in older history"
     );
-    let _ = step_until(&mut fx, Duration::from_secs(10), |snap| {
-        snap.history_document
-            .as_ref()
-            .and_then(|doc| doc.blocks.first())
-            .is_some_and(|block| block.id.line() <= line_before)
-    });
-    let _ = step_until(&mut fx, Duration::from_secs(1), |_| false);
+    before
+}
+
+#[test]
+fn sync_away_view_loads_older_history_again_after_a_home_restart() {
+    let mut fx = setup_away_mirrored_app();
+    let before = read_older_message(&mut fx, 3);
+    restart_with_short_tail(&mut fx);
+    print_the_other_turns(&mut fx);
+    assert_restored(&mut fx, before);
+    assert_eq!(reading(&fx).map(|r| r.key.1.line()), Some(before.key.1.line()));
+}
+
+fn restart_with_short_tail(fx: &mut AwayMirrorFixture) {
+    let epoch_before = snapshot(fx).stream_epoch;
+    restart_home_on_the_same_address(fx, FIRST_TURNS);
+    assert!(
+        step_until(fx, Duration::from_secs(20), |fx| {
+            let epoch = snapshot(fx).stream_epoch;
+            epoch != 0 && epoch != epoch_before && view(fx).paging_state().remote_restore.is_some()
+        }),
+        "the restarted home must publish a new stream epoch and start a restore"
+    );
+}
+
+fn assert_restored(fx: &mut AwayMirrorFixture, before: RemoteReading) {
+    assert!(
+        step_until(fx, Duration::from_secs(10), |fx| {
+            older_history_is_loaded(&snapshot(fx)) && reading(fx).is_some()
+        }),
+        "paging stopped before the recorded message"
+    );
     assert_eq!(
-        reading_line(&fx),
-        Some(line_before),
-        "the view must show the same line again after the home restart"
+        reading(fx).map(|r| r.position),
+        Some(before.position),
+        "the same part of the same message must be at the top without input"
     );
+}
+
+fn restore_after_new_output(extra_turns: usize, pages: usize) {
+    let mut fx = setup_away_mirrored_app();
+    let before = read_older_message(&mut fx, 3);
+    assert!(before.position.offset > 0, "part of the message must be above the top");
+    let old = snapshot(&fx);
+
+    // The home adds seven lines per turn before the first full document.
+    restart_home_on_the_same_address(&mut fx, TURNS + extra_turns);
+    assert!(
+        step_until(&mut fx, Duration::from_secs(10), |fx| {
+            let snap = snapshot(fx);
+            snap.stream_epoch != old.stream_epoch
+                && snap
+                    .tail_first_line()
+                    .zip(old.tail_first_line())
+                    .is_some_and(|(new, old)| {
+                        new.saturating_sub(old) > (pages * CONVERSATION_HISTORY_PAGE_LINES) as u64
+                    })
+        }),
+        "the new live tail must start more than {pages} pages later"
+    );
+    assert_restored(&mut fx, before);
+}
+
+#[test]
+fn sync_away_view_restores_older_message_after_more_than_one_page_of_new_output() {
+    restore_after_new_output(150, 1);
+}
+
+#[test]
+fn sync_away_view_pages_past_the_history_limit_after_a_home_restart() {
+    restore_after_new_output(1350, MAX_LOADED_HISTORY_PAGES);
+}
+
+#[test]
+fn sync_away_view_stops_at_the_history_start_and_keeps_the_deadline() {
+    let mut fx = setup_away_mirrored_app();
+    read_older_message(&mut fx, 1);
+    restart_with_short_tail(&mut fx);
+    let generation = snapshot(&fx).history_generation;
+    for _ in 0..5 {
+        let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+        let snap = snapshot(&fx);
+        assert!(!snap.has_more_above && !snap.loading_older);
+        assert_eq!(snap.history_generation, generation);
+        assert!(view(&fx).paging_state().last_prefetch_attempt.is_none());
+    }
+
+    // Simulate the time limit without a 90-second wait.
+    let restore = view_mut(&mut fx)
+        .paging_state_mut()
+        .remote_restore
+        .as_mut()
+        .expect("waiting for the replay");
+    restore.started -= Duration::from_secs(90);
+    interrupt_frames(&mut fx);
+    let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+    assert!(view(&fx).paging_state().remote_restore.is_none());
+}
+
+fn interrupt_frames(fx: &mut AwayMirrorFixture) {
+    for _ in 0..3 {
+        fx.clock += 1.0 / 60.0;
+        let mut input = raw_input(VIEWPORT, None);
+        input.time = Some(fx.clock);
+        let _ = fx.ctx.run_ui(input, |_| {});
+    }
 }
 
 /// Frames that do not show the mirrored document, for example while the connection is lost
@@ -199,37 +284,14 @@ fn sync_away_view_loads_older_history_again_after_a_home_restart() {
 #[test]
 fn sync_away_view_shows_the_same_message_after_frames_without_the_mirrored_document() {
     let mut fx = setup_away_mirrored_app();
-    let generation = snapshot(&fx).history_generation;
-    drive_input_to_top(
-        &fx.ctx,
-        &mut fx.app,
-        fx.mirror_id,
-        &mut fx.clock,
-        ScrollInputKind::MouseWheel,
-        |_, _| {},
-    );
-    assert!(
-        step_until(&mut fx, Duration::from_secs(10), |snap| {
-            older_history_is_loaded(snap) && snap.history_generation > generation
-        }),
-        "an older page must load"
-    );
-    wheel(&mut fx, -600.0, 2);
-    let _ = step_until(&mut fx, Duration::from_secs(1), |_| false);
-    let line_before = reading_line(&fx).expect("the view reads older history");
+    let line_before = read_older_message(&mut fx, 1).key.1.line();
 
-    for _ in 0..3 {
-        fx.clock += 1.0 / 60.0;
-        let mut input = raw_input(VIEWPORT, None);
-        input.time = Some(fx.clock);
-        let _ = fx.ctx.run_ui(input, |_| {});
-    }
-    let view = fx.app.panel_render_caches.conversation_views.get_mut(&fx.mirror_id);
-    let _ = view.expect("view").scroll_to_loaded_top();
-    let _ = step_until(&mut fx, Duration::from_secs(1), |_| false);
+    interrupt_frames(&mut fx);
+    let _ = view_mut(&mut fx).scroll_to_loaded_top();
+    assert!(step_until(&mut fx, Duration::from_secs(5), |fx| reading(fx).is_some()));
 
     assert_eq!(
-        reading_line(&fx),
+        reading(&fx).map(|r| r.key.1.line()),
         Some(line_before),
         "the view must show the same line again after the interruption"
     );
