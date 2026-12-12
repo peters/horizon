@@ -1623,6 +1623,20 @@ board for the run before and the run after.
   with the draft. Do the fallback again with an empty field that has keyboard
   focus and no key. Result: the panel shows the terminal only, and the next
   keys go to the agent. Do the first part on an away panel. Result: the same.
+- **CV-124** Start Codex in a Conversation view panel. Press `Shift+Tab`
+  until the footer shows `Plan mode`. Send
+  `Plan a label for notes.txt. Ask via request_user_input: Sand or Rock. One-line plan. No files or shell.`
+  and wait for the question. Result: the question, its options and its key
+  hints show one time, in the **Unrecognized prompt** card, and the reply
+  above the card does not show them. Press `Ctrl+F` and search for
+  `unanswered`. Result: Find reports no match in an agent message. Click
+  **Open terminal view**. Result: the terminal shows one question. Do the
+  task again with the panel at a narrow width, where the key hints fill two
+  or more lines, and with a prompt that asks two questions in one call.
+  Result: each question shows one time. Known limits: outside Plan mode
+  Codex shows the question as `Queued follow-up inputs`, a different form,
+  which this step does not cover, and a header that the terminal wraps keeps the earlier
+  behavior (the lines show in the reply and in the card).
 - **CV-113** Make an empty project directory and put a Claude Code settings
   file in it with a `UserPromptSubmit` hook and a `Stop` hook. Each hook
   writes one line of text to standard error and exits with status 1. Start

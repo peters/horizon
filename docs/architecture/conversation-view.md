@@ -436,6 +436,27 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   blocking state and returns to `WaitingForInput`, any state-blocking composer
   refusal clears automatically. While the Conversation view is active, Horizon
   hides the legacy terminal bottom prompt bar so no second reply bar shows.
+- **A proved Codex question form shows one time (`CONV-119`).** A trailing
+  prompt that the reader does not recognize shows in the fallback card, and
+  its lines also stay in the reply, because the reader finds such a prompt
+  from weak signs (a numbered list with a key hint, a line that ends with
+  `[y/N]`) and the lines can be text of the reply. The Codex question form is
+  the exception, because it has a proof: the header line
+  `Question <n>/<m> (<k> unanswered)` alone on its line, and below it a line
+  with `enter to submit answer` or `enter to submit all`. The header must be below
+  the last person or agent marker, and the hint must be in the last lines of
+  the prompt, below its last blank line, so an older header in the history is
+  not a proof for a later guessed prompt. With both signs the
+  reply ends above the header, and the form shows only in the card. Real Codex
+  0.177.3 paints the header on one line at 36, 60 and 160 columns, for one
+  question and for two. The key hints change with the width and the state:
+  one line at 160 columns, two lines at 60 columns, four lines at 36 columns,
+  `enter to submit all` on the last of several questions, and
+  `tab or esc to clear notes | enter to submit answer` while the notes field
+  is open. The rule lives in `reader/line_format/unknown_prompt.rs`. It does
+  not cover a header that the terminal wraps, the `Queued follow-up inputs`
+  form that Codex shows outside Plan mode, or the question forms of Agy and
+  Grok. These keep the earlier behavior.
 - **Wrapped continuation rows (`reader/wrap.rs`, `CONV-74`).** Both Claude Code
   and Codex wrap long prose lines with hard newlines (`WRAPLINE = false`) and a
   2-space continuation indent rather than terminal soft wrap. Block kind is
@@ -1922,6 +1943,18 @@ The feature has three levels of checks. Each requirement in
    reply or a code block stay as text (`tests/codex_program_rows.rs`,
    `codex_wrapped_program_rows_in_tail_match_full_build`,
    `reader::line_format::codex_rows::tests`).
+   A proved Codex question form shows in the fallback card and not in the
+   reply, at a wide width, at a narrow width with wrapped key hints and with
+   the notes field open, and a prompt without the proof keeps its lines in
+   the reply
+   (`codex_question_shows_in_the_fallback_card_and_not_in_the_reply`,
+   `narrow_form_with_a_wrapped_footer_shows_once`,
+   `form_with_the_notes_field_open_shows_once`,
+   `guessed_prompt_keeps_its_lines_in_the_reply`,
+   `header_in_a_reply_without_the_submit_hint_is_no_proof`,
+   `older_header_and_hint_are_no_proof_for_a_later_guessed_prompt`,
+   `header_and_hint_above_a_guessed_prompt_in_one_reply_are_no_proof`,
+   `blank_lines_below_the_form_keep_the_proof`).
 2. **Property and limit tests.** Random text keeps its content through the
    Markdown step. Input above each limit is cut and does not stop the reader.
    A reply of 200, 400 and 1,997 lines after one marker stays a conversation
