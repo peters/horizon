@@ -99,7 +99,8 @@ fn restart_home_on_the_same_address(fx: &mut AwayMirrorFixture, turns: usize) {
     for _ in 0..5 {
         let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
     }
-    let (home, src_term) = start_home_service_with_claude_panel(&fx.temp, port, turns);
+    let replay_bytes = build_synthetic_claude_history("harbour", 1, turns);
+    let (home, src_term) = start_home_service_with_claude_panel(&fx.temp, port, replay_bytes);
     fx.home = home;
     fx.src_term = src_term;
 }

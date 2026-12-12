@@ -1133,6 +1133,25 @@ sees local enablement plus both `conversation-v1` and `conversation-epoch-v1` in
 `Welcome.capabilities`, and emit zero conversation frames otherwise. The protocol crate depends on `horizon-conversation` so every document bound
 comes from `DocumentLimits`, `is_allowed_link_target`, and
 `is_valid_embed_path_syntax` in one place without copied literals.
+
+**Divider mark (`SYNC-163`).** An older peer rejects an unknown block kind.
+To keep the row readable on that peer, the home sends a divider as an agent
+block and sets the proto3 flag `ConversationBlock.divider` (field `6`).
+The protocol version and the capabilities stay the same.
+
+- The only payload is one paragraph with one italic inline without a link.
+  The nonblank label fits `DocumentLimits::MAX_STATUS_BYTES` and contains
+  no control character or line or paragraph separator. The same check applies
+  to a full document, a delta and an older page. An ordinary inline has a
+  larger byte limit, so its limit alone cannot protect the divider model.
+- A receiver that reads the flag restores `BlockBody::Divider` with the same
+  ID and label before it gives the document to the view. The home still
+  controls paging with `has_more_above`.
+- An older client ignores the flag. An older home or a hub that decodes and
+  re-encodes the block without field `6` sends no flag. In both cases the
+  client shows the italic paragraph. The text and the style alone cannot
+  identify a divider because an agent can write the same words.
+
 `ConversationFull` carries `agent_sent_files` (field `11`) on its final chunk,
 and `ConversationDelta` carries an optional `ConversationAgentSentFiles`
 submessage (field `10`) only when the list changed from `base_revision` (empty
@@ -1447,6 +1466,23 @@ with a home and an away desktop. Run
 | Refuse a tile without a path on the home (`SYNC-93`) | A **Send** before the home saved the file writes nothing, keeps the draft and shows the upload message. | `sync_composer_send_on_a_mirror_never_writes_a_path_of_the_away_desktop` |
 | Upload each new tile (`SYNC-93`) | A new tile on a mirrored panel starts one upload and shows its progress. A tile on a local panel starts no upload. | `sync_composer_tile_uploads_to_a_live_home_and_reports_its_refusal`, `sync_composer_tile_on_a_local_panel_starts_no_upload` |
 | Remove a tile that cannot go to the home (`SYNC-93`) | An offline home, a home with panel files off or a saved path that the composer cannot send removes the tile, and the card gives the cause. | `sync_composer_tile_on_a_mirror_with_an_offline_home_is_removed_with_the_cause`, `sync_composer_tile_uploads_to_a_live_home_and_reports_its_refusal`, `sync_composer_tile_refuses_a_home_path_that_the_composer_cannot_send` |
+
+### Divider on a mirrored panel
+
+Run `cargo nextest run -p horizon-sync-protocol -p horizon-core -p horizon-ui -- sync_conversation_divider`
+for the automated checks and
+[CV-122](../testing/procedures/conversation-view.md) with a home and an away desktop.
+
+| Rule | Expected result | Regression test |
+|---|---|---|
+| Read a terminal clear (`SYNC-163`) | The reader and the mirror have the same divider, person message and agent answer at each test width, including 120 columns by 41 rows. | `sync_conversation_divider_survives_a_terminal_clear_at_each_width` |
+| Keep the divider kind (`SYNC-163`) | A divider of the home is a divider block in the document of a mirrored panel, from a full document and from a delta. The why strip of the mirror reads the same session as the home. | `sync_conversation_divider_arrives_as_a_divider_in_a_full_and_in_a_delta`, `sync_conversation_divider_keeps_its_kind_and_ends_the_session_on_a_mirror` |
+| Keep the row on an older away device (`SYNC-163`) | An away device that decodes the block without field `6` gets an agent block with the label in one italic paragraph. | `sync_conversation_divider_from_a_new_home_is_an_italic_paragraph_on_an_older_client` |
+| Do not guess with an older home (`SYNC-163`) | An italic paragraph without the mark stays agent text, also when it has the words of a divider. | `sync_conversation_divider_from_an_older_home_stays_an_italic_paragraph_on_a_new_client` |
+| Check the shape (`SYNC-163`) | The protocol refuses a flag on a different kind, an extra node or inline, a link, a different style, a blank label or a line break. | `sync_conversation_divider_mark_is_refused_on_a_block_that_cannot_be_a_divider` |
+| Check the label size (`SYNC-163`) | A label at the byte limit survives a page. One more byte fails on full, delta and page input. A bad delta leaves the prior document intact and sets the resync flag. | `sync_conversation_divider_checks_label_bytes_in_full_delta_and_history`, `sync_conversation_divider_oversized_delta_leaves_the_last_good_document_in_place` |
+| Keep the history rule (`SYNC-163`) | The home can end paging even if the flag is absent. A divider alone cannot end paging. | `sync_conversation_divider_flag_is_independent_of_history_extent` |
+| Draw the row (`SYNC-163`) | The mirror centers the marked label and shows an unmarked answer at the left of the reading column. The row grows to fit a long label without truncation. | `sync_conversation_divider_renders_on_a_mirrored_panel`, `sync_conversation_divider_wraps_the_whole_label_at_the_byte_limit` |
 
 ### Mandatory verification for changes
 

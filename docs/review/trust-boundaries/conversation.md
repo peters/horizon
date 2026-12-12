@@ -192,7 +192,22 @@ workstation. The receiver examines the block again.
   indents each row of tool output and each continuation row of an answer, so
   quoted or tool-printed text cannot be at column 0 on the prompt band. The same
   text on those indents, in a code fence, or in a person message stays visible
-  and does not change the chip. Ink viewport redraw deduplication drops an
+  and does not change the chip.
+
+  For `CONV-114`, a result hook alone cannot identify a local control.
+  The reader checks for a column-zero `❯ /rename <name>` or `❯ /remote-control`
+  and an immediate result. Only this exact remote control command can also
+  occur without a result. A column-zero `! <command>` with an immediate
+  result gives one `Shell (you)` call. The reader checks the prompt band,
+  the accent on `!` and the muted hook in styled input. A plain recording
+  must have the full hook indent and padding. A plain rename confirmation
+  must repeat the name. Plain text cannot distinguish an exact copy of
+  these rows at the same position. Indented text and fenced examples stay
+  visible. The shell output gives no model evidence. A picture name in
+  the command or its output gives no image in a reply. The reader never
+  executes a command.
+
+  Ink viewport redraw deduplication drops an
   earlier turn frame only when every block of the earlier frame is preserved in
   order in the later frame and a proved redraw signal holds (an incomplete turn
   with no completion status, a shared completion status, or a tool-only
@@ -330,6 +345,11 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
 
 ## What the renderer guarantees
 
+- **Divider labels (`CONV-117`).** The home can supply a label up to
+  `DocumentLimits::MAX_STATUS_BYTES` bytes in a [marked block](sync-protocol.md).
+  Draw it as plain text. Measure the wrapped label and reserve its full
+  height so it cannot cover other messages. The label cannot open
+  links or send input. A marked clear can limit the **Why** summary.
 - **No panic on invalid documents.** The renderer tolerates any
   `ConversationDocument`, also a document that fails `validate`. It ignores
   out-of-bounds, inverted or mid-character token ranges, clamps heading levels

@@ -1,7 +1,10 @@
 //! Scroll-input matrix (local/mirrored x idle/streaming x 4 inputs) and top-of-history indicator tests.
 
+mod divider;
+
 use std::time::{Duration, Instant};
 
+use egui::epaint::{Shape, TextShape};
 use egui::{Event, FullOutput, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, TouchPhase, Vec2, ViewportId};
 use horizon_core::sync::{
     SyncDeviceRole, SyncHomeConfig, SyncHomeService, SyncNodeCatalog, SyncPanelKind, SyncPanelRef,
@@ -57,23 +60,30 @@ fn step_panels_only(ctx: &egui::Context, app: &mut HorizonApp, clock: &mut f64, 
 }
 
 fn collect_output_texts(output: &FullOutput) -> Vec<String> {
-    let mut texts = Vec::new();
-    for clipped in &output.shapes {
-        collect_shape_texts(&clipped.shape, &mut texts);
-    }
-    texts
+    text_shapes(output)
+        .into_iter()
+        .map(|t| t.galley.text().to_owned())
+        .collect()
 }
 
-fn collect_shape_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
-    match shape {
-        egui::epaint::Shape::Text(t) => out.push(t.galley.text().to_owned()),
-        egui::epaint::Shape::Vec(v) => {
-            for s in v {
-                collect_shape_texts(s, out);
+fn text_shapes(output: &FullOutput) -> Vec<&TextShape> {
+    fn collect<'a>(shape: &'a Shape, out: &mut Vec<&'a TextShape>) {
+        match shape {
+            Shape::Text(text) => out.push(text),
+            Shape::Vec(children) => {
+                for child in children {
+                    collect(child, out);
+                }
             }
+            _ => {}
         }
-        _ => {}
     }
+
+    let mut texts = Vec::new();
+    for clipped in &output.shapes {
+        collect(&clipped.shape, &mut texts);
+    }
+    texts
 }
 
 fn drag_scrollbar_to_top(
@@ -392,7 +402,7 @@ fn start_paging_home(config: &SyncHomeConfig) -> SyncHomeService {
 fn start_home_service_with_claude_panel(
     temp: &tempfile::TempDir,
     port: u16,
-    turns: usize,
+    replay_bytes: Vec<u8>,
 ) -> (SyncHomeService, Terminal) {
     let home_dir = temp.path().join("home-paging");
     std::fs::create_dir_all(&home_dir).expect("home dir");
@@ -413,7 +423,7 @@ fn start_home_service_with_claude_panel(
         cell_height: 16,
         scrollback_limit: 20_000,
         window_id: 1,
-        replay_bytes: build_synthetic_claude_history("harbour", 1, turns),
+        replay_bytes,
         env: std::collections::HashMap::new(),
         kitty_keyboard: false,
     })
@@ -442,6 +452,10 @@ fn start_home_service_with_claude_panel(
 }
 
 fn setup_away_mirrored_app() -> AwayMirrorFixture {
+    setup_away_with_replay(build_synthetic_claude_history("harbour", 1, TURNS))
+}
+
+fn setup_away_with_replay(replay_bytes: Vec<u8>) -> AwayMirrorFixture {
     let mut cfg = fixture_config();
     cfg.features.conversation_view = true;
     cfg.features.conversation_pty_width = ConversationPtyWidthMode::Fixed;
@@ -454,7 +468,7 @@ fn setup_away_mirrored_app() -> AwayMirrorFixture {
     ctx.set_fonts(configure_fonts());
     isolate_startup_background_workers(&mut app);
     app.sidebar_visible = false;
-    let (home, src_term) = start_home_service_with_claude_panel(&temp, 0, TURNS);
+    let (home, src_term) = start_home_service_with_claude_panel(&temp, 0, replay_bytes);
 
     let code = home.create_code(SyncDeviceRole::Full).expect("code");
     let mut sub_cfg = SyncSubscriberConfig::new(
@@ -696,14 +710,10 @@ fn top_indicator_shows_loading_while_pending_and_start_of_conversation_at_top() 
 }
 
 fn find_text_screen_y(output: &FullOutput, needle: &str) -> Option<f32> {
-    fn walk(shape: &egui::epaint::Shape, needle: &str) -> Option<f32> {
-        match shape {
-            egui::epaint::Shape::Text(t) if t.galley.text().contains(needle) => Some(t.pos.y),
-            egui::epaint::Shape::Vec(v) => v.iter().find_map(|s| walk(s, needle)),
-            _ => None,
-        }
-    }
-    output.shapes.iter().find_map(|c| walk(&c.shape, needle))
+    text_shapes(output)
+        .into_iter()
+        .find(|t| t.galley.text().contains(needle))
+        .map(|t| t.pos.y)
 }
 
 #[test]

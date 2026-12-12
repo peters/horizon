@@ -1,8 +1,5 @@
-//! A `/clear` in the same stream epoch ends the older history of the away device: an open
-//! request ends, loaded older pages go, and a page from before the clear is not shown.
-//!
-//! The wire gives the divider no form that the away device can identify. The fact that the away
-//! device uses is the statement of the home: a tail that holds the divider has no history above.
+//! A `/clear` in the same stream epoch ends open requests and releases older pages.
+//! The home reports the history extent even if an older peer drops the divider flag.
 
 use horizon_conversation::{
     Block, BlockBody, BlockId, ConversationDocument, Inline, InlineStyle, Node, changed_blocks,
@@ -121,6 +118,18 @@ fn away_history_clear_before_the_page_ends_the_request_and_drops_the_page() {
             panic!("the tail document stays");
         };
         assert_eq!(doc.blocks.len(), 3, "full = {clear_arrives_as_full}");
+    }
+}
+
+#[test]
+fn sync_conversation_divider_flag_is_independent_of_history_extent() {
+    for (marked, more_above) in [(false, false), (true, true)] {
+        let mut frame = full(&tail_with_clear(1), more_above);
+        frame.blocks[1].divider = marked;
+        let mut state = RemoteConversationState::new();
+        assert!(state.apply_full(frame).expect("full"));
+        assert_eq!(state.document().expect("document").has_clear_divider(), marked);
+        assert_eq!(state.tail_ends_history(), !more_above);
     }
 }
 
