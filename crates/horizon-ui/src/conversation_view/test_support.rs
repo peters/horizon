@@ -14,6 +14,7 @@ pub(crate) struct LastLayoutSnapshot {
     pub scroll_rect: Rect,
     pub column_rect: Option<Rect>,
     pub status_rect: Option<Rect>,
+    pub status_inner_rect: Option<Rect>,
     pub status_rows: usize,
     pub status_elided: bool,
     pub jump_to_live_rect: Option<Rect>,
@@ -29,6 +30,7 @@ impl Default for LastLayoutSnapshot {
             scroll_rect: Rect::NOTHING,
             column_rect: None,
             status_rect: None,
+            status_inner_rect: None,
             status_rows: 0,
             status_elided: false,
             jump_to_live_rect: None,
@@ -86,6 +88,14 @@ impl ConversationView {
         self.toggled_tool_runs.len()
     }
 
+    pub(super) fn outline_state(&self) -> &super::outline::TurnOutlineState {
+        &self.outline
+    }
+
+    pub(super) fn outline_state_mut(&mut self) -> &mut super::outline::TurnOutlineState {
+        &mut self.outline
+    }
+
     pub(super) fn record_test_layout(
         &mut self,
         full_rect: Rect,
@@ -100,6 +110,7 @@ impl ConversationView {
             scroll_rect,
             column_rect: first_column_rect,
             status_rect: chrome.painted_status_rect,
+            status_inner_rect: chrome.painted_status_inner_rect,
             status_rows: chrome.status_rows,
             status_elided: chrome.status_elided,
             jump_to_live_rect: chrome.jump_rect,

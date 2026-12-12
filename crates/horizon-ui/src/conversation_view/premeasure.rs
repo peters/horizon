@@ -446,7 +446,7 @@ impl ConversationView {
 
         let mut sizing_embed = SizingEmbedPainter::new(embed_painter);
         let mut dummy_actions = Vec::new();
-        let side_margin = ((full_w - column_width) * 0.5).max(metrics.scroll_pad_x);
+        let side_margin = metrics.column_left;
         let measure_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(full_w, 100_000.0));
 
         // Build an independent top-level sizing `Ui` instead of `ui.new_child`

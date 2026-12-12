@@ -5,6 +5,7 @@ use super::chrome::{
     JUMP_TO_LIVE_STRIP_HEIGHT, TranscriptScrollIntent, classify_transcript_scroll_intent, paint_jump_to_live_strip,
     paint_status_line,
 };
+use super::outline::outline_rect_for_scroll_rect;
 use super::style::ConversationMetrics;
 use super::viewport::{block_layout_cache_key, scroll_viewport_height};
 use super::{ConversationView, ConversationViewOptions, EmbedPainter};
@@ -24,6 +25,8 @@ pub(super) struct FrameRects {
 pub(super) struct FrameChromeState {
     pub(super) jump_rect: Option<Rect>,
     pub(super) painted_status_rect: Option<Rect>,
+    #[cfg(test)]
+    pub(super) painted_status_inner_rect: Option<Rect>,
     pub(super) status_rows: usize,
     pub(super) status_elided: bool,
 }
@@ -94,8 +97,9 @@ impl ConversationView {
         let current_max_scroll = (self.virtual_list.total_height() + content_pad_y - base_viewport_height).max(0.0);
         let can_scroll_up =
             current_max_scroll > 1.0 && (self.virtual_list.scroll_offset_y() > 0.5 || self.virtual_list.is_animating());
+        let outline_rect = outline_rect_for_scroll_rect(base_scroll_rect, metrics);
         let scroll_intent = if options.pointer_interactive && !suppress_wheel_y {
-            classify_transcript_scroll_intent(ui, base_scroll_rect, can_scroll_up)
+            classify_transcript_scroll_intent(ui, base_scroll_rect, outline_rect, can_scroll_up)
         } else {
             TranscriptScrollIntent::None
         };
@@ -153,6 +157,7 @@ impl ConversationView {
                 0.0
             };
         let (scroll_rect, jump_strip_rect, status_rect) = split_view_rects(full_rect, jump_strip_height, status_height);
+        self.prepare_outline_for_frame(ui, doc, scroll_rect, options, metrics);
         FrameRects {
             scroll_rect,
             jump_strip_rect,
@@ -188,15 +193,23 @@ impl ConversationView {
         }
 
         let mut painted_status_rect = None;
+        #[cfg(test)]
+        let mut painted_status_inner_rect = None;
         let mut status_rows = 0usize;
         let mut status_elided = false;
         if let Some(status) = &doc.status
             && options.show_status_line
             && status_rect.height() >= 1.0
         {
-            let (rows, elided) =
+            let (rows, elided, inner_rect) =
                 paint_status_line(ui, status_rect, status, atlas_epoch, metrics, &mut self.cached_status);
             painted_status_rect = Some(status_rect);
+            #[cfg(test)]
+            {
+                painted_status_inner_rect = inner_rect;
+            }
+            #[cfg(not(test))]
+            let _ = inner_rect;
             status_rows = rows;
             status_elided = elided;
         }
@@ -204,6 +217,8 @@ impl ConversationView {
         FrameChromeState {
             jump_rect,
             painted_status_rect,
+            #[cfg(test)]
+            painted_status_inner_rect,
             status_rows,
             status_elided,
         }

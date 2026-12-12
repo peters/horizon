@@ -13,6 +13,15 @@ use crate::theme::{self, ResolvedTheme};
 /// Reading column width in em of the body size.
 pub const COLUMN_EM: f32 = 40.0;
 
+/// Width of the turn outline in wide mode, in em of the body size.
+pub const OUTLINE_EM: f32 = 14.5;
+
+/// Space between the turn outline and the reading column, in em of the body size.
+pub const OUTLINE_GAP_EM: f32 = 3.0;
+
+/// Maximum width of a wide code block or table in wide mode, in em of the body size.
+pub const STAGE_MAX_EM: f32 = 60.0;
+
 /// Mean width of a character of prose in the UI face, in em of the body size,
 /// with the loss at the end of a wrapped line; a 40 em column holds about 83 characters.
 pub const PROSE_CHAR_EM: f32 = 0.48;
@@ -93,6 +102,63 @@ pub fn text_layout(view_width: f32, text_factor: f32) -> TextLayout {
     }
 }
 
+/// Horizontal geometry of a wide conversation view (at least `60.5` em wide).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WideLayout {
+    /// Distance from the left edge of the view to the outline's left edge.
+    pub outline_left: f32,
+    /// Width of the outline (`OUTLINE_EM * body_size`).
+    pub outline_width: f32,
+    /// Distance from the left edge of the view to the reading column's left edge.
+    pub column_left: f32,
+    /// Width of the reading column (`COLUMN_EM * body_size`, always).
+    pub column_width: f32,
+    /// Widest block width; its left edge is `column_left`.
+    pub stage_width: f32,
+}
+
+/// Compute the wide-mode geometry for `view_width` and `layout`, or `None` below
+/// the `60.5` em step.
+#[must_use]
+pub fn wide_layout(view_width: f32, layout: &TextLayout) -> Option<WideLayout> {
+    if !view_width.is_finite() {
+        return None;
+    }
+    let body_size = layout.body_size;
+    let avail = view_width - 2.0 * layout.side_pad;
+    let group = (OUTLINE_EM + OUTLINE_GAP_EM + COLUMN_EM) * body_size;
+    if avail < group {
+        return None;
+    }
+    let free = avail - group;
+    let outline_width = OUTLINE_EM * body_size;
+    let column_width = COLUMN_EM * body_size;
+    let outline_left = layout.side_pad + free * 0.5;
+    let column_left = outline_left + (OUTLINE_EM + OUTLINE_GAP_EM) * body_size;
+    let stage_width = (column_width + free * 0.5).min(STAGE_MAX_EM * body_size);
+    Some(WideLayout {
+        outline_left,
+        outline_width,
+        column_left,
+        column_width,
+        stage_width,
+    })
+}
+
+/// Left offset (from the view's left edge) and width of the reading column for
+/// `view_width` and `layout`.
+#[must_use]
+pub fn column_bounds(view_width: f32, layout: &TextLayout) -> (f32, f32) {
+    if let Some(wide) = wide_layout(view_width, layout) {
+        (wide.column_left, wide.column_width)
+    } else {
+        let finite_w = if view_width.is_finite() { view_width } else { 0.0 };
+        let full_w = finite_w.max(layout.column_width);
+        let side_margin = ((full_w - layout.column_width) * 0.5).max(layout.side_pad);
+        (side_margin, layout.column_width)
+    }
+}
+
 /// View-scaled metrics and resolved colors for one frame of conversation rendering.
 #[derive(Clone, Copy, Debug)]
 pub struct ConversationMetrics {
@@ -102,7 +168,10 @@ pub struct ConversationMetrics {
     pub theme: ResolvedTheme,
     pub max_column_width: f32,
     pub column_width: f32,
+    pub column_left: f32,
+    pub wide: Option<WideLayout>,
     pub scroll_pad_top: f32,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub scroll_pad_x: f32,
     pub scroll_pad_bottom: f32,
     pub block_gap: f32,
@@ -151,6 +220,8 @@ impl ConversationMetrics {
     pub fn for_view(view_width: f32, text_factor: f32, resolved_theme: ResolvedTheme) -> Self {
         let picture_scale = clamp_zoom(text_factor);
         let layout = text_layout(view_width, picture_scale);
+        let wide = wide_layout(view_width, &layout);
+        let (column_left, _) = column_bounds(view_width, &layout);
         let z = layout.zoom;
         let body_size = layout.body_size;
         let em = |v: f32| v * body_size;
@@ -161,6 +232,8 @@ impl ConversationMetrics {
             theme: resolved_theme,
             max_column_width: layout.max_column_width,
             column_width: layout.column_width,
+            column_left,
+            wide,
             scroll_pad_top: 18.0 * z,
             scroll_pad_x: layout.side_pad,
             scroll_pad_bottom: 10.0 * z,

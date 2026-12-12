@@ -996,6 +996,18 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   700 px it uses one column in order Started with, Why, Plan, Earlier. Plan
   rows are plain display text, not links. Panels with an empty summary or with
   the flag off omit the strip and keep their exact layout.
+- Conversation turn outline: in wide Conversation views (at least 60.5 em wide,
+  1,089 pt at 100 % text size), a 14.5 em outline sits 3 em to the left of the
+  40 em reading column, centered together with it. Header `Turns` uses the code
+  header label style (`0.72 * body_size` proportional Medium, `muted_text`),
+  with its top aligned to `scroll_pad_top`. Each loaded `Person` turn renders
+  at `0.83 * body_size`, line height `1.45`, row gap `0.9 * body_size`, capped
+  at two lines with an ellipsis. The current row (last `Person` block at or
+  above `first_visible_block`) uses `FG` text and a 2 px `ACCENT` bar at its
+  left edge with no filled box behind it; hovered rows use `FG` text and a
+  pointing hand; other rows use `FG_SOFT`. Focused rows draw a 1.5 px `FG`
+  inside stroke. The outline scrolls independently with no visible scroll bar
+  at rest.
 - Conversation lane row: when `features.conversation_view` and
   `features.conversation_why_strip` are on, a trailing top-level lane-line
   paragraph in an agent message renders as one quiet selectable text row

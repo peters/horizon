@@ -388,8 +388,7 @@ pub(super) fn show_conversation_body(
     let composer_kbd_id = conversation_composer::composer_text_edit_id(&id_salt);
     let conv_text_layout = text_layout(body_rect.width(), conv_options.zoom);
     let field_text = FieldText::for_body_size(conv_text_layout.body_size, ui.ctx().pixels_per_point());
-    let (composer_inner_x_min, composer_inner_x_max) =
-        composer_inner_horizontal_bounds(body_rect, conv_text_layout.column_width);
+    let (composer_inner_x_min, composer_inner_x_max) = composer_inner_horizontal_bounds(body_rect, &conv_text_layout);
     let planned_layout = composer.plan_frame_layout(
         ui,
         ComposerLayoutInput {
@@ -613,6 +612,7 @@ pub(super) fn show_conversation_body(
         && !composer_claims_focus
         && !find_pre.claims_keyboard()
         && !why_claims_keyboard
+        && !conv_output.outline_has_focus
         && permission_prompt.is_none()
         && !switch_gate.block_composer_writes;
     let terminal_interactive = interactive && terminal_active;

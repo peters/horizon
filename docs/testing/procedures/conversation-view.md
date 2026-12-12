@@ -1219,6 +1219,24 @@ board for the run before and the run after.
   focus to the composer, the composer draft stays empty (no space is inserted),
   the composer height does not change, the placeholder `Message the agent` stays
   visible, and zero bytes reach the PTY.
+- **CV-102** Open a Conversation view panel with at least 12 person messages
+  (one longer than two outline lines and one containing a bidi override and a
+  control character). Check the panel at view widths 936, 1088, 1089, 1450, and
+  1816 pt at 100 % text size, and at 936 pt at 80 % text size, in dark and
+  light themes. Result: at 936 and 1088 pt (100 %), no outline shows and the
+  panel is pixel-identical to the base; at 1089, 1450, and 1816 pt (100 %) and
+  at 936 pt (80 %), the `Turns` outline sits 3 em to the left of the 40 em
+  column, the composer, status line, loading row, and **Jump to live** pill
+  align to the column, and the why strip, find bar, and vertical scroll bar
+  keep the full view width. Clicking or pressing `Enter` or `Space` on a row
+  smoothly scrolls that turn to the top of the viewport and moves the 2 px
+  accent bar to that row; scrolling the transcript updates the current row and
+  keeps it in view; wheel events over the outline scroll only the outline (no
+  scroll bar at rest), wheel events over the empty band at its left scroll the
+  transcript, dragging from an outline row does not select transcript text,
+  hostile characters render as visible escapes, long rows elide after two
+  lines, and crossing the 1088 to 1089 pt step moves x only without re-laying
+  out prose or shifting the reading position.
 
 ## 7. Pass criteria
 

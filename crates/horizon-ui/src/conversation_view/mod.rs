@@ -28,6 +28,7 @@ pub mod image_cache;
 mod inline;
 mod lane_row;
 mod nav_keys;
+mod outline;
 mod premeasure;
 mod question;
 mod scroll_anim;
@@ -79,6 +80,8 @@ mod short_viewport_tests;
 mod tests;
 #[cfg(test)]
 mod why_strip_tests;
+#[cfg(test)]
+mod wide_outline_tests;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -214,6 +217,8 @@ pub struct ConversationViewOutput {
     pub scroll_pad_top: f32,
     /// `true` when the person moved the transcript scroll position this frame.
     pub user_scrolled_this_frame: bool,
+    /// `true` when a wide-mode turn outline row holds keyboard focus this frame.
+    pub outline_has_focus: bool,
 }
 
 /// Extension point for painting [`Embed`] blocks (for example decoded images).
@@ -283,6 +288,7 @@ pub struct ConversationView {
     virtual_list: VirtualListState,
     paging_state: ConversationPagingState,
     why_strip: why_strip::WhyStripState,
+    outline: outline::TurnOutlineState,
     toggled_tool_runs: HashSet<BlockId>,
     find_open_tool_run: Option<BlockId>,
     cached_status: Option<CachedStatusGalley>,
@@ -328,6 +334,7 @@ impl ConversationView {
             virtual_list: VirtualListState::default(),
             paging_state: ConversationPagingState::default(),
             why_strip: why_strip::WhyStripState::default(),
+            outline: outline::TurnOutlineState::default(),
             toggled_tool_runs: HashSet::new(),
             find_open_tool_run: None,
             cached_status: None,
@@ -366,6 +373,7 @@ impl ConversationView {
         self.cached_status = None;
         self.cached_loading_row = None;
         self.why_strip.release_layout_cache();
+        self.outline.release_layout_cache();
     }
 
     /// Borrow this view's session why-strip state.
@@ -702,6 +710,7 @@ impl ConversationView {
                 metrics.scroll_pad_top,
             );
 
+        let outline_has_focus = self.show_outline_for_frame(ui, scroll_rect, atlas_epoch, options, &metrics);
         let chrome = self.paint_frame_chrome(
             ui,
             rects.jump_strip_rect,
@@ -728,7 +737,13 @@ impl ConversationView {
         #[cfg(not(test))]
         let _ = (pass_out.first_column_rect, chrome);
 
-        self.build_view_output(actions, pass_out.visible_block_count, &metrics, viewport_height)
+        self.build_view_output(
+            actions,
+            pass_out.visible_block_count,
+            &metrics,
+            viewport_height,
+            outline_has_focus,
+        )
     }
 
     fn apply_pointer_tool_run_toggles(
@@ -762,6 +777,7 @@ impl ConversationView {
         visible_block_count: usize,
         metrics: &ConversationMetrics,
         viewport_height: f32,
+        outline_has_focus: bool,
     ) -> ConversationViewOutput {
         ConversationViewOutput {
             actions,
@@ -778,6 +794,7 @@ impl ConversationView {
             scroll_viewport_height: viewport_height,
             scroll_pad_top: metrics.scroll_pad_top,
             user_scrolled_this_frame: self.virtual_list.take_user_moved_scroll_this_frame(),
+            outline_has_focus,
         }
     }
 

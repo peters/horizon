@@ -468,6 +468,22 @@ fn format_deceptive_escape(ch: char, buf: &mut [u8; 16]) -> &str {
     std::str::from_utf8(&buf[..len]).unwrap_or("")
 }
 
+/// Maximum number of Unicode scalar values retained for one outline row label.
+pub const OUTLINE_ROW_MAX_CHARS: usize = 160;
+
+/// Extract and sanitize plain text for one outline row from a `Person` block's
+/// nodes, bounded to [`OUTLINE_ROW_MAX_CHARS`] characters.
+///
+/// Uses the same sanitiser as the why strip: deceptive control, bidi, and
+/// invisible characters become visible escapes, whitespace collapses to single
+/// spaces, and long text is bounded on a character boundary with an ellipsis.
+#[must_use]
+pub fn sanitize_outline_row_text(nodes: &[Node]) -> String {
+    let mut collector = BoundedTextCollector::new(OUTLINE_ROW_MAX_CHARS);
+    collect_nodes_forward(nodes, 0, &mut collector);
+    collector.finish()
+}
+
 pub(crate) fn sanitize_and_bound(text: &str, max_chars: usize) -> String {
     let mut collector = BoundedTextCollector::new(max_chars);
     collector.push_str(text);
