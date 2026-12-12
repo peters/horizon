@@ -1441,6 +1441,61 @@ board for the run before and the run after.
   document, worker resubmission tracks the document identity value rather than
   its memory address, so the counter, scope chips, scrollbar marks, and `Enter`
   navigation follow the new blocks.
+
+- **CV-123** Check Find in divider labels (`CONV-118`).
+
+  Use the repository root as the working directory for both panels.
+  The two commands use test data. No agent sign-in is necessary.
+  Make the first panel large enough to show both dividers with the find bar open.
+
+  1. Open a local Codex panel in **Conversation** view.
+     Use this command in place of the agent program.
+
+     ```sh
+     python3 scripts/conversation-smoke/replay_fixture.py --fixture scripts/conversation-smoke/fixtures/codex-dividers.txt --no-alt-screen
+     ```
+
+     Result: The panel shows the dividers `Conversation interrupted` and
+     `Conversation compacted` between messages.
+  2. Press `Ctrl+F` (`Cmd+F` on macOS).
+     Result: The find bar opens with **All** selected.
+  3. Type `Conversation` in the find field.
+     Result: Find highlights both labels. The counter shows `1 of 2`.
+  4. Press `Enter`.
+     Result: The current match moves to `Conversation compacted`. The counter shows `2 of 2`.
+  5. Press `Shift+Enter`.
+     Result: The current match moves back to `Conversation interrupted`.
+  6. Select **Agent**.
+     Result: Both labels keep their highlights. The counter shows `1 of 2`.
+  7. Select each of the other three scopes in turn.
+     - **You**
+     - **Code**
+     - **Tools**
+
+     Result: Each scope shows `No matches`. Neither label has a highlight.
+  8. Select **All**.
+     Result: Both labels have a highlight again.
+  9. Replace the query with `differently`.
+     Result: The counter shows `No matches`. Only the original terminal row contains this word.
+  10. Press `Escape`.
+      Result: The find bar closes. Both dividers stay in place between the messages.
+  11. Open a second local Codex panel in **Conversation** view.
+      Use this command in place of the agent program.
+
+      ```sh
+      python3 scripts/conversation-smoke/replay_fixture.py --fixture scripts/conversation-smoke/fixtures/codex-review-divider.txt --no-alt-screen
+      ```
+
+      Result: A long divider label starts with `Code review started`.
+  12. Set the panel width to 460 pt.
+      Result: The label wraps between the two replies.
+  13. Press `Ctrl+F` (`Cmd+F` on macOS).
+  14. Type `marina` in the find field.
+      Result: Find highlights the word near the end of the label.
+      The label and the highlight do not cover either reply.
+  15. Increase the panel width to 936 pt.
+      Result: The label has fewer lines. The highlight stays on `marina`.
+
 - **CV-95** Examine fenced and syntax-colored code blocks from first line to
   last line (`CONV-91`):
   1. Run
@@ -1578,6 +1633,19 @@ board for the run before and the run after.
   with the draft. Do the fallback again with an empty field that has keyboard
   focus and no key. Result: the panel shows the terminal only, and the next
   keys go to the agent. Do the first part on an away panel. Result: the same.
+- **CV-113** Make an empty project directory and put a Claude Code settings
+  file in it with a `UserPromptSubmit` hook and a `Stop` hook. Each hook
+  writes one line of text to standard error and exits with status 1. Start
+  Claude Code in that directory in a Conversation view panel that is 60
+  columns wide. Send `Answer with the single word Ready.` and wait for the
+  reply. Type `/tide` and press `Enter`. Send
+  `Answer with the single word Next.` and wait for the reply. Result: the
+  view shows two person messages and two agent messages, each with only its
+  own words. No message shows a hook name, the hook text or
+  `Unknown command`. The outline has two rows, and the why strip shows the
+  second prompt only. Switch to the Terminal view. Result: the terminal
+  shows the hook notices and the unknown command notice. Do the task again
+  on a mirror panel of an away device. Result: the same blocks show.
 - **CV-116** Use a home and an away device with a test conversation of
   1,500 turns or more. Give each turn a different number.
   1. Open the mirror panel in Conversation view. Scroll up through at least
