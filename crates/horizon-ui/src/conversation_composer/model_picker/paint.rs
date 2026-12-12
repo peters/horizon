@@ -55,9 +55,9 @@ fn prefix_chars(text: &str, max_chars: usize) -> &str {
 
 /// Secondary text of the row for a running model that the model list does
 /// not hold.
-pub(super) const RUNNING_MODEL_DETAIL_TEXT: &str = "Running now · not in the list";
+pub(crate) const RUNNING_MODEL_DETAIL_TEXT: &str = "Running now · not in the list";
 /// Shown above the model list when the agent reports no model name.
-pub(super) const MODEL_NOT_REPORTED_TEXT: &str = "Model not reported";
+pub(crate) const MODEL_NOT_REPORTED_TEXT: &str = "Model not reported";
 
 pub(in crate::conversation_composer) fn parse_fallback_chip(label: &str) -> ModelChipState {
     if let Some((model, effort)) = label.rsplit_once(" · ") {
