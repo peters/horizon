@@ -153,6 +153,17 @@ impl HorizonApp {
         }
     }
 
+    /// Show the composer again after a click into the terminal hid it during
+    /// a fallback. The person asks for this with a click on the Conversation
+    /// tab while Conversation is already the chosen view.
+    pub(in crate::app) fn reopen_composer_in_fallback(&mut self, ctx: &Context, panel_id: PanelId) {
+        if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id)
+            && composer.reopen_in_fallback()
+        {
+            ctx.request_repaint();
+        }
+    }
+
     pub(in crate::app) fn panel_accepts_conversation_composer_drops(&self, panel_id: PanelId) -> bool {
         self.template_config.features.conversation_view
             && self.board.panel(panel_id).is_some_and(|panel| {

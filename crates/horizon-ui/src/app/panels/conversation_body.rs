@@ -44,6 +44,7 @@ use crate::terminal_widget::{ConversationPtyPolicy, ConversationTerminalSync, Te
 mod composer;
 mod images;
 mod input;
+mod kept_draft;
 
 use composer::{
     COMPOSER_BOTTOM_MARGIN, COMPOSER_TOP_GAP, ComposerShowInput, clamp_reserved_composer_height,
@@ -56,6 +57,7 @@ pub(crate) use images::{
 use images::{resolve_composer_attachment_thumbs, show_conversation_list_with_images};
 pub(super) use input::primary_press_inside as primary_press_inside_rect;
 use input::{filter_terminal_nav_key_events, handle_conversation_actions, primary_press_inside};
+pub(super) use kept_draft::{DockedComposerFrame, FallbackComposer, FallbackComposerInput, show_fallback_composer};
 
 /// Return the live conversation document for `panel_id`, reading the synced
 /// remote document for an away panel and the local `ConversationSource`
@@ -169,7 +171,8 @@ impl HorizonApp {
 /// Result of attempting to render an agent panel's conversation body.
 #[derive(Clone, Debug)]
 pub(super) enum ConversationBodyOutcome {
-    /// No active conversation document is available; render the terminal body.
+    /// No active conversation document is available; render the terminal body
+    /// and let [`show_fallback_composer`] decide what the composer does.
     Fallback,
     /// The conversation view and composer rendered.
     Rendered {
@@ -287,11 +290,10 @@ pub(super) fn show_conversation_body(
         history_generation,
     )) = selected_docs
     else {
-        if composer.has_focus(ui.ctx()) {
-            composer.release_focus(ui.ctx());
-        }
+        // The caller decides what the composer does during a fallback.
         return ConversationBodyOutcome::Fallback;
     };
+    composer.leave_fallback();
 
     let now = stop_guard_now(ui.ctx());
     let auto_save_candidates = if let Some((sub, node_id, remote_panel_id)) = remote_sync

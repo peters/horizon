@@ -1,0 +1,233 @@
+//! The composer during a fallback from Conversation view to Terminal view.
+//!
+//! A fallback never gives the draft or the keyboard to the agent. While the
+//! composer holds a draft, or holds keyboard focus with typed text, it stays
+//! docked under the terminal with one quiet line that explains the state.
+
+use std::collections::HashMap;
+
+use egui::{Align2, FontId, Rect, Ui, pos2};
+use horizon_conversation::{ComposerAction, ComposerAttachment};
+use horizon_core::agent_work::AgentModelInUse;
+use horizon_core::conversation_assets::ConversationImageWorker;
+use horizon_core::sync::{
+    RemoteConversationStatus, SyncAgentModelCatalog, SyncConversationFallbackReason, SyncSubscriber,
+};
+use horizon_core::{
+    AgentProcessLife, ModelChangeState, Panel, PanelAgentState, PanelId, RepaintHook, derive_agent_state_with_status,
+};
+
+use super::composer::{
+    COMPOSER_BOTTOM_MARGIN, COMPOSER_TOP_GAP, ComposerShowInput, clamp_reserved_composer_height,
+    composer_inner_horizontal_bounds, show_conversation_composer,
+};
+use super::images::{PanelComposerAttachmentImageCache, resolve_composer_attachment_thumbs};
+use super::input::primary_press_inside;
+use super::panel_process_life_and_alt_screen;
+use crate::conversation_composer::{self, ComposerLayoutInput, ComposerWidgetState, FieldText};
+use crate::conversation_view::style::{ViewColumns, ViewPlacement};
+use crate::terminal_widget::stop_guard_now;
+use crate::theme;
+
+/// The line above the docked composer.
+const KEPT_DRAFT_NOTICE: &str = "Conversation view is not available for this output. Your draft is kept.";
+const NOTICE_FONT_SIZE: f32 = 11.5;
+const NOTICE_HEIGHT: f32 = 20.0;
+
+/// What the composer does on one fallback frame.
+pub(in crate::app::panels) enum FallbackComposer {
+    /// No composer. The terminal owns the body and the keys.
+    Plain,
+    /// The composer gave up keyboard focus on this frame. The terminal owns
+    /// the body, but it must take no key until the next frame.
+    Released,
+    /// The composer stays docked under the terminal.
+    Docked(DockedComposerFrame),
+}
+
+/// Result of one frame of the docked composer.
+pub(in crate::app::panels) struct DockedComposerFrame {
+    /// The part of the body that the terminal fills.
+    pub(in crate::app::panels) terminal_rect: Rect,
+    /// The composer holds the keyboard. The terminal takes no keys.
+    pub(in crate::app::panels) composer_holds_keys: bool,
+    pub(in crate::app::panels) clicked: bool,
+    pub(in crate::app::panels) composer_actions: Vec<ComposerAction>,
+    pub(in crate::app::panels) preview_attachment: Option<ComposerAttachment>,
+    pub(in crate::app::panels) agent_state: PanelAgentState,
+}
+
+/// Inputs of the docked composer that the panel body owns.
+pub(in crate::app::panels) struct FallbackComposerInput<'a> {
+    pub(in crate::app::panels) is_focused: bool,
+    pub(in crate::app::panels) interactive: bool,
+    pub(in crate::app::panels) pointer_interactive: bool,
+    pub(in crate::app::panels) remote_sync: Option<(&'a SyncSubscriber, &'a str, &'a str)>,
+    pub(in crate::app::panels) file_drop_hovered: bool,
+    pub(in crate::app::panels) model_catalog: Option<&'a SyncAgentModelCatalog>,
+    pub(in crate::app::panels) model_in_use: Option<&'a AgentModelInUse>,
+    pub(in crate::app::panels) model_change: Option<&'a ModelChangeState>,
+    pub(in crate::app::panels) model_read_only: bool,
+    pub(in crate::app::panels) composer_image_caches: &'a mut HashMap<PanelId, PanelComposerAttachmentImageCache>,
+    pub(in crate::app::panels) image_worker: &'a ConversationImageWorker,
+    pub(in crate::app::panels) repaint_hook: &'a RepaintHook,
+    pub(in crate::app::panels) frame_index: u64,
+}
+
+fn frame_has_typed_text(ui: &Ui) -> bool {
+    ui.input(|input| {
+        input.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Ime(_)
+            )
+        })
+    })
+}
+
+/// Decide what the composer does on this fallback frame, and show it when it
+/// stays docked. Call this before the terminal body of the same frame.
+pub(in crate::app::panels) fn show_fallback_composer(
+    ui: &mut Ui,
+    panel: &mut Panel,
+    composer: &mut ComposerWidgetState,
+    input: FallbackComposerInput<'_>,
+) -> FallbackComposer {
+    let composer_active = input.is_focused && input.interactive;
+    let held_focus = composer.has_focus(ui.ctx());
+    let holds_focus = composer_active && held_focus;
+    if !composer.stays_docked_in_fallback(holds_focus, frame_has_typed_text(ui)) {
+        composer.set_docked_in_fallback(false);
+        if !held_focus {
+            return FallbackComposer::Plain;
+        }
+        composer.release_focus(ui.ctx());
+        return FallbackComposer::Released;
+    }
+
+    let body_rect = ui.available_rect_before_wrap();
+    let zoom = panel.conversation_text_size().factor();
+    let columns = ViewColumns::for_view(body_rect.width(), zoom).placed(ViewPlacement::of(ui.ctx(), body_rect));
+    let field_text = FieldText::for_body_size(columns.layout.body_size, ui.ctx().pixels_per_point());
+    let (composer_inner_x_min, composer_inner_x_max) = composer_inner_horizontal_bounds(body_rect, &columns);
+    let (process_life, alternate_screen) = match input
+        .remote_sync
+        .filter(|(subscriber, _, _)| subscriber.hub_supports_conversation())
+    {
+        Some((subscriber, node_id, remote_panel_id)) => (
+            AgentProcessLife::Alive,
+            subscriber
+                .remote_conversation(node_id, remote_panel_id)
+                .is_some_and(|snapshot| {
+                    matches!(
+                        snapshot.status,
+                        RemoteConversationStatus::Fallback(SyncConversationFallbackReason::AlternateScreen)
+                    )
+                }),
+        ),
+        None => panel_process_life_and_alt_screen(panel, false, true),
+    };
+    let agent_state = derive_agent_state_with_status(None, process_life, alternate_screen, panel.agent_status());
+    let composer_enabled = agent_state.is_live();
+    let id_salt = format!("panel_{}", panel.id.0);
+    let planned_layout = composer.plan_frame_layout(
+        ui,
+        ComposerLayoutInput {
+            id_salt: &id_salt,
+            active: composer_active,
+            enabled: composer_enabled,
+            panel_height: body_rect.height(),
+            composer_width: composer_inner_x_max - composer_inner_x_min,
+            file_drop_hovered: input.file_drop_hovered,
+            field_text,
+        },
+    );
+    let reserved_h = clamp_reserved_composer_height(
+        planned_layout.predicted_composer_height + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN,
+        body_rect.height(),
+        field_text.line_height,
+    );
+    let split_y = (body_rect.max.y - reserved_h).max(body_rect.min.y);
+    let notice_top = (split_y - NOTICE_HEIGHT).max(body_rect.min.y);
+    let terminal_rect = Rect::from_min_max(body_rect.min, pos2(body_rect.max.x, notice_top));
+    let composer_outer_rect = Rect::from_min_max(pos2(body_rect.min.x, split_y), body_rect.max);
+
+    if input.pointer_interactive && primary_press_inside(ui, terminal_rect) {
+        // A click into the terminal moves the keyboard there. The draft stays.
+        composer.hide_in_fallback(ui.ctx());
+        return FallbackComposer::Plain;
+    }
+    let clicked_composer =
+        composer_active && input.pointer_interactive && primary_press_inside(ui, composer_outer_rect);
+    if clicked_composer && !composer.wants_focus() && !composer.has_focus(ui.ctx()) {
+        composer.request_focus();
+    }
+
+    if split_y - notice_top >= NOTICE_HEIGHT {
+        ui.painter().with_clip_rect(body_rect).text(
+            pos2(composer_inner_x_min, notice_top + NOTICE_HEIGHT * 0.5),
+            Align2::LEFT_CENTER,
+            KEPT_DRAFT_NOTICE,
+            FontId::proportional(NOTICE_FONT_SIZE),
+            theme::FG_DIM(),
+        );
+    }
+
+    let attachment_thumbs = resolve_composer_attachment_thumbs(
+        ui,
+        panel.id,
+        &composer.draft.attachments,
+        input.composer_image_caches,
+        input.image_worker,
+        input.repaint_hook,
+        input.frame_index,
+    );
+    let composer_wanted_focus = composer.wants_focus();
+    let output = show_conversation_composer(
+        ui,
+        panel,
+        composer,
+        &ComposerShowInput {
+            id_salt: &id_salt,
+            composer_kbd_id: conversation_composer::composer_text_edit_id(&id_salt),
+            agent_state,
+            composer_active,
+            composer_enabled,
+            model_catalog: input.model_catalog,
+            model_in_use: input.model_in_use,
+            model_change: input.model_change,
+            model_read_only: input.model_read_only,
+            question: None,
+            permission_prompt: None,
+            file_drop_hovered: input.file_drop_hovered,
+            now: stop_guard_now(ui.ctx()),
+            body_rect,
+            composer_outer_rect,
+            composer_inner_x_min,
+            composer_inner_x_max,
+            reserved_h,
+            field_text,
+            planned_layout,
+            clicked_composer,
+            preserve_composer_focus: false,
+            attachment_thumbs: &attachment_thumbs,
+        },
+    );
+    let sent = output
+        .actions
+        .iter()
+        .any(|action| matches!(action, ComposerAction::Submit { .. }));
+    // The composer leaves when the person sends. A refused Send keeps the
+    // draft, and the draft keeps the composer.
+    composer.set_docked_in_fallback(!sent);
+    let composer_holds_keys = composer_active
+        && (output.has_focus || output.model_picker_active || clicked_composer || composer_wanted_focus);
+    FallbackComposer::Docked(DockedComposerFrame {
+        terminal_rect,
+        composer_holds_keys,
+        clicked: input.pointer_interactive && primary_press_inside(ui, body_rect),
+        composer_actions: output.actions,
+        preview_attachment: output.preview_attachment,
+        agent_state,
+    })
+}

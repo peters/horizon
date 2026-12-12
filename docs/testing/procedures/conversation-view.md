@@ -1284,6 +1284,21 @@ board for the run before and the run after.
   out prose or shifting the reading position. Open the why sheet and click
   `Go to the message`. Result: the message stops with the same small gap below
   the why strip.
+- **CV-103** Use an agent stand-in that records each byte that it receives.
+  Open its panel in Conversation view, click the field and type `har`. Make
+  the stand-in enter the alternate screen, then type `bor` and more keys.
+  Result: the panel shows the terminal, the field stays at the bottom with the
+  full draft `harbor`, the line
+  `Conversation view is not available for this output. Your draft is kept.`
+  shows above the field, and the stand-in received zero bytes. Click in the
+  terminal. Result: the field and the line go away and the next keys go to the
+  agent. Click the **Conversation** tab. Result: the field shows again with
+  the same draft and has keyboard focus. Delete the full draft and type a key.
+  Result: the field stays and the stand-in receives no byte. Make the stand-in
+  leave the alternate screen. Result: the Conversation view shows the field
+  with the draft. Do the fallback again with an empty field that has keyboard
+  focus and no key. Result: the panel shows the terminal only, and the next
+  keys go to the agent. Do the first part on an away panel. Result: the same.
 
 ## 7. Pass criteria
 
