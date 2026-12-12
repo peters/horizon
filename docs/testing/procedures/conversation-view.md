@@ -252,6 +252,15 @@ that names the design.
      view and in the Horizon composer, and the working draft in Terminal view
      never create a false turn or switch views; each submitted prompt appears
      once in full after `Enter`.
+  8. Run `cargo nextest run --locked -p horizon-conversation --test codex_model_notice`.
+     Result: all 3 tests pass.
+  9. Open a new Codex panel as in step 2. Do not type a prompt. Press
+     `Shift+Tab` one time and wait until Codex shows the line
+     `Model changed to` with the new model.
+     Result: the panel stays in Terminal view with `No conversation yet`.
+  10. Send one short prompt and wait for the reply.
+      Result: the panel changes to Conversation view. The first item is the
+      prompt. The line `Model changed to` is not in Conversation view.
 - **CV-78** Check that hard-newlined wrapped continuation rows stay in their
   parent block whatever leading markers land first, while real Markdown tables,
   lists, quotes, and headings keep their blocks (`CONV-74`):
