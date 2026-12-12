@@ -422,6 +422,20 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   quoted for a POSIX shell by `format_posix_path` and through the paste
   encoder of the mirror terminal. It never types a path of this device into a
   mirrored panel on a drag or file drop, and it types nothing when a file fails.
+  A file in the composer tray of a mirrored panel uses the same job
+  (`crates/horizon-ui/src/app/sync/file_upload/composer.rs`). The tile path is
+  the person's own choice and stays on this device. The saved path in the
+  reply is untrusted: the job keeps it only when it is not empty, has no
+  control character and is at most `MAX_ASSET_REF_BYTES` long, and else
+  removes the tile. `mirror_submit_with_home_paths` replaces each tile path
+  with its saved path before the write plan of a **Send**, and refuses the
+  **Send** with no write when one tile has no saved path. The write quotes
+  each path with `format_attachment_ref`. A saved path goes only to the panel
+  that the upload named, and this device does not record it in
+  `attached_files`, so the home cannot make a file of this device readable
+  for the Conversation view. It does not check that the saved path is in the
+  upload folder of the home: the home is the peer that the person paired
+  with, and the path returns only to that home.
   When a person pastes text into a mirrored panel, the pasted
   text is untrusted clipboard input: the pure parser
   (`crates/horizon-core/src/pasted_paths.rs`) refuses empty text, text over

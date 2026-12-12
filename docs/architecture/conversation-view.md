@@ -132,7 +132,12 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   the live input box); a blank row never ends a submitted person turn by itself,
   and the background band where shown is extra evidence for extent, never the
   only evidence (`CONV-73`). Codex also skips
-  startup welcome commands before the first real marker, strips `esc again to
+  startup welcome commands before the first real marker. A Codex model change
+  notice (`• Model changed to ...`, which Codex also prints when the mode
+  changes) is a status of the session: the notice does not start a
+  conversation, and the reader skips each notice before the first real
+  marker. After the first real marker, the notice stays in the transcript as
+  before. Codex also strips `esc again to
   edit` footers, drops
   `Worked for <duration>` (including `<1s`, seconds, minutes and seconds, and
   hours, with or without a `•` or `·` 12-hour, 24-hour, or date-prefixed clock
@@ -1375,9 +1380,24 @@ sizes a picture from its original pixel dimensions (`original_width` x
   for the actual column width across `virtual_list/estimate.rs` (consulting
   `EmbedPainter::known_image_size`), `measure_image_embed_height`, placeholder
   paint, and decoded picture paint so layout shift is 0 px whenever dimensions
-  are known. Unknown-size pictures use a fixed `188.0` pt placeholder at 1x
-  (`[-96, +260]` pt bounded shift; above-viewport growth preserves the anchor
-  through `CONV-61`). One total pure function (`visual_for` in
+  are known. Unknown-size pictures use a fixed `188.0` pt standard box at 1x.
+- **One reserved box for each picture row (from the 2026-12 smoke round):**
+  a picture row has the same box while it loads, after it failed, while it is
+  retried and after the picture arrived. One function
+  (`ImageEmbedPaintState::box_size`) gives the box of each state to the
+  measure step and the paint step, and the failed state paints its reason in
+  that box and not in a short row. A size that arrives late does not change a
+  box that the reader sees: when the standard box was on the screen for the
+  `120 ms` anti-flash delay or longer before the first size arrived, the row
+  keeps the standard box, the picture is fitted into it with its aspect ratio,
+  and the caption shows the size of the file
+  (`image_cache/standard_box.rs`, on the monotonic clock of the cache). A size
+  that arrives before that time gives the row the box of its size
+  (`[-96, +260]` pt bounded shift). A row that keeps the standard box takes the
+  box of its size only when no part of the row is on the screen, where the
+  scroll anchor holds the visible lines in position (`CONV-61`), or when the
+  panel opens again. Thus no line below a visible picture row moves when the
+  state of the row changes. One total pure function (`visual_for` in
   `image_cache/entry.rs`, with no wildcard arm) decides the painted visual for
   every `(entry state, gate phase, dimensions, motion)` combination, and gate
   scheduling derives from it. `AntiFlashDelay` is returned only while the gate
@@ -1565,6 +1585,11 @@ The feature has three levels of checks. Each requirement in
    (`single_keyword_first_line_before_a_blank_line_stays_in_the_code_card`,
    `single_keyword_first_line_joins_the_card_at_each_streamed_step`,
    `prose_row_with_an_inline_span_before_a_blank_line_stays_a_paragraph`).
+   A Codex model change notice before the first turn gives no conversation
+   and no reply block, and a notice after a turn stays in the transcript
+   (`model_change_notice_alone_does_not_start_a_conversation`,
+   `model_change_notice_before_the_first_turn_is_not_a_reply`,
+   `model_change_notice_after_a_turn_stays_in_the_transcript`).
 2. **Property and limit tests.** Random text keeps its content through the
    Markdown step. Input above each limit is cut and does not stop the reader.
    A reply of 200, 400 and 1,997 lines after one marker stays a conversation
@@ -1652,6 +1677,13 @@ Space order of a short panel (`CONV-99`):
 
 A change to the crate, the renderer or the capability must keep each
 requirement that has the status Pass.
+
+Picture rows have this invariant: no line below a visible picture row moves
+when the state of the row changes (loading, failed, arrived, retried). The
+test
+`conversation_view::picture_placeholder_tests::reserved_box::line_below_visible_picture_does_not_move_through_loading_failed_retried_and_arrived`
+proves it for a picture that failed and then arrived after a retry, and
+`CV-40` proves it in the real window.
 
 ## Rollout
 

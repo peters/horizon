@@ -614,7 +614,7 @@ fn show_remote_conversation_list(
         conversation_view.show_with_embeds_and_find(ui, render_doc, conv_options, &mut painter, find_paint, find_marks)
     } else {
         // Home lacks `conversation-pictures-v1` or remote stream is not
-        // ready yet: paint the compact failed row with the typed reason
+        // ready yet: paint the failed state in the reserved box with the typed reason
         // instead of a bare resting placeholder.
         image_caches.remove(&panel_id);
         let reason = if sub.hub_supports_conversation_pictures() {

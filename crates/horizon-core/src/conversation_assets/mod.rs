@@ -273,7 +273,7 @@ pub enum ImageLoadFailure {
     TooLarge,
     DecodeError,
     /// Temporary transport or peer-busy failure; keep any reserved box while
-    /// retrying, then show a compact failed row once retries are exhausted.
+    /// retrying, then show the failed state in that box once retries are exhausted.
     Transient,
     /// Backend refused to start the request (for example transport unavailable
     /// or per-subscriber cap exhausted with no other in-flight request).

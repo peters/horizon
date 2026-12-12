@@ -6,6 +6,7 @@
 //! and WCAG AA contrast.
 
 mod queued_and_audit;
+mod reserved_box;
 
 use std::collections::VecDeque;
 use std::sync::atomic::AtomicBool;
@@ -318,6 +319,7 @@ fn assert_known_size_case(ctx: &Context, label: &str, dims: [u32; 2], viewport_w
             texture_id: TextureId::default(),
             file_size: dims,
             byte_len: Some(12_345),
+            standard_box: false,
         },
     ];
     for state in states {

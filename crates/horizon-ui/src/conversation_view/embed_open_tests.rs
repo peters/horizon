@@ -193,7 +193,10 @@ fn assert_exhausted_transient_recovers_on_wake(ctx: &Context, clock: &Arc<Mutex<
     }
     assert_eq!(
         cache.paint_state_for_embed(&embed),
-        ImageEmbedPaintState::Failed(ImageLoadFailure::Transient),
+        ImageEmbedPaintState::Failed {
+            failure: ImageLoadFailure::Transient,
+            box_size: None,
+        },
         "exhausted transient retries must paint Failed(Transient), never bare Static placeholder"
     );
     let _ = run_frame_with_output(ctx, &mut view, &doc, &mut cache, viewport);
@@ -240,7 +243,10 @@ fn assert_refused_submit_recovers_on_scroll_back(ctx: &Context, clock: &Arc<Mute
     let _ = run_frame_with_output(ctx, &mut view, &doc, &mut cache, viewport);
     assert_eq!(
         cache.paint_state_for_embed(&embed),
-        ImageEmbedPaintState::Failed(ImageLoadFailure::RequestRefused)
+        ImageEmbedPaintState::Failed {
+            failure: ImageLoadFailure::RequestRefused,
+            box_size: None,
+        }
     );
     let _ = run_frame_with_output(ctx, &mut view, &doc, &mut cache, viewport);
     let _ = run_frame_with_output(ctx, &mut view, &doc, &mut cache, viewport);
@@ -460,6 +466,7 @@ impl ThreeEmbedFixture {
                         texture_id: self.tex.id(),
                         file_size: [32, 32],
                         byte_len: Some(1_024),
+                        standard_box: false,
                     },
                     policy,
                 ) {
@@ -471,7 +478,10 @@ impl ThreeEmbedFixture {
                     &self.big_embed,
                     600.0,
                     &self.metrics,
-                    ImageEmbedPaintState::Failed(ImageLoadFailure::TooLarge),
+                    ImageEmbedPaintState::Failed {
+                        failure: ImageLoadFailure::TooLarge,
+                        box_size: None,
+                    },
                     policy,
                 ) {
                     actions.push(a);
