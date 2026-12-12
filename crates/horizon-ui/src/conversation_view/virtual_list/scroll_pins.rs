@@ -52,6 +52,32 @@ impl VirtualListState {
         ScrollToBlock::Scheduled
     }
 
+    /// Pin the scroll position so that the part `fraction` of the height of
+    /// `block_id` is above the top of the viewport, and stop following the
+    /// tail.
+    ///
+    /// The block does not have to be in the slots yet: the pin resolves after
+    /// the next document sync, and again each time a height is measured. A
+    /// block that the next document does not hold leaves the view at the top
+    /// of the loaded content.
+    pub fn pin_block_fraction(&mut self, block_id: BlockId, fraction: f32) {
+        self.scroll_anim.cancel();
+        self.ignoring_stale_wheel_coast = false;
+        self.follow_tail = false;
+        self.pending_scroll_to_bottom = false;
+        self.pending_explicit_jump = false;
+        self.pending_scroll_offset = None;
+        self.user_scrolled_up_this_frame = false;
+        self.active_pin = Some(ScrollPin::Anchor {
+            anchor: ScrollAnchor {
+                block_id,
+                within_px: 0.0,
+                within_fraction: fraction.clamp(0.0, 1.0),
+            },
+            mode: AnchorRestoreMode::Fraction,
+        });
+    }
+
     fn first_loaded_block_id(&self) -> Option<BlockId> {
         self.slots
             .iter()

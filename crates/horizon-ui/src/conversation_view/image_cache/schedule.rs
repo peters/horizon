@@ -151,7 +151,7 @@ impl ConversationImageCache {
                 if entry.known_size.is_none()
                     && let Some(hint) = req.hint_size
                 {
-                    entry.known_size = Some(hint);
+                    entry.learn_size(hint, now);
                 }
                 let can_probe = self.probe_budget_allows(*in_flight);
                 let entry_needs_probe = self.entries.get(&asset).is_some_and(|e| {
@@ -729,6 +729,7 @@ impl ConversationImageCache {
     /// [`PlaceholderVisual`] through [`super::entry::visual_for`].
     pub(super) fn prepare_visible_placeholder_visual(&mut self, asset: &AssetRef, embed: &Embed) -> PlaceholderVisual {
         let hint_size = valid_picture_dims(embed.width, embed.height);
+        let now = (self.clock)();
         if !self.entries.contains_key(asset) && self.entries.len() < self.max_entries {
             self.entries.insert(
                 asset.clone(),
@@ -739,7 +740,7 @@ impl ConversationImageCache {
             if entry.known_size.is_none()
                 && let Some(hint) = hint_size
             {
-                entry.known_size = Some(hint);
+                entry.learn_size(hint, now);
             }
             if entry.wants_loading_gate() {
                 let _ = entry
@@ -749,7 +750,7 @@ impl ConversationImageCache {
         }
         match self.paint_state_for(asset, embed) {
             ImageEmbedPaintState::Placeholder { visual, .. } => visual,
-            ImageEmbedPaintState::Ready { .. } | ImageEmbedPaintState::Failed(_) => PlaceholderVisual::Static,
+            ImageEmbedPaintState::Ready { .. } | ImageEmbedPaintState::Failed { .. } => PlaceholderVisual::Static,
         }
     }
 

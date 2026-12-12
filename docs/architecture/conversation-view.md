@@ -174,7 +174,12 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   the live input box); a blank row never ends a submitted person turn by itself,
   and the background band where shown is extra evidence for extent, never the
   only evidence (`CONV-73`). Codex also skips
-  startup welcome commands before the first real marker, strips `esc again to
+  startup welcome commands before the first real marker. A Codex model change
+  notice (`• Model changed to ...`, which Codex also prints when the mode
+  changes) is a status of the session: the notice does not start a
+  conversation, and the reader skips each notice before the first real
+  marker. After the first real marker, the notice stays in the transcript as
+  before. Codex also strips `esc again to
   edit` footers, drops
   `Worked for <duration>` (including `<1s`, seconds, minutes and seconds, and
   hours, with or without a `•` or `·` 12-hour, 24-hour, or date-prefixed clock
@@ -676,6 +681,48 @@ Long jumps in Conversation view use one bounded state machine in
   with zero animation frames. While an animation runs it calls
   `ctx.request_repaint()`; once it lands or is cancelled the next frames
   request zero repaints.
+
+#### Reading position through a restart (`reading_position`)
+
+A person who scrolls up to read keeps that place when Horizon starts again and
+the agent program of the panel ran on
+([the panel holder](panel-holder.md)). Before this
+rule, each start opened the panel at the live tail.
+
+- **What the position is.** `horizon_core::ReadingPosition` names the message
+  at the top of the view and the part of its height above the top of the view,
+  in thousandths. It does not hold pixels: the width of the panel, the text
+  size and the block ids can all be different after the restart.
+- **How the message is named.** The position holds a fingerprint of the
+  content of the message and a fingerprint of the message before it. A block
+  id is the line number of the message in the terminal log of one process, so
+  it is not the same in the next process. `ReadingPosition::resolve` reads the
+  shown messages from the newest to the oldest and takes the first message
+  with the two fingerprints. If no message has the two, it takes the newest
+  message with the content fingerprint. The same call works on each
+  `ConversationDocument`, also on one from a new stream epoch.
+- **What is saved.** The runtime state saves `reading_position` for a panel
+  only while the view is off the live tail. The saved value holds the two
+  fingerprints and the offset. It holds no message text, and Horizon saves no
+  draft text for this function. A scroll does not start a save: the position
+  goes into the next save of the runtime state and into the save when Horizon
+  closes. After a stop without that last save, the panel can open at an older
+  position or at the live tail.
+- **When Horizon restores it.** One time, on the first frame that shows the
+  conversation of the kept agent program. The view puts the message at the top
+  with the saved part above it, does not follow the tail, and shows
+  **Jump to live** as usual. The restore goes through the one anchor rule
+  (`ScrollPin::Anchor`), so later height changes do not move the message.
+- **When Horizon drops it.** The panel opens at the live tail, as before, in
+  each of these cases: the agent program is new (the keep function is off, the
+  agent stopped, or the session was resumed in a new program); the message is
+  not in the shown part of the conversation (for example it is on an older
+  page that is not loaded, or the agent cleared its screen); the panel is a
+  mirror of a session on another home.
+- **Cost.** The view gives its top message each frame. The panel calculates
+  fingerprints only when the top message or the document revision changes; a
+  scroll in one message changes only the offset. A fingerprint reads at most
+  64 KiB of one message.
 
 #### Paged history prefetch and scrollbar estimate (`scrollbar_estimate` and `conversation_paging`)
 
@@ -1367,9 +1414,24 @@ sizes a picture from its original pixel dimensions (`original_width` x
   for the actual column width across `virtual_list/estimate.rs` (consulting
   `EmbedPainter::known_image_size`), `measure_image_embed_height`, placeholder
   paint, and decoded picture paint so layout shift is 0 px whenever dimensions
-  are known. Unknown-size pictures use a fixed `188.0` pt placeholder at 1x
-  (`[-96, +260]` pt bounded shift; above-viewport growth preserves the anchor
-  through `CONV-61`). One total pure function (`visual_for` in
+  are known. Unknown-size pictures use a fixed `188.0` pt standard box at 1x.
+- **One reserved box for each picture row (from the 2026-12 smoke round):**
+  a picture row has the same box while it loads, after it failed, while it is
+  retried and after the picture arrived. One function
+  (`ImageEmbedPaintState::box_size`) gives the box of each state to the
+  measure step and the paint step, and the failed state paints its reason in
+  that box and not in a short row. A size that arrives late does not change a
+  box that the reader sees: when the standard box was on the screen for the
+  `120 ms` anti-flash delay or longer before the first size arrived, the row
+  keeps the standard box, the picture is fitted into it with its aspect ratio,
+  and the caption shows the size of the file
+  (`image_cache/standard_box.rs`, on the monotonic clock of the cache). A size
+  that arrives before that time gives the row the box of its size
+  (`[-96, +260]` pt bounded shift). A row that keeps the standard box takes the
+  box of its size only when no part of the row is on the screen, where the
+  scroll anchor holds the visible lines in position (`CONV-61`), or when the
+  panel opens again. Thus no line below a visible picture row moves when the
+  state of the row changes. One total pure function (`visual_for` in
   `image_cache/entry.rs`, with no wildcard arm) decides the painted visual for
   every `(entry state, gate phase, dimensions, motion)` combination, and gate
   scheduling derives from it. `AntiFlashDelay` is returned only while the gate
@@ -1557,6 +1619,11 @@ The feature has three levels of checks. Each requirement in
    (`single_keyword_first_line_before_a_blank_line_stays_in_the_code_card`,
    `single_keyword_first_line_joins_the_card_at_each_streamed_step`,
    `prose_row_with_an_inline_span_before_a_blank_line_stays_a_paragraph`).
+   A Codex model change notice before the first turn gives no conversation
+   and no reply block, and a notice after a turn stays in the transcript
+   (`model_change_notice_alone_does_not_start_a_conversation`,
+   `model_change_notice_before_the_first_turn_is_not_a_reply`,
+   `model_change_notice_after_a_turn_stays_in_the_transcript`).
 2. **Property and limit tests.** Random text keeps its content through the
    Markdown step. Input above each limit is cut and does not stop the reader.
    A reply of 200, 400 and 1,997 lines after one marker stays a conversation
@@ -1615,8 +1682,30 @@ Option text of the cards (`CONV-98`):
 - Real window: `CV-39j` in
   [the conversation view procedure](../testing/procedures/conversation-view.md).
 
+The reading position has this invariant: after a restart that kept the agent
+program, the message that was at the top of the view is at the top again with
+the same part of its height above it, and in each other case the view opens at
+the live tail (`CONV-101`). The tests
+`panel::conversation::tests::reading_position::position_names_the_same_message_when_the_block_ids_are_new`,
+`panel::conversation::tests::reading_position::saved_position_is_given_one_time_when_the_program_ran_on`
+and
+`conversation_view::anchor_tests::reading_position::restored_reading_position_opens_at_the_message_and_offset_not_at_the_tail`
+prove the normal case. The tests
+`panel::conversation::tests::reading_position::saved_position_is_dropped_for_a_new_program`,
+`panel::conversation::tests::reading_position::saved_position_is_dropped_when_the_message_is_gone`
+and
+`runtime_state::tests::panels::reading_position_round_trips_and_is_omitted_at_the_live_tail`
+prove the boundary cases, and `CV-106` proves the rule in the real window.
+
 A change to the crate, the renderer or the capability must keep each
 requirement that has the status Pass.
+
+Picture rows have this invariant: no line below a visible picture row moves
+when the state of the row changes (loading, failed, arrived, retried). The
+test
+`conversation_view::picture_placeholder_tests::reserved_box::line_below_visible_picture_does_not_move_through_loading_failed_retried_and_arrived`
+proves it for a picture that failed and then arrived after a retry, and
+`CV-40` proves it in the real window.
 
 ## Rollout
 

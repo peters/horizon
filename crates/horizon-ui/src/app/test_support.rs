@@ -469,7 +469,7 @@ pub(in crate::app) fn settle_failed_conversation_embed(
         );
 
         match paint_state {
-            Some(ImageEmbedPaintState::Failed(failure)) => {
+            Some(ImageEmbedPaintState::Failed { failure, .. }) => {
                 let label = embed_failure_label(failure);
                 assert!(
                     has_text(label),

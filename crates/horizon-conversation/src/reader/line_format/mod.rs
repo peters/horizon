@@ -3,8 +3,9 @@
 
 use crate::model::{AgentKind, PermissionPromptKind};
 use crate::reader::agent_common::codex::{
-    drop_codex_tail_with_info, is_codex_live_composer_prompt, is_proved_codex_person_line, row_belongs_to_band_bg,
-    skip_codex_welcome_commands, strip_unproved_plain_codex_tail,
+    drop_codex_tail_with_info, is_codex_live_composer_prompt, is_codex_model_change_notice,
+    is_proved_codex_person_line, row_belongs_to_band_bg, skip_codex_model_change_notices, skip_codex_welcome_commands,
+    strip_unproved_plain_codex_tail,
 };
 use crate::reader::agent_common::{
     AGENT_TOOL_VERBS, MAX_RAIL_INDENT, TranscriptBuilder, drop_agent_tail, full_row_band_bg, has_bold_text,
@@ -522,12 +523,13 @@ fn find_line_format_body_start(
                         body_end,
                         AgentKind::Codex,
                     )
-                    .is_some()
+                    .is_some_and(|_| !is_codex_model_change_notice(&plain_slice[idx]))
                     || tail_live_status == Some(idx)
             })
             .unwrap_or(body_end);
         let after_banner = skip_leading_banner(plain_slice, first_marker, |_| false);
-        return skip_codex_welcome_commands(plain_slice, after_banner, first_marker);
+        let after_welcome = skip_codex_welcome_commands(plain_slice, after_banner, first_marker);
+        return skip_codex_model_change_notices(plain_slice, after_welcome, first_marker);
     }
     skip_leading_banner(plain_slice, body_end, |p| {
         if kind == AgentKind::Agy {
@@ -573,7 +575,7 @@ fn parse_line_format(
                     body_end,
                     kind,
                 )
-                .is_some()
+                .is_some_and(|_| kind != AgentKind::Codex || !is_codex_model_change_notice(&plain_slice[idx]))
                 || (kind == AgentKind::Codex && tail_live_status == Some(idx))
         });
     if !has_marker {
