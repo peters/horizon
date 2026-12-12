@@ -245,6 +245,12 @@ run on the home with the home's own Git credentials, continue if the picker
 closes or the away device disconnects, and open the new workspace on the home
 when done.
 
+The home reads the text of an agent reply before it sends the conversation
+to a paired device. A sentence that starts with a plain capital letter
+can keep one inline color and a semicolon between two clauses. To check
+a command, compare the terminal text with **Copy** on the code block.
+A sentence that looks exactly like a command can be ambiguous.
+
 On the home board, **Ctrl+Shift+A** arranges the panels in each attached
 workspace and puts the workspace frames in one row with an even gap. This
 requires **Full access**. The home publishes the positions to its devices.

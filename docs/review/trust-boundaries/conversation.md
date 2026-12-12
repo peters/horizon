@@ -21,6 +21,13 @@ workstation. The receiver examines the block again.
 
 ## What the crate guarantees
 
+- **Punctuation changes layout only.** A semicolon in untrusted terminal
+  text can separate clauses of a colored sentence under `CONV-134`. The
+  reader needs evidence on both sides and keeps statement and command
+  syntax as code evidence. This heuristic cannot establish the intent of
+  a command printed exactly like a sentence. It grants no permission to
+  execute text, open a link or load a file.
+
 - **Fixed limits.** The crate has one place for its limits: the lines of one
   reader pass, the blocks of one document, the bytes of one text node, the
   rows and columns of one table, the items of one list and the nesting depth.

@@ -1,10 +1,12 @@
-//! Proof that a colored row is part of a sentence and not code (CONV-122).
+//! Evidence that a colored row belongs to prose (CONV-122 and CONV-134).
 //!
 //! The proof reads one paragraph: a row and the wrapped rows below it. A
 //! paragraph is prose when it has a colored part, three or more plain words,
-//! no plain code sign, no row that is colored as a whole, and a plain
-//! sentence end. With a full stop, a question mark or an exclamation mark,
-//! one color is sufficient proof; two colors need a plain first character.
+//! no plain code sign except a semicolon between two clauses, no row
+//! that is colored as a whole and a plain sentence end. A semicolon
+//! requires a capital at the start and one accent color. Otherwise one
+//! color is enough for a full stop, a question mark or an exclamation
+//! mark. Two colors need a plain first character.
 //! With a colon, the first character must be plain. Directly below a code row
 //! the first character must be plain in each case, because a command such as
 //! `echo` can end with a full stop. All other rows keep the rules of the code
@@ -68,11 +70,15 @@ fn is_prose_paragraph(
     let mut colors = 0;
     let mut plain_words = 0;
     let mut starts_plain = true;
+    let mut check_clauses = false;
     let mut last: Option<LineSgrSummary> = None;
     for (position, (row, line)) in rows.iter().zip(lines).enumerate() {
         if !line.has_ansi() {
             if has_code_sign(row) {
-                return false;
+                if !row.contains(';') {
+                    return false;
+                }
+                check_clauses = true;
             }
             plain_words += row.split_whitespace().filter(|word| starts_with_letter(word)).count();
             last = None;
@@ -80,8 +86,14 @@ fn is_prose_paragraph(
         }
         let summary = inspect_line_runs(line, MAX_COLS, prose_color);
         let is_whole_row_colored = summary.extra_color_count > 0 && summary.uncolored_non_space == 0;
-        if summary.has_uncolored_code_syntax || summary.is_full_row_band || is_whole_row_colored {
+        if summary.is_full_row_band || is_whole_row_colored {
             return false;
+        }
+        if summary.has_uncolored_code_syntax {
+            if !line.text.contains(';') {
+                return false;
+            }
+            check_clauses = true;
         }
         if position == 0 {
             starts_plain = starts_uncolored(line, prose_color);
@@ -102,6 +114,18 @@ fn is_prose_paragraph(
         let text = rows.last().map_or("", |row| row.trim_end());
         (text.ends_with(['.', '?', '!']), text.ends_with(':'))
     };
+    if check_clauses {
+        // A width estimate can group complete sentences on adjacent rows.
+        // Check each one so a neighboring command cannot pass as prose.
+        let mut accent = None;
+        return ends_sentence
+            && !is_below_code
+            && colors == 1
+            && starts_plain
+            && lines
+                .split_inclusive(|line| line.text.trim_end().ends_with(['.', '?', '!']))
+                .all(|sentence| has_plain_clauses(sentence, prose_color, &mut accent));
+    }
     let is_one_color_sentence = colors == 1 && !is_below_code;
     (ends_sentence && (starts_plain || is_one_color_sentence)) || (ends_colon && starts_plain)
 }
@@ -118,13 +142,75 @@ fn starts_uncolored(line: &TerminalLine, prose_color: TerminalColor) -> bool {
         .is_some_and(|run| run.fg == prose_color || run.fg == TerminalColor::DefaultForeground)
 }
 
+/// A plain semicolon can be prose punctuation. Check both clauses before
+/// relaxing the code-syntax veto. Keep colored command names, shell operators
+/// and statement syntax out of this exception.
+fn has_plain_clauses(lines: &[TerminalLine], prose_color: TerminalColor, accent: &mut Option<TerminalColor>) -> bool {
+    // A shell can color only the arguments of a command such as echo.
+    if !lines
+        .first()
+        .is_some_and(|line| line.text.trim_start().starts_with(char::is_uppercase))
+    {
+        return false;
+    }
+    let mut plain_words = [0, 0];
+    let mut part = 0;
+    for line in lines {
+        let mut previous = ' ';
+        for run in &line.runs {
+            let Some(text) = line.text.get(run.start..run.end) else {
+                return false;
+            };
+            let plain = run.fg == prose_color || run.fg == TerminalColor::DefaultForeground;
+            let inline_name = !plain && starts_with_letter(text.trim()) && !text.trim().contains(char::is_whitespace);
+            for ch in text.chars() {
+                if ch.is_whitespace() {
+                    previous = ' ';
+                    continue;
+                }
+                if previous == ';' || is_shell_sign(ch, previous) || (!inline_name && is_statement_sign(ch, previous)) {
+                    return false;
+                }
+                if !plain {
+                    if plain_words[part] == 0 || *accent.get_or_insert(run.fg) != run.fg {
+                        return false;
+                    }
+                } else if ch == ';' {
+                    if part != 0 || !previous.is_alphanumeric() {
+                        return false;
+                    }
+                    part = 1;
+                } else if previous == ' ' && ch.is_alphabetic() {
+                    plain_words[part] += 1;
+                } else if plain_words[part] == 0 {
+                    return false;
+                }
+                previous = ch;
+            }
+        }
+    }
+    if part == 0 {
+        plain_words[0] >= MIN_PLAIN_WORDS
+    } else {
+        plain_words.iter().all(|&n| n >= 2)
+    }
+}
+
+fn is_shell_sign(ch: char, previous: char) -> bool {
+    matches!(ch, '|' | '&' | '$' | '#' | '>' | '<' | '\\' | '"') || (ch == '-' && previous == ' ')
+}
+
+fn is_statement_sign(ch: char, previous: char) -> bool {
+    matches!(ch, '=' | '{' | '}' | '[' | ']') || (ch == '(' && previous != ' ')
+}
+
 fn has_code_sign(row: &str) -> bool {
-    let mut is_after_non_space = false;
+    let mut previous = ' ';
     for ch in row.chars() {
-        if matches!(ch, '=' | '{' | '}' | '[' | ']' | ';') || (ch == '(' && is_after_non_space) {
+        if ch == ';' || is_statement_sign(ch, previous) {
             return true;
         }
-        is_after_non_space = ch != ' ';
+        previous = ch;
     }
     false
 }

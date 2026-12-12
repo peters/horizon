@@ -537,10 +537,11 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   a code run, the reader examines its paragraph: the row and the wrapped rows
   below it. The paragraph is prose when all of these are true: it has a
   colored part, it has three or more uncolored words, no row has an uncolored
-  code sign, no row is colored as a whole, and its last row ends with an
-  uncolored sentence end. For a full stop, a question mark or an exclamation
-  mark, one color is sufficient, and two or more colors are accepted when the
-  first character of the paragraph is uncolored. For a colon, the first
+  code sign except the separator in CONV-134, no row is colored as a whole,
+  and its last row ends with an uncolored sentence end. For a full stop,
+  a question mark or an exclamation mark, one color is sufficient. The
+  reader accepts more colors if the first character of the paragraph is
+  uncolored. For a colon, the first
   character must be uncolored. Directly below a code row, the first character
   must be uncolored in each case, because a command such as `echo` can end
   with a full stop. The rows of a prose paragraph end an open code
@@ -559,6 +560,20 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   an open paragraph can show as code until the row with the sentence end
   arrives; (5) a sentence directly above code with no blank line between
   them takes the first code row into its paragraph, as before.
+- **Semicolons between clauses (`CONV-134`).** In a paragraph with one
+  accent color, a plain semicolon can separate two parts of one sentence.
+  The sentence must start with an uncolored capital letter. This keeps
+  lower-case command names with colored arguments in the code block.
+  Each part starts with an uncolored letter and has at least two uncolored
+  words. A letter or digit comes before the semicolon. A space or a row
+  wrap follows it. A plain full stop, question mark or exclamation mark
+  at the end of a row ends the sentence. A single colored name such as
+  `ship.speed()` may contain code punctuation. Keep the earlier code
+  rules for another plain code sign, command syntax, several separators
+  before the row ends a sentence, or a paragraph directly below code.
+  This rule cannot distinguish a command from a sentence with the same
+  text and styles. A sentence without an initial capital can still show
+  as code.
 
 The first source is the terminal, because it works for each agent kind. A
 later source can be the transcript file of an agent, which is Markdown
