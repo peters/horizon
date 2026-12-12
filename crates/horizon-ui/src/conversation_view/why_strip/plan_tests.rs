@@ -166,7 +166,6 @@ impl Harness {
                         id_salt: 91,
                         strip_rect,
                         body_rect,
-                        list_bottom_y: body_rect.max.y,
                         summary,
                         doc_revision: doc.revision,
                         stream_epoch: 0,

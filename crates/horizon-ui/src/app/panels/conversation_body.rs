@@ -385,10 +385,6 @@ pub(super) fn show_conversation_body(
             );
             primary_press_inside(ui, band)
         });
-    if clicked_composer_body {
-        composer.request_focus();
-    }
-
     let remote_history_supported = remote_sync.is_some_and(|(sub, _, _)| sub.hub_supports_conversation_history());
     let history_paging_supported = super::conversation_paging::history_paging_supported_for_panel(
         is_remote,
@@ -433,6 +429,7 @@ pub(super) fn show_conversation_body(
 
     let conv_rect = Rect::from_min_max(body_rect.min, pos2(body_rect.max.x, split_y));
     let composer_outer_rect = Rect::from_min_max(pos2(body_rect.min.x, split_y), body_rect.max);
+    let sheet_was_open = conversation_view.why_strip().is_open();
     let why_frame = show_why_strip_row(
         ui,
         panel,
@@ -563,8 +560,6 @@ pub(super) fn show_conversation_body(
     if !is_remote {
         super::conversation_reading::record_reading_position(panel, &render_doc, &conv_output);
     }
-    let why_claims_keyboard = why_frame.show_sheet_and_apply_jump(ui, conversation_view);
-
     let sent_file_actions = if pointer_interactive {
         handle_conversation_actions(
             ui,
@@ -610,7 +605,7 @@ pub(super) fn show_conversation_body(
             permission_prompt: permission_prompt.as_ref(),
             file_drop_hovered,
             now,
-            body_rect,
+            clip_rect: conversation_view.why_strip().uncovered_body(body_rect),
             composer_outer_rect,
             composer_inner_x_min,
             composer_inner_x_max,
@@ -623,6 +618,18 @@ pub(super) fn show_conversation_body(
         },
     );
 
+    let why_claims_keyboard = why_frame.show_sheet_and_apply_jump(ui, conversation_view);
+    // Return focus after key dispatch so the key that closes the sheet cannot submit the draft.
+    let restore_composer_focus = sheet_was_open
+        && !conversation_view.why_strip().is_open()
+        && panel_active
+        && composer_enabled
+        && !find_pre.bar_has_focus
+        && !composer_output.model_picker_active;
+    if restore_composer_focus {
+        ui.memory_mut(|memory| memory.request_focus(composer_kbd_id));
+    }
+
     let preserve_copy = ui
         .ctx()
         .plugin::<egui::text_selection::LabelSelectionState>()
@@ -634,6 +641,7 @@ pub(super) fn show_conversation_body(
         || composer_output.focus_released
         || clicked_composer
         || preserve_composer_focus
+        || restore_composer_focus
         || (is_focused && interactive && agent_state.is_live() && composer_wanted_focus);
     let composer_has_panel_focus = is_focused && (composer_output.has_focus || composer_claims_focus);
     let panel_input_has_focus = composer_has_panel_focus || (is_focused && find_pre.bar_has_focus);

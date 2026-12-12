@@ -13,6 +13,8 @@ use crate::conversation_view::style::ConversationMetrics;
 use crate::conversation_view::why_strip::WHY_STRIP_HEIGHT;
 use crate::theme::ResolvedTheme;
 
+mod sheet;
+
 const VIEWPORT: [f32; 2] = [1280.0, 820.0];
 
 fn long_claude_transcript() -> String {

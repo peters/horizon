@@ -180,7 +180,6 @@ pub struct WhyStripInput<'a> {
     pub id_salt: u64,
     pub strip_rect: Rect,
     pub body_rect: Rect,
-    pub list_bottom_y: f32,
     pub summary: &'a Arc<WhySummary>,
     pub doc_revision: u64,
     pub stream_epoch: u64,
@@ -271,6 +270,16 @@ impl WhyStripState {
     #[must_use]
     pub const fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// Clip controls below the full-width sheet without changing their layout.
+    /// A covered scroll area can otherwise consume the wheel before the sheet.
+    #[must_use]
+    pub fn uncovered_body(&self, mut body: Rect) -> Rect {
+        if let Some(sheet) = self.last_sheet_rect {
+            body.min.y = body.min.y.max(sheet.bottom());
+        }
+        body
     }
 
     /// Close the expandable sheet.
@@ -518,12 +527,12 @@ impl WhyStripState {
                 atlas_epoch: env.atlas_epoch,
             },
         );
-        let sheet_rect = self.compute_sheet_rect(input.strip_rect, input.body_rect, input.list_bottom_y);
+        let sheet_rect = self.compute_sheet_rect(input.strip_rect, input.body_rect);
         self.last_sheet_rect = Some(sheet_rect);
         outcome.pointer_in_sheet = input.pointer_interactive && pointer_targets_rect(ui, sheet_rect);
     }
 
-    /// Paint the open sheet over the top of the conversation list and handle
+    /// Paint the open sheet over the conversation list and composer and handle
     /// jump clicks without pushing the scrolled list.
     pub fn show_sheet(&mut self, ui: &mut Ui, input: &WhyStripInput<'_>) -> WhySheetOutcome {
         let mut outcome = WhySheetOutcome::default();
@@ -564,11 +573,11 @@ impl WhyStripState {
         let Some(cache) = &self.sheet_cache else {
             return outcome;
         };
-        let needs_scroll = cache.content_height > sheet_rect.height() + 0.5;
         let inner_rect = Rect::from_min_max(
             pos2(sheet_rect.min.x + edge_w, sheet_rect.min.y),
             pos2(sheet_rect.max.x, (sheet_rect.max.y - 1.0).max(sheet_rect.min.y)),
         );
+        let needs_scroll = cache.content_height > inner_rect.height() + 0.5;
         let paint_ctx = SheetPaintCtx {
             palette: &palette,
             plan_palette: PlanPalette::resolve(&palette, resolved_theme),
@@ -604,6 +613,7 @@ impl WhyStripState {
                 if needs_scroll {
                     ScrollArea::vertical()
                         .id_salt(("conv_why_sheet_scroll", input.id_salt))
+                        .min_scrolled_height(inner_rect.height())
                         .max_height(inner_rect.height())
                         .auto_shrink([false, false])
                         .show(ui, paint_inner);
@@ -621,18 +631,12 @@ impl WhyStripState {
         outcome
     }
 
-    fn compute_sheet_rect(&self, strip_rect: Rect, body_rect: Rect, list_bottom_y: f32) -> Rect {
+    fn compute_sheet_rect(&self, strip_rect: Rect, body_rect: Rect) -> Rect {
         let top = strip_rect.max.y;
         let max_by_ratio = body_rect.height() * SHEET_MAX_HEIGHT_RATIO;
-        let max_by_list = (list_bottom_y - top).max(0.0);
         let max_by_body = (body_rect.max.y - top).max(0.0);
-        let ceiling = if max_by_list >= 40.0 {
-            max_by_ratio.min(max_by_list)
-        } else {
-            max_by_ratio.min(max_by_body)
-        };
         let desired = self.sheet_cache.as_ref().map_or(0.0, |c| c.content_height + 1.0);
-        let height = desired.min(ceiling).max(0.0);
+        let height = desired.min(max_by_ratio).min(max_by_body).max(0.0);
         Rect::from_min_size(pos2(strip_rect.min.x, top), vec2(strip_rect.width(), height))
     }
 
