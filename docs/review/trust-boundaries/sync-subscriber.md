@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-ui/src/browser_widget/chrome.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-core/src/terminal/mirror/**,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-terminal/src/lib.rs,crates/horizon-terminal/src/links.rs,crates/horizon-terminal/src/logical_line.rs,crates/horizon-core/src/picture.rs,crates/horizon-core/src/pasted_paths.rs,crates/horizon-ui/src/pasted_path_check.rs"
+applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-ui/src/browser_widget/chrome.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-core/src/terminal/mirror/**,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/app/panels/conversation_paging/remote_restore.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-terminal/src/lib.rs,crates/horizon-terminal/src/links.rs,crates/horizon-terminal/src/logical_line.rs,crates/horizon-core/src/picture.rs,crates/horizon-core/src/pasted_paths.rs,crates/horizon-ui/src/pasted_path_check.rs"
 ---
 
 # Trust boundary of the sync subscriber, cache, mirror terminals, and sync UI
@@ -1247,7 +1247,16 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   fallback, a release of the older pages and a panel close end the retry. A
   connection end, and a release of the older pages that ends a request, give
   the panel a new history generation, so the view asks again for the same
-  position later.
+  position later. A new stream epoch drops the older pages.
+- **Restore rule.** When the view was above the live bottom, it searches
+  for its message for at most 90 seconds (`remote_restore`). A disconnect
+  in the same epoch does not extend that time. The home can add output
+  before the view connects again. The view uses `has_more_above` to
+  decide if it can request another page. The limit of one open request
+  per panel still applies. The view keeps the fingerprints of the message
+  and its predecessor in memory. It never sends them to the home or
+  writes them to a file. If the message never arrives, the view stays at
+  the live tail.
 - **Hole rule.** The receiver records the line where the loaded older pages
   end. This line is the `before_line` of the first page, limited to the first
   line of the tail at that time, or the first line of a page that the page
@@ -1255,7 +1264,9 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   one divider with the label `"Some messages are not loaded here"` between the
   older pages and the tail. The receiver makes this divider itself, with the
   end line as its block id. It keeps the older pages and holds no rows that
-  the tail released, so memory stays bounded.
+  the tail released, so memory stays bounded. A restore releases pages
+  only to search lines that the live tail skipped before a search covered
+  them. New output and the page limit do not restart the search.
 - **`/clear` rule.** The wire gives the divider of a `/clear` no form that the
   away device can identify: the divider arrives as a block of agent text. Thus
   the away device does not look for the divider. It uses the statement of the

@@ -1350,10 +1350,20 @@ board for the run before and the run after.
   scroll-position trigger path, loaded content never waits for the network, the
   view keeps its anchor when older blocks arrive, the top shows
   `"Loading earlier messages…"` while older history remains or loads, and
-  steady frames after loading request zero repaints. When no older history
-  can load, the top of the local panel shows `"Start of conversation"` and
-  the top of the away mirror panel shows `"No earlier messages"`. On a local
-  panel, let the agent write more rows than the scrollback keeps (24,000
+  steady frames after loading request zero repaints.
+
+  On the mirror panel, press `PageUp` repeatedly while the agent writes
+  new lines. Do not stop between updates.
+
+  Result: The view continues toward older messages and loads the next page.
+  It does not return to a message that you passed.
+
+  Move to the start of the conversation in each setup.
+
+  Result: The local panel shows `"Start of conversation"` at the top.
+  The mirror panel shows `"No earlier messages"` at the top.
+
+  On a local panel, let the agent write more rows than the scrollback keeps (24,000
   rows), then press `Home` until the top status does not change. Result: the
   top shows `"Earlier messages are no longer kept"` and does not show
   `"Start of conversation"`. On the away mirror panel with
@@ -1636,6 +1646,45 @@ board for the run before and the run after.
   second prompt only. Switch to the Terminal view. Result: the terminal
   shows the hook notices and the unknown command notice. Do the task again
   on a mirror panel of an away device. Result: the same blocks show.
+- **CV-116** Use a home and an away device with a test conversation of
+  1,500 turns or more. Give each turn a different number.
+  1. Open the mirror panel in Conversation view. Scroll up through at least
+     two older pages. Put part of an older message above the top of the view.
+     Record the number and the part that shows.
+  2. Stop the home for 20 seconds. Start it again with the same transcript.
+     Keep the away window open. Give the panel no input.
+
+     Result: The view shows the same part of the recorded message at the top.
+     **Jump to live** shows.
+  3. Repeat the restart. Before the away device connects again, let the
+     agent print the transcript and more than 512 new lines. Let the agent
+     continue to print new lines while the view loads older pages.
+
+     Result: The view loads older pages. It shows the same part of the
+     recorded message at the top.
+  4. Repeat step 3 with more than 8,192 new lines. Keep the recorded message
+     in the history of the home.
+
+     Result: The search continues after the view loads 16 pages. The view
+     shows the recorded message at the same position.
+  5. Click **Jump to live**.
+
+     Result: The last new turn shows.
+  6. Scroll up again. Restart the home. While the view shows the new live tail,
+     turn the mouse wheel one step.
+
+     Result: The view stays where you put it.
+  7. Click **Jump to live**. Restart the home.
+
+     Result: The view stays at the live bottom.
+  8. Scroll up again. Record the message at the top. Stop the connection for
+     20 seconds with the home still on. Connect again.
+
+     Result: The view shows the same message at the top.
+  9. Restart the home with a short transcript that omits the recorded message.
+
+     Result: The view stays at the new live tail. The view requests no page
+     when the home reports no more history. After 90 seconds the restore stops.
 - **CV-127** Start an agent program in a Conversation view panel. Send
   `In three sentences of two lines each, say what the files notes.txt and todo.txt are for. Write each file name as inline code. Then show a shell example of three lines in a fenced block, and one sentence below it.`
   Result: the sentences show as normal text with the file names as inline

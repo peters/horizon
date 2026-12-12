@@ -59,6 +59,30 @@ pub struct RemoteConversationSnapshot {
     pub unobserved_since: Option<Instant>,
 }
 
+impl RemoteConversationSnapshot {
+    /// Line where the loaded older pages end when they do not join the live tail. The lines
+    /// from there to the first line of the live tail are in no loaded part.
+    #[must_use]
+    pub fn history_hole_line(&self) -> Option<u64> {
+        let doc = self.history_document.as_ref()?;
+        let tail_first = self.tail_first_line()?;
+        // The hole divider is the block directly before the live tail.
+        let tail_index = doc.blocks.partition_point(|block| block.id.line() < tail_first);
+        let divider = doc.blocks.get(tail_index.checked_sub(1)?)?;
+        matches!(&divider.body, BlockBody::Divider(label) if label == CONVERSATION_HISTORY_HOLE_LABEL)
+            .then_some(divider.id.line())
+    }
+
+    /// First logical line of the live tail.
+    #[must_use]
+    pub fn tail_first_line(&self) -> Option<u64> {
+        match &self.status {
+            RemoteConversationStatus::Document(tail) => tail.blocks.first().map(|block| block.id.line()),
+            RemoteConversationStatus::Fallback(_) | RemoteConversationStatus::Loading => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct RemoteOlderPage {
     blocks: Vec<Block>,

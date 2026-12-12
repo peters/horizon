@@ -8,6 +8,7 @@
 //! independent width or zoom fields.
 
 use horizon_conversation::BlockId;
+use horizon_core::ReadingPosition;
 
 use super::cache::LayoutInputs;
 
@@ -105,6 +106,36 @@ pub(crate) struct ReflowRestoreState {
     pub(crate) sync_retries: u8,
 }
 
+/// Reading position of a mirrored panel, recorded while the view is off the live bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RemoteReading {
+    /// Document revision and top-visible block of the capture.
+    pub(crate) key: (u64, BlockId),
+    /// Message at the top of the view, by content.
+    pub(crate) position: ReadingPosition,
+}
+
+/// Restore state armed when a new stream epoch replaces the document of a mirrored panel, or
+/// when the mirrored document shows again after an interruption, while the view is off the
+/// live bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RemoteRestoreState {
+    /// Message that was at the top of the view in the old epoch.
+    pub(crate) position: ReadingPosition,
+    /// Document that the restore searched last: address, revision and block count.
+    pub(crate) searched: Option<(usize, u64, usize)>,
+    /// Block of the message in the document that the restore searched last.
+    pub(crate) found: Option<BlockId>,
+    /// Lines that the restore searched without a break up to the live end: the first line
+    /// and the line of the newest block of the last search.
+    pub(crate) searched_lines: Option<(u64, u64)>,
+    /// Time when the new epoch started. The restore stops after a fixed time from here.
+    pub(crate) started: std::time::Instant,
+    /// `true` when a new stream epoch started the restore. Its live tail can still grow,
+    /// so the restore holds a message that is in the live tail.
+    pub(crate) new_epoch: bool,
+}
+
 /// Per-panel UI paging controller state owned by [`super::ConversationView`].
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -117,6 +148,18 @@ pub(crate) struct ConversationPagingState {
     pub(crate) reflow_restore: Option<ReflowRestoreState>,
     /// Last `(tail_revision, history_generation, target)` where prefetch ran.
     pub(crate) last_prefetch_attempt: Option<(u64, u64, PrefetchTarget)>,
+    /// Newest stream epoch shown for a mirrored panel, `0` before the first one.
+    pub(crate) remote_stream_epoch: u64,
+    /// Reading position of a mirrored panel while the view is off the live bottom and the
+    /// home is connected.
+    pub(crate) remote_reading: Option<RemoteReading>,
+    /// Active restore of the reading position after a new stream epoch of a mirrored panel.
+    pub(crate) remote_restore: Option<RemoteRestoreState>,
+    /// `true` after a frame of a mirrored panel without the mirrored document of a live
+    /// connection, until the next frame with it.
+    pub(crate) remote_interrupted: bool,
+    /// Frame number of the last frame that showed the mirrored document.
+    pub(crate) remote_last_frame: u64,
 }
 
 /// Smoothed height estimate for unloaded older scrollback rows.

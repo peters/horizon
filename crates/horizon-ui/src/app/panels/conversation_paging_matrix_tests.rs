@@ -30,6 +30,8 @@ enum ScrollInputKind {
     PageUp,
 }
 
+mod restart;
+
 const ALL_INPUTS: [ScrollInputKind; 4] = [
     ScrollInputKind::ScrollbarDrag,
     ScrollInputKind::MouseWheel,
@@ -351,8 +353,8 @@ fn verify_local_scroll_case(streaming: bool, input_kind: ScrollInputKind) {
 }
 
 struct AwayMirrorFixture {
-    _temp: tempfile::TempDir,
-    _home: SyncHomeService,
+    temp: tempfile::TempDir,
+    home: SyncHomeService,
     src_term: Terminal,
     ctx: egui::Context,
     app: HorizonApp,
@@ -360,11 +362,18 @@ struct AwayMirrorFixture {
     clock: f64,
 }
 
-fn start_home_service_with_claude_panel(temp: &tempfile::TempDir) -> (SyncHomeService, Terminal) {
+/// Turns of the synthetic transcript of the home panel.
+const TURNS: usize = 600;
+
+fn start_home_service_with_claude_panel(
+    temp: &tempfile::TempDir,
+    port: u16,
+    turns: usize,
+) -> (SyncHomeService, Terminal) {
     let home_dir = temp.path().join("home-paging");
     std::fs::create_dir_all(&home_dir).expect("home dir");
     let mut home_cfg = SyncHomeConfig::new(home_dir, "home-paging", "Home")
-        .with_port(0)
+        .with_port(port)
         .with_tailnet_ips(Vec::new());
     home_cfg.enable_conversation_sync = true;
     (home_cfg.poll_interval, home_cfg.reconnect_min) = (Duration::from_millis(15), Duration::from_millis(40));
@@ -380,7 +389,7 @@ fn start_home_service_with_claude_panel(temp: &tempfile::TempDir) -> (SyncHomeSe
         cell_height: 16,
         scrollback_limit: 20_000,
         window_id: 1,
-        replay_bytes: build_synthetic_claude_history("harbour", 1, 600),
+        replay_bytes: build_synthetic_claude_history("harbour", 1, turns),
         env: std::collections::HashMap::new(),
         kitty_keyboard: false,
     })
@@ -421,7 +430,7 @@ fn setup_away_mirrored_app() -> AwayMirrorFixture {
     ctx.set_fonts(configure_fonts());
     isolate_startup_background_workers(&mut app);
     app.sidebar_visible = false;
-    let (home, src_term) = start_home_service_with_claude_panel(&temp);
+    let (home, src_term) = start_home_service_with_claude_panel(&temp, 0, TURNS);
 
     let code = home.create_code(SyncDeviceRole::Full).expect("code");
     let mut sub_cfg = SyncSubscriberConfig::new(
@@ -483,8 +492,8 @@ fn setup_away_mirrored_app() -> AwayMirrorFixture {
         let _ = step_panels_only(&ctx, &mut app, &mut clock, Vec::new());
     }
     AwayMirrorFixture {
-        _temp: temp,
-        _home: home,
+        temp,
+        home,
         src_term,
         ctx,
         app,

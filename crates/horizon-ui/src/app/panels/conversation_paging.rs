@@ -12,6 +12,8 @@
 //!   middle gaps near the viewport, and releases far older pages when back at
 //!   the live bottom.
 
+mod remote_restore;
+
 use std::sync::Arc;
 
 use egui::Ui;
@@ -141,16 +143,8 @@ pub(super) fn drive_conversation_paging_post_show(
     remote_sync: Option<(&SyncSubscriber, &str, &str)>,
     hold_older_pages: bool,
 ) {
-    if let Some((sub, node_id, remote_panel_id)) = remote_sync {
-        drive_remote_conversation_paging(
-            sub,
-            node_id,
-            remote_panel_id,
-            view,
-            render_doc,
-            output,
-            hold_older_pages,
-        );
+    if let Some(remote) = remote_sync {
+        drive_remote_conversation_paging(ui, remote, view, render_doc, output, hold_older_pages);
         return;
     }
 
@@ -225,15 +219,23 @@ pub(super) fn drive_conversation_paging_post_show(
 }
 
 fn drive_remote_conversation_paging(
-    sub: &SyncSubscriber,
-    node_id: &str,
-    remote_panel_id: &str,
+    ui: &Ui,
+    (sub, node_id, remote_panel_id): (&SyncSubscriber, &str, &str),
     view: &mut ConversationView,
     render_doc: &ConversationDocument,
     output: &ConversationViewOutput,
     hold_older_pages: bool,
 ) {
     if !sub.hub_supports_conversation_history() {
+        remote_restore::interrupt(view, output);
+        return;
+    }
+    let Some(snap) = sub.remote_conversation(node_id, remote_panel_id) else {
+        remote_restore::interrupt(view, output);
+        return;
+    };
+    let remote = (sub, node_id, remote_panel_id);
+    if remote_restore::drive(ui, remote, &snap, view, render_doc, output, hold_older_pages) {
         return;
     }
     if output.is_at_bottom {
@@ -245,9 +247,16 @@ fn drive_remote_conversation_paging(
     if !output.request_older_history {
         return;
     }
-    let Some(snap) = sub.remote_conversation(node_id, remote_panel_id) else {
-        return;
-    };
+    request_older_remote_page(remote, &snap, view, render_doc);
+}
+
+/// Ask the home for the next older page, one time for each loaded state.
+fn request_older_remote_page(
+    (sub, node_id, remote_panel_id): (&SyncSubscriber, &str, &str),
+    snap: &RemoteConversationSnapshot,
+    view: &mut ConversationView,
+    render_doc: &ConversationDocument,
+) {
     if !snap.has_more_above || snap.loading_older {
         return;
     }
