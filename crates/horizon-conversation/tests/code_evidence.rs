@@ -276,3 +276,166 @@ fn command_row_that_ends_with_a_full_stop_stays_in_its_code() {
         &["make report", "echo the report is ready.", "cd .."],
     );
 }
+
+#[test]
+fn semicolon_between_clauses_keeps_prose() {
+    let rows = [
+        "  These \x1b[32mnotes\x1b[0m are ready; the tide is high.",
+        "  The \x1b[32mcharts\x1b[0m are useful; the sky is clear.",
+        "  Is the \x1b[32mwater\x1b[0m calm; can we sail?",
+        "  The \x1b[32mwind\x1b[0m is strong; keep the boat in port!",
+    ];
+    for (kind, marker) in KINDS {
+        let nodes = agent_nodes(kind, marker, &rows);
+        assert_eq!(code_texts(&nodes), Vec::<&str>::new(), "{kind:?}: {nodes:#?}");
+        let paragraphs: String = nodes
+            .iter()
+            .filter_map(|n| match n {
+                Node::Paragraph(spans) => Some(spans.iter().map(|s| s.text.as_str()).collect::<String>()),
+                _ => None,
+            })
+            .collect();
+        for row in rows {
+            let plain = row.trim().replace("\x1b[32m", "").replace("\x1b[0m", "");
+            assert!(paragraphs.contains(&plain), "{kind:?}: {nodes:#?}");
+        }
+    }
+}
+
+#[test]
+fn wrapped_clauses_keep_inline_color_and_links() {
+    let rows = [
+        "  Read the \x1b]8;;https://example.org/tides\x07\x1b[34mtide chart\x1b[0m\x1b]8;;\x07 before you tour the islands in the bay this week;",
+        "  the \x1b]8;;https://example.org/ports\x07\x1b[34mport guide\x1b[0m\x1b]8;;\x07 gives you the name of each harbor on the west coast.",
+    ];
+    assert_no_code(&rows);
+    for (kind, marker) in KINDS {
+        let nodes = agent_nodes(kind, marker, &rows);
+        assert_eq!(
+            links(&nodes),
+            ["https://example.org/tides", "https://example.org/ports"],
+            "{kind:?}: {nodes:#?}"
+        );
+    }
+}
+
+#[test]
+fn inline_names_can_use_punctuation_between_plain_words() {
+    assert_no_code(&[
+        "  Call \x1b[32mship.speed()\x1b[0m once per day; the chart shows the result.",
+        "  The setting is \x1b[32mmode=coast\x1b[0m today; the chart shows each port.",
+    ]);
+}
+
+#[test]
+fn semicolons_in_code_remain_code() {
+    let commands = [
+        "  \x1b[32mecho\x1b[0m The coast is clear; echo The boat is ready.",
+        "  \x1b[32mecho\x1b[0m The charts are ready; echo The tide is high.",
+    ];
+    assert_code_holds(&commands, &["echo The coast", "echo The charts"]);
+    assert_code_holds(
+        &[
+            "  let \x1b[32mport\x1b[0m = find_port(); show the result.",
+            "  let \x1b[32mwind\x1b[0m = get_wind(); show the result.",
+        ],
+        &["find_port();", "get_wind();"],
+    );
+    assert_code_holds(
+        &[
+            "  \x1b[94mfn\x1b[0m check() {",
+            "    // The \x1b[32mwind\x1b[0m is strong; hold the boat.",
+            "    \x1b[32mreport\x1b[0m();",
+            "  }",
+        ],
+        &["fn check()", "hold the boat.", "report();"],
+    );
+}
+
+#[test]
+fn ambiguous_semicolons_keep_the_previous_code_rule() {
+    for row in [
+        "  The \x1b[32mcharts\x1b[0m are ready; give the signal",
+        "  The \x1b[32mcharts\x1b[0m are ready; give the signal:",
+        "  the \x1b[32mcharts\x1b[0m are ready; give the signal.",
+        "  The \x1b[32mcharts\x1b[0m are ready; give the signal; start the trip.",
+        "  The \x1b[32mcharts\x1b[0m are ready;give the signal.",
+        "  The \x1b[32mcharts\x1b[0m are ready; \x1b[32mecho\x1b[0m the signal.",
+        "  The \x1b[32mcharts\x1b[0m are ready; give the \x1b[34msignal\x1b[0m.",
+        "  Read \x1b[32mcharts\x1b[0m; give the signal.",
+        "  The \x1b[32mcharts\x1b[0m are ready; wait.",
+        "  Read the \x1b[32mcharts\x1b[0m --verbose; print the report.",
+        "  Read the \x1b[32mcharts\x1b[0m | sort; print the report.",
+        "  Read the \x1b[32mcharts | sort\x1b[0m; print the report.",
+        "  Read the \x1b[32mcharts\x1b[0m mode=fast; print the report.",
+        "  Read the \x1b[32mcharts\x1b[0m load(); print the report.",
+        "  Read the \x1b[32mcharts = fast\x1b[0m today; print the report.",
+        "  Read the \x1b[32mcharts\x1b[0m \x1b[32m=\x1b[0m fast; print the report.",
+        "  Read the \x1b[32mcharts\x1b[0m; print the report\x1b[32m.\x1b[0m",
+    ] {
+        assert_code_holds(&[row, row], &["charts"]);
+    }
+}
+
+#[test]
+fn clause_text_in_a_fence_stays_code() {
+    assert_code_holds(
+        &[
+            "  ```text",
+            "  These \x1b[32mnotes\x1b[0m are ready; the tide is high.",
+            "  The \x1b[32mcharts\x1b[0m are useful; the sky is clear.",
+            "  ```",
+        ],
+        &["notes are ready;", "charts are useful;"],
+    );
+}
+
+#[test]
+fn a_wrapped_command_cannot_borrow_the_previous_clause_proof() {
+    assert_code_holds(
+        &[
+            "  These \x1b[32mnotes\x1b[0m are ready; the tide is high.",
+            "  \x1b[32mcd\x1b[0m harbor && \x1b[32mmake\x1b[0m the new charts.",
+        ],
+        &["cd harbor && make the new charts."],
+    );
+}
+
+#[test]
+fn a_plain_wrapped_row_can_contain_the_separator() {
+    assert_no_code(&[
+        "  Check the \x1b[32mcharts\x1b[0m for each of the ports near the end of the island",
+        "  before you leave the coast; the tide will be high in the morning",
+        "  and the \x1b[32mwest\x1b[0m wind will make the crossing slow.",
+    ]);
+}
+
+#[test]
+fn a_sentence_in_a_code_run_keeps_the_command_context() {
+    assert_code_holds(
+        &[
+            "  \x1b[32mcd\x1b[0m harbor; ls -l",
+            "  The \x1b[32mcharts\x1b[0m are ready; log the result.",
+            "  \x1b[32mcd\x1b[0m ..",
+        ],
+        &["cd harbor;", "log the result.", "cd .."],
+    );
+}
+
+#[test]
+fn commands_with_plain_names_and_colored_arguments_stay_code() {
+    assert_code_holds(
+        &[
+            "  echo The \x1b[32mcharts\x1b[0m are ready; echo The tide is high.",
+            "  echo The \x1b[32mreports\x1b[0m are ready; echo The wind is strong.",
+        ],
+        &["echo The charts", "echo The reports"],
+    );
+    assert_code_holds(
+        &[
+            "  cat new \x1b[32mcharts\x1b[0m today; echo The tide is high.",
+            "  cat new \x1b[32mreports\x1b[0m today; echo The wind is strong.",
+        ],
+        &["cat new charts", "cat new reports"],
+    );
+}

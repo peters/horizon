@@ -1700,6 +1700,16 @@ board for the run before and the run after.
   stop, a question mark, an exclamation mark or a colon can show as a code
   block, and the rows of a paragraph can show as code while the reply
   streams, until the end of the sentence arrives.
+- **CV-139** In Conversation view, ask the agent for two sentences about
+  the weather. Ask for a semicolon between two clauses in each sentence.
+  Ask for one word in each sentence in inline code. Start each sentence
+  with a plain capital letter. End it with a full stop. Ask for two shell
+  commands in a code block below the sentences. Each command must have
+  a semicolon between two steps.
+  The two sentences must show as text with the two words in inline code.
+  Select **Copy** on the code block. Check that the copy contains only
+  the two commands. Make the panel narrow and check the same reply.
+  Repeat with each available reader and on a paired away device.
 
 ## 7. Pass criteria
 
