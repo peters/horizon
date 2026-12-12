@@ -97,7 +97,7 @@ pub(super) fn show_tray_popup(
     {
         state.last_tray_popup_screen_rect = None;
     }
-    if !state.tray_popup_open() {
+    if !state.tray_popup_open() || state.card_owned_body {
         return;
     }
     let Some(anchor) = state.tray_anchor_rect else {
