@@ -223,7 +223,18 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   takes at most 16 rows and must end with its closing marker; a start row
   that does not close stays as text. A row with these words in a reply or in
   a code block stays as text. A divider is not a reply: the outline and the
-  why strip do not count it. Codex also strips `esc again to
+  why strip do not count it. A restored conversation has three more rows of
+  the program (`CONV-120`). The row that ends a restored turn without a
+  duration holds only the time, dim, with an indent of two spaces, between
+  two empty rows (`3:00 PM`, `Dec 11 at 3:01 PM` or
+  `Jun 14, 2025 at 15:02`): the reader removes it, as it removes the
+  `Worked for <duration>` row. The row with exactly the text
+  `• <EXTERNAL SESSION IMPORTED>` gives the divider
+  `External session imported`. The row with exactly the text
+  `• Proposed Plan`, in bold and alone in its paragraph, gives the divider
+  `Proposed plan`, and the plan below it stays one reply. A paragraph of a
+  reply that has exactly one of these forms is not different from the row of
+  the program, so the reader handles it in the same way. Codex also strips `esc again to
   edit` footers, drops
   `Worked for <duration>` (including `<1s`, seconds, minutes and seconds, and
   hours, with or without a `•` or `·` 12-hour, 24-hour, or date-prefixed clock

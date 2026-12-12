@@ -6,8 +6,10 @@ use crate::model::AgentKind;
 use crate::reader::agent_common::TranscriptBuilder;
 use crate::reader::claude::history::CONVERSATION_COMPACTED_LABEL;
 use crate::reader::common::trim_spaces;
-use crate::reader::input::ReaderLimits;
+use crate::reader::input::{CellAttributes, ReaderLimits, TerminalLine};
 use crate::reader::raw::{RawBlock, RawBlockContent};
+
+use crate::reader::timing::is_codex_timestamp_token;
 use crate::reader::wrap::WrapInfo;
 
 /// The most rows that a wrapped interruption row continues on.
@@ -19,6 +21,12 @@ const MAX_REVIEW_ROWS: usize = 16;
 const INTERRUPTED_PREFIX: &str = "■ Conversation interrupted";
 const INTERRUPTED_LABEL: &str = "Conversation interrupted";
 const COMPACTED_ROW: &str = "• Context compacted";
+const IMPORTED_ROW: &str = "• <EXTERNAL SESSION IMPORTED>";
+const IMPORTED_LABEL: &str = "External session imported";
+const PLAN_TITLE_ROW: &str = "• Proposed Plan";
+const PLAN_LABEL: &str = "Proposed plan";
+/// The indent of the clock row that ends a restored turn.
+const CLOCK_ROW_INDENT: &str = "  ";
 
 const REVIEW_STARTED_PREFIX: &str = ">> Code review started";
 const REVIEW_FINISHED_PREFIX: &str = "<< Code review finished";
@@ -39,9 +47,16 @@ pub(super) struct CodexBoundaryRow {
 /// fixed first words of the program. Text of the agent and of the person
 /// never starts there: Codex puts a marker in the first column or indents
 /// the text. The compaction row has the marker of a reply, so only the row
-/// with exactly the words of the program counts.
+/// with exactly the words of the program counts. The same applies to the row
+/// that marks an imported session.
 fn codex_boundary_row(plain_slice: &[String], idx: usize, body_end: usize) -> Option<CodexBoundaryRow> {
     let plain = plain_slice.get(idx)?;
+    if plain == IMPORTED_ROW {
+        return Some(CodexBoundaryRow {
+            label: IMPORTED_LABEL.to_owned(),
+            rows: 1,
+        });
+    }
     if has_prefix_words(plain, INTERRUPTED_PREFIX) {
         let continuation = plain_slice[idx + 1..body_end.max(idx + 1)]
             .iter()
@@ -68,6 +83,53 @@ fn codex_boundary_row(plain_slice: &[String], idx: usize, body_end: usize) -> Op
 /// starts with a word and not with a marker continues the sentence.
 fn is_interruption_continuation(row: &str) -> bool {
     trim_spaces(row).starts_with(|ch: char| ch.is_alphanumeric() || ch == '/')
+}
+
+/// The title that Codex puts above a plan has the marker of a reply. It
+/// counts only in bold and alone in its paragraph, as the program prints it.
+fn plan_title_row(
+    plain_slice: &[String],
+    terminal_line: &TerminalLine,
+    idx: usize,
+    body_end: usize,
+) -> Option<CodexBoundaryRow> {
+    let alone = idx + 1 >= body_end || plain_slice.get(idx + 1).is_none_or(String::is_empty);
+    (plain_slice.get(idx)? == PLAN_TITLE_ROW && alone && is_bold_after_marker(terminal_line)).then(|| {
+        CodexBoundaryRow {
+            label: PLAN_LABEL.to_owned(),
+            rows: 1,
+        }
+    })
+}
+
+/// Return `true` when each word after the two-cell marker of a reply is bold.
+fn is_bold_after_marker(line: &TerminalLine) -> bool {
+    let Some((words_start, _)) = line.text.char_indices().nth(2) else {
+        return false;
+    };
+    let mut saw_word = false;
+    for run in line.runs.iter().filter(|run| run.end > words_start) {
+        let Some(slice) = line.text.get(run.start.max(words_start)..run.end) else {
+            return false;
+        };
+        if slice.chars().any(|ch| !ch.is_whitespace()) {
+            if !run.attributes.contains(CellAttributes::BOLD) {
+                return false;
+            }
+            saw_word = true;
+        }
+    }
+    saw_word
+}
+
+/// A restored turn ends with a dim row that holds only the time when the
+/// turn ended, when Codex has no duration for it: `  3:00 PM`,
+/// `  Dec 11 at 3:01 PM` or `  Jun 14, 2025 at 15:02`. The caller examines
+/// that the row is dim and has an empty row on each side.
+pub(super) fn is_restored_clock_row(plain: &str) -> bool {
+    plain
+        .strip_prefix(CLOCK_ROW_INDENT)
+        .is_some_and(|rest| !rest.starts_with(' ') && is_codex_timestamp_token(trim_spaces(rest)))
 }
 
 fn has_prefix_words(plain: &str, prefix: &str) -> bool {
@@ -117,6 +179,7 @@ impl LineFormatState<'_, '_> {
     pub(super) fn take_codex_boundary_row(
         &mut self,
         plain_slice: &[String],
+        terminal_line: &TerminalLine,
         idx: usize,
         body_end: usize,
         line_no: u64,
@@ -124,7 +187,9 @@ impl LineFormatState<'_, '_> {
         if self.kind != AgentKind::Codex {
             return false;
         }
-        let Some(row) = codex_boundary_row(plain_slice, idx, body_end) else {
+        let Some(row) = codex_boundary_row(plain_slice, idx, body_end)
+            .or_else(|| plan_title_row(plain_slice, terminal_line, idx, body_end))
+        else {
             return false;
         };
         push_boundary_divider(&mut self.builder, row.label, line_no);
@@ -235,6 +300,9 @@ mod tests {
             ">> a quote of the person <<",
             "• Context compacted",
             "• Context compacted in the last step",
+            "• <EXTERNAL SESSION IMPORTED>",
+            "• <EXTERNAL SESSION IMPORTED> into this thread",
+            "  • <EXTERNAL SESSION IMPORTED>",
         ]);
         let label = |idx: usize| codex_boundary_row(&lines, idx, lines.len()).map(|row| row.label);
         assert_eq!(label(0).as_deref(), Some("Conversation interrupted"));
@@ -247,6 +315,27 @@ mod tests {
         assert_eq!(label(8), None);
         assert_eq!(label(9).as_deref(), Some("Conversation compacted"));
         assert_eq!(label(10), None);
+        assert_eq!(label(11).as_deref(), Some("External session imported"));
+        assert_eq!(label(12), None);
+        assert_eq!(label(13), None);
+    }
+
+    #[test]
+    fn restored_clock_row_has_the_indent_of_the_program_and_only_a_time() {
+        for row in ["  3:00 PM", "  15:02", "  Dec 11 at 3:01 PM", "  Jun 14, 2025 at 15:02"] {
+            assert!(is_restored_clock_row(row), "{row}");
+        }
+        for row in [
+            "3:00 PM",
+            "   3:00 PM",
+            "  at 3:00 PM",
+            "  Dec 11 at 3:01 PM today",
+            "  Dec 32 at 3:01 PM",
+            "  25:00",
+            "  Meet at 3:00 PM",
+        ] {
+            assert!(!is_restored_clock_row(row), "{row}");
+        }
     }
 
     #[test]

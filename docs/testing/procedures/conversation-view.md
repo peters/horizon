@@ -315,6 +315,24 @@ that names the design.
   6. Open the same panel on an away device.
      Result: the away device shows the same dividers and replies.
 
+- **CV-125** Check that rows of a restored Codex conversation are not shown
+  as text of a reply (`CONV-120`):
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_restored_rows`
+     and `cargo nextest run --locked -p horizon-conversation codex_restored_rows_in_tail_match_full_build`.
+     Result: all tests pass.
+  2. In a Codex panel, select Plan mode with `Shift+Tab`. Send a prompt that
+     asks for a short plan with a heading and a list. Wait for the plan.
+     Result: the transcript shows the quiet divider `Proposed plan` and the
+     plan below it as one reply with its heading and its list. The words
+     `Proposed Plan` are not in the reply.
+  3. Close Codex. Start `codex resume --last` in the same panel.
+     Result: the transcript shows each prompt and each reply of the
+     conversation again, and the divider `Proposed plan`. No reply ends with
+     a paragraph that holds only a time or only a `Worked for` text.
+  4. Open the same panel on an away device.
+     Result: the away device shows the same prompts and replies. No reply
+     holds a row of the program.
+
 ### 6.3 Drawing
 
 You can run the standalone gallery before full panel integration:
