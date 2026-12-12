@@ -6,6 +6,7 @@ mod focus_height;
 mod key_sequences;
 mod model_picker;
 mod model_picker_focus;
+mod model_picker_running;
 mod option_wrap;
 mod prompt_card;
 mod prompt_messages_and_combo;

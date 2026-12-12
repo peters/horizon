@@ -48,6 +48,7 @@
 //! [`super::ConversationSource::request_page_containing`] calls.
 
 pub(crate) mod copy;
+mod reply_cut;
 mod seam_join;
 mod slide_bridge;
 mod store_ops;
@@ -181,6 +182,9 @@ pub(crate) struct PagingStatusSnapshot {
     pub(crate) clear_floor_line: Option<u64>,
     pub(crate) clear_divider_loaded: bool,
     pub(crate) reached_grid_top: bool,
+    /// The tail document continues an agent reply from above the parse
+    /// window, so no older history can load.
+    pub(crate) reply_cut: bool,
 }
 
 /// Atomic worker-produced history value pairing one composed document with the
@@ -357,12 +361,19 @@ impl SourcePagingState {
         self.current.as_ref().map(|s| Arc::clone(&s.document))
     }
 
+    /// Whether the document continues an agent reply from above the parse
+    /// window.
+    #[must_use]
+    pub(super) fn reply_continues_from_above(&self) -> bool {
+        self.current_status().is_some_and(|status| status.reply_cut)
+    }
+
     #[must_use]
     pub(super) fn has_more_history_above(&self) -> bool {
         let Some(status) = self.current_status() else {
             return false;
         };
-        if status.reached_grid_top {
+        if status.reached_grid_top || status.reply_cut {
             return false;
         }
         let Some(oldest_hrow) = status.oldest_loaded_hrow else {

@@ -104,10 +104,52 @@ It has no dependency on the UI and does no I/O.
    The input is the last 2,000 lines of the terminal with their styles.
    A marker at any line of this input makes a conversation. Thus a long reply
    that has one marker at its start stays in Conversation view while it
-   streams. Known limit: when one reply has more than 2,000 lines with no new
-   marker, its marker leaves the input and the panel shows the terminal until
-   the next marker. A subsequent change will remove this limit in the paging
-   layer.
+   streams.
+
+   When one text reply of the agent has more than 2,000 lines, its marker
+   leaves the input. The document builder of the panel keeps a memory of that
+   reply: the line of its marker and the state of a fenced code block at each
+   of its lines. With this memory the reader gives the first lines of the
+   input to the same reply. The panel stays in Conversation view, the block
+   keeps the id of its marker, and an input that starts in a fenced code block
+   stays code.
+
+   The builder never continues a reply on a guess. It uses the memory only
+   when the first eight lines of the new input are equal to the same lines of
+   the last input. An agent program can remove rows below its last output,
+   for example a status row. The input then starts above the last input. The
+   builder continues the reply in this case only when the input starts at
+   most 256 lines above the last input, the first eight lines of the last
+   input are equal to the same lines of the new input, and the memory holds
+   the state of each line between the two starts. It drops the memory when the lines do not continue the last
+   input, when a clear command is in the input, when the terminal goes to the
+   alternate screen, when the terminal restarts or changes its width, and
+   when the worker starts again. Then the usual rule applies: lines with no
+   marker are not a conversation.
+
+   Limits of the continued reply:
+
+   - While the first block of the input is a continued reply, Conversation
+     view shows only the input. Older history does not load, because a page
+     above the input cannot name the lines of that reply. Older history loads
+     again when the rest of that reply has left the input. The module
+     `paging/reply_cut.rs` is the only place that holds this rule.
+   - A local panel shows no top status row during that time. A subsequent
+     change adds a line that names the Terminal view as the place of the
+     earlier part, on local panels and on away clients.
+   - Only a text reply of the agent continues. A tool block of more than
+     2,000 lines does not.
+   - A change of the panel width during a continued reply drops the memory,
+     and the panel shows the terminal until the next marker.
+   - When the agent stops and a new agent starts in the same terminal, the
+     lines continue the last input, and the memory stays. The rest of the old
+     reply stays one block with the id of the old marker, above the turns of
+     the new agent. No line of the old reply goes into a turn of the new
+     agent (`agent_restart_in_the_same_terminal_keeps_the_old_reply_out_of_the_new_turns`).
+   - When nearly 2,000 lines or more arrive between two updates, the new
+     input has no lines of the last input. The builder then drops the memory.
+   - The builder reads the full input at each update during that time. It
+     cannot join the new lines to the last document.
 2. **Each reader writes Markdown** (CommonMark with tables, fenced code and
    task lists). A character from the terminal that has a meaning in Markdown
    is written with an escape. A property test proves that plain text in gives
@@ -274,7 +316,13 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   turn that the earlier reader did not show. It parses both multi-question tab
   bars with check boxes and single-question `Ask · <topic>` headers (including
   `Type something else`) into typed question cards without leaking the topic
-  into the person bubble. When Claude Code shows its multi-question
+  into the person bubble. While an own answer is in the free-text row of a
+  question, Claude Code shows the typed text in place of the row label and
+  changes the footer to `enter to submit`. The reader keeps that screen a
+  question and does not read it as a confirmation, so the `Enter` that follows
+  the typed answer is sent
+  (`claude_own_answer_in_the_edit_row_stays_a_question_and_gets_its_enter`).
+  When Claude Code shows its multi-question
   `Ask <tabs> Submit` tab bar above a form with a `←/→ to switch` footer, the
   reader keeps the tab bar out of the person bubble and reads the tab titles (a
   title that ends with ` ✔` is answered), the active tab (identified by SGR
@@ -1142,7 +1190,15 @@ The conversation view has a text field below the conversation.
   note. Opening or navigating the picker keeps the composer field's focus-height
   state steady without jumping and schedules zero idle repaints while open;
   pressing `Esc` or clicking outside closes the popup, returns keyboard focus to
-  the composer, keeps the draft, and writes zero PTY bytes. One pure total
+  the composer, keeps the draft, and writes zero PTY bytes. The picker and the
+  chip never disagree about the running model. When the chip names a model
+  that the model list does not hold, the first row of the picker shows that
+  name, is marked as the current model and has the text `Running now · not in
+  the list`; its selection closes the picker and writes zero PTY bytes. Only
+  when no model name is known does the picker show `Model not reported`, and
+  then no row is marked as the current model
+  (`running_model_outside_the_list_gets_the_first_row_marked_current`,
+  `no_model_name_shows_model_not_reported_and_no_current_row`). One pure total
   function in
   `horizon-core` (`decide_model_switch`) validates every choice over
   `(AgentKind, PanelAgentState, card_open, draft_present, requested model and
@@ -1516,6 +1572,12 @@ text.
 4. A surface has one small drawer for each kind. An unknown kind shows the
    fallback: the file name and an **Open** control.
 
+**Open**, **Show in folder** and a link start the handler of the operating
+system through `horizon_core::open_url`. Horizon collects the exit status of
+that handler on a thread of its own, so an ended handler does not stay in the
+process table as a defunct process, and the caller does not wait for the
+opened program (`ended_opener_leaves_the_process_table`).
+
 The first kind is `image`. A later kind, for example a document page, adds a
 drawer and no new message type.
 
@@ -1761,6 +1823,22 @@ The feature has three levels of checks. Each requirement in
    streams through a real terminal grid stays a conversation at each update
    (`streamed_400_line_reply_after_one_marker_never_falls_back_to_terminal`,
    `streamed_reply_of_1900_lines_after_one_marker_never_falls_back_to_terminal`).
+   A reply of 2,600 lines stays a conversation after its marker leaves the
+   input, keeps the block id of its marker, and holds older history until it
+   leaves the input
+   (`reply_longer_than_the_reader_input_stays_a_conversation_with_its_marker_id`,
+   `older_history_loads_again_after_the_cut_reply_leaves_the_reader_input`,
+   `cut_inside_a_code_fence_keeps_the_rest_as_code`). A clear command, the
+   alternate screen, a new terminal stream and lines that do not continue the
+   last input end the continued reply (`clear_ends_the_continued_reply`,
+   `alternate_screen_ends_the_continued_reply`,
+   `new_stream_epoch_ends_the_continuation`,
+   `lines_that_do_not_continue_the_last_window_end_the_continuation`).
+   An input that starts a small number of lines above the last input
+   continues the reply, also in a fenced code block, and a larger step back
+   ends it (`window_that_moves_back_keeps_the_continuation`,
+   `window_that_moves_back_inside_a_code_fence_keeps_the_rest_as_code`,
+   `window_that_moves_back_more_than_the_limit_ends_the_continuation`).
    The two passes of 2,000 lines, with one marker and with no marker, stay in
    the time budget
    (`full_input_single_marker_and_no_marker_passes_meet_timing_budget`).

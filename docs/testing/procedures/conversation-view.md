@@ -848,6 +848,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Result: The field height stays steady with no jump when the picker opens, navigates, and closes. The picker anchors to the chip above the composer field without covering the caret line, clamps inside the panel, and runs zero idle repaints while open.
   12. Repeat steps 1, 2, and 6 on an away panel of a paired home (Claude Code and Codex).
       Result: The chip shows the home model name (never bare `Model` when known), clicking opens Horizon's picker with zero bytes sent, choosing another model sends `SetAgentModelAction` while Conversation view stays in place, and the chip updates to the new model.
+  13. Start Codex with a model that its model list does not hold (for example a model of a configured provider), complete one short turn, and click the model chip.
+      Result: The first row of the picker shows the model name of the chip, is marked as the current model, and has the text `Running now · not in the list`. The picker does not show `Model not reported`.
+  14. Press `Enter` on that first row.
+      Result: The picker closes, the draft stays, and the agent receives zero bytes.
+  15. Click the model chip of a new agent panel before the agent reports a model name (the chip shows `Model`).
+      Result: The picker shows `Model not reported` above the list and no row is marked as the current model.
 - **CV-36** During a long turn, streaming reply, or tool run in Claude Code and
   in Codex, check the composer with an empty field and with a multi-line draft.
   Result: when empty, the red **Stop** button (with the `Stop (Esc)` tooltip)
@@ -916,7 +922,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   **Review your answers** with `Submit` active, one `<tab>: <answer>` row for
   each tab, and **Submit answers** highlighted to match the terminal cursor
   (never **Cancel**). Press `Enter` or click **Submit answers**. Result: your
-  exact answers arrive at the agent.
+  exact answers arrive at the agent. Ask for a single-question choice again.
+  Type an answer that is not one of the options into the free-text input of
+  the card and press `Enter`. Result: the answer arrives at the agent, the
+  input becomes empty, no error shows and the card does not change into a
+  confirmation.
 - **CV-39g** In Claude Code, open `/model`, expand `More models`, open `/status`,
   and dismiss each overlay. In Codex, open `/model` (`Select Model and Effort`)
   and the effort picker (`Select Reasoning Level`), check that a fresh Codex
@@ -1117,7 +1127,10 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-41** Scroll a conversation with 30 images. Result: no frame above the
   frame budget in the trace, and the texture memory stays below the budget.
 - **CV-42** Ask the agent to name a file of a kind without a drawer. Result: a
-  chip shows the file name and **Open**.
+  chip shows the file name and **Open**. Click **Open** three times on Linux,
+  wait until each opened program started, then run
+  `ps -o pid,stat,comm --ppid <Horizon PID>`. Result: no line has the state
+  `Z`.
 - **CV-43** Make the agent print a Markdown image with an `https` address.
   Record the network of the candidate (`ss -tnp` before and after, or the
   fixture network namespace with no route). Result: no request to that
@@ -1447,6 +1460,17 @@ board for the run before and the run after.
   out prose or shifting the reading position. Open the why sheet and click
   `Go to the message`. Result: the message stops with the same small gap below
   the why strip.
+- **CV-105** Start a real agent in Conversation view. Send a few short
+  messages first. Then ask for one reply of at least 2,600 lines of plain text
+  with no tool call (for example, the numbers 1 to 2,600 with one number on
+  each line). Look at the panel while the reply streams and after it stops.
+  Scroll up to the top. Then send three short messages. Result: the panel stays
+  in Conversation view during the full reply, the Terminal tab is not
+  highlighted and no fallback reason shows. After the reply passes 2,000
+  lines, the top of the transcript is a line of that reply, with no loading
+  row and no start label, and the short messages before it are not in the
+  transcript. The Terminal view shows the full reply. The three short messages
+  show below the reply as usual.
 - **CV-106** Set `features.keep_agents_through_restart` to `true` in the
   private settings store and start Horizon with a saved session, as in
   [the agent kept through a restart procedure](agent-kept-through-restart.md).
