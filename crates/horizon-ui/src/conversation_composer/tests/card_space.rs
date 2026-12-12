@@ -27,6 +27,8 @@ const BODY_SIZES: [f32; 2] = [14.0, 28.0];
 enum Card {
     Permission(PermissionPrompt),
     Question(Question),
+    /// The card closed: the agent has no question for the person.
+    Closed,
 }
 
 struct CardPanel {
@@ -62,6 +64,7 @@ impl CardPanel {
                 props.agent_state = AgentState::Asking;
                 props.question = Some(question);
             }
+            Card::Closed => {}
         }
         run_split_frame_with(
             &self.ctx,
@@ -263,6 +266,31 @@ fn composer_returns_with_its_draft_when_the_body_is_tall_again() {
         panel.assert_composer_inside(&res);
         assert_eq!(panel.composer.draft.text, "count the limpets");
         assert!(res.output.has_focus, "the draft field has the focus again");
+    }
+}
+
+#[test]
+fn composer_returns_in_the_frame_in_which_the_card_closes() {
+    for card in [Card::Permission(tall_prompt()), Card::Question(tall_question())] {
+        let mut panel = CardPanel::new(card, 440.0, 14.0);
+        panel
+            .composer
+            .draft
+            .set_text("count the limpets".to_owned())
+            .expect("draft");
+        let res = panel.settle(SMALLEST_BODY);
+        panel.assert_card_alone(&res);
+
+        // The first frame without the card shows the composer, and a key of
+        // that frame goes to the draft.
+        panel.card = Card::Closed;
+        let res = panel.frame_with(SMALLEST_BODY, vec![key(Key::Enter)]);
+        panel.assert_composer_inside(&res);
+        assert!(
+            matches!(res.output.actions.as_slice(), [ComposerAction::Submit { text, .. }] if text == "count the limpets"),
+            "Enter sends the draft in the frame in which the card closes: {:?}",
+            res.output.actions
+        );
     }
 }
 

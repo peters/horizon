@@ -48,6 +48,7 @@ pub(super) fn resolve_show_frame_layout(
                 file_drop_hovered: props.file_drop_hovered,
                 field_text: props.field_text,
                 outer_margin: 0.0,
+                card_open: props.card_open(),
             },
         )
     })

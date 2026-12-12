@@ -48,6 +48,9 @@ impl ComposerWidgetState {
         let tray_grid = attachment_tray_layout(self.draft.attachments.len(), wrap_width);
         let has_tiles = tray_grid.rows > 0;
         let tray_line = if has_tiles { TRAY_LINE_HEIGHT + SECTION_GAP } else { 0.0 };
+        // The measure is from the last frame. It applies only while a card is
+        // open in this frame.
+        let card = self.card_measure.as_ref().filter(|_| input.card_open);
         let demand = SpaceDemand {
             body_height: input.panel_height,
             fixed,
@@ -56,18 +59,9 @@ impl ComposerWidgetState {
             tray_row: tray_line + TILE_SIZE + SECTION_GAP,
             tray_pinned: false,
             draft: Flex::new(draft_want, input.field_text.line_height),
-            card_body: self
-                .card_measure
-                .as_ref()
-                .map_or_else(Flex::default, CardMeasure::body_flex),
-            choices: self
-                .card_measure
-                .as_ref()
-                .map_or_else(Flex::default, CardMeasure::choices_flex),
-            card_alone: self
-                .card_measure
-                .as_ref()
-                .map(|card| input.outer_margin + card.fixed_alone),
+            card_body: card.map_or_else(Flex::default, CardMeasure::body_flex),
+            choices: card.map_or_else(Flex::default, CardMeasure::choices_flex),
+            card_alone: card.map(|card| input.outer_margin + card.fixed_alone),
         };
         let mut plan = plan_space(demand);
         if matches!(plan.tray_mode, TrayMode::Empty | TrayMode::Open) {

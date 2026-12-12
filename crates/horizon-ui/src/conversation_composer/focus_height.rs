@@ -198,6 +198,10 @@ pub struct ComposerLayoutInput<'a> {
     /// Height around the composer that the panel body keeps free: the gap
     /// above it and the margin below it.
     pub outer_margin: f32,
+    /// Whether a permission card or a question card is open in this frame.
+    /// The plan gives space to a card only then, so a card that closed does
+    /// not keep the body for one more frame.
+    pub card_open: bool,
 }
 
 /// Single-source-of-truth composer layout computed once per frame and shared

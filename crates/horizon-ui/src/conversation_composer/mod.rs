@@ -675,6 +675,12 @@ impl<'a> ComposerProps<'a> {
             attachment_thumbs: &[],
         }
     }
+
+    /// Whether a permission card or a question card is open.
+    #[must_use]
+    pub fn card_open(&self) -> bool {
+        self.permission_prompt.is_some() || (self.agent_state == AgentState::Asking && self.question.is_some())
+    }
 }
 
 /// Result of one composer frame.
@@ -756,8 +762,7 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
     }
 
     let panel_state = panel_agent_state(props);
-    let question_open = props.agent_state == AgentState::Asking && props.question.is_some();
-    let card_open = props.permission_prompt.is_some() || question_open;
+    let card_open = props.card_open();
     let block_notice = model_switch_state_refusal(panel_state, card_open).map(ModelSwitchRefusal::message);
     state.sync_panel_state_transition(panel_state, props.model_change_pending);
     let default_selection = ModelSelection::default();
@@ -831,7 +836,7 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
         composer_frame_rect,
         effective_selection,
         block_notice,
-        question_open,
+        props.agent_state == AgentState::Asking && props.question.is_some(),
         enabled,
         &mut output.actions,
     );

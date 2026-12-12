@@ -1865,6 +1865,10 @@ Cards in a short panel (`CONV-110`):
 - Normal case: after the body becomes tall again, the composer is in the
   body with the same draft and with keyboard focus. Check:
   `conversation_composer::tests::card_space::composer_returns_with_its_draft_when_the_body_is_tall_again`.
+- Edge: the card closes in a body of the minimum height. The first frame
+  without the card shows the composer, and `Enter` in that frame sends the
+  draft. Check:
+  `conversation_composer::tests::card_space::composer_returns_in_the_frame_in_which_the_card_closes`.
 - Normal case: the card body scrolls, one full choice stays visible, and the
   choices scroll only after the body is one line. Check:
   `conversation_composer::tests::card_space::card_body_gives_up_height_before_the_choices_and_both_scroll_inside`.
