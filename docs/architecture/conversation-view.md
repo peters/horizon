@@ -154,6 +154,14 @@ It has no dependency on the UI and does no I/O.
    task lists). A character from the terminal that has a meaning in Markdown
    is written with an escape. A property test proves that plain text in gives
    the same plain text out.
+
+   A submitted prompt can contain an OSC 8 link (`CONV-133`). The reader
+   applies the link after the Markdown step so the parser cannot change the
+   target. The full label must equal the target byte for byte, and the
+   target must pass the shared HTTPS check. A terminal style change inside
+   the label does not split the link. If the Markdown step changes the
+   text, the reader discards the link offsets for that paragraph. At the
+   inline limit, the rest of the text stays visible as plain text.
 3. **One Markdown step makes typed blocks** with `pulldown-cmark`: paragraph,
    heading, list, quote, code, table and embed.
 4. **One step adds syntax token classes** to code, so each surface colors code
@@ -190,11 +198,14 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   `worked for` with an exact duration token (`<1s`, milliseconds, seconds,
   minutes and seconds, or hours). It also drops Agy heavy-rail blocks with
   `esc to dismiss` and Grok `╶╶ ` or `▾ ` lines. In Codex, submitted status is
-  decided once at the first row of the turn by the structure only a submitted
-  turn has (`› ` with `BOLD` and `DIM` and default foreground on a neutral or
-  default background across dark truecolor, light truecolor, 256-color, 16-color,
-  and `NO_COLOR=1`, never a `BOLD`-only live input box or a chromatic popup row),
-  including prompts whose first paragraph starts with a numbered list item. After
+  decided once at the first row of the turn, also for a numbered list.
+  The marker `› ` has `BOLD` and `DIM` on a neutral or default background.
+  Codex can set an explicit foreground instead of the terminal default.
+  Without this form, a submitted prompt can appear as code and lose its link.
+  Accept it only on a neutral RGB band. The marker and the start of the text
+  must have the same neutral RGB foreground. Both attributes must stop at
+  the start of the text. A live input box with only `BOLD` and a chromatic
+  popup row cannot start a turn. The link itself gives no evidence of submission. After
   that first row, the submitted turn runs in every color mode until the next row
   that starts something else (an agent marker row, a tool row, a chrome row, or
   the live input box); a blank row never ends a submitted person turn by itself,
@@ -1884,6 +1895,15 @@ The feature has three levels of checks. Each requirement in
 1. **Fixture tests.** The crate has recorded terminal text for each agent kind
    and the expected blocks for each file. The tests run in CI on Linux and
    macOS.
+   In `CV-138`, the submitted Codex prompt shows one link before and after
+   the reply. `explicit_rgb_prompt_keeps_the_link_only_after_submit` checks
+   the neutral RGB band and excludes the draft. A different label, a URL
+   without OSC 8 and a target that
+   fails the HTTPS check stay plain text
+   (`submitted_prompt_keeps_one_matching_https_link`,
+   `prompt_links_require_an_exact_visible_https_target`). The test
+   `the_inline_limit_leaves_the_rest_of_the_prompt_visible` checks the last
+   words of a prompt that has too many links.
    A code run keeps a first line that has one colored keyword before a blank
    line, in one pass and at each streamed update, and prose before a blank
    line stays outside the code block

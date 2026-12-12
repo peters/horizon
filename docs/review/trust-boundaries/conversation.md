@@ -53,8 +53,8 @@ workstation. The receiver examines the block again.
   Markdown is written with an escape, so the content of an agent cannot make a
   heading, a link, a table or an embed that the reader did not find. Raw HTML
   in Markdown becomes plain text. In unstyled agent prose only, the reader can
-  turn literal `**bold**` and `` `code` `` into inline styles; person messages
-  and tool output always stay plain text.
+  turn literal `**bold**` and `` `code` `` into inline styles. Markdown in person
+  messages and tool output stays literal.
 - **Wrapped continuation rows stay in their parent block (`reader/wrap.rs`).**
   Block kind is decided at the row where a block starts. One function
   (`is_wrapped_continuation`) checks non-blank continuity, exact continuation
@@ -102,7 +102,10 @@ workstation. The receiver examines the block again.
   `U+202A`..`U+202E`, `U+2060`..`U+2069`, `U+FEFF`). Both the Markdown parser
   and `ConversationDocument::validate` enforce this rule. Other targets become
   plain text in the parser and fail validation in the model. A surface opens a
-  link only after a click.
+  link only after a click. In a submitted prompt, the reader also requires
+  an explicit OSC 8 link whose full visible label equals the target byte
+  for byte (`CONV-133`). A different label stays plain text. The reader
+  never uses the target to replace the text or to identify a file.
 - **Turn outline rows.** Each row label in the wide-mode turn outline
   (`conversation_view/outline.rs`) comes from untrusted `Person` block nodes
   and passes through one shared sanitiser
@@ -128,10 +131,12 @@ workstation. The receiver examines the block again.
   conversation. A person turn exists only when the program shows it as
   submitted (`CONV-73`): in Codex, submitted status is decided once at the first
   row of the turn by the structure only a submitted turn has (`› ` with
-  `BOLD | DIM` and default foreground on a neutral or default background across
-  dark truecolor, light truecolor, 256-color, 16-color, and `NO_COLOR=1`, never
-  `BOLD`-only live drafts or chromatic popup highlights, and keeping numbered
-  `1. ` submitted prompts intact). After that first row, the turn runs in every
+  `BOLD | DIM` on a neutral or default background). The marker has the
+  default foreground or the same neutral RGB foreground as the start of the
+  prompt text. For the RGB form, require a neutral RGB band and a reset of
+  both attributes at the start of the text. A link alone cannot start a turn.
+  Keep numbered `1. ` submitted prompts. Reject `BOLD`-only live drafts and
+  chromatic popup highlights. After that first row, the turn runs in every
   color mode until the next row that starts an agent marker, tool row, chrome
   row, or live input box; a blank row never ends a submitted person turn by
   itself, and the background band where present is extra extent evidence rather

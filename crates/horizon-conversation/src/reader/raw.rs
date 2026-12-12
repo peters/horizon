@@ -309,6 +309,16 @@ impl RawParagraph {
         self.spans.iter().any(|span| span.link_uri.is_some())
     }
 
+    /// A change of terminal style can split a single OSC 8 label into several spans.
+    pub(crate) fn link_ranges(&self) -> impl Iterator<Item = (Range<usize>, &str)> {
+        self.spans
+            .chunk_by(|a, b| a.range.end == b.range.start && opt_arc_eq(a.link_uri.as_ref(), b.link_uri.as_ref()))
+            .filter_map(|group| {
+                let first = group.first()?;
+                Some((first.range.start..group.last()?.range.end, first.link_uri.as_deref()?))
+            })
+    }
+
     /// Return the inferred prose foreground color for this paragraph, if known.
     #[must_use]
     pub(crate) const fn prose_color(&self) -> Option<TerminalColor> {
