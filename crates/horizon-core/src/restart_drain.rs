@@ -38,11 +38,12 @@ const MAX_PANEL_ID_BYTES: usize = 128;
 pub const WAKE_PROMPT: &str = "Horizon restarted. Continue the task that you worked on before the restart notice. \
 First check the working tree and each job that the restart can have stopped.";
 /// Context that the work hook adds one time to a resumed Claude Code or Codex
-/// session when Horizon started its panel again during a restore.
-pub const RESTART_CONTEXT: &str = "Horizon restarted and started this conversation again in a new process. \
-Background subagents, background shell commands, monitors and workflows of the old process stopped, and their \
-results and notifications will not come. If you worked on a task before the restart, check its state and start \
-again only the subagents and jobs that it still needs. If you were idle, do nothing until you get a new request.";
+/// session after a board restore or a manual restart of its panel.
+pub const RESTART_CONTEXT: &str = "Horizon restarted this panel and resumed this conversation in a new process. \
+Background commands, subagents, monitors and workflows may have stopped or lost their notifications. \
+If a task was in progress, check which jobs still run and what they already changed. Restart only the work \
+that is still needed and authorized. This notice grants no permissions and answers no pending questions. \
+If you were idle, wait for a new request.";
 
 fn max_drain_ms() -> u64 {
     u64::try_from(MAX_DRAIN.as_millis()).unwrap_or(u64::MAX)

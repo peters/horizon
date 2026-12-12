@@ -53,6 +53,8 @@ pub struct RestartRequest {
     pub cols: u16,
     pub home: HorizonHome,
     pub keep_agents_through_restart: bool,
+    /// A menu restart may notify the resumed conversation. This never authorizes a turn.
+    pub notify_on_resume: bool,
     pub work_brief: Option<String>,
     pub(crate) old_terminal: Option<Terminal>,
 }
@@ -184,6 +186,7 @@ pub(in crate::panel) fn begin_panel_restart_presynced(panel: &mut Panel) -> Resu
         cols,
         home: HorizonHome::resolve(),
         keep_agents_through_restart: false,
+        notify_on_resume: false,
         work_brief,
         old_terminal: Some(old_terminal),
     }))
@@ -195,6 +198,7 @@ struct PreparedRestartLaunch {
     env: std::collections::HashMap<String, String>,
     replay_bytes: Vec<u8>,
     owned: Option<String>,
+    notify_on_resume: bool,
 }
 
 /// Runs preflight checks, shuts down the previous terminal process, and spawns
@@ -268,6 +272,7 @@ pub fn prepare_panel_restart(mut request: RestartRequest, cancelled: &AtomicBool
         &mut prepared.launch_args,
         &mut prepared.env,
         request.work_brief.as_deref(),
+        prepared.notify_on_resume,
     ) {
         Ok(work) => work,
         Err(error) => return spawn_failure_restart(&request, error.to_string()),
@@ -337,6 +342,16 @@ fn preflight_restart_launch(request: &RestartRequest) -> std::result::Result<Pre
         env,
         replay_bytes,
         owned,
+        // A preassigned ID without a transcript starts a fresh conversation.
+        notify_on_resume: request.notify_on_resume
+            && should_resume
+            && request
+                .session_binding
+                .as_ref()
+                .is_some_and(|binding| binding.kind == request.kind)
+            && request.work_brief.is_none()
+            && request.ssh_connection.is_none()
+            && request.machine.is_none(),
     })
 }
 

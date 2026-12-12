@@ -418,8 +418,8 @@ This task needs Linux and a signed-in `claude` command, as DRAIN-03.
 
 6. In the second panel, ask the agent what Horizon told it at session start.
 
-   Result: The agent reports the `RESTART_CONTEXT` text: `Horizon restarted and
-   started this conversation again in a new process.`
+   Result: The agent reports the start of `RESTART_CONTEXT`.
+   `Horizon restarted this panel and resumed this conversation in a new process.`
 
 7. In the second panel, run `/resume` on the same session ID, then examine the
    panel.

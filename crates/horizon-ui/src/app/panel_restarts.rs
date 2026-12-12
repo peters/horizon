@@ -10,7 +10,7 @@
 //! flushes any buffered keystrokes, or drops it cleanly if the panel was closed
 //! or the board was replaced in flight.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -28,10 +28,16 @@ struct InFlightRestart {
 #[derive(Default)]
 pub(in crate::app) struct PanelRestarts {
     next_generation: u64,
+    /// Follows a menu request through session reconciliation, until the worker takes it.
+    pending_notices: HashSet<PanelId>,
     in_flight: HashMap<PanelId, InFlightRestart>,
 }
 
 impl PanelRestarts {
+    pub(super) fn request_notice(&mut self, id: PanelId) {
+        self.pending_notices.insert(id);
+    }
+
     /// Whether `id` already has a restart in flight on the coordination worker.
     #[must_use]
     pub(in crate::app) fn is_in_flight(&self, id: PanelId) -> bool {
@@ -77,6 +83,7 @@ impl PanelRestarts {
     /// (for example by an explicit conversation rebind) before its worker job
     /// completed.
     pub(in crate::app) fn cancel(&mut self, id: PanelId) {
+        self.pending_notices.remove(&id);
         if let Some(entry) = self.in_flight.remove(&id) {
             entry.cancel.store(true, Ordering::Release);
         }
@@ -85,6 +92,7 @@ impl PanelRestarts {
     /// Cancels all in-flight restarts because the board was replaced or is
     /// shutting down.
     pub(in crate::app) fn clear(&mut self) {
+        self.pending_notices.clear();
         for (_, entry) in self.in_flight.drain() {
             entry.cancel.store(true, Ordering::Release);
         }
@@ -107,11 +115,13 @@ impl HorizonApp {
         if self.panel_restarts.is_in_flight(panel_id) {
             return;
         }
+        let notify_on_resume = self.panel_restarts.pending_notices.remove(&panel_id);
         self.panel_starts.cancel(panel_id);
         let _timing = crate::desktop_profile::operation("restart_panel");
         match self.board.begin_panel_restart_presynced(panel_id) {
             Ok(Some(mut request)) => {
                 request.home = self.session_store.home().clone();
+                request.notify_on_resume = notify_on_resume;
                 request.keep_agents_through_restart = self.template_config.features.keep_agents_through_restart;
                 let (generation, cancel) = self.panel_restarts.begin(panel_id);
                 self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
@@ -201,6 +211,8 @@ impl HorizonApp {
 
 #[cfg(test)]
 mod tests {
+    mod context;
+
     use std::path::Path;
     use std::sync::mpsc::channel;
     use std::time::{Duration, Instant};
