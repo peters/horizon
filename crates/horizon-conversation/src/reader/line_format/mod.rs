@@ -3,8 +3,9 @@
 
 use crate::model::{AgentKind, PermissionPromptKind};
 use crate::reader::agent_common::codex::{
-    drop_codex_tail_with_info, is_codex_live_composer_prompt, is_proved_codex_person_line, row_belongs_to_band_bg,
-    skip_codex_welcome_commands, strip_unproved_plain_codex_tail,
+    drop_codex_tail_with_info, is_codex_live_composer_prompt, is_codex_model_change_notice,
+    is_proved_codex_person_line, row_belongs_to_band_bg, skip_codex_model_change_notices, skip_codex_welcome_commands,
+    strip_unproved_plain_codex_tail,
 };
 use crate::reader::agent_common::{
     AGENT_TOOL_VERBS, MAX_RAIL_INDENT, TranscriptBuilder, drop_agent_tail, full_row_band_bg, has_bold_text,
@@ -28,6 +29,11 @@ use crate::reader::raw::{RawDocument, RawStatus};
 use crate::reader::stability::ReaderStability;
 use crate::reader::timing::{is_codex_timestamp_token, is_duration_token};
 use crate::reader::wrap::compute_wrap_info_with_min_width;
+
+mod codex_rows;
+mod codex_tool_header;
+
+use codex_tool_header::is_codex_styled_tool_header;
 
 const LINE_RESULT_CONTINUATION_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
 
@@ -104,6 +110,9 @@ pub(crate) fn read_with_stability_with_min_width(
         min_window_width,
     );
     let pending_model_echo = hide_model_command_echoes(&mut plain_slice, body_end, &pre_wrap);
+    if kind == AgentKind::Codex {
+        codex_rows::clear_codex_startup_tips(&mut plain_slice, body_end, &pre_wrap);
+    }
     let banner_open_fence = strip_embedded_banners(&mut plain_slice, body_end, &pre_wrap);
     let unstripped_menu_start = strip_embedded_prompt_menus_for_kind(kind, terminal_slice, &mut plain_slice, body_end);
 
@@ -218,6 +227,8 @@ struct LineFormatState<'a, 'b> {
     person_is_bold: bool,
     person_ended_sentence: bool,
     tool_has_rail: bool,
+    /// First row after the Codex boundary row that the reader took last.
+    boundary_rows_end: usize,
 }
 
 impl<'a, 'b> LineFormatState<'a, 'b> {
@@ -235,6 +246,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             person_is_bold: false,
             person_ended_sentence: false,
             tool_has_rail: false,
+            boundary_rows_end: 0,
         }
     }
 
@@ -272,6 +284,9 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
         let terminal_line = &terminal_slice[idx];
         let trimmed = trim_spaces(plain);
 
+        if idx < self.boundary_rows_end {
+            return;
+        }
         if plain.is_empty() {
             self.handle_blank_line(terminal_line);
             return;
@@ -283,6 +298,9 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             return;
         }
         let is_wrapped = self.builder.active_prose_can_wrap() && self.builder.wrap().is_wrapped(idx);
+        if !is_wrapped && self.take_codex_boundary_row(plain_slice, idx, body_end, line_no) {
+            return;
+        }
         if is_wrapped {
             if is_person_active(self.builder.active.as_ref()) {
                 if self.try_person_continuation(plain, terminal_line, trimmed, idx) {
@@ -521,12 +539,13 @@ fn find_line_format_body_start(
                         body_end,
                         AgentKind::Codex,
                     )
-                    .is_some()
+                    .is_some_and(|_| !is_codex_model_change_notice(&plain_slice[idx]))
                     || tail_live_status == Some(idx)
             })
             .unwrap_or(body_end);
         let after_banner = skip_leading_banner(plain_slice, first_marker, |_| false);
-        return skip_codex_welcome_commands(plain_slice, after_banner, first_marker);
+        let after_welcome = skip_codex_welcome_commands(plain_slice, after_banner, first_marker);
+        return skip_codex_model_change_notices(plain_slice, after_welcome, first_marker);
     }
     skip_leading_banner(plain_slice, body_end, |p| {
         if kind == AgentKind::Agy {
@@ -571,7 +590,7 @@ fn parse_line_format(
                 body_end,
                 kind,
             )
-            .is_some()
+            .is_some_and(|_| kind != AgentKind::Codex || !is_codex_model_change_notice(&plain_slice[idx]))
             || (kind == AgentKind::Codex && tail_live_status == Some(idx))
     });
     if !has_marker {
@@ -896,77 +915,6 @@ fn is_agy_person_start(plain: &str) -> bool {
 
 const fn is_person_active(active: Option<&ActiveBlock>) -> bool {
     matches!(active, Some(ActiveBlock::Prose { is_person: true, .. }))
-}
-
-/// Return `true` when a hookless Codex bullet line matches the recorded styled
-/// tool-header form (for example `• Running echo "low tide" > scratch.txt` in
-/// `codex-perm-command-open.txt` and `• Ran ...` in `codex-tool-rows.txt`):
-///
-/// 1. The bullet glyph (`•` / `●`) is a non-dim, explicitly colored status dot
-///    (green, red, or bright active foreground), never the dim default-fg prose
-///    bullet (`\x1b[2m• \x1b[0m`).
-/// 2. The tool verb token is bold with default foreground (and not dim/italic),
-///    never colored markdown bold.
-/// 3. The trailing argument is non-empty, non-bold, and syntax-highlighted with
-///    at least one explicit foreground color.
-///
-/// Ordinary prose starting with a bold verb (such as `• **Updated** the config...`)
-/// fails these checks and stays agent prose.
-fn is_codex_styled_tool_header(line: &TerminalLine, verb: &str, arg: &str) -> bool {
-    if !line.has_ansi() || verb.is_empty() || arg.is_empty() {
-        return false;
-    }
-    let bullet_len = if line.text.starts_with("• ") {
-        '•'.len_utf8()
-    } else if line.text.starts_with("● ") {
-        '●'.len_utf8()
-    } else {
-        return false;
-    };
-    let rest_offset = bullet_len + 1;
-    let rest = &line.text[rest_offset..];
-    let trimmed_rest = rest.trim_start_matches(' ');
-    let verb_start = rest_offset + (rest.len() - trimmed_rest.len());
-    let verb_end = verb_start + verb.len();
-    if line.text.get(verb_start..verb_end) != Some(verb) {
-        return false;
-    }
-
-    let mut bullet_colored_non_dim = false;
-    let mut verb_covered_default_bold = false;
-    let mut arg_has_color = false;
-    for run in &line.runs {
-        if run.end > 0 && run.start < bullet_len {
-            if run.attributes.contains(CellAttributes::DIM) || run.fg == TerminalColor::DefaultForeground {
-                return false;
-            }
-            bullet_colored_non_dim = true;
-        }
-        if run.end > verb_start && run.start < verb_end {
-            if !run.attributes.contains(CellAttributes::BOLD)
-                || run.attributes.contains(CellAttributes::DIM)
-                || run.attributes.contains(CellAttributes::ITALIC)
-                || run.fg != TerminalColor::DefaultForeground
-            {
-                return false;
-            }
-            verb_covered_default_bold = true;
-        }
-        if run.end > verb_end {
-            let slice_start = run.start.max(verb_end);
-            if let Some(slice) = line.text.get(slice_start..run.end)
-                && slice.chars().any(|ch| !ch.is_whitespace() && !is_zero_width(ch))
-            {
-                if run.attributes.contains(CellAttributes::BOLD) {
-                    return false;
-                }
-                if run.fg != TerminalColor::DefaultForeground {
-                    arg_has_color = true;
-                }
-            }
-        }
-    }
-    bullet_colored_non_dim && verb_covered_default_bold && arg_has_color
 }
 
 #[cfg(test)]

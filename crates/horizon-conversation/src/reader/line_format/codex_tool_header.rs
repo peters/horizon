@@ -1,0 +1,74 @@
+//! The styled header row of a Codex tool call.
+
+use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine, is_zero_width};
+
+/// Return `true` when a hookless Codex bullet line matches the recorded styled
+/// tool-header form (for example `• Running echo "low tide" > scratch.txt` in
+/// `codex-perm-command-open.txt` and `• Ran ...` in `codex-tool-rows.txt`):
+///
+/// 1. The bullet glyph (`•` / `●`) is a non-dim, explicitly colored status dot
+///    (green, red, or bright active foreground), never the dim default-fg prose
+///    bullet (`\x1b[2m• \x1b[0m`).
+/// 2. The tool verb token is bold with default foreground (and not dim/italic),
+///    never colored markdown bold.
+/// 3. The trailing argument is non-empty, non-bold, and syntax-highlighted with
+///    at least one explicit foreground color.
+///
+/// Ordinary prose starting with a bold verb (such as `• **Updated** the config...`)
+/// fails these checks and stays agent prose.
+pub(super) fn is_codex_styled_tool_header(line: &TerminalLine, verb: &str, arg: &str) -> bool {
+    if !line.has_ansi() || verb.is_empty() || arg.is_empty() {
+        return false;
+    }
+    let bullet_len = if line.text.starts_with("• ") {
+        '•'.len_utf8()
+    } else if line.text.starts_with("● ") {
+        '●'.len_utf8()
+    } else {
+        return false;
+    };
+    let rest_offset = bullet_len + 1;
+    let rest = &line.text[rest_offset..];
+    let trimmed_rest = rest.trim_start_matches(' ');
+    let verb_start = rest_offset + (rest.len() - trimmed_rest.len());
+    let verb_end = verb_start + verb.len();
+    if line.text.get(verb_start..verb_end) != Some(verb) {
+        return false;
+    }
+
+    let mut bullet_colored_non_dim = false;
+    let mut verb_covered_default_bold = false;
+    let mut arg_has_color = false;
+    for run in &line.runs {
+        if run.end > 0 && run.start < bullet_len {
+            if run.attributes.contains(CellAttributes::DIM) || run.fg == TerminalColor::DefaultForeground {
+                return false;
+            }
+            bullet_colored_non_dim = true;
+        }
+        if run.end > verb_start && run.start < verb_end {
+            if !run.attributes.contains(CellAttributes::BOLD)
+                || run.attributes.contains(CellAttributes::DIM)
+                || run.attributes.contains(CellAttributes::ITALIC)
+                || run.fg != TerminalColor::DefaultForeground
+            {
+                return false;
+            }
+            verb_covered_default_bold = true;
+        }
+        if run.end > verb_end {
+            let slice_start = run.start.max(verb_end);
+            if let Some(slice) = line.text.get(slice_start..run.end)
+                && slice.chars().any(|ch| !ch.is_whitespace() && !is_zero_width(ch))
+            {
+                if run.attributes.contains(CellAttributes::BOLD) {
+                    return false;
+                }
+                if run.fg != TerminalColor::DefaultForeground {
+                    arg_has_color = true;
+                }
+            }
+        }
+    }
+    bullet_colored_non_dim && verb_covered_default_bold && arg_has_color
+}

@@ -11,6 +11,7 @@ use horizon_conversation::{
 
 use super::super::{PanelId, PanelKind};
 use super::paging::{HistoryGenerationChange, HistoryView, HistoryViewKey, PageRequestStatus, SourcePagingState};
+use super::reading_position::ReadingState;
 use super::retention::HistoryRetention;
 use super::worker::{PagedTailRequest, SourceWorkerOutcome};
 use super::{
@@ -106,6 +107,8 @@ pub struct ConversationSource {
     last_submitted_at: Option<Instant>,
     next_request_seq: u64,
     last_applied_seq: u64,
+    /// Reading position of the Conversation view, live and saved.
+    pub(in crate::panel) reading: ReadingState,
     reply_tx: Option<Sender<SourceWorkerOutcome>>,
     reply_rx: Option<Receiver<SourceWorkerOutcome>>,
     repaint: Option<RepaintHook>,
@@ -152,6 +155,7 @@ impl ConversationSource {
             last_submitted_at: None,
             next_request_seq: 0,
             last_applied_seq: 0,
+            reading: ReadingState::default(),
             reply_tx: None,
             reply_rx: None,
             repaint: None,
@@ -174,12 +178,10 @@ impl ConversationSource {
         self.paging.set_test_limits(page_lines, max_older_pages);
     }
 
-    #[cfg(test)]
     pub(crate) const fn next_request_seq(&self) -> u64 {
         self.next_request_seq
     }
 
-    #[cfg(test)]
     pub(crate) const fn last_applied_seq(&self) -> u64 {
         self.last_applied_seq
     }

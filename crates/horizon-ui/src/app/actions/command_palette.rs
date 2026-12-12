@@ -227,6 +227,9 @@ impl HorizonApp {
             .panel_mut(panel_id)
             .and_then(|panel| panel.set_view(view).then_some(panel.kind))
         else {
+            if view == PanelView::Conversation {
+                self.reopen_composer_in_fallback(ctx, panel_id);
+            }
             return;
         };
         self.sync_composer_focus_for_view(ctx, panel_id, view);

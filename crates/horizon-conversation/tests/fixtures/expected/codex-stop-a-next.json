@@ -678,25 +678,8 @@
     },
     {
       "id": 92,
-      "isMonospace": false,
-      "kind": "agent",
-      "paragraphs": [
-        {
-          "rows": [
-            {
-              "marker": null,
-              "runs": [
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "Conversation interrupted - use /feedback if something went wrong"
-                }
-              ]
-            }
-          ],
-          "text": "Conversation interrupted - use /feedback if something went wrong"
-        }
-      ]
+      "kind": "divider",
+      "label": "Conversation interrupted"
     },
     {
       "id": 95,

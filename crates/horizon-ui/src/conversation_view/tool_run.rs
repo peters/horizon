@@ -14,7 +14,7 @@ use super::cache::{
     LayoutInputs, LayoutKeyParams, TAG_TOOL_COUNT, TAG_TOOL_ROW_NAME, hash_tagged_str, hash_tagged_u64,
     weight_style_bits,
 };
-use super::find::paint_galley_with_find;
+use super::find::{HorizontalReveal, paint_galley_with_find};
 use super::find_tool_badge::{measure_closed_tool_badge, paint_closed_tool_badge};
 use super::inline::paint_selectable_galley_with_find;
 use super::style::muted_text;
@@ -280,7 +280,7 @@ fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'
                         ui,
                         &name_galley,
                         horizon_core::FindRole::Tool,
-                        false,
+                        HorizontalReveal::None,
                         ctx.find.as_deref_mut(),
                         |ui| {
                             let (name_rect, _) =

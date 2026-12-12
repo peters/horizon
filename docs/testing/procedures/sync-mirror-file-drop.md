@@ -357,10 +357,24 @@ or a rented Linux machine with Xvfb. Use synthetic files only.
    Result: The tile shows no progress and no card opens. The agent gets the
    path `$T/files/shot.png`.
 
+6. Set `sync.allow_panel_file_fetch` to on again on the home and restart the
+   home. On the away desktop, open the mirrored agent panel in the
+   Conversation view. Drop `shot.png` on the panel. Then copy an image to the
+   clipboard and paste it into the panel.
+
+   Result: Each file becomes a tile in the tray with the progress of its
+   upload. The input line of the agent on the home gets no text before
+   **Send**.
+
+7. Select the Terminal view of the same panel and drop `shot.png` on it.
+
+   Result: No tile appears. The card shows the upload, and the panel then
+   shows the saved path on the home, as in FDROP-01.
+
 ## 7. Pass criteria
 
 - FDROP-01 to FDROP-07 give the results above.
-- `cargo nextest run -p horizon-core -p horizon-ui -- sync_upload_client sync_subscriber_uploads sync_file_drop sync_composer sync_pasted_path pasted_paths pasted_path_check`
+- `cargo nextest run -p horizon-core -p horizon-ui -- sync_upload_client sync_subscriber_uploads sync_file_drop sync_composer sync_drop_on_a_mirror sync_pasted_path pasted_paths pasted_path_check`
   passes.
   `sync_file_drop_on_a_mirror_never_types_the_local_path` also proves that
   the notice at the top of the window gives the cause when no window shows

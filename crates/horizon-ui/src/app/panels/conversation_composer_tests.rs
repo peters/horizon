@@ -14,9 +14,12 @@ mod attachment_thumbnails;
 mod background_shell;
 mod composer_column;
 mod copy_selection;
+mod fallback_draft;
 mod focus_height;
 mod focus_keeps_height;
 mod idle_and_layout;
+mod long_press;
+mod mirror_drop;
 mod model_picker;
 mod model_picker_focus;
 mod model_switch_gate;
@@ -27,6 +30,7 @@ mod stop_guard_matrix;
 mod stop_recovery;
 mod stop_recovery_timing;
 mod stop_window;
+mod view_tab_focus;
 
 const VIEWPORT: [f32; 2] = [1280.0, 1400.0];
 

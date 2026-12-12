@@ -321,6 +321,7 @@ impl GalleryApp {
                     composer_width: col_w,
                     file_drop_hovered: false,
                     field_text,
+                    outer_margin: 16.0,
                 },
             );
             let bottom_margin = 12.0_f32;

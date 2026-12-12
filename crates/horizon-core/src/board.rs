@@ -259,6 +259,11 @@ impl Board {
                 } else {
                     board.create_panel(options, ws_id)
                 };
+                if let Ok(panel_id) = created
+                    && let Some(panel) = board.panel_mut(panel_id)
+                {
+                    panel.restore_reading_position(panel_state.reading_position);
+                }
                 if let Err(error) = created {
                     board.handle_panel_restore_failure(
                         &workspace_state.name,
