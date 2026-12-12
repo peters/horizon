@@ -184,6 +184,20 @@ fn byte_ranges_to_char_ranges(text: &str, byte_ranges: &[Range<usize>]) -> Vec<R
     out
 }
 
+/// Horizontal margin, in em, between a revealed match and the edge of its scroll area.
+const FIND_REVEAL_MARGIN_EM: f32 = 3.0;
+
+/// How a searchable galley pans its horizontal scroll area to show the current match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HorizontalReveal {
+    /// The galley is not in a horizontal scroll area.
+    None,
+    /// Put the match in the middle of the scroll area (code blocks).
+    Center,
+    /// Pan the smallest distance that shows the whole match with a margin (tables).
+    Nearest,
+}
+
 /// Per-frame find highlight state threaded through [`super::blocks::BlockRenderCtx`].
 pub struct FindPaint<'a> {
     pub query: &'a FindQuery,
@@ -203,6 +217,9 @@ pub struct FindPaint<'a> {
     suppress_painted_count: bool,
     /// Screen rect of the current match if painted in this frame.
     pub current_match_rect: Option<Rect>,
+    /// Clip rect that the current match was painted in (for tests).
+    #[cfg(test)]
+    pub current_match_clip_rect: Option<Rect>,
     /// Whether the current match rect is inside its clip rect and >= 3 em from
     /// the top and bottom of the list viewport.
     pub current_match_visible: bool,
@@ -255,6 +272,8 @@ impl<'a> FindPaint<'a> {
             block_running_count: 0,
             suppress_painted_count: false,
             current_match_rect: None,
+            #[cfg(test)]
+            current_match_clip_rect: None,
             current_match_visible: false,
             current_match_offset_in_block: None,
             resolved_last_index: None,
@@ -380,7 +399,7 @@ pub fn paint_galley_with_find<R>(
     ui: &mut Ui,
     galley: &Arc<Galley>,
     role: FindRole,
-    is_code_scroll: bool,
+    horizontal_reveal: HorizontalReveal,
     find: Option<&mut FindPaint<'_>>,
     paint_label: impl FnOnce(&mut Ui) -> (Rect, R),
 ) -> R {
@@ -485,7 +504,7 @@ pub fn paint_galley_with_find<R>(
         ui.painter().set(bg_slot, Shape::Vec(bg_shapes));
     }
     if !current_rects.is_empty() {
-        paint_current_match_overlay(ui, galley, origin, &current_rects, is_code_scroll, find);
+        paint_current_match_overlay(ui, galley, origin, &current_rects, horizontal_reveal, find);
     }
 
     result
@@ -496,7 +515,7 @@ fn paint_current_match_overlay(
     galley: &Arc<Galley>,
     origin: Pos2,
     current_rects: &[Rect],
-    is_code_scroll: bool,
+    horizontal_reveal: HorizontalReveal,
     find: &mut FindPaint<'_>,
 ) {
     let current_text = find_current_text_color();
@@ -524,16 +543,38 @@ fn paint_current_match_overlay(
     find.current_match_visible = visible_y && visible_clip;
     find.current_match_offset_in_block = Some((union.center().y - find.active_block_top_y).max(0.0));
 
-    if is_code_scroll && find.reveal_active {
-        let x_visible = union.min.x >= clip.min.x && union.max.x <= clip.max.x;
-        if !x_visible {
-            ui.scroll_to_rect_animation(
-                union.expand2(vec2(3.0 * find.em_px, 0.0)),
-                Some(egui::Align::Center),
-                egui::style::ScrollAnimation::none(),
-            );
-        }
+    #[cfg(test)]
+    {
+        find.current_match_clip_rect = Some(clip);
     }
+
+    if find.reveal_active {
+        reveal_match_horizontally(ui, union, clip, horizontal_reveal, find.em_px);
+    }
+}
+
+/// Pan the horizontal scroll area that contains the current match. A match that is fully in the
+/// clip rect does not move the scroll area.
+fn reveal_match_horizontally(ui: &Ui, union: Rect, clip: Rect, mode: HorizontalReveal, em_px: f32) {
+    let x_visible = union.min.x >= clip.min.x && union.max.x <= clip.max.x;
+    if x_visible {
+        return;
+    }
+    let (margin, align) = match mode {
+        HorizontalReveal::None => return,
+        HorizontalReveal::Center => (FIND_REVEAL_MARGIN_EM * em_px, Some(egui::Align::Center)),
+        // The margin must not make the target wider than the clip rect, or the match could not
+        // be fully in view.
+        HorizontalReveal::Nearest => (
+            (FIND_REVEAL_MARGIN_EM * em_px).min(((clip.width() - union.width()) * 0.5).max(0.0)),
+            None,
+        ),
+    };
+    ui.scroll_to_rect_animation(
+        union.expand2(vec2(margin, 0.0)),
+        align,
+        egui::style::ScrollAnimation::none(),
+    );
 }
 
 /// Inputs for painting find match marks beside the vertical scrollbar track.

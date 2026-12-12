@@ -167,10 +167,12 @@ impl HorizonApp {
         }
     }
 
+    /// A mirrored panel has no local conversation source, so the document of the home decides for it.
     pub(in crate::app) fn panel_accepts_conversation_composer_drops(&self, panel_id: PanelId) -> bool {
         self.template_config.features.conversation_view
             && self.board.panel(panel_id).is_some_and(|panel| {
-                panel.effective_view(true) == PanelView::Conversation && panel.conversation().current().is_some()
+                panel.effective_view(true) == PanelView::Conversation
+                    && current_conversation_doc(panel, &self.sync, panel_id).is_some()
             })
     }
 

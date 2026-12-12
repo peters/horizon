@@ -18,6 +18,7 @@ mod fallback_draft;
 mod focus_height;
 mod focus_keeps_height;
 mod idle_and_layout;
+mod mirror_drop;
 mod model_picker;
 mod model_picker_focus;
 mod model_switch_gate;

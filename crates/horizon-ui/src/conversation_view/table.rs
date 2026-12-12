@@ -8,8 +8,8 @@ use crate::theme;
 use crate::typeface::Weight;
 
 use super::ConversationAction;
-use super::find::FindPaint;
-use super::inline::{GalleyPool, build_inlines_job, paint_selectable_galley_with_find};
+use super::find::{FindPaint, HorizontalReveal};
+use super::inline::{GalleyPool, build_inlines_job, paint_selectable_galley_with_find_reveal};
 use super::style::{ConversationMetrics, MAX_RENDER_TABLE_COLUMNS, muted_text};
 
 const MIN_COLUMN_WIDTH: f32 = 56.0;
@@ -243,7 +243,13 @@ fn paint_table_row(
         let top_y = row_rect.min.y + ((row_rect.height() - cell.galley.size().y) * 0.5).max(pad_y * 0.5);
         let cell_rect = Rect::from_min_size(pos2(x, top_y), Vec2::new((*width - pad_x * 2.0).max(1.0), cell_h));
         let mut cell_ui = ui.new_child(egui::UiBuilder::new().max_rect(cell_rect));
-        let (_, clicked) = paint_selectable_galley_with_find(&mut cell_ui, cell, find_role, find.as_deref_mut());
+        let (_, clicked) = paint_selectable_galley_with_find_reveal(
+            &mut cell_ui,
+            cell,
+            find_role,
+            HorizontalReveal::Nearest,
+            find.as_deref_mut(),
+        );
         if let Some(url) = clicked {
             actions.push(ConversationAction::LinkClicked(url));
         }
