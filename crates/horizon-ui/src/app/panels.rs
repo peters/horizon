@@ -27,6 +27,7 @@ pub(in crate::app) use brief_chrome::PromptDispatchTarget;
 pub(in crate::app) mod conversation_body;
 mod conversation_find;
 mod conversation_paging;
+mod conversation_reading;
 mod conversation_why;
 mod remote_conversation_images;
 pub(crate) use conversation_body::{

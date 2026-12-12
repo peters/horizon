@@ -1346,6 +1346,23 @@ board for the run before and the run after.
   out prose or shifting the reading position. Open the why sheet and click
   `Go to the message`. Result: the message stops with the same small gap below
   the why strip.
+- **CV-106** Set `features.keep_agents_through_restart` to `true` in the
+  private settings store and start Horizon with a saved session, as in
+  [the agent kept through a restart procedure](agent-kept-through-restart.md).
+  Open a Conversation view panel with a stand-in session of at least 30
+  messages. Scroll up until a message in the middle of the conversation is at
+  the top of the view, with a part of it above the top. Record the message and
+  the part that shows. Close Horizon with the window close button and start it
+  again with the same private state. Result: the panel shows the same message
+  at the top with the same part above the top, **Jump to live** shows, and the
+  view does not move when the agent writes a new message. Click
+  **Jump to live**, close Horizon and start it again. Result: the panel opens
+  at the live tail. Scroll up again, set
+  `features.keep_agents_through_restart` to `false`, close Horizon and start
+  it again. Result: the agent program is new and the panel opens at the live
+  tail. Known limits: a message on an older page that is not loaded after the
+  restart is not restored (the panel opens at the live tail), and text in the
+  composer that was not sent is not kept through a restart.
 
 ## 7. Pass criteria
 

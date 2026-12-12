@@ -408,6 +408,7 @@ fn panel_state_from_board(board: &Board, panel: &crate::panel::Panel) -> PanelSt
         text_size: panel
             .conversation_text_size_override()
             .map(crate::panel::ConversationTextSize::percent),
+        reading_position: panel.conversation_reading_position(),
         command: panel.launch_command.clone(),
         args: panel.launch_args.clone(),
         cwd: if panel.kind.is_agent() || panel.kind == PanelKind::Ssh {
