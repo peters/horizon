@@ -191,7 +191,8 @@ at the unboosted 13-point base at every canvas zoom.
 |---|---|
 | Browser profiles, cookies and site storage | Chromium and Firefox. |
 | Audit records in `~/.horizon/audit` | The append-only audit log. |
-| Credential values | The OS credential store. The configuration holds only references. |
+| Named secret values for agents | The private `secrets/secrets.sqlite` file on the selected computer. See [settings and named secrets](home-settings.md). |
+| Other credential values | The OS credential store. The configuration holds only references. |
 | Agent plugin manifests | The agents that read them. |
 | Board, panels and workspaces of a session | `sessions/<id>/runtime.sqlite`. |
 

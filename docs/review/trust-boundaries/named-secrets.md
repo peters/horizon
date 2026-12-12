@@ -69,6 +69,12 @@ and what the code does not guarantee.
 
 ## Edits from an away device
 
+The [settings ADR](../../architecture/home-settings.md) specifies tests of
+both directions. The away subscriber closes the connection if a hub asks
+it to inspect or remove a local secret. A full subscriber can inspect home
+metadata. A limited subscriber cannot get that list even if it sends a
+well-formed request without the window.
+
 The **Home** page sends only explicit writes. An away device can list names
 and presence. A value from the away device stays in memory until the subscriber
 seals it to the public key of the current home process. The home settings

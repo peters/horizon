@@ -1331,7 +1331,10 @@ uses the current request token and **Full access** for the return action.
 Only the home driver can clear the request. A timeout ends a wait and leaves
 the person in control. See `SYNC-160` in [the contract](sync-contract.md).
 
-### 20. Settings of one home (`home-settings-v1`)
+### 21. Settings of one home (`home-settings-v1`)
+
+See [the settings ADR](home-settings.md) for the access matrix, trust limits
+and required tests in each direction.
 
 The settings of each computer stay separate. **This device** edits the local
 configuration. On an away device, **Home** shows the name of the selected home.

@@ -843,6 +843,59 @@ mod tests {
         (cache, shared, video_rt, session)
     }
 
+    #[test]
+    fn sync_home_settings_hub_cannot_inspect_or_remove_away_secrets() {
+        use horizon_sync_protocol::{CAPABILITY_HOME_SETTINGS_V1, HomeSettingsAction, HomeSettingsRequest};
+        use std::io::Read as _;
+
+        for action in [
+            HomeSettingsAction::Inspect(true),
+            HomeSettingsAction::Remove("AWAY_ONLY_EXAMPLE".into()),
+        ] {
+            let dir = tempdir().expect("private cache");
+            let (mut client, mut hub) = loopback_ws_pair();
+            let (mut cache, shared, video, session) = test_sub_ctx(dir.path());
+            {
+                let mut m = shared.lock();
+                m.core.0 = true;
+                m.granted_role = Some(DeviceRole::Full);
+                m.settings.connect(
+                    "ws://localhost/sync",
+                    &[CAPABILITY_HOME_SETTINGS_V1.into()],
+                    client.get_ref().peer_addr().ok(),
+                    false,
+                );
+            }
+            // Prove the subscriber processes a valid inbound message first.
+            send_and_wait_readable(
+                &mut hub,
+                &client,
+                [EnvelopePayload::Ping(Ping { seq: 1, sent_at_ms: 1 })],
+            );
+            let mut rx = Instant::now();
+            let mut ctx = (&mut client, &mut cache, shared.as_ref(), session);
+            assert!(read_inbound(&mut ctx, &video, &mut rx).0);
+            assert!(matches!(recv_env(&mut hub), EnvelopePayload::Pong(_)));
+
+            let request = HomeSettingsRequest {
+                request_id: 1,
+                node_id: "dev-away".into(),
+                revision: u64::from(matches!(action, HomeSettingsAction::Remove(_))),
+                action: Some(action),
+            };
+            request
+                .validate()
+                .expect("valid settings operation in the wrong direction");
+            send_and_wait_readable(&mut hub, ctx.0, [EnvelopePayload::HomeSettingsRequest(request)]);
+            assert!(!read_inbound(&mut ctx, &video, &mut rx).0, "end this connection");
+            assert!(!shared.lock().settings.has_outbound());
+            drop(client);
+            // EOF, with no reply bytes, including names or status.
+            let mut first = [0; 1];
+            assert_eq!(hub.get_mut().read(&mut first).expect("end of stream"), 0);
+        }
+    }
+
     fn gap_delta(base_revision: u64, revision: u64) -> ConversationDelta {
         ConversationDelta {
             node_id: "node-home".into(),

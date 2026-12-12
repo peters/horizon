@@ -12,7 +12,7 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure checks where Horizon saves each setting. It tests SYNC-160.
+This procedure checks where Horizon saves each setting. It tests SYNC-161 and SYNC-162.
 
 ## 2. Applicability
 
@@ -201,6 +201,102 @@ that have no access to a service.
 
    Result: A local save keeps the new secret name and video options. The home
    editor and the store have the same settings.
+
+### 6.5 HS-05 — Check both directions before and after pairing
+
+Use two new disposable profiles for this task. Use the same candidate in
+both processes. Use one test root for each process, including its private
+`HOME`, `HORIZON_HOME=$HOME/.horizon` and XDG directories. Set
+`HOME_PROFILE` and `AWAY_PROFILE` to the two absolute test roots in the
+test shell. Direct the two application logs to separate `*.log` files in
+a third directory, `LOG_DIR`. Keep screenshots outside these directories.
+
+> **CAUTION** Use only the test strings below. Never enter a real secret
+> or run the file check on a personal profile.
+
+1. With Sync off, open each profile separately. In **This device** >
+   **Secrets**, store one entry from the table. Save the settings and close
+   each window.
+
+   | Profile | Name | Test input |
+   |---|---|---|
+   | Home | `HOME_ONLY_EXAMPLE` | `lab-private-home` |
+   | Away | `AWAY_ONLY_EXAMPLE` | `lab-private-away` |
+
+   Result: Each computer has one different secret before the first connection.
+
+2. Run the file check below.
+
+   Result: Each profile has one matching value and zero markers from the peer.
+
+> **CAUTION** Pair only the two disposable profiles. **Full access** permits
+> a user to start programs on the home.
+
+3. Start the home and pair the away device with **Full access**. Open the two
+   **Secrets** pages on the away device.
+
+   Result: **This device** shows only `AWAY_ONLY_EXAMPLE`. **Home** shows
+   only `HOME_ONLY_EXAMPLE` and **Configured**.
+
+4. Select **Replace** on the home. Leave the field empty. Switch to
+   **This device** and back to **Home**. Select **Reload**.
+
+   Result: No value appears. The list still shows the original home name.
+
+5. Run the file check during the connection and after both processes stop.
+
+   Result: Each check gives the same counts as Step 2. A missing file, a
+   missing baseline value or a timeout is a failure.
+
+   ```sh
+   python3 -I - "$HOME_PROFILE" "$AWAY_PROFILE" "$LOG_DIR" <<'PY'
+   import sqlite3
+   import sys
+   from pathlib import Path
+
+   home, away, logs = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])
+   if not __debug__:
+       raise RuntimeError("Run without Python optimization")
+   assert len({home, away, logs}) == 3
+   cases = ((home, "HOME_ONLY_EXAMPLE", b"lab-private-home"),
+            (away, "AWAY_ONLY_EXAMPLE", b"lab-private-away"))
+   for i, (profile, name, value) in enumerate(cases):
+       _, other_name, other_value = cases[1 - i]
+       vault = profile / ".horizon/secrets/secrets.sqlite"
+       settings = profile / ".horizon/settings.sqlite"
+       assert vault.stat().st_mode & 0o777 == 0o600
+       with sqlite3.connect(vault.as_uri() + "?mode=ro", uri=True) as db:
+           assert db.execute("SELECT COUNT(*) FROM secrets").fetchone() == (1,)
+           assert db.execute("SELECT COUNT(*) FROM secrets WHERE id=? AND body=?",
+                             ("named/" + name, value)).fetchone() == (1,)
+       with sqlite3.connect(settings.as_uri() + "?mode=ro", uri=True) as db:
+           assert db.execute("SELECT COUNT(*) FROM settings WHERE section='secrets' "
+                             "AND instr(data, ?) > 0", (name,)).fetchone() == (1,)
+       for path in profile.rglob("*"):
+           if path.is_symlink() or not path.is_file():
+               continue
+           data = path.read_bytes()
+           assert other_name.encode() not in data and other_value not in data
+           assert path == vault or value not in data
+       print(("home", "away")[i], "one own value, zero peer markers")
+   files = list(logs.glob("*.log"))
+   assert len(files) >= 2
+   for path in files:
+       assert not path.is_symlink()
+       assert all(value not in path.read_bytes() for _, _, value in cases)
+   print("zero values in logs")
+   PY
+   ```
+
+6. Run the protocol tests in the [settings ADR](../../architecture/home-settings.md#verification-contract).
+
+   Result: A reverse request ends the connection without a reply. A full
+   inspection returns only name and presence for each secret. The hub
+   refuses a limited inspection before it reaches the worker.
+
+The file check detects clear test strings in regular profile files,
+including database sidecars. It does not cover memory, encoded data or
+other programs. The protocol tests inspect the frames separately.
 
 ## 7. Pass criteria
 

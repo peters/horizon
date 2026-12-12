@@ -1,3 +1,6 @@
+#[path = "settings/isolation.rs"]
+mod isolation;
+
 use super::{
     DeviceRole, Path, SyncHomeService, SyncNodeCatalog, SyncSubscriber, SyncSubscriberAuth, fast_home_config, ms,
     simulated_tailnet_ip, start_away_subscriber, wait_until,
