@@ -139,17 +139,31 @@ impl HorizonApp {
     pub(in crate::app) fn sync_composer_focus_for_view(&mut self, ctx: &Context, panel_id: PanelId, view: PanelView) {
         match view {
             PanelView::Conversation => {
-                self.panel_render_caches
+                let composer = self
+                    .panel_render_caches
                     .conversation_composers
                     .entry(panel_id)
-                    .or_default()
-                    .request_focus();
+                    .or_default();
+                // A change to Conversation always shows a kept composer again.
+                let _ = composer.reopen_in_fallback();
+                composer.request_focus();
             }
             PanelView::Terminal => {
                 if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
                     composer.release_focus(ctx);
                 }
             }
+        }
+    }
+
+    /// Show the composer again after a click into the terminal hid it during
+    /// a fallback. The person asks for this with a click on the Conversation
+    /// tab while Conversation is already the chosen view.
+    pub(in crate::app) fn reopen_composer_in_fallback(&mut self, ctx: &Context, panel_id: PanelId) {
+        if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id)
+            && composer.reopen_in_fallback()
+        {
+            ctx.request_repaint();
         }
     }
 

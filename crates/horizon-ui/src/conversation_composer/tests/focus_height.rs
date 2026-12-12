@@ -21,7 +21,7 @@ use crate::conversation_view::{ConversationView, ConversationViewOptions};
 use crate::test_egui::{DiscardTextures as _, with_theme};
 use crate::theme::ResolvedTheme;
 
-fn input_with_size(size: [f32; 2], events: Vec<Event>) -> RawInput {
+pub(super) fn input_with_size(size: [f32; 2], events: Vec<Event>) -> RawInput {
     RawInput {
         focused: true,
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(size[0], size[1]))),
@@ -76,7 +76,7 @@ fn run_frame_with_repaint(
     (output, delay)
 }
 
-fn synthetic_doc(block_count: usize) -> ConversationDocument {
+pub(super) fn synthetic_doc(block_count: usize) -> ConversationDocument {
     let mut blocks = Vec::with_capacity(block_count);
     for idx in 0..block_count {
         let body = if idx % 2 == 0 {
@@ -333,19 +333,19 @@ fn very_short_panel_clamps_focused_and_draft_height_safely() {
     }
 }
 
-struct SplitFrameResult {
-    full: egui::FullOutput,
-    body_rect: Rect,
-    conv_rect: Rect,
-    comp_rect: Rect,
-    planned: ComposerFrameLayout,
-    reserved_h: f32,
-    actual_reserved: f32,
-    output: ComposerOutput,
-    repaint_delay: Duration,
+pub(super) struct SplitFrameResult {
+    pub(super) full: egui::FullOutput,
+    pub(super) body_rect: Rect,
+    pub(super) conv_rect: Rect,
+    pub(super) comp_rect: Rect,
+    pub(super) planned: ComposerFrameLayout,
+    pub(super) reserved_h: f32,
+    pub(super) actual_reserved: f32,
+    pub(super) output: ComposerOutput,
+    pub(super) repaint_delay: Duration,
 }
 
-fn run_split_frame_with(
+pub(super) fn run_split_frame_with(
     ctx: &egui::Context,
     raw_input: RawInput,
     doc: &ConversationDocument,
@@ -379,6 +379,7 @@ fn run_split_frame_with(
                         composer_width: body.width(),
                         file_drop_hovered: props.file_drop_hovered,
                         field_text: props.field_text,
+                        outer_margin: TOP_GAP + BOTTOM_MARGIN,
                     },
                 );
                 let reserved_h = (planned.predicted_composer_height + TOP_GAP + BOTTOM_MARGIN).min(body.height());

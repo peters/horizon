@@ -85,6 +85,11 @@ that names the design.
   Record the terminal size (`stty size` in a shell panel is not enough; read the
   size from the panel debug overlay) before and after. Result: the view changes
   each time. The size is the same. The agent got no input.
+  Then start a synthetic agent script that enables DECSET 1004
+  (`\x1b[?1004h`) and logs each received byte. Click the composer, click
+  **Terminal**, wait 1 second, click **Conversation** and wait 1 second.
+  Result: the byte log has no `ESC[O` and no `ESC[I` from the two clicks, and
+  the composer has the text cursor.
 - **CV-03** Open two Claude Code panels. Set the second Claude Code panel to
   Terminal. Result: the first Claude Code panel stays in Conversation and the
   second shows Terminal. Restart the candidate. Result: the first Claude Code
@@ -779,6 +784,38 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   and one on a second panel. Result: each local file shows its tile in less
   than 1 second, and after 10 seconds the panel with the 9 files shows the
   inline message `cannot read attachment`.
+- **CV-32b** Use a panel that is 936 points wide. Type `A`, `B`, `C` and `D`
+  on four lines with `Shift+Enter`. Set **Text size** to 200 %. Paste one
+  small picture from the clipboard. Make the panel shorter in steps, down to
+  the smallest height that the panel permits, in the dark theme and the light
+  theme.
+  Result: at each height the full action row with **Send**, the attach
+  button and the model chip is inside the panel. First the message list
+  becomes shorter until it has no height. Then the tile changes to the line
+  `1 attachment`. Then the draft shows fewer lines, at least one, and scrolls.
+  Then the line goes away, and the action row shows an attachment icon and
+  `1 attachment` in place of the hint text. Nothing is drawn outside the
+  panel, and at each height the tile, the line or the number is visible.
+  At a height that shows the line, click the line `1 attachment`. Result: a
+  popup opens inside the window with the tile, and the action row stays
+  inside the panel. Click the line again. Result: the popup closes.
+  Set **Text size** to 100 % and make the panel 190 points high. Result: the
+  line `1 attachment` shows. Click the line. Result: the line changes to
+  `Hide 1 attachment`, the full tile shows below the line, no popup opens,
+  and the action row stays inside the panel. Click the line again. Result:
+  the tile is hidden. Set **Text size** to 200 % again.
+  Make the panel 220 points high. Result: the action row shows the number
+  `1 attachment`. Click the number. Result: a popup opens inside the window
+  with the tile, its remove control and the name of the file. Type `E`.
+  Result: the draft gets the `E` and the popup stays open. Press `Escape`.
+  Result: the popup closes, and the agent receives nothing. Click the number
+  again, paste a second picture, and then click the remove control of one
+  tile. Result: the popup shows one tile and the number is `1 attachment`.
+  Remove the last tile. Result: the popup closes, and the action row shows
+  no number.
+  Paste one picture again.
+  Make the panel tall again. Result: the tile shows without the line, and the
+  draft has its four lines `A`, `B`, `C` and `D`.
 - **CV-33** Send `What is in these files?` with the three files. Result: the
   agent reads each file. On an away mirror panel, each tile first shows the
   progress of its upload to the home and **Send** waits for it. Result: the
@@ -1400,6 +1437,21 @@ board for the run before and the run after.
   tail. Known limits: a message on an older page that is not loaded after the
   restart is not restored (the panel opens at the live tail), and text in the
   composer that was not sent is not kept through a restart.
+- **CV-107** Use an agent stand-in that records each byte that it receives.
+  Open its panel in Conversation view, click the field and type `har`. Make
+  the stand-in enter the alternate screen, then type `bor` and more keys.
+  Result: the panel shows the terminal, the field stays at the bottom with the
+  full draft `harbor`, the line
+  `Conversation view is not available for this output. Your draft is kept.`
+  shows above the field, and the stand-in received zero bytes. Click in the
+  terminal. Result: the field and the line go away and the next keys go to the
+  agent. Click the **Conversation** tab. Result: the field shows again with
+  the same draft and has keyboard focus. Delete the full draft and type a key.
+  Result: the field stays and the stand-in receives no byte. Make the stand-in
+  leave the alternate screen. Result: the Conversation view shows the field
+  with the draft. Do the fallback again with an empty field that has keyboard
+  focus and no key. Result: the panel shows the terminal only, and the next
+  keys go to the agent. Do the first part on an away panel. Result: the same.
 - **CV-113** Make an empty project directory and put a Claude Code settings
   file in it with a `UserPromptSubmit` hook and a `Stop` hook. Each hook
   writes one line of text to standard error and exits with status 1. Start
