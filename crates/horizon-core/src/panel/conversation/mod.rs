@@ -17,6 +17,7 @@ mod grid_copy;
 pub mod model_picker;
 mod model_switch_gate;
 pub(crate) mod paging;
+mod retention;
 mod scroll_tracker;
 mod source;
 pub mod stop_guard;

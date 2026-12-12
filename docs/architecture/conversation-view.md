@@ -615,39 +615,90 @@ the single S3 scroll-anchor path (`CONV-69`):
   shifts and at most 0.075 on 6,000-line extreme density shifts).
 - **Live-tail isolation and composite key.** Local panels render
   `ConversationSource::history_view()` when older history is loaded and the live
-  tail (`current()`) otherwise. Composer cards, working state, `StopGuard`, and
-  away-device sync read `current()` only. Both `VirtualListState` and
-  `PanelConversationImageCache` key document syncs on
-  `(doc.revision, history_generation)` so older-page loads and releases always
-  refresh slots and embeds even when `tail_revision` does not change.
-- **Unloaded top reserve and static loading row.** `HistoryScrollbarEstimate`
-  estimates unloaded height from loaded physical rows (`loaded_history_rows` and
-  `unloaded_older_rows` from one atomic `PagingStatusSnapshot`), keys solely on
-  `LayoutInputs` (`same_layout_context`), recalibrates on layout changes, uses
-  smoothed density calibration (`CALIBRATION_SMOOTHING_ALPHA = 0.08`), and caps
-  unloaded height at `MAX_UNLOADED_SPACER_HEIGHT = 4_000_000.0` so 24,000 rows
-  at 4x zoom do not clip. When the unloaded top reserve intersects the viewport,
-  `viewport.rs` paints a cached plain static `"Loading earlier messages…"` row
-  with zero animation loop, zero overlap with blocks, and zero idle repaints.
-  Wheel input over the top reserve stays inside the conversation panel and never
-  chains to the canvas, and scrollbar track clicks and thumb drags keep egui's
-  standard behavior.
-- **Prefetch, page window, and width-reflow restore.** Prefetch starts when the
-  viewport is within `PREFETCH_OLDER_VIEWPORTS` (`2.5`) viewports of the top of
-  loaded content, guarded once per `(tail_revision, history_generation, target)`
-  so there is no loop at the top. Returning to the live bottom releases older
-  pages; scrolling through more than `MAX_LOADED_HISTORY_PAGES` (`16`) enforces
-  the window around the visible range and reloads released gaps when the person
-  scrolls back. After a PTY column width change drops loaded pages,
-  `conversation_paging` restores the saved reading anchor line through bounded
+  tail (`current()`) otherwise. Synced away mirror panels render the remote
+  paged document (the live tail with prepended older pages fetched over
+  `conversation-history-v1`) when older history is loaded. Composer cards,
+  working state, `StopGuard`, and away-device live-tail publishing read
+  `current()` only. Both `VirtualListState` and `PanelConversationImageCache`
+  key document syncs on `(doc.revision, history_generation)` so older-page loads
+  and releases always refresh slots and embeds even when `tail_revision` does
+  not change.
+- **Unloaded top reserve, static loading row, and start-of-conversation row.**
+  `HistoryScrollbarEstimate` estimates unloaded height from loaded physical rows
+  (`loaded_history_rows` and `unloaded_older_rows` from one atomic
+  `PagingStatusSnapshot` on local panels or from the synced history extent on
+  away panels), keys solely on `LayoutInputs` (`same_layout_context`),
+  recalibrates on layout changes, uses smoothed density calibration
+  (`CALIBRATION_SMOOTHING_ALPHA = 0.08`), and caps unloaded height at
+  `MAX_UNLOADED_SPACER_HEIGHT = 4_000_000.0` so 24,000 rows at 4x zoom do not
+  clip. When the unloaded top reserve intersects the viewport (or a page request
+  is pending), `viewport.rs` paints a cached plain static
+  `"Loading earlier messages…"` row with zero animation loop, zero overlap with
+  blocks, and zero idle repaints. When no older history can load above the
+  oldest loaded block and no request is pending, `viewport.rs` paints one
+  cached plain static status row inside the top padding band with zero extra
+  layout height and zero idle repaints. One pure function,
+  `top_status::top_status`, selects the row from `has_more_above`,
+  `loading_older` and the proof state `HistoryStart`:
+  - `"Start of conversation"` shows only when the source proves that the
+    first loaded line is the true start. A local panel has this proof while
+    `ConversationSource::history_start_is_kept()` is `true`: the scrollback
+    dropped no row and was never full since the terminal started.
+  - `"Earlier messages are no longer kept"` shows on a local panel after the
+    scrollback dropped rows or became full. This state stays until the
+    terminal restarts, also when the history becomes smaller again.
+  - `"No earlier messages"` shows on an away panel. The home sends no fact
+    that proves or disproves the true start: the first line of a stream epoch
+    is the oldest row that the home kept when the epoch started, and rows can
+    be dropped before that line.
+
+  Wheel input over the top reserve
+  stays inside the conversation panel and never chains to the canvas, and
+  scrollbar track clicks and thumb drags keep egui's standard behavior.
+- **Single scroll-position trigger, page window, and width-reflow restore.**
+  Every scroll input (scrollbar drag, mouse wheel, `Home`, `Ctrl+Home`, and
+  `PageUp`) flows through one trigger path (`should_prefetch_older` ->
+  `ConversationViewOutput::request_older_history` ->
+  `drive_conversation_paging_post_show`), decided from the scroll position
+  (`PREFETCH_OLDER_VIEWPORTS = 2.5` viewports from the top of loaded content)
+  and never from the input kind. Requests are guarded once per
+  `(tail_revision, history_generation, target)` so there is no loop at the top.
+  Returning to the live bottom releases older pages; scrolling through more than
+  `MAX_LOADED_HISTORY_PAGES` (`16`) enforces the window around the visible range
+  and reloads released gaps when the person scrolls back. After a PTY column
+  width change drops loaded pages on a local panel, `conversation_paging`
+  restores the saved reading anchor line through bounded
   `request_page_containing` steps (at most `MAX_REFLOW_RESTORE_STEPS = 64`) and
   `scroll_to_block` when `coordinates_preserved` is true (cancelled at once by
   any user scroll or return to bottom), and calls `jump_to_latest()` when
   `coordinates_preserved` is false.
-- **Stated limits.** Older history on away devices is not part of this design
-  (away panels ignore local paging and reserve zero top height). Unloaded height
-  is an estimate calibrated from loaded rows, and the loading row is plain and
-  static (designed loading states are a later change).
+- **Away retry rule.** On an away panel, a history request that the home
+  answers with `Unavailable` or `StaleEpoch`, or does not answer in 15 seconds,
+  stays alive in `SyncSubscriber`. The subscriber sends it again by itself
+  after a backoff of 1 second that doubles to at most 30 seconds, and the
+  panel shows `"Loading earlier messages…"` during that time. The view sends
+  zero requests and zero repaint requests while it waits, and a temporary
+  cause never ends the paging. A reconnect, a new stream epoch, a fallback and
+  a return to the live bottom end the retry; a new full document of the same
+  epoch makes it due at once.
+- **Away hole rule.** The home moves the start of its live tail forward while
+  the agent writes, and the page limit can drop the older page next to the
+  tail. Then some lines are in no loaded part. The away receiver keeps the
+  older pages and puts one divider, `"Some messages are not loaded here"`,
+  between the older pages and the tail, so the two parts never join silently.
+  A return to the live bottom releases the older pages and removes the
+  divider, and the next scroll up loads the history from the tail again.
+- **Home page rule.** The home answers a history request with the page that
+  ends directly below the requested line. When its history source has a gap
+  at that line, the home loads the page for that line first. It does not
+  answer from an older loaded range below the gap, and it does not end the
+  history there. Thus `"No earlier messages"` shows on an away panel only
+  when no kept line is above the loaded lines.
+- **Stated limits.** An away panel connected to a home or hub without
+  `conversation-history-v1` keeps the live tail with zero history requests.
+  An away panel cannot fill a marked hole in place.
+  Unloaded height is an estimate calibrated from loaded rows, and the top
+  status rows are plain and static.
 
 #### Session why strip (`why_strip` and `conversation_why.rs`)
 

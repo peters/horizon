@@ -11,6 +11,7 @@ use horizon_conversation::{
 
 use super::super::{PanelId, PanelKind};
 use super::paging::{HistoryGenerationChange, HistoryView, HistoryViewKey, PageRequestStatus, SourcePagingState};
+use super::retention::HistoryRetention;
 use super::worker::{PagedTailRequest, SourceWorkerOutcome};
 use super::{
     ConversationScrollTracker, ConversationWorker, GridSnapshot, RepaintHook, StopGuard, active_permission,
@@ -112,6 +113,7 @@ pub struct ConversationSource {
     attached_files_version: u64,
     stop_guard: StopGuard,
     paging: SourcePagingState,
+    retention: HistoryRetention,
 }
 
 impl std::fmt::Debug for ConversationSource {
@@ -157,6 +159,7 @@ impl ConversationSource {
             attached_files_version: 0,
             stop_guard: StopGuard::new(),
             paging: SourcePagingState::new(),
+            retention: HistoryRetention::default(),
         }
     }
 
@@ -375,6 +378,16 @@ impl ConversationSource {
         self.fallback_reason().is_none() && self.paging.has_more_history_above()
     }
 
+    /// Whether the terminal still keeps each row since the conversation
+    /// started, so the first line that can load is the true start.
+    ///
+    /// `false` after the scrollback dropped rows or became full. The value
+    /// stays `false` until the terminal restarts.
+    #[must_use]
+    pub const fn history_start_is_kept(&self) -> bool {
+        !self.retention.rows_dropped()
+    }
+
     /// Whether an older-page load or window-release job is currently queued or
     /// running on [`ConversationWorker`] for this panel.
     #[must_use]
@@ -488,7 +501,7 @@ impl ConversationSource {
         self.paging.request_page_containing(
             line,
             self.panel_id,
-            terminal,
+            super::paging::CopySource::Terminal(terminal),
             &self.scroll_tracker,
             self.last_submitted_generation,
             self.last_applied_seq,
@@ -637,6 +650,7 @@ impl ConversationSource {
         let Some(agent_kind) = self.agent_kind else {
             return;
         };
+        self.retention.observe(terminal);
         if !visible || !in_conversation_view {
             return;
         }
@@ -654,6 +668,8 @@ impl ConversationSource {
         }
 
         let snapshot = extract_grid_snapshot(terminal, &mut self.scroll_tracker);
+        self.retention
+            .record_min_surviving_hrow(self.scroll_tracker.min_surviving_hrow());
         self.alternate_screen = snapshot.is_alternate_screen();
         self.last_submitted_generation = Some(generation);
         self.pending_generation = None;
@@ -687,15 +703,19 @@ impl ConversationSource {
         }
     }
 
-    /// Sync-publisher adapter: copy one bounded older scrollback page from a
-    /// [`crate::terminal::SyncTerminalHandle`] and schedule parsing on `worker`.
+    /// Sync-publisher adapter: copy one bounded scrollback page from a
+    /// [`crate::terminal::SyncTerminalHandle`] toward the page that contains
+    /// `line`, and schedule parsing on `worker`. The page is above the oldest
+    /// loaded page or inside a gap between two loaded pages.
     ///
     /// `tracker` and `tracked_generation` belong to the caller, which made
     /// every snapshot that [`Self::submit_tracked_snapshot`] received. The
     /// page then gets its line numbers from the tracker that numbers the live
-    /// tail.
-    pub(crate) fn request_older_page_with_tracker(
+    /// tail. Returns [`PageRequestStatus::NoMoreHistory`] only when paging is
+    /// not available for this panel.
+    pub(crate) fn request_page_containing_with_tracker(
         &mut self,
+        line: u64,
         handle: &crate::terminal::SyncTerminalHandle,
         tracker: &ConversationScrollTracker,
         tracked_generation: Option<u64>,
@@ -705,7 +725,8 @@ impl ConversationSource {
             return PageRequestStatus::NoMoreHistory;
         }
         let reply_tx = self.ensure_channel();
-        self.paging.request_older_page(
+        self.paging.request_page_containing(
+            line,
             self.panel_id,
             super::paging::CopySource::SyncHandle(handle),
             tracker,
@@ -798,6 +819,7 @@ impl ConversationSource {
         self.alternate_screen = false;
         self.process_life = AgentProcessLife::NotStarted;
         self.scroll_tracker.reset();
+        self.retention.reset();
         self.current_doc = None;
         self.why_summary = None;
         self.interrupt_marker = None;

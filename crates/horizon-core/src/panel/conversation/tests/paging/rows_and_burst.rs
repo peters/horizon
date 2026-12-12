@@ -132,3 +132,50 @@ fn empty_then_burst_evicted_pages_all_the_way_to_oldest_turn_without_line_zero_s
 
     assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
 }
+
+#[test]
+fn history_start_is_kept_until_the_scrollback_drops_rows_and_stays_lost_after_a_wipe() {
+    let worker = ConversationWorker::new();
+    let terminal = make_mirror_terminal(40, 120, 400);
+    let mut source = ConversationSource::new(PanelId(431), PanelKind::Claude);
+    source.set_test_paging_limits(48, 24, 16);
+    let mut clock = Instant::now();
+
+    feed_synthetic_claude_turns(&terminal, "keep", 0, 20);
+    step_update_and_settle(&mut source, &terminal, &worker, &mut clock);
+    assert!(terminal.history_size() < terminal.scrollback_limit());
+    assert!(
+        source.history_start_is_kept(),
+        "a short conversation keeps its true start"
+    );
+
+    feed_synthetic_claude_turns(&terminal, "keep", 20, 200);
+    step_update_and_settle(&mut source, &terminal, &worker, &mut clock);
+    assert_eq!(terminal.history_size(), terminal.scrollback_limit());
+    assert!(
+        !source.history_start_is_kept(),
+        "a full scrollback dropped the first turns"
+    );
+
+    let mut late_source = ConversationSource::new(PanelId(432), PanelKind::Claude);
+    late_source.set_test_paging_limits(48, 24, 16);
+    step_update_and_settle(&mut late_source, &terminal, &worker, &mut clock);
+    assert!(
+        !late_source.history_start_is_kept(),
+        "a source that starts on a full scrollback has no proof of the true start"
+    );
+
+    terminal.feed_test_bytes(b"\x1bc\x1b[3J");
+    feed_synthetic_claude_turns(&terminal, "fresh", 0, 5);
+    step_update_and_settle(&mut source, &terminal, &worker, &mut clock);
+    assert!(terminal.history_size() < terminal.scrollback_limit());
+    assert!(
+        !source.history_start_is_kept(),
+        "a smaller history after dropped rows must not restore the proof"
+    );
+
+    source.reset(Some(&worker));
+    assert!(source.history_start_is_kept(), "a terminal restart starts a new record");
+
+    assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
+}

@@ -35,6 +35,7 @@ mod scrollbar_estimate;
 pub mod style;
 mod table;
 mod tool_run;
+mod top_status;
 mod viewport;
 mod virtual_list;
 pub mod why_strip;
@@ -94,6 +95,7 @@ pub(super) use chrome::lookup_or_layout_status_galley;
 use style::ConversationMetrics;
 #[cfg(test)]
 use test_support::LastLayoutSnapshot;
+pub use top_status::HistoryStart;
 #[cfg(test)]
 use viewport::block_layout_cache_key;
 use virtual_list::{ScrollFrameFinish, VirtualListState};
@@ -145,6 +147,11 @@ pub struct ConversationViewOptions {
     pub pointer_interactive: bool,
     /// Paged-history extent metadata for the current frame (`default` for unpaged/remote views).
     pub history: HistoryExtentInput,
+    /// Whether this panel's source supports paging older history (`true` for local panels;
+    /// `true` on an away panel only when both hub and home support `conversation-history-v1`).
+    pub history_paging_supported: bool,
+    /// What the source knows about the first loaded line (selects the top status row).
+    pub history_start: HistoryStart,
     pub lane_rows: bool,
 }
 
@@ -157,6 +164,8 @@ impl Default for ConversationViewOptions {
             hide_trailing_question: false,
             pointer_interactive: true,
             history: HistoryExtentInput::default(),
+            history_paging_supported: false,
+            history_start: HistoryStart::default(),
             lane_rows: true,
         }
     }

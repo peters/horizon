@@ -52,6 +52,10 @@ impl ConversationView {
         self.last_layout
     }
 
+    pub(crate) const fn last_scroll_area_id_for_test(&self) -> Option<egui::Id> {
+        self.last_scroll_area_id
+    }
+
     pub(crate) const fn last_scroll_rect(&self) -> Rect {
         self.last_layout.scroll_rect
     }

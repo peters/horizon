@@ -66,11 +66,15 @@ pub struct HistoryExtentInput {
 
 impl HistoryExtentInput {
     /// Unloaded rows represented by the top reserve (`0` when no older history
-    /// can be loaded above the oldest loaded block).
+    /// can be loaded above the oldest loaded block and no request is pending).
     #[must_use]
     pub const fn effective_unloaded_rows(self) -> usize {
-        if self.has_more_above {
-            self.unloaded_older_rows
+        if self.has_more_above || self.loading_older {
+            if self.unloaded_older_rows > 0 {
+                self.unloaded_older_rows
+            } else {
+                1
+            }
         } else {
             0
         }

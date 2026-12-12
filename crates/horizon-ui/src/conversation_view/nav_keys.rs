@@ -259,23 +259,19 @@ pub fn take_conversation_nav_actions(ctx: &egui::Context, nav_ctx: NavKeyContext
 
 /// Animate `view` to the top of the currently loaded conversation history through
 /// [`ConversationView::animate_to_loaded_top`] (instant under reduced motion,
-/// landing via `scroll_to_block(..., BlockAlign::Top)`) and request the next
-/// older scrollback page above it from `panel`'s
-/// [`horizon_core::ConversationSource`] when local older history remains.
+/// landing via `scroll_to_block(..., BlockAlign::Top)`).
 ///
-/// Part S5 extends this single entry point to continue walking toward the top
-/// of the full history while older pages load.
+/// Older-history loading is triggered solely from the resulting scroll position
+/// through `VirtualListState::should_prefetch_older` -> `drive_conversation_paging_post_show`
+/// (`CONV-92`), never by input kind.
 pub fn jump_to_history_top(
     view: &mut ConversationView,
-    panel: &mut Panel,
-    worker: &ConversationWorker,
-    is_remote: bool,
+    _panel: &mut Panel,
+    _worker: &ConversationWorker,
+    _is_remote: bool,
 ) -> Option<PageRequestStatus> {
     let _ = view.animate_to_loaded_top();
-    if is_remote || !panel.conversation().has_more_history_above() {
-        return None;
-    }
-    Some(panel.request_older_conversation_page(worker))
+    None
 }
 
 /// Frame geometry and document inputs needed to compute a page-step jump.
