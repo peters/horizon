@@ -831,7 +831,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   **Review your answers** with `Submit` active, one `<tab>: <answer>` row for
   each tab, and **Submit answers** highlighted to match the terminal cursor
   (never **Cancel**). Press `Enter` or click **Submit answers**. Result: your
-  exact answers arrive at the agent.
+  exact answers arrive at the agent. Ask for a single-question choice again.
+  Type an answer that is not one of the options into the free-text input of
+  the card and press `Enter`. Result: the answer arrives at the agent, the
+  input becomes empty, no error shows and the card does not change into a
+  confirmation.
 - **CV-39g** In Claude Code, open `/model`, expand `More models`, open `/status`,
   and dismiss each overlay. In Codex, open `/model` (`Select Model and Effort`)
   and the effort picker (`Select Reasoning Level`), check that a fresh Codex

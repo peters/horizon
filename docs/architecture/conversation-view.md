@@ -225,7 +225,13 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   turn that the earlier reader did not show. It parses both multi-question tab
   bars with check boxes and single-question `Ask · <topic>` headers (including
   `Type something else`) into typed question cards without leaking the topic
-  into the person bubble. When Claude Code shows its multi-question
+  into the person bubble. While an own answer is in the free-text row of a
+  question, Claude Code shows the typed text in place of the row label and
+  changes the footer to `Enter to submit`. The reader keeps that screen a
+  question and does not read it as a confirmation, so the `Enter` that follows
+  the typed answer is sent
+  (`claude_own_answer_in_the_edit_row_stays_a_question_and_gets_its_enter`).
+  When Claude Code shows its multi-question
   `Ask <tabs> Submit` tab bar above a form with a `←/→ to switch` footer, the
   reader keeps the tab bar out of the person bubble and reads the tab titles (a
   title that ends with ` ✔` is answered), the active tab (identified by SGR
