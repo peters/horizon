@@ -7,9 +7,13 @@ the full project rules.
 
 - Report a finding only when you can name a concrete input or state and the
   wrong result that it causes.
-- A PR that lacks an item that `AGENTS.md` requires, such as a test procedure,
-  the GIF of a UI change or the second skill copy, is a finding without a
-  runtime input.
+- A PR that lacks an item that `AGENTS.md` requires, such as an ADR, a
+  test procedure, the GIF of a UI change or the second skill copy, is a
+  finding without a runtime input.
+- For code changes, check [the ADR rule](../architecture/living-adrs.md).
+  Report a missing decision, an unrelated edit or a verification that no
+  longer tests the stated result. Identify the affected behavior and the
+  missing or incorrect check.
 - Report findings in the lines that this PR changes.
 - In unchanged code, report only a problem that this PR causes, makes
   reachable or makes worse.

@@ -4,6 +4,7 @@
 The PR review reports these rules as findings, and each finding costs a review
 round. The check finds them in a second instead:
 
+- changes to code and executable inputs need a testable architecture decision record (ADR);
 - scope: more than 10 source or test files, or more than 1,500 lines, gives a size note;
 - UI changes: a test procedure, and an embedded animated GIF in the PR body (at the top);
 - features (a `feat` title): a test procedure;
@@ -20,8 +21,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from check_adr import CODE, adr_error
+
 ROOT = Path(__file__).resolve().parents[1]
-CODE = {".rs", ".py", ".sh", ".ps1", ".js", ".cjs", ".mjs", ".ts", ".tsx", ".swift", ".kt", ".java", ".c", ".h", ".m"}
 SKILL_COPIES = ("assets/plugins/claude-code/skills/", "assets/plugins/codex/skills/")
 UI_CRATE = "crates/horizon-ui/"
 PROCEDURES = "docs/testing/procedures/"
@@ -32,7 +34,7 @@ SKIP_MARKER = "[" + "skip ci]"
 
 def git(repo, *args):
     out = subprocess.run(["git", "-C", str(repo), "-c", "core.quotepath=off", *args],
-                         capture_output=True, text=True, check=False)
+                         capture_output=True, text=True, errors="surrogateescape", check=False)
     if out.returncode != 0:
         raise SystemExit(f"check-pr-readiness: git {' '.join(args)}: {out.stderr.strip()}")
     return out.stdout
@@ -120,6 +122,8 @@ def check(repo, base, title, body, no_visible_change):
     files = changed_files(repo, base)
     paths = {path for path, _, _, _ in files}
     errors, notes = [], []
+    if error := adr_error(repo, base):
+        errors.append(("adr", error))
 
     # A pure rename (no edited lines) is a mechanical move and does not count.
     source = [(p, a, d) for p, a, d, status in files if is_source(p) and not (status == "R" and a + d == 0)]

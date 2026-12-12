@@ -92,6 +92,12 @@ jobs:
         run: python3 -B scripts/test_nightly_release_watch.py -v
       - name: Verify the PR readiness check
         run: python3 -B scripts/test_check_pr_readiness.py -v
+      - name: Require a testable architecture decision for code changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 -B scripts/check_adr.py "$BASE_SHA" "$HEAD_SHA"
       - name: Verify platform test shards
         run: python3 -B scripts/test_ci_cargo_test_shard.py -v
       - name: Verify the Actions cache pruner
