@@ -1,0 +1,288 @@
+//! Rows that the Codex program prints between the turns. The program writes
+//! them, not the agent, so they are not text of a reply (CONV-106).
+
+use super::LineFormatState;
+use crate::model::AgentKind;
+use crate::reader::agent_common::TranscriptBuilder;
+use crate::reader::claude::history::CONVERSATION_COMPACTED_LABEL;
+use crate::reader::common::trim_spaces;
+use crate::reader::input::ReaderLimits;
+use crate::reader::raw::{RawBlock, RawBlockContent};
+use crate::reader::wrap::WrapInfo;
+
+/// The most rows that a wrapped interruption row continues on.
+const MAX_CONTINUATION_ROWS: usize = 3;
+/// The most rows of one review row. The start row holds the instruction of
+/// the person, so the row can wrap many times in a narrow terminal.
+const MAX_REVIEW_ROWS: usize = 16;
+
+const INTERRUPTED_PREFIX: &str = "■ Conversation interrupted";
+const INTERRUPTED_LABEL: &str = "Conversation interrupted";
+const COMPACTED_ROW: &str = "• Context compacted";
+
+const REVIEW_STARTED_PREFIX: &str = ">> Code review started";
+const REVIEW_FINISHED_PREFIX: &str = "<< Code review finished";
+/// The indent of the startup tip and of the rows that it wraps to.
+const TIP_INDENT: &str = "  ";
+
+/// A boundary row of the Codex program, with the count of terminal rows that
+/// the row and its wrapped continuation take.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct CodexBoundaryRow {
+    pub label: String,
+    pub rows: usize,
+}
+
+/// Read the boundary row that starts at `idx`, if there is one.
+///
+/// An interruption row and a review row start in the first column with the
+/// fixed first words of the program. Text of the agent and of the person
+/// never starts there: Codex puts a marker in the first column or indents
+/// the text. The compaction row has the marker of a reply, so only the row
+/// with exactly the words of the program counts.
+fn codex_boundary_row(plain_slice: &[String], idx: usize, body_end: usize) -> Option<CodexBoundaryRow> {
+    let plain = plain_slice.get(idx)?;
+    if has_prefix_words(plain, INTERRUPTED_PREFIX) {
+        let continuation = plain_slice[idx + 1..body_end.max(idx + 1)]
+            .iter()
+            .take(MAX_CONTINUATION_ROWS)
+            .take_while(|row| is_interruption_continuation(row))
+            .count();
+        return Some(CodexBoundaryRow {
+            label: INTERRUPTED_LABEL.to_owned(),
+            rows: 1 + continuation,
+        });
+    }
+    if plain == COMPACTED_ROW {
+        return Some(CodexBoundaryRow {
+            label: CONVERSATION_COMPACTED_LABEL.to_owned(),
+            rows: 1,
+        });
+    }
+    review_boundary_row(plain_slice, idx, body_end, REVIEW_STARTED_PREFIX, "<<")
+        .or_else(|| review_boundary_row(plain_slice, idx, body_end, REVIEW_FINISHED_PREFIX, ">>"))
+}
+
+/// Codex wraps the interruption row at a word and starts the next row in the
+/// first column, or with an indent after a terminal reflow. A row that
+/// starts with a word and not with a marker continues the sentence.
+fn is_interruption_continuation(row: &str) -> bool {
+    trim_spaces(row).starts_with(|ch: char| ch.is_alphanumeric() || ch == '/')
+}
+
+fn has_prefix_words(plain: &str, prefix: &str) -> bool {
+    plain
+        .strip_prefix(prefix)
+        .is_some_and(|rest| !rest.starts_with(|ch: char| ch.is_alphanumeric()))
+}
+
+fn review_boundary_row(
+    plain_slice: &[String],
+    idx: usize,
+    body_end: usize,
+    prefix: &str,
+    close: &str,
+) -> Option<CodexBoundaryRow> {
+    if !has_prefix_words(&plain_slice[idx], prefix) {
+        return None;
+    }
+    let mut label = String::new();
+    for (offset, row) in plain_slice[idx..body_end.max(idx + 1)]
+        .iter()
+        .take(MAX_REVIEW_ROWS)
+        .enumerate()
+    {
+        let text = trim_spaces(row);
+        if text.is_empty() {
+            return None;
+        }
+        if !label.is_empty() {
+            label.push(' ');
+        }
+        label.push_str(text);
+        if let Some(body) = label.strip_suffix(close) {
+            let body = trim_spaces(body.get(3..).unwrap_or_default());
+            return Some(CodexBoundaryRow {
+                label: body.to_owned(),
+                rows: offset + 1,
+            });
+        }
+    }
+    None
+}
+
+impl LineFormatState<'_, '_> {
+    /// Turn the Codex boundary row that starts at `idx` into a divider.
+    /// Return `true` when the row was one.
+    pub(super) fn take_codex_boundary_row(
+        &mut self,
+        plain_slice: &[String],
+        idx: usize,
+        body_end: usize,
+        line_no: u64,
+    ) -> bool {
+        if self.kind != AgentKind::Codex {
+            return false;
+        }
+        let Some(row) = codex_boundary_row(plain_slice, idx, body_end) else {
+            return false;
+        };
+        push_boundary_divider(&mut self.builder, row.label, line_no);
+        self.person_band_bg = None;
+        self.tool_has_rail = false;
+        self.boundary_rows_end = idx + row.rows;
+        true
+    }
+}
+
+/// End the open block and add a quiet divider for a boundary row.
+fn push_boundary_divider(builder: &mut TranscriptBuilder<'_, '_>, label: String, line_no: u64) {
+    builder.flush();
+    builder.saw_marker = true;
+    if builder.blocks.len() < ReaderLimits::MAX_BLOCKS {
+        builder.blocks.push(RawBlock {
+            id: line_no,
+            content: RawBlockContent::Divider(label),
+        });
+    }
+}
+
+/// Remove the startup tip that Codex shows below its banner, with the rows
+/// that the tip wraps to. The banner can show again later in the terminal,
+/// when the person starts the program again, so each banner counts. The rows
+/// that continue the tip have the indent of the tip and no word that marks
+/// them, so only their place below the tip identifies them.
+pub(super) fn clear_codex_startup_tips(plain_slice: &mut [String], body_end: usize, wrap: &WrapInfo) {
+    let mut in_fence = false;
+    let mut idx = 0;
+    while idx < body_end {
+        let trimmed = trim_spaces(&plain_slice[idx]);
+        if !wrap.is_wrapped(idx) && (trimmed.starts_with("```") || trimmed.starts_with("~~~")) {
+            in_fence = !in_fence;
+        } else if !in_fence && is_codex_banner_header(trimmed) {
+            idx = clear_tip_below_banner(plain_slice, idx + 1, body_end);
+            continue;
+        }
+        idx += 1;
+    }
+}
+
+fn is_codex_banner_header(trimmed: &str) -> bool {
+    trimmed
+        .trim_start_matches(['│', ' '])
+        .to_lowercase()
+        .starts_with(">_ openai codex")
+}
+
+/// Go below the banner rows to the tip and clear it. Return the first row
+/// that the caller must examine.
+fn clear_tip_below_banner(plain_slice: &mut [String], start: usize, body_end: usize) -> usize {
+    let mut idx = start;
+    while idx < body_end {
+        let plain = &plain_slice[idx];
+        let trimmed = trim_spaces(plain);
+        if trimmed.is_empty() || trimmed.starts_with(['│', '╰']) || is_banner_path_row(plain) {
+            idx += 1;
+        } else if is_tip_row(plain) {
+            while idx < body_end && is_tip_paragraph_row(&plain_slice[idx]) {
+                plain_slice[idx].clear();
+                idx += 1;
+            }
+            return idx;
+        } else {
+            return idx;
+        }
+    }
+    idx
+}
+
+fn is_tip_row(plain: &str) -> bool {
+    plain
+        .strip_prefix(TIP_INDENT)
+        .is_some_and(|text| text.starts_with("Tip: "))
+}
+
+fn is_tip_paragraph_row(plain: &str) -> bool {
+    plain
+        .strip_prefix(TIP_INDENT)
+        .is_some_and(|text| !text.starts_with(' ') && !text.is_empty())
+}
+
+fn is_banner_path_row(plain: &str) -> bool {
+    let trimmed = trim_spaces(plain);
+    plain.starts_with(TIP_INDENT) && (trimmed.starts_with('/') || trimmed.starts_with('~')) && !trimmed.contains(' ')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows(lines: &[&str]) -> Vec<String> {
+        lines.iter().map(|line| (*line).to_owned()).collect()
+    }
+
+    #[test]
+    fn boundary_rows_need_the_fixed_first_words_in_the_first_column() {
+        let lines = rows(&[
+            "■ Conversation interrupted - tell the model what to do differently.",
+            "■ Conversation interruptedly",
+            "■ stream disconnected before completion",
+            "  ■ Conversation interrupted - an indented row",
+            ">> Code review started: draft <<",
+            ">> Code review started: draft",
+            "",
+            "<< Code review finished >>",
+            ">> a quote of the person <<",
+            "• Context compacted",
+            "• Context compacted in the last step",
+        ]);
+        let label = |idx: usize| codex_boundary_row(&lines, idx, lines.len()).map(|row| row.label);
+        assert_eq!(label(0).as_deref(), Some("Conversation interrupted"));
+        assert_eq!(label(1), None);
+        assert_eq!(label(2), None);
+        assert_eq!(label(3), None);
+        assert_eq!(label(4).as_deref(), Some("Code review started: draft"));
+        assert_eq!(label(5), None, "a start row that does not close is not a boundary");
+        assert_eq!(label(7).as_deref(), Some("Code review finished"));
+        assert_eq!(label(8), None);
+        assert_eq!(label(9).as_deref(), Some("Conversation compacted"));
+        assert_eq!(label(10), None);
+    }
+
+    #[test]
+    fn wrapped_interruption_row_takes_its_continuation_rows() {
+        let lines = rows(&[
+            "■ Conversation interrupted - tell the model what to do",
+            "differently. Something went wrong? Hit `/feedback` to",
+            "  report the issue.",
+            "",
+            "  not a part of the row",
+        ]);
+        assert_eq!(
+            codex_boundary_row(&lines, 0, lines.len()),
+            Some(CodexBoundaryRow {
+                label: "Conversation interrupted".to_owned(),
+                rows: 3,
+            })
+        );
+    }
+
+    #[test]
+    fn tip_is_removed_only_below_a_banner() {
+        let mut lines = rows(&[
+            "",
+            "  >_ OpenAI Codex (v0.177.0)",
+            "     /home/demo",
+            "",
+            "  Tip: one",
+            "  two",
+            "",
+            "  three",
+            "  Tip: four",
+            "  five",
+        ]);
+        let len = lines.len();
+        clear_codex_startup_tips(&mut lines, len, &WrapInfo::default());
+        assert_eq!(lines[4..], ["", "", "", "  three", "  Tip: four", "  five"]);
+    }
+}

@@ -127,16 +127,16 @@ pub(super) fn show_attachment_tiles(
     result
 }
 
-struct SingleTileOutcome {
-    removed: bool,
-    preview_clicked: bool,
+pub(super) struct SingleTileOutcome {
+    pub(super) removed: bool,
+    pub(super) preview_clicked: bool,
     #[cfg(test)]
-    tile_rect: Rect,
+    pub(super) tile_rect: Rect,
     #[cfg(test)]
-    remove_rect: Option<Rect>,
+    pub(super) remove_rect: Option<Rect>,
 }
 
-fn show_attachment_tile(
+pub(super) fn show_attachment_tile(
     ui: &mut Ui,
     index: usize,
     item: &ComposerAttachment,

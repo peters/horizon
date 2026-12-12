@@ -16,7 +16,7 @@
 //!   are chrome and never become transcript blocks.
 
 use crate::AgentKind;
-use crate::reader::common::{is_border, trim_spaces, update_fence};
+use crate::reader::common::{is_border, match_local_command_model_result_prefix, trim_spaces, update_fence};
 use crate::reader::input::{CellAttributes, StyleRun, TerminalColor, TerminalLine};
 use crate::reader::live_status::is_live_status_line;
 use crate::reader::permission::is_prompt_option_line_in_list;
@@ -289,6 +289,26 @@ pub(crate) fn strip_unproved_plain_codex_tail(
         cut = trim_blanks_ignoring_band(plain_slice, lead);
     }
     cut
+}
+
+/// Whether `plain` is the notice bullet that Codex prints when the model or
+/// the effort changes (`• Model changed to ...`). The notice is a status of
+/// the session, not a reply, so it does not start a conversation.
+#[must_use]
+pub(crate) fn is_codex_model_change_notice(plain: &str) -> bool {
+    plain
+        .strip_prefix("• ")
+        .is_some_and(|body| match_local_command_model_result_prefix(body).is_some())
+}
+
+/// Skip the model change notices and the blank lines before the first real
+/// conversation marker.
+#[must_use]
+pub(crate) fn skip_codex_model_change_notices(plain_slice: &[String], mut cur: usize, first_marker: usize) -> usize {
+    while cur < first_marker && (plain_slice[cur].is_empty() || is_codex_model_change_notice(&plain_slice[cur])) {
+        cur += 1;
+    }
+    cur
 }
 
 /// Skip Codex v0.176+ startup welcome command rows (`To get started, describe

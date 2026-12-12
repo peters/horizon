@@ -5,7 +5,7 @@ mod ssh_state;
 pub(crate) mod termination;
 mod work_resume;
 
-pub use conversation::{ConversationTextSize, PanelView};
+pub use conversation::{ConversationTextSize, PanelView, ReadingPosition, ReadingTarget};
 pub use ssh_state::SshConnectionEnd;
 
 use std::borrow::Cow;
