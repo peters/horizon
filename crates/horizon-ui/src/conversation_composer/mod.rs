@@ -38,7 +38,7 @@ mod input;
 mod key_dispatch;
 mod model_picker;
 mod paint;
-mod popup_place;
+pub(crate) mod popup_place;
 mod prompt_card;
 mod prompt_plan;
 mod question_option;

@@ -192,7 +192,22 @@ workstation. The receiver examines the block again.
   indents each row of tool output and each continuation row of an answer, so
   quoted or tool-printed text cannot be at column 0 on the prompt band. The same
   text on those indents, in a code fence, or in a person message stays visible
-  and does not change the chip. Ink viewport redraw deduplication drops an
+  and does not change the chip.
+
+  For `CONV-114`, a result hook alone cannot identify a local control.
+  The reader checks for a column-zero `❯ /rename <name>` or `❯ /remote-control`
+  and an immediate result. Only this exact remote control command can also
+  occur without a result. A column-zero `! <command>` with an immediate
+  result gives one `Shell (you)` call. The reader checks the prompt band,
+  the accent on `!` and the muted hook in styled input. A plain recording
+  must have the full hook indent and padding. A plain rename confirmation
+  must repeat the name. Plain text cannot distinguish an exact copy of
+  these rows at the same position. Indented text and fenced examples stay
+  visible. The shell output gives no model evidence. A picture name in
+  the command or its output gives no image in a reply. The reader never
+  executes a command.
+
+  Ink viewport redraw deduplication drops an
   earlier turn frame only when every block of the earlier frame is preserved in
   order in the later frame and a proved redraw signal holds (an incomplete turn
   with no completion status, a shared completion status, or a tool-only
@@ -255,7 +270,10 @@ workstation. The receiver examines the block again.
     a Grok `╶╶ ` or `▾ ` line.
   - A Claude Code collapsed thinking preview (italic muted `(ctrl+o to expand)`
     row, `∴` thinking preview, or standalone muted `Thought for <duration>`
-    row), muted `› Message from @... (ctrl+o to expand)` notice, program-
+    row), program notice span (a column-0 `∷ ` row with a colored glyph and
+    italic text or a fully muted `› Message from ` row, with its indented
+    continuation rows that have no cell in the default upright text style,
+    up to the first empty row), program-
     appended muted parenthesised key hints on tool headers/results, an
     `OpenCode` or Kilo Code `▣` or `+ Thought` line, or a boxed startup banner.
     Chromatic Claude Code `●` or `⏺` background completion notices become tool
@@ -327,6 +345,11 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
 
 ## What the renderer guarantees
 
+- **Divider labels (`CONV-117`).** The home can supply a label up to
+  `DocumentLimits::MAX_STATUS_BYTES` bytes in a [marked block](sync-protocol.md).
+  Draw it as plain text. Measure the wrapped label and reserve its full
+  height so it cannot cover other messages. The label cannot open
+  links or send input. A marked clear can limit the **Why** summary.
 - **No panic on invalid documents.** The renderer tolerates any
   `ConversationDocument`, also a document that fails `validate`. It ignores
   out-of-bounds, inverted or mid-character token ranges, clamps heading levels
@@ -933,6 +956,9 @@ the person types is trusted input after `FindQuery::new` checks it.
 - **Literal match only.** `count_matches` and `text_matches` call
   `horizon_terminal::search_lines` with `regex: false`. Special
   characters in the query stay literal characters.
+- **Divider labels.** Find treats each label in `BlockBody::Divider` as
+  untrusted text in the **Agent** scope. It searches only the displayed
+  label. It does not read the original terminal row.
 - **Bounded work.** Each call to `search_lines` returns at most `MAX_MATCHES`
   (200) matches for one block. `block_lines` stops nested node traversal above
   `DocumentLimits::MAX_NESTING_DEPTH`. `ConversationFindWorker` runs one pass at
@@ -949,8 +975,7 @@ the person types is trusted input after `FindQuery::new` checks it.
 - It does not find a match across a line break.
 - It does not search closed tool-run summary rows (the count label, the
   collapsed names list, or the background notice header), questions
-  (`BlockBody::Question`), dividers (`BlockBody::Divider`), embeds
-  (`Node::Embed`) or the status line.
+  (`BlockBody::Question`), embeds (`Node::Embed`) or the status line.
 
 ## Untrusted: terminal transcript slices for the paged document
 

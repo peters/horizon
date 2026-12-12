@@ -53,6 +53,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   `conversation-v1` with **Terminal** one click away in the title bar. When
   either side disables the flag or runs an older build without
   `conversation-v1`, Device Sync falls back to the terminal mirror automatically.
+- **Conversation dividers.** A mirrored panel shows a centered divider after
+  a clear. An older home, separate hub or client can leave the label as an
+  italic agent paragraph. Update all three for the same divider and **Why**
+  behavior on the home and the away device.
 - **An agent asks for approval.** When the home reports an open permission
   prompt, the mirrored panel shows **Terminal**. Move the pointer to either
   view tab for details. With **Full access**, read the prompt and answer in

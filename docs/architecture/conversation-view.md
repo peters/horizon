@@ -49,6 +49,17 @@ key binding; you can bind a key in **Settings > Shortcuts**.
   change the text size of the focused Conversation panel without changing the
   terminal size or writing to the agent. Text size is local to the device and
   not sent over Device Sync.
+- The focused panel can cover a menu in its own layer and take a click
+  on a choice. The **Text size** menu uses the top layer for paint and
+  input (`CONV-104`). The menu keeps its right edge at the tool where
+  possible. The shared `place_popup` rule uses window coordinates and
+  keeps 8 points clear at each edge. It tries the full menu below the tool,
+  then above it.
+
+  If neither side has enough space, the menu uses the larger side.
+  The current choice starts in view. A wheel step over the menu scrolls
+  its contents even where the menu extends outside the panel.
+  The board stays in place.
 - When a person changes the view of an agent panel, that choice also becomes the
   remembered view for that agent kind in the settings store (one entry for each
   agent kind; an absent entry means Conversation).
@@ -295,8 +306,20 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
 - **Claude Code and boxed-format body.** Claude Code drops borders, empty
   prompts, collapsed thinking previews (italic muted previews ending with
   `(ctrl+o to expand)`, `∴` thinking previews, and standalone 2-space-indented
-  muted `Thought for <duration>` rows), muted `› Message from @... (ctrl+o to
-  expand)` notices, and footer hint lines when no block is active. Chromatic
+  muted `Thought for <duration>` rows), program notice spans, and footer hint
+  lines when no block is active. A program notice span is a group of rows that
+  the program writes between the messages, for example a hook result, an
+  unknown command status or a collapsed message notification. The reader finds
+  a span from its position and its style, not from its words. A span starts at
+  column 0 with a `∷ ` row that has a colored glyph and italic text, or with a
+  fully muted `› Message from ` row. It continues on each subsequent row that
+  has an indent of two or more spaces and no cell in the default upright text
+  style. It stops at the first empty row. The reader drops each row of a span
+  in a person block, an agent block and a tool result, so a span does not
+  change a prompt, a reply, the outline or the why strip. A span does not
+  start in a code fence or on a soft-wrapped row, and the compacted notice
+  stays a divider. A row with the same words in the default text style stays
+  conversation text. Chromatic
   `●` or `⏺` background command, agent, monitor, and task completion notices
   (single-line or wrapped onto 2-space-indented continuation rows) become tool
   events (`ToolCall` with `name = "Background"`, quoted label as `argument`,
@@ -356,8 +379,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   repeat one local command echo on the next row, put an echo directly below
   tool output, or leave a stale status footer below an echo and its result. The
   reader hides each of these echoes with its proved result row and updates the
-  model chip from that row. Where the result row is not proved, the echo stays
-  visible, as before this rule. `tests/claude_real_recordings.rs` reads 433
+  model chip from that row. A bare overlay echo without a proved result
+  stays visible. `tests/claude_real_recordings.rs` reads 433
   snapshots of real Claude Code sessions and fails if the reader shows a person
   turn that the earlier reader did not show. It parses both multi-question tab
   bars with check boxes and single-question `Ask · <topic>` headers (including
@@ -424,6 +447,48 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   blocking state and returns to `WaitingForInput`, any state-blocking composer
   refusal clears automatically. While the Conversation view is active, Horizon
   hides the legacy terminal bottom prompt bar so no second reply bar shows.
+- **Local actions in Claude Code (`CONV-114`).** A local action does not
+  ask the agent a question. A person block for that action would add a
+  false turn to the outline. The reader hides `❯ /rename <name>` and
+  `❯ /remote-control` with the result directly below and its continuations
+  at an indent of five spaces or more. The exact `❯ /remote-control` echo
+  can occur alone. Other slash prompts can ask the model for a reply.
+  The reader does not use the absence of a reply as proof of a local action.
+
+  A column-zero `! <command>` with a result directly below starts one
+  `Shell (you)` call. The name identifies who ran the command. The normal
+  tool preview keeps the output with the command, also after another tool.
+  A picture name in a shell command or its output stays in the call.
+  It gives no evidence that the agent sent a picture. A subsequent reply
+  marker starts a new agent block.
+
+  In a styled recording, these echoes start on the prompt band. The
+  `❯` has the normal prompt color and the `!` has an accent color.
+  The result starts with the muted `⎿` at column two. In a plain recording,
+  the reader requires the same columns and the two spaces after `⎿`.
+  A plain rename also needs a confirmation with the same name.
+  The reader leaves indented examples and fenced code outside this rule.
+- **A proved Codex question form shows one time (`CONV-119`).** A trailing
+  prompt that the reader does not recognize shows in the fallback card, and
+  its lines also stay in the reply, because the reader finds such a prompt
+  from weak signs (a numbered list with a key hint, a line that ends with
+  `[y/N]`) and the lines can be text of the reply. The Codex question form is
+  the exception, because it has a proof: the header line
+  `Question <n>/<m> (<k> unanswered)` alone on its line, and below it a line
+  with `enter to submit answer` or `enter to submit all`. The header must be below
+  the last person or agent marker, and the hint must be in the last lines of
+  the prompt, below its last blank line, so an older header in the history is
+  not a proof for a later guessed prompt. With both signs the
+  reply ends above the header, and the form shows only in the card. Real Codex
+  0.177.3 paints the header on one line at 36, 60 and 160 columns, for one
+  question and for two. The key hints change with the width and the state:
+  one line at 160 columns, two lines at 60 columns, four lines at 36 columns,
+  `enter to submit all` on the last of several questions, and
+  `tab or esc to clear notes | enter to submit answer` while the notes field
+  is open. The rule lives in `reader/line_format/unknown_prompt.rs`. It does
+  not cover a header that the terminal wraps, the `Queued follow-up inputs`
+  form that Codex shows outside Plan mode, or the question forms of Agy and
+  Grok. These keep the earlier behavior.
 - **Wrapped continuation rows (`reader/wrap.rs`, `CONV-74`).** Both Claude Code
   and Codex wrap long prose lines with hard newlines (`WRAPLINE = false`) and a
   2-space continuation indent rather than terminal soft wrap. Block kind is
@@ -588,12 +653,12 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
 - **Tail isolation for sync and cards (I4).** `ConversationSource::current()`
   stays the live tail document only. Composer cards, working state, and
   `ConversationPublisher` stay unchanged, and away devices receive identical
-  wire bytes whether or not older pages are loaded locally. Find counts the
-  document that the view draws (prose, code, and tool call names, arguments, and
-  output previews), on the find worker, and writes nothing to the
-  source, the worker state or the paging state; its one effect on paging is
-  holding older pages at the live bottom while the find bar is open with a
-  non-empty query.
+  wire bytes whether or not older pages are loaded locally. The Find worker
+  counts matches in the document that the view draws. It searches prose,
+  code, divider labels and the names, arguments and output previews of tool
+  calls. It writes nothing to the source, the conversation worker or the
+  paging state. At the live bottom, the view keeps older pages while the
+  find bar is open with a non-empty query.
 - **Bounded memory and top reachability (I5).** `release_outside(keep_range)`
   and `enforce_history_window(keep_range, max_older_pages)` release far older
   pages through `PagedDocument::enforce_window`. The live tail is never
@@ -753,6 +818,15 @@ variants in Conversation view:
   In the find field, `Enter` and `Down` move to the next match, and
   `Shift+Enter` and `Up` move to the previous match, keeping keyboard focus in
   the find field.
+- **Find in divider labels (`CONV-118`).** The agent program can print a
+  longer notice than the label that the reader keeps. Find uses the label
+  in `BlockBody::Divider` so that each match has text to highlight.
+  The worker and the view use the **Agent** scope for this text because
+  the agent program supplies the notice. This rule applies only to Find.
+  The divider stays out of the replies in the turn outline and the why strip.
+  The view measures the full label before it places the divider. A long
+  label can wrap in a narrow panel. Its matches must stay inside the
+  divider when Find scrolls to them and when the panel width changes.
 - **Find shows the whole match in a wide table (from the 2026-12 smoke
   round).** A table that is wider than the panel scrolls sideways. When Find
   goes to a match in a cell that is not fully in the visible part of the
@@ -996,6 +1070,18 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   show no link style and do nothing. Strip and sheet galleys cache by summary
   revision, width, zoom, theme, and font atlas epoch so hover and idle frames
   do zero text layout and request zero repaints.
+- **Sheet in a short panel (`CONV-103`).** The composer can use all the
+  space for the transcript. The sheet uses the panel body to set its height.
+  It starts below the fixed strip and ends at or above the bottom of the
+  body. The 60 % limit in `CONV-66` still applies. The panel draws the sheet
+  after the transcript and the composer. Only the sheet gets clicks and
+  wheel input in the area that it covers. If the space below the sheet
+  cannot hold the action row and its margins, hide the rest of the composer.
+  This prevents a click just outside the sheet from operating the exposed
+  edge of **Send**. The up arrow stays outside the scroll area.
+  The composer keeps its draft and gets keyboard
+  focus when the sheet closes in the active panel. A request to open
+  **Find** gives focus to **Find**.
 - **Plan, ticks, and live state (`why_strip/plan.rs`, `CONV-72`).** When
   `WhySummary::lane` is present, the closed strip adds plan progress ticks
   (`16 x 5` pt segments, radius `2.5`, gap `3`, scaled by zoom, capped at
@@ -1179,6 +1265,13 @@ them: a revision number, the new and changed blocks by ID, the removed IDs and
 the status line.
 
 - An away device draws the blocks with its own renderer. It has no reader.
+- The receiver restores each divider from the home before the shared view
+  draws it (`CONV-117`, `SYNC-163`). The view centers its label between two
+  rules. The row grows to fit a long label, so Find can highlight every
+  match on a mirrored panel just as it can at home (`CONV-118`). **Turns** lists
+  person messages. A `Conversation cleared` divider limits **Why** to the new
+  session. Without the flag, even an italic answer with these words stays
+  agent text. This preserves replies and lets older peers show the label.
 - An away device without the capability, or a home workstation without it,
   uses the terminal mirror as before.
 - The limits of the terminal mirror apply: a bounded message size, a bounded
@@ -1880,6 +1973,12 @@ contract.
 
 The feature has three levels of checks. Each requirement in
 [the conversation contract](conversation-contract.md) names its check.
+For `CONV-117`, run `cargo nextest run -p horizon-ui -- sync_conversation_divider`
+and [CV-122](../testing/procedures/conversation-view.md). The same words first
+appear as an answer and then as one centered divider before the new turn.
+A label at the byte limit wraps without truncation. The receiver tests
+in [Device Sync](device-sync.md#divider-on-a-mirrored-panel) check that the
+old request stays out of **Why** even if it is in the document.
 
 1. **Fixture tests.** The crate has recorded terminal text for each agent kind
    and the expected blocks for each file. The tests run in CI on Linux and
@@ -1908,11 +2007,27 @@ The feature has three levels of checks. Each requirement in
    (`model_change_notice_alone_does_not_start_a_conversation`,
    `model_change_notice_before_the_first_turn_is_not_a_reply`,
    `model_change_notice_after_a_turn_stays_in_the_transcript`).
+   In `tests/claude_local_actions.rs`, local controls give no turn or tool.
+   The shell call owns its output. The replies on each side keep their
+   text. A custom slash prompt stays a person message, and an exclamation
+   mark in prose gives no shell call. See `CV-119` for the panel check.
    A Codex startup tip, interruption row, compaction row and review row give
    no reply block, at each streamed update also, and the same words in a
    reply or a code block stay as text (`tests/codex_program_rows.rs`,
    `codex_wrapped_program_rows_in_tail_match_full_build`,
    `reader::line_format::codex_rows::tests`).
+   A proved Codex question form shows in the fallback card and not in the
+   reply, at a wide width, at a narrow width with wrapped key hints and with
+   the notes field open, and a prompt without the proof keeps its lines in
+   the reply
+   (`codex_question_shows_in_the_fallback_card_and_not_in_the_reply`,
+   `narrow_form_with_a_wrapped_footer_shows_once`,
+   `form_with_the_notes_field_open_shows_once`,
+   `guessed_prompt_keeps_its_lines_in_the_reply`,
+   `header_in_a_reply_without_the_submit_hint_is_no_proof`,
+   `older_header_and_hint_are_no_proof_for_a_later_guessed_prompt`,
+   `header_and_hint_above_a_guessed_prompt_in_one_reply_are_no_proof`,
+   `blank_lines_below_the_form_keep_the_proof`).
 2. **Property and limit tests.** Random text keeps its content through the
    Markdown step. Input above each limit is cut and does not stop the reader.
    A reply of 200, 400 and 1,997 lines after one marker stays a conversation
@@ -1953,6 +2068,37 @@ The feature has three levels of checks. Each requirement in
    A cross-machine run proves the `conversation-v1` capability between Linux
    and macOS
    ([the 2026-12-08 cross-machine report](../testing/reports/2026-12-08-sync-conversation-cross-machine.md)).
+
+The **WHY** sheet in a short panel (`CONV-103`)
+
+- At a height of 640 points, the sheet opens below the strip. A long list
+  scrolls inside the sheet. The strip and the transcript stay in place.
+  See `why_sheet_scrolls_inside_the_body_and_returns_focus_on_close`.
+- At the minimum height of 220 points, the sheet covers the field.
+  A click over **Send** or on its lower edge leaves the draft in the composer.
+  See `why_sheet_covers_the_composer_at_minimum_height` and
+  `a_click_in_the_why_sheet_cannot_send_the_draft`.
+- With a long draft at 200 % text size, the wheel scrolls the sheet and
+  the up arrow stays in view. Opening **Find** hands focus to the search field.
+  See `a_scrolling_draft_cannot_take_the_wheel_or_hide_the_close_control`
+  and `opening_find_from_the_why_sheet_keeps_focus_in_find`.
+- [Step CV-108](../testing/procedures/conversation-view.md) checks both
+  heights in a real window.
+
+The **Text size** menu (`CONV-104`)
+
+- `text_size_menu_fits_below_then_above_with_window_margins` checks that
+  the full menu opens below the tool and moves above it near the bottom.
+- `text_size_menu_counts_wrapped_help_at_the_exact_fit_boundary` checks
+  that one point less than the full height changes the side.
+- `short_text_size_menu_scrolls_on_the_larger_side` checks that a short
+  menu shows the current choice and lets the person scroll to other choices.
+- `text_size_menu_gets_the_click_over_the_draft` checks that a click
+  selects a size and does not reach the field below it.
+- `wheel_in_the_text_size_menu_above_the_panel_does_not_pan_the_board`
+  checks that the list moves and the tool stays in place.
+- `CV-109` in [the conversation view procedure](../testing/procedures/conversation-view.md)
+  checks all three positions in the candidate window.
 
 Option text of the cards (`CONV-98`):
 
@@ -2126,6 +2272,14 @@ and
 `app::panels::conversation_find_tests::table_pan::find_does_not_pan_table_when_match_is_already_in_view`
 prove it for a pan to the right, a pan back to the left and no pan, and
 `CV-92` proves it in the real window.
+
+For divider labels, `divider_label_is_searchable_text_of_the_agent` and
+`app::panels::conversation_find_tests::divider` check the count and highlights.
+`CV-123` checks both directions of navigation in a real window. **All** and
+**Agent** include the two labels. The other scopes show no matches.
+The part of the notice that the reader removed gives no match.
+In a narrow panel, the last match in a long review label stays above the
+next reply. The same word keeps its highlight after a width change.
 
 ## Rollout
 

@@ -380,6 +380,42 @@ that names the design.
      Result: the away device shows the same prompts and replies. No reply
      holds a row of the program.
 
+- **CV-119** Check local actions in Claude Code (`CONV-114`).
+  1. Run the reader tests.
+
+     ```sh
+     cargo nextest run --locked -p horizon-conversation --test claude_local_actions
+     ```
+
+     Result: All tests pass. A custom slash prompt stays visible. A quoted example gives no shell call.
+  2. Open a wide Claude Code panel with a stand-in program that prints these rows and waits.
+
+     ```text
+     ❯ /rename Notes
+       ⎿  Session renamed to Notes
+
+     ❯ /remote-control
+
+     ❯ Check
+
+     ● Ready
+
+     ! echo hello
+       ⎿  hello
+
+     ● Done
+     ```
+
+     Result: The **Turns** list and **WHY** show only `Check`. The replies are `Ready` and `Done`.
+  3. Open the tool run between the replies.
+     Result: One `Shell (you)` call shows `echo hello` and the output `hello`. No unnamed call appears.
+  4. Select **Terminal**.
+     Result: The terminal still shows both control commands, the shell command and their output.
+  5. Select **Conversation**.
+     Result: The panel shows the same turn and the same tool run as before.
+  6. Open the same panel on an away device.
+     Result: The away device shows the same turn, both replies, and the same `Shell (you)` call.
+
 ### 6.3 Drawing
 
 You can run the standalone gallery before full panel integration:
@@ -580,6 +616,45 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   then the **Text size** tool hides while **Cast** and **Details** stay and
   **150 %** stays applied. Hold `Ctrl` and turn the wheel over the conversation
   text: the canvas zooms and the text size of the panel stays unchanged.
+- **CV-109** Examine the **Text size** menu in a short Conversation panel.
+  1. Make the candidate window 600 points high.
+  2. Open a Conversation panel 520 points wide and 220 points high near
+     the top of the candidate window.
+  3. Type `Harbor` in the draft field.
+  4. Click **Text size** in the panel head.
+
+     Result: The full menu opens below the tool, in front of the panel.
+     The menu stays at least 8 points from each window edge.
+  5. Click the left end of the draft field outside the menu.
+
+     Result: The menu closes.
+  6. Click **Text size** again.
+
+     Result: The panel hides no part of the menu.
+  7. Click **90 %** where the row covers the draft field.
+
+     Result: The menu closes. The tool shows **90 %**. The draft
+     stays `Harbor`. The field gets no click.
+  8. Move the panel near the bottom of the candidate window.
+  9. Click **Text size**.
+
+     Result: The full menu opens above the tool.
+  10. Select **200 %**.
+  11. Move the panel until the tool is just below the middle of the window.
+  12. Click **Text size**.
+
+      Result: The full menu fits on neither side. The menu opens above
+      the tool and stops 8 points from the top edge. It shows **200 %**.
+  13. Scroll to the first choice.
+
+      Result: The menu shows **80 %**.
+  14. Scroll to the help text.
+
+      Result: Only the menu scrolls. The tool stays in place.
+  15. Press `Escape`.
+
+      Result: The menu closes. The tool still shows **200 %**.
+      The draft stays `Harbor`.
 - **CV-76** Do the checks of the session plan in the why strip:
   1. Start the candidate binary on an isolated desktop with a synthetic agent
      session.
@@ -767,6 +842,40 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   7. Set `features.conversation_why_strip` to `false` in the private settings
      store and start Horizon again.
      Result: the panel shows the `Goal` row and no why strip.
+
+- **CV-108** Examine the **WHY** sheet in a short panel (`CONV-103`).
+  1. Open a Conversation panel with a stand-in agent that shows nine short
+     person messages and their replies.
+     Result: The **WHY** strip shows the last person message.
+  2. Set the panel size to 380 points wide by 220 points high.
+  3. Type `harbor` in the composer.
+     Result: The **Send** button is active.
+  4. Click **WHY**.
+     Result: The sheet opens above the transcript and the composer.
+     The sheet stays inside the panel body. The up arrow stays in view.
+     The composer action row is out of view.
+  5. Click in the sheet at the position of the **Send** button.
+     Result: The sheet stays open. The agent gets no input.
+  6. Scroll down inside the sheet to the last message in the list.
+     Result: Only the contents of the sheet move. The up arrow stays in view.
+  7. Click the up arrow.
+     Result: The sheet closes. The composer shows `harbor`.
+  8. Without a click, type ` lights`.
+     Result: The composer shows `harbor lights`. The agent gets no input.
+  9. Click **WHY**.
+  10. Click just below the sheet at the lower edge of the **Send** button.
+      Result: The sheet closes. The draft stays in the composer.
+      The agent gets no input.
+  11. Increase the panel height to 640 points.
+  12. Click **WHY**.
+      Result: The sheet opens below the strip. The composer stays at the bottom
+      of the panel. The transcript does not move.
+  13. Scroll up inside the sheet.
+      Result: The first quote comes into view. The up arrow stays in view.
+  14. Press `Escape`.
+      Result: The sheet closes. The draft and the text cursor are in the composer.
+  15. Repeat the test at a width of 936 points.
+  16. Do the test in the dark theme and the light theme.
 
 ### 6.4 Composer
 
@@ -1405,6 +1514,47 @@ board for the run before and the run after.
   `"Conversation cleared"` shows in the live tail, the top shows
   `"No earlier messages"` while that divider is in the live tail, and
   `"Loading earlier messages…"` does not show.
+- **CV-122** Check a divider on a mirrored panel (`CONV-117`, `SYNC-163`).
+
+  Use a paired home and away desktop with the same candidate.
+  A headless home and an away window on one computer can use separate private settings and different node IDs.
+
+  1. On the home, use this stand-in script as the command of a test Claude panel.
+
+     ```sh
+     #!/bin/sh
+     stty -echo
+     printf '❯ Repeat the label\n\n● Conversation cleared\n\n'
+     read -r next
+     printf '\033[38;5;209m ▐▛███▛█   Claude Code v2.1.99\n'
+     printf '▝▜██████▀  Opus 5.5 · Claude Max\n ▝▝   ▝▝   Orchard\033[0m\n\n'
+     printf '\033[38;5;250m❯ /clear\033[0m\n\n❯ Check\n\n● Ready\n'
+     exec cat
+     ```
+
+     Result: The stand-in waits after the first answer.
+  2. On the away desktop, open **Conversation** in the mirrored panel.
+     Result: `Conversation cleared` shows as an ordinary agent answer.
+  3. Select **Terminal**.
+     Result: The terminal shows the first message and answer.
+  4. Press Enter in the terminal.
+     Result: The stand-in prints the banner, `/clear`, `Check` and `Ready`.
+  5. Select **Conversation**.
+     Result: One centered `Conversation cleared` label shows between two rules.
+     The person message `Check` and the answer `Ready` follow it in that order.
+  6. Make the panel wide enough to show **Turns**.
+     Result: **Turns** lists only `Check`.
+  7. Open the **Why** sheet.
+     Result: The sheet shows only the request `Check`.
+  8. Close the sheet and open the same board again from a new away window.
+     Result: The divider and both messages keep their order.
+
+  9. Run `cargo nextest run -p horizon-ui -- sync_conversation_divider`.
+     Result: Both tests pass. A long label wraps inside the column.
+     The view shows the whole label, including its last character.
+
+  For the checks with an older peer, use
+  [CONVO-SYNC-01](sync-conversation.md).
 
 ### 6.8 Find bar
 
@@ -1456,6 +1606,61 @@ board for the run before and the run after.
   document, worker resubmission tracks the document identity value rather than
   its memory address, so the counter, scope chips, scrollbar marks, and `Enter`
   navigation follow the new blocks.
+
+- **CV-123** Check Find in divider labels (`CONV-118`).
+
+  Use the repository root as the working directory for both panels.
+  The two commands use test data. No agent sign-in is necessary.
+  Make the first panel large enough to show both dividers with the find bar open.
+
+  1. Open a local Codex panel in **Conversation** view.
+     Use this command in place of the agent program.
+
+     ```sh
+     python3 scripts/conversation-smoke/replay_fixture.py --fixture scripts/conversation-smoke/fixtures/codex-dividers.txt --no-alt-screen
+     ```
+
+     Result: The panel shows the dividers `Conversation interrupted` and
+     `Conversation compacted` between messages.
+  2. Press `Ctrl+F` (`Cmd+F` on macOS).
+     Result: The find bar opens with **All** selected.
+  3. Type `Conversation` in the find field.
+     Result: Find highlights both labels. The counter shows `1 of 2`.
+  4. Press `Enter`.
+     Result: The current match moves to `Conversation compacted`. The counter shows `2 of 2`.
+  5. Press `Shift+Enter`.
+     Result: The current match moves back to `Conversation interrupted`.
+  6. Select **Agent**.
+     Result: Both labels keep their highlights. The counter shows `1 of 2`.
+  7. Select each of the other three scopes in turn.
+     - **You**
+     - **Code**
+     - **Tools**
+
+     Result: Each scope shows `No matches`. Neither label has a highlight.
+  8. Select **All**.
+     Result: Both labels have a highlight again.
+  9. Replace the query with `differently`.
+     Result: The counter shows `No matches`. Only the original terminal row contains this word.
+  10. Press `Escape`.
+      Result: The find bar closes. Both dividers stay in place between the messages.
+  11. Open a second local Codex panel in **Conversation** view.
+      Use this command in place of the agent program.
+
+      ```sh
+      python3 scripts/conversation-smoke/replay_fixture.py --fixture scripts/conversation-smoke/fixtures/codex-review-divider.txt --no-alt-screen
+      ```
+
+      Result: A long divider label starts with `Code review started`.
+  12. Set the panel width to 460 pt.
+      Result: The label wraps between the two replies.
+  13. Press `Ctrl+F` (`Cmd+F` on macOS).
+  14. Type `marina` in the find field.
+      Result: Find highlights the word near the end of the label.
+      The label and the highlight do not cover either reply.
+  15. Increase the panel width to 936 pt.
+      Result: The label has fewer lines. The highlight stays on `marina`.
+
 - **CV-95** Examine fenced and syntax-colored code blocks from first line to
   last line (`CONV-91`):
   1. Run
@@ -1593,6 +1798,33 @@ board for the run before and the run after.
   with the draft. Do the fallback again with an empty field that has keyboard
   focus and no key. Result: the panel shows the terminal only, and the next
   keys go to the agent. Do the first part on an away panel. Result: the same.
+- **CV-124** Start Codex in a Conversation view panel. Press `Shift+Tab`
+  until the footer shows `Plan mode`. Send
+  `Plan a label for notes.txt. Ask via request_user_input: Sand or Rock. One-line plan. No files or shell.`
+  and wait for the question. Result: the question, its options and its key
+  hints show one time, in the **Unrecognized prompt** card, and the reply
+  above the card does not show them. Press `Ctrl+F` and search for
+  `unanswered`. Result: Find reports no match in an agent message. Click
+  **Open terminal view**. Result: the terminal shows one question. Do the
+  task again with the panel at a narrow width, where the key hints fill two
+  or more lines, and with a prompt that asks two questions in one call.
+  Result: each question shows one time. Known limits: outside Plan mode
+  Codex shows the question as `Queued follow-up inputs`, a different form,
+  which this step does not cover, and a header that the terminal wraps keeps the earlier
+  behavior (the lines show in the reply and in the card).
+- **CV-113** Make an empty project directory and put a Claude Code settings
+  file in it with a `UserPromptSubmit` hook and a `Stop` hook. Each hook
+  writes one line of text to standard error and exits with status 1. Start
+  Claude Code in that directory in a Conversation view panel that is 60
+  columns wide. Send `Answer with the single word Ready.` and wait for the
+  reply. Type `/tide` and press `Enter`. Send
+  `Answer with the single word Next.` and wait for the reply. Result: the
+  view shows two person messages and two agent messages, each with only its
+  own words. No message shows a hook name, the hook text or
+  `Unknown command`. The outline has two rows, and the why strip shows the
+  second prompt only. Switch to the Terminal view. Result: the terminal
+  shows the hook notices and the unknown command notice. Do the task again
+  on a mirror panel of an away device. Result: the same blocks show.
 - **CV-127** Start an agent program in a Conversation view panel. Send
   `In three sentences of two lines each, say what the files notes.txt and todo.txt are for. Write each file name as inline code. Then show a shell example of three lines in a fenced block, and one sentence below it.`
   Result: the sentences show as normal text with the file names as inline

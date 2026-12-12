@@ -23,6 +23,9 @@ pub enum FindRole {
 }
 
 impl FindRole {
+    /// The worker and the renderer group program notices with agent text for Find only.
+    pub const DIVIDER_LABEL: Self = Self::Agent;
+
     /// Fixed array index for this role in `by_role` tables.
     #[must_use]
     pub const fn index(self) -> usize {
@@ -139,7 +142,8 @@ pub fn block_lines(block: &Block, lane_rows: bool, out: &mut BlockLines) {
                 }
             }
         }
-        BlockBody::Question(_) | BlockBody::Divider(_) => {}
+        BlockBody::Divider(label) => push_split_lines(label, FindRole::DIVIDER_LABEL, out),
+        BlockBody::Question(_) => {}
     }
 }
 

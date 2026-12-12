@@ -476,22 +476,14 @@
         "",
         "",
         "",
-        " Settings dialog dismissed",
-        "",
-        "∷ Unknown command: /Run. Did you mean /run?",
-        "",
-        "∷ Args from unknown skill: the bash command: echo \"low tide\" > scratch.txt"
+        " Settings dialog dismissed"
       ],
       "rawLines": [
         "\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m \u001b[39mModel 'haiku/status/modelhaiku' not found",
         "",
         "",
         "",
-        "\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m \u001b[39mSettings dialog dismissed",
-        "",
-        "\u001b[38;2;255;193;7m∷\u001b[39m \u001b[3m\u001b[38;2;153;153;153mUnknown\u001b[0m \u001b[3m\u001b[38;2;153;153;153mcommand:\u001b[0m \u001b[3m\u001b[38;2;153;153;153m/Run.\u001b[0m \u001b[3m\u001b[38;2;153;153;153mDid\u001b[0m \u001b[3m\u001b[38;2;153;153;153myou\u001b[0m \u001b[3m\u001b[38;2;153;153;153mmean\u001b[0m \u001b[3m\u001b[38;2;153;153;153m/run?\u001b[0m",
-        "",
-        "\u001b[38;2;255;193;7m∷\u001b[39m \u001b[3m\u001b[38;2;153;153;153mArgs\u001b[0m \u001b[3m\u001b[38;2;153;153;153mfrom\u001b[0m \u001b[3m\u001b[38;2;153;153;153munknown\u001b[0m \u001b[3m\u001b[38;2;153;153;153mskill:\u001b[0m \u001b[3m\u001b[38;2;153;153;153mthe\u001b[0m \u001b[3m\u001b[38;2;153;153;153mbash\u001b[0m \u001b[3m\u001b[38;2;153;153;153mcommand:\u001b[0m \u001b[3m\u001b[38;2;153;153;153mecho\u001b[0m \u001b[3m\u001b[38;2;153;153;153m\"low\u001b[0m \u001b[3m\u001b[38;2;153;153;153mtide\"\u001b[0m \u001b[3m\u001b[38;2;153;153;153m>\u001b[0m \u001b[3m\u001b[38;2;153;153;153mscratch.txt\u001b[0m"
+        "\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m \u001b[39mSettings dialog dismissed"
       ]
     },
     {
