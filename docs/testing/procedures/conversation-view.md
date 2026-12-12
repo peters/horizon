@@ -252,6 +252,15 @@ that names the design.
      view and in the Horizon composer, and the working draft in Terminal view
      never create a false turn or switch views; each submitted prompt appears
      once in full after `Enter`.
+  8. Run `cargo nextest run --locked -p horizon-conversation --test codex_model_notice`.
+     Result: all 3 tests pass.
+  9. Open a new Codex panel as in step 2. Do not type a prompt. Press
+     `Shift+Tab` one time and wait until Codex shows the line
+     `Model changed to` with the new model.
+     Result: the panel stays in Terminal view with `No conversation yet`.
+  10. Send one short prompt and wait for the reply.
+      Result: the panel changes to Conversation view. The first item is the
+      prompt. The line `Model changed to` is not in Conversation view.
 - **CV-78** Check that hard-newlined wrapped continuation rows stay in their
   parent block whatever leading markers land first, while real Markdown tables,
   lists, quotes, and headings keep their blocks (`CONV-74`):
@@ -518,6 +527,13 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-26** Select text from one block into the next and copy it. Click
   **Copy** on a code block. Result: the clipboard has the selected text, then
   the code only.
+  Click the empty composer field. Then, without a click in the transcript,
+  drag across two paragraphs of an agent answer and press the copy shortcut
+  (`Ctrl+C` on Linux, `Command+C` on macOS). Result: the clipboard has the
+  selected text and the agent gets no key. Click the empty composer field
+  again, so that no text is selected, and press `Ctrl+C`. Result: the agent
+  gets the interrupt key. Do the same steps on an away panel. Result: the
+  same.
 - **CV-27** Click an `https` link. Result: it opens. Make the agent print a
   `file:` link and a `javascript:` link. Result: they are plain text.
 - **CV-27a** Display a colored OSC 8 `https` link inside parentheses, for
@@ -531,6 +547,14 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   **Light** under **Theme**, click **Save**, and close **Settings**. Switch
   back to **Dark** the same way. Result: each conversation line in each visible
   panel stays readable after each switch, with no wrong or missing glyphs.
+  Known limit: use text that the bundled fonts have for this step (Latin,
+  Greek, Cyrillic, Chinese, Japanese or Korean). Hebrew letters, Arabic
+  letters and some emoji show as empty boxes in the two views and at each
+  text size, because the fonts of Horizon do not have them and Horizon does
+  not shape right-to-left text. Other emoji show as symbols in one color.
+  This is not a failure of the step. See
+  [the platform support](../../platform-support.md#panels-and-the-board),
+  note 4.
 - **CV-66** Do the checks of the why summary. Run
   `cargo nextest run --locked -p horizon-conversation -- why lane`,
   `cargo nextest run --locked -p horizon-conversation --test lane_reader`, and
@@ -729,7 +753,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   than 1 second, and after 10 seconds the panel with the 9 files shows the
   inline message `cannot read attachment`.
 - **CV-33** Send `What is in these files?` with the three files. Result: the
-  agent reads each file.
+  agent reads each file. On an away mirror panel, each tile first shows the
+  progress of its upload to the home and **Send** waits for it. Result: the
+  agent on the home reads each file from a path on the home, and the
+  Terminal view shows no path of the away desktop
+  ([FDROP-07](sync-mirror-file-drop.md)).
 - **CV-34** Type `/`. Result: the command list of the agent opens. Choose one
   command. Result: the agent gets it.
 - **CV-35** Run this procedure in Claude Code and in Codex, in dark and light themes:
@@ -848,6 +876,20 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   is multi-select. Result: a read-only card with **Open terminal view** shows,
   the card has no option buttons, and the tab bar does not leak into the
   person bubble.
+- **CV-39j** Set the panel width to 380 points, then to 520 points. For each
+  width, show a permission prompt whose second option names a long scope (for
+  example `Yes, and don't ask again for commands that read files in
+  /home/demo/tide-pool-survey from this project`), and a question whose
+  options have descriptions of more than one line. Do the step at text size
+  Auto and at 200 %, in the dark theme and the light theme.
+  Result: each option label and each description shows its full text, the same
+  words as in Terminal view. The text wraps inside its option. No text is cut,
+  ends in an ellipsis, goes below a key badge or goes out of the card. The key
+  badge is level with the first line of the label. Click the second line of
+  the wrapped permission option. Result: that option runs.
+  At a panel height of 640 points and a width of 380 points, the full card
+  and the action row with **Send** are visible, and the message list is
+  shorter.
 - **CV-39b** For offline composer smoke without signed-in agent accounts, run
   the candidate binary in an isolated desktop with a synthetic agent script on
   `PATH` that enables bracketed paste and logs every received byte with a
@@ -971,10 +1013,16 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   file exists, then create that PNG on disk and trigger a document update (or
   wait 2 to 30 seconds on an active frame). Also test a refused path outside
   allowed sources. Run this task in dark and light themes. Result: the missing
-  path first shows `Image unavailable` without **Open**. After creation, the
-  picture loads off the UI thread, replaces `Image unavailable` at the correct
-  aspect ratio with its dimensions and **Open**, and the text below does not
-  jump. The refused path stays on `Image unavailable` and does not re-check.
+  path first shows `Image unavailable` without **Open**, in a box that has the
+  same height as the loading placeholder. After creation, the picture loads
+  off the UI thread, replaces `Image unavailable` in the same box at the
+  correct aspect ratio with its dimensions and **Open**, and the text below
+  does not jump. Record the screen Y coordinate of the text line below the
+  picture in each state (loading, `Image unavailable`, picture). The
+  coordinate must be the same in each state. Then scroll the picture fully out
+  of view and back. Result: the picture has the box of its size, and the lines
+  that were in view while it was out of view did not move. The refused path
+  stays on `Image unavailable` and does not re-check.
 - **CV-41** Scroll a conversation with 30 images. Result: no frame above the
   frame budget in the trace, and the texture memory stays below the budget.
 - **CV-42** Ask the agent to name a file of a kind without a drawer. Result: a
@@ -1048,7 +1096,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      transient retries (`home is busy`), refused backend submit (`request
      refused`), home without `conversation-pictures-v1` (`home does not send
      pictures`), and unready stream (`stream not ready`).
-     Result: each card renders as a compact failed row with its typed reason
+     Result: each card shows its typed reason in the reserved box of the picture
      (never a bare static placeholder), requests zero repaints at rest, and is
      replaced when a later request succeeds (new stream or scroll back into
      view).
@@ -1079,18 +1127,20 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   5. On a local panel, show a picture with a name of 120 characters whose file
      is not a valid picture (`DecodeError`). Set the panel width to
      approximately 380 pt.
-     Result: the failed row is fully in the panel. The name is on one line and
-     ends with an ellipsis. The text `Could not decode image` and **Open** are
-     fully in the card, in that sequence after the name.
+     Result: the failed card is fully in the panel and has the height of the
+     loading placeholder. The text `Could not decode image` is in the middle of
+     the card. In the caption bar, the name is on one line and ends with an
+     ellipsis, and **Open** is fully in the card after the name.
   6. On a local panel, write only the first half of a PNG file, and show it as
      a picture. Do not change the document and let the time advance.
      Result: the failed row shows `Could not decode image`. The cache sends no
      new request and requests zero repaints at rest.
      Then write the complete file and let the document revision advance one
      time (for example with a new reply).
-     Result: the picture replaces the failed row. A file that stays corrupt
-     gets at most one request for each new revision, within the per-picture
-     rate limit, and keeps the failed row with no change of the layout.
+     Result: the picture replaces the failure text in the same box. A file
+     that stays corrupt gets at most one request for each new revision, within
+     the per-picture rate limit, and keeps the failed card with no change of
+     the layout.
 
 ### 6.6 Performance
 
@@ -1170,7 +1220,10 @@ board for the run before and the run after.
   head. Type `hash`. Press `Enter` through all matches and `Shift+Enter` back.
   Click the `Code` chip, toggle `Aa`, and resize the panel to 476 pt and 380 pt
   width. Scroll away from the current match with the mouse wheel, then jump to
-  a match at column 300 of a long code line. Result: the bar spans edge to edge
+  a match at column 300 of a long code line. Then, with a table of 12 columns
+  that is wider than the panel, find a word that is only in the last column,
+  then a word that is only in the first column, then a word in a column that
+  is in view. Result: the bar spans edge to edge
   inside the panel outline (the same horizontal extent as the why strip), sits
   flush under the panel head (or under the why strip when present) at 48 pt
   height (84 pt in two rows when view width is below 620 pt), aligns the search
@@ -1180,7 +1233,10 @@ board for the run before and the run after.
   frame of the key press, the counter shows `N of M` (or `No matches` for
   `zebra`), `Enter` and `Shift+Enter` wrap around and scroll to each match,
   scrolling away stays put, and the long code line scrolls sideways without
-  moving the conversation vertically. When older history is unloaded on a local
+  moving the conversation vertically. The wide table pans to the right until
+  the whole match in the last column is in view with a margin at the right
+  edge, pans back to the left for the match in the first column, and does not
+  move for the match that is in view. When older history is unloaded on a local
   panel, the bar shows "Older messages are not searched" when it fits after the
   chips, "Older not searched" when only the short form fits (for example at
   540 pt with three-digit counts), and nothing when neither fits, without
@@ -1211,6 +1267,9 @@ board for the run before and the run after.
   1. Run
      `cargo nextest run --locked -p horizon-conversation --test code_fence_first_line`.
      Result: all 13 tests pass.
+     Then run
+     `cargo nextest run --locked -p horizon-conversation --test code_run_first_line_blank`.
+     Result: all 3 tests pass.
   2. Start the candidate binary on an isolated desktop with a private home and
      an agent session in the synthetic `tide-pool` folder.
   3. Ask the agent for code blocks covering:
@@ -1219,7 +1278,9 @@ board for the run before and the run after.
      - a `//` comment first line in Rust,
      - a `#` comment first line in Python and a multi-line call ending with a
        lone `)`,
-     - a blank first line in Rust and a Lua function ending with `end`.
+     - a blank first line in Rust and a Lua function ending with `end`,
+     - a Python example after a sentence, with the lines `import math`, a blank
+       line, `def tide(t):` and an indented `return math.sin(t)`.
      Result: every line from the first line through the closing line renders
      inside its one code card during streaming and after the reply ends, and
      the prose paragraph after the blank line renders below the card.
@@ -1227,7 +1288,10 @@ board for the run before and the run after.
      **Conversation** view.
      Result: every first line, interior blank line, and closing line stays
      inside its code card.
-  5. Close Horizon normally and start Horizon again on the same session.
+  5. Click **Copy** on the Python code card and paste into the empty composer.
+     Do not send. Result: the pasted text starts with `import math`, has the
+     blank line, and ends with `return math.sin(t)`.
+  6. Close Horizon normally and start Horizon again on the same session.
      Result: every code card stays complete from first line to last line in the
      restored view.
 
@@ -1292,6 +1356,23 @@ board for the run before and the run after.
   out prose or shifting the reading position. Open the why sheet and click
   `Go to the message`. Result: the message stops with the same small gap below
   the why strip.
+- **CV-106** Set `features.keep_agents_through_restart` to `true` in the
+  private settings store and start Horizon with a saved session, as in
+  [the agent kept through a restart procedure](agent-kept-through-restart.md).
+  Open a Conversation view panel with a stand-in session of at least 30
+  messages. Scroll up until a message in the middle of the conversation is at
+  the top of the view, with a part of it above the top. Record the message and
+  the part that shows. Close Horizon with the window close button and start it
+  again with the same private state. Result: the panel shows the same message
+  at the top with the same part above the top, **Jump to live** shows, and the
+  view does not move when the agent writes a new message. Click
+  **Jump to live**, close Horizon and start it again. Result: the panel opens
+  at the live tail. Scroll up again, set
+  `features.keep_agents_through_restart` to `false`, close Horizon and start
+  it again. Result: the agent program is new and the panel opens at the live
+  tail. Known limits: a message on an older page that is not loaded after the
+  restart is not restored (the panel opens at the live tail), and text in the
+  composer that was not sent is not kept through a restart.
 
 ## 7. Pass criteria
 

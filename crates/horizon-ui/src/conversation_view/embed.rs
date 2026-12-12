@@ -1,5 +1,5 @@
 //! Painters for [`horizon_conversation::Embed`] blocks: decoded images,
-//! reserved placeholders, compact failure states, and unknown-kind chips.
+//! reserved placeholders, failure states in the reserved box, and unknown-kind chips.
 
 use std::time::Duration;
 
@@ -19,7 +19,7 @@ use super::embed_download::format_byte_size;
 use super::style::{self, ConversationMetrics};
 use super::why_strip::single_line_elide_job;
 use super::{ConversationAction, EmbedPainter, exact_clicked, exact_hovered};
-use crate::mono_text::{paint_mono_galley, paint_mono_label};
+use crate::mono_text::paint_mono_galley;
 
 /// Maximum number of characters shown for an embed file name or fallback label.
 pub const MAX_EMBED_DISPLAY_TEXT_CHARS: usize = 120;
@@ -150,14 +150,40 @@ pub enum ImageEmbedPaintState {
         byte_len: Option<u64>,
         visual: PlaceholderVisual,
     },
-    /// Pixels are uploaded to GPU texture `texture_id`.
+    /// Pixels are uploaded to GPU texture `texture_id`. With `standard_box`, the row keeps
+    /// the standard box that it showed before the size was known, and the picture is fitted
+    /// into that box.
     Ready {
         texture_id: TextureId,
         file_size: [u32; 2],
         byte_len: Option<u64>,
+        standard_box: bool,
     },
-    /// Resolution or decoding failed; draw a compact text status row.
-    Failed(ImageLoadFailure),
+    /// Resolution or decoding failed; draw the failure text in the reserved box. `box_size`
+    /// is the size that reserves the box, or `None` for the standard box.
+    Failed {
+        failure: ImageLoadFailure,
+        box_size: Option<[u32; 2]>,
+    },
+}
+
+impl ImageEmbedPaintState {
+    /// The size that reserves the box of the row, or `None` for the standard box. This is the
+    /// one rule for the height of a picture row in each state.
+    #[must_use]
+    pub fn box_size(self, embed: &Embed) -> Option<[u32; 2]> {
+        match self {
+            Self::Placeholder { known_size, .. }
+            | Self::Failed {
+                box_size: known_size, ..
+            } => known_size.or_else(|| valid_picture_dims(embed.width, embed.height)),
+            Self::Ready {
+                file_size,
+                standard_box,
+                ..
+            } => (!standard_box).then_some(file_size),
+        }
+    }
 }
 
 /// Result of painting an [`EmbedKind::Image`] block, including whether its body
@@ -166,6 +192,8 @@ pub enum ImageEmbedPaintState {
 pub struct ImageEmbedPaintOutput {
     pub action: Option<ConversationAction>,
     pub body_visible: bool,
+    /// Whether a part of the row (body, caption or border) is in the clip rectangle.
+    pub row_visible: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -190,12 +218,29 @@ fn image_embed_vertical_heights(raw_body_h: f32, zoom: f32) -> (f32, f32, f32) {
     (body_height, caption_height, total_height)
 }
 
+/// Layout of a picture row. `box_size` reserves the body (`None` gives the standard box).
+/// `picture_size` is the size of the picture that is drawn in the body: a picture in the
+/// standard box keeps its aspect ratio and is not made larger.
 #[must_use]
-fn image_embed_layout(dims: Option<[u32; 2]>, max_width: f32, metrics: &ConversationMetrics) -> ImageEmbedLayout {
+fn image_embed_layout(
+    box_size: Option<[u32; 2]>,
+    picture_size: Option<[u32; 2]>,
+    max_width: f32,
+    metrics: &ConversationMetrics,
+) -> ImageEmbedLayout {
     let inner_width = embed_inner_width(max_width);
-    let (w, h) = dims.map_or((0, 0), |[w, h]| (w, h));
-    let (raw_body_h, fitted_size) = metrics.embed_image_box_size(w, h, inner_width);
+    let (w, h) = box_size.map_or((0, 0), |[w, h]| (w, h));
+    let (raw_body_h, natural_fit) = metrics.embed_image_box_size(w, h, inner_width);
     let (body_height, caption_height, _) = image_embed_vertical_heights(raw_body_h, metrics.zoom);
+    let fitted_size = match (box_size, picture_size) {
+        (None, Some([pw, ph])) if pw > 0 && ph > 0 => {
+            #[allow(clippy::cast_precision_loss)]
+            let (pw, ph) = (pw as f32, ph as f32);
+            let scale = (inner_width / pw).min(body_height / ph).min(1.0);
+            Vec2::new((pw * scale).max(1.0), (ph * scale).max(1.0))
+        }
+        _ => natural_fit,
+    };
     ImageEmbedLayout {
         inner_width,
         body_height,
@@ -204,8 +249,8 @@ fn image_embed_layout(dims: Option<[u32; 2]>, max_width: f32, metrics: &Conversa
     }
 }
 
-/// Exact total rendered height of a non-failed [`EmbedKind::Image`] block for
-/// `dims` inside `max_width`, shared by `virtual_list/estimate.rs`,
+/// Exact total rendered height of an [`EmbedKind::Image`] block in each state for the box
+/// size `dims` inside `max_width`, shared by `virtual_list/estimate.rs`,
 /// [`measure_image_embed_height`], and [`paint_image_embed`].
 #[must_use]
 pub fn image_embed_total_height(dims: Option<[u32; 2]>, max_width: f32, metrics: &ConversationMetrics) -> f32 {
@@ -270,45 +315,17 @@ pub fn measure_default_embed_placeholder_height(
 
 /// Pure read-only measurement of an [`EmbedKind::Image`] block's rendered height
 /// for `state`, matching [`paint_image_embed`] without mutating any embed cache.
+/// The height comes only from [`ImageEmbedPaintState::box_size`], thus a change of
+/// state with the same box size does not change the height.
 #[must_use]
 pub fn measure_image_embed_height(
-    ui: &mut Ui,
+    _ui: &mut Ui,
     embed: &Embed,
     max_width: f32,
     metrics: &ConversationMetrics,
     state: ImageEmbedPaintState,
 ) -> f32 {
-    match state {
-        ImageEmbedPaintState::Placeholder { known_size, .. } => {
-            let dims = known_size.or_else(|| valid_picture_dims(embed.width, embed.height));
-            image_embed_total_height(dims, max_width, metrics)
-        }
-        ImageEmbedPaintState::Ready { file_size, .. } => image_embed_total_height(Some(file_size), max_width, metrics),
-        ImageEmbedPaintState::Failed(failure) => {
-            let mut child = Ui::new(
-                ui.ctx().clone(),
-                egui::Id::unique(("conv_embed_measure_fail", embed.asset.as_str())),
-                egui::UiBuilder::new()
-                    .layer_id(ui.layer_id())
-                    .style(std::sync::Arc::clone(ui.style()))
-                    .max_rect(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(max_width, 1000.0)))
-                    .layout(Layout::top_down(Align::Min))
-                    .sizing_pass()
-                    .invisible(),
-            );
-            child.set_clip_rect(Rect::NOTHING);
-            let _ = paint_failed_embed(
-                &mut child,
-                BlockId(0),
-                embed,
-                failure,
-                max_width,
-                metrics,
-                EmbedOpenPolicy::Local,
-            );
-            child.min_rect().height()
-        }
-    }
+    image_embed_total_height(state.box_size(embed), max_width, metrics)
 }
 
 /// Pure read-only measurement of an [`EmbedKind::Other`] block's rendered height,
@@ -389,7 +406,7 @@ pub fn paint_image_embed_with_visibility(
 ) -> ImageEmbedPaintOutput {
     let default_visual = match state {
         ImageEmbedPaintState::Placeholder { visual, .. } => visual,
-        ImageEmbedPaintState::Ready { .. } | ImageEmbedPaintState::Failed(_) => PlaceholderVisual::Static,
+        ImageEmbedPaintState::Ready { .. } | ImageEmbedPaintState::Failed { .. } => PlaceholderVisual::Static,
     };
     paint_image_embed_with_on_visible(ui, block_id, embed, max_width, metrics, state, || default_visual)
 }
@@ -407,7 +424,7 @@ pub fn paint_image_embed_with_policy(
 ) -> Option<ConversationAction> {
     let default_visual = match state {
         ImageEmbedPaintState::Placeholder { visual, .. } => visual,
-        ImageEmbedPaintState::Ready { .. } | ImageEmbedPaintState::Failed(_) => PlaceholderVisual::Static,
+        ImageEmbedPaintState::Ready { .. } | ImageEmbedPaintState::Failed { .. } => PlaceholderVisual::Static,
     };
     paint_image_embed_with_on_visible_and_policy(ui, block_id, embed, max_width, metrics, state, open_policy, || {
         default_visual
@@ -453,32 +470,23 @@ pub fn paint_image_embed_with_on_visible_and_policy(
     open_policy: EmbedOpenPolicy,
     resolve_visible_visual: impl FnOnce() -> PlaceholderVisual,
 ) -> ImageEmbedPaintOutput {
-    if let ImageEmbedPaintState::Failed(failure) = state {
-        return ImageEmbedPaintOutput {
-            action: paint_failed_embed(ui, block_id, embed, failure, max_width, metrics, open_policy),
-            body_visible: false,
-        };
-    }
-
     let mut action = None;
     let mut body_visible = false;
     let mut resolve_visible_visual = Some(resolve_visible_visual);
-    let (dims, byte_len, texture) = match state {
-        ImageEmbedPaintState::Placeholder {
-            known_size, byte_len, ..
-        } => {
-            let d = known_size.or_else(|| valid_picture_dims(embed.width, embed.height));
-            (d, byte_len, None)
-        }
+    let box_size = state.box_size(embed);
+    let (dims, byte_len, texture, failure) = match state {
+        ImageEmbedPaintState::Placeholder { byte_len, .. } => (box_size, byte_len, None, None),
         ImageEmbedPaintState::Ready {
             texture_id,
             file_size,
             byte_len,
-        } => (Some(file_size), byte_len, Some(texture_id)),
-        ImageEmbedPaintState::Failed(_) => unreachable!(),
+            ..
+        } => (Some(file_size), byte_len, Some(texture_id), None),
+        ImageEmbedPaintState::Failed { failure, .. } => (None, None, None, Some(failure)),
     };
+    let caption_open = failure.is_none_or(ImageLoadFailure::allows_open).then_some(open_policy);
 
-    let layout = image_embed_layout(dims, max_width, metrics);
+    let layout = image_embed_layout(box_size, dims, max_width, metrics);
     let card_r = style::scale_u8(EMBED_CARD_RADIUS, metrics.zoom);
     let radius = CornerRadius::same(card_r);
     let frame = Frame::new()
@@ -487,7 +495,7 @@ pub fn paint_image_embed_with_on_visible_and_policy(
         .corner_radius(radius)
         .inner_margin(Margin::ZERO);
 
-    frame.show(ui, |ui| {
+    let row = frame.show(ui, |ui| {
         ui.set_width(layout.inner_width);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
 
@@ -508,22 +516,18 @@ pub fn paint_image_embed_with_on_visible_and_policy(
                     });
                 }
             }
-            let img_rect = Rect::from_center_size(body_rect.center(), layout.fitted_size);
-            let top_radius = if (img_rect.width() - body_rect.width()).abs() <= 1.5
-                && (img_rect.height() - body_rect.height()).abs() <= 1.5
-            {
-                CornerRadius {
-                    nw: card_r,
-                    ne: card_r,
-                    sw: 0,
-                    se: 0,
-                }
-            } else {
-                CornerRadius::ZERO
-            };
-            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            ui.painter()
-                .add(RectShape::filled(img_rect, top_radius, Color32::WHITE).with_texture(texture_id, uv));
+            paint_picture_body(ui, body_rect, layout.fitted_size, card_r, texture_id);
+        } else if let Some(failure) = failure {
+            if body_visible {
+                paint_centered_placeholder_caption(
+                    ui,
+                    body_rect,
+                    embed_failure_label(failure).to_owned(),
+                    12.5 * metrics.zoom,
+                    layout.inner_width,
+                    metrics,
+                );
+            }
         } else if body_visible {
             let placeholder_visual = resolve_visible_visual
                 .take()
@@ -549,13 +553,39 @@ pub fn paint_image_embed_with_on_visible_and_policy(
             layout.inner_width,
             layout.caption_height,
             metrics,
-            open_policy,
+            caption_open,
         ) {
             action = Some(cap_action);
         }
     });
+    let row_visible = ui.is_rect_visible(row.response.rect);
 
-    ImageEmbedPaintOutput { action, body_visible }
+    ImageEmbedPaintOutput {
+        action,
+        body_visible,
+        row_visible,
+    }
+}
+
+/// Paint the picture in the middle of the body. A picture that fills the body gets the round
+/// top corners of the card.
+fn paint_picture_body(ui: &Ui, body_rect: Rect, fitted_size: Vec2, card_r: u8, texture_id: TextureId) {
+    let img_rect = Rect::from_center_size(body_rect.center(), fitted_size);
+    let fills_body =
+        (img_rect.width() - body_rect.width()).abs() <= 1.5 && (img_rect.height() - body_rect.height()).abs() <= 1.5;
+    let top_radius = if fills_body {
+        CornerRadius {
+            nw: card_r,
+            ne: card_r,
+            sw: 0,
+            se: 0,
+        }
+    } else {
+        CornerRadius::ZERO
+    };
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    ui.painter()
+        .add(RectShape::filled(img_rect, top_radius, Color32::WHITE).with_texture(texture_id, uv));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -634,7 +664,7 @@ fn paint_image_caption_bar(
     inner_width: f32,
     cap_h: f32,
     metrics: &ConversationMetrics,
-    open_policy: EmbedOpenPolicy,
+    open: Option<EmbedOpenPolicy>,
 ) -> Option<ConversationAction> {
     let mut action = None;
     let (cap_rect, _) = ui.allocate_exact_size(Vec2::new(inner_width, cap_h), Sense::empty());
@@ -662,58 +692,21 @@ fn paint_image_caption_bar(
             .max_rect(cap_inner)
             .layout(Layout::left_to_right(Align::Center)),
     );
-    let _ = paint_mono_label(
-        &mut cap_ui,
-        meta,
-        FontId::monospace(10.5 * metrics.zoom),
-        theme::FG_SOFT(),
-    );
+    // **Open** takes its width first, so that a long name cannot push it out of the card.
+    let font = FontId::monospace(10.5 * metrics.zoom);
     cap_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if embed_open_button(ui, FontId::monospace(10.5 * metrics.zoom), open_policy) {
+        if let Some(open_policy) = open
+            && embed_open_button(ui, font.clone(), open_policy)
+        {
             action = Some(ConversationAction::EmbedOpenRequested {
                 block_id,
                 asset: embed.asset.clone(),
             });
         }
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            paint_elided_mono_label(ui, &meta, ui.available_width(), &font, theme::FG_SOFT());
+        });
     });
-    action
-}
-
-fn paint_failed_embed(
-    ui: &mut Ui,
-    block_id: BlockId,
-    embed: &Embed,
-    failure: ImageLoadFailure,
-    max_width: f32,
-    metrics: &ConversationMetrics,
-    open_policy: EmbedOpenPolicy,
-) -> Option<ConversationAction> {
-    let mut action = None;
-    let inner_width = (max_width - 2.0).max(40.0);
-    let pad_x = super::style::scale_i8(12.0, metrics.zoom);
-    let pad_y = super::style::scale_i8(8.0, metrics.zoom);
-    let content_w = (inner_width - f32::from(pad_x) * 2.0).max(40.0);
-
-    let frame = Frame::new()
-        .fill(theme::BG_ELEVATED())
-        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
-        .corner_radius(metrics.block_corner_radius())
-        .inner_margin(Margin::symmetric(pad_x, pad_y));
-
-    frame.show(ui, |ui| {
-        ui.set_width(content_w);
-        let file_name =
-            sanitize_embed_display_text(embed_file_name(embed.asset.as_str()), MAX_EMBED_DISPLAY_TEXT_CHARS);
-        let note = format!(" · {}", embed_failure_label(failure));
-        let open = failure.allows_open().then_some(open_policy);
-        if paint_embed_name_row(ui, &file_name, Some(&note), open, 11.5 * metrics.zoom) {
-            action = Some(ConversationAction::EmbedOpenRequested {
-                block_id,
-                asset: embed.asset.clone(),
-            });
-        }
-    });
-
     action
 }
 
@@ -880,7 +873,7 @@ impl EmbedPainter for PlaceholderEmbedPainter {
 
 /// Embed painter for a mirrored panel whose picture requests cannot run yet
 /// (for example an older home without `conversation-pictures-v1` or an unready
-/// remote stream). Paints image embeds as a compact failed row with the typed
+/// remote stream). Paints image embeds as the reserved box with the typed
 /// reason instead of a bare resting placeholder.
 #[derive(Clone, Copy, Debug)]
 pub struct UnavailableEmbedPainter {
@@ -904,9 +897,16 @@ impl EmbedPainter for UnavailableEmbedPainter {
         metrics: &ConversationMetrics,
     ) -> Option<f32> {
         let height = match &embed.kind {
-            EmbedKind::Image => {
-                measure_image_embed_height(ui, embed, max_width, metrics, ImageEmbedPaintState::Failed(self.reason))
-            }
+            EmbedKind::Image => measure_image_embed_height(
+                ui,
+                embed,
+                max_width,
+                metrics,
+                ImageEmbedPaintState::Failed {
+                    failure: self.reason,
+                    box_size: None,
+                },
+            ),
             EmbedKind::Other(kind_name) => measure_unknown_embed_height(ui, embed, kind_name, max_width, metrics),
         };
         Some(height)
@@ -927,7 +927,10 @@ impl EmbedPainter for UnavailableEmbedPainter {
                 embed,
                 max_width,
                 metrics,
-                ImageEmbedPaintState::Failed(self.reason),
+                ImageEmbedPaintState::Failed {
+                    failure: self.reason,
+                    box_size: None,
+                },
                 self.open_policy,
             ),
             EmbedKind::Other(kind_name) => {

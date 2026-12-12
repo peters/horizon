@@ -190,8 +190,21 @@ fn local_claude_done_with_background_shell_is_idle_has_no_refusal_and_accepts_se
     );
 }
 
-#[test]
-fn away_panel_done_with_background_shell_derives_idle_from_remote_doc_and_sends() {
+/// A home application with one Claude panel, and an away application that mirrors it with the conversation
+/// document of the home. The home has the panel files off.
+pub(super) struct SyncedAway {
+    pub(super) home_ctx: egui::Context,
+    pub(super) home_app: HorizonApp,
+    pub(super) away_tmp: tempfile::TempDir,
+    pub(super) away_ctx: egui::Context,
+    pub(super) away_app: HorizonApp,
+    pub(super) away_panel_id: PanelId,
+    pub(super) t0: Instant,
+    _home_tmp: tempfile::TempDir,
+    _home_svc: Arc<Mutex<SyncHomeService>>,
+}
+
+pub(super) fn synced_away_claude_panel() -> SyncedAway {
     let (home_tmp, home_ctx, mut home_app) = app_with_flag(true);
     let home_dir = home_tmp.path().join("sync-home");
     std::fs::create_dir_all(&home_dir).expect("create sync home dir");
@@ -239,6 +252,24 @@ fn away_panel_done_with_background_shell_derives_idle_from_remote_doc_and_sends(
     away_app.sync.set_test_subscriber_with_fp(sub, away_fp);
 
     let away_panel_id = pump_until_remote_bg_doc(&home_ctx, &mut home_app, &away_ctx, &mut away_app);
+    SyncedAway {
+        home_ctx,
+        home_app,
+        away_tmp,
+        away_ctx,
+        away_app,
+        away_panel_id,
+        t0,
+        _home_tmp: home_tmp,
+        _home_svc: home_svc,
+    }
+}
+
+#[test]
+fn away_panel_done_with_background_shell_derives_idle_from_remote_doc_and_sends() {
+    let mut synced = synced_away_claude_panel();
+    let (away_ctx, away_panel_id, t0) = (synced.away_ctx.clone(), synced.away_panel_id, synced.t0);
+    let away_app = &mut synced.away_app;
     {
         let panel = away_app.board.panel_mut(away_panel_id).expect("away panel");
         assert!(panel.conversation().current().is_none());
@@ -251,7 +282,7 @@ fn away_panel_done_with_background_shell_derives_idle_from_remote_doc_and_sends(
     );
 
     away_app.board.focus(away_panel_id);
-    let out = frame(&away_ctx, &mut away_app, Vec::new());
+    let out = frame(&away_ctx, away_app, Vec::new());
     let busy_msg = ComposerError::AgentBusy.to_string();
     assert!(collect_texts(&out).iter().all(|(t, _)| t != &busy_msg));
     assert_eq!(
@@ -263,12 +294,8 @@ fn away_panel_done_with_background_shell_derives_idle_from_remote_doc_and_sends(
         None
     );
 
-    let _ = frame(
-        &away_ctx,
-        &mut away_app,
-        vec![Event::Text("Continue from away".to_owned())],
-    );
-    let _ = frame(&away_ctx, &mut away_app, vec![key_event(Key::Enter, Modifiers::NONE)]);
+    let _ = frame(&away_ctx, away_app, vec![Event::Text("Continue from away".to_owned())]);
+    let _ = frame(&away_ctx, away_app, vec![key_event(Key::Enter, Modifiers::NONE)]);
     away_app.poll_delayed_composer_writes_at(&away_ctx, t0 + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(20));
     assert_eq!(
         away_app

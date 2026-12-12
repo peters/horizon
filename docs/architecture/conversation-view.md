@@ -132,7 +132,12 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   the live input box); a blank row never ends a submitted person turn by itself,
   and the background band where shown is extra evidence for extent, never the
   only evidence (`CONV-73`). Codex also skips
-  startup welcome commands before the first real marker, strips `esc again to
+  startup welcome commands before the first real marker. A Codex model change
+  notice (`• Model changed to ...`, which Codex also prints when the mode
+  changes) is a status of the session: the notice does not start a
+  conversation, and the reader skips each notice before the first real
+  marker. After the first real marker, the notice stays in the transcript as
+  before. Codex also strips `esc again to
   edit` footers, drops
   `Worked for <duration>` (including `<1s`, seconds, minutes and seconds, and
   hours, with or without a `•` or `·` 12-hour, 24-hour, or date-prefixed clock
@@ -311,6 +316,17 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   completely unstyled plain text across a terminal resize to a wider width with
   no padded prompt band, a narrow earlier turn uses the window maximum width
   (ordinary Horizon panels always carry ANSI styling and prompt bands).
+- A syntax-colored code run can start at an indented line that has one code
+  color and fewer than three uncolored words, for example `import math` with
+  only `import` in color. Such a line is not code evidence by itself. When
+  blank lines follow it, the reader holds the line and the blank lines until
+  the next line. If that line has code evidence, the first line and the blank
+  lines go into the same code block, and **Copy** gives the full example. If
+  not, the first line stays prose. A line that ends with an uncolored sentence
+  stop or colon, or that has three or more uncolored words, is prose and is
+  not held. Stated limit: a prose line of fewer than three uncolored words with
+  one inline span and no sentence stop, directly before a blank line and a
+  code block, goes into that code block.
 
 The first source is the terminal, because it works for each agent kind. A
 later source can be the transcript file of an agent, which is Markdown
@@ -570,6 +586,17 @@ variants in Conversation view:
   In the find field, `Enter` and `Down` move to the next match, and
   `Shift+Enter` and `Up` move to the previous match, keeping keyboard focus in
   the find field.
+- **Find shows the whole match in a wide table (from the 2026-12 smoke
+  round).** A table that is wider than the panel scrolls sideways. When Find
+  goes to a match in a cell that is not fully in the visible part of the
+  table, the table pans the smallest distance that puts the whole match in
+  view with a margin of 3 em on each side (a smaller margin when the match is
+  almost as wide as the visible part). A match that is fully in view does not
+  pan the table. The pan is immediate, has no animation and does not move the
+  conversation vertically. One mode value (`find::HorizontalReveal`) tells the
+  highlight paint step how the scroll area of the text pans: `Nearest` for a
+  table cell, `Center` for a code block (not changed), `None` for text that is
+  not in a horizontal scroll area.
 - **Anchor-only scrolling.** `dispatch_conversation_nav_actions` applies every
   move strictly through the unified scroll anchor (`scroll_by_page_anchor` for
   instant `PageUp` and `PageDown` by one viewport minus one body line of
@@ -623,6 +650,48 @@ Long jumps in Conversation view use one bounded state machine in
   with zero animation frames. While an animation runs it calls
   `ctx.request_repaint()`; once it lands or is cancelled the next frames
   request zero repaints.
+
+#### Reading position through a restart (`reading_position`)
+
+A person who scrolls up to read keeps that place when Horizon starts again and
+the agent program of the panel ran on
+([the panel holder](panel-holder.md)). Before this
+rule, each start opened the panel at the live tail.
+
+- **What the position is.** `horizon_core::ReadingPosition` names the message
+  at the top of the view and the part of its height above the top of the view,
+  in thousandths. It does not hold pixels: the width of the panel, the text
+  size and the block ids can all be different after the restart.
+- **How the message is named.** The position holds a fingerprint of the
+  content of the message and a fingerprint of the message before it. A block
+  id is the line number of the message in the terminal log of one process, so
+  it is not the same in the next process. `ReadingPosition::resolve` reads the
+  shown messages from the newest to the oldest and takes the first message
+  with the two fingerprints. If no message has the two, it takes the newest
+  message with the content fingerprint. The same call works on each
+  `ConversationDocument`, also on one from a new stream epoch.
+- **What is saved.** The runtime state saves `reading_position` for a panel
+  only while the view is off the live tail. The saved value holds the two
+  fingerprints and the offset. It holds no message text, and Horizon saves no
+  draft text for this function. A scroll does not start a save: the position
+  goes into the next save of the runtime state and into the save when Horizon
+  closes. After a stop without that last save, the panel can open at an older
+  position or at the live tail.
+- **When Horizon restores it.** One time, on the first frame that shows the
+  conversation of the kept agent program. The view puts the message at the top
+  with the saved part above it, does not follow the tail, and shows
+  **Jump to live** as usual. The restore goes through the one anchor rule
+  (`ScrollPin::Anchor`), so later height changes do not move the message.
+- **When Horizon drops it.** The panel opens at the live tail, as before, in
+  each of these cases: the agent program is new (the keep function is off, the
+  agent stopped, or the session was resumed in a new program); the message is
+  not in the shown part of the conversation (for example it is on an older
+  page that is not loaded, or the agent cleared its screen); the panel is a
+  mirror of a session on another home.
+- **Cost.** The view gives its top message each frame. The panel calculates
+  fingerprints only when the top message or the document revision changes; a
+  scroll in one message changes only the offset. A fingerprint reads at most
+  64 KiB of one message.
 
 #### Paged history prefetch and scrollbar estimate (`scrollbar_estimate` and `conversation_paging`)
 
@@ -1095,6 +1164,21 @@ The conversation view has a text field below the conversation.
   working status text and the panel is quiet (`AgentStatus::Idle`) 2 s after a
   Stop, `StopGuard::effective_agent_state` shows **Send** again. This rule
   changes the shown state only.
+- An option of a permission card or a question card shows its full text at
+  each panel width. An approval option states the scope of the approval, so
+  Horizon does not cut the label and does not replace a part of it with an
+  ellipsis. The label of a permission option wraps inside the option, the
+  option becomes higher, and the full area of the option answers a click. A
+  permission option that does not fit in the remaining space of a row moves to
+  the next row. An option of a question card has three columns: the selection
+  mark, the text, and the key badge. The label and the description wrap in the
+  text column, which ends 8 points before the key badge. The selection mark
+  and the key badge stay level with the first line of the label. Consequence:
+  the height of a card depends on the panel width.
+- While a permission card or a question card is open, the composer area can
+  use the full height of the panel body. The message list gives its space to
+  the card before a part of the card or of the action row is cut. Without a
+  card, the composer area uses at most 72 percent of the body.
 - When the field is empty, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent.
   When the field holds text, `Shift+Tab` and `Ctrl+C` stay local. While the
   agent works with text in the field, plain `Esc` interrupts the agent
@@ -1103,6 +1187,16 @@ The conversation view has a text field below the conversation.
   text in the field, plain `Esc` cancels or closes it and keeps the draft.
   While the agent is idle with text in the field, plain `Esc` does nothing and
   writes zero bytes.
+- Selected text owns the copy shortcut. While text is selected in the
+  transcript or in the field, the copy shortcut copies that text and Horizon
+  writes zero bytes to the agent. This rule applies when the field has
+  keyboard focus and is empty, and it is the same on a local panel and an
+  away panel. On Linux the copy shortcut is `Ctrl+C`, so `Ctrl+C` interrupts
+  the agent only when no text is selected. On macOS the copy shortcut is
+  `Command+C`, and `Ctrl+C` stays an agent key. A click outside the selected
+  text clears the selection. The check is
+  `copy_shortcut_copies_transcript_selection_and_writes_nothing_while_composer_has_focus`
+  and step CV-26 of the procedure.
 - While the composer of a focused agent panel has focus and the Horizon window
   is focused, Horizon reports the panel terminal as focused once on focus
   entry and emits zero repeated `ESC[O` / `ESC[I` focus bytes across frames.
@@ -1295,9 +1389,24 @@ sizes a picture from its original pixel dimensions (`original_width` x
   for the actual column width across `virtual_list/estimate.rs` (consulting
   `EmbedPainter::known_image_size`), `measure_image_embed_height`, placeholder
   paint, and decoded picture paint so layout shift is 0 px whenever dimensions
-  are known. Unknown-size pictures use a fixed `188.0` pt placeholder at 1x
-  (`[-96, +260]` pt bounded shift; above-viewport growth preserves the anchor
-  through `CONV-61`). One total pure function (`visual_for` in
+  are known. Unknown-size pictures use a fixed `188.0` pt standard box at 1x.
+- **One reserved box for each picture row (from the 2026-12 smoke round):**
+  a picture row has the same box while it loads, after it failed, while it is
+  retried and after the picture arrived. One function
+  (`ImageEmbedPaintState::box_size`) gives the box of each state to the
+  measure step and the paint step, and the failed state paints its reason in
+  that box and not in a short row. A size that arrives late does not change a
+  box that the reader sees: when the standard box was on the screen for the
+  `120 ms` anti-flash delay or longer before the first size arrived, the row
+  keeps the standard box, the picture is fitted into it with its aspect ratio,
+  and the caption shows the size of the file
+  (`image_cache/standard_box.rs`, on the monotonic clock of the cache). A size
+  that arrives before that time gives the row the box of its size
+  (`[-96, +260]` pt bounded shift). A row that keeps the standard box takes the
+  box of its size only when no part of the row is on the screen, where the
+  scroll anchor holds the visible lines in position (`CONV-61`), or when the
+  panel opens again. Thus no line below a visible picture row moves when the
+  state of the row changes. One total pure function (`visual_for` in
   `image_cache/entry.rs`, with no wildcard arm) decides the painted visual for
   every `(entry state, gate phase, dimensions, motion)` combination, and gate
   scheduling derives from it. `AntiFlashDelay` is returned only while the gate
@@ -1479,6 +1588,17 @@ The feature has three levels of checks. Each requirement in
 1. **Fixture tests.** The crate has recorded terminal text for each agent kind
    and the expected blocks for each file. The tests run in CI on Linux and
    macOS.
+   A code run keeps a first line that has one colored keyword before a blank
+   line, in one pass and at each streamed update, and prose before a blank
+   line stays outside the code block
+   (`single_keyword_first_line_before_a_blank_line_stays_in_the_code_card`,
+   `single_keyword_first_line_joins_the_card_at_each_streamed_step`,
+   `prose_row_with_an_inline_span_before_a_blank_line_stays_a_paragraph`).
+   A Codex model change notice before the first turn gives no conversation
+   and no reply block, and a notice after a turn stays in the transcript
+   (`model_change_notice_alone_does_not_start_a_conversation`,
+   `model_change_notice_before_the_first_turn_is_not_a_reply`,
+   `model_change_notice_after_a_turn_stays_in_the_transcript`).
 2. **Property and limit tests.** Random text keeps its content through the
    Markdown step. Input above each limit is cut and does not stop the reader.
    A reply of 200, 400 and 1,997 lines after one marker stays a conversation
@@ -1504,8 +1624,56 @@ The feature has three levels of checks. Each requirement in
    and macOS
    ([the 2026-12-08 cross-machine report](../testing/reports/2026-12-08-sync-conversation-cross-machine.md)).
 
+Option text of the cards (`CONV-98`):
+
+- Normal case: at a panel width of 380 points and of 520 points, each label
+  and each description is complete, is inside the card, and does not touch a
+  key badge. Check:
+  `conversation_composer::tests::option_wrap::long_permission_option_wraps_whole_inside_narrow_card_in_dark_and_light`
+  and
+  `conversation_composer::tests::option_wrap::question_option_text_wraps_beside_badge_inside_card_in_dark_and_light`.
+- Boundary case: a click on the second line of a wrapped permission option
+  sends that option. Check:
+  `conversation_composer::tests::option_wrap::wrapped_permission_option_answers_on_click_in_second_line`.
+- Boundary case: a card with wrapped options that needs more than 72 percent
+  of the body gets its full height, and stays inside the body. Check:
+  `app::panels::conversation_body::composer::tests::open_choice_card_uses_message_list_space_before_it_is_cut`.
+- Real window: `CV-39j` in
+  [the conversation view procedure](../testing/procedures/conversation-view.md).
+
+The reading position has this invariant: after a restart that kept the agent
+program, the message that was at the top of the view is at the top again with
+the same part of its height above it, and in each other case the view opens at
+the live tail (`CONV-101`). The tests
+`panel::conversation::tests::reading_position::position_names_the_same_message_when_the_block_ids_are_new`,
+`panel::conversation::tests::reading_position::saved_position_is_given_one_time_when_the_program_ran_on`
+and
+`conversation_view::anchor_tests::reading_position::restored_reading_position_opens_at_the_message_and_offset_not_at_the_tail`
+prove the normal case. The tests
+`panel::conversation::tests::reading_position::saved_position_is_dropped_for_a_new_program`,
+`panel::conversation::tests::reading_position::saved_position_is_dropped_when_the_message_is_gone`
+and
+`runtime_state::tests::panels::reading_position_round_trips_and_is_omitted_at_the_live_tail`
+prove the boundary cases, and `CV-106` proves the rule in the real window.
+
 A change to the crate, the renderer or the capability must keep each
 requirement that has the status Pass.
+
+Picture rows have this invariant: no line below a visible picture row moves
+when the state of the row changes (loading, failed, arrived, retried). The
+test
+`conversation_view::picture_placeholder_tests::reserved_box::line_below_visible_picture_does_not_move_through_loading_failed_retried_and_arrived`
+proves it for a picture that failed and then arrived after a retry, and
+`CV-40` proves it in the real window.
+
+Find in a wide table has this invariant: the whole current match is in the
+visible part of the table after Find goes to it, and a match that is in view
+does not move the table. The tests
+`app::panels::conversation_find_tests::table_pan::find_pans_wide_table_until_whole_match_is_in_view_with_margin`
+and
+`app::panels::conversation_find_tests::table_pan::find_does_not_pan_table_when_match_is_already_in_view`
+prove it for a pan to the right, a pan back to the left and no pan, and
+`CV-92` proves it in the real window.
 
 ## Rollout
 

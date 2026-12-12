@@ -17,6 +17,7 @@ mod grid_copy;
 pub mod model_picker;
 mod model_switch_gate;
 pub(crate) mod paging;
+mod reading_position;
 mod retention;
 mod scroll_tracker;
 mod source;
@@ -348,6 +349,7 @@ pub use model_picker::{
 pub use paging::{
     HistoryGenerationChange, HistoryGenerationChangeReason, HistoryView, HistoryViewKey, PageRequestStatus,
 };
+pub use reading_position::{ReadingPosition, ReadingTarget};
 pub use scroll_tracker::{ConversationScrollTracker, TrackerTransition};
 #[cfg(test)]
 pub use source::MAX_PANEL_ATTACHED_FILES;

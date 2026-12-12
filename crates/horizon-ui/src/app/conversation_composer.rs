@@ -153,10 +153,12 @@ impl HorizonApp {
         }
     }
 
+    /// A mirrored panel has no local conversation source, so the document of the home decides for it.
     pub(in crate::app) fn panel_accepts_conversation_composer_drops(&self, panel_id: PanelId) -> bool {
         self.template_config.features.conversation_view
             && self.board.panel(panel_id).is_some_and(|panel| {
-                panel.effective_view(true) == PanelView::Conversation && panel.conversation().current().is_some()
+                panel.effective_view(true) == PanelView::Conversation
+                    && current_conversation_doc(panel, &self.sync, panel_id).is_some()
             })
     }
 
@@ -223,10 +225,13 @@ impl HorizonApp {
         {
             return false;
         }
+        // The files of a Send on a mirrored panel are paths on the home. They name no file of this device, so
+        // they must not join the files that this device can read for the panel.
+        let files_are_local = !self.sync.is_mirror_panel(write.panel_id);
         let Some(panel) = self.board.panel_mut(write.panel_id) else {
             return false;
         };
-        if let ComposerAction::Submit { attachments, .. } = write.action {
+        if files_are_local && let ComposerAction::Submit { attachments, .. } = write.action {
             for asset in attachments {
                 panel.record_attached_file(PathBuf::from(asset.as_str()));
             }
@@ -294,6 +299,16 @@ impl HorizonApp {
         } else {
             None
         };
+        // A tile on a mirrored panel is a file of this device: the Send writes the path that the home saved.
+        let home_action = match self.mirror_submit_with_home_paths(panel_id, action) {
+            None => None,
+            Some(Ok(home_action)) => Some(home_action),
+            Some(Err(err)) => {
+                self.handle_refused_composer_action(panel_id, action, agent_state, submitted_draft, &err);
+                return;
+            }
+        };
+        let action = home_action.as_ref().unwrap_or(action);
 
         let active_prompt = active_permission(current_doc.as_deref());
         let model_change_pending = self.has_pending_model_switch(panel_id);

@@ -206,6 +206,15 @@ pub(super) fn consume_copy_event(ctx: &egui::Context) {
     });
 }
 
+/// Whether selectable transcript text is selected. egui keeps one label
+/// selection per context, so this is also `true` for a selection in another
+/// visible panel.
+pub(super) fn has_transcript_selection(ctx: &egui::Context) -> bool {
+    ctx.plugin::<egui::text_selection::LabelSelectionState>()
+        .lock()
+        .has_selection()
+}
+
 pub(super) fn has_text_selection(ctx: &egui::Context, id: Id) -> bool {
     TextEdit::load_state(ctx, id)
         .and_then(|state| state.cursor.char_range())

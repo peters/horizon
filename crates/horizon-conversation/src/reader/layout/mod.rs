@@ -208,6 +208,7 @@ struct CodeRunItem {
     prose_words: usize,
     is_code_colored: bool,
     is_whole_row_colored: bool,
+    is_code_candidate: bool,
     is_blank: bool,
     is_answer: bool,
 }
@@ -246,6 +247,20 @@ fn is_code_colored(summary: &LineSgrSummary) -> bool {
     prose_words == 0 || (count >= 2 && prose_words < 3) || (prose_words < 3 && summary.has_uncolored_code_syntax)
 }
 
+/// A row with one or more code colors, fewer than three uncolored words and
+/// no uncolored sentence end. It is not code evidence by itself, but it can
+/// be the first line of a run that a code-evidenced line confirms later.
+fn is_code_candidate(summary: &LineSgrSummary) -> bool {
+    let count = summary.extra_color_count;
+    if count == 0 || (summary.all_bold && count <= 1) {
+        return false;
+    }
+    if summary.ends_with_uncolored_sentence_stop || summary.ends_with_uncolored_colon {
+        return false;
+    }
+    summary.prose_words.max(summary.default_words) < 3
+}
+
 #[derive(Default)]
 struct CodeRunState {
     items: Vec<CodeRunItem>,
@@ -273,6 +288,12 @@ impl CodeRunState {
                 .items
                 .iter()
                 .any(|item| !item.is_blank && item.is_whole_row_colored)
+    }
+
+    /// One indented candidate first line holds the blank lines after it until
+    /// the next line shows whether the run continues (CONV-91).
+    fn is_candidate_start(&self) -> bool {
+        matches!(self.items.as_slice(), [first] if first.marker_prefix.is_none() && first.is_code_candidate)
     }
 
     fn last_idx(&self) -> Option<usize> {
@@ -325,6 +346,7 @@ impl CodeRunState {
         let is_heading_styled = summary.is_some_and(|s| s.all_bold && s.extra_color_count <= 1);
         let colored = summary.is_some_and(is_code_colored);
         let whole_row_colored = summary.is_some_and(is_whole_row_code_colored);
+        let code_candidate = colored || summary.is_some_and(is_code_candidate);
         let item = CodeRunItem {
             idx,
             marker_prefix: None,
@@ -332,6 +354,7 @@ impl CodeRunState {
             prose_words,
             is_code_colored: colored,
             is_whole_row_colored: whole_row_colored,
+            is_code_candidate: code_candidate,
             is_blank: false,
             is_answer,
         };
@@ -375,6 +398,7 @@ impl CodeRunState {
                     prose_words: 0,
                     is_code_colored: false,
                     is_whole_row_colored: false,
+                    is_code_candidate: false,
                     is_blank: true,
                     is_answer: true,
                 });
@@ -449,6 +473,7 @@ fn classify_marker_code_line(
         prose_words,
         is_code_colored: true,
         is_whole_row_colored: is_whole_row_code_colored(&summary),
+        is_code_candidate: true,
         is_blank: false,
         is_answer: true,
     })
@@ -490,7 +515,7 @@ fn mark_code(
         let line_indent = line.len() - body.len();
         let Some(head) = body.chars().next() else {
             after_codex_hook_indent = None;
-            if run.last_is_answer() && run.can_bridge_blank() {
+            if run.last_is_answer() && (run.can_bridge_blank() || run.is_candidate_start()) {
                 run.pending_blanks.push(i);
             } else {
                 run.flush(&mut out, &mut in_code);
