@@ -204,6 +204,11 @@ const SHA256_K: [u32; 64] = [
     0xc671_78f2,
 ];
 
+const PROMPT_LINK_AND_TOOL_HINT: &str =
+    "Keeps the prompt link (CONV-133) and strips the muted ^t hint from the tool result preview";
+const PROMPT_LINK_AND_CODE: &str =
+    "Keeps the prompt link (CONV-133) and the first comment in the four-line Python code block (CONV-91)";
+
 /// Every manifest entry whose `ConversationDocument` intentionally differs from
 /// `main`, paired with the specific reviewed reason.
 const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
@@ -307,38 +312,21 @@ const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
         "claude-resize-r18-term-62-orphan-wrap.json",
         "Hides wrapped 61-col /model and /effort pairs, strips wrapped continuation lines of orphaned model confirmations, and strips program-appended (ctrl+o to expand) key hints from tool previews",
     ),
-    (
-        "codex-effort-picker-open.json",
-        "Strips program-appended muted key hint (^t to view transcript) from tool result preview lines",
-    ),
-    (
-        "codex-model-confirmed.json",
-        "Strips program-appended muted key hint (^t to view transcript) from tool result preview lines",
-    ),
+    ("codex-effort-picker-open.json", PROMPT_LINK_AND_TOOL_HINT),
+    ("codex-model-confirmed.json", PROMPT_LINK_AND_TOOL_HINT),
     (
         "codex-model-picker-open.json",
         "Strips program-appended muted key hint (^t to view transcript) from tool result preview lines",
     ),
+    ("codex-perm-command-open.json", PROMPT_LINK_AND_TOOL_HINT),
     (
-        "codex-perm-command-open.json",
-        "Strips program-appended muted key hint (^t to view transcript) from tool result preview lines",
+        "codex-plain-answer-links.json",
+        "Keeps the matching HTTPS link in the submitted prompt (CONV-133)",
     ),
-    (
-        "codex-streaming-busy.json",
-        "Strips program-appended muted key hint (^t to view transcript) from tool result preview lines",
-    ),
-    (
-        "codex-tool-rows.json",
-        "Strips program-appended muted key hint (^t to view transcript) from tool result preview lines",
-    ),
-    (
-        "codex-stop-a-before-reply.json",
-        "Keeps the leading # comment line inside the 4-line Python code block instead of splitting it into prose above the code card (CONV-91)",
-    ),
-    (
-        "codex-stop-a-next.json",
-        "Keeps the leading # comment line inside the 4-line Python code block instead of splitting it into prose above the code card (CONV-91)",
-    ),
+    ("codex-streaming-busy.json", PROMPT_LINK_AND_TOOL_HINT),
+    ("codex-tool-rows.json", PROMPT_LINK_AND_TOOL_HINT),
+    ("codex-stop-a-before-reply.json", PROMPT_LINK_AND_CODE),
+    ("codex-stop-a-next.json", PROMPT_LINK_AND_CODE),
 ];
 
 /// Standard FIPS 180-4 SHA-256 digest formatted as lowercase hex, used to compare

@@ -1,9 +1,12 @@
 //! Conversion of person and agent [`RawParagraph`] sequences into Horizon
 //! Markdown and bounded [`Node`]s.
 
-use std::collections::HashSet;
+mod prompt_links;
 
-use crate::embeds::{self, SentFileSegment, SentFileSpan};
+use std::collections::HashSet;
+use std::ops::Range;
+
+use crate::embeds::{self, SentFileSpan};
 use crate::markdown::parse::{allowed_https_link, truncate_utf8};
 use crate::markdown::{self, write};
 use crate::model::{AgentKind, AssetRef, CodeToken, DocumentLimits, Inline, InlineStyle, Node};
@@ -13,9 +16,7 @@ use crate::reader::{RawInlineRun, RawParagraph};
 use super::table::format_table_paragraph;
 use super::trim_embeds_recursive;
 
-/// Convert a person turn's paragraphs into plain escaped [`Node`]s, preserving
-/// line breaks and preventing any Markdown structure injection, and append any
-/// embeds discovered from explicit attachment markers or sent-file markers.
+/// Keep person text literal, with explicit prompt links and file markers.
 #[must_use]
 pub(crate) fn person_nodes(agent: AgentKind, paragraphs: &[RawParagraph], max_embeds: usize) -> Vec<Node> {
     let embed_limit = max_embeds.min(DocumentLimits::MAX_EMBEDS_PER_BLOCK);
@@ -27,41 +28,41 @@ pub(crate) fn person_nodes(agent: AgentKind, paragraphs: &[RawParagraph], max_em
 
     for para in paragraphs.iter().take(DocumentLimits::MAX_NODES_PER_CONTAINER) {
         let has_sent_marker = embed_limit > emitted_embeds
+            && para.text.contains('[')
+            && para.text.contains('(')
             && para.text.split('\n').any(|line| {
-                embeds::split_sent_file_markers_in_line(line, embed_limit - emitted_embeds)
+                embeds::split_sent_file_spans_in_line(line, embed_limit - emitted_embeds)
                     .iter()
-                    .any(|seg| matches!(seg, SentFileSegment::Embed(_)))
+                    .any(|seg| matches!(seg, SentFileSpan::Embed { .. }))
             });
 
         if !has_sent_marker {
-            if !remaining_raw_text.is_empty() {
-                remaining_raw_text.push('\n');
-            }
-            remaining_raw_text.push_str(&para.text);
-            let escaped = markdown::escape(&para.text);
-            if !escaped.is_empty() {
-                md_blocks.push(escaped);
-            }
+            push_person_text(
+                para,
+                0..para.text.len(),
+                &mut remaining_raw_text,
+                &mut md_blocks,
+                &mut nodes,
+            );
             continue;
         }
 
-        flush_md_blocks(&mut md_blocks, &mut nodes);
-        let mut pending_lines: Vec<String> = Vec::new();
+        // A file splits one paragraph. Keep the original byte offsets on both sides.
+        let mut pending: Option<Range<usize>> = None;
+        let mut line_start = 0;
         for line in para.text.split('\n').take(DocumentLimits::MAX_NODES_PER_CONTAINER) {
             let budget = embed_limit.saturating_sub(emitted_embeds);
-            let segments = embeds::split_sent_file_markers_in_line(line, budget);
-            let line_has_embed = segments.iter().any(|seg| matches!(seg, SentFileSegment::Embed(_)));
-            if !line_has_embed {
-                pending_lines.push(line.to_owned());
-                continue;
-            }
-            for seg in segments {
+            for seg in embeds::split_sent_file_spans_in_line(line, budget) {
                 match seg {
-                    SentFileSegment::Prose(prose) => {
-                        pending_lines.push(prose.to_owned());
+                    SentFileSpan::Prose(range) => {
+                        let start = line_start + range.start;
+                        pending.get_or_insert(start..start).end = line_start + range.end;
                     }
-                    SentFileSegment::Embed(embed) => {
-                        flush_person_lines(&mut pending_lines, &mut remaining_raw_text, &mut nodes);
+                    SentFileSpan::Embed { embed, .. } => {
+                        if let Some(range) = pending.take() {
+                            push_person_text(para, range, &mut remaining_raw_text, &mut md_blocks, &mut nodes);
+                        }
+                        flush_md_blocks(&mut md_blocks, &mut nodes);
                         if emitted_embeds < embed_limit && nodes.len() < DocumentLimits::MAX_NODES_PER_CONTAINER {
                             seen_assets.insert(embed.asset.as_str().to_owned());
                             nodes.push(Node::Embed(embed));
@@ -70,8 +71,11 @@ pub(crate) fn person_nodes(agent: AgentKind, paragraphs: &[RawParagraph], max_em
                     }
                 }
             }
+            line_start += line.len() + 1;
         }
-        flush_person_lines(&mut pending_lines, &mut remaining_raw_text, &mut nodes);
+        if let Some(range) = pending {
+            push_person_text(para, range, &mut remaining_raw_text, &mut md_blocks, &mut nodes);
+        }
     }
 
     flush_md_blocks(&mut md_blocks, &mut nodes);
@@ -91,25 +95,34 @@ pub(crate) fn person_nodes(agent: AgentKind, paragraphs: &[RawParagraph], max_em
     nodes
 }
 
-fn flush_person_lines(pending_lines: &mut Vec<String>, remaining_raw_text: &mut String, nodes: &mut Vec<Node>) {
-    if pending_lines.is_empty() {
-        return;
-    }
-    let joined = pending_lines.join("\n");
-    pending_lines.clear();
+fn push_person_text(
+    para: &RawParagraph,
+    range: Range<usize>,
+    remaining_raw_text: &mut String,
+    md_blocks: &mut Vec<String>,
+    nodes: &mut Vec<Node>,
+) {
+    let text = &para.text[range.clone()];
     if !remaining_raw_text.is_empty() {
         remaining_raw_text.push('\n');
     }
-    remaining_raw_text.push_str(&joined);
-    let escaped = markdown::escape(&joined);
-    if !escaped.is_empty() && nodes.len() < DocumentLimits::MAX_NODES_PER_CONTAINER {
-        let remaining = DocumentLimits::MAX_NODES_PER_CONTAINER.saturating_sub(nodes.len());
-        nodes.extend(
-            markdown::to_nodes(&escaped, &DocumentLimits)
-                .into_iter()
-                .take(remaining),
-        );
+    remaining_raw_text.push_str(text);
+    let escaped = markdown::escape(text);
+    if escaped.is_empty() {
+        return;
     }
+    if !para.has_links() {
+        md_blocks.push(escaped);
+        return;
+    }
+    flush_md_blocks(md_blocks, nodes);
+    let remaining = DocumentLimits::MAX_NODES_PER_CONTAINER.saturating_sub(nodes.len());
+    if remaining == 0 {
+        return;
+    }
+    let mut parsed = markdown::to_nodes(&escaped, &DocumentLimits);
+    prompt_links::apply(para, range, &mut parsed);
+    nodes.extend(parsed.into_iter().take(remaining));
 }
 
 fn flush_md_blocks(md_blocks: &mut Vec<String>, nodes: &mut Vec<Node>) {
