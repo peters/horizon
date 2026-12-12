@@ -643,9 +643,28 @@ fn paint_icon_square_button(
     (clicked, rect)
 }
 
+/// Sense of a control that acts on release, whatever the press duration.
+///
+/// egui reports a click only for a press shorter than its click duration.
+/// A longer press becomes a drag of the control, and `released_on` reads the
+/// end of that drag.
+fn press_sense() -> Sense {
+    Sense::click_and_drag()
+}
+
+/// The primary button was released on the control after a press on it. A
+/// release off the control cancels the press.
+fn released_on(ui: &Ui, response: &egui::Response) -> bool {
+    response.clicked()
+        || (response.drag_stopped_by(egui::PointerButton::Primary)
+            && ui
+                .input(|input| input.pointer.interact_pos())
+                .is_some_and(|pos| response.rect.contains(pos)))
+}
+
 fn paint_send_button(ui: &mut Ui, props: &ActionRowProps<'_>, agent_working: bool) -> (bool, bool, Rect) {
     let active = props.enabled && props.can_submit;
-    let sense = if active { Sense::click() } else { Sense::hover() };
+    let sense = if active { press_sense() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(SEND_WIDTH, CTRL_SIZE), sense);
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
@@ -668,7 +687,7 @@ fn paint_send_button(ui: &mut Ui, props: &ActionRowProps<'_>, agent_working: boo
             paint_up_arrow(painter, rect.center(), theme::FG_DIM());
         }
     }
-    let clicked = active && response.clicked();
+    let clicked = active && released_on(ui, &response);
     let pressed = active && (response.is_pointer_button_down_on() || clicked);
     let tooltip = super::input::send_button_tooltip(active, props.enabled, props.process_life, agent_working);
     let response = if active {
@@ -681,7 +700,7 @@ fn paint_send_button(ui: &mut Ui, props: &ActionRowProps<'_>, agent_working: boo
 }
 
 fn paint_stop_button(ui: &mut Ui, enabled: bool) -> (bool, bool, Rect) {
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let sense = if enabled { press_sense() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(SEND_WIDTH, CTRL_SIZE), sense);
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
@@ -706,7 +725,7 @@ fn paint_stop_button(ui: &mut Ui, enabled: bool) -> (bool, bool, Rect) {
             painter.rect_filled(square, CornerRadius::same(2), theme::FG_DIM());
         }
     }
-    let clicked = enabled && response.clicked();
+    let clicked = enabled && released_on(ui, &response);
     let pressed = enabled && (response.is_pointer_button_down_on() || clicked);
     let response = if enabled {
         response.on_hover_cursor(egui::CursorIcon::PointingHand)

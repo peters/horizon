@@ -689,16 +689,20 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Result: the field height is not more than 30 % of the panel body height,
       and the field scrolls inside. The full action row stays in view. The
       transcript can be out of view at this panel height.
-  14. Hold the primary pointer button on **Send** with a draft, then release it.
+  14. Hold the primary pointer button on **Send** with a draft for 2 seconds,
+      then release it.
       Result: **Send** does not move between press and release, and release
       sends the draft.
-  15. While the agent runs, hold the primary pointer button on **Stop**, then
-      release it.
+  15. While the agent runs, hold the primary pointer button on **Stop** for
+      2 seconds, then release it.
       Result: **Stop** does not move between press and release, and release
       interrupts the agent.
-  16. Move the pointer across the unfocused composer without a click.
+  16. Type a draft. Hold the primary pointer button on **Send**, move the
+      pointer off the composer, then release it.
+      Result: Horizon sends nothing, and the draft stays in the field.
+  17. Move the pointer across the unfocused composer without a click.
       Result: Horizon runs no continuous repaint once the pointer stops.
-  17. With two lines of text in the field, widen the panel from 600 to 900
+  18. With two lines of text in the field, widen the panel from 600 to 900
       points.
       Result: the field text changes size three times together with the
       conversation text, wraps again at each new size, and the first visible

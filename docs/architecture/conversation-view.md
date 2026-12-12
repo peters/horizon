@@ -973,7 +973,13 @@ The conversation view has a text field below the conversation.
   dynamic card or in-frame edit settle repaints are bounded to at most one extra
   repaint. When the field grows, the transcript keeps its scroll anchor
   (bottom-anchored in follow mode, pinned offset when scrolled up). **Stop**
-  and **Send** stay fixed under the pointer across a click. One pure focus cue
+  and **Send** stay fixed under the pointer across a click. A press on
+  **Send** or **Stop** has no time limit: the release acts after a short press
+  and after a long press, if the pointer is still on the control. A release
+  away from the control does nothing
+  (`long_press_on_send_sends_the_draft_on_release`,
+  `long_press_on_stop_interrupts_on_release`,
+  `long_press_released_off_the_control_does_nothing`). One pure focus cue
   (`composer_focus_cue`) keeps the focus ring steady while the model picker is
   open; it does not change a height.
 - The crate decides what a send writes to the terminal: one line and a
