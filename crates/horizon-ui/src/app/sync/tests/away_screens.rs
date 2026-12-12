@@ -1,4 +1,5 @@
 mod compact;
+mod terminal_links;
 
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt as _;

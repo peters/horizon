@@ -279,6 +279,14 @@ impl Terminal {
         target.map(Target::into_text)
     }
 
+    /// Check the displayed text again before a click can act on a URL without confirmation.
+    #[must_use]
+    pub fn is_plain_url_at_point(&self, row: usize, col: usize, url: &str) -> bool {
+        let term = self.term.lock();
+        grid_point(&term, usize::from(self.cols), row, col)
+            .is_some_and(|point| horizon_terminal::is_plain_url_at(&*term, point, url))
+    }
+
     /// Return the OSC 8 hyperlink URI at the given viewport-relative cell.
     #[must_use]
     pub fn hyperlink_at_point(&self, row: usize, col: usize) -> Option<String> {

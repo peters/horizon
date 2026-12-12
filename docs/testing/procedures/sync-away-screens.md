@@ -315,9 +315,51 @@ home**, per-home `0600` token isolation, **Unpair**, and relaunch persistence.
    Result: The window switches to the **Local** board at once, clears the
    waiting state, and shows the local workspace.
 
+### 6.8 AWAY-LINK — Pair from a terminal
+
+Use guided setup on an isolated away desktop. Use two test homes, each with
+one terminal. Hide all pairing codes in screenshots and recordings. Keep
+them out of logs. On macOS, use Command-click for each Ctrl-click below.
+
+> **CAUTION:** A click can grant access. Use only a link from the test home.
+
+1. In a local terminal, Ctrl-click the full pairing link for the first home.
+
+   Result: Horizon opens the first board. No file preview or external
+   application opens.
+
+2. In its mirror panel, click an OSC 8 label for the second home.
+
+   Result: **Connect to a home** shows the second address and code. Pairing
+   waits for **Pair & Connect**. Close the popover.
+
+3. Ctrl-click a link that has a duplicate `home` field.
+
+   Result: **Connect to a home** shows **Invalid pairing link** without the
+   code. Close the popover.
+
+> **CAUTION:** Use a code that the second test home has replaced.
+
+4. Ctrl-click the link with the old code in the mirror panel.
+
+   Result: The second home refuses the code. The first board connects again.
+   Close the popover.
+
+> **CAUTION:** Make sure the full link points to the second test home.
+
+5. Ctrl-click the new link in the mirror panel. Repeat with a line break in
+   the link on a fresh away device.
+
+   Result: The second board opens. The list shows both homes.
+
+6. Ctrl-click a link to a saved address.
+
+   Result: **Connect to a home** waits for **Pair & Connect**. Close the
+   popover. The saved pairing still works.
+
 ## 7. Pass criteria
 
-- Tasks `6.1` through `6.7` pass with zero errors, zero visual regressions, and
+- Tasks `6.1` through `6.8` pass with zero errors, zero visual regressions, and
   zero legacy `sync-bearer-token` writes during away pairing, switching,
   unpairing, or relaunch.
 - Blocking and strict Clippy tiers pass on the candidate commit.

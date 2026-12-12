@@ -830,6 +830,10 @@ fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> Sta
 
 impl HorizonApp {
     pub(super) fn poll_sync(&mut self, ctx: &Context, had_panel_output: bool) -> bool {
+        if self.sync.notice.as_ref().is_some_and(|(_, u)| Instant::now() >= *u) {
+            self.sync.notice = None;
+        }
+        self.poll_terminal_pairing_link(ctx);
         if !self.sync.flags[3] {
             self.sync.away.stop_popover_polls();
         }
@@ -844,11 +848,8 @@ impl HorizonApp {
         if !active_cfg && !self.sync.has_active_runtime() && !self.sync.flags[3] {
             return false;
         }
+        self.initialize_away_controls();
         let cfg = self.template_config.clone();
-        if !self.sync.flags[4] {
-            self.sync.cfg_gen.0 = self.session_store.home().root().to_path_buf();
-            (self.sync.cursors.0, self.sync.draft, self.sync.flags[4]) = (1, SyncDraft::from_config(&cfg), true);
-        }
         let s_key = (
             self.active_session.as_ref().map(|s| s.session_id.clone()),
             self.startup_receiver.is_some(),
@@ -901,9 +902,6 @@ impl HorizonApp {
         self.advance_mirror_file_uploads(ctx);
         self.advance_mirror_file_opens(ctx);
         self.advance_sent_file_downloads(ctx);
-        if self.sync.notice.as_ref().is_some_and(|(_, u)| Instant::now() >= *u) {
-            self.sync.notice = None;
-        }
         if self.sync.flags[0]
             || self.sync.pub_sub.0.is_some()
             || self.sync.pub_sub.1.is_some()

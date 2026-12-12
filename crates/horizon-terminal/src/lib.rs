@@ -20,6 +20,7 @@ use alacritty_terminal::index::Point;
 use alacritty_terminal::term::Term;
 
 pub use links::hyperlink_at;
+pub use logical_line::is_plain_url_at;
 pub use search::{MAX_MATCHES, SearchMatch, SearchOptions, search_lines};
 
 use logical_line::{RowJoin, logical_line_at};
@@ -29,7 +30,7 @@ use logical_line::{RowJoin, logical_line_at};
 pub enum Target {
     /// The URI of an OSC 8 hyperlink.
     Hyperlink(String),
-    /// An `https://`, `http://` or `file://` URL in the text.
+    /// An `https://`, `http://`, `file://` or `horizon://` URL in the text.
     Url(String),
     /// An absolute or home-relative file path in the text.
     Path(String),

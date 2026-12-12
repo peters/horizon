@@ -154,9 +154,17 @@ SSH and wants it to act as a headless Horizon Home (`horizon home`).
    > (or paste the pairing link into **Pairing code or pairing link**) → click
    > **Pair & Connect**.
 
-   Horizon does not register an OS URL handler for `horizon://pair`; the person
-   pastes the link into **Device Sync**, or pairs from a shell as described in
-   [Pair an away device from a shell](#pair-an-away-device-from-a-shell).
+   > **CAUTION:** Use only a link from the intended home. A click can send
+   > the pairing code and the device name to the address in the link.
+
+   In a local or mirrored Horizon terminal on the away device, the person can
+   Ctrl-click the full `horizon://pair` link (Command-click on macOS). With
+   guided setup, this pairs a new home and opens its board. For a saved home,
+   a link label, or an encoded address, check the address in **Connect to a
+   home** before you click **Pair & Connect**. An invalid link shows an error.
+   Horizon does not register a URL handler with the operating system. Outside
+   Horizon, paste the link into **Device Sync** or
+   [pair from a shell](#pair-an-away-device-from-a-shell).
 
 ## Pair an away device from a shell
 

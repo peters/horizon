@@ -108,6 +108,14 @@ cache (`sync-cache-<device_id>-<home_id>.sqlite`). Before a person chooses a
 role or configures a hub URL, Horizon spawns zero sync threads and writes zero
 sync files (`SYNC-40`).
 
+In guided setup, a Ctrl-click or Command-click on a literal `horizon://pair`
+link in a local or mirrored terminal can start the same away pairing
+(`SYNC-47`). The terminal sends one request to the local Device Sync
+controller. The controller uses the address in the link, independent of
+discovery. A saved address or a destination that a label or encoding can hide
+requires **Pair & Connect**. If pairing fails, the previous saved home can
+connect again. This path adds no platform URL handler or protocol message.
+
 Each peer `Hello` frame also carries two additive optional string fields under
 protocol version `2` (`SYNC-149`). `client_software` (field `9`, max `32` bytes)
 is `"horizon-desktop"` for the desktop client and `"horizon-home"` for a

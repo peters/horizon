@@ -61,6 +61,7 @@ The check for `SYNC-78` uses the candidate based on `8dc64a40d`. The check for
 stays Not tested until `DRAIN-07` runs on an isolated desktop.
 The automated checks for `SYNC-85` use the candidate based on `790611d785`.
 
+The terminal link checks for `SYNC-47` use the candidate based on `58afbd050`.
 The checks for `SYNC-160` use the candidate based on `562d7ce7c`.
 
 ## Check values
@@ -210,7 +211,7 @@ The check for SYNC-71 uses the candidate based on `01faf0543`.
 | SYNC-44 | The home shows a pairing code of eight characters. The code pairs one device and stops after 10 minutes. | [`SETUP-02`, `SETUP-07`](../testing/procedures/device-sync-setup.md) | Pass |
 | SYNC-45 | The role of a device is set on the home when the code is made. | [`SETUP-03`, `SETUP-07`](../testing/procedures/device-sync-setup.md) | Pass |
 | SYNC-46 | The home shows each paired device with its name, role and online state. **Revoke** disconnects a device at once. | [`SETUP-05`, `SETUP-07`](../testing/procedures/device-sync-setup.md) | Pass |
-| SYNC-47 | An away device pairs with a home and a pairing code, or with one pairing link. It needs no URL, node ID or device ID. `horizon home join` pairs it from a shell with the same steps. | [`AWAY-A1-A3-VISUAL`, `AWAY-AUTO`](../testing/procedures/sync-away-screens.md), [`SETUP-08`](../testing/procedures/device-sync-setup.md) | Pass |
+| SYNC-47 | An away device pairs with a home and a pairing code, or with one pairing link. In guided setup, Ctrl-click or Command-click on a full pairing link in a local or mirrored terminal pairs a new home. A link label, an encoded address or a saved home requires **Pair & Connect**. It needs no separate URL, node ID or device ID. `horizon home join` pairs it from a shell with the same steps. | `terminal_click_pairs_from_idle_and_adds_a_home_from_a_mirror`, [`AWAY-LINK`, `AWAY-A1-A3-VISUAL`, `AWAY-AUTO`](../testing/procedures/sync-away-screens.md), [`SETUP-08`](../testing/procedures/device-sync-setup.md) | Pass |
 | SYNC-48 | An away device shows each home that it finds on the tailnet. | [`AWAY-A1-A3-VISUAL`, `AWAY-AUTO`](../testing/procedures/sync-away-screens.md) | Pass |
 | SYNC-49 | An away device keeps more than one home and shows the board of one home at a time. Switching between saved homes never passes through the Local board. | [`AWAY-A1-A3-VISUAL`, `AWAY-AUTO`, `AWAY-PERSIST`, `AWAY-SWITCH`](../testing/procedures/sync-away-screens.md), `switching_from_home_a_to_b_never_passes_through_local_and_shows_connecting_state`, `switching_to_zero_workspace_home_still_enters_remote_board_mode`, `choosing_local_while_awaiting_shows_local_and_clears_awaiting`, `connection_failure_while_awaiting_stays_on_chosen_home_and_shows_error_status`, `rapid_switch_a_to_b_to_a_never_enters_local_and_ends_on_a` | Pass |
 | SYNC-50 | The toolbar control and the popover show a different state for a refused code, a removed device, a home that is not reachable and a home that is offline. | [`CTRL-01`..`CTRL-07`](../testing/procedures/sync-control-states.md) | Pass |

@@ -127,6 +127,30 @@ click **Back to previous home** to return.
 
 #### Connect another computer
 
+If you can see the full pairing link in a Horizon terminal, you can connect
+directly. This also works in a mirror panel.
+
+> **CAUTION:** Use only a link from your home. A click can send the pairing
+> code and your device name to the address in the link.
+
+1. On the away computer, Ctrl-click the full `horizon://pair` link.
+   On macOS, use Command-click.
+
+   Result: With guided setup, Horizon pairs with a new home and opens its
+   board. An invalid link shows an error in **Connect to a home**.
+
+   For a saved home, a link label, or an encoded address, Horizon fills in
+   the form. Examine the address before you continue.
+
+> **CAUTION:** A new pairing with a saved home replaces the previous access
+> for this device.
+
+2. If the form shows the correct address and code, click **Pair & Connect**.
+
+   Result: Horizon opens the board of the home.
+
+To enter a pairing code or paste a link, use the steps below.
+
 1. On the away computer, click **Sync** in the toolbar.
 
    Result: The **Device Sync** popover opens.
@@ -586,9 +610,9 @@ needed:
   invitation card until a usable tailnet address appears, then rebinds
   automatically with no Horizon restart.
 
-Note that Horizon adds no URL handler for `horizon://pair` to the platform.
-Paste a pairing link into **Pairing code or pairing link** in **Device Sync**,
-or give it to `horizon home join` in a shell.
+Horizon handles `horizon://pair` clicks inside its terminals. It adds no URL
+handler to the platform. For a link outside Horizon, paste the link into
+**Pairing code or pairing link** in **Device Sync** or use `horizon home join`.
 
 ## Advanced setup with a separate hub
 
