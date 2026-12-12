@@ -391,6 +391,7 @@ pub(super) fn show_conversation_body(
         question.as_ref().and_then(|_| doc.blocks.last().map(|block| block.id)),
         generation.unwrap_or(0),
     );
+    composer.refresh_opening_questions(ui.ctx(), now);
     let permission_prompt = (!switch_gate.block_composer_writes)
         .then(|| active_permission(Some(&doc)).cloned())
         .flatten();
@@ -698,6 +699,7 @@ pub(super) fn show_conversation_body(
     let composer_has_panel_focus = is_focused && (composer_output.has_focus || composer_claims_focus);
     let panel_input_has_focus = composer_has_panel_focus || (is_focused && find_pre.bar_has_focus);
     let terminal_active = is_focused
+        && !composer.question_holds_keyboard(ui.ctx())
         && !composer_claims_focus
         && !find_pre.claims_keyboard()
         && !why_claims_keyboard

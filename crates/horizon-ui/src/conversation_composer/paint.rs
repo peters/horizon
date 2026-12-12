@@ -99,6 +99,7 @@ pub(super) fn show_queued_card(
     card: CardFrame<'_>,
     question: &Question,
     enabled: bool,
+    hint: Option<&str>,
     card_notice: Option<(&str, CardNoticeTone)>,
     actions: &mut Vec<ComposerAction>,
 ) -> CardMeasure {
@@ -119,12 +120,17 @@ pub(super) fn show_queued_card(
         if let Some(seconds) = &question.prompt {
             ui.label(RichText::new(seconds).size(12.0).color(theme::FG_DIM()));
         }
-        let clicked = ui.push_id(("open_questions", card.key), |ui| {
-            show_question_action_button(ui, "Answer", true, enabled)
+        ui.horizontal_wrapped(|ui| {
+            let clicked = ui.push_id(("open_questions", card.key), |ui| {
+                show_question_action_button(ui, "Answer", true, enabled)
+            });
+            if clicked.inner {
+                actions.push(ComposerAction::OpenQueuedQuestions);
+            }
+            if let Some(hint) = hint {
+                ui.label(RichText::new(hint).size(11.5).color(theme::FG_SOFT()));
+            }
         });
-        if clicked.inner {
-            actions.push(ComposerAction::OpenQueuedQuestions);
-        }
         show_card_note(ui, &mut measure, card_notice, 11.5);
     });
     measure.height = frame.response.rect.height();

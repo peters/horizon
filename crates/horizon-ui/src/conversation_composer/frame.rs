@@ -283,7 +283,15 @@ pub(super) fn show_active_card(
                 && !props.model_read_only
                 && !state.opening_questions()
                 && actions.is_empty();
-            show_queued_card(ui, card, question, can_open, card_notice, actions)
+            show_queued_card(
+                ui,
+                card,
+                question,
+                can_open,
+                state.question_open_hint(),
+                card_notice,
+                actions,
+            )
         } else {
             show_question_card(ui, card, question, enabled, card_notice, actions)
         };
@@ -601,7 +609,7 @@ pub(super) fn dispatch_composer_frame_keys(
         lock_composer_focus(ui, text_edit_id);
         let popup_handled =
             !state.ime_composing && handle_slash_popup_keys(ui.ctx(), text_edit_id, &mut state.draft, &mut state.slash);
-        if !popup_handled {
+        if !popup_handled && !state.question_holds_keyboard(ui.ctx()) {
             handle_keyboard_events(ui, state, props, text_edit_id, output);
         }
     } else {

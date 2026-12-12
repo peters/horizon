@@ -320,6 +320,10 @@ fn queued_card_shows_one_button_and_keeps_the_draft() {
         );
         assert_eq!(state.draft.text, "Keep my draft");
 
+        state.note_question_open_result(false, std::time::Instant::now());
+        let (_, blocked) = frame(&ctx, 380.0, Vec::new(), &mut state, &props);
+        assert_whole_and_inside(only(&blocked, "Check the connection and pending input."), 380.0);
+        assert_eq!(only(&blocked, "Answer").rect.center(), target);
         for (pending, read_only) in [(true, false), (false, true)] {
             props.model_change_pending = pending;
             props.model_read_only = read_only;
@@ -392,7 +396,7 @@ fn queued_card_drops_a_press_that_finishes_on_another_group() {
         assert_eq!(only(&texts, "Answer").rect.center(), pos);
 
         // A terminal fallback for the opened form can return to the same group.
-        state.note_opening_questions();
+        state.note_question_open_result(true, std::time::Instant::now());
         state.set_question_block(None, 0);
         state.set_question_block(Some(horizon_conversation::BlockId(block)), epoch);
         assert_eq!(

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Replay the four Codex frames for CV-132 in a 120 by 30 agent panel."""
 
+import argparse
 import os
 import select
 import sys
@@ -18,7 +19,7 @@ def emit(frame: bytes) -> None:
     sys.stdout.buffer.flush()
 
 
-def replay(fd: int) -> None:
+def replay(fd: int, ignore_first: bool) -> None:
     waiting, tick, expired, opened = RECORDING.read_bytes().removesuffix(FRAME_END).split(FRAME_END)
     emit(waiting)
     for frame in (tick, expired):
@@ -38,15 +39,22 @@ def replay(fd: int) -> None:
             sys.stdout.buffer.flush()
             return
         if received == SHIFT_LEFT:
+            if ignore_first:
+                ignore_first = False
+                received = b""
+                continue
             emit(opened)
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ignore-first", action="store_true", help="ignore the first opener and wait for a retry")
+    args = parser.parse_args()
     fd = sys.stdin.fileno()
     saved = termios.tcgetattr(fd)
     try:
         tty.setraw(fd)
-        replay(fd)
+        replay(fd, args.ignore_first)
     finally:
         termios.tcsetattr(fd, termios.TCSANOW, saved)
 

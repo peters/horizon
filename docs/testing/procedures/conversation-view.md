@@ -1169,6 +1169,21 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       repeat with a longer pause.
       Result: the new group stays closed. A new click opens the form once.
       Select **Terminal** and type a key. The home receives it once.
+  14. Repeat on a local panel and an away desktop. Start the stand-in
+      with `--ignore-first`. Wait for the countdown to disappear. Type
+      `2 ideas` and click **Answer**. Leave the panel idle for two seconds.
+      Result: the form stays closed. After one second the draft and
+      **Answer** are available again. No automatic retry occurs. A fresh
+      click opens the form once. Repeat with the pointer or Enter held
+      during the pause. Releasing it must not open the form or send text.
+  15. On the away desktop, delay outgoing traffic for more than one
+      second after the click. Keep the connection and the group unchanged.
+      Click **Answer** again before the first acknowledgement. Resume
+      traffic within 500 ms of the second click.
+      Result: the first opener expires. Only the second key reaches the
+      terminal. Later input stays in order. If an earlier input is still
+      pending, the card asks the person to check the connection and sends
+      no key. A change of group or loss of access prevents a stale retry.
 - **CV-39g** In Claude Code, open `/model`, expand `More models`, open `/status`,
   and dismiss each overlay. In Codex, open `/model` (`Select Model and Effort`)
   and the effort picker (`Select Reasoning Level`), check that a fresh Codex

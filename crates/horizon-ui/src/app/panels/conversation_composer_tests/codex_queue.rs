@@ -7,7 +7,7 @@ use horizon_conversation::{ComposerAction, PROMPT_SUBMIT_ENTER_DELAY, QuestionCa
 use horizon_core::{PanelAgentState, PanelKind, active_question};
 
 use super::{
-    add_capturing_panel, app_with_flag, click_at, collect_texts, find_text_rect, frame, key_press,
+    add_capturing_panel, app_with_flag, click_at, collect_texts, find_text_rect, frame, key_press, key_release,
     stop_recovery::TestClock, take_writes, wait_for_conversation, wait_for_doc,
 };
 
@@ -94,6 +94,65 @@ fn codex_queue_keeps_the_message_and_open_key_separate_across_redraws() {
         app.panel_render_caches.conversation_composers[&id].draft.text,
         "Keep this draft"
     );
+}
+
+#[test]
+fn codex_queue_recovers_after_an_ignored_opener_without_resending() {
+    for hold in ["idle", "pointer", "enter"] {
+        let (_tmp, ctx, mut app) = app_with_flag(true);
+        let mut clock = TestClock::new(&ctx);
+        let start = RECORDING.split_inclusive("\x1b[?2026l").take(3).collect::<String>();
+        let (id, writes) = add_capturing_panel(
+            &mut app,
+            PanelKind::Codex,
+            start.as_bytes(),
+            [40.0, 40.0],
+            [996.0, 614.0],
+        );
+        let _ = wait_for_doc(&ctx, &mut app, id);
+        let output = frame(&ctx, &mut app, vec![Event::Text("2 ideas".to_owned())]);
+        let pos = find_text_rect(&output, "Answer").expect("waiting button").center();
+        let _ = click_at(&ctx, &mut app, pos);
+        assert_eq!(take_writes(&writes), [b"\x1b[1;2D".to_vec()]);
+        let pointer = |pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let _ = frame(&ctx, &mut app, Vec::new());
+        clock.advance(Duration::from_millis(999));
+        let press = match hold {
+            "pointer" => vec![pointer(true)],
+            "enter" => vec![key_press(Key::Enter, Modifiers::NONE)],
+            _ => Vec::new(),
+        };
+        let output = frame(&ctx, &mut app, press);
+        assert!(output.viewport_output[&egui::ViewportId::ROOT].repaint_delay <= Duration::from_millis(1));
+        assert!(find_text_rect(&output, "Still waiting").is_none());
+        app.execute_composer_actions(&ctx, id, vec![ComposerAction::OpenQueuedQuestions], QUEUED);
+        assert_eq!(take_writes(&writes), Vec::<Vec<u8>>::new(), "{hold} before recovery");
+
+        // The program never updates the document. Only the deadline can wake the card.
+        clock.advance(Duration::from_millis(1));
+        let output = frame(&ctx, &mut app, Vec::new());
+        assert!(find_text_rect(&output, "Still waiting").is_some());
+        if hold == "enter" {
+            let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+            let _ = frame(&ctx, &mut app, vec![key_release(Key::Enter, Modifiers::NONE)]);
+        } else if hold == "pointer" {
+            let _ = frame(&ctx, &mut app, vec![pointer(false)]);
+        }
+        let output = frame(&ctx, &mut app, Vec::new());
+        assert_eq!(take_writes(&writes), Vec::<Vec<u8>>::new(), "{hold} after recovery");
+        assert_eq!(
+            app.panel_render_caches.conversation_composers[&id].draft.text,
+            "2 ideas"
+        );
+        let answer = find_text_rect(&output, "Answer").expect("available again");
+        let _ = click_at(&ctx, &mut app, answer.center());
+        assert_eq!(take_writes(&writes), [b"\x1b[1;2D".to_vec()]);
+    }
 }
 
 #[test]

@@ -1017,6 +1017,9 @@ enabled.
   Only the live batch holds the key. The cache keeps its sequence and
   500 ms lifetime with a null payload. On a new connection, the cache
   expires the unacknowledged entry even if the same questions return.
+  On the same connection a new click first expires overdue unacknowledged
+  input. An acknowledged input without a final status still blocks a new
+  opener. The one-second pause in the UI never retries or skips a sequence.
   Ordinary input keeps its sequence and replay rules, including a manual
   press of the same key. The key on the wire carries no question or
   stream identifier. A disconnect cannot recall input already sent.

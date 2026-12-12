@@ -9,6 +9,7 @@
 //! shown (`SpacePlan::card_owns_body`).
 
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::{Duration, Instant};
 
 use egui::scroll_area::ScrollBarVisibility;
 use egui::style::{ScrollAnimation, ScrollStyle};
@@ -339,7 +340,11 @@ pub(super) struct QuestionBlock {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum QueuedWrite {
     /// A second click must not advance the form before its first redraw.
-    Opening,
+    Opening(Instant),
+    /// The program has not opened the form. Only a fresh click may retry.
+    Retry,
+    /// The subscriber could not accept this click.
+    Blocked,
     /// Card present at the paste, to recheck before its delayed Enter.
     Message(u64),
 }
@@ -427,12 +432,56 @@ impl super::ComposerWidgetState {
             .is_some_and(|card| self.last_queued_write == Some(QueuedWrite::Message(card.key)))
     }
 
-    pub(crate) fn note_opening_questions(&mut self) {
-        self.last_queued_write = Some(QueuedWrite::Opening);
+    pub(crate) fn note_question_open_result(&mut self, sent: bool, now: Instant) {
+        // Allow the 500 ms delivery window plus one redraw margin. An
+        // accepted key is not proof that the program opened the form.
+        self.last_queued_write = Some(if sent {
+            QueuedWrite::Opening(now + Duration::from_secs(1))
+        } else {
+            QueuedWrite::Blocked
+        });
+    }
+
+    pub(crate) fn refresh_opening_questions(&mut self, ctx: &egui::Context, now: Instant) {
+        if let Some(QueuedWrite::Opening(until)) = self.last_queued_write {
+            if now >= until {
+                self.last_queued_write = Some(QueuedWrite::Retry);
+            } else {
+                ctx.request_repaint_after(until - now);
+            }
+        }
     }
 
     pub(super) fn opening_questions(&self) -> bool {
-        self.last_queued_write == Some(QueuedWrite::Opening)
+        matches!(self.last_queued_write, Some(QueuedWrite::Opening(_)))
+    }
+
+    // Disabling the field can hand the keyboard back to the terminal.
+    // A held Enter must not submit there or in the recovered draft.
+    pub(crate) fn question_holds_keyboard(&self, ctx: &egui::Context) -> bool {
+        self.opening_questions()
+            || (self.last_queued_write == Some(QueuedWrite::Retry)
+                && ctx.input(|input| {
+                    input.events.iter().any(|event| {
+                        matches!(
+                            event,
+                            egui::Event::Key {
+                                key: egui::Key::Enter,
+                                pressed: true,
+                                repeat: true,
+                                ..
+                            }
+                        )
+                    })
+                }))
+    }
+
+    pub(super) fn question_open_hint(&self) -> Option<&'static str> {
+        match self.last_queued_write {
+            Some(QueuedWrite::Retry) => Some("Still waiting. Try again."),
+            Some(QueuedWrite::Blocked) => Some("Check the connection and pending input."),
+            _ => None,
+        }
     }
 
     /// True while the open card has the panel body alone and the composer

@@ -789,6 +789,9 @@ until validated.
   Pending input for this panel blocks the action. The subscriber drops
   the key after 500 ms or on disconnect. It rechecks the group before
   dispatch. The key never approves a request or submits a choice.
+  Wait up to one second for the form to open. If the same group stays
+  visible, return the draft and button to use. Expiry itself sends
+  nothing. A retry requires a fresh click and all the same checks.
   Terminal output can imitate the entire structure. This check cannot
   authenticate a question or prevent a change of screen in transit.
 - **Permission prompt display and unknown-prompt safety net.** Terminal text

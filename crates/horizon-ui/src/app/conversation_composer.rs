@@ -422,7 +422,7 @@ impl HorizonApp {
         let is_interrupt = matches!(action, ComposerAction::Interrupt)
             || interrupt_path == Some(InterruptPath::ComposerWhileWorking)
             || (interrupt_path.is_some() && agent_state == QUEUED);
-        if !self.write_composer_pty_bytes(
+        let sent = self.write_composer_pty_bytes(
             Some(ctx),
             &ComposerPtyWrite {
                 panel_id,
@@ -432,13 +432,15 @@ impl HorizonApp {
                 current_doc,
                 now,
             },
-        ) {
-            return;
-        }
+        );
         if matches!(action, ComposerAction::OpenQueuedQuestions)
             && let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id)
         {
-            composer.note_opening_questions();
+            composer.note_question_open_result(sent, now);
+            ctx.request_repaint();
+        }
+        if !sent {
+            return;
         }
         if matches!(action, ComposerAction::Submit { .. }) && agent_state == PanelAgentState::WaitingForInput {
             let sent_text = String::from_utf8_lossy(&strip_bracketed_paste(&plan.initial)).into_owned();

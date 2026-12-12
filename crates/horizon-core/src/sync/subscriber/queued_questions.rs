@@ -254,6 +254,41 @@ mod tests {
     }
 
     #[test]
+    fn sync_queued_question_can_retry_an_expired_opener_on_the_same_connection() {
+        let (sub, doc, group) = waiting();
+        assert!(sub.open_queued_questions(NODE, PANEL, &doc, group));
+        let mut sent = sub.0.lock().outbox.1.pop_front().expect("first opener");
+        let past = now_ms() - u64::from(OPEN_TTL_MS) - 1;
+        sent.input.created_at_ms = past;
+        sub.0.lock().outbox.2[0].created_at_ms = past;
+        let dir = tempfile::tempdir().expect("cache directory");
+        let mut cache = SyncSubscriberCache::open(&dir.path().join("away.sqlite"), DEVICE, RetentionPolicy::default())
+            .expect("cache");
+        cache.persist_inputs(&[sent], past).expect("first send");
+        assert!(sub.open_queued_questions(NODE, PANEL, &doc, group));
+        let next = sub.0.lock().outbox.1.pop_front().expect("explicit retry");
+        let now = next.input.created_at_ms;
+        assert_eq!(next.input.input_seq, 2);
+        let mut batch = vec![next];
+        cache.persist_inputs(&batch, now).expect("retry");
+        check_dispatch(&sub.0, &mut batch);
+        let inputs = cache.collect_unacked_replay(now, &batch).expect("current opener only");
+        assert_eq!(inputs, [batch[0].input.clone()]);
+        let (seq, records) = cache.outbox_view().expect("records");
+        assert_eq!(seq, 3);
+        assert_eq!(records[0].outcome, Some(InputOutcome::Expired));
+        assert_eq!(records[1].outcome, None);
+        // Delivery was acknowledged but has no final status. Never overtake it.
+        {
+            let mut mem = sub.0.lock();
+            mem.outbox.2[1].created_at_ms = past;
+            mem.outbox.2[1].acked = true;
+        }
+        assert!(!sub.open_queued_questions(NODE, PANEL, &doc, group));
+        assert!(sub.0.lock().outbox.1.is_empty());
+    }
+
+    #[test]
     fn sync_queued_question_expires_on_reconnect_without_losing_other_input() {
         let (sub, doc, group) = waiting();
         let other = (NODE, "other");
