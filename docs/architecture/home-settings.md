@@ -121,7 +121,7 @@ store.
 | Return existing values for editing | A user can see the previous value | The client, its caches and its screen become additional disclosure paths. |
 | Require local administration on the home | No remote Settings writes | The owner cannot manage a headless home from the away window. |
 
-## Verification contract
+## Verification
 
 Run these checks when a change touches either end of the boundary. Keep
 the [Device Sync checks](device-sync.md#mandatory-verification-for-changes)

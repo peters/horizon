@@ -288,7 +288,7 @@ a third directory, `LOG_DIR`. Keep screenshots outside these directories.
    PY
    ```
 
-6. Run the protocol tests in the [settings ADR](../../architecture/home-settings.md#verification-contract).
+6. Run the protocol tests in the [settings ADR](../../architecture/home-settings.md#verification).
 
    Result: A reverse request ends the connection without a reply. A full
    inspection returns only name and presence for each secret. The hub
