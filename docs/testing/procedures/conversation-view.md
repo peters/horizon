@@ -768,6 +768,40 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      store and start Horizon again.
      Result: the panel shows the `Goal` row and no why strip.
 
+- **CV-108** Examine the **WHY** sheet in a short panel (`CONV-103`).
+  1. Open a Conversation panel with a stand-in agent that shows nine short
+     person messages and their replies.
+     Result: The **WHY** strip shows the last person message.
+  2. Set the panel size to 380 points wide by 220 points high.
+  3. Type `harbor` in the composer.
+     Result: The **Send** button is active.
+  4. Click **WHY**.
+     Result: The sheet opens above the transcript and the composer.
+     The sheet stays inside the panel body. The up arrow stays in view.
+     The composer action row is out of view.
+  5. Click in the sheet at the position of the **Send** button.
+     Result: The sheet stays open. The agent gets no input.
+  6. Scroll down inside the sheet to the last message in the list.
+     Result: Only the contents of the sheet move. The up arrow stays in view.
+  7. Click the up arrow.
+     Result: The sheet closes. The composer shows `harbor`.
+  8. Without a click, type ` lights`.
+     Result: The composer shows `harbor lights`. The agent gets no input.
+  9. Click **WHY**.
+  10. Click just below the sheet at the lower edge of the **Send** button.
+      Result: The sheet closes. The draft stays in the composer.
+      The agent gets no input.
+  11. Increase the panel height to 640 points.
+  12. Click **WHY**.
+      Result: The sheet opens below the strip. The composer stays at the bottom
+      of the panel. The transcript does not move.
+  13. Scroll up inside the sheet.
+      Result: The first quote comes into view. The up arrow stays in view.
+  14. Press `Escape`.
+      Result: The sheet closes. The draft and the text cursor are in the composer.
+  15. Repeat the test at a width of 936 points.
+  16. Do the test in the dark theme and the light theme.
+
 ### 6.4 Composer
 
 - **CV-30** Examine the composer in the dark theme and the light theme at view

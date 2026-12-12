@@ -4,7 +4,7 @@
 //! suppression and strip display always make one decision in the same frame,
 //! allocates the fixed 34-point flush row above the scrolled list without
 //! altering PTY sizing or composer sizing (`CONV-51`), paints the overlay sheet
-//! after the list, routes jump links solely through
+//! after the list and the composer, routes jump links solely through
 //! [`ConversationView::scroll_to_block`], and computes composer focus
 //! preservation and keyboard-ownership flags.
 
@@ -173,7 +173,6 @@ struct ActiveWhyStrip {
     summary: Arc<WhySummary>,
     strip_rect: Rect,
     body_rect: Rect,
-    list_bottom_y: f32,
     doc_revision: u64,
     stream_epoch: u64,
     agent_active: bool,
@@ -195,7 +194,7 @@ pub(super) struct WhyStripFrame {
 impl WhyStripFrame {
     #[must_use]
     pub(super) fn strip_bottom_y(&self) -> Option<f32> {
-        self.active.as_ref().map(|a| a.strip_rect.max.y)
+        self.active.as_ref().map(|_| self.list_rect.min.y)
     }
 
     #[must_use]
@@ -227,7 +226,6 @@ impl WhyStripFrame {
                 id_salt: active.panel_id,
                 strip_rect: active.strip_rect,
                 body_rect: active.body_rect,
-                list_bottom_y: active.list_bottom_y,
                 summary: &active.summary,
                 doc_revision: active.doc_revision,
                 stream_epoch: active.stream_epoch,
@@ -281,16 +279,21 @@ pub(super) fn show_why_strip_row(
     };
 
     let strip_top = panel_head_band_top(ctx.body_rect);
-    let strip_h = why_strip::strip_height_for_body(1.0, (ctx.conv_rect.max.y - strip_top).max(0.0));
-    let strip_rect = panel_head_band_rect(ctx.body_rect, strip_top, strip_h, ctx.conv_rect.max.y);
-    let list_top = strip_rect.max.y.max(ctx.conv_rect.min.y);
+    // The open sheet owns its close control even if the composer fills the body.
+    let strip_limit = if conversation_view.why_strip().is_open() {
+        ctx.body_rect.max.y
+    } else {
+        ctx.conv_rect.max.y
+    };
+    let strip_h = why_strip::strip_height_for_body(1.0, strip_limit - strip_top);
+    let strip_rect = panel_head_band_rect(ctx.body_rect, strip_top, strip_h, strip_limit);
+    let list_top = strip_rect.max.y.clamp(ctx.conv_rect.min.y, ctx.conv_rect.max.y);
     let list_rect = Rect::from_min_max(pos2(ctx.conv_rect.min.x, list_top), ctx.conv_rect.max);
 
     let input = why_strip::WhyStripInput {
         id_salt: panel.id.0,
         strip_rect,
         body_rect: ctx.body_rect,
-        list_bottom_y: ctx.conv_rect.max.y,
         summary: &summary,
         doc_revision: ctx.doc.revision,
         stream_epoch: ctx.remote_stream_epoch,
@@ -316,7 +319,6 @@ pub(super) fn show_why_strip_row(
             summary,
             strip_rect,
             body_rect: ctx.body_rect,
-            list_bottom_y: ctx.conv_rect.max.y,
             doc_revision: ctx.doc.revision,
             stream_epoch: ctx.remote_stream_epoch,
             agent_active,

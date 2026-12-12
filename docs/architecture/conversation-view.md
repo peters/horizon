@@ -996,6 +996,18 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   show no link style and do nothing. Strip and sheet galleys cache by summary
   revision, width, zoom, theme, and font atlas epoch so hover and idle frames
   do zero text layout and request zero repaints.
+- **Sheet in a short panel (`CONV-103`).** The composer can use all the
+  space for the transcript. The sheet uses the panel body to set its height.
+  It starts below the fixed strip and ends at or above the bottom of the
+  body. The 60 % limit in `CONV-66` still applies. The panel draws the sheet
+  after the transcript and the composer. Only the sheet gets clicks and
+  wheel input in the area that it covers. If the space below the sheet
+  cannot hold the action row and its margins, hide the rest of the composer.
+  This prevents a click just outside the sheet from operating the exposed
+  edge of **Send**. The up arrow stays outside the scroll area.
+  The composer keeps its draft and gets keyboard
+  focus when the sheet closes in the active panel. A request to open
+  **Find** gives focus to **Find**.
 - **Plan, ticks, and live state (`why_strip/plan.rs`, `CONV-72`).** When
   `WhySummary::lane` is present, the closed strip adds plan progress ticks
   (`16 x 5` pt segments, radius `2.5`, gap `3`, scaled by zoom, capped at
@@ -1941,6 +1953,22 @@ The feature has three levels of checks. Each requirement in
    A cross-machine run proves the `conversation-v1` capability between Linux
    and macOS
    ([the 2026-12-08 cross-machine report](../testing/reports/2026-12-08-sync-conversation-cross-machine.md)).
+
+The **WHY** sheet in a short panel (`CONV-103`)
+
+- At a height of 640 points, the sheet opens below the strip. A long list
+  scrolls inside the sheet. The strip and the transcript stay in place.
+  See `why_sheet_scrolls_inside_the_body_and_returns_focus_on_close`.
+- At the minimum height of 220 points, the sheet covers the field.
+  A click over **Send** or on its lower edge leaves the draft in the composer.
+  See `why_sheet_covers_the_composer_at_minimum_height` and
+  `a_click_in_the_why_sheet_cannot_send_the_draft`.
+- With a long draft at 200 % text size, the wheel scrolls the sheet and
+  the up arrow stays in view. Opening **Find** hands focus to the search field.
+  See `a_scrolling_draft_cannot_take_the_wheel_or_hide_the_close_control`
+  and `opening_find_from_the_why_sheet_keeps_focus_in_find`.
+- [Step CV-108](../testing/procedures/conversation-view.md) checks both
+  heights in a real window.
 
 Option text of the cards (`CONV-98`):
 
