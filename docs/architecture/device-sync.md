@@ -1482,7 +1482,7 @@ for the automated checks and
 | Check the shape (`SYNC-163`) | The protocol refuses a flag on a different kind, an extra node or inline, a link, a different style, a blank label or a line break. | `sync_conversation_divider_mark_is_refused_on_a_block_that_cannot_be_a_divider` |
 | Check the label size (`SYNC-163`) | A label at the byte limit survives a page. One more byte fails on full, delta and page input. A bad delta leaves the prior document intact and sets the resync flag. | `sync_conversation_divider_checks_label_bytes_in_full_delta_and_history`, `sync_conversation_divider_oversized_delta_leaves_the_last_good_document_in_place` |
 | Keep the history rule (`SYNC-163`) | The home can end paging even if the flag is absent. A divider alone cannot end paging. | `sync_conversation_divider_flag_is_independent_of_history_extent` |
-| Draw the row (`SYNC-163`) | The mirror centers the marked label and shows an unmarked answer at the left of the reading column. A long label fits one row. | `sync_conversation_divider_renders_on_a_mirrored_panel`, `sync_conversation_divider_keeps_a_long_label_in_its_row` |
+| Draw the row (`SYNC-163`) | The mirror centers the marked label and shows an unmarked answer at the left of the reading column. The row grows to fit a long label without truncation. | `sync_conversation_divider_renders_on_a_mirrored_panel`, `sync_conversation_divider_wraps_the_whole_label_at_the_byte_limit` |
 
 ### Mandatory verification for changes
 

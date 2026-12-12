@@ -2,8 +2,8 @@ use horizon_conversation::{AssetRef, BlockBody, EmbedKind, Node};
 use horizon_core::picture::valid_picture_dims;
 
 use super::super::blocks::{
-    block_node_root, can_descend_container, can_render_nodes, list_item_marker_col_width, list_item_wrap_width,
-    quote_horizontal_metrics,
+    block_node_root, can_descend_container, can_render_nodes, divider_min_height, list_item_marker_col_width,
+    list_item_wrap_width, quote_horizontal_metrics,
 };
 use super::super::embed::image_embed_total_height;
 use super::super::style::{ConversationMetrics, PROSE_CHAR_EM};
@@ -39,7 +39,7 @@ pub(super) fn estimate_block_height(
             let opts = (q.options.len() as f32) * (metrics.question_option_min_height + 8.0 * metrics.zoom);
             header + opts
         }
-        BlockBody::Divider(_) => (metrics.body_line_height + 6.0 * metrics.zoom).max(20.0 * metrics.zoom),
+        BlockBody::Divider(_) => divider_min_height(metrics),
     }
 }
 

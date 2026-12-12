@@ -81,7 +81,7 @@ fn sync_conversation_divider_renders_on_a_mirrored_panel() {
 }
 
 #[test]
-fn sync_conversation_divider_keeps_a_long_label_in_its_row() {
+fn sync_conversation_divider_wraps_the_whole_label_at_the_byte_limit() {
     use crate::conversation_view::{ConversationView, ConversationViewOptions};
     use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocumentBuilder, DocumentLimits};
 
@@ -105,6 +105,7 @@ fn sync_conversation_divider_keeps_a_long_label_in_its_row() {
         .into_iter()
         .find(|t| t.galley.text() == label)
         .expect("complete label");
-    assert_eq!(text.galley.rows.len(), 1);
-    assert!(text.galley.elided);
+    assert!(text.galley.rows.len() > 1);
+    assert!(!text.galley.elided);
+    assert!(text.galley.size().x <= 320.0);
 }

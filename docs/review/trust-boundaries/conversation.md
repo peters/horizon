@@ -255,7 +255,10 @@ workstation. The receiver examines the block again.
     a Grok `╶╶ ` or `▾ ` line.
   - A Claude Code collapsed thinking preview (italic muted `(ctrl+o to expand)`
     row, `∴` thinking preview, or standalone muted `Thought for <duration>`
-    row), muted `› Message from @... (ctrl+o to expand)` notice, program-
+    row), program notice span (a column-0 `∷ ` row with a colored glyph and
+    italic text or a fully muted `› Message from ` row, with its indented
+    continuation rows that have no cell in the default upright text style,
+    up to the first empty row), program-
     appended muted parenthesised key hints on tool headers/results, an
     `OpenCode` or Kilo Code `▣` or `+ Thought` line, or a boxed startup banner.
     Chromatic Claude Code `●` or `⏺` background completion notices become tool
@@ -329,8 +332,8 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
 
 - **Divider labels (`CONV-117`).** The home can supply a label up to
   `DocumentLimits::MAX_STATUS_BYTES` bytes in a [marked block](sync-protocol.md).
-  Draw it as plain text. Limit it to one row with an ellipsis so it cannot
-  cover other messages in the fixed-height layout. The label cannot open
+  Draw it as plain text. Measure the wrapped label and reserve its full
+  height so it cannot cover other messages. The label cannot open
   links or send input. A marked clear can limit the **Why** summary.
 - **No panic on invalid documents.** The renderer tolerates any
   `ConversationDocument`, also a document that fails `validate`. It ignores
@@ -938,6 +941,9 @@ the person types is trusted input after `FindQuery::new` checks it.
 - **Literal match only.** `count_matches` and `text_matches` call
   `horizon_terminal::search_lines` with `regex: false`. Special
   characters in the query stay literal characters.
+- **Divider labels.** Find treats each label in `BlockBody::Divider` as
+  untrusted text in the **Agent** scope. It searches only the displayed
+  label. It does not read the original terminal row.
 - **Bounded work.** Each call to `search_lines` returns at most `MAX_MATCHES`
   (200) matches for one block. `block_lines` stops nested node traversal above
   `DocumentLimits::MAX_NESTING_DEPTH`. `ConversationFindWorker` runs one pass at
@@ -954,8 +960,7 @@ the person types is trusted input after `FindQuery::new` checks it.
 - It does not find a match across a line break.
 - It does not search closed tool-run summary rows (the count label, the
   collapsed names list, or the background notice header), questions
-  (`BlockBody::Question`), dividers (`BlockBody::Divider`), embeds
-  (`Node::Embed`) or the status line.
+  (`BlockBody::Question`), embeds (`Node::Embed`) or the status line.
 
 ## Untrusted: terminal transcript slices for the paged document
 
