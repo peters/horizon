@@ -732,7 +732,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   than 1 second, and after 10 seconds the panel with the 9 files shows the
   inline message `cannot read attachment`.
 - **CV-33** Send `What is in these files?` with the three files. Result: the
-  agent reads each file.
+  agent reads each file. On an away mirror panel, each tile first shows the
+  progress of its upload to the home and **Send** waits for it. Result: the
+  agent on the home reads each file from a path on the home, and the
+  Terminal view shows no path of the away desktop
+  ([FDROP-07](sync-mirror-file-drop.md)).
 - **CV-34** Type `/`. Result: the command list of the agent opens. Choose one
   command. Result: the agent gets it.
 - **CV-35** Run this procedure in Claude Code and in Codex, in dark and light themes:
@@ -851,6 +855,20 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   is multi-select. Result: a read-only card with **Open terminal view** shows,
   the card has no option buttons, and the tab bar does not leak into the
   person bubble.
+- **CV-39j** Set the panel width to 380 points, then to 520 points. For each
+  width, show a permission prompt whose second option names a long scope (for
+  example `Yes, and don't ask again for commands that read files in
+  /home/demo/tide-pool-survey from this project`), and a question whose
+  options have descriptions of more than one line. Do the step at text size
+  Auto and at 200 %, in the dark theme and the light theme.
+  Result: each option label and each description shows its full text, the same
+  words as in Terminal view. The text wraps inside its option. No text is cut,
+  ends in an ellipsis, goes below a key badge or goes out of the card. The key
+  badge is level with the first line of the label. Click the second line of
+  the wrapped permission option. Result: that option runs.
+  At a panel height of 640 points and a width of 380 points, the full card
+  and the action row with **Send** are visible, and the message list is
+  shorter.
 - **CV-39b** For offline composer smoke without signed-in agent accounts, run
   the candidate binary in an isolated desktop with a synthetic agent script on
   `PATH` that enables bracketed paste and logs every received byte with a
@@ -1214,6 +1232,9 @@ board for the run before and the run after.
   1. Run
      `cargo nextest run --locked -p horizon-conversation --test code_fence_first_line`.
      Result: all 13 tests pass.
+     Then run
+     `cargo nextest run --locked -p horizon-conversation --test code_run_first_line_blank`.
+     Result: all 3 tests pass.
   2. Start the candidate binary on an isolated desktop with a private home and
      an agent session in the synthetic `tide-pool` folder.
   3. Ask the agent for code blocks covering:
@@ -1222,7 +1243,9 @@ board for the run before and the run after.
      - a `//` comment first line in Rust,
      - a `#` comment first line in Python and a multi-line call ending with a
        lone `)`,
-     - a blank first line in Rust and a Lua function ending with `end`.
+     - a blank first line in Rust and a Lua function ending with `end`,
+     - a Python example after a sentence, with the lines `import math`, a blank
+       line, `def tide(t):` and an indented `return math.sin(t)`.
      Result: every line from the first line through the closing line renders
      inside its one code card during streaming and after the reply ends, and
      the prose paragraph after the blank line renders below the card.
@@ -1230,7 +1253,10 @@ board for the run before and the run after.
      **Conversation** view.
      Result: every first line, interior blank line, and closing line stays
      inside its code card.
-  5. Close Horizon normally and start Horizon again on the same session.
+  5. Click **Copy** on the Python code card and paste into the empty composer.
+     Do not send. Result: the pasted text starts with `import math`, has the
+     blank line, and ends with `return math.sin(t)`.
+  6. Close Horizon normally and start Horizon again on the same session.
      Result: every code card stays complete from first line to last line in the
      restored view.
 

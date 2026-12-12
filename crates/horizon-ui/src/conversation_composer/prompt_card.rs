@@ -4,11 +4,13 @@
 //! text painter (`crate::mono_text`) with control/bidi characters
 //! rendered as visible escapes and never elides the middle of a command.
 
+use std::sync::Arc;
+
 use egui::scroll_area::{ScrollBarVisibility, ScrollSource};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
-    Color32, CornerRadius, FontId, Key, Margin, Modifiers, PointerButton, Pos2, Rect, RichText, ScrollArea, Sense,
-    Stroke, StrokeKind, Ui, pos2, vec2,
+    Color32, CornerRadius, FontId, Galley, Key, Margin, Modifiers, PointerButton, Pos2, Rect, RichText, ScrollArea,
+    Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 use horizon_conversation::{
     ComposerAction, PermissionPrompt, PermissionPromptCode, PermissionPromptField, PermissionPromptForm,
@@ -25,6 +27,15 @@ const PROMPT_RADIUS: u8 = 10;
 const CMD_BOX_RADIUS: u8 = 8;
 const BTN_HEIGHT: f32 = 28.0;
 const BTN_RADIUS: u8 = 10;
+const PROMPT_BUTTON_MIN_WIDTH: f32 = 64.0;
+const PROMPT_BUTTON_PAD_LEFT: f32 = 14.0;
+const PROMPT_BUTTON_PAD_RIGHT: f32 = 10.0;
+const PROMPT_BUTTON_PAD_Y: f32 = 6.0;
+const PROMPT_LABEL_MIN_WIDTH: f32 = 24.0;
+const PROMPT_KEY_CHIP_PAD_X: f32 = 10.0;
+const PROMPT_KEY_CHIP_HEIGHT: f32 = 16.0;
+/// The space between a label and its key chip.
+const PROMPT_KEY_GAP: f32 = 8.0;
 const MAX_CODE_BOX_HEIGHT: f32 = 180.0;
 
 /// Render the permission or approval prompt card above the composer.
@@ -63,7 +74,8 @@ pub(super) fn show_permission_card(
             if let Some((notice_text, tone)) = card_notice {
                 paint_card_notice(ui, notice_text, tone);
             }
-            if show_prompt_button(ui, "Open terminal view", None, false, true) {
+            let row_width = prompt_button_row_width(ui);
+            if show_prompt_button(ui, "Open terminal view", None, false, true, row_width) {
                 actions.push(ComposerAction::SwitchToTerminal);
             }
             return;
@@ -101,12 +113,14 @@ pub(super) fn show_permission_card(
             if let Some((notice_text, tone)) = card_notice {
                 paint_card_notice(ui, notice_text, tone);
             }
-            if show_prompt_button(ui, "Open terminal view", None, true, true) {
+            let row_width = prompt_button_row_width(ui);
+            if show_prompt_button(ui, "Open terminal view", None, true, true, row_width) {
                 actions.push(ComposerAction::SwitchToTerminal);
             }
             return;
         }
 
+        let row_width = prompt_button_row_width(ui);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             for (index, opt) in prompt.options.iter().enumerate() {
@@ -114,7 +128,7 @@ pub(super) fn show_permission_card(
                 let key = (!option_keys_disabled && !opt.key.is_empty()).then_some(opt.key.as_str());
                 let is_default = opt.is_default || prompt.default_option == Some(index);
                 let option_enabled = enabled && plan_permission_option_bytes(form, Some(prompt), index).is_some();
-                if show_prompt_button(ui, &label, key, is_default, option_enabled) {
+                if show_prompt_button(ui, &label, key, is_default, option_enabled, row_width) {
                     actions.push(ComposerAction::AnswerPermission { option: index });
                 }
             }
@@ -401,7 +415,8 @@ fn show_prompt_code_box(ui: &mut Ui, id_salt: &str, code: &PermissionPromptCode,
                     .size(11.5)
                     .color(theme::PALETTE_YELLOW()),
             );
-            if show_prompt_button(ui, "Open terminal view", None, false, true) {
+            let row_width = prompt_button_row_width(ui);
+            if show_prompt_button(ui, "Open terminal view", None, false, true, row_width) {
                 actions.push(ComposerAction::SwitchToTerminal);
             }
         });
@@ -471,12 +486,54 @@ fn is_diff_marker_line(line: &str, marker: char, triple: &str) -> bool {
     after_sep.starts_with(marker)
 }
 
+/// The widest row that a permission option can use: the content width of
+/// the card. An option that is wider than the rest of the current row moves
+/// to the next row, and its label wraps when it is wider than a full row.
+pub(super) fn prompt_button_row_width(ui: &Ui) -> f32 {
+    ui.available_width().max(PROMPT_BUTTON_MIN_WIDTH)
+}
+
+struct PromptButtonLayout {
+    label: Arc<Galley>,
+    key: Option<Arc<Galley>>,
+    size: Vec2,
+}
+
+/// Lays out one option. The label is never cut: it wraps inside the option
+/// and the option grows with it.
+fn layout_prompt_button(
+    ui: &Ui,
+    label: &str,
+    key_hint: Option<&str>,
+    fg: Color32,
+    weight: Weight,
+    row_width: f32,
+) -> PromptButtonLayout {
+    let key = key_hint.map(|k| ui.painter().layout_no_wrap(k.to_owned(), FontId::monospace(10.0), fg));
+    let key_column = key
+        .as_ref()
+        .map_or(0.0, |g| g.size().x + PROMPT_KEY_CHIP_PAD_X + PROMPT_KEY_GAP);
+    let chrome = PROMPT_BUTTON_PAD_LEFT + PROMPT_BUTTON_PAD_RIGHT + key_column;
+    let mut job = LayoutJob::single_section(
+        label.to_owned(),
+        typeface::format(&FontId::proportional(12.5), fg, weight),
+    );
+    job.wrap.max_width = (row_width - chrome).max(PROMPT_LABEL_MIN_WIDTH);
+    let label = ui.painter().layout_job(job);
+    let size = vec2(
+        (label.size().x + chrome).min(row_width.max(PROMPT_BUTTON_MIN_WIDTH)),
+        (label.size().y + 2.0 * PROMPT_BUTTON_PAD_Y).max(BTN_HEIGHT),
+    );
+    PromptButtonLayout { label, key, size }
+}
+
 pub(super) fn show_prompt_button(
     ui: &mut Ui,
     label: &str,
     key_hint: Option<&str>,
     primary: bool,
     enabled: bool,
+    row_width: f32,
 ) -> bool {
     let fg = if !enabled {
         theme::FG_DIM()
@@ -486,17 +543,9 @@ pub(super) fn show_prompt_button(
         theme::FG()
     };
     let weight = if primary { Weight::Semibold } else { Weight::Regular };
-    let label_job = LayoutJob::single_section(
-        label.to_owned(),
-        typeface::format(&FontId::proportional(12.5), fg, weight),
-    );
-    let label_galley = ui.painter().layout_job(label_job);
-
-    let key_galley = key_hint.map(|k| ui.painter().layout_no_wrap(k.to_owned(), FontId::monospace(10.0), fg));
-    let key_w = key_galley.as_ref().map_or(0.0, |g| g.size().x + 10.0 + 7.0);
-    let width = (label_galley.size().x + key_w + 28.0).min(ui.available_width().max(64.0));
+    let layout = layout_prompt_button(ui, label, key_hint, fg, weight, row_width);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let (rect, response) = ui.allocate_exact_size(vec2(width, BTN_HEIGHT), sense);
+    let (rect, response) = ui.allocate_exact_size(layout.size, sense);
 
     if ui.is_rect_visible(rect) {
         let (fill, border) = if primary && enabled {
@@ -523,26 +572,23 @@ pub(super) fn show_prompt_button(
             StrokeKind::Inside,
         );
 
-        let content_x = rect.left() + 14.0;
-        let label_right = if key_galley.is_some() {
-            (rect.right() - key_w - 8.0).max(content_x)
-        } else {
-            (rect.right() - 8.0).max(content_x)
-        };
-        let label_clip = Rect::from_min_max(pos2(rect.left() + 6.0, rect.top()), pos2(label_right, rect.bottom()));
-        let clipped = painter.with_clip_rect(ui.clip_rect().intersect(label_clip));
-        clipped.galley(
-            pos2(content_x, rect.center().y - label_galley.size().y * 0.5),
-            label_galley.clone(),
-            fg,
-        );
+        let first_row_height = layout
+            .label
+            .rows
+            .first()
+            .map_or(layout.label.size().y, |row| row.height());
+        let label_top = rect.center().y - layout.label.size().y * 0.5;
+        painter.galley(pos2(rect.left() + PROMPT_BUTTON_PAD_LEFT, label_top), layout.label, fg);
 
-        if let Some(kg) = key_galley {
-            let chip_w = kg.size().x + 10.0;
-            let chip_h = 16.0;
-            let chip_rect = Rect::from_min_size(
-                pos2(rect.right() - chip_w - 10.0, rect.center().y - chip_h * 0.5),
-                vec2(chip_w, chip_h),
+        if let Some(kg) = layout.key {
+            // The key chip stays level with the first label line.
+            let chip_size = vec2(kg.size().x + PROMPT_KEY_CHIP_PAD_X, PROMPT_KEY_CHIP_HEIGHT);
+            let chip_rect = Rect::from_center_size(
+                pos2(
+                    rect.right() - PROMPT_BUTTON_PAD_RIGHT - chip_size.x * 0.5,
+                    label_top + first_row_height * 0.5,
+                ),
+                chip_size,
             );
             let chip_border = if primary && enabled {
                 theme::alpha(fg, 180)
@@ -556,14 +602,7 @@ pub(super) fn show_prompt_button(
                 Stroke::new(1.0, chip_border),
                 StrokeKind::Inside,
             );
-            painter.galley(
-                pos2(
-                    chip_rect.center().x - kg.size().x * 0.5,
-                    chip_rect.center().y - kg.size().y * 0.5,
-                ),
-                kg,
-                fg,
-            );
+            painter.galley(chip_rect.center() - kg.size() * 0.5, kg, fg);
         }
     }
 

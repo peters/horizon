@@ -324,10 +324,43 @@ or a rented Linux machine with Xvfb. Use synthetic files only.
    Result: Horizon types the path into the panel unchanged. No card and no
    upload window opens.
 
+### 6.7 FDROP-07 - Attach a file in the composer of a mirrored agent panel
+
+1. On the away desktop, open a mirrored agent panel in the Conversation view.
+   Click **Attach** in the composer and select `shot.png`.
+
+   Result: The tray shows the tile of `shot.png` with the progress of the
+   upload. **Send** does not send while the tile shows the progress. The card
+   then says that the file is ready, and the tile shows the thumbnail.
+
+2. Type `What is in this file?` and click **Send**. Then select the Terminal
+   view of the panel.
+
+   Result: The agent on the home reads the file. The input line of the agent
+   shows a path below the panel folder of the home. It shows no path that
+   starts with `$T/files`.
+
+3. Attach `shot.png` again and remove its tile. Attach it one more time and
+   send a message.
+
+   Result: Each new tile shows the progress of a new upload, and the agent
+   reads the file.
+
+4. Set `sync.allow_panel_file_fetch` to off on the home and restart the home.
+   Attach `shot.png` on the away desktop.
+
+   Result: The tile leaves the tray, and the card says that the home has
+   panel files off. The agent gets no text.
+
+5. Attach `shot.png` in the composer of a local agent panel.
+
+   Result: The tile shows no progress and no card opens. The agent gets the
+   path `$T/files/shot.png`.
+
 ## 7. Pass criteria
 
-- FDROP-01 to FDROP-06 give the results above.
-- `cargo nextest run -p horizon-core -p horizon-ui -- sync_upload_client sync_subscriber_uploads sync_file_drop sync_pasted_path pasted_paths pasted_path_check`
+- FDROP-01 to FDROP-07 give the results above.
+- `cargo nextest run -p horizon-core -p horizon-ui -- sync_upload_client sync_subscriber_uploads sync_file_drop sync_composer sync_pasted_path pasted_paths pasted_path_check`
   passes.
   `sync_file_drop_on_a_mirror_never_types_the_local_path` also proves that
   the notice at the top of the window gives the cause when no window shows

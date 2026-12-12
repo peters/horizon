@@ -211,7 +211,7 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
     (
         "crates/horizon-ui/src/app/sync/file_upload.rs",
-        "impl HorizonApp / fn start_mirror_file_upload",
+        "impl HorizonApp / fn queue_mirror_file_upload",
         2,
         "Device Sync remote file upload worker (sync subsystem; PR 3)",
     ),

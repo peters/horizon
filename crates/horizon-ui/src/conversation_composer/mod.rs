@@ -39,6 +39,7 @@ mod model_picker;
 mod paint;
 mod prompt_card;
 mod prompt_plan;
+mod question_option;
 mod recovery;
 mod slash_popup;
 #[cfg(test)]

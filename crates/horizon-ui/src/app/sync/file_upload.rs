@@ -4,6 +4,7 @@
 //! file of the drop, and the sync notice shows the cause only when no window draws that card.
 
 mod card;
+mod composer;
 
 pub(in crate::app) use self::card::paint_drop_hint;
 
@@ -62,6 +63,7 @@ pub(in crate::app::sync) struct MirrorFileUploads {
     jobs: VecDeque<UploadJob>,
     /// The last drop that ended, until its card closes.
     ended: Option<EndedDrop>,
+    composer: composer::ComposerUploads,
 }
 
 /// One file of a drop, as the card shows it.
@@ -122,6 +124,9 @@ struct UploadJob {
     saved: Vec<String>,
     /// Present only when this upload started from pasted local path text.
     original_paste: Option<OriginalPastedPath>,
+    /// Present only when the file is a tile of the composer tray: the path of the tile on this device. The home
+    /// path of such a file goes to the composer, not into the panel.
+    composer_asset: Option<String>,
     since: Instant,
 }
 
@@ -214,6 +219,20 @@ impl HorizonApp {
         focus: bool,
         original_paste: Option<OriginalPastedPath>,
     ) -> Result<(), &'static str> {
+        let paths = dropped.iter().map(|file| file.path().to_path_buf()).collect();
+        self.queue_mirror_file_upload(panel_id, paths, focus, original_paste, None)
+    }
+
+    /// Queue the files for the home of a mirrored panel. `composer_asset` names the composer tile that the one
+    /// file belongs to.
+    fn queue_mirror_file_upload(
+        &mut self,
+        panel_id: PanelId,
+        paths: Vec<PathBuf>,
+        focus: bool,
+        original_paste: Option<OriginalPastedPath>,
+        composer_asset: Option<String>,
+    ) -> Result<(), &'static str> {
         if self.sync.is_mirror_input_blocked(panel_id) {
             return Err(VIEW_AND_APPROVE_NOTICE);
         }
@@ -230,11 +249,10 @@ impl HorizonApp {
         {
             return Err(HOME_TOO_OLD);
         }
-        if dropped.len() > MAX_FILES_PER_DROP {
+        if paths.len() > MAX_FILES_PER_DROP {
             return Err(TOO_MANY_FILES);
         }
         let allow_any = self.panel_upload_allows_any();
-        let paths: Vec<PathBuf> = dropped.iter().map(|file| file.path().to_path_buf()).collect();
         let rows = paths.iter().map(|path| FileRow::new(path)).collect();
         let (tx, files) = sync_channel(1);
         std::thread::Builder::new()
@@ -250,6 +268,7 @@ impl HorizonApp {
             sending: None,
             saved: Vec::new(),
             original_paste,
+            composer_asset,
             since: Instant::now(),
         });
         // The card of an earlier drop gives its place to this drop.
@@ -260,6 +279,7 @@ impl HorizonApp {
     /// Advance the first upload job: the hub permits one transfer for each device at a time.
     pub(super) fn advance_mirror_file_uploads(&mut self, ctx: &Context) {
         self.expire_upload_card(ctx);
+        self.sync_mirror_composer_tiles();
         while let Some(mut job) = self.sync.file_uploads.jobs.pop_front() {
             match self.step_mirror_file_upload(&mut job) {
                 Step::Wait => {
@@ -268,11 +288,18 @@ impl HorizonApp {
                     return;
                 }
                 Step::Done => {
-                    self.paste_native_text_into_terminal(job.panel_id, &terminal_payload(&job.saved), job.focus);
-                    self.sync.file_uploads.ended = Some(EndedDrop::done(&job));
+                    if let Some(asset) = job.composer_asset.clone() {
+                        self.finish_composer_upload(job, asset);
+                    } else {
+                        self.paste_native_text_into_terminal(job.panel_id, &terminal_payload(&job.saved), job.focus);
+                        self.sync.file_uploads.ended = Some(EndedDrop::done(&job));
+                    }
                 }
                 Step::Dropped => {}
                 Step::Failed(index, error) => {
+                    if let Some(asset) = &job.composer_asset {
+                        self.remove_composer_tiles(job.panel_id, asset);
+                    }
                     self.sync.file_uploads.ended = Some(EndedDrop::stopped(job, index, &error));
                 }
             }
