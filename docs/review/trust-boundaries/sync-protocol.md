@@ -577,3 +577,14 @@ Discard a zero token in metadata and a request on a browser host reference.
 Reject a return action with a zero token. Apply the browser action lifetime and
 the **Full access** check. The token grants no rights. Only the home can
 compare it with the current request.
+
+## Settings of a home
+
+Fields 113 and 114 carry `HomeSettingsRequest` and `HomeSettingsReply`.
+Treat the node ID, operation, revision, sealed bytes, options and reply as
+untrusted. Check the request ID, the operation shape, and the size of each
+field. Only an inspection has revision zero. A success needs the complete
+snapshot with a 32-byte public key and at most 64 distinct names.
+A failure has a fixed outcome and no snapshot. The home also checks reserved
+names, the revision and the clear text. A valid envelope gives no access by
+itself.

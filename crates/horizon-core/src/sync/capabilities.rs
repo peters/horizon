@@ -47,6 +47,7 @@ pub(crate) fn node_hello_capabilities(video: VideoCapabilities, conversation_syn
 pub(crate) fn sub_hello_capabilities(browser_video: bool, conversation_sync: bool) -> Vec<String> {
     let mut caps = vec![
         CAPABILITY_INPUT_STATUS_RECONCILE_V1.into(),
+        horizon_sync_protocol::CAPABILITY_HOME_SETTINGS_V1.into(),
         "line_log_v2".into(),
         "paged_scrollback_v2".into(),
         CAPABILITY_BOARD_ACTIONS_V1.into(),

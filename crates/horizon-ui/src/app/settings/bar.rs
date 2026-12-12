@@ -5,10 +5,9 @@ use crate::theme;
 
 pub(super) fn render(
     ui: &mut egui::Ui,
-    status: &SettingsStatus,
+    editor: &mut super::SettingsEditor,
     is_valid: bool,
     has_changes: bool,
-    configuration: bool,
 ) -> SettingsAction {
     let mut action = SettingsAction::None;
 
@@ -25,9 +24,19 @@ pub(super) fn render(
             // Place footer buttons from the right edge first so the status line
             // truncates into the remaining width instead of colliding with them.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if configuration {
+                if editor.active_tab.on_home() {
+                    editor.home.footer(ui, editor.active_tab, has_changes);
+                    return;
+                }
+                let status = &editor.status;
+                {
                     let save_enabled = has_changes && is_valid && !matches!(status, SettingsStatus::Saving);
-                    let save_button = Button::new(RichText::new("Save").size(13.0).color(theme::BG()).strong())
+                    let save_text = if editor.home.name().is_some() && ui.available_width() > 425. {
+                        "Save on this device"
+                    } else {
+                        "Save"
+                    };
+                    let save_button = Button::new(RichText::new(save_text).size(13.0).color(theme::BG()).strong())
                         .fill(theme::ACCENT())
                         .stroke(Stroke::new(1.0, theme::ACCENT()))
                         .corner_radius(CornerRadius::same(8))
@@ -48,9 +57,6 @@ pub(super) fn render(
                 }
 
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    if !configuration {
-                        return;
-                    }
                     let (dot_color, label, text_color, hover) = status_presentation(status, is_valid, has_changes);
                     let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
                     ui.painter().circle_filled(dot_rect.center(), 4.0, dot_color);

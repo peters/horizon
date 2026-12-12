@@ -43,13 +43,13 @@ pub use vault::NamedSecretVault;
 pub use workbench::NamedSecretWorkbench;
 
 /// Maximum number of named secrets kept on one computer.
-pub const MAX_NAMED_SECRETS: usize = 64;
+pub const MAX_NAMED_SECRETS: usize = horizon_sync_protocol::MAX_HOME_SECRET_NAMES;
 
 /// Maximum length of a secret name, in ASCII characters.
-pub const MAX_NAME_CHARS: usize = 64;
+pub const MAX_NAME_CHARS: usize = horizon_sync_protocol::MAX_HOME_SECRET_NAME_BYTES;
 
 /// Maximum size of one secret value, in bytes (16 KiB).
-pub const MAX_VALUE_BYTES: usize = 16 * 1024;
+pub const MAX_VALUE_BYTES: usize = horizon_sync_protocol::MAX_HOME_SECRET_VALUE_BYTES;
 
 /// Maximum wait on a startup worker thread for the initial secret store read
 /// before restoring local agent panels without secrets.
@@ -117,13 +117,7 @@ impl SecretName {
     /// Refuses empty strings, names longer than [`MAX_NAME_CHARS`], names not
     /// matching `[A-Z][A-Z0-9_]*`, and names matching [`is_reserved`].
     pub fn parse(text: &str) -> Result<Self, NamedSecretError> {
-        if text.is_empty()
-            || text.len() > MAX_NAME_CHARS
-            || !text.as_bytes()[0].is_ascii_uppercase()
-            || !text
-                .bytes()
-                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
-        {
+        if !horizon_sync_protocol::valid_home_secret_identifier(text) {
             return Err(NamedSecretError::InvalidName);
         }
         if is_reserved(text) {

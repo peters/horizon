@@ -1552,6 +1552,66 @@ message RepoCloneCancel {
   uint64 request_id = 2;
 }
 
+// Only an embedded home offers home-settings-v1. No generic config or raw secret crosses sync.
+message HomeAgentOptions {
+  bool keep_running = 1;
+  bool restart_updated = 2;
+  bool watch_machines = 3;
+}
+
+message HomeStreamingOptions {
+  bool jpeg_only = 1;
+  uint32 max_fps = 2;
+}
+
+message HomeSecretStatus {
+  string name = 1;
+  bool present = 2;
+}
+
+message HomeSecretWrite {
+  string name = 1;
+  bool replace = 2;
+  bytes sealed_value = 3;
+}
+
+message HomeSettingsRequest {
+  uint64 request_id = 1;
+  string node_id = 2;
+  uint64 revision = 3;
+  oneof action {
+    bool inspect = 4;
+    HomeAgentOptions agents = 5;
+    HomeStreamingOptions streaming = 6;
+    HomeSecretWrite store = 7;
+    string remove = 8;
+  }
+}
+
+message HomeSettingsSnapshot {
+  uint64 revision = 1;
+  HomeAgentOptions agents = 2;
+  HomeStreamingOptions streaming = 3;
+  repeated HomeSecretStatus secrets = 4;
+  bytes public_key = 5;
+  bool linux = 6;
+}
+
+enum HomeSettingsOutcome {
+  HOME_SETTINGS_OUTCOME_UNSPECIFIED = 0;
+  HOME_SETTINGS_OUTCOME_OK = 1;
+  HOME_SETTINGS_OUTCOME_BUSY = 2;
+  HOME_SETTINGS_OUTCOME_INVALID = 3;
+  HOME_SETTINGS_OUTCOME_FAILED = 4;
+  HOME_SETTINGS_OUTCOME_STALE = 5;
+}
+
+message HomeSettingsReply {
+  uint64 request_id = 1;
+  HomeSettingsOutcome outcome = 2;
+  HomeSettingsSnapshot snapshot = 3;
+}
+
 // Top-level binary WebSocket frame envelope for Horizon Sync v2.
 message SyncEnvelope {
   oneof payload {
@@ -1631,5 +1691,8 @@ message SyncEnvelope {
 
     ConversationHistoryRequest conversation_history_request = 111;
     ConversationHistoryPage conversation_history_page = 112;
+
+    HomeSettingsRequest home_settings_request = 113;
+    HomeSettingsReply home_settings_reply = 114;
   }
 }

@@ -12,7 +12,11 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::SystemTime;
 
-use horizon_core::Config;
+use horizon_core::{
+    Config,
+    named_secrets::NamedSecretVault,
+    sync::home_settings::{HomeSettingsJob, HomeSettingsOutcome, HomeSettingsSnapshot},
+};
 
 /// Callback invoked on the settings worker thread right after a reply is queued
 /// so the UI thread wakes without polling.
@@ -45,8 +49,29 @@ pub(super) enum SettingsWrite {
     Text(String),
 }
 
+struct HomeRequest {
+    job: HomeSettingsJob,
+    path: PathBuf,
+    config: Box<Config>,
+    generation: u64,
+    vault: Arc<NamedSecretVault>,
+}
+
+impl HomeRequest {
+    fn serve(mut self) -> SettingsReply {
+        let result = self.job.execute(&mut self.config, &self.path, &self.vault);
+        SettingsReply::Home {
+            job: self.job,
+            result,
+            generation: self.generation,
+            config: self.config,
+        }
+    }
+}
+
 /// One request for the worker thread.
 enum Request {
+    Home(HomeRequest),
     Save {
         request_id: u64,
         generation: u64,
@@ -76,6 +101,12 @@ pub(super) struct SavedReply {
 
 /// What the worker did, for the window to apply.
 pub(super) enum SettingsReply {
+    Home {
+        job: HomeSettingsJob,
+        result: Result<HomeSettingsSnapshot, HomeSettingsOutcome>,
+        generation: u64,
+        config: Box<Config>,
+    },
     /// The save finished, and this is the YAML that describes the store now.
     Saved(SavedReply),
     /// The settings of `path`, or `None` when the store and the copy did not
@@ -277,6 +308,22 @@ impl SettingsIo {
         self.pending.load(Ordering::Acquire) > 0 || self.in_flight.load(Ordering::Acquire) > 0
     }
 
+    pub(super) fn home_settings(
+        &self,
+        job: HomeSettingsJob,
+        path: PathBuf,
+        config: Config,
+        vault: Arc<NamedSecretVault>,
+    ) {
+        self.send(Request::Home(HomeRequest {
+            job,
+            path,
+            config: Box::new(config),
+            vault,
+            generation: self.current_generation(),
+        }));
+    }
+
     /// Save the configuration. Returns the request identifier.
     pub(super) fn save_config(&self, path: PathBuf, config: Config) -> u64 {
         let request_id = self.allocate_request_id();
@@ -349,6 +396,7 @@ impl SettingsIo {
 
 fn serve(request: Request) -> SettingsReply {
     match request {
+        Request::Home(call) => call.serve(),
         Request::Save {
             request_id,
             generation,
@@ -478,6 +526,7 @@ mod tests {
                 assert_eq!(saved.config.appearance.theme, horizon_core::AppearanceTheme::Light);
                 assert_eq!(saved.mtime, super::super::util::settings_mtime(&path));
             }
+            SettingsReply::Home { .. } => panic!("a local request returned a home reply"),
             SettingsReply::Failed { error, .. } => panic!("{error}"),
             SettingsReply::Reloaded { .. } => panic!("a save answered a reload"),
         }
@@ -505,6 +554,7 @@ mod tests {
                 let config = config.expect("the settings exist");
                 assert_eq!(config.appearance.theme, horizon_core::AppearanceTheme::Light);
             }
+            SettingsReply::Home { .. } => panic!("a local request returned a home reply"),
             SettingsReply::Failed { error, .. } => panic!("{error}"),
             SettingsReply::Saved(_) => panic!("a reload answered a save"),
         }
@@ -517,6 +567,7 @@ mod tests {
         io.reload(dir.path().join("config.yaml"));
         match wait(&io) {
             SettingsReply::Reloaded { config, .. } => assert!(config.is_none()),
+            SettingsReply::Home { .. } => panic!("a local request returned a home reply"),
             SettingsReply::Failed { error, .. } => panic!("{error}"),
             SettingsReply::Saved(_) => panic!("a reload answered a save"),
         }
@@ -584,6 +635,7 @@ mod tests {
                 assert!(saved.mtime.is_some());
             }
             SettingsReply::Reloaded { .. } => panic!("save answered reload"),
+            SettingsReply::Home { .. } => panic!("a local request returned a home reply"),
             SettingsReply::Failed { error, .. } => panic!("save failed: {error}"),
         }
         assert!(

@@ -739,7 +739,7 @@ fn keep_copy_aside(path: &Path) {
 }
 
 /// The SHA-256 of a text, as the store records the export that it describes.
-fn sha256_hex(text: &str) -> String {
+pub(crate) fn sha256_hex(text: &str) -> String {
     use sha2::Digest as _;
     use std::fmt::Write as _;
 

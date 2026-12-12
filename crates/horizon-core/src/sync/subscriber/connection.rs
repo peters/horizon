@@ -156,6 +156,9 @@ pub(super) fn run_connected(
                 (m.granted_role, m.hub_device_frames, m.retry_requested) = (granted_role, has_dev, false);
                 m.hub_panel_restart = caps.iter().any(|c| c == CAPABILITY_PANEL_RESTART_V1);
                 m.panel_files.connected(caps);
+                let simulated = m.simulated_link.snapshot().0.is_some();
+                m.settings
+                    .connect(&args.cfg.hub_url, caps, ws.get_ref().peer_addr().ok(), simulated);
                 let fl_wakes = m.folder_list.connected(caps);
                 let rc_wakes = m.repo_clone.connected(caps);
                 m.conversation
@@ -220,6 +223,7 @@ pub(super) fn on_session_disconnected(shared: &SharedSub) {
         m.input_latency.disconnected(Instant::now());
         (m.core.0, m.hub_device_frames, m.hub_panel_restart) = (false, false, false);
         m.panel_files.disconnected();
+        m.settings = super::home_settings::Client::default();
         let fl_wakes = m.folder_list.disconnected();
         let rc_wakes = m.repo_clone.disconnected();
         m.conversation.disconnected();
@@ -357,6 +361,10 @@ fn flush_all_outbound(ctx: &mut SubRun<'_>, video_rt: &BrowserVideoRuntime, last
     if !convo_ok {
         return (false, sent_any);
     }
+    match super::home_settings::flush(ctx) {
+        Ok(sent) => sent_any |= sent,
+        Err(()) => return (false, sent_any),
+    }
     let (fl_ok, fl_sent) = folder_list::flush_folder_list_outbound(ctx);
     sent_any |= fl_sent;
     if !fl_ok {
@@ -444,6 +452,7 @@ fn next_sub_poll_timeout(
             || !m.dismissed_ops.is_empty()
             || m.simulated_link.generation() != session.simulated_link_gen
             || m.folder_list.has_pending_outbound()
+            || m.settings.has_outbound()
             || m.repo_clone.has_pending_outbound()
             || m.conversation.has_pending_outbound(now);
         let unacked = m.outbox.2.iter().any(|r| r.outcome.is_none() && !r.acked);
@@ -528,6 +537,8 @@ fn read_inbound(ctx: &mut SubRun<'_>, video_rt: &BrowserVideoRuntime, rx: &mut I
                     Some(EnvelopePayload::PanelFileChunk(chunk)) => panel_files::apply_chunk(ctx, &chunk),
                     Some(EnvelopePayload::PanelFileUploadReply(r)) => panel_files::apply_upload_reply(ctx, &r),
                     Some(EnvelopePayload::FolderListReply(r)) => folder_list::apply_reply(ctx, &r),
+                    Some(EnvelopePayload::HomeSettingsReply(reply)) => ctx.2.lock().settings.receive(reply),
+                    Some(EnvelopePayload::HomeSettingsRequest(_)) => false,
                     Some(EnvelopePayload::RepoSearchReply(r)) => repo_clone::apply_search_reply(ctx, &r),
                     Some(EnvelopePayload::RepoCloneProbeReply(r)) => repo_clone::apply_probe_reply(ctx, &r),
                     Some(EnvelopePayload::RepoCloneEvent(ev)) => repo_clone::apply_clone_event(ctx, &ev),

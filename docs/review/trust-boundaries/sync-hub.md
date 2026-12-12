@@ -729,3 +729,18 @@ trust boundary.
   `conversation-history-v1`, or the control queue is full, the hub replies
   directly with `ConversationHistoryOutcome::Unavailable`.
 - **Limits.** Requests share the per-device conversation control rate limit.
+
+## Settings of a home
+
+Only a hub in the home process offers `home-settings-v1`. A separate hub
+has no handler. A peer can send an operation without a grant or after revoke.
+The hub checks the session credential, negotiated capability, **Full access**
+and the node of the internal home publisher. Publishers and devices with a
+node grant cannot use the handler.
+
+Request IDs increase on each connection. Each connection has one reply slot.
+The home queue holds at most four requests. A request expires after ten
+seconds before execution. A disconnect cancels a request that still waits.
+An action that already started can finish after a disconnect. The reply
+returns only to the same session. The hub puts no settings call in the input
+log, the catalog or another subscriber's queue.

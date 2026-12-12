@@ -1247,3 +1247,17 @@ Send a return action only from a device with **Full access** and only for the
 token that the person saw. A delivery result does not clear a handoff.
 Keep the control available for a retry until the home changes the request.
 The home checks identity and the hub enforces the role.
+
+## Settings of a home
+
+Treat home names, snapshots and replies as untrusted. The subscriber requires
+one online node, the negotiated capability, **Full access** and the address of
+the selected home. It permits loopback and tailnet address ranges without
+link simulation. This address check cannot prove the identity of a peer.
+Use only trusted direct connections.
+
+A draft belongs to one open editor and one connection. The subscriber sends
+one request at a time. It seals a value before the message enters the wire
+codec. It does not write these requests or snapshots to the cache, outbox,
+local configuration or local vault. A lost reply can mean that the home made
+the change. Reload the current state before another edit.

@@ -7,6 +7,8 @@ mod conversation_history;
 mod conversation_pictures;
 mod dead_link;
 mod folder_list;
+mod home_settings;
+pub use self::home_settings::{HomeSettingsError, HomeSettingsPending};
 mod panel_files;
 mod repo_clone;
 mod simulated_link;
@@ -101,6 +103,7 @@ struct SubscriberMem {
     node_publish_grant: Option<bool>,
     panel_files: panel_files::PanelFileTransfers,
     folder_list: folder_list::FolderListSubState,
+    settings: home_settings::Client,
     repo_clone: repo_clone::RepoCloneSubState,
     conversation: conversation::ConversationSubState,
     hub_device_frames: bool,

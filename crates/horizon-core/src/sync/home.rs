@@ -241,6 +241,8 @@ impl SyncHomeConfig {
 /// In-process Horizon Sync v2 Home service combining `horizon-hub` and a local `SyncPublisher`.
 pub struct SyncHomeService {
     hub: Arc<HubHandle>,
+    settings: std::sync::mpsc::Receiver<horizon_hub::HomeSettingsCall>,
+    settings_key: Arc<crypto_box::SecretKey>,
     publisher: SyncPublisher,
     network_proxy: NetworkProxy,
     tailnet: HomeTailnetState,
@@ -264,7 +266,9 @@ impl SyncHomeService {
             clean_label
         };
         let db_path = cfg.horizon_root.join(HOME_DB_FILENAME);
-        let (hub, tailnet) = start_home_hub(&cfg, &db_path, &display_name)?;
+        let (settings_tx, settings) = std::sync::mpsc::sync_channel(4);
+        let settings_key = Arc::new(crypto_box::SecretKey::generate(&mut crypto_box::aead::OsRng));
+        let (hub, tailnet) = start_home_hub(&cfg, &db_path, &display_name, &settings_tx)?;
         let hub = Arc::new(hub);
         let token = provision_local_publisher_token(&hub, &cfg.horizon_root, &cfg.node_id, &display_name)?;
         let loopback_url = format!("ws://{}/sync", hub.local_addr());
@@ -295,6 +299,8 @@ impl SyncHomeService {
         );
         Ok(Self {
             hub,
+            settings,
+            settings_key,
             publisher,
             network_proxy,
             tailnet,
@@ -303,6 +309,19 @@ impl SyncHomeService {
             cached_online_away: AtomicUsize::new(0),
             stopped: false,
         })
+    }
+
+    /// Take at most one call per pass. The settings worker performs all storage operations.
+    #[must_use]
+    pub fn take_settings_call(&self) -> Option<super::home_settings::HomeSettingsJob> {
+        if self.stopped {
+            return None;
+        }
+        let call = self.settings.try_recv().ok()?;
+        Some(super::home_settings::HomeSettingsJob::new(
+            call,
+            Arc::clone(&self.settings_key),
+        ))
     }
 
     pub fn set_catalog(&self, catalog: SyncNodeCatalog) {
@@ -580,16 +599,22 @@ fn start_home_hub(
     cfg: &SyncHomeConfig,
     db_path: &Path,
     home_name: &str,
+    settings_tx: &std::sync::mpsc::SyncSender<horizon_hub::HomeSettingsCall>,
 ) -> Result<(HubHandle, HomeTailnetState), SyncError> {
+    let start = |addrs| {
+        let mut config = build_hub_config(cfg, db_path, home_name, addrs);
+        config.home_settings = Some((cfg.node_id.clone(), settings_tx.clone()));
+        start_hub(&config)
+    };
     if let Some(explicit_ips) = &cfg.tailnet_ips {
         let req_addrs = resolve_home_listen_addrs(cfg.port, explicit_ips)?;
-        let hub = start_hub(&build_hub_config(cfg, db_path, home_name, req_addrs))?;
+        let hub = start(req_addrs)?;
         let state = build_tailnet_state(cfg, home_name, None, None, None, hub.local_addrs());
         return Ok((hub, state));
     }
     let disc = discover_home_tailnet();
     let req_addrs = resolve_home_listen_addrs(cfg.port, &disc.tailnet_ips)?;
-    let hub = match start_hub(&build_hub_config(cfg, db_path, home_name, req_addrs)) {
+    let hub = match start(req_addrs) {
         Ok(h) => h,
         Err(HubError::Io(err)) if err.kind() == ErrorKind::AddrNotAvailable && !disc.tailnet_ips.is_empty() => {
             let bindable: Vec<IpAddr> = disc
@@ -598,12 +623,7 @@ fn start_home_hub(
                 .copied()
                 .filter(|&ip| TcpListener::bind(SocketAddr::new(ip, 0)).is_ok())
                 .collect();
-            start_hub(&build_hub_config(
-                cfg,
-                db_path,
-                home_name,
-                resolve_home_listen_addrs(cfg.port, &bindable)?,
-            ))?
+            start(resolve_home_listen_addrs(cfg.port, &bindable)?)?
         }
         Err(err) => return Err(err.into()),
     };
