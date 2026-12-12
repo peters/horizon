@@ -38,6 +38,7 @@ pub(crate) use super::embed::{
 mod entry;
 mod retry;
 mod schedule;
+mod standard_box;
 pub mod thumbnails;
 
 use self::entry::{EntryJobState, ImageEntry, UploadedTexture, classify_failure};
@@ -196,6 +197,8 @@ struct VisibleRequest {
     hint_size: Option<[u32; 2]>,
     drawn_physical_max_side: u32,
     painted_on_screen: bool,
+    /// Whether a part of the inline row (body, caption or border) is on the screen.
+    row_visible: bool,
 }
 
 /// Stateful, budget-bounded image embed painter for one conversation panel.
@@ -395,7 +398,7 @@ impl ConversationImageCache {
             true
         });
         let freed = entry.uploaded.take();
-        entry.known_size = Some(size);
+        entry.learn_size(size, (self.clock)());
         entry.byte_len = None;
         entry.job = EntryJobState::Idle;
         entry.loading_gate.reset();
@@ -431,8 +434,9 @@ impl ConversationImageCache {
 
     /// Set the box size of one entry. The phase, the request in flight and the texture stay.
     pub fn set_box_size(&mut self, asset: &AssetRef, size: [u32; 2]) {
+        let now = (self.clock)();
         if let Some(entry) = self.entries.get_mut(asset) {
-            entry.known_size = Some(size);
+            entry.learn_size(size, now);
         }
     }
 
@@ -655,7 +659,7 @@ impl ConversationImageCache {
         };
         let freed = match outcome.result {
             Ok(ImageWorkerPayload::Header { file_size, byte_len }) => {
-                entry.known_size = Some(file_size);
+                entry.learn_size(file_size, now);
                 entry.byte_len = Some(byte_len);
                 if matches!(
                     entry.job,
@@ -668,7 +672,7 @@ impl ConversationImageCache {
                 None
             }
             Ok(ImageWorkerPayload::Decoded { preview, byte_len }) => {
-                entry.known_size = Some(preview.file_size);
+                entry.learn_size(preview.file_size, now);
                 entry.byte_len = Some(byte_len);
                 self.stats.decodes_completed = self.stats.decodes_completed.saturating_add(1);
                 // A backend without a cheap header probe answers a probe with the decoded
@@ -784,7 +788,7 @@ impl ConversationImageCache {
         let decoded_max_side = preview.size[0].max(preview.size[1]);
 
         if let Some(entry) = self.entries.get_mut(asset) {
-            entry.known_size = Some(preview.file_size);
+            entry.learn_size(preview.file_size, (self.clock)());
             entry.uploaded = Some(UploadedTexture {
                 texture,
                 texture_bytes,
@@ -870,7 +874,7 @@ impl EmbedPainter for ConversationImageCache {
     }
 
     fn known_image_size(&self, asset: &AssetRef) -> Option<[u32; 2]> {
-        self.entries.get(asset).and_then(|e| e.known_size)
+        self.entries.get(asset).and_then(|e| e.box_size(None))
     }
 
     fn measure_embed_height(
@@ -944,6 +948,7 @@ impl EmbedPainter for ConversationImageCache {
                             existing.hint_size = hint_size;
                         }
                         existing.painted_on_screen |= out.body_visible;
+                        existing.row_visible |= out.row_visible;
                     })
                     .or_insert_with(|| {
                         self.visible_order.push(embed.asset.clone());
@@ -951,6 +956,7 @@ impl EmbedPainter for ConversationImageCache {
                             hint_size,
                             drawn_physical_max_side,
                             painted_on_screen: out.body_visible,
+                            row_visible: out.row_visible,
                         }
                     });
 
@@ -966,6 +972,7 @@ impl EmbedPainter for ConversationImageCache {
         self.ensure_visible_entries_and_probes(&mut in_flight);
         self.schedule_visible_decodes(&mut in_flight);
         self.sync_visible_loading_gates();
+        self.sync_standard_boxes();
     }
 }
 

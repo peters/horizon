@@ -1325,9 +1325,24 @@ sizes a picture from its original pixel dimensions (`original_width` x
   for the actual column width across `virtual_list/estimate.rs` (consulting
   `EmbedPainter::known_image_size`), `measure_image_embed_height`, placeholder
   paint, and decoded picture paint so layout shift is 0 px whenever dimensions
-  are known. Unknown-size pictures use a fixed `188.0` pt placeholder at 1x
-  (`[-96, +260]` pt bounded shift; above-viewport growth preserves the anchor
-  through `CONV-61`). One total pure function (`visual_for` in
+  are known. Unknown-size pictures use a fixed `188.0` pt standard box at 1x.
+- **One reserved box for each picture row (from the 2026-12 smoke round):**
+  a picture row has the same box while it loads, after it failed, while it is
+  retried and after the picture arrived. One function
+  (`ImageEmbedPaintState::box_size`) gives the box of each state to the
+  measure step and the paint step, and the failed state paints its reason in
+  that box and not in a short row. A size that arrives late does not change a
+  box that the reader sees: when the standard box was on the screen for the
+  `120 ms` anti-flash delay or longer before the first size arrived, the row
+  keeps the standard box, the picture is fitted into it with its aspect ratio,
+  and the caption shows the size of the file
+  (`image_cache/standard_box.rs`, on the monotonic clock of the cache). A size
+  that arrives before that time gives the row the box of its size
+  (`[-96, +260]` pt bounded shift). A row that keeps the standard box takes the
+  box of its size only when no part of the row is on the screen, where the
+  scroll anchor holds the visible lines in position (`CONV-61`), or when the
+  panel opens again. Thus no line below a visible picture row moves when the
+  state of the row changes. One total pure function (`visual_for` in
   `image_cache/entry.rs`, with no wildcard arm) decides the painted visual for
   every `(entry state, gate phase, dimensions, motion)` combination, and gate
   scheduling derives from it. `AntiFlashDelay` is returned only while the gate
@@ -1559,6 +1574,13 @@ Option text of the cards (`CONV-98`):
 
 A change to the crate, the renderer or the capability must keep each
 requirement that has the status Pass.
+
+Picture rows have this invariant: no line below a visible picture row moves
+when the state of the row changes (loading, failed, arrived, retried). The
+test
+`conversation_view::picture_placeholder_tests::reserved_box::line_below_visible_picture_does_not_move_through_loading_failed_retried_and_arrived`
+proves it for a picture that failed and then arrived after a retry, and
+`CV-40` proves it in the real window.
 
 ## Rollout
 

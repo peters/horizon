@@ -67,7 +67,10 @@ fn paint_decode_failure_card(ctx: &Context, file_name: &str, panel_width: f32) -
                 &embed,
                 max_width,
                 &metrics,
-                ImageEmbedPaintState::Failed(ImageLoadFailure::DecodeError),
+                ImageEmbedPaintState::Failed {
+                    failure: ImageLoadFailure::DecodeError,
+                    box_size: None,
+                },
                 EmbedOpenPolicy::Local,
             );
         });
@@ -119,8 +122,8 @@ fn card_rects(shapes: &[egui::epaint::ClippedShape], file_name: &str, fill: egui
     }
 }
 
-/// The failure card uses the same name row as the file card: a long name ends with an ellipsis,
-/// and the failure text and **Open** stay whole in the card.
+/// The failure card has the box of a picture: the failure text is in the middle of the body, and
+/// in the caption bar a long name ends with an ellipsis and **Open** stays whole in the card.
 #[test]
 fn long_file_name_is_elided_in_the_failure_card_and_open_stays_whole() {
     let ctx = setup_ctx();
@@ -146,20 +149,25 @@ fn long_file_name_is_elided_in_the_failure_card_and_open_stays_whole() {
             );
         }
         assert!(
-            rects.name.max.x <= note.min.x + 0.5 && note.max.x <= rects.open.min.x,
-            "the order must be name {:?}, failure text {note:?}, Open {:?} at {panel_width} pt",
+            rects.name.max.x <= rects.open.min.x && note.max.y <= rects.name.min.y,
+            "the failure text {note:?} must be above the caption bar with name {:?} before Open {:?} at {panel_width} pt",
             rects.name,
             rects.open
+        );
+        assert!(
+            (note.center().x - rects.card.center().x).abs() <= 1.0,
+            "the failure text {note:?} must be in the middle of the card {:?}",
+            rects.card
         );
         assert!(rects.name_elided, "the long name must be elided at {panel_width} pt");
     }
 
-    // A short name is painted in full with the failure text immediately after it.
+    // A short name is painted in full in the caption bar, below the failure text.
     let (rects, note) = paint_decode_failure_card(&ctx, "harbour.png", 380.0);
     assert!(!rects.name_elided);
     assert!(
-        (note.min.x - rects.name.max.x).abs() <= 6.0,
-        "the failure text {note:?} must follow the name {:?}",
+        note.max.y <= rects.name.min.y,
+        "the failure text {note:?} must be above the name {:?}",
         rects.name
     );
     let right_gap = rects.card.max.x - rects.open.max.x;
