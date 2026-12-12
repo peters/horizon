@@ -132,7 +132,12 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   the live input box); a blank row never ends a submitted person turn by itself,
   and the background band where shown is extra evidence for extent, never the
   only evidence (`CONV-73`). Codex also skips
-  startup welcome commands before the first real marker, strips `esc again to
+  startup welcome commands before the first real marker. A Codex model change
+  notice (`• Model changed to ...`, which Codex also prints when the mode
+  changes) is a status of the session: the notice does not start a
+  conversation, and the reader skips each notice before the first real
+  marker. After the first real marker, the notice stays in the transcript as
+  before. Codex also strips `esc again to
   edit` footers, drops
   `Worked for <duration>` (including `<1s`, seconds, minutes and seconds, and
   hours, with or without a `•` or `·` 12-hour, 24-hour, or date-prefixed clock
@@ -1515,6 +1520,11 @@ The feature has three levels of checks. Each requirement in
    (`single_keyword_first_line_before_a_blank_line_stays_in_the_code_card`,
    `single_keyword_first_line_joins_the_card_at_each_streamed_step`,
    `prose_row_with_an_inline_span_before_a_blank_line_stays_a_paragraph`).
+   A Codex model change notice before the first turn gives no conversation
+   and no reply block, and a notice after a turn stays in the transcript
+   (`model_change_notice_alone_does_not_start_a_conversation`,
+   `model_change_notice_before_the_first_turn_is_not_a_reply`,
+   `model_change_notice_after_a_turn_stays_in_the_transcript`).
 2. **Property and limit tests.** Random text keeps its content through the
    Markdown step. Input above each limit is cut and does not stop the reader.
    A reply of 200, 400 and 1,997 lines after one marker stays a conversation
