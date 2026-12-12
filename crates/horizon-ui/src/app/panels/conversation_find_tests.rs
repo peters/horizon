@@ -53,7 +53,12 @@ fn linux_ctrl() -> Modifiers {
     Modifiers::CTRL | Modifiers::COMMAND
 }
 
-fn add_capturing_panel(app: &mut HorizonApp, replay: &[u8], size: [f32; 2]) -> (PanelId, CapturedWrites) {
+fn add_capturing_panel(
+    app: &mut HorizonApp,
+    kind: PanelKind,
+    replay: &[u8],
+    size: [f32; 2],
+) -> (PanelId, CapturedWrites) {
     let ws = app
         .board
         .active_workspace
@@ -70,7 +75,7 @@ fn add_capturing_panel(app: &mut HorizonApp, replay: &[u8], size: [f32; 2]) -> (
     terminal.feed_static_bytes(replay);
     let next_id = app.board.panels.iter().map(|p| p.id.0).max().unwrap_or(0) + 1;
     let panel_id = PanelId(next_id);
-    let mut panel = Panel::from_content(panel_id, ws, PanelKind::Claude, PanelContent::Terminal(terminal));
+    let mut panel = Panel::from_content(panel_id, ws, kind, PanelContent::Terminal(terminal));
     panel.layout.position = [40.0, 40.0];
     panel.layout.size = size;
     app.board.panels.push(panel);
@@ -88,17 +93,20 @@ fn take_writes(writes: &CapturedWrites) -> Vec<u8> {
         .collect()
 }
 
-fn setup_find_app(
-    replay: &[u8],
-    size: [f32; 2],
-) -> (
+type FindApp = (
     tempfile::TempDir,
     egui::Context,
     HorizonApp,
     PanelId,
     CapturedWrites,
     f64,
-) {
+);
+
+fn setup_find_app(replay: &[u8], size: [f32; 2]) -> FindApp {
+    setup_find_app_for_kind(PanelKind::Claude, replay, size)
+}
+
+fn setup_find_app_for_kind(kind: PanelKind, replay: &[u8], size: [f32; 2]) -> FindApp {
     let mut cfg = fixture_config();
     cfg.features.conversation_view = true;
     let (temp, ctx, mut app) = test_app_with_config_and_startup(
@@ -110,7 +118,7 @@ fn setup_find_app(
     ctx.set_fonts(configure_fonts());
     isolate_startup_background_workers(&mut app);
     app.canvas_view = CanvasViewState::default();
-    let (panel_id, writes) = add_capturing_panel(&mut app, replay, size);
+    let (panel_id, writes) = add_capturing_panel(&mut app, kind, replay, size);
     let mut clock = 1.0;
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {

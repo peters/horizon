@@ -163,36 +163,32 @@ fn block_lines_assigns_roles_for_every_node_kind() {
 }
 
 #[test]
-fn block_lines_skips_non_searchable_blocks() {
-    let skipped_blocks = [
-        Block {
-            id: BlockId::new(4),
-            body: BlockBody::Question(Question {
-                title: "hash question".to_owned(),
-                prompt: Some("hash prompt".to_owned()),
-                options: vec![QuestionOption {
-                    label: "hash option".to_owned(),
-                    description: None,
-                    selected: false,
-                }],
-                multi_select: false,
-                tabs: Vec::new(),
-                active_tab: None,
-                review: Vec::new(),
-                allow_free_text: false,
-            }),
-        },
-    ];
+fn block_lines_skips_questions() {
+    let question = Block {
+        id: BlockId::new(4),
+        body: BlockBody::Question(Question {
+            title: "hash question".to_owned(),
+            prompt: Some("hash prompt".to_owned()),
+            options: vec![QuestionOption {
+                label: "hash option".to_owned(),
+                description: None,
+                selected: false,
+            }],
+            multi_select: false,
+            tabs: Vec::new(),
+            active_tab: None,
+            review: Vec::new(),
+            allow_free_text: false,
+        }),
+    };
 
     let mut out = BlockLines {
         lines: vec!["stale".to_owned()],
         roles: vec![FindRole::Agent],
     };
-    for skipped in &skipped_blocks {
-        block_lines(skipped, true, &mut out);
-        assert!(out.lines.is_empty(), "block {:?} must be skipped", skipped.id);
-        assert!(out.roles.is_empty());
-    }
+    block_lines(&question, true, &mut out);
+    assert!(out.lines.is_empty());
+    assert!(out.roles.is_empty());
 }
 
 #[test]
@@ -214,7 +210,35 @@ fn divider_label_is_searchable_text_of_the_agent() {
     let counts = count_matches(&doc, &query, true);
     assert_eq!(counts.blocks.len(), 1);
     assert_eq!(counts.blocks[0].block_id, BlockId::new(5));
-    assert_eq!(counts.by_role[FindRole::Agent as usize], 1);
+    assert_eq!(counts.by_role, [0, 1, 0, 0]);
+    assert_eq!(counts.blocks[0].by_role, [0, 1, 0, 0]);
+}
+
+#[test]
+fn divider_matches_are_literal_and_limited_per_block() {
+    let label = format!("Code review started: {}", "[x]".repeat(MAX_MATCHES + 1));
+    let doc = ConversationDocument {
+        blocks: vec![
+            Block {
+                id: BlockId::new(1),
+                body: BlockBody::Divider(label.clone()),
+            },
+            Block {
+                id: BlockId::new(2),
+                body: BlockBody::Divider("Code review started: x [x]".to_owned()),
+            },
+        ],
+        ..ConversationDocument::default()
+    };
+    let query = FindQuery::new("[x]", true).expect("valid query");
+    let counts = count_matches(&doc, &query, false);
+    assert_eq!(counts.blocks.len(), 2);
+    assert_eq!(
+        usize::from(counts.blocks[0].by_role[FindRole::Agent.index()]),
+        MAX_MATCHES
+    );
+    assert_eq!(text_matches(&label, &query).len(), MAX_MATCHES);
+    assert_eq!(counts.blocks[1].by_role, [0, 1, 0, 0]);
 }
 
 #[test]
