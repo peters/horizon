@@ -4,8 +4,9 @@
 //! Every rule here is derived from real `codex-cli` recordings across dark and
 //! light themes and 24-bit, 256-color, and 16-color terminals:
 //! - Submitted person turns render `"› "` (both chevron and space) with
-//!   `BOLD | DIM` (`\x1b[1;2m`), default foreground, and a non-chromatic or
-//!   default background, wrapped in a dedicated neutral band when shaded.
+//!   `BOLD | DIM` (`\x1b[1;2m`) and default foreground on a neutral or default
+//!   background. In a neutral RGB band the marker and text can share an
+//!   explicit neutral foreground, with both attributes reset after the space.
 //! - Live input boxes render `"›"` alone with `BOLD` only (never `DIM`),
 //!   either inside a neutral shaded band (v0.176+), between paired horizontal
 //!   rules (v0.174), or directly above a Codex footer.
@@ -85,9 +86,21 @@ pub(crate) fn is_proved_codex_person_line(plain: &str, terminal_line: &TerminalL
     let required = CellAttributes::BOLD | CellAttributes::DIM;
     chevron_run.attributes.contains(required)
         && space_run.attributes.contains(required)
-        && chevron_run.fg == TerminalColor::DefaultForeground
         && !is_chromatic_color(chevron_run.bg)
         && !is_chromatic_color(space_run.bg)
+        && (chevron_run.fg == TerminalColor::DefaultForeground
+            || is_submitted_rgb_band(terminal_line, chevron_run, prefix_len))
+}
+
+fn is_submitted_rgb_band(line: &TerminalLine, marker: &StyleRun, prefix_len: usize) -> bool {
+    marker.end == prefix_len
+        && matches!(marker.fg, TerminalColor::Rgb(..))
+        && matches!(marker.bg, TerminalColor::Rgb(..))
+        && !is_chromatic_color(marker.fg)
+        && run_at_byte(line, prefix_len).is_some_and(|body| {
+            body.fg == marker.fg && !body.attributes.intersects(CellAttributes::BOLD | CellAttributes::DIM)
+        })
+        && full_row_band_bg(line) == Some(marker.bg)
 }
 
 /// Return `true` when `plain` + `terminal_line` match Codex's live composer

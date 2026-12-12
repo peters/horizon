@@ -315,6 +315,42 @@ that names the design.
   6. Open the same panel on an away device.
      Result: the away device shows the same dividers and replies.
 
+- **CV-138** Check the link in a submitted Codex prompt (`CONV-133`).
+  1. Run the reader tests in the checkout.
+
+     ```bash
+     cargo nextest run --locked -p horizon-conversation --lib prompt_links
+     ```
+
+     Result: The tests pass for the default foreground and for the neutral
+     RGB band. A live draft and a menu item do not start a person block.
+     A different label, an HTTP target and a URL without an OSC 8 link stay
+     plain text.
+  2. In an empty test folder, open a new Codex panel with this command.
+
+     ```bash
+     codex --no-alt-screen -c 'developer_instructions="Reply only with Ready. Do not use tools or open links."'
+     ```
+
+     Result: The panel shows **Terminal** and **No conversation yet**.
+  3. In **Terminal**, type this prompt.
+
+     ```text
+     See https://example.org/orchard/fresh-apples-and-pears
+     ```
+
+     Result: The draft stays in the input field. There is no person block yet.
+  4. Press `Enter`.
+     Result: **Conversation** shows all 54 characters once in the person
+     block. Only the URL has an underline and the link color.
+  5. Wait for the reply.
+     Result: The link stays in the person block. The reply appears below it
+     in a separate block.
+  6. Copy the prompt from the person block.
+     Result: The text on the clipboard equals the prompt in step 3.
+  7. Decrease the panel width until the URL wraps.
+     Result: All parts of the URL keep the underline and the link color.
+
 ### 6.3 Drawing
 
 You can run the standalone gallery before full panel integration:
