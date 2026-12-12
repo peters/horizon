@@ -336,6 +336,24 @@ that names the design.
      Result: the away device shows the prompt as text of the person and the
      reply `Done`. No reply holds a `sample-` line.
 
+- **CV-125** Check that rows of a restored Codex conversation are not shown
+  as text of a reply (`CONV-120`):
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_restored_rows`
+     and `cargo nextest run --locked -p horizon-conversation codex_restored_rows_in_tail_match_full_build`.
+     Result: all tests pass.
+  2. In a Codex panel, select Plan mode with `Shift+Tab`. Send a prompt that
+     asks for a short plan with a heading and a list. Wait for the plan.
+     Result: the transcript shows the quiet divider `Proposed plan` and the
+     plan below it as one reply with its heading and its list. The words
+     `Proposed Plan` are not in the reply.
+  3. Close Codex. Start `codex resume --last` in the same panel.
+     Result: the transcript shows each prompt and each reply of the
+     conversation again, and the divider `Proposed plan`. No reply ends with
+     a paragraph that holds only a time or only a `Worked for` text.
+  4. Open the same panel on an away device.
+     Result: the away device shows the same prompts and replies. No reply
+     holds a row of the program.
+
 ### 6.3 Drawing
 
 You can run the standalone gallery before full panel integration:
@@ -869,6 +887,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Result: The field height stays steady with no jump when the picker opens, navigates, and closes. The picker anchors to the chip above the composer field without covering the caret line, clamps inside the panel, and runs zero idle repaints while open.
   12. Repeat steps 1, 2, and 6 on an away panel of a paired home (Claude Code and Codex).
       Result: The chip shows the home model name (never bare `Model` when known), clicking opens Horizon's picker with zero bytes sent, choosing another model sends `SetAgentModelAction` while Conversation view stays in place, and the chip updates to the new model.
+  13. Start Codex with a model that its model list does not hold (for example a model of a configured provider), complete one short turn, and click the model chip.
+      Result: The first row of the picker shows the model name of the chip, is marked as the current model, and has the text `Running now · not in the list`. The picker does not show `Model not reported`.
+  14. Press `Enter` on that first row.
+      Result: The picker closes, the draft stays, and the agent receives zero bytes.
+  15. Click the model chip of a new agent panel before the agent reports a model name (the chip shows `Model`).
+      Result: The picker shows `Model not reported` above the list and no row is marked as the current model.
 - **CV-36** During a long turn, streaming reply, or tool run in Claude Code and
   in Codex, check the composer with an empty field and with a multi-line draft.
   Result: when empty, the red **Stop** button (with the `Stop (Esc)` tooltip)
@@ -937,7 +961,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   **Review your answers** with `Submit` active, one `<tab>: <answer>` row for
   each tab, and **Submit answers** highlighted to match the terminal cursor
   (never **Cancel**). Press `Enter` or click **Submit answers**. Result: your
-  exact answers arrive at the agent.
+  exact answers arrive at the agent. Ask for a single-question choice again.
+  Type an answer that is not one of the options into the free-text input of
+  the card and press `Enter`. Result: the answer arrives at the agent, the
+  input becomes empty, no error shows and the card does not change into a
+  confirmation.
 - **CV-39g** In Claude Code, open `/model`, expand `More models`, open `/status`,
   and dismiss each overlay. In Codex, open `/model` (`Select Model and Effort`)
   and the effort picker (`Select Reasoning Level`), check that a fresh Codex
@@ -1111,7 +1139,10 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-41** Scroll a conversation with 30 images. Result: no frame above the
   frame budget in the trace, and the texture memory stays below the budget.
 - **CV-42** Ask the agent to name a file of a kind without a drawer. Result: a
-  chip shows the file name and **Open**.
+  chip shows the file name and **Open**. Click **Open** three times on Linux,
+  wait until each opened program started, then run
+  `ps -o pid,stat,comm --ppid <Horizon PID>`. Result: no line has the state
+  `Z`.
 - **CV-43** Make the agent print a Markdown image with an `https` address.
   Record the network of the candidate (`ss -tnp` before and after, or the
   fixture network namespace with no route). Result: no request to that

@@ -300,7 +300,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             return;
         }
         let is_wrapped = self.builder.active_prose_can_wrap() && self.builder.wrap().is_wrapped(idx);
-        if !is_wrapped && self.take_codex_boundary_row(plain_slice, idx, body_end, line_no) {
+        if !is_wrapped && self.take_codex_boundary_row(plain_slice, terminal_line, idx, body_end, line_no) {
             return;
         }
         if is_wrapped {
@@ -718,7 +718,7 @@ fn is_codex_worked_timing_line(
         return false;
     }
     let Some(rest) = trimmed.strip_prefix("Worked for ") else {
-        return false;
+        return codex_rows::is_restored_clock_row(&plain_slice[idx]);
     };
     if let Some((duration, time_part)) = rest.split_once(" • ").or_else(|| rest.split_once(" · ")) {
         is_duration_token(trim_spaces(duration)) && is_codex_timestamp_token(trim_spaces(time_part))

@@ -450,12 +450,13 @@ fn parse_claude_permission(tail: &[String], term_tail: &[TerminalLine]) -> Optio
     let last_opt_idx = options[options.len() - 1].line_idx;
 
     let footer_slice = &tail[(last_opt_idx + 1)..];
-    let is_ask_user_question = footer_slice
+    // "Enter to submit" is the footer while an own answer is in the edit row.
+    let is_ask_user_question = footer_slice.iter().any(|l| {
+        let lower = l.to_lowercase();
+        lower.contains("enter to select") || lower.contains("enter to submit")
+    }) || options
         .iter()
-        .any(|l| l.to_lowercase().contains("enter to select"))
-        || options
-            .iter()
-            .any(|o| o.label.starts_with("[ ] ") || o.label.starts_with("[✔] ") || o.label.starts_with("[x] "))
+        .any(|o| o.label.starts_with("[ ] ") || o.label.starts_with("[✔] ") || o.label.starts_with("[x] "))
         || tail[..first_opt_idx].iter().any(|l| {
             let lead = trim_spaces(l).chars().next().unwrap_or(' ');
             matches!(lead, '┌' | '╭' | '│' | '└' | '╰')
