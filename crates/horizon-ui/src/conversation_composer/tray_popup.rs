@@ -29,9 +29,26 @@ impl ComposerWidgetState {
     }
 }
 
+/// Who gets `Escape` while the popup is open. `Some` when the press is for
+/// the popup: the panel has the keys (`panel_has_keys`: it is the active
+/// panel and the model picker is closed) and the keyboard focus is in the
+/// composer or in no widget. Thus another panel, a dialog and the command
+/// palette keep their own `Escape`. The value says if the draft gets the
+/// focus back.
+pub(super) fn tray_popup_keys(
+    ctx: &egui::Context,
+    text_edit_id: Id,
+    panel_has_keys: bool,
+    enabled: bool,
+) -> Option<bool> {
+    let focus_is_elsewhere = ctx.memory(|mem| mem.focused().is_some_and(|id| id != text_edit_id));
+    (panel_has_keys && !focus_is_elsewhere).then_some(enabled)
+}
+
 /// Escape closes the popup and does nothing else on that press. Returns true
-/// when it closed the popup. `return_focus` is `None` while the model picker
-/// has the keys; then the press is not for this popup.
+/// when it closed the popup. `return_focus` is `None` when the press is not
+/// for this popup: the model picker has the keys, the panel is not the
+/// active panel, or the keyboard focus is in another widget.
 pub(super) fn close_tray_popup_on_escape(
     ctx: &egui::Context,
     state: &mut ComposerWidgetState,

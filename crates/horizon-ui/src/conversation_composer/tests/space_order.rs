@@ -7,6 +7,7 @@ use horizon_conversation::ComposerAction;
 use super::super::popup_place::{POPUP_ANCHOR_GAP, POPUP_WINDOW_MARGIN, PopupPlace, place_popup};
 use super::super::space_order::{Flex, SpaceDemand, SpacePlan, TrayMode, plan_space};
 use super::super::tray_line::{show_tray_count, tray_line_label};
+use super::super::tray_popup::{close_tray_popup_on_escape, tray_popup_keys};
 use super::super::{ComposerProps, ComposerWidgetState, FieldText};
 use super::focus_height::{SplitFrameResult, input_with_size, run_split_frame_with, synthetic_doc};
 use super::{key_event, sample_attachment};
@@ -197,6 +198,7 @@ struct ShortPanel {
     view: ConversationView,
     composer: ComposerWidgetState,
     field_text: FieldText,
+    active: bool,
 }
 
 impl ShortPanel {
@@ -212,12 +214,13 @@ impl ShortPanel {
             view: ConversationView::new(91),
             composer,
             field_text: FieldText::for_body_size(28.0, 1.0),
+            active: true,
         }
     }
 
     fn frame(&mut self, height: f32, events: Vec<Event>) -> SplitFrameResult {
         let mut props = ComposerProps::new("space_order");
-        props.active = true;
+        props.active = self.active;
         props.field_text = self.field_text;
         run_split_frame_with(
             &self.ctx,
@@ -547,6 +550,61 @@ fn escape_and_a_click_outside_close_the_popup_and_do_nothing_else() {
     panel.click(height, count.center());
     assert!(!panel.composer.tray_popup_open());
     assert_eq!(panel.composer.draft.attachments.len(), 1);
+}
+
+#[test]
+fn escape_is_not_for_the_popup_of_an_inactive_panel_or_with_focus_elsewhere() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let mut panel = ShortPanel::new();
+    let height = panel.height_with_mode(TrayMode::Count);
+    panel.settle(height);
+    let count = panel.composer.last_tray_count_screen_rect().expect("count");
+    panel.click(height, count.center());
+    panel.settle(height);
+    assert!(panel.composer.tray_popup_open());
+
+    // Another widget has the keyboard focus, for example the command palette.
+    let ctx = egui::Context::default();
+    let draft = egui::Id::unique("draft_field");
+    let mut other_text = String::new();
+    let mut checked = false;
+    for _ in 0..3 {
+        let _ = ctx
+            .run_ui(
+                input_with_size([WIDTH, height], vec![key_event(Key::Escape, Modifiers::NONE)]),
+                |ui| {
+                    let other = ui.text_edit_singleline(&mut other_text);
+                    other.request_focus();
+                    if !ui.memory(|mem| mem.has_focus(other.id)) {
+                        return;
+                    }
+                    let keys = tray_popup_keys(ui.ctx(), draft, true, true);
+                    assert_eq!(keys, None, "Escape is for the widget that has the focus");
+                    assert!(
+                        !close_tray_popup_on_escape(ui.ctx(), &mut panel.composer, draft, keys),
+                        "the popup does not take the press"
+                    );
+                    assert_eq!(tray_popup_keys(ui.ctx(), other.id, true, true), Some(true));
+                    assert_eq!(tray_popup_keys(ui.ctx(), other.id, false, true), None);
+                    checked = true;
+                },
+            )
+            .discard_textures();
+    }
+    assert!(checked, "the other widget had the focus");
+    assert!(panel.composer.tray_popup_open());
+
+    // The panel is not the active panel.
+    panel.active = false;
+    panel.frame(height, vec![key_event(Key::Escape, Modifiers::NONE)]);
+    assert!(
+        panel.composer.tray_popup_open(),
+        "Escape is for the active panel, not for this popup"
+    );
+
+    panel.active = true;
+    panel.frame(height, vec![key_event(Key::Escape, Modifiers::NONE)]);
+    assert!(!panel.composer.tray_popup_open(), "Escape closes the popup");
 }
 
 #[test]

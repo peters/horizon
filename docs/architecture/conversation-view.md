@@ -1198,7 +1198,9 @@ The conversation view has a text field below the conversation.
   - The popup closes when the last attachment is removed, on `Escape`, on a
     click outside it, on a second click on the control, and when the message
     is sent. `Escape` does only that on that press: the agent receives
-    nothing. The popup does not take the keyboard focus, thus typed keys go
+    nothing. The popup takes `Escape` only on the active panel, and only
+    while the keyboard focus is in the composer or in no widget. Thus the
+    command palette, a dialog and another panel keep their own `Escape`. The popup does not take the keyboard focus, thus typed keys go
     to the draft and **Send** operates while the popup is open.
   - When the tiles fit again, or when no attachment remains, the tray follows
     the space order again.
@@ -1711,6 +1713,10 @@ Space order of a short panel (`CONV-99`):
   number close the popup. They send nothing to the agent and they do not
   change the draft or the staged files. Check:
   `conversation_composer::tests::space_order::escape_and_a_click_outside_close_the_popup_and_do_nothing_else`.
+- Failure case: with the keyboard focus in another widget, and on a panel
+  that is not the active panel, `Escape` does not close the popup and stays
+  for its owner. Check:
+  `conversation_composer::tests::space_order::escape_is_not_for_the_popup_of_an_inactive_panel_or_with_focus_elsewhere`.
 - Failure case: a body height of zero, or a height that is not a number, gives
   a plan with one draft line and no negative height. Check: the last rows of
   the table in `parts_give_up_height_in_the_space_order`.
