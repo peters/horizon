@@ -1359,6 +1359,12 @@ of the name list. A crash can interrupt the two separate database operations.
 After an unknown result, reload the list. A reconnect drops the draft and
 requests a new snapshot. The input queue never retries a settings change.
 
+On the home, the same worker processes home writes and local saves in order.
+A local save can start before the window receives the reply to a home write.
+The save and the window both keep the fields that the earlier write changed.
+An explicit later change to the same field takes precedence. The local editor
+opens after the window applies the reply, so it uses the new name list.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the

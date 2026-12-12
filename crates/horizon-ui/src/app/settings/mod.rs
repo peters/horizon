@@ -111,6 +111,9 @@ enum SettingsAction {
 
 impl HorizonApp {
     pub(super) fn toggle_settings(&mut self) {
+        if self.settings_io.defer_settings_toggle() {
+            return;
+        }
         if self.settings.is_some() {
             self.close_settings();
         } else {
@@ -468,18 +471,18 @@ impl HorizonApp {
                 job,
                 result,
                 generation,
-                config,
             } => {
-                if generation == self.settings_io.current_generation() {
-                    if job.is_write() && result.is_ok() {
-                        self.apply_runtime_config(&config);
-                        if let Some(editor) = self.settings.as_mut()
-                            && editor.buffer == editor.original
-                            && let Ok(text) = config.to_yaml()
-                        {
-                            editor.adopt_reloaded_text(text);
-                        }
+                if job.is_write() {
+                    let adoption = self.settings_io.adopt_home_write(&self.template_config);
+                    if let Some(config) = adoption.config {
+                        // Later saves in this generation already carry the same changes.
+                        self.apply_runtime_config_inner(&config, false);
                     }
+                    job.finish(result);
+                    if adoption.open_editor && !self.is_shutting_down() {
+                        self.toggle_settings();
+                    }
+                } else if generation == self.settings_io.current_generation() {
                     job.finish(result);
                 } else {
                     job.finish(Err(horizon_core::sync::home_settings::HomeSettingsOutcome::Stale));

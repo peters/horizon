@@ -67,6 +67,42 @@ fn binding(revision: u64, replace: bool, name: &SecretName) -> Vec<u8> {
     prefix
 }
 
+/// Carry an earlier home write into a later local edit based on the old config.
+/// Only the home-editable fields can change. A later explicit change to the same
+/// field wins. The local name editor stays closed until adoption.
+pub fn merge_home_settings(before: &Config, saved: &Config, local: &mut Config) {
+    fn carry<T: Clone + PartialEq>(old: &T, new: &T, current: &mut T) {
+        if old != new && current == old {
+            current.clone_from(new);
+        }
+    }
+
+    let (a, b, target) = (&before.features, &saved.features, &mut local.features);
+    carry(
+        &a.keep_agents_through_restart,
+        &b.keep_agents_through_restart,
+        &mut target.keep_agents_through_restart,
+    );
+    carry(
+        &a.restart_updated_agents,
+        &b.restart_updated_agents,
+        &mut target.restart_updated_agents,
+    );
+    carry(
+        &a.watch_machine_sessions,
+        &b.watch_machine_sessions,
+        &mut target.watch_machine_sessions,
+    );
+    let (a, b, target) = (
+        &before.sync.device_mirror,
+        &saved.sync.device_mirror,
+        &mut local.sync.device_mirror,
+    );
+    carry(&a.video_codec, &b.video_codec, &mut target.video_codec);
+    carry(&a.max_fps, &b.max_fps, &mut target.max_fps);
+    carry(&before.secrets.names, &saved.secrets.names, &mut local.secrets.names);
+}
+
 pub struct HomeSettingsJob {
     call: HomeSettingsCall,
     key: Arc<SecretKey>,

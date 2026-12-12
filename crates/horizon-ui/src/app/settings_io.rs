@@ -6,6 +6,9 @@
 //! [`docs/architecture/ui-thread.md`](../../../../docs/architecture/ui-thread.md)
 //! requires. The window applies a reply in a later frame.
 
+mod home_write;
+
+use home_write::{HomeWrite, HomeWrites};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -50,6 +53,7 @@ pub(super) enum SettingsWrite {
 }
 
 struct HomeRequest {
+    write: Option<HomeWrite>,
     job: HomeSettingsJob,
     path: PathBuf,
     config: Box<Config>,
@@ -59,12 +63,17 @@ struct HomeRequest {
 
 impl HomeRequest {
     fn serve(mut self) -> SettingsReply {
+        let before = self.write.as_ref().map(|_| self.config.clone());
         let result = self.job.execute(&mut self.config, &self.path, &self.vault);
+        // execute adopts a changed config only once both writes commit, even
+        // if collecting the response snapshot subsequently fails.
+        if let (Some(write), Some(before)) = (self.write, before) {
+            write.record(before, self.config);
+        }
         SettingsReply::Home {
             job: self.job,
             result,
             generation: self.generation,
-            config: self.config,
         }
     }
 }
@@ -78,6 +87,7 @@ enum Request {
         origin: SaveOrigin,
         path: PathBuf,
         write: SettingsWrite,
+        earlier_home: Option<HomeWrite>,
     },
     Reload {
         request_id: u64,
@@ -105,7 +115,6 @@ pub(super) enum SettingsReply {
         job: HomeSettingsJob,
         result: Result<HomeSettingsSnapshot, HomeSettingsOutcome>,
         generation: u64,
-        config: Box<Config>,
     },
     /// The save finished, and this is the YAML that describes the store now.
     Saved(SavedReply),
@@ -127,6 +136,7 @@ pub(super) enum SettingsReply {
 
 /// The window's handle to the worker thread.
 pub(super) struct SettingsIo {
+    home_writes: HomeWrites,
     requests: Sender<Request>,
     replies: Receiver<SettingsReply>,
     /// How many queued requests have no reply polled by the UI yet.
@@ -214,6 +224,7 @@ impl SettingsIo {
             #[cfg(test)]
             wake,
             next_request_id: AtomicU64::new(1),
+            home_writes: HomeWrites::default(),
             generation: AtomicU64::new(0),
         }
     }
@@ -264,6 +275,7 @@ impl SettingsIo {
                 in_flight,
                 wake,
                 next_request_id: AtomicU64::new(1),
+                home_writes: HomeWrites::default(),
                 generation: AtomicU64::new(0),
             },
             SettingsWorkerGate {
@@ -308,6 +320,14 @@ impl SettingsIo {
         self.pending.load(Ordering::Acquire) > 0 || self.in_flight.load(Ordering::Acquire) > 0
     }
 
+    pub(super) fn defer_settings_toggle(&self) -> bool {
+        self.is_busy() && self.home_writes.defer_toggle()
+    }
+
+    pub(super) fn adopt_home_write(&self, current: &Config) -> home_write::Adoption {
+        self.home_writes.finish(current)
+    }
+
     pub(super) fn home_settings(
         &self,
         job: HomeSettingsJob,
@@ -316,6 +336,7 @@ impl SettingsIo {
         vault: Arc<NamedSecretVault>,
     ) {
         self.send(Request::Home(HomeRequest {
+            write: job.is_write().then(|| self.home_writes.begin()),
             job,
             path,
             config: Box::new(config),
@@ -333,6 +354,7 @@ impl SettingsIo {
             generation,
             origin: SaveOrigin::Config,
             path,
+            earlier_home: self.home_writes.pending(),
             write: SettingsWrite::Config(Box::new(config)),
         });
         request_id
@@ -347,6 +369,7 @@ impl SettingsIo {
             generation,
             origin: SaveOrigin::Editor,
             path,
+            earlier_home: self.home_writes.pending(),
             write: SettingsWrite::Text(text),
         });
         request_id
@@ -378,6 +401,7 @@ impl SettingsIo {
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => {
                 self.pending.store(0, Ordering::Release);
+                self.home_writes.cancel();
                 None
             }
         }
@@ -386,7 +410,10 @@ impl SettingsIo {
     fn send(&self, request: Request) {
         self.in_flight.fetch_add(1, Ordering::AcqRel);
         self.pending.fetch_add(1, Ordering::AcqRel);
-        if self.requests.send(request).is_err() {
+        if let Err(failed) = self.requests.send(request) {
+            if matches!(failed.0, Request::Home(_)) {
+                self.home_writes.cancel();
+            }
             self.pending.fetch_sub(1, Ordering::AcqRel);
             self.in_flight.fetch_sub(1, Ordering::AcqRel);
             tracing::error!("the settings thread does not run");
@@ -403,7 +430,8 @@ fn serve(request: Request) -> SettingsReply {
             origin,
             path,
             write,
-        } => match write {
+            earlier_home,
+        } => match HomeWrite::carry_into(earlier_home.as_ref(), write) {
             SettingsWrite::Config(config) => match Config::save(&path, &config) {
                 Ok(()) => {
                     let mtime = super::util::settings_mtime(&path);

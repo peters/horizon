@@ -193,6 +193,15 @@ that have no access to a service.
 
    Result: A stale write, a wrong destination and a revoked session cannot change the home.
 
+6. Run the test for a local save during a home write.
+
+   ```sh
+   cargo test --locked -p horizon-ui --bin horizon sync_home_settings_local_saves
+   ```
+
+   Result: A local save keeps the new secret name and video options. The home
+   editor and the store have the same settings.
+
 ## 7. Pass criteria
 
 All tasks give the specified results. No home write falls back to local storage.
