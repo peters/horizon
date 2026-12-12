@@ -129,6 +129,9 @@ pub fn aggregate_browser_watch_demand<'a>(
 }
 
 pub(crate) fn sanitize_browser_panel_meta(mut meta: BrowserPanelMeta) -> VResult<BrowserPanelMeta> {
+    meta.handoff = meta
+        .handoff
+        .filter(|request| request.token != 0 && meta.browser_host_ref.is_none());
     meta.url = sanitize_browser_display_url(&meta.url);
     meta.page_title = sanitize_label(&meta.page_title, MAX_LABEL_CHARS);
     meta.viewport_width = meta.viewport_width.min(MAX_BROWSER_VIEWPORT_WIDTH);
@@ -305,6 +308,7 @@ pub(crate) fn sanitize_browser_action(mut action: BrowserAction) -> VResult<Brow
         Some(BrowserActionKind::GoBack(true)) => BrowserActionKind::GoBack(true),
         Some(BrowserActionKind::GoForward(true)) => BrowserActionKind::GoForward(true),
         Some(BrowserActionKind::Reload(true)) => BrowserActionKind::Reload(true),
+        Some(BrowserActionKind::HandBack(token)) if token != 0 => BrowserActionKind::HandBack(token),
         Some(BrowserActionKind::Resize(r)) => BrowserActionKind::Resize(validate_resize(r)?),
         _ => return Err(VErr::InvalidPayload("browser_action")),
     });

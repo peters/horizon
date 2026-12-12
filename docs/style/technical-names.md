@@ -96,6 +96,8 @@ thing. Write a UI label exactly as the UI shows it, in bold, for example
 | control service | The worker service `horizon-cloud-worker serve`. It hosts the browsers of a cloud. With agent isolation, it runs as UID 10001. | browser service, worker service |
 | agent isolation | The worker mode in which agent panels and workspace services run as UID 10001. The stock worker image starts it. | sandbox |
 | browser tools | The `browser_*` MCP tools of an agent. | browser MCP |
+| browser handoff | The request from an agent for a person to control a browser panel. The agent cannot act on the page during the request. | — |
+| hand-back | The action of the person who returns the browser panel to the agent. | automatic release |
 | profile host | The process `horizon-browser host --config <host file>`. It keeps named browser profiles for agents on the same computer. | profile server |
 | background window | A Chromium window that opens without the keyboard focus. A profile host opens each visible page in one. | hidden window |
 | browser profile | A named entry under `browser.profiles` in the host file of a profile host, and the persistent folder of its browser. Its pages share its cookies. | profile (alone) |

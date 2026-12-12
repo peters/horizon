@@ -6,7 +6,10 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use browserctl_core::{BackendAvailability, BackendCapabilities, BackendKind, BrowserCommand, BrowserEventWaker};
-use horizon_sync_protocol::{BrowserEngine, BrowserHostRef, BrowserPanelMeta, BrowserViewportControl, DeviceRole};
+use horizon_sync_protocol::{
+    BrowserActionKind, BrowserEngine, BrowserHandoff, BrowserHostRef, BrowserPanelMeta, BrowserViewportControl,
+    DeviceRole,
+};
 
 use super::{BrowserDrainOutput, BrowserPanelState, BrowserStatus, DEFAULT_VIEWPORT};
 use crate::sync::{
@@ -237,7 +240,22 @@ impl BrowserPanelState {
             engine: sync_browser_engine_from_backend(self.backend()) as i32,
             available_engines: available_engines.to_vec(),
             viewport_control: self.sync_viewport_control() as i32,
+            handoff: self.sync_handoff(),
         }
+    }
+
+    /// Only the home driver can originate a request. A mirror never republishes one.
+    #[must_use]
+    pub fn sync_handoff(&self) -> Option<BrowserHandoff> {
+        (self.handoff.token != 0
+            && self.status.is_alive()
+            && !self.is_sync_mirror()
+            && !self.is_remote()
+            && !self.is_remote_host())
+        .then_some(BrowserHandoff {
+            token: self.handoff.token,
+            failed: self.handoff_error.is_some(),
+        })
     }
 
     /// What a resize from an away device does on this home. It changes nothing
@@ -343,7 +361,7 @@ impl BrowserPanelState {
         }
     }
 
-    pub(super) fn drain_sync_publisher_actions(&self) -> bool {
+    pub(super) fn drain_sync_publisher_actions(&mut self) -> bool {
         let Some(bridge) = &self.sync_publisher else {
             return false;
         };
@@ -354,11 +372,20 @@ impl BrowserPanelState {
             .filter(|f| f.width > 0 && f.height > 0)
             .map_or((1_280, 720), |f| (f.width, f.height));
         let mut dispatched = false;
-        while let Ok(action) = bridge.action_rx.try_recv() {
+        while let Some(action) = self.sync_publisher.as_ref().and_then(|b| b.action_rx.try_recv().ok()) {
+            if let Some(BrowserActionKind::HandBack(token)) = action.action {
+                if self.sync_handoff().is_some_and(|request| request.token == token) {
+                    self.hand_back();
+                    dispatched = true;
+                }
+                continue;
+            }
             for cmd in browser_action_to_commands(&action, viewport) {
                 // Keep the size also when no session accepts it now: an engine
                 // switch can be in progress, and its session reads the size.
-                if let BrowserCommand::SetViewport { width, height } = &cmd {
+                if let BrowserCommand::SetViewport { width, height } = &cmd
+                    && let Some(bridge) = &self.sync_publisher
+                {
                     bridge.away_viewport.set(Some((*width, *height)));
                 }
                 let _ = self.try_send(cmd);
@@ -382,6 +409,14 @@ impl BrowserPanelState {
         }
         self.title.clone_from(&meta.page_title);
         self.loading = meta.loading;
+        let token = meta.handoff.as_ref().map_or(0, |request| request.token);
+        let failed = token != 0 && meta.handoff.as_ref().is_some_and(|request| request.failed);
+        if self.handoff.token != token || self.handoff.home_failed != failed {
+            self.handoff.token = token;
+            self.handoff.home_failed = failed;
+            self.handoff_reason = (token != 0).then(String::new);
+            self.handoff_error = failed.then(|| "The home could not save the hand-back. Try again.".into());
+        }
         if let Some(backend) = backend_from_sync_browser_engine(meta.engine) {
             self.config.backend = backend;
         }

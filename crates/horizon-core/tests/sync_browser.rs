@@ -73,6 +73,7 @@ fn browser_catalog(slot: Arc<FrameSlot>, received: Arc<Mutex<Vec<SyncBrowserActi
         engine: 0,
         available_engines: Vec::new(),
         viewport_control: 0,
+        handoff: None,
     };
     let ws = SyncWorkspaceSummary {
         workspace_id: "ws-1".into(),
@@ -254,6 +255,53 @@ fn browser_frames_stream_strictly_on_demand_and_actions_respect_role() {
     assert!(sub_full.shutdown(Duration::from_secs(2)));
     assert!(sub_view.shutdown(Duration::from_secs(2)));
     assert!(publisher.shutdown(Duration::from_secs(2)));
+}
+
+#[test]
+fn sync_browser_handoff_round_trips_without_a_frame_or_page_change() {
+    let mut fixture = setup_browser_sync_fixture();
+    let (mut full, link) = BrowserPanelState::synced_mirror("full", None, SyncDeviceRole::Full);
+    let (mut view, read_only) = BrowserPanelState::synced_mirror("view", None, SyncDeviceRole::ViewAndApprove);
+    fixture.sub_full.attach_browser_mirror("node-a", "br-1", &link);
+    fixture.sub_view.attach_browser_mirror("node-a", "br-1", &read_only);
+    let publish = |token: Option<u64>| {
+        let mut catalog = browser_catalog(Arc::clone(&fixture.pub_slot), Arc::clone(&fixture.received_actions));
+        let meta = catalog.panels[0].summary.browser_meta.as_mut().expect("browser");
+        meta.handoff = token.map(|token| horizon_sync_protocol::BrowserHandoff { token, failed: false });
+        fixture.publisher.set_catalog(catalog);
+    };
+    publish(Some(91));
+    assert!(wait_until(Duration::from_secs(4), || {
+        full.drain_events();
+        view.drain_events();
+        full.handoff_token() == 91 && view.handoff_token() == 91
+    }));
+    view.hand_back();
+    assert_eq!(fixture.sub_view.input_records(), []);
+    assert!(
+        !full.try_send(BrowserCommand::HandoffDone),
+        "bare hand-back has no request identity"
+    );
+    full.hand_back();
+    assert!(wait_until(Duration::from_secs(4), || {
+        fixture
+            .received_actions
+            .lock()
+            .expect("actions")
+            .iter()
+            .any(|a| matches!(a.action, Some(SyncBrowserActionKind::HandBack(91))))
+    }));
+    assert_eq!(full.handoff_token(), 91);
+    publish(None);
+    assert!(wait_until(Duration::from_secs(4), || {
+        full.drain_events();
+        view.drain_events();
+        full.handoff_reason.is_none() && view.handoff_reason.is_none()
+    }));
+    assert!(full.frame_slot.latest().is_none());
+    assert!(fixture.sub_full.shutdown(Duration::from_secs(2)));
+    assert!(fixture.sub_view.shutdown(Duration::from_secs(2)));
+    assert!(fixture.publisher.shutdown(Duration::from_secs(2)));
 }
 
 #[test]

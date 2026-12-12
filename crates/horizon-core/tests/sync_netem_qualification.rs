@@ -417,6 +417,7 @@ fn spawn_pty_and_browser_node(addr: SocketAddr, tok: &str, nid: &str) -> (SyncPu
             engine: 0,
             available_engines: Vec::new(),
             viewport_control: 0,
+            handoff: None,
         },
         browser_handle,
     );

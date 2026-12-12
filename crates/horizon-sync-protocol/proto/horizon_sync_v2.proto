@@ -224,6 +224,14 @@ message BrowserPanelMeta {
   // What a `BrowserViewportResize` does on the home. A home that sets this
   // field republishes `viewport_width` and `viewport_height` when they change.
   BrowserViewportControl viewport_control = 11;
+  // Present only while a person can return control. The agent's reason,
+  // manifest request ID and driver errors stay on the home.
+  BrowserHandoff handoff = 12;
+}
+
+message BrowserHandoff {
+  fixed64 token = 1; // Nonzero, scoped to one request in one browser session.
+  bool failed = 2;   // The home could not save the last acknowledgement.
 }
 
 // What a viewport resize from an away device does on the home of a browser panel.
@@ -591,6 +599,8 @@ message BrowserAction {
     bool go_forward = 7;
     bool reload = 8;
     BrowserViewportResize resize = 9;
+    // Echo the token of the request that the person saw.
+    fixed64 hand_back = 10;
   }
 }
 

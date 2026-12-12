@@ -207,6 +207,7 @@ fn hash_browser_panel_meta(panel: &Panel, available_browser_engines: &[i32], h: 
         // it requested, so a new size is a new catalog.
         br.sync_viewport_size(),
         br.sync_viewport_control() as i32,
+        br.sync_handoff().map(|request| (request.token, request.failed)),
     )
         .hash(h);
 }

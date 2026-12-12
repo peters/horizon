@@ -11,6 +11,7 @@ use horizon_core::browser::{
     BackendAvailability, BackendKind, BrowserCommand, BrowserPanelState, BrowserVideoOperation, BrowserVideoState,
     normalize_navigation_target,
 };
+use horizon_core::sync::SyncDeviceRole;
 
 use crate::browser_widget::BrowserUiState;
 use crate::theme;
@@ -108,6 +109,9 @@ pub fn show(
         (url_focused, clicked)
     });
     let (url_focused, mut clicked) = chrome_row.inner;
+    if browser.handoff_reason.is_some() {
+        clicked |= handoff_banner(ui, browser, interactive);
+    }
     super::orientation::status(ui, browser);
 
     if let Some(error) = &browser.navigation_error {
@@ -133,10 +137,6 @@ pub fn show(
     ) {
         let message = "Manual upload selection is unavailable. Use local Chromium, or update local Firefox to a build with file-dialog support.";
         ui.label(RichText::new(message).size(10.5).color(theme::PALETTE_YELLOW()));
-    }
-    let reason = browser.handoff_reason.clone();
-    if let Some(reason) = reason {
-        clicked |= handoff_banner(ui, browser, &reason, interactive);
     }
     clicked |= crate::browser_widget::teach::show(ui, browser, interactive);
     (url_focused, clicked)
@@ -580,10 +580,19 @@ fn chip_label(handoff: bool, passkey: bool, owner: Option<&str>) -> Option<(Stri
     }
 }
 
-fn handoff_banner(ui: &mut Ui, browser: &mut BrowserPanelState, reason: &str, interactive: bool) -> bool {
+fn handoff_banner(ui: &mut Ui, browser: &mut BrowserPanelState, interactive: bool) -> bool {
     let mut clicked = false;
-    ui.scope(|ui| {
+    let reason = browser.handoff_reason.as_deref().unwrap_or_default();
+    // A press on an old request must not release its replacement on mouse-up.
+    ui.push_id(("browser-handoff", browser.handoff_token()), |ui| {
         ui.visuals_mut().override_text_color = Some(theme::PALETTE_YELLOW());
+        if browser
+            .sync_mirror_role()
+            .is_some_and(|role| role != SyncDeviceRole::Full)
+        {
+            ui.add(egui::Label::new("Agent paused. Full access is required to hand back.").wrap());
+            return;
+        }
         // Single-line horizontal strip. Do not use a `right_to_left` row here:
         // under a plain top-down parent the truncated label's wrap width
         // collapses in egui 0.36, growing the banner to the full body height
@@ -605,12 +614,18 @@ fn handoff_banner(ui: &mut Ui, browser: &mut BrowserPanelState, reason: &str, in
                 .x
                 + (ui.spacing().button_padding.x * 2.0);
             let label_width = (ui.available_width() - button_width - ui.spacing().item_spacing.x).max(0.0);
-            ui.add_sized(
-                [label_width, 0.0],
-                egui::Label::new(RichText::new(format!("🖐 Agent paused: {reason}")).size(12.0))
-                    .wrap_mode(TextWrapMode::Truncate),
-            )
-            .on_hover_text(reason);
+            if label_width > 0.0 {
+                let text = if reason.is_empty() {
+                    String::from("Agent paused")
+                } else {
+                    format!("Agent paused — {reason}")
+                };
+                ui.add_sized(
+                    [label_width, 0.0],
+                    egui::Label::new(RichText::new(&text).size(12.0)).wrap_mode(TextWrapMode::Truncate),
+                )
+                .on_hover_text(text);
+            }
             clicked = ui
                 .add_enabled(
                     interactive && !browser.handoff_resolution_pending,
@@ -971,6 +986,67 @@ mod tests {
         let mut texts = Vec::new();
         output.shapes.iter().for_each(|shape| walk(&shape.shape, &mut texts));
         texts
+    }
+
+    fn handoff_meta(token: u64) -> horizon_core::sync::SyncBrowserPanelMeta {
+        let mut meta = horizon_core::sync::SyncBrowserPanelMeta::default();
+        meta.handoff.get_or_insert_default().token = token;
+        meta
+    }
+
+    #[test]
+    fn sync_handoff_chrome_shows_the_action_only_for_a_full_device() {
+        use super::SyncDeviceRole;
+        use crate::browser_widget::mirror_menu::tests::click_choice;
+
+        let label = "Done — hand back to agent";
+        let meta = handoff_meta(33);
+        let (mut full, link) = BrowserPanelState::synced_mirror("full", None, SyncDeviceRole::Full);
+        assert!(!notes_of(&mut full).iter().any(|text| text == label));
+        link.apply_meta(meta.clone());
+        full.drain_events();
+        assert!(notes_of(&mut full).iter().any(|text| text == label));
+        let (tx, rx) = std::sync::mpsc::channel();
+        link.set_action_sink(Some(std::sync::Arc::new(move |action| tx.send(action).is_ok())));
+        assert!(click_choice(label, |ui| {
+            ui.set_width(320.0);
+            super::handoff_banner(ui, &mut full, true)
+        }));
+        assert!(matches!(
+            rx.try_recv().expect("hand back").action,
+            Some(horizon_core::sync::SyncBrowserActionKind::HandBack(33))
+        ));
+        assert!(rx.try_recv().is_err());
+        assert!(notes_of(&mut full).iter().any(|text| text == label));
+        link.apply_meta(horizon_core::sync::SyncBrowserPanelMeta::default());
+        full.drain_events();
+        assert!(!notes_of(&mut full).iter().any(|text| text == label));
+
+        let (mut view, _) = BrowserPanelState::synced_mirror("view", Some(&meta), SyncDeviceRole::ViewAndApprove);
+        let notes = notes_of(&mut view);
+        assert!(notes.iter().any(|text| text.contains("Full access is required")));
+        assert!(!notes.iter().any(|text| text == label));
+    }
+
+    #[test]
+    fn sync_handoff_mouse_press_cannot_return_a_replacement_request() {
+        use crate::browser_widget::mirror_menu::tests::click_choice;
+
+        let (mut mirror, link) =
+            BrowserPanelState::synced_mirror("full", Some(&handoff_meta(33)), super::SyncDeviceRole::Full);
+        link.set_action_sink(Some(std::sync::Arc::new(|_| {
+            panic!("the person pressed a different button")
+        })));
+        let mut replaced = false;
+        assert!(!click_choice("Done — hand back to agent", |ui| {
+            if ui.input(|input| input.pointer.primary_released()) {
+                link.apply_meta(handoff_meta(34));
+                mirror.drain_events();
+                replaced = true;
+            }
+            super::handoff_banner(ui, &mut mirror, true)
+        }));
+        assert!(replaced);
     }
 
     #[test]

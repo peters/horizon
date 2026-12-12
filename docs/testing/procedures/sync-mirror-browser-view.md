@@ -20,6 +20,8 @@ in use (`SYNC-96`), and shows the picture format (`H.264` or `JPEG` with its
 reason) in the view menu (`SYNC-129`) while `horizon home devices` prints the
 watched browser panels on the home (`SYNC-128`). It also proves that the
 toolbar shows each control in words or with a painted mark.
+[VIEW-11](#view-11) checks the return of a browser panel to an agent
+on a local board and a mirrored board (`SYNC-160`).
 
 ## 2. Applicability
 
@@ -488,9 +490,98 @@ in the browser panel.
    Result: The `Browser panels watched now:` block shows `Docs` with
    `1 device · JPEG (Not every watching device asked for H.264)`.
 
+<a id="view-11"></a>
+
+### 6.11 VIEW-11 — Return the same browser panel to an agent
+
+Use [the handoff decision](../../architecture/browser-handoff.md).
+Use the fixture server from step 1 of Setup. For this task, use a new
+private home with one agent panel in place of `Docs`. Keep the roles and
+ports separate for each run. Use the public `browser_*` MCP tools on that
+agent panel. The page needs no account or private data.
+
+1. For the local test, start the candidate window with this workspace on
+   the isolated desktop.
+
+   Result: The agent panel has no browser panel in its workspace.
+
+2. Call `browser_create` with `visible: true`, `backend: chromium` and the
+   URL of `browser-keyboard.html` from Setup.
+
+   Result: `browser_panel` shows the same panel ID, `handoff_pending: false`
+   and the `handoff` capability. The page shows **Section one**.
+
+3. Start `browser_handoff` with the panel ID and the reason `Complete the demo`.
+
+   Result: While the first call waits, the toolbar shows **Done — hand back
+   to agent** below the address. The local panel shows the reason.
+
+4. In a second MCP client of the same agent, examine `browser_panel`.
+
+   Result: `handoff_pending` is true. A test call to `browser_snapshot`
+   cannot read the page.
+
+5. Decrease the width of the panel to 520 px.
+
+   Result: The entire button stays visible. The page stays below the button.
+
+6. Click **Done — hand back to agent**.
+
+   Result: The first call returns `handoff_pending: false`. The control
+   disappears. A new `browser_snapshot` on the same panel shows **Section one**.
+   `browser_audit` shows one `handoff_done` from the person.
+
+7. For this test only, start the same call with `timeout_millis: 1000`.
+
+   Result: The call times out. The request and the control stay on the panel.
+
+8. Resume the wait with `resume_request_id` from the error.
+
+   Result: The same request stays active.
+
+9. Stop only that second waiter.
+
+   Result: The control stays visible. The agent still cannot read the page
+   with `browser_snapshot`.
+
+10. Repeat step 6.
+
+    Result: A new snapshot works on the same panel. The audit has one
+    more completion. The test does not need a new session.
+
+11. In a new private home, repeat steps 1 to 10 with `backend: firefox`.
+
+    Result: Both local engines give the same result.
+
+12. **CAUTION** — Use only the private home. The new device gets control
+    of the board. Keep the code private.
+
+    For each engine, repeat steps 2 to 10 on a separate headless home with the paired desktop from Setup.
+
+    Result: The mirror with **Full access** shows **Agent paused** and the
+    same button. The mirror omits the reason. `browser_panel` on the home
+    shows a watcher. Record the picture format. The same browser panel
+    accepts agent actions only after the click.
+
+13. **CAUTION** — Use a new private device and keep the code private.
+
+    During another request, pair a **View & approve** device as in VIEW-03.
+
+    Result: The **View & approve** mirror shows the restriction and no
+    hand-back button. Only the original panel or a **Full access** mirror
+    can complete the request.
+
+14. Run `cargo nextest run -p horizon-core -p horizon-ui -p horizon-sync-protocol -- handoff browser_panel_meta browser_action`.
+
+    Result: Tests cover absent metadata, a late click, equal reasons, a
+    replacement on mouse release, a failed send and a retry. The catalog
+    changes without a new page frame. Older peers can omit the control.
+
 ## 7. Pass criteria
 
 - VIEW-01 through VIEW-10 give the results above.
+- For a handoff change, run VIEW-11 for both engines. Keep evidence of the
+  first wait and the stopped waiter. Include the candidate SHA-256.
 - `cargo test -p horizon-core --lib -- mirror_quality mirror_page_size sync_mirror`
   passes.
 - `cargo test -p horizon-core --lib -- sync::browser::tests sync::frame_pacing::tests` and

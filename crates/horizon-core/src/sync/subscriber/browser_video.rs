@@ -974,6 +974,7 @@ mod tests {
             engine: 0,
             available_engines: Vec::new(),
             viewport_control: 0,
+            handoff: None,
         };
         let ws = WorkspaceSummary {
             workspace_id: "ws-1".into(),

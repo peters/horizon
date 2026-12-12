@@ -198,6 +198,21 @@ impl SyncBrowserMirrorHandle {
         let Some(action) = browser_command_to_action(command, viewport) else {
             return false;
         };
+        self.dispatch_action(action)
+    }
+
+    pub(crate) fn dispatch_hand_back(&self, token: u64) -> bool {
+        if self.role() != DeviceRole::Full || token == 0 {
+            return false;
+        }
+        let current = self.with_meta(|meta| meta.and_then(|m| m.handoff.as_ref()).map(|r| r.token));
+        current == Some(token)
+            && self.dispatch_action(BrowserAction {
+                action: Some(BrowserActionKind::HandBack(token)),
+            })
+    }
+
+    fn dispatch_action(&self, action: BrowserAction) -> bool {
         let sink = self
             .0
             .action_sink
