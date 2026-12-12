@@ -7,8 +7,8 @@ use crate::reader::agent_common::codex::{
     skip_codex_welcome_commands, strip_unproved_plain_codex_tail,
 };
 use crate::reader::agent_common::{
-    AGENT_TOOL_VERBS, MARKER_SEARCH_WINDOW, MAX_RAIL_INDENT, TranscriptBuilder, drop_agent_tail, full_row_band_bg,
-    has_bold_text, is_agent_empty_prompt, is_heavy_rail, parse_result_hook, split_verb_arg,
+    AGENT_TOOL_VERBS, MAX_RAIL_INDENT, TranscriptBuilder, drop_agent_tail, full_row_band_bg, has_bold_text,
+    is_agent_empty_prompt, is_heavy_rail, parse_result_hook, split_verb_arg,
 };
 use crate::reader::claude::is_known_tool_name;
 use crate::reader::common::{
@@ -551,8 +551,9 @@ fn parse_line_format(
     let ended_with_completed_marker =
         ends_with_line_format_completed_marker(kind, terminal_slice, plain_slice, body_end);
     let tail_live_status = line_format_live_status_index(kind, plain_slice, 0, body_end, ended_with_completed_marker);
-    let search_start = body_end.saturating_sub(MARKER_SEARCH_WINDOW);
-    let has_marker = (search_start..body_end).any(|idx| {
+    // The whole reader input counts: a long reply keeps its one marker far
+    // above the tail (CONV-06).
+    let has_marker = (0..body_end).any(|idx| {
         parse_line_person(
             &plain_slice[idx],
             &terminal_slice[idx],

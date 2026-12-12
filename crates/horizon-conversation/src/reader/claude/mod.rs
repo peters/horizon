@@ -40,7 +40,6 @@ use input_box::{MAX_INPUT_BOX_SCAN_LINES, is_input_box_line, is_styled_unshaded_
 pub(crate) use input_box::{drop_input_box_end, input_box_span};
 use question::extract_trailing_question;
 
-const MARKER_SEARCH_WINDOW: usize = 200;
 const MAX_RESULT_HOOK_INDENT: usize = 2;
 
 pub(crate) enum ClaudeMarker {
@@ -773,12 +772,13 @@ fn parse_claude_body(
     colors: &LayoutColors,
     mut on_answer: Option<&mut dyn FnMut(AnswerLine)>,
 ) -> ClaudeBodyOutput {
-    let search_start = body_end.saturating_sub(MARKER_SEARCH_WINDOW);
+    // The whole reader input counts: a long reply keeps its one marker far
+    // above the tail (CONV-06).
     let found_marker = prepass.clear_divider_idx.is_some()
         || !prepass.compacted_divider_indices.is_empty()
         || prepass.fallback_compact_divider_idx.is_some()
         || trailing_question.is_some()
-        || (search_start..body_end).any(|i| {
+        || (0..body_end).any(|i| {
             let line = &plain_slice[i];
             !line.is_empty()
                 && !is_input_box_line(line)
