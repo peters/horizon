@@ -1083,6 +1083,21 @@ The conversation view has a text field below the conversation.
   working status text and the panel is quiet (`AgentStatus::Idle`) 2 s after a
   Stop, `StopGuard::effective_agent_state` shows **Send** again. This rule
   changes the shown state only.
+- An option of a permission card or a question card shows its full text at
+  each panel width. An approval option states the scope of the approval, so
+  Horizon does not cut the label and does not replace a part of it with an
+  ellipsis. The label of a permission option wraps inside the option, the
+  option becomes higher, and the full area of the option answers a click. A
+  permission option that does not fit in the remaining space of a row moves to
+  the next row. An option of a question card has three columns: the selection
+  mark, the text, and the key badge. The label and the description wrap in the
+  text column, which ends 8 points before the key badge. The selection mark
+  and the key badge stay level with the first line of the label. Consequence:
+  the height of a card depends on the panel width.
+- While a permission card or a question card is open, the composer area can
+  use the full height of the panel body. The message list gives its space to
+  the card before a part of the card or of the action row is cut. Without a
+  card, the composer area uses at most 72 percent of the body.
 - When the field is empty, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent.
   When the field holds text, `Shift+Tab` and `Ctrl+C` stay local. While the
   agent works with text in the field, plain `Esc` interrupts the agent
@@ -1480,6 +1495,23 @@ The feature has three levels of checks. Each requirement in
    A cross-machine run proves the `conversation-v1` capability between Linux
    and macOS
    ([the 2026-12-08 cross-machine report](../testing/reports/2026-12-08-sync-conversation-cross-machine.md)).
+
+Option text of the cards (`CONV-98`):
+
+- Normal case: at a panel width of 380 points and of 520 points, each label
+  and each description is complete, is inside the card, and does not touch a
+  key badge. Check:
+  `conversation_composer::tests::option_wrap::long_permission_option_wraps_whole_inside_narrow_card_in_dark_and_light`
+  and
+  `conversation_composer::tests::option_wrap::question_option_text_wraps_beside_badge_inside_card_in_dark_and_light`.
+- Boundary case: a click on the second line of a wrapped permission option
+  sends that option. Check:
+  `conversation_composer::tests::option_wrap::wrapped_permission_option_answers_on_click_in_second_line`.
+- Boundary case: a card with wrapped options that needs more than 72 percent
+  of the body gets its full height, and stays inside the body. Check:
+  `app::panels::conversation_body::composer::tests::open_choice_card_uses_message_list_space_before_it_is_cut`.
+- Real window: `CV-39j` in
+  [the conversation view procedure](../testing/procedures/conversation-view.md).
 
 A change to the crate, the renderer or the capability must keep each
 requirement that has the status Pass.

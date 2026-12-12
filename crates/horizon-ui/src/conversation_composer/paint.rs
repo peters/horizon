@@ -11,6 +11,7 @@ use horizon_conversation::{AgentState, ComposerAction, Question};
 use horizon_core::{AgentProcessLife, CardNoticeTone, ModelChipState};
 
 use super::model_picker::{ModelChipPaintOptions, paint_model_chip, parse_fallback_chip};
+use super::question_option::show_question_option;
 use crate::theme;
 use crate::typeface::{Weight, format as typeface_format};
 
@@ -69,8 +70,6 @@ const SEND_RADIUS: u8 = 10;
 const HINT_MIN_WIDTH: f32 = 560.0;
 
 const QUESTION_RADIUS: u8 = 12;
-const QUESTION_OPT_HEIGHT: f32 = 32.0;
-const QUESTION_OPT_RADIUS: u8 = 8;
 
 /// Render the question answer card above the composer when the agent is asking.
 pub(super) fn show_question_card(
@@ -301,100 +300,7 @@ fn show_question_action_button(ui: &mut Ui, label: &str, primary: bool, enabled:
     enabled && response.clicked()
 }
 
-fn show_question_option(
-    ui: &mut Ui,
-    index: usize,
-    label: &str,
-    description: Option<&str>,
-    selected: bool,
-    multi_select: bool,
-    enabled: bool,
-) -> bool {
-    let width = ui.available_width();
-    let has_desc = description.is_some_and(|d| !d.is_empty());
-    let row_height = if has_desc {
-        QUESTION_OPT_HEIGHT + 16.0
-    } else {
-        QUESTION_OPT_HEIGHT
-    };
-    let (rect, response) = ui.allocate_exact_size(
-        vec2(width, row_height),
-        if enabled { Sense::click() } else { Sense::hover() },
-    );
-
-    if ui.is_rect_visible(rect) {
-        let fill = if selected {
-            theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.14)
-        } else if enabled && response.hovered() {
-            theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.06)
-        } else {
-            theme::PANEL_BG_ALT()
-        };
-        let border = if selected {
-            theme::ACCENT()
-        } else {
-            theme::BORDER_SUBTLE()
-        };
-        let painter = ui.painter();
-        painter.rect(
-            rect,
-            CornerRadius::same(QUESTION_OPT_RADIUS),
-            fill,
-            Stroke::new(1.0, border),
-            StrokeKind::Inside,
-        );
-
-        let indicator_center = pos2(rect.left() + 16.5, rect.center().y);
-        paint_option_indicator(painter, indicator_center, selected, multi_select);
-
-        let text_color = if enabled { theme::FG() } else { theme::FG_DIM() };
-        let galley = painter.layout_no_wrap(label.to_owned(), FontId::proportional(12.5), text_color);
-        if let Some(desc) = description.filter(|d| !d.is_empty()) {
-            let desc_galley = painter.layout_no_wrap(desc.to_owned(), FontId::proportional(11.0), theme::FG_SOFT());
-            let total_h = galley.size().y + 1.0 + desc_galley.size().y;
-            let top_y = rect.center().y - total_h * 0.5;
-            painter.galley(pos2(rect.left() + 32.0, top_y), galley.clone(), text_color);
-            painter.galley(
-                pos2(rect.left() + 32.0, top_y + galley.size().y + 1.0),
-                desc_galley,
-                theme::FG_SOFT(),
-            );
-        } else {
-            let text_pos = pos2(rect.left() + 32.0, rect.center().y - galley.size().y * 0.5);
-            painter.galley(text_pos, galley, text_color);
-        }
-
-        if index < 9 {
-            let key_text = (index + 1).to_string();
-            let key_galley = painter.layout_no_wrap(key_text, FontId::monospace(10.0), theme::FG_SOFT());
-            let chip_w = key_galley.size().x + 10.0;
-            let chip_h = 18.0;
-            let chip_rect = Rect::from_min_size(
-                pos2(rect.right() - chip_w - 10.0, rect.center().y - chip_h * 0.5),
-                vec2(chip_w, chip_h),
-            );
-            painter.rect(
-                chip_rect,
-                CornerRadius::same(4),
-                theme::BG_ELEVATED(),
-                Stroke::new(1.0, theme::BORDER_SUBTLE()),
-                StrokeKind::Inside,
-            );
-            painter.galley(
-                pos2(
-                    chip_rect.center().x - key_galley.size().x * 0.5,
-                    chip_rect.center().y - key_galley.size().y * 0.5,
-                ),
-                key_galley,
-                theme::FG_SOFT(),
-            );
-        }
-    }
-
-    enabled && response.clicked()
-}
-
-fn paint_option_indicator(painter: &egui::Painter, center: Pos2, selected: bool, multi_select: bool) {
+pub(super) fn paint_option_indicator(painter: &egui::Painter, center: Pos2, selected: bool, multi_select: bool) {
     if multi_select {
         let box_rect = Rect::from_center_size(center, vec2(13.0, 13.0));
         if selected {

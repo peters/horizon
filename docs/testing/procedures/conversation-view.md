@@ -840,6 +840,20 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   is multi-select. Result: a read-only card with **Open terminal view** shows,
   the card has no option buttons, and the tab bar does not leak into the
   person bubble.
+- **CV-39j** Set the panel width to 380 points, then to 520 points. For each
+  width, show a permission prompt whose second option names a long scope (for
+  example `Yes, and don't ask again for commands that read files in
+  /home/demo/tide-pool-survey from this project`), and a question whose
+  options have descriptions of more than one line. Do the step at text size
+  Auto and at 200 %, in the dark theme and the light theme.
+  Result: each option label and each description shows its full text, the same
+  words as in Terminal view. The text wraps inside its option. No text is cut,
+  ends in an ellipsis, goes below a key badge or goes out of the card. The key
+  badge is level with the first line of the label. Click the second line of
+  the wrapped permission option. Result: that option runs.
+  At a panel height of 640 points and a width of 380 points, the full card
+  and the action row with **Send** are visible, and the message list is
+  shorter.
 - **CV-39b** For offline composer smoke without signed-in agent accounts, run
   the candidate binary in an isolated desktop with a synthetic agent script on
   `PATH` that enables bracketed paste and logs every received byte with a
