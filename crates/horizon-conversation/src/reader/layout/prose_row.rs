@@ -84,7 +84,7 @@ fn is_prose_paragraph(
             return false;
         }
         if position == 0 {
-            starts_plain = summary.starts_uncolored;
+            starts_plain = starts_uncolored(line, prose_color);
         }
         colors = colors.max(summary.extra_color_count);
         plain_words += summary.prose_words.max(summary.default_words);
@@ -93,18 +93,29 @@ fn is_prose_paragraph(
     if colors == 0 || plain_words < MIN_PLAIN_WORDS {
         return false;
     }
-    let (ends_sentence, ends_colon) = match &last {
-        Some(summary) => (
+    let (ends_sentence, ends_colon) = if let Some(summary) = &last {
+        (
             summary.ends_with_uncolored_sentence_stop,
             summary.ends_with_uncolored_colon,
-        ),
-        None => {
-            let text = rows.last().map_or("", |row| row.trim_end());
-            (text.ends_with(['.', '?', '!']), text.ends_with(':'))
-        }
+        )
+    } else {
+        let text = rows.last().map_or("", |row| row.trim_end());
+        (text.ends_with(['.', '?', '!']), text.ends_with(':'))
     };
     let is_one_color_sentence = colors == 1 && !is_below_code;
     (ends_sentence && (starts_plain || is_one_color_sentence)) || (ends_colon && starts_plain)
+}
+
+/// The first character that is not a space has the plain text color.
+fn starts_uncolored(line: &TerminalLine, prose_color: TerminalColor) -> bool {
+    line.runs
+        .iter()
+        .find(|run| {
+            line.text
+                .get(run.start..run.end)
+                .is_some_and(|text| text.chars().any(|ch| ch != ' '))
+        })
+        .is_some_and(|run| run.fg == prose_color || run.fg == TerminalColor::DefaultForeground)
 }
 
 fn has_code_sign(row: &str) -> bool {

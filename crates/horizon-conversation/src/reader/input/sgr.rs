@@ -315,8 +315,6 @@ pub(crate) struct LineSgrSummary {
     pub has_uncolored_code_syntax: bool,
     pub ends_with_uncolored_sentence_stop: bool,
     pub ends_with_uncolored_colon: bool,
-    /// The first character that is not a space has the plain text color.
-    pub starts_uncolored: bool,
 }
 
 /// Inspect foreground/background colors across up to `max_cols` display columns
@@ -349,7 +347,6 @@ pub(crate) fn inspect_line_runs_from(
     let mut has_uncolored_code_syntax = false;
     let mut prev_was_non_space = false;
     let mut last_non_space: Option<(char, bool)> = None;
-    let mut starts_uncolored = false;
 
     'runs: for run in &line.runs {
         if run.end <= skip_bytes {
@@ -386,9 +383,6 @@ pub(crate) fn inspect_line_runs_from(
             if ch == ' ' {
                 prev_was_non_space = false;
             } else {
-                if !saw_non_space {
-                    starts_uncolored = is_uncolored;
-                }
                 saw_non_space = true;
                 if !run.attributes.contains(CellAttributes::BOLD) {
                     all_bold = false;
@@ -426,7 +420,6 @@ pub(crate) fn inspect_line_runs_from(
         has_uncolored_code_syntax,
         ends_with_uncolored_sentence_stop,
         ends_with_uncolored_colon,
-        starts_uncolored,
     }
 }
 
