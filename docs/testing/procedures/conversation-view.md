@@ -1321,7 +1321,7 @@ board for the run before and the run after.
   out prose or shifting the reading position. Open the why sheet and click
   `Go to the message`. Result: the message stops with the same small gap below
   the why strip.
-- **CV-103** Start a real agent in Conversation view. Send a few short
+- **CV-105** Start a real agent in Conversation view. Send a few short
   messages first. Then ask for one reply of at least 2,600 lines of plain text
   with no tool call (for example, the numbers 1 to 2,600 with one number on
   each line). Look at the panel while the reply streams and after it stops.
