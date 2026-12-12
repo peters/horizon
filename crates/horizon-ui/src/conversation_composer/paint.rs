@@ -644,22 +644,27 @@ fn paint_icon_square_button(
 }
 
 /// Sense of a control that acts on release, whatever the press duration.
-///
-/// egui reports a click only for a press shorter than its click duration.
-/// A longer press becomes a drag of the control, and `released_on` reads the
-/// end of that drag.
 fn press_sense() -> Sense {
-    Sense::click_and_drag()
+    Sense::click()
 }
 
 /// The primary button was released on the control after a press on it. A
 /// release off the control cancels the press.
+///
+/// egui reports a click only for a press shorter than its click duration, and
+/// it drops the pressed control when that time is over. The control keeps its
+/// own held flag from the press to the release, so a long press acts too.
 fn released_on(ui: &Ui, response: &egui::Response) -> bool {
-    response.clicked()
-        || (response.drag_stopped_by(egui::PointerButton::Primary)
-            && ui
-                .input(|input| input.pointer.interact_pos())
-                .is_some_and(|pos| response.rect.contains(pos)))
+    let held_id = response.id.with("held");
+    let (down, released) = ui.input(|input| (input.pointer.primary_down(), input.pointer.primary_released()));
+    let was_held = ui.data(|data| data.get_temp::<bool>(held_id)).unwrap_or(false);
+    let held = down && (was_held || response.is_pointer_button_down_on());
+    if held != was_held {
+        ui.data_mut(|data| data.insert_temp(held_id, held));
+    }
+    // `contains_pointer` reads the pointer in the layer of the control, which
+    // the canvas moves and scales.
+    response.clicked() || (was_held && released && response.contains_pointer())
 }
 
 fn paint_send_button(ui: &mut Ui, props: &ActionRowProps<'_>, agent_working: bool) -> (bool, bool, Rect) {
