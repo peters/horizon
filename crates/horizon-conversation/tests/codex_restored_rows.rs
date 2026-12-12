@@ -57,7 +57,8 @@ fn agent_text(doc: &ConversationDocument) -> String {
         .iter()
         .filter(|block| matches!(block.body, BlockBody::Agent(_)))
         .map(|block| format!("{:?}", block.body))
-        .collect()
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[test]

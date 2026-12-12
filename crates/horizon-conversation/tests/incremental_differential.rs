@@ -885,7 +885,11 @@ fn codex_restored_rows_in_tail_match_full_build() {
         lines.push(TerminalLine::from_raw(""));
         lines.push(TerminalLine::from_raw(&format!("• Codex reply {t} completed.")));
         lines.push(TerminalLine::from_raw(""));
-        lines.push(TerminalLine::from_raw(&format!("\x1b[2m  Jun {} at 3:0{} PM\x1b[0m", t + 1, t % 10)));
+        lines.push(TerminalLine::from_raw(&format!(
+            "\x1b[2m  Jun {} at 3:0{} PM\x1b[0m",
+            t + 1,
+            t % 10
+        )));
         lines.push(TerminalLine::from_raw(""));
     }
     for row in [
