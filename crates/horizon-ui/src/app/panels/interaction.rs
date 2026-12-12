@@ -80,10 +80,11 @@ impl HorizonApp {
             .panel(panel_id)
             .and_then(horizon_core::Panel::terminal)
             .is_some_and(horizon_core::Terminal::is_synced_mirror);
+        let has_remote_fit_lease = self.sync.has_active_home_fit_lease(panel_id);
         let in_conversation_view = snapshot
             .view_toggle
             .is_some_and(|(view, fallback)| view == horizon_core::PanelView::Conversation && fallback.is_none());
-        let chrome_boost = if in_conversation_view {
+        let chrome_boost = if is_mirror || has_remote_fit_lease || in_conversation_view {
             1.0
         } else {
             self.panel_chrome_boost()
@@ -94,7 +95,10 @@ impl HorizonApp {
             snapshot.insets,
             chrome_boost,
         );
-        let zoom = (!is_mirror && !in_conversation_view && self.template_config.features.zoom_text_boost)
+        let zoom = (!is_mirror
+            && !has_remote_fit_lease
+            && !in_conversation_view
+            && self.template_config.features.zoom_text_boost)
             .then_some(self.canvas_view.zoom);
         let viewport = viewport_for_available_space_with_zoom(ctx, body_size, zoom);
         if is_mirror {

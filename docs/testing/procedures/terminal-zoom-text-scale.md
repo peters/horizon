@@ -107,13 +107,21 @@ At `pixels_per_point` 1, one logical screen pixel equals one physical pixel. At 
 
    Result: The mirrored terminal panel appears on the away canvas.
 
-2. Zoom the away canvas to 57% and wait 300 ms.
+2. Click **Fit** in the mirrored panel title bar at 100% zoom and run `tput cols; tput lines`.
 
-   Result: The mirrored panel keeps the home grid dimensions and unboosted terminal font size. The mirrored panel title bar and status line scale by the boost.
+   Result: The shell prints the fitted column and row count for 100% zoom.
 
-3. Return the away canvas to 100% zoom.
+3. Zoom the away canvas to 57% and wait 300 ms, then run `tput cols; tput lines`.
 
-   Result: The mirrored panel displays with no local PTY resize.
+   Result: The home grid keeps the same column and row count as step 2, and the away device sends no new `FitPanel` resize. The mirrored panel title bar and status line scale by the boost, and the terminal body fits inside the smaller body area.
+
+4. Click **Fitted** to release fit, then click **Fit** again at 57% zoom and run `tput cols; tput lines`.
+
+   Result: The fitted grid matches the column and row count from step 2.
+
+5. Return the away canvas to 100% zoom.
+
+   Result: The home grid does not change and no local PTY resize occurs.
 
 ### 6.4 TZS-04: Setting off
 
@@ -175,7 +183,7 @@ At `pixels_per_point` 1, one logical screen pixel equals one physical pixel. At 
 
 - Every step in `TZS-01` through `TZS-07` matches its `Result:` line.
 - No continuous repaint loop occurs after zoom settles.
-- Mirrored panels and hidden Conversation terminals send zero local PTY resizes on canvas zoom.
+- Mirrored panels and hidden Conversation terminals send zero local or remote `FitPanel` PTY resizes on canvas zoom.
 
 ## 8. Cleanup
 

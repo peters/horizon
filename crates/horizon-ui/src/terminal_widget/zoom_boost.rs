@@ -135,12 +135,6 @@ pub(super) fn zoom_resize_settle(ctx: &Context, target_boost: f32) -> ZoomSettle
     outcome
 }
 
-/// Returns `true` while a canvas zoom-boost transition is still inside the
-/// [`ZOOM_SETTLE_DELAY`] settle window.
-pub(crate) fn zoom_chrome_resize_settling(ctx: &Context, target_boost: f32) -> bool {
-    zoom_resize_settle(ctx, target_boost) == ZoomSettle::Settling
-}
-
 #[cfg(test)]
 mod tests {
     use egui::{Context, RawInput};
