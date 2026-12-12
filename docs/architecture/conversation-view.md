@@ -110,6 +110,8 @@ It has no dependency on the UI and does no I/O.
      2,000 lines does not.
    - A change of the panel width during a continued reply drops the memory,
      and the panel shows the terminal until the next marker.
+   - When nearly 2,000 lines or more arrive between two updates, the new
+     input has no lines of the last input. The builder then drops the memory.
    - The builder reads the full input at each update during that time. It
      cannot join the new lines to the last document.
 2. **Each reader writes Markdown** (CommonMark with tables, fenced code and
