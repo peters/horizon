@@ -1568,6 +1568,19 @@ board for the run before and the run after.
   with the draft. Do the fallback again with an empty field that has keyboard
   focus and no key. Result: the panel shows the terminal only, and the next
   keys go to the agent. Do the first part on an away panel. Result: the same.
+- **CV-113** Make an empty project directory and put a Claude Code settings
+  file in it with a `UserPromptSubmit` hook and a `Stop` hook. Each hook
+  writes one line of text to standard error and exits with status 1. Start
+  Claude Code in that directory in a Conversation view panel that is 60
+  columns wide. Send `Answer with the single word Ready.` and wait for the
+  reply. Type `/tide` and press `Enter`. Send
+  `Answer with the single word Next.` and wait for the reply. Result: the
+  view shows two person messages and two agent messages, each with only its
+  own words. No message shows a hook name, the hook text or
+  `Unknown command`. The outline has two rows, and the why strip shows the
+  second prompt only. Switch to the Terminal view. Result: the terminal
+  shows the hook notices and the unknown command notice. Do the task again
+  on a mirror panel of an away device. Result: the same blocks show.
 - **CV-127** Start an agent program in a Conversation view panel. Send
   `In three sentences of two lines each, say what the files notes.txt and todo.txt are for. Write each file name as inline code. Then show a shell example of three lines in a fenced block, and one sentence below it.`
   Result: the sentences show as normal text with the file names as inline
