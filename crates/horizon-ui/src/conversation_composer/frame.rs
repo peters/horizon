@@ -15,7 +15,7 @@ use super::input::{
     update_ime_state,
 };
 use super::key_dispatch::handle_keyboard_events;
-use super::model_picker::{ModelPickerOutcome, handle_model_picker_keys, show_model_picker_popup};
+use super::model_picker::{ModelPickerOutcome, handle_model_picker_keys, parse_fallback_chip, show_model_picker_popup};
 use super::paint::{
     ActionRowProps, ActionRowResult, SECTION_GAP, StoppedDraftBannerAction, composer_container_frame, show_action_row,
     show_question_card, show_stopped_draft_banner,
@@ -74,6 +74,7 @@ pub(super) fn process_open_model_picker_keys(
         state.close_model_picker();
     }
     let picker_was_open = state.model_picker.is_open();
+    sync_running_model(state, props, effective_selection);
     if picker_was_open
         && let Some(outcome) = handle_model_picker_keys(
             ctx,
@@ -86,6 +87,28 @@ pub(super) fn process_open_model_picker_keys(
         apply_model_picker_outcome(ctx, state, text_edit_id, enabled && props.active, outcome, actions);
     }
     picker_was_open
+}
+
+/// Gives the open picker the name of a running model that the model list does
+/// not hold, read from the same sources as the chip so the two agree.
+fn sync_running_model(state: &mut ComposerWidgetState, props: &ComposerProps<'_>, selection: &ModelSelection) {
+    if !state.model_picker.is_open() {
+        return;
+    }
+    if selection.model_id.is_some() {
+        state.model_picker.set_running_model(None);
+        return;
+    }
+    let fallback_chip = props
+        .model_label
+        .filter(|label| !label.is_empty())
+        .map(parse_fallback_chip);
+    let name = props
+        .model_chip
+        .or(fallback_chip.as_ref())
+        .map(|chip| chip.model.as_str())
+        .filter(|name| !name.is_empty());
+    state.model_picker.set_running_model(name);
 }
 
 pub(super) fn finalize_composer_frame(
@@ -127,6 +150,7 @@ pub(super) fn show_floating_popups(
     enabled: bool,
     actions: &mut Vec<ComposerAction>,
 ) -> bool {
+    sync_running_model(state, props, effective_selection);
     if state.model_picker.is_open()
         && let Some(chip_rect) = state.last_model_chip_rect
         && let Some(outcome) = show_model_picker_popup(

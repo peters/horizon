@@ -53,6 +53,12 @@ fn prefix_chars(text: &str, max_chars: usize) -> &str {
     }
 }
 
+/// Secondary text of the row for a running model that the model list does
+/// not hold.
+pub(super) const RUNNING_MODEL_DETAIL_TEXT: &str = "Running now · not in the list";
+/// Shown above the model list when the agent reports no model name.
+pub(super) const MODEL_NOT_REPORTED_TEXT: &str = "Model not reported";
+
 pub(in crate::conversation_composer) fn parse_fallback_chip(label: &str) -> ModelChipState {
     if let Some((model, effort)) = label.rsplit_once(" · ") {
         let model = prefix_chars(model.trim(), MAX_CATALOG_LABEL_CHARS);
@@ -322,16 +328,17 @@ fn show_root_page(
     is_busy: bool,
     clicked_index: &mut Option<usize>,
 ) {
-    if selection.model_id.is_none() {
+    let running_shown = matches!(entries.first(), Some(PageEntry::Running { .. }));
+    if selection.model_id.is_none() && !running_shown {
         ui.label(
-            RichText::new("Current model unknown · choose a model below")
+            RichText::new(MODEL_NOT_REPORTED_TEXT)
                 .size(11.5)
                 .color(theme::FG_SOFT()),
         );
     }
     let model_count = entries
         .iter()
-        .take_while(|entry| matches!(entry, PageEntry::Model { .. }))
+        .take_while(|entry| matches!(entry, PageEntry::Running { .. } | PageEntry::Model { .. }))
         .count();
     if model_count > 0 {
         show_model_card(ui, &entries[..model_count], highlighted, is_busy, clicked_index);
@@ -348,7 +355,7 @@ fn show_root_page(
                     *clicked_index = Some(idx);
                 }
             }
-            PageEntry::Model { .. } | PageEntry::EffortChoice { .. } => {}
+            PageEntry::Running { .. } | PageEntry::Model { .. } | PageEntry::EffortChoice { .. } => {}
         }
     }
     show_session_only_note(ui);
@@ -433,6 +440,24 @@ fn show_model_card(
 ) {
     show_card_frame(ui, |ui| {
         for (idx, entry) in entries.iter().enumerate() {
+            if let PageEntry::Running { name } = entry
+                && show_choice_row(
+                    ui,
+                    &ChoiceRowProps {
+                        title: name,
+                        badge: "",
+                        badge_warning: false,
+                        detail: RUNNING_MODEL_DETAIL_TEXT,
+                        is_current: true,
+                        chevron: false,
+                        highlighted: idx == highlighted,
+                        enabled: !is_busy,
+                        show_divider: idx + 1 < entries.len(),
+                    },
+                )
+            {
+                *clicked_index = Some(idx);
+            }
             if let PageEntry::Model { option, detail, action } = entry {
                 let is_current = matches!(action, ModelRowAction::Send { unchanged: true, .. });
                 let chevron = matches!(action, ModelRowAction::ChooseEffort(_));
