@@ -158,7 +158,7 @@ struct DockPlan {
     composer_outer_rect: Rect,
 }
 
-fn plan_dock(ui: &Ui, panel: &Panel, composer: &mut ComposerWidgetState, state: ComposerDockState<'_>) -> DockPlan {
+fn plan_dock(ui: &Ui, panel: &Panel, composer: &mut ComposerWidgetState, state: &ComposerDockState<'_>) -> DockPlan {
     let body_rect = ui.available_rect_before_wrap();
     let zoom = panel.conversation_text_size().factor();
     let columns = ViewColumns::for_view(body_rect.width(), zoom).placed(ViewPlacement::of(ui.ctx(), body_rect));
@@ -210,7 +210,7 @@ fn show_docked_composer(
         ui,
         panel,
         composer,
-        ComposerDockState {
+        &ComposerDockState {
             id_salt: &id_salt,
             active: composer_active,
             enabled: composer_enabled,
