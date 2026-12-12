@@ -29,6 +29,7 @@ use std::time::Duration;
 use egui::{Color32, FontId, Id, ScrollArea, TextEdit, Ui};
 use horizon_conversation::ComposerLimits;
 
+use super::card_space::{CardSpace, planned_card_space};
 use super::input::{ByteLimitedBuffer, COMPOSER_EVENT_FILTER};
 use super::paint::{CTRL_SIZE, FieldText, SECTION_GAP, TILE_GAP, TILE_SIZE, composer_frame_total_margin_sum};
 use super::short_panel::fit_field_to_plan;
@@ -197,6 +198,10 @@ pub struct ComposerLayoutInput<'a> {
     /// Height around the composer that the panel body keeps free: the gap
     /// above it and the margin below it.
     pub outer_margin: f32,
+    /// Whether a permission card or a question card is open in this frame.
+    /// The plan gives space to a card only then, so a card that closed does
+    /// not keep the body for one more frame.
+    pub card_open: bool,
 }
 
 /// Single-source-of-truth composer layout computed once per frame and shared
@@ -222,6 +227,10 @@ pub struct ComposerFrameLayout {
     /// Predicted rendered height of the composer widget (`composer_rect.height()`)
     /// for this frame, before outer panel top/bottom margins.
     pub predicted_composer_height: f32,
+    /// Heights of the body and the choices of an open card.
+    pub card: CardSpace,
+    /// The open card has the panel body alone: the composer is not shown.
+    pub card_owns_body: bool,
 }
 
 /// Whether this frame contains a primary pointer press inside `rect`.
@@ -529,6 +538,14 @@ impl ComposerHeightState {
         self.line_measure_count
     }
 
+    /// Height of the parts that the space order sized in the newest painted
+    /// frame without the card: the field, the tray and the frame chrome.
+    /// `None` before the first painted frame.
+    pub(super) fn painted_plan_parts(&self) -> Option<f32> {
+        self.has_rendered
+            .then_some(self.last_rendered_height + self.last_attachment_tray_height + self.last_frame_chrome_height)
+    }
+
     #[cfg(test)]
     #[must_use]
     pub(crate) const fn last_rendered_height(&self) -> f32 {
@@ -591,31 +608,31 @@ impl ComposerWidgetState {
             enabled: input.enabled,
         });
         let field_want = self.evaluate_field_layout(ui, wrap_width, input.panel_height, input.field_text);
-        // Height of the parts that this plan does not size: an open card, the
-        // stopped-draft banner and an inline refusal.
-        let other_parts = match (self.last_drop_rect, self.height.has_rendered) {
-            (Some(prev_rect), true) => (prev_rect.height()
-                - self.height.last_rendered_height
-                - self.height.last_attachment_tray_height
-                - self.height.last_frame_chrome_height)
-                .max(0.0),
-            _ => 0.0,
-        };
         self.height.planned_field_want = field_want.height;
+        let other_parts = self.fixed_parts_outside_the_plan();
         let (plan, tray_grid) = self.plan_short_panel_space(
             &input,
             wrap_width,
             input.outer_margin + frame_chrome_height + other_parts,
             field_want.height,
         );
+        let card = planned_card_space(self.card_measure.as_ref(), &plan);
         let field = fit_field_to_plan(field_want, plan.draft, input.field_text.line_height);
         let attachment_tray = AttachmentTrayLayout {
             vertical_span: plan.tray,
             mode: plan.tray_mode,
             ..tray_grid
         };
-        let predicted_composer_height =
-            frame_chrome_height + attachment_tray.vertical_span + field.height + other_parts;
+        let predicted_composer_height = if plan.card_owns_body {
+            self.card_measure.as_ref().map_or(0.0, |card| card.fixed_alone) + plan.card_body + plan.choices
+        } else {
+            frame_chrome_height
+                + attachment_tray.vertical_span
+                + field.height
+                + other_parts
+                + plan.card_body
+                + plan.choices
+        };
         ComposerFrameLayout {
             focus_cue,
             field_text: input.field_text,
@@ -625,6 +642,8 @@ impl ComposerWidgetState {
             panel_height: input.panel_height,
             frame_chrome_height,
             predicted_composer_height,
+            card,
+            card_owns_body: plan.card_owns_body,
         }
     }
 
