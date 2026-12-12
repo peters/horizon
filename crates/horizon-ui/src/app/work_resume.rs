@@ -125,7 +125,7 @@ impl HorizonApp {
             .panel_mut(panel_id)
             .map(horizon_core::Panel::request_work_resume);
         match result {
-            Some(Ok(())) => self.queue_panel_restart(panel_id),
+            Some(Ok(())) => self.queue_panel_restart_without_notice(panel_id),
             Some(Err(error)) => {
                 tracing::error!(panel_id = panel_id.0, %error, "failed to request work resume");
             }

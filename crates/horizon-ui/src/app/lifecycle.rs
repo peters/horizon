@@ -270,9 +270,17 @@ impl HorizonApp {
         self.config_last_check = None;
     }
 
-    /// Queues a restart of the program of a panel. The program of a mirror
-    /// panel runs on its home, so the request goes to that home instead.
+    /// Restart from either panel menu, including a request relayed by an away device.
     pub(super) fn queue_panel_restart(&mut self, panel_id: PanelId) {
+        self.enqueue_panel_restart(panel_id, true);
+    }
+
+    /// Updates, session changes and explicit work continuation have their own semantics.
+    pub(super) fn queue_panel_restart_without_notice(&mut self, panel_id: PanelId) {
+        self.enqueue_panel_restart(panel_id, false);
+    }
+
+    fn enqueue_panel_restart(&mut self, panel_id: PanelId, notify_on_resume: bool) {
         if self.sync.is_mirror_panel(panel_id) {
             self.restart_mirror_panel_on_home(panel_id);
             return;
@@ -283,6 +291,9 @@ impl HorizonApp {
             && !self.panel_restarts.is_in_flight(panel_id)
         {
             self.panels_to_restart.push(panel_id);
+            if notify_on_resume {
+                self.panel_restarts.request_notice(panel_id);
+            }
         }
     }
 

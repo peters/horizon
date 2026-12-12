@@ -233,10 +233,9 @@ restart shows as offline, not as a restart in the past.
 
 ### 6. Restored sessions get a restart text
 
-When Horizon restarts and starts a Claude Code or Codex panel again during a
-restore, the old process is gone. Background subagents, background shell
-commands, monitors and workflows of that old process stopped. The resumed
-session does not know this on its own.
+When Horizon starts a Claude Code or Codex panel again after a restore,
+the old process is gone. A job can stop or lose its channel for notifications.
+An independent job can still run. The new process needs this information.
 
 - During a restore (`WorkLaunch::start` or `WorkLaunch::start_after_restart`
   with `is_restore`), Horizon checks whether the panel is Claude Code or Codex,
@@ -259,11 +258,11 @@ session does not know this on its own.
 - A failure to read or claim gives no output and never changes the work
   evidence. Each launch claims the text at most one time, so a later `/resume`
   in the same process gets nothing.
-- These panels and events get no restart text: a panel whose program ran on in
-  its holder (`features.keep_agents_through_restart`), a new panel, a user
-  restart of a panel, the per-panel restart of an updated idle agent
-  (`features.restart_updated_agents`), a `startup` or `clear` event, and another
-  session ID.
+- A new panel, a program that stays in its holder and an automatic restart
+  after an update get no restart text. The hook skips `startup`, `clear` and
+  other session IDs.
+- The [ADR for a manual panel restart](panel-restart-context.md) specifies
+  when **Restart** uses this same hook. It does not use a drain or a wake list.
 - Pi and Agy panels are out of scope for this mechanism, and their paths do not
   change.
 

@@ -1,5 +1,5 @@
 ---
-applyTo: "assets/plugins/pi/**,crates/horizon-core/src/agent_work/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/board.rs,crates/horizon-core/src/board/shutdown.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/runtime_state/binding_bootstrap.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-core/src/restart_drain.rs,crates/horizon-core/src/restart_drain/**,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/plugin_install/codex_hooks.rs,crates/horizon-ui/src/plugin_install/hook_lease.rs,crates/horizon-ui/src/plugin_install/codex_hooks/**,crates/horizon-ui/src/plugin_install/codex_trust.rs,crates/horizon-ui/src/plugin_install/json_member.rs,crates/horizon-ui/src/plugin_install/config_file.rs,crates/horizon-ui/src/app/restart_drain.rs,crates/horizon-ui/src/app/restart_wake.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/lifecycle.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/session_manager.rs,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs,crates/horizon-ui/src/agent_work_hook/**,crates/horizon-ui/src/plugin_install/agy_hooks.rs"
+applyTo: "assets/plugins/pi/**,crates/horizon-core/src/agent_work/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/panel/spawn/restart.rs,crates/horizon-core/src/panel/work_resume.rs,crates/horizon-ui/src/app/panel_restarts.rs,crates/horizon-ui/src/app/agent_updates.rs,crates/horizon-ui/src/app/work_resume.rs,crates/horizon-core/src/board.rs,crates/horizon-core/src/board/shutdown.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/runtime_state/binding_bootstrap.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-core/src/restart_drain.rs,crates/horizon-core/src/restart_drain/**,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/plugin_install/codex_hooks.rs,crates/horizon-ui/src/plugin_install/hook_lease.rs,crates/horizon-ui/src/plugin_install/codex_hooks/**,crates/horizon-ui/src/plugin_install/codex_trust.rs,crates/horizon-ui/src/plugin_install/json_member.rs,crates/horizon-ui/src/plugin_install/config_file.rs,crates/horizon-ui/src/app/restart_drain.rs,crates/horizon-ui/src/app/restart_wake.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/lifecycle.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/session_manager.rs,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs,crates/horizon-ui/src/agent_work_hook/**,crates/horizon-ui/src/plugin_install/agy_hooks.rs"
 ---
 
 # Trust boundary of the agent work ledger and of the attention state
@@ -465,14 +465,18 @@ untrusted input.
   in the first 180 seconds. `still_working` must be a part of `panels`, and a list of an earlier
   build without it reads as empty. The
   home gives up after 180 seconds.
-- **Restored Claude Code and Codex launches get a one-time restart context
-  without starting a turn.** `WORK_ENV_KEYS` clears
+- **A restore or a manual panel restart can give context once without a new
+  turn.** `WORK_ENV_KEYS` clears
   `HORIZON_WORK_RESTORED_SESSION` to an empty string on every panel before
-  launch, so nested launches cannot inherit it. Only `WorkLaunch::start_after_restart`
-  (`crates/horizon-core/src/agent_work/startup.rs`) sets
-  `HORIZON_WORK_RESTORED_SESSION` to the resumed session ID, and only when
-  `is_restore` is true, the panel kind is `Claude` or `Codex`, a non-empty
-  session ID is present, and `WorkLaunch::attach` registered an owner. In
+  launch, so nested launches cannot inherit it. `WorkLaunch::attach_for_launch`
+  sets this variable only for an attached owner and a non-empty Claude Code
+  or Codex session ID. A board restore uses `is_restore`. For a manual
+  [panel restart](../../architecture/panel-restart-context.md), the home
+  or local desktop selects the ID after session reconciliation. The worker
+  must select a resume of a binding of the same kind. A mirror request
+  supplies no session ID or text. An update, a rebind, **Resume work** and
+  a fresh launch with a preassigned ID do not request the context. A close,
+  a rebind or a board change discards the pending request. In
   `HookContext::restart_context` (`crates/horizon-ui/src/agent_work_hook.rs`),
   the hook treats `SessionStart` input (`session_id`, `source`) as untrusted
   and gives the fixed ASCII `RESTART_CONTEXT`

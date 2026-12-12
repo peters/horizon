@@ -52,11 +52,12 @@ impl RestartWorkContext<'_> {
         args: &mut [String],
         env: &mut std::collections::HashMap<String, String>,
         brief: Option<&str>,
+        notify_on_resume: bool,
     ) -> Result<RestartWork> {
         if brief.is_some() {
             self.check_work_session_exit(None)?;
         }
-        let work_owner = self.work_launch().attach(owned, args, env);
+        let work_owner = self.work_launch().attach_for_launch(owned, notify_on_resume, args, env);
         let work_state = self.prepare_work_process(args, owned);
         if let Some(brief) = brief {
             self.append_work_brief(args, brief)?;
@@ -266,7 +267,7 @@ impl Panel {
         env: &mut std::collections::HashMap<String, String>,
         brief: Option<&str>,
     ) -> Result<RestartWork> {
-        self.restart_work_context().prepare(owned, args, env, brief)
+        self.restart_work_context().prepare(owned, args, env, brief, false)
     }
 
     pub(super) fn requested_work_brief(&mut self) -> Result<Option<String>> {

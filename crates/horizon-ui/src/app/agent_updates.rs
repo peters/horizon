@@ -271,7 +271,7 @@ impl HorizonApp {
             );
             self.agent_updates.waits.remove(&panel_id);
             self.agent_updates.restarted_from.insert(panel_id, outdated.executable);
-            self.queue_panel_restart(panel_id);
+            self.queue_panel_restart_without_notice(panel_id);
         }
     }
 

@@ -142,11 +142,24 @@ impl WorkLaunch<'_> {
         let mut plan = StartupPlan::prepare(self, is_restore, unambiguous && owned.is_some());
         plan.wake =
             restart_wake && plan.seed.is_none() && plan.state.reason.is_none() && wakes_after_restart(self, is_restore);
-        plan.owner = self.attach(owned.as_deref(), args, env);
-        mark_restored_session(self, is_restore, plan.owner.is_some(), env);
+        plan.owner = self.attach_for_launch(owned.as_deref(), is_restore, args, env);
         plan.state.own_process(args, owned.as_deref());
         plan.seed_if_attached(plan.owner.is_some() && self.continues_work(), args);
         plan
+    }
+
+    /// A board restore and a manual restart share the one-time context hook.
+    /// Only a board restore may also prepare an unattended continuation.
+    pub(crate) fn attach_for_launch(
+        &self,
+        owned_command: Option<&str>,
+        notify_on_resume: bool,
+        args: &mut [String],
+        env: &mut std::collections::HashMap<String, String>,
+    ) -> Option<Arc<super::WorkOwner>> {
+        let owner = self.attach(owned_command, args, env);
+        mark_restored_session(self, notify_on_resume, owner.is_some(), env);
+        owner
     }
 }
 
@@ -204,12 +217,12 @@ fn wakes_after_restart(launch: &WorkLaunch<'_>, is_restore: bool) -> bool {
 /// work-continuation opt-in.
 fn mark_restored_session(
     launch: &WorkLaunch<'_>,
-    is_restore: bool,
+    notify_on_resume: bool,
     attached: bool,
     env: &mut std::collections::HashMap<String, String>,
 ) {
     if attached
-        && is_restore
+        && notify_on_resume
         && matches!(launch.kind, PanelKind::Claude | PanelKind::Codex)
         && let Some(session_id) = launch.session_id.filter(|id| !id.is_empty())
     {
