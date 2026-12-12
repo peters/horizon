@@ -30,6 +30,7 @@ fn demand(body_height: f32) -> SpaceDemand {
         draft: Flex::new(80.0, LINE),
         card_body: Flex::new(60.0, LINE),
         choices: Flex::new(90.0, 30.0),
+        card_alone: None,
     }
 }
 
@@ -49,6 +50,7 @@ fn plan(
         card_body,
         choices,
         choices_scroll,
+        card_owns_body: false,
     }
 }
 
@@ -167,6 +169,63 @@ fn tray_that_the_person_opened_stays_in_place_while_one_tile_row_fits() {
     );
 }
 
+/// The demand of `demand` with an open card whose frame and title use 40
+/// points when the card has the body alone. The smallest card and the
+/// smallest composer use 100 + 20 + 20 + 30 = 170 points together.
+fn card_demand(body_height: f32) -> SpaceDemand {
+    SpaceDemand {
+        card_alone: Some(40.0),
+        ..demand(body_height)
+    }
+}
+
+fn alone(transcript: f32, card_body: f32, choices: f32) -> SpacePlan {
+    SpacePlan {
+        card_owns_body: true,
+        ..plan(
+            transcript,
+            (TrayMode::Empty, 0.0),
+            0.0,
+            card_body,
+            choices,
+            choices < 90.0,
+        )
+    }
+}
+
+#[test]
+fn card_has_the_body_alone_below_the_smallest_card_and_composer() {
+    let count = (TrayMode::Count, 0.0);
+    let table = [
+        // The smallest forms fit: the composer stays.
+        (170.0, plan(0.0, count, LINE, LINE, 30.0, true)),
+        // One point less: the card has the body, and its parts get the
+        // height that the composer used. 40 + 60 + 90 = 190.
+        (169.0, alone(0.0, 39.0, 90.0)),
+        // The card body gives up height first, down to one line.
+        (150.0, alone(0.0, LINE, 90.0)),
+        // Then the choices, down to one choice.
+        (138.0, alone(0.0, LINE, 78.0)),
+        (90.0, alone(0.0, LINE, 30.0)),
+        // Then the last line of the card body, before the choices.
+        (80.0, alone(0.0, 10.0, 30.0)),
+        (70.0, alone(0.0, 0.0, 30.0)),
+        (55.0, alone(0.0, 0.0, 15.0)),
+        (30.0, alone(0.0, 0.0, 0.0)),
+    ];
+    for (body, want) in table {
+        assert_eq!(plan_space(card_demand(body)), want, "body {body}");
+    }
+}
+
+#[test]
+fn surface_without_a_card_never_hides_the_composer() {
+    for body in 0..=200_u16 {
+        let got = plan_space(demand(f32::from(body)));
+        assert!(!got.card_owns_body, "body {body}: {got:?}");
+    }
+}
+
 #[test]
 fn parts_without_content_take_no_height() {
     let got = plan_space(SpaceDemand {
@@ -179,6 +238,7 @@ fn parts_without_content_take_no_height() {
         draft: Flex::new(80.0, LINE),
         card_body: Flex::default(),
         choices: Flex::default(),
+        card_alone: None,
     });
     assert_eq!(got, plan(10.0, (TrayMode::Empty, 0.0), 80.0, 0.0, 0.0, false));
 }

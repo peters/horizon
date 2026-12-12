@@ -5,6 +5,7 @@ mod composer_replay;
 mod composer_replay_own_answer;
 mod composer_replay_tabs;
 mod composer_table;
+mod cut_prompt;
 mod find;
 mod find_tools;
 mod find_worker;
