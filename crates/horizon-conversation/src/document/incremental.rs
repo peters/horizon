@@ -1,6 +1,11 @@
 //! Incremental conversation document builder for O(changed tail) streaming
 //! updates that stay bit-for-bit identical to [`super::build`].
 //!
+//! One exception: when one agent reply is longer than the parse window, the
+//! builder remembers the marker that left the window and continues that reply
+//! (see [`super::reply_memory`]). [`super::build`] has no memory and finds no
+//! conversation in that window.
+//!
 //! When a terminal streams new output at the tail (including when the 2,000-line
 //! parse window slides forward by evicting old lines at the top), unchanged
 //! completed turns between safe `BlockBody::Person` synchronization boundaries
@@ -10,9 +15,10 @@
 use crate::model::{
     AgentKind, Block, BlockBody, ConversationDocument, ConversationDocumentBuilder, DocumentLimits, Node,
 };
-use crate::reader::{ReaderLimits, ReaderStability, TerminalColor, TerminalLine, TerminalLines};
+use crate::reader::{OpenReply, ReaderLimits, ReaderStability, TerminalColor, TerminalLine, TerminalLines};
 
-use super::{build_with_stability, build_with_stability_min_width};
+use super::reply_memory::{ReplyMemory, WindowStep};
+use super::{build_with_open_reply, build_with_stability, build_with_stability_min_width};
 
 /// Maximum number of lines re-parsed at the top when the trailing parse window
 /// slides forward; larger head shifts fall back to a full build.
@@ -28,8 +34,9 @@ struct ResolvedHead {
 
 /// Stateful per-panel incremental builder for [`ConversationDocument`].
 ///
-/// Always produces a [`ConversationDocument`] identical to calling
-/// [`super::build`] on the full trailing window.
+/// Produces a [`ConversationDocument`] identical to calling [`super::build`]
+/// on the full trailing window, except while it continues a reply whose
+/// marker left that window ([`Self::continued_reply`]).
 #[derive(Clone, Debug)]
 pub struct IncrementalDocumentBuilder {
     kind: AgentKind,
@@ -39,6 +46,8 @@ pub struct IncrementalDocumentBuilder {
     prev_stability: Option<ReaderStability>,
     prev_block_embeds: Vec<usize>,
     last_was_incremental: bool,
+    reply_memory: ReplyMemory,
+    stream_epoch: (u64, u64),
 }
 
 impl IncrementalDocumentBuilder {
@@ -53,7 +62,27 @@ impl IncrementalDocumentBuilder {
             prev_stability: None,
             prev_block_embeds: Vec::new(),
             last_was_incremental: false,
+            reply_memory: ReplyMemory::new(),
+            stream_epoch: (0, 0),
         }
+    }
+
+    /// Name the terminal stream of the next [`Self::build`] call. A new value
+    /// ends the continuation of a reply from above the parse window, because
+    /// the lines of the last build are then no proof for the next build.
+    pub fn set_stream_epoch(&mut self, epoch: (u64, u64)) {
+        if self.stream_epoch != epoch {
+            self.stream_epoch = epoch;
+            self.reply_memory.forget();
+        }
+    }
+
+    /// Line of the marker of the agent reply that the latest document
+    /// continues from above the parse window. The first block of that
+    /// document has this line as its id.
+    #[must_use]
+    pub fn continued_reply(&self) -> Option<u64> {
+        self.reply_memory.continued_marker_line()
     }
 
     /// Latest built document, if any.
@@ -77,7 +106,24 @@ impl IncrementalDocumentBuilder {
         let slice = &input.lines[slice_start..];
         let new_hashes: Vec<u64> = slice.iter().map(hash_terminal_line).collect();
 
-        if let Some((doc, stability, embeds)) = self.try_incremental(window_base, slice, &new_hashes) {
+        let open_reply = self.reply_memory.open_reply(&WindowStep {
+            prev_base: self.prev_base_line,
+            prev_hashes: &self.prev_line_hashes,
+            base: window_base,
+            hashes: &new_hashes,
+        });
+        let continued = open_reply.and_then(|open| self.build_continued(input, open));
+        let continued_reply = continued.as_ref().and(open_reply);
+        if let Some(doc) = continued {
+            // A document with a continued first block has no stateless
+            // equal, so the next build cannot splice it.
+            self.prev_base_line = window_base;
+            self.prev_line_hashes = new_hashes;
+            self.prev_block_embeds = doc.blocks.iter().map(count_block_embeds).collect();
+            self.prev_doc = Some(doc);
+            self.prev_stability = None;
+            self.last_was_incremental = false;
+        } else if let Some((doc, stability, embeds)) = self.try_incremental(window_base, slice, &new_hashes) {
             self.prev_base_line = window_base;
             self.prev_line_hashes = new_hashes;
             self.prev_doc = Some(doc);
@@ -94,9 +140,21 @@ impl IncrementalDocumentBuilder {
             self.prev_block_embeds = embeds;
             self.last_was_incremental = false;
         }
+        if let Some(doc) = self.prev_doc.as_ref() {
+            self.reply_memory.record(doc, continued_reply, window_base, slice);
+        }
 
         // SAFETY-free invariant: `prev_doc` was just set to `Some(...)` in both branches.
         self.prev_doc.as_ref().unwrap_or_else(|| unreachable!())
+    }
+
+    /// Build `input` as the continuation of `open`. Returns `None` when the
+    /// reader did not continue that reply, for example after a clear.
+    fn build_continued(&self, input: &TerminalLines, open: OpenReply) -> Option<ConversationDocument> {
+        let (doc, _) = build_with_open_reply(self.kind, input, self.prev_doc.as_ref(), open);
+        let first = doc.blocks.first()?;
+        (doc.has_conversation_form && first.id.line() == open.marker_line && matches!(first.body, BlockBody::Agent(_)))
+            .then_some(doc)
     }
 
     fn try_incremental(

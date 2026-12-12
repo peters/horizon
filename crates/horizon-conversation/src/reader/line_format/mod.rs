@@ -31,6 +31,7 @@ use crate::reader::raw::{RawDocument, RawStatus};
 use crate::reader::stability::ReaderStability;
 use crate::reader::timing::{is_codex_timestamp_token, is_duration_token};
 use crate::reader::wrap::compute_wrap_info_with_min_width;
+use crate::reader::{OpenReply, ParseWindow};
 
 mod codex_rows;
 mod codex_tool_header;
@@ -64,12 +65,14 @@ pub(crate) fn read_with_stability_with_min_width(
     input: &TerminalLines,
     has_trailing_sentinel: bool,
     min_window_width: usize,
+    open_reply: Option<OpenReply>,
 ) -> (RawDocument, ReaderStability) {
     if input.lines.is_empty() {
         return (RawDocument::no_conversation_form(), ReaderStability::default());
     }
     let slice_start = input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
     let window_base = input.base_line.saturating_add(slice_start as u64);
+    let window = ParseWindow::new(window_base, open_reply);
     let terminal_slice: &[TerminalLine] = &input.lines[slice_start..];
     let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
 
@@ -126,9 +129,7 @@ pub(crate) fn read_with_stability_with_min_width(
         window_base,
         allow_col0_prose,
         min_window_width,
-        |lines, colors, on_answer| {
-            parse_line_format(terminal_slice, lines, body_end, window_base, kind, colors, on_answer)
-        },
+        |lines, colors, on_answer| parse_line_format(terminal_slice, lines, body_end, window, kind, colors, on_answer),
     );
     if codex_tail_busy
         && !body_out.ended_with_completed_marker
@@ -565,7 +566,7 @@ fn parse_line_format(
     terminal_slice: &[TerminalLine],
     plain_slice: &[String],
     body_end: usize,
-    window_base: u64,
+    window: ParseWindow,
     kind: AgentKind,
     colors: &LayoutColors,
     on_answer: Option<&mut dyn FnMut(AnswerLine)>,
@@ -575,17 +576,9 @@ fn parse_line_format(
     let tail_live_status = line_format_live_status_index(kind, plain_slice, 0, body_end, ended_with_completed_marker);
     // The whole reader input counts: a long reply keeps its one marker far
     // above the tail (CONV-06).
-    let has_marker = (0..body_end).any(|idx| {
-        parse_line_person(
-            &plain_slice[idx],
-            &terminal_slice[idx],
-            plain_slice,
-            idx,
-            body_end,
-            kind,
-        )
-        .is_some()
-            || parse_line_bullet(
+    let has_marker = window.open_reply.is_some()
+        || (0..body_end).any(|idx| {
+            parse_line_person(
                 &plain_slice[idx],
                 &terminal_slice[idx],
                 plain_slice,
@@ -593,9 +586,18 @@ fn parse_line_format(
                 body_end,
                 kind,
             )
-            .is_some_and(|_| kind != AgentKind::Codex || !is_codex_model_change_notice(&plain_slice[idx]))
-            || (kind == AgentKind::Codex && tail_live_status == Some(idx))
-    });
+            .is_some()
+                || parse_line_bullet(
+                    &plain_slice[idx],
+                    &terminal_slice[idx],
+                    plain_slice,
+                    idx,
+                    body_end,
+                    kind,
+                )
+                .is_some_and(|_| kind != AgentKind::Codex || !is_codex_model_change_notice(&plain_slice[idx]))
+                || (kind == AgentKind::Codex && tail_live_status == Some(idx))
+        });
     if !has_marker {
         return LineFormatBodyOutput {
             doc: RawDocument::no_conversation_form(),
@@ -606,7 +608,11 @@ fn parse_line_format(
         };
     }
 
-    let body_start = find_line_format_body_start(kind, terminal_slice, plain_slice, body_end, tail_live_status);
+    let body_start = if window.open_reply.is_some() {
+        0
+    } else {
+        find_line_format_body_start(kind, terminal_slice, plain_slice, body_end, tail_live_status)
+    };
     let live_status_idx =
         line_format_live_status_index(kind, plain_slice, body_start, body_end, ended_with_completed_marker);
 
@@ -620,7 +626,10 @@ fn parse_line_format(
             })
     });
 
-    let mut state = LineFormatState::new(kind, window_base, colors, on_answer);
+    let mut state = LineFormatState::new(kind, window.base, colors, on_answer);
+    if let Some(open) = window.open_reply {
+        state.builder.continue_open_reply(open);
+    }
     for idx in body_start..body_end {
         if live_status_idx == Some(idx)
             && !state.builder.active.as_ref().is_some_and(ActiveBlock::is_in_fence)

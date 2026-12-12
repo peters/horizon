@@ -1420,6 +1420,17 @@ board for the run before and the run after.
   out prose or shifting the reading position. Open the why sheet and click
   `Go to the message`. Result: the message stops with the same small gap below
   the why strip.
+- **CV-105** Start a real agent in Conversation view. Send a few short
+  messages first. Then ask for one reply of at least 2,600 lines of plain text
+  with no tool call (for example, the numbers 1 to 2,600 with one number on
+  each line). Look at the panel while the reply streams and after it stops.
+  Scroll up to the top. Then send three short messages. Result: the panel stays
+  in Conversation view during the full reply, the Terminal tab is not
+  highlighted and no fallback reason shows. After the reply passes 2,000
+  lines, the top of the transcript is a line of that reply, with no loading
+  row and no start label, and the short messages before it are not in the
+  transcript. The Terminal view shows the full reply. The three short messages
+  show below the reply as usual.
 - **CV-106** Set `features.keep_agents_through_restart` to `true` in the
   private settings store and start Horizon with a saved session, as in
   [the agent kept through a restart procedure](agent-kept-through-restart.md).
