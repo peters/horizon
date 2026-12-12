@@ -15,6 +15,10 @@ use crate::conversation_composer::{
 };
 use crate::conversation_view::style::ViewColumns;
 
+/// Share of the body that the composer area can use when no choice card is open.
+const MAX_COMPOSER_BODY_SHARE: f32 = 0.72;
+/// Smallest composer reservation.
+const MIN_COMPOSER_RESERVATION: f32 = 72.0;
 /// Minimum upper bound for the composer reservation clamp on short panels.
 const MIN_COMPOSER_RESERVATION_CEILING: f32 = 96.0;
 /// Outer horizontal padding around the centered composer column.
@@ -40,12 +44,27 @@ pub(super) fn composer_inner_horizontal_bounds(body_rect: Rect, columns: &ViewCo
     (x_min, x_max)
 }
 
-pub(super) fn clamp_reserved_composer_height(raw_outer_height: f32, body_height: f32, line_height: f32) -> f32 {
-    let short_panel_composer_h = conversation_composer::short_panel_composer_height(body_height, line_height);
-    let max_composer_h = (body_height * 0.72)
-        .max(short_panel_composer_h)
-        .max(MIN_COMPOSER_RESERVATION_CEILING);
-    raw_outer_height.clamp(72.0, max_composer_h).min(body_height)
+/// Height that the composer area gets from the body. An open choice card can
+/// use the full body, because the choices and the action row come before the
+/// message list; without a card the message list keeps its share.
+pub(super) fn clamp_reserved_composer_height(
+    raw_outer_height: f32,
+    body_height: f32,
+    line_height: f32,
+    choice_card_open: bool,
+) -> f32 {
+    let max_composer_h = if choice_card_open {
+        body_height
+    } else {
+        let short_panel_composer_h = conversation_composer::short_panel_composer_height(body_height, line_height);
+        (body_height * MAX_COMPOSER_BODY_SHARE)
+            .max(short_panel_composer_h)
+            .max(MIN_COMPOSER_RESERVATION_CEILING)
+    };
+    raw_outer_height
+        .max(MIN_COMPOSER_RESERVATION)
+        .min(max_composer_h)
+        .min(body_height)
 }
 
 pub(super) struct ComposerShowInput<'a> {
@@ -186,6 +205,7 @@ pub(super) fn show_conversation_composer(
             actual_rect.height() + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN,
             input.body_rect.height(),
             input.field_text.line_height,
+            input.question.is_some() || input.permission_prompt.is_some(),
         );
         if composer.should_request_reservation_settle_repaint(input.reserved_h, actual_reserved) {
             ui.ctx().request_repaint();
@@ -193,4 +213,35 @@ pub(super) fn show_conversation_composer(
     }
 
     composer_output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clamp_reserved_composer_height;
+
+    const BODY_HEIGHT: f32 = 564.0;
+    const LINE_HEIGHT: f32 = 20.0;
+
+    #[test]
+    fn open_choice_card_uses_message_list_space_before_it_is_cut() {
+        let wrapped_card_and_field = 430.0;
+
+        let without_card = clamp_reserved_composer_height(wrapped_card_and_field, BODY_HEIGHT, LINE_HEIGHT, false);
+        assert!(
+            without_card < wrapped_card_and_field,
+            "without a card the message list keeps its share, got {without_card}"
+        );
+
+        let with_card = clamp_reserved_composer_height(wrapped_card_and_field, BODY_HEIGHT, LINE_HEIGHT, true);
+        assert!(
+            (with_card - wrapped_card_and_field).abs() < f32::EPSILON,
+            "an open card gets its full height, got {with_card}"
+        );
+
+        let taller_than_body = clamp_reserved_composer_height(BODY_HEIGHT + 200.0, BODY_HEIGHT, LINE_HEIGHT, true);
+        assert!(
+            (taller_than_body - BODY_HEIGHT).abs() < f32::EPSILON,
+            "the composer area stays inside the body, got {taller_than_body}"
+        );
+    }
 }
