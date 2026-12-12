@@ -9,7 +9,7 @@ use crate::panel::conversation::composer::PanelAgentState;
 /// The screens of Claude Code 2.1.346 before and after a person types an own
 /// answer into the free-text row of a question, with synthetic content. The
 /// program moves the cursor to that row, shows the typed text in place of the
-/// label and changes the footer from "Enter to select" to "Enter to submit".
+/// label and changes the footer from "enter to select" to "enter to submit".
 const CLAUDE_ASK_OPEN: &str = "\
 ❯ Ask me one question about the color.
 
@@ -23,7 +23,7 @@ const CLAUDE_ASK_OPEN: &str = "\
        Choose green
     3. Type something else
 
-  ↑/↓ to navigate · Enter to select · Esc to cancel";
+  ↑/↓ to navigate · enter to select · esc to cancel";
 
 const CLAUDE_ASK_OWN_ANSWER_TYPED: &str = "\
 ❯ Ask me one question about the color.
@@ -38,7 +38,7 @@ const CLAUDE_ASK_OWN_ANSWER_TYPED: &str = "\
        Choose green
   ❯ 3. Blue
 
-  ↑/↓ to navigate · Enter to submit · ctrl+g to edit in Vim · Esc to cancel";
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel";
 
 #[test]
 fn claude_own_answer_in_the_edit_row_stays_a_question_and_gets_its_enter() {

@@ -227,7 +227,7 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   `Type something else`) into typed question cards without leaking the topic
   into the person bubble. While an own answer is in the free-text row of a
   question, Claude Code shows the typed text in place of the row label and
-  changes the footer to `Enter to submit`. The reader keeps that screen a
+  changes the footer to `enter to submit`. The reader keeps that screen a
   question and does not read it as a confirmation, so the `Enter` that follows
   the typed answer is sent
   (`claude_own_answer_in_the_edit_row_stays_a_question_and_gets_its_enter`).
