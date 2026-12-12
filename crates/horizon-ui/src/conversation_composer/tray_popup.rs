@@ -30,13 +30,17 @@ impl ComposerWidgetState {
 }
 
 /// Escape closes the popup and does nothing else on that press. Returns true
-/// when it closed the popup.
+/// when it closed the popup. `return_focus` is `None` while the model picker
+/// has the keys; then the press is not for this popup.
 pub(super) fn close_tray_popup_on_escape(
     ctx: &egui::Context,
     state: &mut ComposerWidgetState,
     text_edit_id: Id,
-    return_focus: bool,
+    return_focus: Option<bool>,
 ) -> bool {
+    let Some(return_focus) = return_focus else {
+        return false;
+    };
     if !state.tray_popup_open() || !ctx.input(|input| input.key_pressed(Key::Escape)) {
         return false;
     }

@@ -753,9 +753,8 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
         .slash
         .sync_commands(props.agent_kind, &state.draft.text, slash_blocked);
 
-    if !picker_was_open {
-        tray_popup::close_tray_popup_on_escape(ui.ctx(), state, text_edit_id, enabled && props.active);
-    }
+    let tray_keys = (!picker_was_open).then_some(enabled && props.active);
+    tray_popup::close_tray_popup_on_escape(ui.ctx(), state, text_edit_id, tray_keys);
     let was_focused = ui.memory(|mem| mem.has_focus(text_edit_id));
     dispatch_composer_frame_keys(
         ui,
