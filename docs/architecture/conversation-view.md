@@ -1275,7 +1275,9 @@ The conversation view has a text field below the conversation.
     the arrow keys, `Enter` on an empty draft and `Escape`.
   - A draft that is not in view cannot go to the agent and cannot change. A
     key that sends the draft or changes it does nothing, and typed text is
-    not added. With text in the draft, the option keys stay off, as they are
+    not added. This is a limit: Horizon does not keep text that the person
+    types or a picture that the person pastes while the composer is not
+    shown. With text in the draft, the option keys stay off, as they are
     with the composer in view, and the card says that a click on an option or
     a taller panel is necessary.
   - The draft and the staged files stay in the composer state, and the field
