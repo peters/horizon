@@ -62,6 +62,7 @@ pub(super) struct ConversationSubState {
     sent: HashSet<PanelKey>,
     dirty: bool,
     states: HashMap<PanelKey, RemoteConversationState>,
+    pub(super) waiting_groups: HashMap<PanelKey, super::queued_questions::WaitingGroup>,
     /// Deduplicated per-panel resync queue (`key -> (stream_epoch, last_revision)`), strictly
     /// bounded by `MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE` so one noisy panel can never evict another.
     pending_resyncs: HashMap<PanelKey, (u64, u64)>,
@@ -163,6 +164,7 @@ impl ConversationSubState {
 
     pub(super) fn connected(&mut self, local_enabled: bool, caps: &[String], store_changed: bool) {
         self.hub_supported = conversation_usable_on_connection(local_enabled, caps);
+        self.waiting_groups.clear();
         self.pictures.connected(local_enabled, caps);
         self.files.connected(local_enabled, caps);
         self.sent.clear();
@@ -184,6 +186,7 @@ impl ConversationSubState {
 
     pub(super) fn disconnected(&mut self) {
         self.hub_supported = false;
+        self.waiting_groups.clear();
         self.pictures.disconnected();
         self.files.disconnected();
         self.sent.clear();
@@ -208,6 +211,7 @@ impl ConversationSubState {
             }
         }
         self.states.retain(|k, _| wanted.contains(k));
+        self.waiting_groups.retain(|k, _| wanted.contains(k));
         self.pending_resyncs.retain(|k, _| wanted.contains(k));
         self.resync_order.retain(|k| wanted.contains(k));
         self.in_flight_resyncs.retain(|k, _| wanted.contains(k));
@@ -317,6 +321,7 @@ impl ConversationSubState {
     }
 
     fn queue_resync(&mut self, key: PanelKey, stream_epoch: u64, last_revision: u64, now: Instant) {
+        self.waiting_groups.remove(&key);
         let incoming = (stream_epoch, last_revision);
         if let Some(existing) = self.pending_resyncs.get_mut(&key) {
             *existing = merge_resync_base(*existing, incoming);
@@ -359,6 +364,7 @@ impl ConversationSubState {
         match entry.apply_full(msg) {
             Ok(true) => {
                 entry.note_applied(now);
+                super::queued_questions::observe(&mut self.waiting_groups, &key, entry, prev_epoch);
                 let new_epoch = entry.stream_epoch();
                 let ends_history_request = new_epoch != prev_epoch || entry.tail_ends_history();
                 if new_epoch != prev_epoch {
@@ -397,6 +403,7 @@ impl ConversationSubState {
             }
             Ok(DeltaApplyOutcome::Applied) => {
                 entry.note_applied(now);
+                super::queued_questions::observe(&mut self.waiting_groups, &key, entry, prev_epoch);
                 let new_epoch = entry.stream_epoch();
                 // The home said that no history is above the tail (for example after a
                 // `/clear`). An open request asks for lines that the home does not serve, so it
@@ -420,6 +427,7 @@ impl ConversationSubState {
             return;
         }
         self.states.entry(key.clone()).or_default().apply_wire_fallback(msg);
+        self.waiting_groups.remove(&key);
         self.pictures.on_panel_fallback(&key.0, &key.1);
         let _ = self.history.cancel_panel(&key);
         self.clear_panel_resync(&key);

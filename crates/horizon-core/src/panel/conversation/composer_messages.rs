@@ -91,7 +91,7 @@ pub const fn plan_composer_messages(
     }
 
     let (card_notice, action_row_hint) = match state {
-        PanelAgentState::WaitingForInput => (None, Some("Enter sends · Shift+Enter for a new line")),
+        PanelAgentState::WaitingForInput => (None, Some(SEND_HINT)),
         PanelAgentState::Working => (None, Some("Agent is working · Esc interrupts")),
         PanelAgentState::PermissionOpen(form) => match form {
             PermissionPromptForm::Parsed { .. } => {
@@ -131,6 +131,8 @@ pub const fn plan_composer_messages(
         placeholder,
     }
 }
+
+const SEND_HINT: &str = "Enter sends · Shift+Enter for a new line";
 
 const fn question_card_messages(
     form: QuestionCardForm,
@@ -218,6 +220,7 @@ const fn question_card_messages(
                 (Some((msg, CardNoticeTone::Subtle)), None)
             }
         }
+        QuestionCardForm::Queued => (None, Some(SEND_HINT)),
         QuestionCardForm::Fallback => (None, Some("Open Terminal view to respond · Esc cancels")),
     }
 }

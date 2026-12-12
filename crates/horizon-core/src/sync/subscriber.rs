@@ -10,6 +10,7 @@ mod folder_list;
 mod home_settings;
 pub use self::home_settings::{HomeSettingsError, HomeSettingsPending};
 mod panel_files;
+mod queued_questions;
 mod repo_clone;
 mod simulated_link;
 
@@ -54,7 +55,7 @@ use tungstenite::WebSocket;
 use zeroize::Zeroizing;
 
 use super::browser::{SyncBrowserMirrorHandle, WeakBrowserMirrorHandle};
-use super::cache::{DismissedOp, MAX_DISMISSED_PANELS, prepare_input};
+use super::cache::{DismissedOp, MAX_DISMISSED_PANELS, StagedInput, prepare_input};
 use super::device::{
     clamp_device_watch_targets, collect_device_meta_updates, deliver_decoded_device_frame, live_device_handles,
 };
@@ -118,7 +119,7 @@ struct SubscriberMem {
     device_watches_dirty: bool,
     dirty: (bool, bool, bool),
     pages: (u64, VecDeque<ScrollbackPageRequest>),
-    outbox: (u64, VecDeque<ClientInput>, Vec<SyncInputRecord>, Option<String>),
+    outbox: (u64, VecDeque<StagedInput>, Vec<SyncInputRecord>, Option<String>),
     dismissed: HashSet<PanelKey>,
     dismissed_ops: VecDeque<DismissedOp>,
 }
@@ -561,21 +562,31 @@ fn record_from_input(c: &ClientInput) -> SyncInputRecord {
 }
 
 fn enqueue_mem(sh: &SharedSub, dst: (&str, &str), payload: ClientInputPayload, ttl_ms: u32) -> PubResult<u64> {
-    let now = now_ms();
     let mut m = sh.lock();
-    expire_records(&mut m.outbox.2, now);
+    expire_records(&mut m.outbox.2, now_ms());
+    enqueue_locked(sh, m, dst, payload, ttl_ms, None)
+}
+
+fn enqueue_locked(
+    sh: &SharedSub,
+    mut m: MutexGuard<'_, SubscriberMem>,
+    dst: (&str, &str),
+    payload: ClientInputPayload,
+    ttl_ms: u32,
+    waiting_group: Option<u64>,
+) -> PubResult<u64> {
     if m.outbox.2.iter().filter(|r| r.outcome.is_none()).count() >= MAX_PENDING_INPUTS_PER_DEVICE {
         m.outbox.3 = Some(SyncError::OutboxFull.to_string());
         return Err(SyncError::OutboxFull);
     }
     let seq = m.outbox.0.max(1);
     let eff_role = m.granted_role.unwrap_or(sh.0.1);
-    let res = prepare_input((&sh.0.0, eff_role, seq, ttl_ms, now), dst, payload);
+    let res = prepare_input((&sh.0.0, eff_role, seq, ttl_ms, now_ms()), dst, payload);
     let clean = res.inspect_err(|e| m.outbox.3 = Some(e.to_string()))?;
     (m.outbox.0, m.outbox.3, m.dirty.1) = (seq + 1, None, true);
     connection::record_queued_input(&mut m.input_latency, &clean, seq);
     m.outbox.2.push(record_from_input(&clean));
-    m.outbox.1.push_back(clean);
+    m.outbox.1.push_back(StagedInput::new(clean, waiting_group));
     sh.mark_input_pending();
     sh.wake(m);
     Ok(seq)
@@ -611,14 +622,14 @@ fn enqueue_mem_raw_chunks(sh: &SharedSub, dst: (&str, &str), bytes: &[u8], ttl_m
         .record_typing_queued((dst.0.into(), dst.1.into()), base_seq, queued_ttl, Instant::now());
     for clean in prepared {
         m.outbox.2.push(record_from_input(&clean));
-        m.outbox.1.push_back(clean);
+        m.outbox.1.push_back(StagedInput::new(clean, None));
     }
     sh.mark_input_pending();
     sh.wake(m);
     Ok(())
 }
 
-fn flush_staged(cache: &mut SyncSubscriberCache, sh: &SharedSub, force_exp: bool) -> Result<bool, ()> {
+fn flush_staged(cache: &mut SyncSubscriberCache, sh: &SharedSub, force_exp: bool) -> Result<Vec<StagedInput>, ()> {
     let (batch, dis_ops): (Vec<_>, Vec<_>) = {
         let mut m = sh.lock();
         sh.clear_input_pending();
@@ -630,13 +641,13 @@ fn flush_staged(cache: &mut SyncSubscriberCache, sh: &SharedSub, force_exp: bool
             .inspect_err(|e| tracing::warn!("sync cache dismissed persist failed: {e}"));
     }
     if batch.is_empty() && !force_exp {
-        return Ok(false);
+        return Ok(batch);
     }
     cache.persist_inputs(&batch, now_ms()).map_err(|e| {
         tracing::warn!("sync cache input persist failed: {e}");
         sh.lock().outbox.3 = Some(e.to_string());
     })?;
-    sync_view(cache, sh).then_some(!batch.is_empty()).ok_or(())
+    sync_view(cache, sh).then_some(batch).ok_or(())
 }
 
 fn live_handles(slot: &mut Vec<WeakMirrorHandle>) -> Vec<SyncMirrorHandle> {
@@ -806,7 +817,7 @@ fn flush_outbound(
         ctx.3.browser_video.sync_watch_pictures(video_rt, &targets, &br_mirrors);
         watch
     });
-    let Ok(persisted) = flush_staged(ctx.1, ctx.2, false) else {
+    let Ok(mut persisted) = flush_staged(ctx.1, ctx.2, false) else {
         return (false, false);
     };
     let mut sent = false;
@@ -834,9 +845,10 @@ fn flush_outbound(
         }
         sent = true;
     }
-    if due || persisted {
+    if due || !persisted.is_empty() {
+        queued_questions::check_dispatch(ctx.2, &mut persisted);
         *sw = Instant::now();
-        let Ok(replay) = ctx.1.collect_unacked_replay(now_ms()) else {
+        let Ok(replay) = ctx.1.collect_unacked_replay(now_ms(), &persisted) else {
             return (false, false);
         };
         let _ = sync_view(ctx.1, ctx.2);

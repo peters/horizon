@@ -155,6 +155,16 @@ fn serialize_block(block: &RawBlock) -> Value {
             "rawLines": raw_lines,
         }),
         RawBlockContent::Question(state) => match state {
+            RawQuestionState::Queued {
+                questions,
+                seconds_left,
+            } => json!({
+                "id": block.id,
+                "kind": "question",
+                "questionState": "queued",
+                "questions": questions,
+                "secondsLeft": seconds_left,
+            }),
             RawQuestionState::Parsed(form) => json!({
                 "id": block.id,
                 "kind": "question",
@@ -739,6 +749,7 @@ fn reader_enforces_question_option_count_limit() {
         })
         .expect("question block must exist");
     match question_state {
+        RawQuestionState::Queued { .. } => panic!("a blocking prompt cannot be a waiting group"),
         RawQuestionState::Parsed(f) => assert!(f.options.len() <= ReaderLimits::MAX_QUESTION_OPTIONS),
         RawQuestionState::Fallback { raw_lines } => assert!(raw_lines.len() <= ReaderLimits::MAX_QUESTION_OPTIONS),
     }

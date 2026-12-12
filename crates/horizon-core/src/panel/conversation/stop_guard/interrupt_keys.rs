@@ -61,6 +61,7 @@ pub fn classify_interrupt_like_action(outgoing: OutgoingPanelAction<'_>) -> Opti
             | ComposerAction::RemoveAttachment { .. }
             | ComposerAction::HistoryPrev
             | ComposerAction::HistoryNext
+            | ComposerAction::OpenQueuedQuestions
             | ComposerAction::AnswerQuestion { .. }
             | ComposerAction::AnswerPermission { .. }
             | ComposerAction::SwitchToTerminal

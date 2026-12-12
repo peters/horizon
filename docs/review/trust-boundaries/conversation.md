@@ -21,6 +21,13 @@ workstation. The receiver examines the block again.
 
 ## What the crate guarantees
 
+- **Punctuation changes layout only.** A semicolon in untrusted terminal
+  text can separate clauses of a colored sentence under `CONV-134`. The
+  reader needs evidence on both sides and keeps statement and command
+  syntax as code evidence. This heuristic cannot establish the intent of
+  a command printed exactly like a sentence. It grants no permission to
+  execute text, open a link or load a file.
+
 - **Fixed limits.** The crate has one place for its limits: the lines of one
   reader pass, the blocks of one document, the bytes of one text node, the
   rows and columns of one table, the items of one list and the nesting depth.
@@ -138,7 +145,7 @@ workstation. The receiver examines the block again.
   than the only evidence. Startup welcome commands before the first real marker
   and `esc again to edit` footers are stripped. In Claude Code, styled unshaded
   `❯\u{00A0}` live drafts are rejected, and an open live input box (in Claude
-  Code or Codex) suppresses trailing question and permission detectors. Stated
+  Code or Codex) suppresses blocking question and permission detectors. Stated
   limits: (1) when a frame is ambiguous (caught mid-redraw), the reader emits
   nothing for that region and waits for the next frame so an unsubmitted draft
   or popup never switches a panel out of Terminal view or steals keyboard focus;
@@ -212,7 +219,12 @@ workstation. The receiver examines the block again.
   order in the later frame and a proved redraw signal holds (an incomplete turn
   with no completion status, a shared completion status, or a tool-only
   multi-turn replay after a redraw seam), never deleting genuine repeated user
-  turns. In Codex, an agent cannot hide arbitrary answer text with a dim style
+  turns. During one read-only search over overlapping turns, the reader
+  retains at most one normalized signature list per turn. Comparisons use
+  the full signatures. No index or signature survives a change to the turn
+  sequence or a later reader pass.
+
+  In Codex, an agent cannot hide arbitrary answer text with a dim style
   alone. A dropped Codex dim line must have `DIM` or `Ansi(8)` on every visible
   character and match `Worked for <duration>` (including `<1s`, seconds,
   minutes and seconds, and hours, with or without a `•` or `·` 12-hour,
@@ -705,7 +717,7 @@ until validated.
   cards. Multi-step writes execute through the checked state machine in
   `crates/horizon-core/src/panel/conversation/write_machine.rs`
   (`CheckedWriteSequence`, `ExpectedPanelStates`, and
-  `DelayedTerminalWrites::advance_due`): before a delayed step fires,
+  `DelayedTerminalWrites::advance_due_guarded`): before a delayed step fires,
   `validate_step` checks the live terminal state against that step's expected
   states (`WaitingForInput` for plain prompts and model commands;
   `FreeTextQuestionEdit` accepting
@@ -770,6 +782,30 @@ until validated.
   `Esc` writes zero bytes. Stop, forwarded keys, question-card
   actions, and permission-card answers emit only the fixed bytes permitted by
   that state and card form.
+- **Queued Codex questions (CONV-127).** The preview text and the question
+  fields from a home are untrusted. Only a complete queue immediately
+  above a live input box, with matching previews in the last 80 rows,
+  gives the reader a waiting card. This card leaves the main input box
+  available for ordinary messages. The terminal input guard and the
+  delayed Enter check still apply. Reject a submit or its delayed Enter
+  if the original group is no longer current or the local reader has
+  unread bytes. Question labels are plain text with
+  deceptive characters escaped. They supply no key bytes. Only a click
+  on **Answer** for the current Codex queue can send the fixed
+  `Shift+Left` sequence through the composer. It sends no choice or Enter.
+  Check the group on press, release and dispatch. A countdown change
+  does not change the group. Reject duplicate clicks and a stale or
+  read-only target. The away check requires a complete current stream
+  with no pending resync and compares the epoch and question block.
+  The subscriber checks the live panel and document under its queue lock.
+  Pending input for this panel blocks the action. The subscriber drops
+  the key after 500 ms or on disconnect. It rechecks the group before
+  dispatch. The key never approves a request or submits a choice.
+  Wait up to one second for the form to open. If the same group stays
+  visible, return the draft and button to use. Expiry itself sends
+  nothing. A retry requires a fresh click and all the same checks.
+  Terminal output can imitate the entire structure. This check cannot
+  authenticate a question or prevent a change of screen in transit.
 - **Permission prompt display and unknown-prompt safety net.** Terminal text
   inside a permission prompt (command, environment, agent description, diff,
   structured fields, plan Markdown, path, title, option labels) is untrusted

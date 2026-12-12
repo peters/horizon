@@ -604,8 +604,15 @@ pub(crate) fn list_item(line: &str) -> (Option<String>, &str) {
 /// Interactive question state extracted from the terminal tail.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RawQuestionState {
+    /// The main input box stays open until the person opens these questions.
+    Queued {
+        questions: Vec<String>,
+        seconds_left: Option<u16>,
+    },
     Parsed(RawQuestionForm),
-    Fallback { raw_lines: Vec<String> },
+    Fallback {
+        raw_lines: Vec<String>,
+    },
 }
 
 /// One tab in a multi-question form header.

@@ -35,7 +35,8 @@ const SQL_TRIM_BEFORE: &str = "DELETE FROM cached_scrollback WHERE node_id=?1 AN
 const SQL_TRIM_AFTER: &str = "DELETE FROM cached_scrollback WHERE node_id=?1 AND panel_id=?2 AND line_no>=?3";
 const SQL_PANEL_HEADER: &str =
     "SELECT epoch, base_line_no, tail_line_no, screen_rev FROM cached_panels WHERE node_id=?1 AND panel_id=?2";
-const SQL_UNACKED: &str = "SELECT input_proto FROM input_outbox WHERE outcome IS NULL AND acked=0 ORDER BY input_seq";
+const SQL_UNACKED: &str =
+    "SELECT input_seq, input_proto FROM input_outbox WHERE outcome IS NULL AND acked=0 ORDER BY input_seq";
 const SQL_EXP: &str = "UPDATE input_outbox SET outcome=?1, detail='expired before delivery', input_proto=NULL WHERE outcome IS NULL AND acked=0 AND created_at_ms+ttl_ms<?2";
 const SQL_PRUNE: &str = "DELETE FROM input_outbox WHERE outcome IS NOT NULL AND input_seq NOT IN (SELECT input_seq FROM input_outbox WHERE outcome IS NOT NULL ORDER BY input_seq DESC LIMIT 256)";
 const SQL_ACK: &str = "UPDATE input_outbox SET acked=1 WHERE outcome IS NULL AND input_seq<=?1";
@@ -51,6 +52,19 @@ pub(super) enum DismissedOp {
 type PanelMap = HashMap<(String, String), PanelMirrorState>;
 pub(super) type PersistedPanelStamp = (u64, u64, u64, u64);
 type PersistedPanelMap = HashMap<(String, String), PersistedPanelStamp>;
+/// Keep an ordered record for every input. An opener is only available to
+/// the live flush that staged it. Neither a retry nor a restart can load it.
+pub(super) struct StagedInput {
+    pub input: ClientInput,
+    pub waiting_group: Option<u64>,
+}
+
+impl StagedInput {
+    pub fn new(input: ClientInput, waiting_group: Option<u64>) -> Self {
+        Self { input, waiting_group }
+    }
+}
+
 pub(super) type PrepCtx<'a> = (&'a str, DeviceRole, u64, u32, u64);
 pub(super) type OutboxSnap = (u64, Vec<SyncInputRecord>);
 pub(super) type HydratedCache = (Option<String>, Option<BoardSummary>, PanelMap, OutboxSnap);
@@ -262,6 +276,10 @@ impl SyncSubscriberCache {
         }
         set_meta(&tx, "store_id", &welcome.store_id)?;
         let cur_acked = record_hub_ack(&tx, welcome.acked_input_seq)?;
+        tx.execute(
+            "UPDATE input_outbox SET outcome=?1, detail='connection ended before acknowledgement' WHERE outcome IS NULL AND acked=0 AND input_proto IS NULL",
+            [InputOutcome::Expired as i32],
+        )?;
         let cur_next = meta_u64(&tx, "next_input_seq")?.max(cur_acked.saturating_add(1));
         set_meta(&tx, "next_input_seq", &cur_next.to_string())?;
         tx.commit()?;
@@ -409,32 +427,54 @@ impl SyncSubscriberCache {
         }
     }
 
-    pub(super) fn persist_inputs(&mut self, inputs: &[ClientInput], now_ms: u64) -> PubResult<()> {
+    pub(super) fn persist_inputs(&mut self, inputs: &[StagedInput], now_ms: u64) -> PubResult<()> {
         let tx = imm_tx(&mut self.0)?;
         tx.execute(SQL_EXP, params![InputOutcome::Expired as i32, sql_i64(now_ms)?])?;
-        for clean in inputs {
-            let blob = encode_env(EnvelopePayload::ClientInput(clean.clone()))?;
+        for StagedInput {
+            input: clean,
+            waiting_group,
+        } in inputs
+        {
+            let blob = waiting_group
+                .is_none()
+                .then(|| encode_env(EnvelopePayload::ClientInput(clean.clone())))
+                .transpose()?;
             let (seq_i, ts_i) = (sql_i64(clean.input_seq)?, sql_i64(clean.created_at_ms)?);
             let (d, tn, tp) = (&clean.device_id, &clean.target_node_id, &clean.target_panel_id);
             let ttl_i = i64::from(clean.ttl_ms);
             tx.execute(SQL_INS_OUTBOX, params![seq_i, d, tn, tp, ts_i, ttl_i, blob])?;
         }
         if let Some(last) = inputs.last() {
-            let next_seq = meta_u64(&tx, "next_input_seq")?.max(last.input_seq.saturating_add(1));
+            let next_seq = meta_u64(&tx, "next_input_seq")?.max(last.input.input_seq.saturating_add(1));
             set_meta(&tx, "next_input_seq", &next_seq.to_string())?;
         }
         tx.execute(SQL_PRUNE, [])?;
         tx.commit().map_err(Into::into)
     }
 
-    pub(super) fn collect_unacked_replay(&mut self, now_ms: u64) -> PubResult<Vec<ClientInput>> {
+    pub(super) fn collect_unacked_replay(&mut self, now_ms: u64, fresh: &[StagedInput]) -> PubResult<Vec<ClientInput>> {
         self.persist_inputs(&[], now_ms)?;
         let mut st = self.0.prepare(SQL_UNACKED)?;
-        let blobs: Vec<Option<Vec<u8>>> = st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        let mut rows = st.query([])?;
         let mut out = Vec::new();
-        for bytes in blobs.into_iter().flatten() {
-            if let Some(EnvelopePayload::ClientInput(i)) = decode_and_sanitize_envelope(&bytes)?.payload {
-                let _ = (!is_input_expired(i.created_at_ms, i.ttl_ms, now_ms)).then(|| out.push(i));
+        while let Some(row) = rows.next()? {
+            let input = if let Some(bytes) = row.get::<_, Option<Vec<u8>>>(1)? {
+                let Some(EnvelopePayload::ClientInput(input)) = decode_and_sanitize_envelope(&bytes)?.payload else {
+                    continue;
+                };
+                input
+            } else {
+                let seq = from_i64(row.get(0)?);
+                let Some(item) = fresh
+                    .iter()
+                    .find(|i| i.waiting_group.is_some() && i.input.input_seq == seq)
+                else {
+                    continue;
+                };
+                item.input.clone()
+            };
+            if !is_input_expired(input.created_at_ms, input.ttl_ms, now_ms) {
+                out.push(input);
             }
         }
         Ok(out)

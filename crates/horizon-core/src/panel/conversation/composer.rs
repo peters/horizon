@@ -20,6 +20,8 @@ use horizon_conversation::{
 use super::source::AgentProcessLife;
 use crate::agents::AgentStatus;
 
+pub(crate) const OPEN_QUEUED_QUESTIONS: &[u8] = b"\x1b[1;2D";
+
 pub use super::composer_keys::{ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite, plan_composer_key_rule};
 pub use super::composer_messages::{
     CardNoticeTone, ComposerLastSendResult, ComposerVisibleMessages, plan_composer_messages,
@@ -198,7 +200,7 @@ impl PanelAgentState {
             ) => true,
             Self::PermissionOpen(PermissionPromptForm::Unknown)
             | Self::OverlayOpen
-            | Self::QuestionOpen(QuestionCardForm::Fallback)
+            | Self::QuestionOpen(QuestionCardForm::Queued | QuestionCardForm::Fallback)
             | Self::WaitingForInput
             | Self::Working
             | Self::Starting
@@ -215,23 +217,25 @@ impl PanelAgentState {
     #[must_use]
     pub const fn composer_placeholder(self) -> &'static str {
         match self {
-            Self::WaitingForInput => "Message the agent",
+            Self::WaitingForInput | Self::QuestionOpen(QuestionCardForm::Queued) => "Message the agent",
             Self::Working => "Draft next message",
             Self::PermissionOpen(form) => match form {
                 PermissionPromptForm::Parsed { .. } => "Waiting for permission",
                 PermissionPromptForm::Unknown => "Prompt not recognized",
             },
             Self::OverlayOpen => "Agent menu active",
-            Self::QuestionOpen(form) => match form {
-                QuestionCardForm::SingleSelect { .. } | QuestionCardForm::MultiSelect { .. } => {
-                    if form.accepts_free_text() {
-                        "Or write your own answer"
-                    } else {
-                        "Waiting for your answer"
-                    }
+            Self::QuestionOpen(
+                form @ (QuestionCardForm::SingleSelect { .. } | QuestionCardForm::MultiSelect { .. }),
+            ) => {
+                if form.accepts_free_text() {
+                    "Or write your own answer"
+                } else {
+                    "Waiting for your answer"
                 }
-                QuestionCardForm::Review { .. } | QuestionCardForm::Fallback => "Waiting for your answer",
-            },
+            }
+            Self::QuestionOpen(QuestionCardForm::Review { .. } | QuestionCardForm::Fallback) => {
+                "Waiting for your answer"
+            }
             Self::Starting => "Starting the agent",
             Self::Exited => "This agent ended.",
             Self::AlternateScreen => "Full-screen program active",
@@ -398,6 +402,7 @@ pub fn plan_panel_submit_with_input_field(
         PanelAgentState::AlternateScreen => return Err(ComposerError::AlternateScreenActive),
         PanelAgentState::WaitingForInput => None,
         PanelAgentState::QuestionOpen(form) => match form {
+            QuestionCardForm::Queued => None,
             QuestionCardForm::SingleSelect { .. } | QuestionCardForm::MultiSelect { .. } => {
                 let Some(digit) = form.free_text_digit() else {
                     return Err(ComposerError::QuestionRequiresChoice);
@@ -495,7 +500,10 @@ pub fn plan_question_submit_bytes(form: QuestionCardForm) -> Option<TerminalWrit
             initial: b"\r".to_vec(),
             follow_up: None,
         }),
-        QuestionCardForm::SingleSelect { .. } | QuestionCardForm::Review { .. } | QuestionCardForm::Fallback => None,
+        QuestionCardForm::SingleSelect { .. }
+        | QuestionCardForm::Review { .. }
+        | QuestionCardForm::Queued
+        | QuestionCardForm::Fallback => None,
     }
 }
 
@@ -514,7 +522,10 @@ pub fn plan_question_skip_bytes(form: QuestionCardForm) -> Option<TerminalWriteP
                 follow_up: None,
             })
         }
-        QuestionCardForm::SingleSelect { .. } | QuestionCardForm::Review { .. } | QuestionCardForm::Fallback => None,
+        QuestionCardForm::SingleSelect { .. }
+        | QuestionCardForm::Review { .. }
+        | QuestionCardForm::Queued
+        | QuestionCardForm::Fallback => None,
     }
 }
 
@@ -533,7 +544,7 @@ pub fn plan_question_tab_switch_bytes(form: QuestionCardForm, target: usize) -> 
         | QuestionCardForm::Review {
             tab_count, active_tab, ..
         } => (tab_count, active_tab),
-        QuestionCardForm::Fallback => return None,
+        QuestionCardForm::Queued | QuestionCardForm::Fallback => return None,
     };
     if tab_count <= 1 || target >= tab_count {
         return None;
@@ -680,6 +691,7 @@ pub fn plan_composer_action_with_gate(
             }
             ComposerAction::Interrupt
             | ComposerAction::ForwardKey(_)
+            | ComposerAction::OpenQueuedQuestions
             | ComposerAction::AnswerQuestion { .. }
             | ComposerAction::AnswerPermission { .. }
             | ComposerAction::SubmitQuestion
@@ -742,6 +754,20 @@ pub fn plan_composer_action_with_context(
             }
         }
         ComposerAction::ForwardKey(key) => plan_forwarded_key(*key, state),
+        ComposerAction::OpenQueuedQuestions => {
+            if kind == AgentKind::Codex
+                && state == PanelAgentState::QuestionOpen(QuestionCardForm::Queued)
+                && active_prompt.is_none()
+                && !clearing_stopped_prompt
+            {
+                ComposerWriteOutcome::Write(TerminalWritePlan {
+                    initial: OPEN_QUEUED_QUESTIONS.to_vec(),
+                    follow_up: None,
+                })
+            } else {
+                ComposerWriteOutcome::NoWrite
+            }
+        }
         ComposerAction::AnswerQuestion { option } => plan_answer_question_outcome(*option, state, active_prompt),
         ComposerAction::AnswerPermission { option } => plan_answer_permission_outcome(*option, state, active_prompt),
         ComposerAction::SubmitQuestion => match state {
@@ -855,7 +881,7 @@ pub const fn validate_remote_raw_bytes_with_input_field(
     match kind {
         RemoteTerminalInputKind::DirectTerminalInput => Ok(()),
         RemoteTerminalInputKind::ComposerSubmit => match state {
-            PanelAgentState::WaitingForInput => {
+            PanelAgentState::WaitingForInput | PanelAgentState::QuestionOpen(QuestionCardForm::Queued) => {
                 check_input_field_for_composer_send(state, input_field, clearing_stopped_prompt)
             }
             PanelAgentState::Starting => Err(ComposerError::AgentStarting),

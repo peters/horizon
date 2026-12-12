@@ -131,7 +131,7 @@ impl TabNavRule {
                     | QuestionCardForm::MultiSelect { tab_count, .. }
                     | QuestionCardForm::Review { tab_count, .. },
                 ) => tab_count > 1,
-                PanelAgentState::QuestionOpen(QuestionCardForm::Fallback)
+                PanelAgentState::QuestionOpen(QuestionCardForm::Queued | QuestionCardForm::Fallback)
                 | PanelAgentState::PermissionOpen(_)
                 | PanelAgentState::OverlayOpen
                 | PanelAgentState::WaitingForInput
@@ -248,24 +248,34 @@ impl DocTableRow {
     }
 }
 
+const MESSAGE_ROW: DocTableRow = DocTableRow {
+    doc_label: "`WaitingForInput`",
+    states: &[PanelAgentState::WaitingForInput],
+    submit: SubmitRule::PasteDelayedEnter,
+    stop: StopRule::CtrlCAll,
+    digits: DigitRule::NoWrite,
+    esc_ctrl_c: true,
+    shift_tab: true,
+    tab_left_right: TabNavRule::NoWrite,
+    enter_empty: false,
+    space_empty: false,
+    up_down: UpDownRule::HistoryLocal,
+    slash_popup: true,
+    model_control: ModelControlRule::PasteDelayedEnter,
+    submit_q: None,
+};
+
 /// Single source of truth mirrored by the Markdown table under
 /// `#### Composer PTY write table` in `docs/architecture/conversation-view.md`.
 pub(super) const DECISION_TABLE: &[DocTableRow] = &[
+    MESSAGE_ROW,
     DocTableRow {
-        doc_label: "`WaitingForInput`",
-        states: &[PanelAgentState::WaitingForInput],
-        submit: SubmitRule::PasteDelayedEnter,
-        stop: StopRule::CtrlCAll,
-        digits: DigitRule::NoWrite,
-        esc_ctrl_c: true,
-        shift_tab: true,
-        tab_left_right: TabNavRule::NoWrite,
-        enter_empty: false,
-        space_empty: false,
-        up_down: UpDownRule::HistoryLocal,
-        slash_popup: true,
-        model_control: ModelControlRule::PasteDelayedEnter,
-        submit_q: None,
+        doc_label: "`Queued`",
+        states: &[PanelAgentState::QuestionOpen(QuestionCardForm::Queued)],
+        stop: StopRule::EscOrGrokCtrlC,
+        slash_popup: false,
+        model_control: ModelControlRule::RefusedQuestionRequiresChoice,
+        ..MESSAGE_ROW
     },
     DocTableRow {
         doc_label: "`Working`",
@@ -612,13 +622,7 @@ fn expected_write(bytes: &[u8]) -> ComposerWriteOutcome {
 }
 
 fn expected_opt(bytes: Option<&[u8]>) -> ComposerWriteOutcome {
-    match bytes {
-        Some(b) => ComposerWriteOutcome::Write(TerminalWritePlan {
-            initial: b.to_vec(),
-            follow_up: None,
-        }),
-        None => ComposerWriteOutcome::NoWrite,
-    }
+    bytes.map_or(ComposerWriteOutcome::NoWrite, expected_write)
 }
 
 fn expected_skip_q(state: PanelAgentState) -> Option<&'static [u8]> {
@@ -631,7 +635,10 @@ fn expected_skip_q(state: PanelAgentState) -> Option<&'static [u8]> {
             }
         }
         PanelAgentState::QuestionOpen(
-            QuestionCardForm::SingleSelect { .. } | QuestionCardForm::Review { .. } | QuestionCardForm::Fallback,
+            QuestionCardForm::SingleSelect { .. }
+            | QuestionCardForm::Review { .. }
+            | QuestionCardForm::Queued
+            | QuestionCardForm::Fallback,
         )
         | PanelAgentState::PermissionOpen(_)
         | PanelAgentState::OverlayOpen
