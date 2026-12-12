@@ -388,10 +388,13 @@ and at the normal window size.
    and **Dismiss** fit next to the sidebar. The message closes after five
    seconds. A reconnect does not repeat it.
 
-9. Ctrl-click a link for a saved home. Click **Cancel**.
+9. With a notice on the board, Ctrl-click a link for a saved home.
+   Click **Cancel**.
 
    Result: **Pair with this home again?** explains the effect on saved
-   access. Cancel keeps the current board and both saved pairings.
+   access. The notice stays out of view during confirmation. Cancel keeps
+   the current board and both saved pairings. A notice that is still
+   current appears again.
 
 > **CAUTION:** Pairing again replaces the access for this device at the
 > selected home. Use only a test pairing.

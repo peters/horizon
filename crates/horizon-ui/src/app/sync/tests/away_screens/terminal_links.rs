@@ -340,6 +340,7 @@ fn paste_replaces_partial_input_and_escape_discards_the_invitation() {
         let (_tmp, mut app) = test_app();
         app.open_connect_home_view(SyncPopoverView::ChooseRole);
         app.sync.away.set_discovered_homes_for_test(Some(Vec::new()));
+        app.sync.show_view_and_approve_notice();
         app.sync.away.draft.pairing_input = Zeroizing::new("OLD".into());
         render_with_input(&mut app, &ctx, vec![]);
         ctx.memory_mut(|m| m.request_focus(egui::Id::unique("sync_a1_pairing_input")));
@@ -353,7 +354,12 @@ fn paste_replaces_partial_input_and_escape_discards_the_invitation() {
             app.sync.worker.0.is_none(),
             "a paste plus Enter must wait for confirmation"
         );
+        let review = render_with_input(&mut app, &ctx, vec![]);
+        let visible = collect_rendered_texts(&review).join("\n");
+        assert!(visible.contains("Pair with this home?") && !visible.contains("Dismiss"));
         render_with_input(&mut app, &ctx, vec![press(egui::Key::Escape)]);
+        let board = render_with_input(&mut app, &ctx, vec![]);
+        assert!(collect_rendered_texts(&board).join("\n").contains("Dismiss"));
         assert!(app.sync.away.draft.pairing_input.is_empty() && !app.sync.flags[3]);
         assert!(!app.sync.away.draft.reviewing_link);
         assert!(app.sync.worker.0.is_none() && app.template_config.sync.homes.is_empty());

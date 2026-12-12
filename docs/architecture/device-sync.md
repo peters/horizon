@@ -134,6 +134,7 @@ again.
 The green **Connected to _home name_** message belongs to one pairing attempt
 (`SYNC-50`). It needs a saved access token and a live connection to the
 board on screen. The message replaces a notice from the previous board.
+The pairing popover hides board notices so that the address stays clear.
 A long name wraps beside the sidebar. The message expires after five
 seconds. A change of board, a disconnect or an error clears it.
 Ordinary reconnects do not show it.

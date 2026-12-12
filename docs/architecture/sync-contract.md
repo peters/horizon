@@ -61,7 +61,7 @@ The check for `SYNC-78` uses the candidate based on `8dc64a40d`. The check for
 stays Not tested until `DRAIN-07` runs on an isolated desktop.
 The automated checks for `SYNC-85` use the candidate based on `790611d785`.
 
-The pairing and board checks for `SYNC-47`, `SYNC-49` and `SYNC-50` use the candidate based on `58afbd050`.
+The pairing and board checks for `SYNC-47`, `SYNC-49` and `SYNC-50` use the candidate based on `4d612f162`.
 The checks for `SYNC-160` use the candidate based on `562d7ce7c`.
 
 ## Check values

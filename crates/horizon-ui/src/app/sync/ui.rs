@@ -313,7 +313,11 @@ impl HorizonApp {
         } else {
             return;
         };
-        let bounds = if ctx.viewport_id() == egui::ViewportId::ROOT {
+        let root = ctx.viewport_id() == egui::ViewportId::ROOT;
+        if root && self.sync.flags[3] && (success || self.sync.draft.popover_view == SyncPopoverView::ConnectHome) {
+            return;
+        }
+        let bounds = if root {
             self.canvas_rect(ctx)
         } else {
             util::viewport_local_rect(ctx)
