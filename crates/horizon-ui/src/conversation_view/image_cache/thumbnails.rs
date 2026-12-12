@@ -51,6 +51,7 @@ impl ConversationImageCache {
                     hint_size: None,
                     drawn_physical_max_side: clamped_side,
                     painted_on_screen: false,
+                    row_visible: false,
                 }
             });
 

@@ -66,7 +66,14 @@ pub(super) fn show_prompt_plan_box(
                     .size(11.5)
                     .color(theme::PALETTE_YELLOW()),
             );
-            if show_prompt_button(ui, "Open terminal view", None, false, true) {
+            if show_prompt_button(
+                ui,
+                "Open terminal view",
+                None,
+                false,
+                true,
+                super::prompt_card::prompt_button_row_width(ui),
+            ) {
                 actions.push(ComposerAction::SwitchToTerminal);
             }
         });

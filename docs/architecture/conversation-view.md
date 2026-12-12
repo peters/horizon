@@ -311,6 +311,17 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   completely unstyled plain text across a terminal resize to a wider width with
   no padded prompt band, a narrow earlier turn uses the window maximum width
   (ordinary Horizon panels always carry ANSI styling and prompt bands).
+- A syntax-colored code run can start at an indented line that has one code
+  color and fewer than three uncolored words, for example `import math` with
+  only `import` in color. Such a line is not code evidence by itself. When
+  blank lines follow it, the reader holds the line and the blank lines until
+  the next line. If that line has code evidence, the first line and the blank
+  lines go into the same code block, and **Copy** gives the full example. If
+  not, the first line stays prose. A line that ends with an uncolored sentence
+  stop or colon, or that has three or more uncolored words, is prose and is
+  not held. Stated limit: a prose line of fewer than three uncolored words with
+  one inline span and no sentence stop, directly before a blank line and a
+  code block, goes into that code block.
 
 The first source is the terminal, because it works for each agent kind. A
 later source can be the transcript file of an agent, which is Markdown
@@ -1100,6 +1111,21 @@ The conversation view has a text field below the conversation.
   working status text and the panel is quiet (`AgentStatus::Idle`) 2 s after a
   Stop, `StopGuard::effective_agent_state` shows **Send** again. This rule
   changes the shown state only.
+- An option of a permission card or a question card shows its full text at
+  each panel width. An approval option states the scope of the approval, so
+  Horizon does not cut the label and does not replace a part of it with an
+  ellipsis. The label of a permission option wraps inside the option, the
+  option becomes higher, and the full area of the option answers a click. A
+  permission option that does not fit in the remaining space of a row moves to
+  the next row. An option of a question card has three columns: the selection
+  mark, the text, and the key badge. The label and the description wrap in the
+  text column, which ends 8 points before the key badge. The selection mark
+  and the key badge stay level with the first line of the label. Consequence:
+  the height of a card depends on the panel width.
+- While a permission card or a question card is open, the composer area can
+  use the full height of the panel body. The message list gives its space to
+  the card before a part of the card or of the action row is cut. Without a
+  card, the composer area uses at most 72 percent of the body.
 - When the field is empty, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent.
   When the field holds text, `Shift+Tab` and `Ctrl+C` stay local. While the
   agent works with text in the field, plain `Esc` interrupts the agent
@@ -1310,9 +1336,24 @@ sizes a picture from its original pixel dimensions (`original_width` x
   for the actual column width across `virtual_list/estimate.rs` (consulting
   `EmbedPainter::known_image_size`), `measure_image_embed_height`, placeholder
   paint, and decoded picture paint so layout shift is 0 px whenever dimensions
-  are known. Unknown-size pictures use a fixed `188.0` pt placeholder at 1x
-  (`[-96, +260]` pt bounded shift; above-viewport growth preserves the anchor
-  through `CONV-61`). One total pure function (`visual_for` in
+  are known. Unknown-size pictures use a fixed `188.0` pt standard box at 1x.
+- **One reserved box for each picture row (from the 2026-12 smoke round):**
+  a picture row has the same box while it loads, after it failed, while it is
+  retried and after the picture arrived. One function
+  (`ImageEmbedPaintState::box_size`) gives the box of each state to the
+  measure step and the paint step, and the failed state paints its reason in
+  that box and not in a short row. A size that arrives late does not change a
+  box that the reader sees: when the standard box was on the screen for the
+  `120 ms` anti-flash delay or longer before the first size arrived, the row
+  keeps the standard box, the picture is fitted into it with its aspect ratio,
+  and the caption shows the size of the file
+  (`image_cache/standard_box.rs`, on the monotonic clock of the cache). A size
+  that arrives before that time gives the row the box of its size
+  (`[-96, +260]` pt bounded shift). A row that keeps the standard box takes the
+  box of its size only when no part of the row is on the screen, where the
+  scroll anchor holds the visible lines in position (`CONV-61`), or when the
+  panel opens again. Thus no line below a visible picture row moves when the
+  state of the row changes. One total pure function (`visual_for` in
   `image_cache/entry.rs`, with no wildcard arm) decides the painted visual for
   every `(entry state, gate phase, dimensions, motion)` combination, and gate
   scheduling derives from it. `AntiFlashDelay` is returned only while the gate
@@ -1494,6 +1535,12 @@ The feature has three levels of checks. Each requirement in
 1. **Fixture tests.** The crate has recorded terminal text for each agent kind
    and the expected blocks for each file. The tests run in CI on Linux and
    macOS.
+   A code run keeps a first line that has one colored keyword before a blank
+   line, in one pass and at each streamed update, and prose before a blank
+   line stays outside the code block
+   (`single_keyword_first_line_before_a_blank_line_stays_in_the_code_card`,
+   `single_keyword_first_line_joins_the_card_at_each_streamed_step`,
+   `prose_row_with_an_inline_span_before_a_blank_line_stays_a_paragraph`).
 2. **Property and limit tests.** Random text keeps its content through the
    Markdown step. Input above each limit is cut and does not stop the reader.
    A reply of 200, 400 and 1,997 lines after one marker stays a conversation
@@ -1519,8 +1566,32 @@ The feature has three levels of checks. Each requirement in
    and macOS
    ([the 2026-12-08 cross-machine report](../testing/reports/2026-12-08-sync-conversation-cross-machine.md)).
 
+Option text of the cards (`CONV-98`):
+
+- Normal case: at a panel width of 380 points and of 520 points, each label
+  and each description is complete, is inside the card, and does not touch a
+  key badge. Check:
+  `conversation_composer::tests::option_wrap::long_permission_option_wraps_whole_inside_narrow_card_in_dark_and_light`
+  and
+  `conversation_composer::tests::option_wrap::question_option_text_wraps_beside_badge_inside_card_in_dark_and_light`.
+- Boundary case: a click on the second line of a wrapped permission option
+  sends that option. Check:
+  `conversation_composer::tests::option_wrap::wrapped_permission_option_answers_on_click_in_second_line`.
+- Boundary case: a card with wrapped options that needs more than 72 percent
+  of the body gets its full height, and stays inside the body. Check:
+  `app::panels::conversation_body::composer::tests::open_choice_card_uses_message_list_space_before_it_is_cut`.
+- Real window: `CV-39j` in
+  [the conversation view procedure](../testing/procedures/conversation-view.md).
+
 A change to the crate, the renderer or the capability must keep each
 requirement that has the status Pass.
+
+Picture rows have this invariant: no line below a visible picture row moves
+when the state of the row changes (loading, failed, arrived, retried). The
+test
+`conversation_view::picture_placeholder_tests::reserved_box::line_below_visible_picture_does_not_move_through_loading_failed_retried_and_arrived`
+proves it for a picture that failed and then arrived after a retry, and
+`CV-40` proves it in the real window.
 
 Find in a wide table has this invariant: the whole current match is in the
 visible part of the table after Find goes to it, and a match that is in view

@@ -565,7 +565,9 @@ untrusted input.
   2. `panel.attached_files()` (local file paths dropped, picked, or pasted into
      that panel through `app/file_drop.rs` or submitted through the conversation
      composer in `app/conversation_composer.rs`, deduplicated and bounded at
-     `MAX_PANEL_ATTACHED_FILES = 128`),
+     `MAX_PANEL_ATTACHED_FILES = 128`; a **Send** on a synced-mirror panel
+     records nothing here, because its paths are paths that the home saved
+     and name no file of this device),
   3. `panel_upload` (`PanelUploadScope` for `(local_node_id, panel.local_id)`
      only, always `None` for transient and synced-mirror panels), and
   4. `doc.agent_sent_files` (explicit sent-file markers recorded by
