@@ -8,6 +8,7 @@ mod attention;
 mod background_work;
 mod board;
 pub mod browser;
+mod canvas_zoom_boost;
 mod config;
 mod config_migration;
 pub mod config_store;
@@ -73,6 +74,7 @@ pub use board::{
     RecentFolderEvent, ShutdownProgress, WorkspaceAlignment, WorkspaceDockSide, WorkspaceLayout, WorkspaceTidy,
     WorkspaceTidyGeometry, WorkspaceTidyPlacement, plan_workspace_tidy_row,
 };
+pub use canvas_zoom_boost::{ZOOM_BOOST_CAP, ZOOM_BOOST_EXPONENT, zoom_boost};
 pub use config::{
     AppearanceConfig, AppearanceTheme, BrowserHostConfig, Config, ConversationPtyWidthMode, FeaturesConfig,
     MAX_SAVED_HOMES, OverlaysConfig, PresetConfig, RemoteHostsConfig, SYNC_PROMPT_LABEL_INPUT,

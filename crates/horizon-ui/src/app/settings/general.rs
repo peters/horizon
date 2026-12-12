@@ -48,6 +48,23 @@ pub(super) fn render_general(ui: &mut Ui, config: &mut Config, view: GeneralView
                         &THEME_OPTIONS,
                     );
                 });
+
+                scope.setting_row(
+                    ui,
+                    "Readable terminal text when zoomed out",
+                    "Increase local terminal text size on a zoomed-out canvas so output stays readable. Mirrors and \
+                     hidden terminals behind Conversation view stay unchanged.",
+                    None,
+                    40.0,
+                    |ui| {
+                        changed |= widgets::toggle_switch(
+                            ui,
+                            &mut config.features.zoom_text_boost,
+                            "Readable terminal text when zoomed out",
+                        )
+                        .changed();
+                    },
+                );
             });
         }
         1 => {

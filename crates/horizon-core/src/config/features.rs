@@ -43,6 +43,9 @@ pub struct FeaturesConfig {
     /// while a mirrored Conversation panel is open.
     #[serde(default = "default_true")]
     pub conversation_auto_save_files: bool,
+    /// Increase text size on a zoomed-out canvas so content stays readable.
+    #[serde(default = "default_true")]
+    pub zoom_text_boost: bool,
     /// PTY sizing policy for agent panels when [`Self::conversation_view`] is enabled.
     #[serde(default)]
     pub conversation_pty_width: ConversationPtyWidthMode,
@@ -71,6 +74,7 @@ impl Default for FeaturesConfig {
             conversation_view: true,
             conversation_why_strip: true,
             conversation_auto_save_files: true,
+            zoom_text_boost: true,
             conversation_pty_width: ConversationPtyWidthMode::default(),
             conversation_views: BTreeMap::new(),
         }
@@ -186,5 +190,20 @@ mod tests {
         let encoded = serde_yaml::to_string(&disabled).expect("serialize features");
         let reparsed: FeaturesConfig = serde_yaml::from_str(&encoded).expect("reparse features");
         assert!(!reparsed.conversation_auto_save_files);
+    }
+
+    #[test]
+    fn zoom_text_boost_defaults_to_true_and_round_trips_false() {
+        assert!(FeaturesConfig::default().zoom_text_boost);
+
+        let absent: FeaturesConfig = serde_yaml::from_str("conversation_view: true\n").expect("parse absent flag");
+        assert!(absent.zoom_text_boost);
+
+        let disabled: FeaturesConfig = serde_yaml::from_str("zoom_text_boost: false\n").expect("parse disabled flag");
+        assert!(!disabled.zoom_text_boost);
+
+        let encoded = serde_yaml::to_string(&disabled).expect("serialize features");
+        let reparsed: FeaturesConfig = serde_yaml::from_str(&encoded).expect("reparse features");
+        assert!(!reparsed.zoom_text_boost);
     }
 }

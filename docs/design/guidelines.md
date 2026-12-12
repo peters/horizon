@@ -1150,6 +1150,17 @@ The menu fill is `PANEL_BG`. The well is an inset on that fill.
 - Grid is 13 px JetBrains Mono at line height 1.3. Do not change metrics in
   chrome code; terminal layout, resize and PTY size all derive from them.
 
+### Terminal scaling model
+
+Horizon separates four coordinate units when it renders a terminal panel on the canvas:
+
+- **Layer points** are the panel-local logical units before the canvas transform. Base terminal text is `13.0` layer points (`FONT_SIZE`).
+- **Canvas zoom** (`canvas_view.zoom`) is applied once to the whole canvas layer (`apply_canvas_layer_transform`). Logical screen size is `layer points * canvas zoom`.
+- **`pixels_per_point`** is the display DPI scale from the operating system. Physical pixel size on screen is `layer points * canvas zoom * pixels_per_point`.
+- **Physical pixels** are the final framebuffer pixels after both transforms.
+
+When `features.zoom_text_boost` is on and `canvas zoom < 1.0`, local terminals multiply the base font size by `min(zoom^-0.65, 1.5)` (quantized to `0.25 pt` steps) in layer points, so the PTY adopts fewer columns and text stays readable. While zoom changes, PTY resizes defer for `200 ms` and the current grid draws with `GridFit::FitBoth`. Mirrors and remote fit leases do not boost because the home owns their grid dimensions, and hidden terminals behind Conversation view stay unboosted so canvas zoom never sends `SIGWINCH` to a hidden agent.
+
 ## States, focus and keyboard
 
 | State | Treatment |

@@ -62,6 +62,7 @@ pub(super) struct PanelBodyContext<'a> {
     pub(super) predictive_echo: Option<PredictiveEchoFrame>,
     pub(super) pasted_path_out: Option<&'a mut PastedPathOut>,
     pub(super) conversation_pty_policy: ConversationPtyPolicy,
+    pub(super) canvas_zoom_for_text_boost: Option<f32>,
     pub(super) conversation: Option<ConversationBodyContext<'a>>,
 }
 
@@ -243,6 +244,7 @@ fn show_terminal_body(
     .with_conversation_pty_policy(body_context.conversation_pty_policy)
     .with_predictive_echo(body_context.predictive_echo)
     .with_pointer_blocked(body_context.pointer_blocked)
+    .with_canvas_zoom(body_context.canvas_zoom_for_text_boost)
     .show(
         ui,
         is_focused,
@@ -528,6 +530,7 @@ impl HorizonApp {
                                     predictive_echo,
                                     pasted_path_out: route_pasted_paths.then_some(&mut pasted_path_out),
                                     conversation_pty_policy,
+                                    canvas_zoom_for_text_boost: None,
                                     conversation,
                                 },
                             );
