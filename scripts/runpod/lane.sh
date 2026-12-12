@@ -2,7 +2,9 @@
 # Runs on the workstation. Job steps for a Horizon pod that the shared RunPod tool rented.
 # Usage:
 #   lane.sh prepare <lease> [worktree]      copy the source, install the tools, restore the build cache
-#   lane.sh gates   <lease> [worktree]      copy the source, run the full local matrix, wait for it
+#   lane.sh gates   <lease> [worktree] [--write-cache]
+#                                           copy the source, run the full local matrix, wait for it;
+#                                           --write-cache (trusted source only) updates the build cache
 #   lane.sh run     <lease> <job> <command> run one command in /root/horizon, wait for it
 #   lane.sh wait    <lease> <job>           wait for a job that already runs
 #   lane.sh sync    <lease> [worktree]      copy the source only
@@ -13,7 +15,7 @@ POD_TOOL="${RUNPOD_TOOL:-$HOME/.agents/company/skills/runpod-renting/pod.py}"
 SOURCE=/root/horizon
 POLL_SECONDS=15
 
-usage() { sed -n '3,9p' "$0" | cut -c3-; exit 2; }
+usage() { sed -n '3,11p' "$0" | cut -c3-; exit 2; }
 [ $# -ge 2 ] || usage
 command="$1"
 lease="$(realpath "$2")"
@@ -72,8 +74,16 @@ case "$command" in
         pod bash "$SOURCE/scripts/runpod/pod-setup.sh"
         ;;
     gates)
-        sync_source "${1:-.}"
-        start_job gates "bash $SOURCE/scripts/runpod/pod-gates.sh"
+        write_cache=0
+        worktree=.
+        for argument in "$@"; do
+            case "$argument" in
+                --write-cache) write_cache=1 ;;
+                *) worktree="$argument" ;;
+            esac
+        done
+        sync_source "$worktree"
+        start_job gates "HORIZON_POD_WRITE_CACHE=$write_cache bash $SOURCE/scripts/runpod/pod-gates.sh"
         wait_job gates
         ;;
     run)

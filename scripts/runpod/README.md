@@ -21,7 +21,7 @@ then pass `--user-approved`.
 |---|---|---|
 | `lane.sh` | workstation | Copies the source to the pod, starts a job and waits for its result. |
 | `pod-setup.sh` | pod | Installs the build tools and restores the build cache. |
-| `pod-gates.sh` | pod | Runs the blocking and strict tiers of the full local matrix. |
+| `pod-gates.sh` | pod | Runs the blocking and strict tiers of the full local matrix, with the doctests. |
 | `pod-snapshot.sh` | pod | Writes the build cache to the network volume. |
 
 ## Procedure
@@ -49,6 +49,10 @@ then pass `--user-approved`.
    ```bash
    scripts/runpod/lane.sh gates <lease folder> .
    ```
+
+   Add `--write-cache` only when the worktree holds trusted source, for
+   example `main` or a branch of the maintainer. Refer to
+   [Trusted source only](#trusted-source-only).
 
 5. To run one command, give it a job name:
 
@@ -86,9 +90,12 @@ then pass `--user-approved`.
   `/workspace/horizon-build/cache-<key>.tar.zst`. The archive contains the
   `target` folder and the cargo registry.
 - `pod-setup.sh` restores the archive when the pod has no `target` folder.
-- `pod-gates.sh` writes the archive after a full run without a failure, if
-  the archive is absent or `Cargo.lock` changed. It replaces an archive of
-  another `Cargo.lock` only when that archive is older than 6 hours.
+- `lane.sh gates --write-cache` writes the archive after a full run without
+  a failure, if the archive is absent or `Cargo.lock` changed. It replaces an
+  archive of another `Cargo.lock` only when that archive is older than
+  6 hours. Without `--write-cache`, a run does not write the archive.
+- The network volume is optional. Without an archive, the build starts from
+  an empty cache.
 - Many pods can read the archive at the same time. A pod writes a temporary
   file and then renames it, so a reader gets the old archive or the new
   archive. If two pods write at the same time, the last one stays.
@@ -96,18 +103,32 @@ then pass `--user-approved`.
   and does not write when the cache folder would exceed 200 GB.
 - To start from an empty cache, delete the archive on the volume.
 
+## Trusted source only
+
+The boundary is in
+[the RunPod build cache boundary](../../docs/review/trust-boundaries/runpod-build-cache.md).
+
+- A pod that has the network volume can write to it. Each later pod restores
+  the archive and runs its content: build script outputs, compiled
+  dependencies and registry sources. Cargo does not examine them again.
+- Do not run the code of an external contributor on a pod that has the
+  network volume. Use a pod without a network volume for that code, with the
+  isolation rules in `AGENTS.md`.
+- Use `--write-cache` only for trusted source.
+
 ## Measured times
 
 Measured on 2026-12-12 on a pod with 32 vCPU and 64 GB of memory.
 
 | Step | Empty pod | With the archive |
 |---|---|---|
-| `lane.sh prepare` | 13 s | 48 s to 54 s |
-| `lane.sh gates` | 366 s | 54 s to 72 s |
-| `lane.sh gates` after a change in `horizon-core` | | 88 s |
+| `lane.sh prepare` | 13 s | 48 s to 60 s |
+| `lane.sh gates` without the doctests | 366 s | 54 s to 72 s |
+| `lane.sh gates` with the doctests | not measured | 105 s, then 73 s |
+| `lane.sh gates` after a change in `horizon-core`, without the doctests | | 88 s |
 
-The first full run on an empty volume also writes the archive (about 50 s,
-about 10 GB).
+The doctests step takes 44 s in the first run after a restore and 3 s in the
+next run. A write of the archive takes about 50 s (about 10 GB).
 
 ## Limits
 
