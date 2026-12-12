@@ -1252,10 +1252,20 @@ board for the run before and the run after.
   scroll-position trigger path, loaded content never waits for the network, the
   view keeps its anchor when older blocks arrive, the top shows
   `"Loading earlier messages…"` while older history remains or loads, and
-  steady frames after loading request zero repaints. When no older history
-  can load, the top of the local panel shows `"Start of conversation"` and
-  the top of the away mirror panel shows `"No earlier messages"`. On a local
-  panel, let the agent write more rows than the scrollback keeps (24,000
+  steady frames after loading request zero repaints.
+
+  On the mirror panel, press `PageUp` repeatedly while the agent writes
+  new lines. Do not stop between updates.
+
+  Result: The view continues toward older messages and loads the next page.
+  It does not return to a message that you passed.
+
+  Move to the start of the conversation in each setup.
+
+  Result: The local panel shows `"Start of conversation"` at the top.
+  The mirror panel shows `"No earlier messages"` at the top.
+
+  On a local panel, let the agent write more rows than the scrollback keeps (24,000
   rows), then press `Home` until the top status does not change. Result: the
   top shows `"Earlier messages are no longer kept"` and does not show
   `"Start of conversation"`. On the away mirror panel with

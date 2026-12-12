@@ -41,18 +41,28 @@ pub(super) fn drive(
     output: &ConversationViewOutput,
     hold_older_pages: bool,
 ) -> bool {
-    // The frame can show the document of an older snapshot than `snap`. Its blocks belong to
-    // another stream epoch, so such a frame changes nothing.
-    if !snapshot_document_is(snap, render_doc) {
-        return view.paging_state().remote_restore.is_some();
-    }
     let frame = ui.ctx().cumulative_frame_nr();
+    // The restore itself moves the view only with a pin, so an animated scroll is a jump that
+    // the person started.
+    let person_took_over = output.user_scrolled_this_frame || view.is_scroll_animating();
     let state = view.paging_state_mut();
     // A frame that did not show the mirrored document can show another document, for example
     // the terminal mirror while the connection is lost. That document moves the scroll
     // position, and the person did not ask for that.
     if std::mem::replace(&mut state.remote_last_frame, frame).saturating_add(1) < frame {
         state.remote_interrupted = true;
+    }
+    // A live update can arrive between paint and paging. This frame still showed the
+    // mirror, but its blocks cannot supply a reading position for the newer snapshot.
+    if !snapshot_document_is(snap, render_doc) {
+        if person_took_over {
+            state.remote_restore = None;
+            if std::mem::take(&mut state.remote_interrupted) {
+                state.remote_reading = None;
+            }
+            return false;
+        }
+        return state.remote_restore.is_some();
     }
     // A snapshot without a stream epoch (`0`) comes between two epochs of a home restart. It
     // neither replaces the last epoch nor moves the reading position.
@@ -76,9 +86,6 @@ pub(super) fn drive(
         }
         return false;
     };
-    // The restore itself moves the view only with a pin, so an animated scroll is a jump that
-    // the person started.
-    let person_took_over = output.user_scrolled_this_frame || view.is_scroll_animating();
     if person_took_over || restore.started.elapsed() >= RESTORE_LIMIT {
         view.paging_state_mut().remote_restore = None;
         return false;

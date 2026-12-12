@@ -906,6 +906,11 @@ the single S3 scroll-anchor path (`CONV-69`):
   clears the reading position. When the mirrored document returns in the
   same epoch, the view restores the message once. An interruption in the
   same epoch does not extend the time limit.
+
+  A live update can replace the document while the mirror draws a frame.
+  The frame still shows the mirror. The view counts the frame, but does
+  not record a position from the older document against the new revision.
+  This keeps a live update from interrupting `PageUp` (`CONV-92`).
 - **Away hole rule.** The home moves the start of its live tail forward while
   the agent writes, and the page limit can drop the older page next to the
   tail. Then some lines are in no loaded part. The away receiver keeps the
@@ -1938,7 +1943,10 @@ the home has no earlier page. The view waits for new output without a
 request. An interruption in the same epoch does not extend the 90 seconds.
 In `sync_away_view_shows_the_same_message_after_frames_without_the_mirrored_document`,
 the same message must return after frames that did not show the mirror.
-Use `CV-116` for the checks in a real window.
+In `sync_away_page_up_after_an_update_during_paint_loads_older_history`,
+a new revision arrives before the view finishes a frame. The next `PageUp`
+must continue toward older history without a restore. Use `CV-96` and
+`CV-116` for the checks in a real window.
 
 A change to the crate, the renderer or the capability must keep each
 requirement that has the status Pass.

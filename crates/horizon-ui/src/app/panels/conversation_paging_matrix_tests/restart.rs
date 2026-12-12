@@ -296,3 +296,82 @@ fn sync_away_view_shows_the_same_message_after_frames_without_the_mirrored_docum
         "the view must show the same line again after the interruption"
     );
 }
+
+/// The subscriber can replace a live document between selection and post-show paging.
+/// Force this order without relying on the speed of a frame or of the home.
+#[test]
+fn sync_away_page_up_after_an_update_during_paint_loads_older_history() {
+    use horizon_core::sync::RemoteConversationStatus;
+
+    use super::super::conversation_paging::drive_conversation_paging_post_show;
+    use crate::conversation_view::ConversationViewOutput;
+
+    let mut fx = setup_away_mirrored_app();
+    let page_up = Event::Key {
+        key: egui::Key::PageUp,
+        physical_key: Some(egui::Key::PageUp),
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, vec![page_up.clone()]);
+    let top = reading(&fx).expect("PageUp left the live bottom");
+    let old = snapshot(&fx);
+    let RemoteConversationStatus::Document(painted) = old.status else {
+        panic!("expected live document");
+    };
+
+    fx.src_term.write_input(&super::make_stream_chunk(1));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let next = snapshot(&fx);
+        assert_eq!(next.stream_epoch, old.stream_epoch);
+        if matches!(next.status, RemoteConversationStatus::Document(doc) if doc.revision > painted.revision) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the home must publish the update");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    fx.clock += 1.0 / 60.0;
+    let mut input = raw_input(VIEWPORT, None);
+    input.time = Some(fx.clock);
+    let _ = fx.ctx.run_ui(input, |ui| {
+        let app = &mut fx.app;
+        drive_conversation_paging_post_show(
+            ui,
+            app.board.panel_mut(fx.mirror_id).expect("mirror"),
+            &app.conversation_worker,
+            app.panel_render_caches
+                .conversation_views
+                .get_mut(&fx.mirror_id)
+                .expect("view"),
+            &painted,
+            &ConversationViewOutput {
+                first_visible_block: Some(top.key.1),
+                first_visible_fraction: top.position.fraction(),
+                ..Default::default()
+            },
+            Some((app.sync.subscriber().expect("sub"), "home-paging", "p-mirror-1")),
+            false,
+        );
+    });
+
+    let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, vec![page_up]);
+    let after = reading(&fx).expect("a newer revision must not arm a restore");
+    assert!(after.key.1 < top.key.1, "PageUp must keep moving up");
+    drive_input_to_top(
+        &fx.ctx,
+        &mut fx.app,
+        fx.mirror_id,
+        &mut fx.clock,
+        ScrollInputKind::PageUp,
+        |_, _| {},
+    );
+    assert!(
+        step_until(&mut fx, Duration::from_secs(10), |fx| older_history_is_loaded(
+            &snapshot(fx)
+        )),
+        "PageUp must load older history after a live update"
+    );
+}
