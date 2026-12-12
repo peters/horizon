@@ -18,7 +18,7 @@ use super::extract::GridSnapshot;
 #[cfg(test)]
 use super::paging::worker_state::WorkerThreadOpHook;
 use super::paging::worker_state::{
-    LoadOlderPagePayload, PageJobOutcome, PagedTailOutcome, PanelPagedState, empty_page_outcome,
+    LoadOlderPagePayload, PageJobOutcome, PagedTailOutcome, PanelPagedState, TailBuild, empty_page_outcome,
 };
 use crate::panel::PanelId;
 
@@ -49,6 +49,9 @@ pub(crate) struct PagedTailRequest {
     pub(crate) panel_id: PanelId,
     pub(crate) request_seq: u64,
     pub(crate) reset_epoch: u64,
+    /// Changes when the terminal left the primary screen since the last
+    /// request, so the lines of the two requests are not one stream.
+    pub(crate) continuity_epoch: u64,
     pub(crate) max_older_pages: usize,
     pub(crate) agent_kind: AgentKind,
     pub(crate) snapshot: GridSnapshot,
@@ -574,6 +577,10 @@ fn worker_loop(shared: &WorkerShared) {
     }
 }
 
+/// Stream of a tail request that has no paged history. Its lines have no
+/// reset or screen change that the worker can see.
+const PLAIN_STREAM_EPOCH: (u64, u64) = (0, 0);
+
 struct BuiltTail {
     doc: Arc<ConversationDocument>,
     why_summary: Arc<WhySummary>,
@@ -582,6 +589,7 @@ struct BuiltTail {
     interrupt_marker: Option<InterruptMarker>,
     input_field: AgentInputField,
     changed: bool,
+    reply_cut: bool,
 }
 
 fn process_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, job: TailBuildJob) -> bool {
@@ -593,7 +601,7 @@ fn process_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, job: TailB
 
 fn process_plain_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req: BuildRequest) -> bool {
     let lines = req.snapshot.into_terminal_lines();
-    let built = build_tail_document(shared, caches, req.panel_id, req.agent_kind, &lines);
+    let built = build_tail_document(shared, caches, req.panel_id, req.agent_kind, PLAIN_STREAM_EPOCH, &lines);
     if shared.lock().shutdown {
         return false;
     }
@@ -625,7 +633,15 @@ fn process_paged_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req:
         }
     }
     let extracted = req.snapshot.into_terminal_lines_with_hrows();
-    let built = build_tail_document(shared, caches, req.panel_id, req.agent_kind, &extracted.lines);
+    let stream_epoch = (req.reset_epoch, req.continuity_epoch);
+    let built = build_tail_document(
+        shared,
+        caches,
+        req.panel_id,
+        req.agent_kind,
+        stream_epoch,
+        &extracted.lines,
+    );
     {
         let state = shared.lock();
         if state.shutdown {
@@ -647,7 +663,10 @@ fn process_paged_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req:
         req.request_seq,
         req.max_older_pages,
         extracted,
-        Arc::clone(&built.doc),
+        TailBuild {
+            document: Arc::clone(&built.doc),
+            reply_cut: built.reply_cut,
+        },
     ) else {
         return true;
     };
@@ -752,6 +771,7 @@ fn build_tail_document(
     caches: &mut WorkerCaches,
     panel_id: PanelId,
     agent_kind: AgentKind,
+    stream_epoch: (u64, u64),
     lines: &TerminalLines,
 ) -> BuiltTail {
     #[cfg(test)]
@@ -759,17 +779,15 @@ fn build_tail_document(
         hook("tail_incremental_build", thread::current().id());
     }
     let previous = caches.last_docs.get(&panel_id);
-    let built = {
-        #[cfg(test)]
-        if let Some(custom) = &shared.custom_build_fn {
-            custom(agent_kind, lines, previous.map(Arc::as_ref))
-        } else {
-            build_incremental(&mut caches.incremental_builders, panel_id, agent_kind, lines)
-        }
-        #[cfg(not(test))]
-        {
-            build_incremental(&mut caches.incremental_builders, panel_id, agent_kind, lines)
-        }
+    #[cfg(test)]
+    let custom = (shared.custom_build_fn.as_ref()).map(|custom| custom(agent_kind, lines, previous.map(Arc::as_ref)));
+    #[cfg(not(test))]
+    let custom: Option<ConversationDocument> = None;
+    let (built, reply_cut) = if let Some(document) = custom {
+        (document, false)
+    } else {
+        let builders = &mut caches.incremental_builders;
+        build_incremental(builders, panel_id, agent_kind, stream_epoch, lines)
     };
     let model_info = extract_model_info(agent_kind, lines);
     let interrupt_marker = extract_interrupt_marker(agent_kind, lines);
@@ -803,6 +821,7 @@ fn build_tail_document(
         interrupt_marker,
         input_field,
         changed,
+        reply_cut,
     }
 }
 
@@ -835,15 +854,18 @@ fn build_incremental(
     builders: &mut HashMap<PanelId, (AgentKind, IncrementalDocumentBuilder)>,
     panel_id: PanelId,
     agent_kind: AgentKind,
+    stream_epoch: (u64, u64),
     lines: &TerminalLines,
-) -> ConversationDocument {
+) -> (ConversationDocument, bool) {
     let entry = builders
         .entry(panel_id)
         .or_insert_with(|| (agent_kind, IncrementalDocumentBuilder::new(agent_kind)));
     if entry.0 != agent_kind {
         *entry = (agent_kind, IncrementalDocumentBuilder::new(agent_kind));
     }
-    entry.1.build(lines).clone()
+    entry.1.set_stream_epoch(stream_epoch);
+    let document = entry.1.build(lines).clone();
+    (document, entry.1.continued_reply().is_some())
 }
 
 fn pop_next_work(state: &mut WorkerState, last_was_page: bool) -> Option<DequeuedWork> {
