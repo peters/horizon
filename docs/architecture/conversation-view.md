@@ -223,7 +223,18 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   takes at most 16 rows and must end with its closing marker; a start row
   that does not close stays as text. A row with these words in a reply or in
   a code block stays as text. A divider is not a reply: the outline and the
-  why strip do not count it. Codex also strips `esc again to
+  why strip do not count it. A restored conversation has three more rows of
+  the program (`CONV-120`). The row that ends a restored turn without a
+  duration holds only the time, dim, with an indent of two spaces, between
+  two empty rows (`3:00 PM`, `Dec 11 at 3:01 PM` or
+  `Jun 14, 2025 at 15:02`): the reader removes it, as it removes the
+  `Worked for <duration>` row. The row with exactly the text
+  `• <EXTERNAL SESSION IMPORTED>` gives the divider
+  `External session imported`. The row with exactly the text
+  `• Proposed Plan`, in bold and alone in its paragraph, gives the divider
+  `Proposed plan`, and the plan below it stays one reply. A paragraph of a
+  reply that has exactly one of these forms is not different from the row of
+  the program, so the reader handles it in the same way. Codex also strips `esc again to
   edit` footers, drops
   `Worked for <duration>` (including `<1s`, seconds, minutes and seconds, and
   hours, with or without a `•` or `·` 12-hour, 24-hour, or date-prefixed clock
@@ -341,7 +352,13 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   turn that the earlier reader did not show. It parses both multi-question tab
   bars with check boxes and single-question `Ask · <topic>` headers (including
   `Type something else`) into typed question cards without leaking the topic
-  into the person bubble. When Claude Code shows its multi-question
+  into the person bubble. While an own answer is in the free-text row of a
+  question, Claude Code shows the typed text in place of the row label and
+  changes the footer to `enter to submit`. The reader keeps that screen a
+  question and does not read it as a confirmation, so the `Enter` that follows
+  the typed answer is sent
+  (`claude_own_answer_in_the_edit_row_stays_a_question_and_gets_its_enter`).
+  When Claude Code shows its multi-question
   `Ask <tabs> Submit` tab bar above a form with a `←/→ to switch` footer, the
   reader keeps the tab bar out of the person bubble and reads the tab titles (a
   title that ends with ` ✔` is answered), the active tab (identified by SGR
@@ -1209,7 +1226,15 @@ The conversation view has a text field below the conversation.
   note. Opening or navigating the picker keeps the composer field's focus-height
   state steady without jumping and schedules zero idle repaints while open;
   pressing `Esc` or clicking outside closes the popup, returns keyboard focus to
-  the composer, keeps the draft, and writes zero PTY bytes. One pure total
+  the composer, keeps the draft, and writes zero PTY bytes. The picker and the
+  chip never disagree about the running model. When the chip names a model
+  that the model list does not hold, the first row of the picker shows that
+  name, is marked as the current model and has the text `Running now · not in
+  the list`; its selection closes the picker and writes zero PTY bytes. Only
+  when no model name is known does the picker show `Model not reported`, and
+  then no row is marked as the current model
+  (`running_model_outside_the_list_gets_the_first_row_marked_current`,
+  `no_model_name_shows_model_not_reported_and_no_current_row`). One pure total
   function in
   `horizon-core` (`decide_model_switch`) validates every choice over
   `(AgentKind, PanelAgentState, card_open, draft_present, requested model and
@@ -1534,6 +1559,12 @@ text.
    repaints. A `Refused` path is never re-checked unless panel roots change.
 4. A surface has one small drawer for each kind. An unknown kind shows the
    fallback: the file name and an **Open** control.
+
+**Open**, **Show in folder** and a link start the handler of the operating
+system through `horizon_core::open_url`. Horizon collects the exit status of
+that handler on a thread of its own, so an ended handler does not stay in the
+process table as a defunct process, and the caller does not wait for the
+opened program (`ended_opener_leaves_the_process_table`).
 
 The first kind is `image`. A later kind, for example a document page, adds a
 drawer and no new message type.

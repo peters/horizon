@@ -91,7 +91,7 @@ fn multi_select_after_toggle(recorded_card: &str) -> String {
     lines.join("\n")
 }
 
-fn sample_draft(text: &str, with_attachment: bool) -> ComposerDraft {
+pub(super) fn sample_draft(text: &str, with_attachment: bool) -> ComposerDraft {
     let mut draft = ComposerDraft::new();
     draft.set_text(text).expect("valid draft text");
     if with_attachment {
@@ -110,7 +110,7 @@ fn sample_draft(text: &str, with_attachment: bool) -> ComposerDraft {
 
 /// Replay a full submit (initial write + delayed Enter against `post_paste_state`),
 /// returning `(written_bytes_in_order, remaining_draft, visible_error)`.
-fn replay_submit(
+pub(super) fn replay_submit(
     kind: AgentKind,
     initial_state: PanelAgentState,
     post_paste_state: PanelAgentState,
