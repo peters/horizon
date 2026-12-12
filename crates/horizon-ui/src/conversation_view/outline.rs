@@ -106,6 +106,9 @@ pub(super) struct TurnOutlineState {
     last_viewport_height: f32,
     last_current_block: Option<BlockId>,
     keep_current_in_view: bool,
+    /// Bit patterns of the row text width and font size of the last frame. A
+    /// change gives each row a new height, so the current row must be found again.
+    last_row_geometry: Option<(u32, u32)>,
     #[cfg(test)]
     sync_scans: usize,
     #[cfg(test)]
@@ -299,6 +302,11 @@ impl TurnOutlineState {
         self.last_content_height = content_height;
         self.last_viewport_height = viewport_height;
 
+        let row_geometry = Some((text_width.to_bits(), row_font_size.to_bits()));
+        if self.last_row_geometry != row_geometry {
+            self.last_row_geometry = row_geometry;
+            self.keep_current_in_view = true;
+        }
         let max_scroll = (content_height - viewport_height).max(0.0);
         self.scroll_offset_y = self.scroll_offset_y.clamp(0.0, max_scroll);
         if current_block != self.last_current_block || self.keep_current_in_view {

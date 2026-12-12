@@ -670,3 +670,61 @@ fn wheel_up_over_empty_outline_band_scrolls_transcript_and_leaves_tail() {
     );
     assert!(view.scroll_offset_y() < offset_before - 10.0);
 }
+
+#[test]
+fn current_outline_row_stays_in_view_after_text_size_change() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let ctx = Context::default();
+    let mut view = ConversationView::new(323);
+    let doc = make_doc(40, 1);
+    let size = vec2(1900.0, 600.0);
+    let options = ConversationViewOptions::default();
+    let larger = ConversationViewOptions { zoom: 1.5, ..options };
+    let over_column = pos2(size.x * 0.5, size.y * 0.5);
+
+    let mut time = 0.0;
+    for _ in 0..3 {
+        let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, time, vec![]));
+        time += 0.1;
+    }
+    for _ in 0..12 {
+        let wheel = vec![
+            Event::PointerMoved(over_column),
+            Event::MouseWheel {
+                source: MouseWheelSource::Trackpad,
+                unit: MouseWheelUnit::Point,
+                delta: vec2(0.0, 120.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: Modifiers::NONE,
+            },
+        ];
+        let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, time, wheel));
+        time += 0.1;
+    }
+    for _ in 0..3 {
+        let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, time, vec![]));
+        time += 0.1;
+    }
+    assert!(
+        view.outline_state().scroll_offset_y() > 0.0,
+        "the outline must be scrolled before the text size change"
+    );
+    for _ in 0..4 {
+        let _ = run_view_frame(&ctx, &mut view, &doc, size, larger, raw_input(size, time, vec![]));
+        time += 0.1;
+    }
+
+    let outline = view.outline_state();
+    let outline_rect = outline.last_outline_rect().expect("outline rect at 150 % text size");
+    let current = outline.last_current_row().expect("current outline row");
+    let current_rect = outline
+        .last_row_rects()
+        .iter()
+        .find(|(block_id, _, _)| *block_id == current)
+        .map(|(_, _, rect)| *rect)
+        .expect("current outline row is painted");
+    assert!(
+        current_rect.min.y >= outline_rect.min.y - 0.5 && current_rect.max.y <= outline_rect.max.y + 0.5,
+        "current row {current_rect:?} must stay inside the outline {outline_rect:?} after the text size change"
+    );
+}
