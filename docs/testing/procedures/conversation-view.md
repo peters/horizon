@@ -1434,10 +1434,17 @@ board for the run before and the run after.
   it with a script. Result: no frame above the frame budget.
 - **CV-53** Move the pointer over the empty canvas with a script for 20
   seconds. Result: no conversation span in the trace.
-- **CV-54** In the checkout, run
-  `cargo nextest run --release -p horizon-conversation --test reader_fixtures -- timing_budget`.
-  Result: the run passes. In a release build the test fails if one reader
-  pass of 2,000 lines takes 5 ms or more.
+- **CV-54** Run this measurement separately from other CPU-heavy work.
+  1. Run `cargo nextest run --locked --release -p horizon-conversation --test reader_fixtures --success-output immediate -- timing_budget`.
+     Record the compiler, processor and the time printed for each fixture.
+     After a warm-up, the fastest of five 2,000-line passes must be below
+     5 ms for each of the four fixtures. The debug test has a different limit.
+  2. Run `cargo nextest run --locked -p horizon-conversation --test incremental_differential -- overlapping_redraw_windows repeated_questions_and_answers`.
+     Two successive redraws keep the later line IDs. A changed answer
+     survives even when the prompt and completion status are the same.
+     Ten identical exchanges without a redraw signal all remain visible.
+     Check that each streamed prefix of the overlapping case agrees with
+     a fresh read.
 
 ### 6.7 Away devices
 

@@ -19,6 +19,8 @@
 //! repeated user prompts, repeated agent paragraphs, and repeated tool runs
 //! with identical output.
 
+use std::cell::OnceCell;
+
 use crate::reader::common::trim_spaces;
 use crate::reader::raw::{RawBlock, RawBlockContent};
 use crate::reader::stability::{TurnDedupKey, fnv64_str};
@@ -323,6 +325,17 @@ fn is_orphan_bare_local_echo_turn(turn: &ClaudeTurn) -> bool {
 
 fn find_multi_turn_replay(turns: &[ClaudeTurn]) -> Option<std::ops::Range<usize>> {
     let n = turns.len();
+    if n < 4 {
+        return None;
+    }
+    // A turn participates in several overlapping windows. Reuse its exact
+    // comparison data only while this slice cannot be mutated.
+    let signatures: Vec<_> = std::iter::repeat_with(OnceCell::new).take(n).collect();
+    let normalized = |i: usize| {
+        signatures[i]
+            .get_or_init(|| turns[i].normalized_signatures())
+            .as_slice()
+    };
     for start in 0..n {
         if !turns[start].starts_with_person || turns[start].is_boundary {
             continue;
@@ -348,15 +361,18 @@ fn find_multi_turn_replay(turns: &[ClaudeTurn]) -> Option<std::ops::Range<usize>
                 let seam_replay = next[0].had_redraw_seam_before || skip_orphan == 1;
                 let allow_last_prefix = seam_replay && prev[len - 1].status.is_none();
                 let all_match = (0..len).all(|j| {
+                    if prev[j].person_text() != next[j].person_text() {
+                        return false;
+                    }
+                    let earlier = normalized(start + j);
+                    let later = normalized(next_start + j);
                     let allow_prefix = j + 1 == len && allow_last_prefix;
                     let status_ok = statuses_compatible(&prev[j], &next[j])
                         || (j + 1 == len
-                            && turn_is_strict_subset(&prev[j], &next[j], allow_prefix)
+                            && is_strict_subset(earlier, later, allow_prefix)
                             && (next[j].status.is_none()
                                 || is_stale_status_from_earlier(&turns[..start + j], prev[j].status.as_deref())));
-                    prev[j].person_text() == next[j].person_text()
-                        && status_ok
-                        && turn_is_subset_or_equal(&prev[j], &next[j], allow_prefix)
+                    status_ok && is_subset_or_equal(earlier, later, allow_prefix)
                 });
                 if !all_match {
                     continue;
@@ -364,12 +380,9 @@ fn find_multi_turn_replay(turns: &[ClaudeTurn]) -> Option<std::ops::Range<usize>
                 let last_status_unfinished = prev[len - 1].status.is_none()
                     || (!prev[len - 1].has_agent_block()
                         && is_stale_status_from_earlier(&turns[..start + len - 1], prev[len - 1].status.as_deref()));
-                let last_has_more_blocks =
-                    prev[len - 1].normalized_signatures().len() < next[len - 1].normalized_signatures().len();
+                let last_has_more_blocks = normalized(mid - 1).len() < normalized(next_start + len - 1).len();
                 let last_cut_off = last_status_unfinished
-                    && ((last_has_more_blocks
-                        && turn_is_subset_or_equal(&prev[len - 1], &next[len - 1], allow_last_prefix))
-                        || next[len - 1].status.as_deref().is_some_and(is_completion_status));
+                    && (last_has_more_blocks || next[len - 1].status.as_deref().is_some_and(is_completion_status));
                 let shared_status = (0..len).any(|j| {
                     prev[j].status.as_deref().is_some_and(is_completion_status) && prev[j].status == next[j].status
                 });
@@ -390,7 +403,12 @@ fn find_single_turn_redraw(turns: &[ClaudeTurn]) -> Option<usize> {
         if !prev.starts_with_person || !next.starts_with_person || prev.is_boundary || next.is_boundary {
             continue;
         }
-        if prev.person_text() != next.person_text() || !turn_is_subset_or_equal(prev, next, false) {
+        if prev.person_text() != next.person_text() {
+            continue;
+        }
+        let prev_sigs = prev.normalized_signatures();
+        let next_sigs = next.normalized_signatures();
+        if !is_subset_or_equal(&prev_sigs, &next_sigs, false) {
             continue;
         }
         let stale_prev_status = i > 0
@@ -401,7 +419,7 @@ fn find_single_turn_redraw(turns: &[ClaudeTurn]) -> Option<usize> {
         if !stale_prev_status && !statuses_compatible(prev, next) {
             continue;
         }
-        let cut_off = !prev.has_agent_block() && prev.status.is_none() && turn_is_strict_subset(prev, next, false);
+        let cut_off = !prev.has_agent_block() && prev.status.is_none() && prev_sigs.len() < next_sigs.len();
         let orphan_suffix_replay = prev.had_orphan_suffix_stripped
             && prev.status.is_none()
             && next.status.as_deref().is_some_and(is_completion_status);
@@ -449,9 +467,11 @@ fn sig_matches(prev: &BlockSignature, next: &BlockSignature, allow_agent_prefix:
     false
 }
 
-fn turn_is_subset_or_equal(prev: &ClaudeTurn, next: &ClaudeTurn, allow_last_agent_prefix: bool) -> bool {
-    let prev_sigs = prev.normalized_signatures();
-    let next_sigs = next.normalized_signatures();
+fn is_subset_or_equal(
+    prev_sigs: &[BlockSignature],
+    next_sigs: &[BlockSignature],
+    allow_last_agent_prefix: bool,
+) -> bool {
     if prev_sigs.len() > next_sigs.len() {
         return false;
     }
@@ -470,12 +490,10 @@ fn turn_is_subset_or_equal(prev: &ClaudeTurn, next: &ClaudeTurn, allow_last_agen
     true
 }
 
-fn turn_is_strict_subset(prev: &ClaudeTurn, next: &ClaudeTurn, allow_last_agent_prefix: bool) -> bool {
-    if !turn_is_subset_or_equal(prev, next, allow_last_agent_prefix) {
+fn is_strict_subset(prev_sigs: &[BlockSignature], next_sigs: &[BlockSignature], allow_last_agent_prefix: bool) -> bool {
+    if !is_subset_or_equal(prev_sigs, next_sigs, allow_last_agent_prefix) {
         return false;
     }
-    let prev_sigs = prev.normalized_signatures();
-    let next_sigs = next.normalized_signatures();
     if prev_sigs.len() < next_sigs.len() {
         return true;
     }
