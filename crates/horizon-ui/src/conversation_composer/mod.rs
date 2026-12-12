@@ -71,7 +71,6 @@ use self::frame::{
 };
 #[cfg(test)]
 pub(crate) use self::input::copy_event_forwards_ctrl_c;
-pub use self::input::has_transcript_selection;
 use self::input::{lock_composer_focus, panel_agent_state, resolve_placeholder};
 use self::model_picker::ModelPickerState;
 pub use self::paint::FieldText;
