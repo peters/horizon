@@ -1334,7 +1334,9 @@ the person in control. See `SYNC-160` in [the contract](sync-contract.md).
 ### 21. Settings of one home (`home-settings-v1`)
 
 See [the settings ADR](home-settings.md) for the access matrix, trust limits
-and required tests in each direction.
+and required tests in each direction. The [rules for several paired homes](home-settings.md#several-paired-homes)
+also apply when two homes are online. A switch clears the old form.
+The user opens Settings again to edit the new home.
 
 The settings of each computer stay separate. **This device** edits the local
 configuration. On an away device, **Home** shows the name of the selected home.

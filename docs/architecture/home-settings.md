@@ -5,7 +5,7 @@
 | Status | Proposed on 2026-12-12 for review by the Horizon maintainers |
 | Scope | The Settings window, the embedded hub, the subscriber and the two local stores |
 | Contract | [SYNC-161 and SYNC-162](sync-contract.md#settings-of-a-home-home-settings-v1) |
-| Verification | [Home Settings](../testing/procedures/home-settings.md), HS-01 to HS-05 |
+| Verification | [Home Settings](../testing/procedures/home-settings.md), HS-01 to HS-06 |
 
 ## Context
 
@@ -34,6 +34,29 @@ in the menu, on the page and at the save control.
 | Away user confirms removal on **Home** | The updated list | Only the home removes the name and value. |
 | Limited device, separate hub or peer without the capability | No Settings metadata | The operation is unavailable. No local save takes its place. |
 | New local agent on either computer | Values published on its own computer | Existing processes keep their environment. The named-secret feature adds nothing to a plain shell. |
+
+### Several paired homes
+
+An away device can save up to 32 homes. Each home has its own embedded hub.
+The away device keeps a separate token and role for each home.
+Several homes can be online. Only the active home in Device Sync can supply
+the home pages in Settings.
+
+The **Local** board does not change the active home. **This device**
+always uses the local stores.
+
+The window keeps the home ID, name and address from the time it opened.
+The subscriber checks the endpoint and the live session. It requires exactly
+one online node. A display name alone cannot identify the destination.
+
+When the user selects another home, the old page clears its draft and
+metadata. It discards pending actions and ignores late replies. The old
+page cannot save. Reopen Settings to get the options and permissions of
+the new home. A loss of the connection must never select another saved home.
+
+A request that already reached the first home can still change that home.
+If the result is unknown, examine that home before another change.
+Never send the request to the second home or to the local store.
 
 ### Storage and transfer
 
@@ -111,9 +134,13 @@ in step. A test of a disabled button alone cannot verify the server.
 | New reply field or access role | `sync_home_settings_full_inspect_returns_metadata_only_on_the_wire` and `sync_home_settings_limited_inspect_is_refused_by_the_hub_itself` | A pre-existing value crosses the wire, or a limited request reaches the worker. |
 | New write format | `sync_home_settings_sealed_write_is_bound_to_the_name_revision_intent_and_key` | The value is clear in the sealed field or a changed binding opens the box. |
 | Pairing, role, cache or target | `sync_home_settings_*` in `sync_home_service` and HS-04 | A wrong target, separate hub, revoked or stale session changes a store. |
+| Switch between paired homes | [HS-06](../testing/procedures/home-settings.md#66-hs-06--switch-between-two-paired-homes), `two_real_homes_pair_switch_toggle_board_and_unpair_cleanly` and `sync_home_settings_clear_draft_and_metadata_on_disconnect_or_change_of_home` | A draft, name, permission or write moves to another home. A loss of the connection changes the destination. |
 | Editor or storage | HS-01, HS-02 and HS-05 | A value appears on the other computer, a name leaves the away profile or replacement starts with the stored value. |
 | Concurrent changes | `sync_home_settings_local_saves_on_either_side_of_commit_preserve_the_change` and HS-03 | A successful write disappears, or the store and runtime disagree. |
 | Agent launch or restore | [Named secrets](../testing/procedures/named-secrets.md) NS-2 and NS-3 | A plain shell receives a named secret or a new agent receives the other profile's value. |
+
+Use two live homes for HS-06. Two away devices on the same home test
+concurrent edits. They cannot test a change of destination.
 
 Run the focused checks from the repository root.
 

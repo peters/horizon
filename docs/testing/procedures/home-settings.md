@@ -298,6 +298,76 @@ The file check detects clear test strings in regular profile files,
 including database sidecars. It does not cover memory, encoded data or
 other programs. The protocol tests inspect the frames separately.
 
+### 6.6 HS-06 — Switch between two paired homes
+
+Use the same candidate for two homes and two away profiles. See
+[the home switcher](sync-away-screens.md) and
+[the per-home token check](sync-homes-settings.md#63-homes-03--per-home-0600-credential-files-and-path-safety).
+Give each profile private directories and a separate log as in HS-05.
+
+> **CAUTION** USE ONLY DISPOSABLE PROFILES AND SYNTHETIC VALUES.
+> Pairing gives access to a home. A replacement or removal changes its private store.
+
+| Profile | Initial value of `DEMO_TOKEN` | Access to Studio | Access to Office |
+|---|---|---|---|
+| Studio | `lab-private-studio` | Own store | None |
+| Office | `lab-private-office` | None | Own store |
+| First away profile | `lab-private-client` | Full access | Full access |
+| Second away profile | No value | Full access | View & approve |
+
+Give each process a different identity. On one computer, set a distinct
+`HORIZON_SYNC_NODE_ID` and `HORIZON_SYNC_DEVICE_ID` for each profile.
+Use the same identity for each profile at each start. Use separate ports
+for the two homes. Start both services after step 1. Keep both services
+online except for the loss of connection in step 14.
+
+| Step | Action | Expected result |
+|---|---|---|
+| 1 | Set the initial values under **This device** before you pair the profiles. | Each private store has only its own value. |
+| 2 | Pair the first away profile with both homes. | Both homes appear in Device Sync. The two token files differ and each has mode `0600`. |
+| 3 | Select Office in Device Sync. | Settings shows **This device** and **Home · Office**. |
+| 4 | On Office, replace `DEMO_TOKEN` with `lab-revised-office`. | Only the value on Office changes. |
+| 5 | Change **Keep agents running** on Office. | Only Office has the new option. |
+| 6 | Enter `lab-discard-office` in a new replacement form on Office. | The form masks the input. |
+| 7 | With Settings open, select Studio in Device Sync. | The Office page clears its names and draft. It cannot save. |
+| 8 | Open Settings again. | Studio shows its own option and secret status. The replacement field starts empty. |
+| 9 | On Studio, replace `DEMO_TOKEN` with `lab-revised-studio`. | Only Studio gets the new value. |
+| 10 | On Studio, add `STUDIO_ONLY` with the value `lab-exclusive-studio`. | Only Studio lists two names. |
+| 11 | Start a replacement on Studio with `lab-discard-studio`. | The form masks the input. |
+| 12 | Select Office with the draft open. | The Studio page clears its draft and names. |
+| 13 | Open Settings again. | Office shows its own option and only `DEMO_TOKEN`. |
+| 14 | With another unsaved draft on Office, stop only Office. | The draft and names disappear. No write goes to Studio or the away device. |
+| 15 | Start Office again. | The last saved value stays on Office. No draft returns. |
+| 16 | Restart the away window. | Office remains the active home. Both homes keep their own values. |
+
+> **CAUTION** REMOVE ONLY THE TEST SECRET FROM OFFICE.
+> The removal deletes the value on that home. Use only a disposable second
+> profile for the access check.
+
+| Step | Action | Expected result |
+|---|---|---|
+| 17 | Remove `DEMO_TOKEN` from Office. | The rows on Studio and the away device stay intact. |
+| 18 | On Office, add `DEMO_TOKEN` with `lab-revised-office` again. | Office has a name for the access check. |
+| 19 | Pair the second away profile with the roles in the table. | It has a separate token for each home. |
+| 20 | Open the Studio page with the second profile. | The page shows the Studio names and controls. |
+| 21 | With a draft on Studio, select Office. | The Studio page clears the draft and names. |
+| 22 | Open Settings again. | Office requires **Full access**. No name or edit control appears. |
+
+At each change, check all profiles as follows. The script in HS-05 checks
+two profiles with different names. This task uses four profiles.
+
+- Compare the rows in each private `secrets/secrets.sqlite` with the expected
+  name and value pairs. Use a read-only connection. A removed row must be absent.
+- Check the name list and `features.keep_agents_through_restart` in each
+  `settings.sqlite`. Only Office has a change to the agent option.
+- Check all regular profile files and logs for each marker. Include the
+  database sidecars. Keep the screenshots outside the profile directories.
+
+A value can occur only in its own private store. No file contains an
+unsaved marker. No log contains a value. Record counts only. A change to
+another store, a draft on the next home or access from the previous role
+is a failure.
+
 ## 7. Pass criteria
 
 All tasks give the specified results. No home write falls back to local storage.
@@ -308,9 +378,9 @@ All tasks give the specified results. No home write falls back to local storage.
 
    Result: The test windows close.
 
-2. Stop the test home.
+2. Stop each test home.
 
-   Result: The test listener closes.
+   Result: All test listeners close.
 
 > **CAUTION:** REMOVE ONLY THE PRIVATE TEST PROFILES. Other profiles can contain user data.
 

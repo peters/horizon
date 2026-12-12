@@ -375,7 +375,7 @@ The automatic checks of SYNC-123 pass on a real PTY with the real hub and publis
 
 | ID | Requirement | Check | Status |
 |---|---|---|---|
-| SYNC-161 | Settings separates **This device** from the selected home. Only a direct subscriber with **Full access** can change agent options, device video options or named secrets on that home. The home returns only names and presence for secrets. A disconnect discards drafts. No local or queued write replaces a failed home write. | `sync_home_settings_*` in `sync_home_service`, `horizon-core` and `horizon-ui`, [settings procedure](../testing/procedures/home-settings.md) | Pass |
+| SYNC-161 | Settings separates **This device** from the selected home. Only a direct subscriber with **Full access** can change agent options, device video options or named secrets on that home. The home returns only names and presence for secrets. A disconnect discards drafts. No local or queued write replaces a failed home write. | `sync_home_settings_*` in `sync_home_service`, `horizon-core` and `horizon-ui`, [settings procedure](../testing/procedures/home-settings.md) and [HS-06 with two homes](../testing/procedures/home-settings.md#66-hs-06--switch-between-two-paired-homes) | Pass |
 | SYNC-162 | A subscriber ends a reverse settings request without a reply. An embedded home gives a full subscriber only the names and presence of its own secrets. The hub refuses a limited inspection before it reaches the settings worker. | [Settings ADR and test matrix](home-settings.md#verification-contract), [HS-05](../testing/procedures/home-settings.md#65-hs-05--check-both-directions-before-and-after-pairing) | Pass |
 
 ## Out of scope
