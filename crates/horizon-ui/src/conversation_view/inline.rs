@@ -386,7 +386,19 @@ pub fn paint_selectable_galley_with_find(
     role: horizon_core::FindRole,
     find: Option<&mut super::find::FindPaint<'_>>,
 ) -> (Response, Option<String>) {
-    let response = super::find::paint_galley_with_find(ui, &cached.galley, role, false, find, |ui| {
+    paint_selectable_galley_with_find_reveal(ui, cached, role, super::find::HorizontalReveal::None, find)
+}
+
+/// [`paint_selectable_galley_with_find`] for a galley in a horizontal scroll area: Find pans
+/// that area with `horizontal_reveal` to show the current match.
+pub fn paint_selectable_galley_with_find_reveal(
+    ui: &mut Ui,
+    cached: &CachedTextGalley,
+    role: horizon_core::FindRole,
+    horizontal_reveal: super::find::HorizontalReveal,
+    find: Option<&mut super::find::FindPaint<'_>>,
+) -> (Response, Option<String>) {
+    let response = super::find::paint_galley_with_find(ui, &cached.galley, role, horizontal_reveal, find, |ui| {
         let resp = ui.add(Label::new(WidgetText::Galley(std::sync::Arc::clone(&cached.galley))).selectable(true));
         if cached
             .galley
