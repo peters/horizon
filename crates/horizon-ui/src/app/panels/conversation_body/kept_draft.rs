@@ -263,7 +263,7 @@ fn show_docked_composer(
             permission_prompt: None,
             file_drop_hovered: input.file_drop_hovered,
             now: stop_guard_now(ui.ctx()),
-            body_rect: plan.body_rect,
+            clip_rect: plan.body_rect,
             composer_outer_rect: plan.composer_outer_rect,
             composer_inner_x_min: plan.composer_inner_x_min,
             composer_inner_x_max: plan.composer_inner_x_max,

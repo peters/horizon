@@ -61,7 +61,7 @@ pub(super) struct ComposerShowInput<'a> {
     pub(super) permission_prompt: Option<&'a PermissionPrompt>,
     pub(super) file_drop_hovered: bool,
     pub(super) now: Instant,
-    pub(super) body_rect: Rect,
+    pub(super) clip_rect: Rect,
     pub(super) composer_outer_rect: Rect,
     pub(super) composer_inner_x_min: f32,
     pub(super) composer_inner_x_max: f32,
@@ -138,7 +138,7 @@ pub(super) fn show_conversation_composer(
         file_drop_hovered: input.file_drop_hovered,
         send_click_blocked: panel.stop_guard().is_send_button_disabled(input.now),
         enter_submit_blocked: panel.stop_guard().is_enter_submit_blocked(input.now),
-        panel_height: Some(input.body_rect.height()),
+        panel_height: Some(input.planned_layout.panel_height),
         frame_layout: Some(input.planned_layout),
         field_text: input.field_text,
         attachment_thumbs: input.attachment_thumbs,
@@ -156,13 +156,21 @@ pub(super) fn show_conversation_composer(
         ),
     );
 
+    // Keep a partially covered action row from leaving a clickable edge of Send or Stop.
+    let mut clip_rect = input.clip_rect;
+    if clip_rect.top() > composer_inner_rect.top()
+        && composer_inner_rect.bottom() - clip_rect.top() < input.planned_layout.frame_chrome_height
+    {
+        clip_rect.min.y = clip_rect.max.y;
+    }
+
     let composer_output = ui
         .scope_builder(
             UiBuilder::new()
                 .max_rect(composer_inner_rect)
                 .layout(Layout::top_down(Align::Min)),
             |ui| {
-                ui.set_clip_rect(ui.clip_rect().intersect(input.body_rect));
+                ui.shrink_clip_rect(clip_rect);
                 conversation_composer::show(ui, composer, &composer_props)
             },
         )
@@ -183,7 +191,7 @@ pub(super) fn show_conversation_composer(
     if let Some(actual_rect) = composer_output.drop_rect {
         let actual_reserved = clamp_reserved_composer_height(
             actual_rect.height() + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN,
-            input.body_rect.height(),
+            input.planned_layout.panel_height,
         );
         if composer.should_request_reservation_settle_repaint(input.reserved_h, actual_reserved) {
             ui.ctx().request_repaint();
