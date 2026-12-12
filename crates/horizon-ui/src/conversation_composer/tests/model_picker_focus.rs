@@ -181,6 +181,7 @@ impl PanelHarness {
                                     composer_width: body.width() - 24.0,
                                     file_drop_hovered: props.file_drop_hovered,
                                     field_text: props.field_text,
+                                    outer_margin: 0.0,
                                 },
                             );
                             let reserved_h =

@@ -37,13 +37,18 @@ mod input;
 mod key_dispatch;
 mod model_picker;
 mod paint;
+mod popup_place;
 mod prompt_card;
 mod prompt_plan;
 mod question_option;
 mod recovery;
+mod short_panel;
 mod slash_popup;
+mod space_order;
 #[cfg(test)]
 mod tests;
+mod tray_line;
+mod tray_popup;
 
 use egui::{Id, Margin, Rect, Ui};
 use horizon_conversation::{
@@ -114,6 +119,16 @@ pub struct ComposerWidgetState {
     wants_initial_focus: bool,
     last_text_edit_id: Option<Id>,
     last_drop_rect: Option<Rect>,
+    /// The person asked to open the tiles from the tray line or the count.
+    tray_open_request: bool,
+    /// Form of the tray in the last plan.
+    tray_mode: space_order::TrayMode,
+    /// The tray line or the count: the control that the popup opens from.
+    tray_anchor_rect: Option<Rect>,
+    #[cfg(test)]
+    last_tray_popup_screen_rect: Option<Rect>,
+    #[cfg(test)]
+    last_tray_count_screen_rect: Option<Rect>,
     last_action_row_rect: Option<Rect>,
     last_stop_button_rect: Option<Rect>,
     last_send_button_rect: Option<Rect>,
@@ -160,6 +175,13 @@ impl ComposerWidgetState {
             wants_initial_focus: true,
             last_text_edit_id: None,
             last_drop_rect: None,
+            tray_open_request: false,
+            tray_mode: space_order::TrayMode::Empty,
+            tray_anchor_rect: None,
+            #[cfg(test)]
+            last_tray_popup_screen_rect: None,
+            #[cfg(test)]
+            last_tray_count_screen_rect: None,
             last_action_row_rect: None,
             last_stop_button_rect: None,
             last_send_button_rect: None,
@@ -189,6 +211,18 @@ impl ComposerWidgetState {
     #[must_use]
     pub fn submit_error(&self) -> Option<&str> {
         self.submit_error.as_ref().map(|err| err.message.as_str())
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn last_tray_popup_screen_rect(&self) -> Option<Rect> {
+        self.last_tray_popup_screen_rect
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn last_tray_count_screen_rect(&self) -> Option<Rect> {
+        self.last_tray_count_screen_rect
     }
 
     #[cfg(test)]
@@ -683,6 +717,14 @@ pub struct ComposerOutput {
     pub(crate) attachment_remove_rects: Vec<Option<Rect>>,
 }
 
+/// True while the slash command popup must stay closed.
+fn slash_popup_blocked(state: &ComposerWidgetState, props: &ComposerProps<'_>, panel_state: PanelAgentState) -> bool {
+    !props.slash_popup_allowed
+        || !panel_state.allows_slash_popup()
+        || props.model_change_pending
+        || state.model_picker.is_open()
+}
+
 /// Render the conversation composer and collect [`ComposerAction`]s.
 pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<'_>) -> ComposerOutput {
     let mut output = ComposerOutput::default();
@@ -715,14 +757,13 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
         effective_selection,
         &mut output.actions,
     );
-    let slash_blocked = !props.slash_popup_allowed
-        || !panel_state.allows_slash_popup()
-        || props.model_change_pending
-        || state.model_picker.is_open();
+    let slash_blocked = slash_popup_blocked(state, props, panel_state);
     state
         .slash
         .sync_commands(props.agent_kind, &state.draft.text, slash_blocked);
 
+    let tray_keys = tray_popup::tray_popup_keys(ui.ctx(), text_edit_id, props.active && !picker_was_open, enabled);
+    tray_popup::close_tray_popup_on_escape(ui.ctx(), state, text_edit_id, tray_keys);
     let was_focused = ui.memory(|mem| mem.has_focus(text_edit_id));
     dispatch_composer_frame_keys(
         ui,
@@ -780,6 +821,7 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
         enabled,
         &mut output.actions,
     );
+    tray_popup::show_tray_popup(ui, state, props, text_edit_id, enabled, &mut output);
     let input_mutated =
         output.user_edited_text || output.focus_released || slash_accepted || !output.actions.is_empty();
     settle_composer_height_after_frame(ui, state, &frame_layout, input_mutated);

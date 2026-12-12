@@ -422,13 +422,12 @@ pub(super) fn show_conversation_body(
             composer_width: composer_inner_x_max - composer_inner_x_min,
             file_drop_hovered,
             field_text,
+            outer_margin: COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN,
         },
     );
     let reserved_h = clamp_reserved_composer_height(
         planned_layout.predicted_composer_height + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN,
         body_rect.height(),
-        field_text.line_height,
-        question.is_some() || permission_prompt.is_some(),
     );
     let split_y = (body_rect.max.y - reserved_h).max(body_rect.min.y);
 
