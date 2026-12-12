@@ -3,6 +3,7 @@ use horizon_conversation::{
     Node, Question, QuestionOption, QuestionReviewAnswer, QuestionTab, StatusLine, TokenClass, ToolCall,
 };
 
+use super::validate::divider_label;
 use crate::{
     ConversationBlock, ConversationBlockKind, ConversationCodeToken, ConversationEmbed, ConversationInline,
     ConversationListItem, ConversationNode, ConversationNodeKind, ConversationQuestion, ConversationQuestionOption,
@@ -102,11 +103,15 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
         BlockBody::Divider(label) => ConversationBlock {
             id: block.id.line(),
             kind: ConversationBlockKind::Agent as i32,
-            nodes: vec![node_from_model(&Node::Paragraph(vec![Inline {
-                text: label.clone(),
-                style: InlineStyle::ITALIC,
-                link: None,
-            }]))],
+            nodes: vec![ConversationNode {
+                kind: ConversationNodeKind::Paragraph as i32,
+                inlines: vec![ConversationInline {
+                    text: label.clone(),
+                    style_bits: u32::from(InlineStyle::ITALIC.bits()),
+                    link: None,
+                }],
+                ..Default::default()
+            }],
             tool_calls: Vec::new(),
             question: None,
             divider: true,
@@ -117,25 +122,23 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
 /// Convert a validated protobuf [`ConversationBlock`] into a model [`Block`].
 ///
 /// # Errors
-/// Returns [`ProtocolValidationError`] if any enum discriminant, nesting depth, or required submessage is invalid.
+/// Returns [`ProtocolValidationError`] if any enum discriminant, nesting depth, divider, or required submessage is invalid.
 pub fn conversation_block_to_model(pb: &ConversationBlock) -> Result<Block, ProtocolValidationError> {
     let kind = ConversationBlockKind::try_from(pb.kind).unwrap_or(ConversationBlockKind::Unspecified);
     let body = match kind {
+        _ if pb.divider => BlockBody::Divider(divider_label(pb)?.to_owned()),
         ConversationBlockKind::Person => BlockBody::Person(
             pb.nodes
                 .iter()
                 .map(|node| node_to_model(node, 0))
                 .collect::<Result<Vec<_>, _>>()?,
         ),
-        ConversationBlockKind::Agent => match divider_label(pb) {
-            Some(label) => BlockBody::Divider(label),
-            None => BlockBody::Agent(
-                pb.nodes
-                    .iter()
-                    .map(|node| node_to_model(node, 0))
-                    .collect::<Result<Vec<_>, _>>()?,
-            ),
-        },
+        ConversationBlockKind::Agent => BlockBody::Agent(
+            pb.nodes
+                .iter()
+                .map(|node| node_to_model(node, 0))
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
         ConversationBlockKind::ToolRun => BlockBody::ToolRun(
             pb.tool_calls
                 .iter()
@@ -164,25 +167,26 @@ pub fn conversation_block_to_model(pb: &ConversationBlock) -> Result<Block, Prot
 /// Convert an owned validated protobuf [`ConversationBlock`] into a model [`Block`] without cloning strings.
 ///
 /// # Errors
-/// Returns [`ProtocolValidationError`] if any enum discriminant, nesting depth, or required submessage is invalid.
-pub fn conversation_block_into_model(pb: ConversationBlock) -> Result<Block, ProtocolValidationError> {
+/// Returns [`ProtocolValidationError`] if any enum discriminant, nesting depth, divider, or required submessage is invalid.
+pub fn conversation_block_into_model(mut pb: ConversationBlock) -> Result<Block, ProtocolValidationError> {
     let kind = ConversationBlockKind::try_from(pb.kind).unwrap_or(ConversationBlockKind::Unspecified);
     let body = match kind {
+        _ if pb.divider => {
+            divider_label(&pb)?;
+            BlockBody::Divider(std::mem::take(&mut pb.nodes[0].inlines[0].text))
+        }
         ConversationBlockKind::Person => BlockBody::Person(
             pb.nodes
                 .into_iter()
                 .map(|node| node_into_model(node, 0))
                 .collect::<Result<Vec<_>, _>>()?,
         ),
-        ConversationBlockKind::Agent => match divider_label(&pb) {
-            Some(label) => BlockBody::Divider(label),
-            None => BlockBody::Agent(
-                pb.nodes
-                    .into_iter()
-                    .map(|node| node_into_model(node, 0))
-                    .collect::<Result<Vec<_>, _>>()?,
-            ),
-        },
+        ConversationBlockKind::Agent => BlockBody::Agent(
+            pb.nodes
+                .into_iter()
+                .map(|node| node_into_model(node, 0))
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
         ConversationBlockKind::ToolRun => BlockBody::ToolRun(
             pb.tool_calls
                 .into_iter()
@@ -203,18 +207,6 @@ pub fn conversation_block_into_model(pb: ConversationBlock) -> Result<Block, Pro
         id: BlockId::new(pb.id),
         body,
     })
-}
-
-/// `true` when `nodes` is the one paragraph that a divider block holds on the wire.
-pub(crate) fn is_divider_shape(nodes: &[ConversationNode]) -> bool {
-    matches!(nodes, [node] if node.kind == ConversationNodeKind::Paragraph as i32)
-}
-
-/// The label of a block that the home marked as a divider. A peer that does not know the mark
-/// reads the same block as an agent paragraph, so the mark never changes the nodes.
-fn divider_label(pb: &ConversationBlock) -> Option<String> {
-    (pb.divider && is_divider_shape(&pb.nodes))
-        .then(|| pb.nodes[0].inlines.iter().map(|inline| inline.text.as_str()).collect())
 }
 
 fn node_from_model(node: &Node) -> ConversationNode {

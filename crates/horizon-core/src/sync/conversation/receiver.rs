@@ -178,11 +178,8 @@ impl RemoteConversationState {
 
     /// Whether the home said, with the last tail, that no history is above that tail.
     ///
-    /// The home says this while its tail holds the divider of a `/clear`, and when no kept row
-    /// is above the tail. The divider itself has no form on the wire that this side can
-    /// identify, so the statement of the home is the fact that ends the older history here: an
-    /// open request asks for lines that the home does not serve, and no older page is kept or
-    /// accepted.
+    /// The home reports this at a `/clear` and when it has no earlier rows. An older home or
+    /// hub can omit the divider flag, so the history extent alone governs page retention.
     #[must_use]
     pub const fn tail_ends_history(&self) -> bool {
         !self.tail_has_more_above

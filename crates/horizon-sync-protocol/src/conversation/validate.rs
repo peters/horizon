@@ -3,7 +3,6 @@ use std::collections::HashSet;
 use horizon_conversation::{DocumentLimits, InlineStyle, is_allowed_link_target, is_valid_embed_path_syntax};
 use prost::Message as _;
 
-use super::convert::is_divider_shape;
 use super::{MAX_CONVERSATION_FULL_BYTES, MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES};
 use crate::{
     ConversationBlock, ConversationBlockKind, ConversationCodeToken, ConversationDelta, ConversationEmbed,
@@ -307,6 +306,38 @@ fn sanitize_blocks(blocks: &mut [ConversationBlock], field: &'static str) -> VRe
     Ok(total_embeds)
 }
 
+/// A marked block must also be a complete fallback paragraph for older peers.
+/// Check the model's smaller label limit before a full, delta or page can use it.
+pub(super) fn divider_label(block: &ConversationBlock) -> VResult<&str> {
+    let invalid = VErr::InvalidPayload("conversation_block.divider");
+    let [node] = block.nodes.as_slice() else {
+        return Err(invalid);
+    };
+    let [inline] = node.inlines.as_slice() else {
+        return Err(invalid);
+    };
+    ensure(
+        block.kind == ConversationBlockKind::Agent as i32
+            && block.tool_calls.is_empty()
+            && block.question.is_none()
+            && node.kind == ConversationNodeKind::Paragraph as i32
+            && !has_unused_fields_for(node, ConversationNodeKind::Paragraph)
+            && inline.style_bits == u32::from(InlineStyle::ITALIC.bits())
+            && inline.link.is_none(),
+        invalid,
+    )?;
+    let label = inline.text.as_str();
+    check_bytes(label, DocumentLimits::MAX_STATUS_BYTES, "divider.label")?;
+    ensure(
+        !label.trim().is_empty()
+            && !label
+                .chars()
+                .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')),
+        VErr::InvalidPayload("divider.label"),
+    )?;
+    Ok(label)
+}
+
 pub(crate) fn sanitize_block(block: &mut ConversationBlock) -> VResult<usize> {
     let kind = ConversationBlockKind::try_from(block.kind).unwrap_or(ConversationBlockKind::Unspecified);
     match kind {
@@ -315,12 +346,11 @@ pub(crate) fn sanitize_block(block: &mut ConversationBlock) -> VResult<usize> {
                 block.tool_calls.is_empty() && block.question.is_none(),
                 VErr::InvalidPayload("conversation_block.unused_fields"),
             )?;
-            ensure(
-                !block.divider || (kind == ConversationBlockKind::Agent && is_divider_shape(&block.nodes)),
-                VErr::InvalidPayload("conversation_block.divider"),
-            )?;
             let mut block_embeds = 0usize;
             sanitize_nodes(&mut block.nodes, 0, &mut block_embeds)?;
+            if block.divider {
+                divider_label(block)?;
+            }
             Ok(block_embeds)
         }
         ConversationBlockKind::ToolRun => {

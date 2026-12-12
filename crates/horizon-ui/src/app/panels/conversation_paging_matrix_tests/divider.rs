@@ -1,0 +1,110 @@
+//! The same words can arrive as an answer and then as a marked session boundary.
+
+use std::time::{Duration, Instant};
+
+use horizon_core::sync::RemoteConversationStatus;
+
+use super::{configure_fonts, raw_input, setup_away_with_replay, step_panels_only, text_shapes};
+
+#[test]
+fn sync_conversation_divider_renders_on_a_mirrored_panel() {
+    let mut fx = setup_away_with_replay(
+        "❯ Repeat the label\r\n\r\n● Conversation cleared\r\n\r\n"
+            .as_bytes()
+            .to_vec(),
+    );
+    fx.app.board.panel_mut(fx.mirror_id).expect("panel").layout.size = [1180.0, 620.0];
+    let before = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+    let texts = text_shapes(&before);
+    let answer = texts
+        .iter()
+        .find(|t| t.galley.text() == "Conversation cleared")
+        .expect("ordinary answer");
+    let column = fx.app.panel_render_caches.conversation_views[&fx.mirror_id]
+        .last_layout()
+        .column_rect
+        .expect("column");
+    assert!((answer.pos.x - column.left()).abs() < 1.0);
+
+    // The colored banner and muted command identify a real clear in the middle of a transcript.
+    fx.src_term.write_input(
+        concat!(
+            "\x1b[38;5;209m ▐▛███▛█   Claude Code v2.1.99\r\n",
+            "▝▜██████▀  Opus 5.5 · Claude Max\r\n",
+            " ▝▝   ▝▝   Orchard\x1b[0m\r\n\r\n",
+            "\x1b[38;5;250m❯ /clear\x1b[0m\r\n\r\n❯ Check\r\n\r\n● Ready\r\n",
+        )
+        .as_bytes(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let after = loop {
+        let out = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+        if text_shapes(&out).iter().any(|t| t.galley.text() == "Ready") {
+            break out;
+        }
+        assert!(Instant::now() < deadline, "wait for the new answer on the mirror");
+        std::thread::sleep(Duration::from_millis(15));
+    };
+    let snap = fx
+        .app
+        .sync
+        .subscriber()
+        .expect("subscriber")
+        .remote_conversation("home-paging", "p-mirror-1")
+        .expect("mirror");
+    let RemoteConversationStatus::Document(doc) = snap.status else {
+        panic!("missing document");
+    };
+    assert!(doc.has_clear_divider());
+    assert!(!snap.has_more_above);
+
+    let texts = text_shapes(&after);
+    let labels: Vec<_> = texts
+        .iter()
+        .filter(|t| t.galley.text() == "Conversation cleared")
+        .collect();
+    assert_eq!(labels.len(), 1);
+    let label = labels[0];
+    let center = label.pos.x + label.galley.size().x * 0.5;
+    assert!(
+        (center - column.center().x).abs() < 1.0,
+        "divider at {center}, column {column:?}"
+    );
+    assert!(label.galley.job.sections.iter().all(|s| !s.format.italics));
+    assert!(texts.iter().any(|t| t.galley.text() == "Turns"));
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.pos.x < column.left() && t.galley.text() == "Check")
+    );
+    assert!(!texts.iter().any(|t| t.galley.text().contains("Repeat the label")));
+}
+
+#[test]
+fn sync_conversation_divider_keeps_a_long_label_in_its_row() {
+    use crate::conversation_view::{ConversationView, ConversationViewOptions};
+    use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocumentBuilder, DocumentLimits};
+
+    let label = "W".repeat(DocumentLimits::MAX_STATUS_BYTES);
+    let mut document = ConversationDocumentBuilder::new(1);
+    document
+        .push_block(Block {
+            id: BlockId::new(1),
+            body: BlockBody::Divider(label.clone()),
+        })
+        .expect("maximum valid label");
+    let doc = document.build();
+    let ctx = egui::Context::default();
+    ctx.set_fonts(configure_fonts());
+    let mut view = ConversationView::new(1);
+    let mut output = ctx.run_ui(raw_input([320.0, 480.0], None), |ui| {
+        let _ = view.show(ui, &doc, ConversationViewOptions::default());
+    });
+    output.textures_delta.clear();
+    let text = text_shapes(&output)
+        .into_iter()
+        .find(|t| t.galley.text() == label)
+        .expect("complete label");
+    assert_eq!(text.galley.rows.len(), 1);
+    assert!(text.galley.elided);
+}

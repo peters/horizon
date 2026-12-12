@@ -23,6 +23,7 @@ use super::question::render_question_card;
 use super::style::{ConversationMetrics, MAX_RENDER_DEPTH, muted_text};
 use super::table::render_table;
 use super::tool_run::render_tool_run;
+use super::why_strip::single_line_elide_job;
 use super::{ConversationAction, EmbedPainter};
 
 /// Minimum content wrap width (logical points) shared across person bubbles,
@@ -156,17 +157,7 @@ fn render_divider(ui: &mut Ui, label: &str, ctx: &mut BlockRenderCtx<'_, '_, '_>
     let gap = 10.0 * ctx.metrics.zoom;
     let max_label_width = (ctx.column_width - gap * 2.0 - 24.0 * ctx.metrics.zoom).max(40.0);
     let cached = ctx.pool.next_or_layout(ui, || {
-        let mut job = egui::text::LayoutJob::default();
-        job.wrap.max_width = max_label_width;
-        job.append(
-            label,
-            0.0,
-            egui::TextFormat {
-                font_id: font.clone(),
-                color: label_color,
-                ..Default::default()
-            },
-        );
+        let job = single_line_elide_job(label, max_label_width, &font, label_color);
         (job, Vec::new())
     });
     let galley_size = cached.galley.size();
