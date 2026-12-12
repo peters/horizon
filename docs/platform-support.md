@@ -100,11 +100,22 @@ through `$SHELL -ic` (`crates/horizon-core/src/panel/spawn.rs`).
 | Release binary (note 1) | x64 | arm64 and x64 |
 | Homebrew | x64 | Yes |
 | Code signing and notarization in the release | n/a | No (note 2) |
+| Text in Latin, Greek, Cyrillic, Chinese, Japanese and Korean | Yes | Yes |
+| Text in Hebrew, Arabic and other right-to-left scripts | No (note 3) | No (note 3) |
+| Emoji | Partial (note 3) | Partial (note 3) |
 
 1. The release assets and the Homebrew tap come from the release workflow. See
    [the release flow](release-flow.md).
 2. The release workflow and the packaging scripts have no signing or
    notarization step.
+3. Horizon draws text with its bundled fonts only, on each platform: Inter,
+   JetBrains Mono, Noto Sans CJK SC and Noto Sans Symbols 2. See
+   [the font families](design/guidelines.md#families). These fonts have no
+   Hebrew or Arabic letters and no color emoji, and Horizon does not shape
+   right-to-left text. A character that the fonts do not have shows as an
+   empty box, in the Terminal view and in the Conversation view. Most emoji
+   show as empty boxes. An emoji that Noto Sans Symbols 2 has shows as a
+   symbol in one color.
 
 ## Agent skills
 

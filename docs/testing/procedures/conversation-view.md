@@ -538,6 +538,13 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   **Light** under **Theme**, click **Save**, and close **Settings**. Switch
   back to **Dark** the same way. Result: each conversation line in each visible
   panel stays readable after each switch, with no wrong or missing glyphs.
+  Known limit: use text that the bundled fonts have for this step (Latin,
+  Greek, Cyrillic, Chinese, Japanese or Korean). Hebrew letters, Arabic
+  letters and most emoji show as empty boxes in the two views and at each
+  text size, because the bundled fonts do not have them and Horizon does not
+  shape right-to-left text. This is not a failure of the step. See
+  [the platform support](../../platform-support.md#panels-and-the-board),
+  note 3.
 - **CV-66** Do the checks of the why summary. Run
   `cargo nextest run --locked -p horizon-conversation -- why lane`,
   `cargo nextest run --locked -p horizon-conversation --test lane_reader`, and
