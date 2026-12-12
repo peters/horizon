@@ -25,7 +25,7 @@ use crate::embeds;
 use crate::markdown::parse::truncate_utf8;
 use crate::model::{
     AgentKind, AssetRef, Block, BlockBody, BlockId, ConversationDocument, ConversationDocumentBuilder, DocumentLimits,
-    Embed, Node, PermissionPrompt, StatusLine, ToolCall,
+    Embed, Node, PERSON_SHELL_TOOL_NAME, PermissionPrompt, StatusLine, ToolCall,
 };
 use crate::reader::layout::CODE_MARK;
 use crate::reader::{
@@ -323,7 +323,7 @@ fn convert_blocks_with_sent_files(kind: AgentKind, raw: &RawDocument) -> Convert
                 let first_id = raw_block.id;
                 let (calls, last_tool_id) = collect_tool_run(&raw.blocks, &mut idx);
                 if !calls.is_empty() {
-                    let tool_embeds = collect_tool_run_embeds(&calls, &mut out.remaining_doc_embeds);
+                    let tool_embeds = collect_tool_run_embeds(kind, &calls, &mut out.remaining_doc_embeds);
                     let _ = out.push_block(first_id, BlockBody::ToolRun(calls));
                     if !tool_embeds.is_empty() {
                         let embed_nodes = tool_embeds.into_iter().map(Node::Embed).collect();
@@ -402,7 +402,7 @@ fn strip_code_mark(line: &str) -> String {
     line.chars().filter(|&ch| ch != CODE_MARK).collect()
 }
 
-fn collect_tool_run_embeds(calls: &[ToolCall], remaining_doc_embeds: &mut usize) -> Vec<Embed> {
+fn collect_tool_run_embeds(kind: AgentKind, calls: &[ToolCall], remaining_doc_embeds: &mut usize) -> Vec<Embed> {
     let block_budget = (*remaining_doc_embeds).min(DocumentLimits::MAX_EMBEDS_PER_BLOCK);
     if block_budget == 0 {
         return Vec::new();
@@ -412,6 +412,10 @@ fn collect_tool_run_embeds(calls: &[ToolCall], remaining_doc_embeds: &mut usize)
     for call in calls {
         if out.len() >= block_budget {
             break;
+        }
+        // Image paths in the person's shell session do not belong to an agent reply.
+        if kind == AgentKind::Claude && call.name == PERSON_SHELL_TOOL_NAME {
+            continue;
         }
         for embed in embeds::find_embeds_in_tool_call(call, block_budget - out.len()) {
             if seen.insert(embed.asset.as_str().to_owned()) {

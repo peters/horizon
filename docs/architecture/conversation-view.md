@@ -379,8 +379,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   repeat one local command echo on the next row, put an echo directly below
   tool output, or leave a stale status footer below an echo and its result. The
   reader hides each of these echoes with its proved result row and updates the
-  model chip from that row. Where the result row is not proved, the echo stays
-  visible, as before this rule. `tests/claude_real_recordings.rs` reads 433
+  model chip from that row. A bare overlay echo without a proved result
+  stays visible. `tests/claude_real_recordings.rs` reads 433
   snapshots of real Claude Code sessions and fails if the reader shows a person
   turn that the earlier reader did not show. It parses both multi-question tab
   bars with check boxes and single-question `Ask · <topic>` headers (including
@@ -447,6 +447,27 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   blocking state and returns to `WaitingForInput`, any state-blocking composer
   refusal clears automatically. While the Conversation view is active, Horizon
   hides the legacy terminal bottom prompt bar so no second reply bar shows.
+- **Local actions in Claude Code (`CONV-114`).** A local action does not
+  ask the agent a question. A person block for that action would add a
+  false turn to the outline. The reader hides `❯ /rename <name>` and
+  `❯ /remote-control` with the result directly below and its continuations
+  at an indent of five spaces or more. The exact `❯ /remote-control` echo
+  can occur alone. Other slash prompts can ask the model for a reply.
+  The reader does not use the absence of a reply as proof of a local action.
+
+  A column-zero `! <command>` with a result directly below starts one
+  `Shell (you)` call. The name identifies who ran the command. The normal
+  tool preview keeps the output with the command, also after another tool.
+  A picture name in a shell command or its output stays in the call.
+  It gives no evidence that the agent sent a picture. A subsequent reply
+  marker starts a new agent block.
+
+  In a styled recording, these echoes start on the prompt band. The
+  `❯` has the normal prompt color and the `!` has an accent color.
+  The result starts with the muted `⎿` at column two. In a plain recording,
+  the reader requires the same columns and the two spaces after `⎿`.
+  A plain rename also needs a confirmation with the same name.
+  The reader leaves indented examples and fenced code outside this rule.
 - **A proved Codex question form shows one time (`CONV-119`).** A trailing
   prompt that the reader does not recognize shows in the fallback card, and
   its lines also stay in the reply, because the reader finds such a prompt
@@ -1949,6 +1970,10 @@ The feature has three levels of checks. Each requirement in
    (`model_change_notice_alone_does_not_start_a_conversation`,
    `model_change_notice_before_the_first_turn_is_not_a_reply`,
    `model_change_notice_after_a_turn_stays_in_the_transcript`).
+   In `tests/claude_local_actions.rs`, local controls give no turn or tool.
+   The shell call owns its output. The replies on each side keep their
+   text. A custom slash prompt stays a person message, and an exclamation
+   mark in prose gives no shell call. See `CV-119` for the panel check.
    A Codex startup tip, interruption row, compaction row and review row give
    no reply block, at each streamed update also, and the same words in a
    reply or a code block stay as text (`tests/codex_program_rows.rs`,

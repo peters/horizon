@@ -380,6 +380,42 @@ that names the design.
      Result: the away device shows the same prompts and replies. No reply
      holds a row of the program.
 
+- **CV-119** Check local actions in Claude Code (`CONV-114`).
+  1. Run the reader tests.
+
+     ```sh
+     cargo nextest run --locked -p horizon-conversation --test claude_local_actions
+     ```
+
+     Result: All tests pass. A custom slash prompt stays visible. A quoted example gives no shell call.
+  2. Open a wide Claude Code panel with a stand-in program that prints these rows and waits.
+
+     ```text
+     ❯ /rename Notes
+       ⎿  Session renamed to Notes
+
+     ❯ /remote-control
+
+     ❯ Check
+
+     ● Ready
+
+     ! echo hello
+       ⎿  hello
+
+     ● Done
+     ```
+
+     Result: The **Turns** list and **WHY** show only `Check`. The replies are `Ready` and `Done`.
+  3. Open the tool run between the replies.
+     Result: One `Shell (you)` call shows `echo hello` and the output `hello`. No unnamed call appears.
+  4. Select **Terminal**.
+     Result: The terminal still shows both control commands, the shell command and their output.
+  5. Select **Conversation**.
+     Result: The panel shows the same turn and the same tool run as before.
+  6. Open the same panel on an away device.
+     Result: The away device shows the same turn, both replies, and the same `Shell (you)` call.
+
 ### 6.3 Drawing
 
 You can run the standalone gallery before full panel integration:

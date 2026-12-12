@@ -9,6 +9,7 @@
 
 pub(super) mod banners;
 pub(super) mod dedup;
+mod local_actions;
 mod local_command_wrap;
 pub(super) mod local_commands;
 pub(super) mod notices;

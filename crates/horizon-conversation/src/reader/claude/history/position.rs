@@ -62,6 +62,10 @@
 //!     not tool output. Fences never open here, so truncated tool
 //!     output showing an opening fence or `… +N lines` ends cleanly at the next
 //!     boundary.
+//! - **`LocalControl`** covers a proved local control and its immediate
+//!   result rows. The next row starts at a turn boundary.
+//! - **`ShellCommand`** covers a proved command from the person's shell.
+//!   Its result and continuation rows open the tool region.
 //! - **`PersonMessage`**
 //!   - *Opens*: col-0 non-local-command `❯ <prompt>` (requiring the recorded
 //!     prompt band when ANSI styling is present).
@@ -82,6 +86,7 @@ use super::banners::{
     FencedBannerOverride, MAX_FENCED_BANNER_CLOSE_LOOKAHEAD, PartialBannerMatch, check_fenced_redrawn_claude_banner,
     check_proved_partial_claude_banner, closes_active_fence, is_proved_claude_banner_header,
 };
+use super::local_actions::{LocalAction, is_control_echo, local_action_at};
 use super::local_commands::{
     CLAUDE_LOCAL_HOOK_PREFIX, has_proved_muted_hook_glyph, is_inside_claude_agent_turn,
     is_proved_claude_person_prompt_line,
@@ -104,6 +109,10 @@ pub(crate) enum ClaudeLinePosition {
     /// Under a tool header (`● ToolName(...)` or collapsed tool summary) or
     /// inside a tool result (`  ⎿ ...`) and its continuations.
     ToolCallOrResult,
+    /// A local control and its result, with no model or effort effect.
+    LocalControl,
+    /// The person's shell command. Its output belongs to the tool region.
+    ShellCommand,
     /// Inside a person message (`❯ <prompt>`) and its continuation lines.
     PersonMessage,
 }
@@ -159,7 +168,8 @@ impl ClaudeLinePositions {
         let mut in_fence: Option<(char, usize)> = None;
         let mut active = ActiveRegion::LeadingPreamble;
 
-        for idx in 0..len {
+        while positions.len() < len {
+            let idx = positions.len();
             let plain = &plain_slice[idx];
             let term = &terminal_slice[idx];
             let trimmed = trim_spaces(plain);
@@ -213,21 +223,34 @@ impl ClaudeLinePositions {
                     positions.push(ClaudeLinePosition::CodeFence);
                     continue;
                 }
-            } else if active == ActiveRegion::AgentProse {
-                // Fences open only inside AgentProse (never inside
-                // ToolCallOrResult, PersonMessage, LeadingPreamble, or
-                // TurnBoundary) and never on a wrapped prose continuation row.
-                if !wrap.is_wrapped(idx) {
-                    update_fence(&mut in_fence, trimmed);
-                }
-                if in_fence.is_some() {
-                    fences.push((idx, None));
-                    positions.push(ClaudeLinePosition::CodeFence);
-                    continue;
-                }
             }
 
-            let pos = classify_non_fence_line(plain_slice, terminal_slice, idx, len, any_ansi, &mut active);
+            match local_action_at(&plain_slice[..len], terminal_slice, idx, any_ansi) {
+                Some(LocalAction::Control { end }) => {
+                    positions.resize(end, ClaudeLinePosition::LocalControl);
+                    active = ActiveRegion::TurnBoundary;
+                    continue;
+                }
+                Some(LocalAction::Shell) => {
+                    positions.push(ClaudeLinePosition::ShellCommand);
+                    active = ActiveRegion::ToolCallOrResult;
+                    continue;
+                }
+                None => {}
+            }
+            let mut pos = classify_non_fence_line(plain_slice, terminal_slice, idx, len, any_ansi, &mut active);
+            // Fences can open on the reply marker itself or a later prose row,
+            // but never on a soft wrap. Keep the marker as the start of the reply.
+            if pos == ClaudeLinePosition::AgentProse && !wrap.is_wrapped(idx) {
+                let reply = plain.strip_prefix("● ").or_else(|| plain.strip_prefix("⏺ "));
+                update_fence(&mut in_fence, trim_spaces(reply.unwrap_or(plain)));
+                if in_fence.is_some() {
+                    fences.push((idx, None));
+                    if reply.is_none() {
+                        pos = ClaudeLinePosition::CodeFence;
+                    }
+                }
+            }
             positions.push(pos);
         }
 
@@ -406,7 +429,7 @@ fn is_unconditional_fence_end_boundary(plain: &str, term: &TerminalLine, any_ans
     if let Some(rest) = plain.strip_prefix("● ").or_else(|| plain.strip_prefix("⏺ ")) {
         return parse_tool_call(rest).is_some() || !trim_spaces(rest).is_empty();
     }
-    if starts_with_col0_prompt(plain) && !is_local_or_session_command(plain) {
+    if starts_with_col0_prompt(plain) && !is_local_or_session_command(plain) && !is_control_echo(plain) {
         return !any_ansi || is_proved_claude_person_prompt_line(plain, term);
     }
     false
