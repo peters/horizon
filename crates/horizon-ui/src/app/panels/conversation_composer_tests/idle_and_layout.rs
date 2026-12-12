@@ -663,7 +663,10 @@ fn scrolled_up_conversation_does_not_jump_when_question_card_opens() {
     );
 }
 
-fn spawn_focus_logging_panel(app: &mut HorizonApp, temp: &tempfile::TempDir) -> (PanelId, std::path::PathBuf) {
+pub(super) fn spawn_focus_logging_panel(
+    app: &mut HorizonApp,
+    temp: &tempfile::TempDir,
+) -> (PanelId, std::path::PathBuf) {
     let transcript_path = temp.path().join("transcript.bin");
     let log_path = temp.path().join("pty-focus.bin");
     let mut transcript = Vec::from(IDLE_CLAUDE_TRANSCRIPT);
@@ -711,7 +714,7 @@ fn spawn_focus_logging_panel(app: &mut HorizonApp, temp: &tempfile::TempDir) -> 
     (panel_id, log_path)
 }
 
-fn wait_for_log_growth(log_path: &std::path::Path, prev_len: usize) -> Vec<u8> {
+pub(super) fn wait_for_log_growth(log_path: &std::path::Path, prev_len: usize) -> Vec<u8> {
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         let bytes = std::fs::read(log_path).unwrap_or_default();
