@@ -15,11 +15,13 @@ use super::find::{FindPaint, ScrollbarFindMarks, paint_scrollbar_find_marks};
 use super::frame;
 use super::inline::GalleyPool;
 use super::style::{ConversationMetrics, muted_text};
+use super::top_status::{TopStatus, TopStatusInput, top_status};
 use super::virtual_list::ScrollAnchor;
 use super::{CachedStatusGalley, ConversationAction, ConversationView, ConversationViewOptions, EmbedPainter};
 
 /// Plain static loading indicator painted inside the unloaded top reserve.
-pub(super) const LOADING_EARLIER_LABEL: &str = "Loading earlier messages…";
+#[cfg(test)]
+pub(super) const LOADING_EARLIER_LABEL: &str = TopStatus::Loading.label();
 
 pub(super) struct ViewportRenderOutcome {
     pub(super) visible_count: usize,
@@ -275,7 +277,7 @@ impl ConversationView {
             ui.allocate_exact_size(Vec2::new(full_w, combined_top), Sense::hover());
         }
         let loading_row_rect =
-            paint_static_loading_row_if_visible(ui, loading_layout, metrics, &mut self.cached_loading_row);
+            self.paint_top_indicator_row(ui, loading_layout, metrics, options, doc.blocks.is_empty());
         #[cfg(not(test))]
         let _ = loading_row_rect;
 
@@ -359,7 +361,7 @@ impl ConversationView {
             ui.allocate_exact_size(Vec2::new(full_w, full_content_h), Sense::hover());
         }
         let loading_row_rect =
-            paint_static_loading_row_if_visible(ui, loading_layout, metrics, &mut self.cached_loading_row);
+            paint_static_loading_row_if_visible(ui, loading_layout, metrics, None, &mut self.cached_loading_row);
         #[cfg(not(test))]
         let _ = loading_row_rect;
         self.cache.trim_to_budget(frame);
@@ -370,6 +372,29 @@ impl ConversationView {
             #[cfg(test)]
             loading_row_rect,
         }
+    }
+
+    fn paint_top_indicator_row(
+        &mut self,
+        ui: &mut Ui,
+        loading_layout: LoadingRowLayout,
+        metrics: &ConversationMetrics,
+        options: ConversationViewOptions,
+        is_empty: bool,
+    ) -> Option<Rect> {
+        paint_static_loading_row_if_visible(
+            ui,
+            loading_layout,
+            metrics,
+            top_status(TopStatusInput {
+                paging_supported: options.history_paging_supported,
+                is_empty,
+                has_more_above: options.history.has_more_above,
+                loading_older: options.history.loading_older,
+                start: options.history_start,
+            }),
+            &mut self.cached_loading_row,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -451,22 +476,43 @@ impl ConversationView {
 }
 
 /// Paint the plain static loading indicator inside the visible slice of the
-/// top reserve without adding layout height, requesting repaints, or shaping
-/// text on steady frames.
+/// top reserve (or the row that [`top_status`] selects inside the top padding
+/// band when no older history can load) without adding layout height,
+/// requesting repaints, or shaping text on steady frames.
 fn paint_static_loading_row_if_visible(
     ui: &Ui,
     layout: LoadingRowLayout,
     metrics: &ConversationMetrics,
+    status: Option<TopStatus>,
     cached_loading_row: &mut Option<CachedStatusGalley>,
 ) -> Option<Rect> {
-    if layout.top_reserve <= 0.0 || layout.column_width <= 8.0 {
+    if layout.column_width <= 8.0 {
         return None;
     }
-    let reserve_screen_min_y =
-        f64::from(layout.content_origin_y) + f64::from(metrics.scroll_pad_top) + layout.subpixel_residual;
-    let reserve_screen_max_y = reserve_screen_min_y + f64::from(layout.top_reserve);
-    let vis_min_y = reserve_screen_min_y.max(f64::from(layout.scroll_rect_min_y));
-    let vis_max_y = reserve_screen_max_y.min(f64::from(layout.scroll_rect_min_y) + f64::from(layout.viewport_height));
+    let (label, font_size, band_min_y, band_max_y) = if layout.top_reserve > 0.0 {
+        let reserve_min_y =
+            f64::from(layout.content_origin_y) + f64::from(metrics.scroll_pad_top) + layout.subpixel_residual;
+        (
+            TopStatus::Loading.label(),
+            12.5 * metrics.zoom,
+            reserve_min_y,
+            reserve_min_y + f64::from(layout.top_reserve),
+        )
+    } else if let Some(status) = status.filter(|status| *status != TopStatus::Loading)
+        && metrics.scroll_pad_top >= 8.0
+    {
+        let pad_min_y = f64::from(layout.content_origin_y) + layout.subpixel_residual;
+        (
+            status.label(),
+            11.5 * metrics.zoom,
+            pad_min_y,
+            pad_min_y + f64::from(metrics.scroll_pad_top),
+        )
+    } else {
+        return None;
+    };
+    let vis_min_y = band_min_y.max(f64::from(layout.scroll_rect_min_y));
+    let vis_max_y = band_max_y.min(f64::from(layout.scroll_rect_min_y) + f64::from(layout.viewport_height));
     if vis_max_y - vis_min_y < 1.0 {
         return None;
     }
@@ -476,7 +522,7 @@ fn paint_static_loading_row_if_visible(
         pos2(layout.column_min_x, vis_min_y as f32),
         pos2(layout.column_min_x + layout.column_width, vis_max_y as f32),
     );
-    let font = FontId::proportional(12.5 * metrics.zoom);
+    let font = FontId::proportional(font_size);
     let color = muted_text(metrics.theme);
     let context = LayoutInputs::from_params(LayoutKeyParams {
         tag: TAG_LOADING_ROW,
@@ -496,15 +542,15 @@ fn paint_static_loading_row_if_visible(
     let galley = if let Some(cached) = cached_loading_row.as_ref()
         && cached.inputs.same_layout_context(&context)
         && cached.atlas_epoch == layout.atlas_epoch
-        && cached.text == LOADING_EARLIER_LABEL
+        && cached.text == label
     {
         std::sync::Arc::clone(&cached.galley)
     } else {
         let mut inputs = context;
-        inputs.content_hash = hash_tagged_str(TAG_LOADING_ROW, LOADING_EARLIER_LABEL);
+        inputs.content_hash = hash_tagged_str(TAG_LOADING_ROW, label);
         lookup_or_layout_status_galley(
             ui,
-            LOADING_EARLIER_LABEL,
+            label,
             layout.column_width,
             &font,
             color,
@@ -522,7 +568,7 @@ fn paint_static_loading_row_if_visible(
     ui.painter()
         .with_clip_rect(ui.clip_rect().intersect(vis_reserve_rect))
         .galley(text_pos, galley, color);
-    Some(text_rect)
+    (layout.top_reserve > 0.0).then_some(text_rect)
 }
 
 fn viewport_subpixel_residual(

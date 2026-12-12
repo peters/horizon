@@ -3,6 +3,7 @@ mod connection;
 mod conversation;
 mod conversation_file_client;
 mod conversation_files;
+mod conversation_history;
 mod conversation_pictures;
 mod dead_link;
 mod folder_list;

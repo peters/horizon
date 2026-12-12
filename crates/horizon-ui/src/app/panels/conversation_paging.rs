@@ -16,11 +16,12 @@ use std::sync::Arc;
 
 use egui::Ui;
 use horizon_conversation::{BlockId, ConversationDocument, LineRange, MAX_LOADED_HISTORY_PAGES};
+use horizon_core::sync::{RemoteConversationSnapshot, SyncSubscriber};
 use horizon_core::{ConversationWorker, HistoryGenerationChangeReason, PageRequestStatus, Panel};
 
 use crate::conversation_view::{
-    BlockAlign, ConversationView, ConversationViewOutput, HistoryExtentInput, PrefetchTarget, ReflowRestoreState,
-    ScrollToBlock,
+    BlockAlign, ConversationView, ConversationViewOutput, HistoryExtentInput, HistoryStart, PrefetchTarget,
+    ReflowRestoreState, ScrollToBlock,
 };
 
 /// Maximum bounded `request_page_containing` worker steps during one PTY
@@ -67,14 +68,36 @@ pub(super) fn select_local_conversation_doc(
     })
 }
 
-/// Build the per-frame [`HistoryExtentInput`] from one atomic source snapshot.
+/// Whether a panel's conversation source supports older-history paging.
 ///
-/// Remote/away sync panels return [`HistoryExtentInput::default`] because older
-/// history on away devices is outside S5.
+/// Local panels always support paging; away panels support paging only when the
+/// hub advertises `conversation-history-v1` and the home stamped non-zero
+/// `loaded_history_rows` (an older home leaves `loaded_history_rows == 0`).
 #[must_use]
-pub(super) fn history_extent_input(panel: &Panel, is_remote: bool) -> HistoryExtentInput {
+pub(super) fn history_paging_supported_for_panel(
+    is_remote: bool,
+    remote_history_supported: bool,
+    remote_snapshot: Option<&RemoteConversationSnapshot>,
+) -> bool {
+    !is_remote || (remote_history_supported && remote_snapshot.is_some_and(|s| s.loaded_history_rows > 0))
+}
+
+/// Build the per-frame [`HistoryExtentInput`] from one atomic source snapshot
+/// (local [`horizon_core::ConversationSource`] or synced away [`RemoteConversationSnapshot`]).
+#[must_use]
+pub(super) fn history_extent_input(
+    panel: &Panel,
+    remote_snapshot: Option<&RemoteConversationSnapshot>,
+    is_remote: bool,
+) -> HistoryExtentInput {
     if is_remote {
-        return HistoryExtentInput::default();
+        return remote_snapshot.map_or_else(HistoryExtentInput::default, |snap| HistoryExtentInput {
+            history_generation: snap.history_generation,
+            loaded_rows: snap.loaded_history_rows,
+            unloaded_older_rows: snap.unloaded_older_rows,
+            has_more_above: snap.has_more_above,
+            loading_older: snap.loading_older,
+        });
     }
     let source = panel.conversation();
     HistoryExtentInput {
@@ -86,8 +109,24 @@ pub(super) fn history_extent_input(panel: &Panel, is_remote: bool) -> HistoryExt
     }
 }
 
+/// What the source of the panel knows about the first loaded line.
+///
+/// A local panel proves the true start while its terminal kept each row. An
+/// away panel has no fact from the home that proves or disproves it.
+#[must_use]
+pub(super) fn history_start_for_panel(panel: &Panel, is_remote: bool) -> HistoryStart {
+    if is_remote {
+        HistoryStart::Unknown
+    } else if panel.conversation().history_start_is_kept() {
+        HistoryStart::Proven
+    } else {
+        HistoryStart::RowsDropped
+    }
+}
+
 /// Drive post-show paging actions: reflow restore, once-per-page older
-/// prefetch, released-gap reload, and far-page release at the live bottom.
+/// prefetch (local and synced away), released-gap reload, and far-page release
+/// at the live bottom.
 #[expect(
     clippy::too_many_arguments,
     reason = "adds pure hold_older_pages flag from find state without storing state in paging"
@@ -99,10 +138,19 @@ pub(super) fn drive_conversation_paging_post_show(
     view: &mut ConversationView,
     render_doc: &ConversationDocument,
     output: &ConversationViewOutput,
-    is_remote: bool,
+    remote_sync: Option<(&SyncSubscriber, &str, &str)>,
     hold_older_pages: bool,
 ) {
-    if is_remote {
+    if let Some((sub, node_id, remote_panel_id)) = remote_sync {
+        drive_remote_conversation_paging(
+            sub,
+            node_id,
+            remote_panel_id,
+            view,
+            render_doc,
+            output,
+            hold_older_pages,
+        );
         return;
     }
 
@@ -173,6 +221,46 @@ pub(super) fn drive_conversation_paging_post_show(
         && let Some(visible_range) = output.visible_line_range
     {
         let _ = panel.enforce_conversation_history_window(visible_range, MAX_LOADED_HISTORY_PAGES, worker);
+    }
+}
+
+fn drive_remote_conversation_paging(
+    sub: &SyncSubscriber,
+    node_id: &str,
+    remote_panel_id: &str,
+    view: &mut ConversationView,
+    render_doc: &ConversationDocument,
+    output: &ConversationViewOutput,
+    hold_older_pages: bool,
+) {
+    if !sub.hub_supports_conversation_history() {
+        return;
+    }
+    if output.is_at_bottom {
+        if !hold_older_pages && sub.release_older_conversation_pages(node_id, remote_panel_id) {
+            view.paging_state_mut().last_prefetch_attempt = None;
+        }
+        return;
+    }
+    if !output.request_older_history {
+        return;
+    }
+    let Some(snap) = sub.remote_conversation(node_id, remote_panel_id) else {
+        return;
+    };
+    if !snap.has_more_above || snap.loading_older {
+        return;
+    }
+    let oldest_loaded_line = render_doc.blocks.first().map(|b| b.id.line());
+    let attempt = (
+        render_doc.revision,
+        snap.history_generation,
+        PrefetchTarget::OlderAbove(oldest_loaded_line),
+    );
+    if view.paging_state().last_prefetch_attempt != Some(attempt)
+        && sub.request_older_conversation_page(node_id, remote_panel_id)
+    {
+        view.paging_state_mut().last_prefetch_attempt = Some(attempt);
     }
 }
 

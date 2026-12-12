@@ -1114,6 +1114,44 @@ board for the run before and the run after.
   terminal mirror as before.
 - **CV-63** Send three lines from the composer of the away device. Result: the
   agent gets the same paste as in `CV-31`.
+- **CV-96** Open a long synthetic conversation (600 turns, well above the first
+  page) in four setups: a local panel and a synced away mirror panel, each with
+  an idle agent and with an agent that keeps producing output. In each setup,
+  move to the top of loaded content by scrollbar drag, mouse wheel, `Home`, and
+  `PageUp`. Result: each input loads older history once through the single
+  scroll-position trigger path, loaded content never waits for the network, the
+  view keeps its anchor when older blocks arrive, the top shows
+  `"Loading earlier messages…"` while older history remains or loads, and
+  steady frames after loading request zero repaints. When no older history
+  can load, the top of the local panel shows `"Start of conversation"` and
+  the top of the away mirror panel shows `"No earlier messages"`. On a local
+  panel, let the agent write more rows than the scrollback keeps (24,000
+  rows), then press `Home` until the top status does not change. Result: the
+  top shows `"Earlier messages are no longer kept"` and does not show
+  `"Start of conversation"`. On the away mirror panel with
+  the agent that keeps producing output, load two or more older pages, stay in
+  the older history until the agent has written more than the live tail
+  holds, then scroll down to the newest loaded older block. Result: a divider
+  with the text `"Some messages are not loaded here"` shows between the older
+  blocks and the live tail, and no blocks join without it. Go to the newest
+  message and scroll up again. Result: the divider is gone and the history
+  loads from the live tail without a hole. Stop the home while the away panel
+  shows `"Loading earlier messages…"`, start it again after 20 seconds and do
+  not touch the away panel. Result: the older history loads in at most 30
+  seconds after the home is connected again, without a restart of the away
+  device. On the away mirror panel of a conversation with more than 3,000
+  turns, press `Home` until `"No earlier messages"` shows, stay there until
+  the agent has written 750 more turns at a slow rate, go to the newest
+  message and press `Home` again until the top status does not change.
+  Result: each page shows the turns directly above the turns that were
+  loaded before it, `"No earlier messages"` does not show directly above
+  the live tail, and the oldest kept turn is in view at the end. On the away
+  mirror panel of a Claude conversation, load one older page and stay at the
+  top while `"Loading earlier messages…"` shows, then send `/clear` to the
+  agent on the home. Result: the older page goes, the divider
+  `"Conversation cleared"` shows in the live tail, the top shows
+  `"No earlier messages"` while that divider is in the live tail, and
+  `"Loading earlier messages…"` does not show.
 
 ### 6.8 Find bar
 

@@ -1,0 +1,234 @@
+//! Away-side request state for older conversation history pages.
+//!
+//! One request per panel is alive at a time. A request that the home answers with a temporary
+//! outcome (`Unavailable`, `StaleEpoch`), with a page that cannot be applied, or with no answer
+//! stays alive: the subscriber sends it again after a bounded backoff, so a temporary cause never
+//! ends the paging and the view does not have to ask again.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::{Duration, Instant};
+
+use horizon_sync_protocol::{
+    CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS, ConversationHistoryOutcome, ConversationHistoryPage,
+    ConversationHistoryRequest, EnvelopePayload,
+};
+
+use super::PanelKey;
+use crate::sync::conversation::RemoteConversationState;
+
+/// Wait before the first retry of an older-history request that the home could not answer.
+pub(super) const CONVERSATION_HISTORY_RETRY_INITIAL_BACKOFF: Duration = Duration::from_secs(1);
+
+/// Maximum wait between retries of an older-history request. The retries do not stop while the
+/// cause stays, so this value is also the steady request rate of a panel that cannot be answered.
+pub(super) const CONVERSATION_HISTORY_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(30);
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS);
+
+fn retry_backoff_for_attempt(attempt: u32) -> Duration {
+    let shift = attempt.saturating_sub(1).min(16);
+    CONVERSATION_HISTORY_RETRY_INITIAL_BACKOFF
+        .saturating_mul(1u32 << shift)
+        .min(CONVERSATION_HISTORY_RETRY_MAX_BACKOFF)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct HistoryWait {
+    request_id: u64,
+    stream_epoch: u64,
+    /// Requests sent in this episode.
+    attempts: u32,
+    /// `true` while the newest request can still be answered; `false` during a retry backoff.
+    awaiting_answer: bool,
+    /// The answer timeout while `awaiting_answer`, otherwise the end of the backoff.
+    due_at: Instant,
+}
+
+#[derive(Default)]
+pub(super) struct ConversationHistorySubState {
+    supported: bool,
+    next_request_id: u64,
+    pending: VecDeque<ConversationHistoryRequest>,
+    waits: HashMap<PanelKey, HistoryWait>,
+}
+
+impl ConversationHistorySubState {
+    pub(super) fn supported(&self) -> bool {
+        self.supported
+    }
+
+    /// A connection start or end: no request and no backoff survives it. Each panel that had a
+    /// request gets a new history generation, so the view asks again on the next connection.
+    pub(super) fn reset(&mut self, supported: bool, states: &mut HashMap<PanelKey, RemoteConversationState>) {
+        self.supported = supported;
+        self.pending.clear();
+        for (key, _) in self.waits.drain() {
+            if let Some(state) = states.get_mut(&key) {
+                state.note_history_request_dropped();
+            }
+        }
+    }
+
+    pub(super) fn retain_panels(&mut self, wanted: &HashSet<PanelKey>) {
+        self.waits.retain(|key, _| wanted.contains(key));
+        self.pending
+            .retain(|req| wanted.contains(&(req.node_id.clone(), req.panel_id.clone())));
+    }
+
+    /// End the request and the backoff of one panel (new stream epoch, a tail with no history
+    /// above it, fallback, page release).
+    /// Returns `true` when the panel had a request.
+    pub(super) fn cancel_panel(&mut self, key: &PanelKey) -> bool {
+        self.pending.retain(|req| req.node_id != key.0 || req.panel_id != key.1);
+        self.waits.remove(key).is_some()
+    }
+
+    /// A new full document of the same epoch can remove the cause of a failed request, so a
+    /// retry in backoff becomes due now. The attempt count stays, so the backoff keeps its length
+    /// if the request fails again.
+    pub(super) fn full_applied(&mut self, key: &PanelKey, now: Instant) {
+        if let Some(wait) = self.waits.get_mut(key)
+            && !wait.awaiting_answer
+        {
+            wait.due_at = wait.due_at.min(now);
+        }
+    }
+
+    pub(super) fn is_loading(&self, key: &PanelKey) -> bool {
+        self.waits.contains_key(key)
+    }
+
+    pub(super) fn has_pending_outbound(&self, now: Instant) -> bool {
+        self.supported && (!self.pending.is_empty() || self.waits.values().any(|wait| now >= wait.due_at))
+    }
+
+    pub(super) fn next_wait(&self, now: Instant) -> Option<Duration> {
+        if !self.supported {
+            return None;
+        }
+        self.waits
+            .values()
+            .map(|wait| wait.due_at.saturating_duration_since(now))
+            .min()
+    }
+
+    /// The view asks for one older page. Returns `false` while a request waits for its answer or
+    /// for the end of its backoff.
+    pub(super) fn request(
+        &mut self,
+        key: &PanelKey,
+        states: &mut HashMap<PanelKey, RemoteConversationState>,
+        now: Instant,
+    ) -> bool {
+        if !self.supported {
+            return false;
+        }
+        let attempts = match self.waits.get(key) {
+            Some(wait) if !wait.awaiting_answer || now < wait.due_at => return false,
+            Some(wait) => wait.attempts,
+            None => 0,
+        };
+        self.send(key, attempts, states, now)
+    }
+
+    /// Queue one request built from the current panel state. Ends the episode when the state has
+    /// nothing older to ask for.
+    fn send(
+        &mut self,
+        key: &PanelKey,
+        earlier_attempts: u32,
+        states: &mut HashMap<PanelKey, RemoteConversationState>,
+        now: Instant,
+    ) -> bool {
+        self.cancel_panel(key);
+        let Some(state) = states.get_mut(key) else {
+            return false;
+        };
+        state.clear_partial_history();
+        let stream_epoch = state.stream_epoch();
+        if stream_epoch == 0 || !state.has_more_above() {
+            return false;
+        }
+        let Some(before_line) = state.oldest_loaded_line() else {
+            return false;
+        };
+        self.next_request_id = self.next_request_id.saturating_add(1).max(1);
+        let request_id = self.next_request_id;
+        self.waits.insert(
+            key.clone(),
+            HistoryWait {
+                request_id,
+                stream_epoch,
+                attempts: earlier_attempts.saturating_add(1),
+                awaiting_answer: true,
+                due_at: now + REQUEST_TIMEOUT,
+            },
+        );
+        self.pending.push_back(ConversationHistoryRequest {
+            node_id: key.0.clone(),
+            panel_id: key.1.clone(),
+            subscriber_id: 0,
+            request_id,
+            stream_epoch,
+            before_line,
+        });
+        true
+    }
+
+    /// Send again each request whose backoff or answer timeout ended, then drain the queue.
+    pub(super) fn take_outbound(
+        &mut self,
+        states: &mut HashMap<PanelKey, RemoteConversationState>,
+        sent: &HashSet<PanelKey>,
+        now: Instant,
+        out: &mut Vec<EnvelopePayload>,
+    ) {
+        if self.supported {
+            let mut due: Vec<(PanelKey, u32)> = self
+                .waits
+                .iter()
+                .filter(|(_, wait)| now >= wait.due_at)
+                .map(|(key, wait)| (key.clone(), wait.attempts))
+                .collect();
+            due.sort();
+            for (key, attempts) in due {
+                self.send(&key, attempts, states, now);
+            }
+        }
+        while let Some(req) = self.pending.pop_front() {
+            if self.supported && sent.contains(&(req.node_id.clone(), req.panel_id.clone())) {
+                out.push(EnvelopePayload::ConversationHistoryRequest(req));
+            }
+        }
+    }
+
+    pub(super) fn apply_page(
+        &mut self,
+        msg: ConversationHistoryPage,
+        states: &mut HashMap<PanelKey, RemoteConversationState>,
+        now: Instant,
+    ) {
+        let key = (msg.node_id.clone(), msg.panel_id.clone());
+        let Some(wait) = self.waits.get_mut(&key) else {
+            return;
+        };
+        if !wait.awaiting_answer || msg.request_id != wait.request_id || msg.stream_epoch != wait.stream_epoch {
+            return;
+        }
+        let Some(state) = states.get_mut(&key) else {
+            self.waits.remove(&key);
+            return;
+        };
+        match state.apply_history_page(msg) {
+            Ok(None) => {}
+            Ok(Some(ConversationHistoryOutcome::Ok | ConversationHistoryOutcome::NoMoreHistory)) => {
+                self.waits.remove(&key);
+            }
+            Ok(Some(ConversationHistoryOutcome::StaleEpoch | ConversationHistoryOutcome::Unavailable)) | Err(_) => {
+                state.clear_partial_history();
+                wait.awaiting_answer = false;
+                wait.due_at = now + retry_backoff_for_attempt(wait.attempts);
+            }
+        }
+    }
+}

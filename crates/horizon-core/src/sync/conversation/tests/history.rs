@@ -565,3 +565,5 @@ fn sync_conversation_history_line_restart_starts_a_new_stream_epoch() {
 
     assert!(term.shutdown_with_timeout(Duration::from_secs(2)));
 }
+
+mod away_growth;

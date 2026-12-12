@@ -1185,3 +1185,57 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   bounds of unwanted files into `Downloads/Horizon` while the Conversation view
   is open; turning `features.conversation_auto_save_files` off stops automatic
   saves while keeping manual **Download**.
+
+## Conversation older history receiver (`conversation-history-v1`)
+
+- **Untrusted input.** `ConversationHistoryPage` frames and history extent
+  fields on `ConversationFull` and `ConversationDelta` from the home.
+- **Guarantees.** When `conversation-history-v1` is absent, the away device
+  sends zero history requests and keeps the live tail. When active,
+  `SyncSubscriber` keeps at most one in-flight history request per
+  `(node_id, panel_id)` with a 15-second timeout (`CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS`),
+  matches `(request_id, stream_epoch)` strictly so late pages from superseded,
+  ended, or stale-epoch requests are dropped with zero state change, validates
+  and reassembles chunked pages with bounded memory, prepends only blocks
+  strictly below the oldest loaded line, caps resident older pages at
+  `MAX_LOADED_HISTORY_PAGES`, releases older pages on return to live bottom, and
+  never blocks loaded content on network replies.
+- **Retry rule.** An `Unavailable` or `StaleEpoch` answer, a page that cannot
+  be applied, and a request without an answer are temporary causes. The request
+  stays alive and `SyncSubscriber` sends it again by itself after a backoff
+  that starts at 1 second, doubles for each attempt and is at most 30 seconds.
+  The view sends zero requests during the backoff, so a home that always
+  refuses gets at most one request in 30 seconds for each panel. The retries
+  do not stop while the cause stays. A new full document of the same epoch
+  makes a waiting retry due at once. A reconnect, a new stream epoch, a
+  fallback, a release of the older pages and a panel close end the retry. A
+  connection end, and a release of the older pages that ends a request, give
+  the panel a new history generation, so the view asks again for the same
+  position later.
+- **Hole rule.** The receiver records the line where the loaded older pages
+  end. This line is the `before_line` of the first page, limited to the first
+  line of the tail at that time, or the first line of a page that the page
+  limit dropped. When the live tail starts after that line, the receiver puts
+  one divider with the label `"Some messages are not loaded here"` between the
+  older pages and the tail. The receiver makes this divider itself, with the
+  end line as its block id. It keeps the older pages and holds no rows that
+  the tail released, so memory stays bounded.
+- **`/clear` rule.** The wire gives the divider of a `/clear` no form that the
+  away device can identify: the divider arrives as a block of agent text. Thus
+  the away device does not look for the divider. It uses the statement of the
+  home. While the tail of the home holds the divider, each full document and
+  each delta of the home says that no history is above the tail
+  (`has_more_above` is `false`). When an applied full document or delta says
+  this, the receiver releases the older pages and the subscriber ends the
+  request of the panel and its retry, also when the stream epoch did not
+  change. While the last tail says this, the receiver drops an `Ok` page and
+  the view sends no request. Thus no line from before the clear shows above
+  the divider. When the tail moved past the divider and the home reports more
+  history, a new request works as before. The home decides which lines it
+  serves then (see `sync-publisher.md`).
+- **Limits.** Older pages are dropped on stream epoch change, on fallback,
+  and when the home says that no history is above the tail (the home says
+  this at a `/clear`). The receiver cannot fill a hole in place: the
+  person returns to the live bottom, which releases the older pages, and
+  scrolls up again. The hole rule compares lines, so it can show the divider
+  when the hidden lines belong to a block that is still partly in the tail.
