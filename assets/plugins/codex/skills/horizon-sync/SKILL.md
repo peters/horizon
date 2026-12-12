@@ -57,6 +57,14 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   a clear. An older home, separate hub or client can leave the label as an
   italic agent paragraph. Update all three for the same divider and **Why**
   behavior on the home and the away device.
+- **Codex questions can wait.** On a local panel or an away desktop with
+  **Full access**, a complete Codex question queue above the input box
+  gives one card. You can still send a message. The countdown can go away
+  while the questions stay. Select **Answer** to open the form with
+  `Shift+Left`. The draft stays in the composer. Select **Terminal** to
+  answer the questions. If the queue is incomplete, use **Terminal**.
+  After a disconnect, check the panel before selecting **Answer** again.
+  The away desktop does not repeat the click.
 - **A file that the agent sent downloads from a mirrored panel.** On an away
   desktop, the Conversation view of a mirrored panel shows **Download** on the
   row of a file that the agent sent. A click saves the file to

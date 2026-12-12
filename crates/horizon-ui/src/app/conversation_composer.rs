@@ -10,7 +10,7 @@ use alacritty_terminal::term::TermMode;
 use egui::{Color32, ColorImage, Context};
 use horizon_conversation::{
     AgentInputField, AgentKind, ComposerAction, ComposerError, ComposerLimits, ConversationDocument,
-    ImageAttachmentData, ModelInfo,
+    ImageAttachmentData, ModelInfo, QuestionCardForm,
 };
 use horizon_core::browser::file_chooser::{DirectoryEntry, DirectoryListing, FilePickerState, read_directory};
 use horizon_core::{
@@ -30,7 +30,11 @@ use super::HorizonApp;
 pub(in crate::app) use super::conversation_attachment_stager::ComposerAttachmentStager;
 #[cfg(test)]
 pub(in crate::app) use super::conversation_attachment_stager::stage_ready_attachment;
-use super::panels::conversation_body::{current_conversation_doc, live_panel_agent_state_from_board};
+use super::panels::conversation_body::{
+    current_conversation_doc, live_panel_agent_state_from_board, queued_questions_are_current,
+};
+
+const QUEUED: PanelAgentState = PanelAgentState::QuestionOpen(QuestionCardForm::Queued);
 
 /// Lightweight in-app file picker modal opened by the composer's `+` button.
 pub(in crate::app) struct ComposerFilePicker {
@@ -239,6 +243,19 @@ impl HorizonApp {
         {
             return false;
         }
+        if matches!(write.action, ComposerAction::OpenQueuedQuestions)
+            && let Some((node, remote)) = self.sync.remote_panel_key(write.panel_id)
+        {
+            let generation = self
+                .panel_render_caches
+                .conversation_composers
+                .get(&write.panel_id)
+                .and_then(ComposerWidgetState::question_generation);
+            return match (self.sync.subscriber(), write.current_doc, generation) {
+                (Some(sub), Some(doc), Some(group)) => sub.open_queued_questions(&node, &remote, doc, group),
+                _ => false,
+            };
+        }
         // The files of a Send on a mirrored panel are paths on the home. They name no file of this device, so
         // they must not join the files that this device can read for the panel.
         let files_are_local = !self.sync.is_mirror_panel(write.panel_id);
@@ -259,6 +276,15 @@ impl HorizonApp {
     /// working status, and the panel's Stop guard.
     pub(in crate::app) fn live_panel_agent_state(&self, panel_id: PanelId, now: Instant) -> Option<PanelAgentState> {
         live_panel_agent_state_from_board(&self.board, &self.sync, panel_id, now)
+    }
+
+    fn can_write_to_queue(&self, panel_id: PanelId, now: Instant, doc: Option<&ConversationDocument>) -> bool {
+        let Some(composer) = self.panel_render_caches.conversation_composers.get(&panel_id) else {
+            return false;
+        };
+        !self.delayed_composer_writes.has_pending_for_panel(panel_id)
+            && self.live_panel_agent_state(panel_id, now) == Some(QUEUED)
+            && queued_questions_are_current(&self.board, &self.sync, panel_id, composer, doc)
     }
 
     fn execute_pty_composer_action(
@@ -313,6 +339,23 @@ impl HorizonApp {
         } else {
             None
         };
+        // Opening a form while Enter is pending could submit an answer.
+        if (matches!(action, ComposerAction::OpenQueuedQuestions)
+            || (agent_state == QUEUED && matches!(action, ComposerAction::Submit { .. })))
+            && !self.can_write_to_queue(panel_id, now, current_doc.as_deref())
+        {
+            if matches!(action, ComposerAction::Submit { .. }) {
+                self.handle_refused_composer_action(
+                    panel_id,
+                    action,
+                    agent_state,
+                    submitted_draft,
+                    &ComposerError::SubmitStateChanged,
+                );
+            }
+            return;
+        }
+
         // A tile on a mirrored panel is a file of this device: the Send writes the path that the home saved.
         let home_action = match self.mirror_submit_with_home_paths(panel_id, action) {
             None => None,
@@ -374,8 +417,11 @@ impl HorizonApp {
             action,
             effective_state: agent_state,
         });
-        let is_interrupt =
-            matches!(action, ComposerAction::Interrupt) || interrupt_path == Some(InterruptPath::ComposerWhileWorking);
+        // The waiting card keeps the ordinary paste-and-Enter sequence.
+        // An interrupt between these two writes cancels its pending Enter.
+        let is_interrupt = matches!(action, ComposerAction::Interrupt)
+            || interrupt_path == Some(InterruptPath::ComposerWhileWorking)
+            || (interrupt_path.is_some() && agent_state == QUEUED);
         if !self.write_composer_pty_bytes(
             Some(ctx),
             &ComposerPtyWrite {
@@ -388,6 +434,11 @@ impl HorizonApp {
             },
         ) {
             return;
+        }
+        if matches!(action, ComposerAction::OpenQueuedQuestions)
+            && let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id)
+        {
+            composer.note_opening_questions();
         }
         if matches!(action, ComposerAction::Submit { .. }) && agent_state == PanelAgentState::WaitingForInput {
             let sent_text = String::from_utf8_lossy(&strip_bracketed_paste(&plan.initial)).into_owned();
@@ -406,6 +457,11 @@ impl HorizonApp {
             }
         }
         if let Some(follow_up) = plan.follow_up {
+            if agent_state == QUEUED
+                && let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id)
+            {
+                composer.note_queued_submit();
+            }
             let delay = follow_up.delay;
             self.delayed_composer_writes.schedule_submit_with_draft(
                 panel_id,
@@ -605,9 +661,21 @@ impl HorizonApp {
         }
         let board = &self.board;
         let sync = &self.sync;
-        let outcomes = self.delayed_composer_writes.advance_due(now, |panel_id| {
-            live_panel_agent_state_from_board(board, sync, panel_id, now)
-        });
+        let composers = &self.panel_render_caches.conversation_composers;
+        let outcomes = self.delayed_composer_writes.advance_due_guarded(
+            now,
+            |panel_id| live_panel_agent_state_from_board(board, sync, panel_id, now),
+            |panel_id, state| {
+                state != QUEUED
+                    || composers.get(&panel_id).is_some_and(|composer| {
+                        let doc = board
+                            .panel(panel_id)
+                            .and_then(|panel| current_conversation_doc(panel, sync, panel_id));
+                        composer.same_group_as_submit()
+                            && queued_questions_are_current(board, sync, panel_id, composer, doc.as_deref())
+                    })
+            },
+        );
         for (panel_id, outcome) in outcomes {
             match outcome {
                 StepAdvanceOutcome::Write { bytes, .. } => {

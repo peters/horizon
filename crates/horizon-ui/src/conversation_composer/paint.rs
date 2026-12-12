@@ -7,7 +7,7 @@ use egui::{
     Align, Color32, CornerRadius, FontId, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2,
     vec2,
 };
-use horizon_conversation::{AgentState, ComposerAction, Question};
+use horizon_conversation::{AgentState, ComposerAction, Question, escape_untrusted_display_text};
 use horizon_core::{AgentProcessLife, CardNoticeTone, ModelChipState};
 
 use super::card_space::{
@@ -76,6 +76,61 @@ const HINT_MIN_WIDTH: f32 = 560.0;
 
 const QUESTION_RADIUS: u8 = 12;
 
+fn question_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(theme::BG_ELEVATED())
+        .stroke(Stroke::new(1.0, theme::BORDER_STRONG()))
+        .corner_radius(CornerRadius::same(QUESTION_RADIUS))
+        .inner_margin(Margin::same(12))
+}
+
+fn show_question_title(ui: &mut Ui, question: &Question) {
+    let title_job = egui::text::LayoutJob::single_section(
+        question.title.clone(),
+        typeface_format(&FontId::proportional(13.5), theme::FG(), Weight::Bold),
+    );
+    ui.add(egui::Label::new(title_job).truncate());
+}
+
+/// Only the list scrolls. A timer redraw preserves the list position and
+/// a pointer press belongs to this group, even if a new one has the same size.
+pub(super) fn show_queued_card(
+    ui: &mut Ui,
+    card: CardFrame<'_>,
+    question: &Question,
+    enabled: bool,
+    card_notice: Option<(&str, CardNoticeTone)>,
+    actions: &mut Vec<ComposerAction>,
+) -> CardMeasure {
+    let mut measure = CardMeasure::default();
+    let frame = question_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = SECTION_GAP;
+        show_question_title(ui, question);
+        measure.body = show_card_body(ui, card, |ui| {
+            for tab in &question.tabs {
+                ui.label(
+                    RichText::new(escape_untrusted_display_text(&tab.title))
+                        .size(13.5)
+                        .color(theme::FG()),
+                );
+            }
+        });
+        if let Some(seconds) = &question.prompt {
+            ui.label(RichText::new(seconds).size(12.0).color(theme::FG_DIM()));
+        }
+        let clicked = ui.push_id(("open_questions", card.key), |ui| {
+            show_question_action_button(ui, "Answer", true, enabled)
+        });
+        if clicked.inner {
+            actions.push(ComposerAction::OpenQueuedQuestions);
+        }
+        show_card_note(ui, &mut measure, card_notice, 11.5);
+    });
+    measure.height = frame.response.rect.height();
+    measure
+}
+
 /// Render the question answer card above the composer when the agent is
 /// asking. The tabs, the title, the buttons and the note keep their height.
 /// The question text and the choices scroll inside the heights of `card`.
@@ -88,13 +143,7 @@ pub(super) fn show_question_card(
     actions: &mut Vec<ComposerAction>,
 ) -> CardMeasure {
     let mut measure = CardMeasure::default();
-    let frame = egui::Frame::new()
-        .fill(theme::BG_ELEVATED())
-        .stroke(Stroke::new(1.0, theme::BORDER_STRONG()))
-        .corner_radius(CornerRadius::same(QUESTION_RADIUS))
-        .inner_margin(Margin::same(12));
-
-    let card = frame.show(ui, |ui| {
+    let card = question_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 8.0;
 
@@ -104,11 +153,7 @@ pub(super) fn show_question_card(
 
         // The title stays on one line. A title that is too long ends with
         // an ellipsis, and the pointer shows the full title.
-        let title_job = egui::text::LayoutJob::single_section(
-            question.title.clone(),
-            typeface_format(&FontId::proportional(13.5), theme::FG(), Weight::Bold),
-        );
-        ui.add(egui::Label::new(title_job).truncate());
+        show_question_title(ui, question);
 
         let has_prompt = question.prompt.as_deref().is_some_and(|prompt| !prompt.is_empty());
         if has_prompt || !question.review.is_empty() {

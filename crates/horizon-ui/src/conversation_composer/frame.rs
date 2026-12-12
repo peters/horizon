@@ -2,7 +2,9 @@
 //! for the conversation composer widget.
 
 use egui::{Id, Rect, Ui};
-use horizon_conversation::{AgentState, ComposerAction, ComposerError, ComposerLimits, ImageAttachmentData};
+use horizon_conversation::{
+    AgentKind, AgentState, ComposerAction, ComposerError, ComposerLimits, ImageAttachmentData, QuestionCardForm,
+};
 use horizon_core::{
     ModelChipClickState, ModelSelection, PanelAgentState, agent_kind_supports_model_picker, model_chip_click_state,
     plan_composer_messages,
@@ -18,7 +20,7 @@ use super::key_dispatch::handle_keyboard_events;
 use super::model_picker::{ModelPickerOutcome, handle_model_picker_keys, parse_fallback_chip, show_model_picker_popup};
 use super::paint::{
     ActionRowProps, ActionRowResult, SECTION_GAP, StoppedDraftBannerAction, composer_container_frame, show_action_row,
-    show_question_card, show_stopped_draft_banner,
+    show_question_card, show_queued_card, show_stopped_draft_banner,
 };
 use super::prompt_card::show_permission_card;
 use super::short_panel::show_planned_tray;
@@ -242,14 +244,19 @@ pub(super) fn show_active_card(
     } = input;
     let space = layout.card;
     let question = props.question.filter(|_| props.agent_state == AgentState::Asking);
+    let queued = props.agent_kind == Some(AgentKind::Codex)
+        && question.is_some_and(|q| QuestionCardForm::from_question(q) == QuestionCardForm::Queued);
     let with_composer = card_notice;
     let alone = alone_card_note(with_composer, question.is_some(), option_keys_disabled);
     let card_notice = if layout.card_owns_body { alone } else { with_composer };
-    let key = card_key(props.permission_prompt, question);
+    let key = card_key(props.permission_prompt, question, state.question_block);
     // A measure of other card content does not apply to this card.
     let before = state.card_measure.take();
     let had_card = before.is_some();
     let previous = before.filter(|measure| measure.key == key);
+    if !queued || previous.is_none() {
+        state.last_queued_write = None;
+    }
     let card = CardFrame {
         id_salt: props.id_salt,
         key,
@@ -270,7 +277,16 @@ pub(super) fn show_active_card(
             state.clear_submit_error();
         }
     } else if let Some(question) = question {
-        let mut measure = show_question_card(ui, card, question, enabled, card_notice, actions);
+        let mut measure = if queued {
+            let can_open = enabled
+                && !props.model_change_pending
+                && !props.model_read_only
+                && !state.opening_questions()
+                && actions.is_empty();
+            show_queued_card(ui, card, question, can_open, card_notice, actions)
+        } else {
+            show_question_card(ui, card, question, enabled, card_notice, actions)
+        };
         measure.key = key;
         measure.settle_fixed_heights(ui, with_composer, alone);
         state.card_measure = Some(measure);

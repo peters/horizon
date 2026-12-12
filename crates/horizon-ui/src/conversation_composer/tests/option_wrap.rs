@@ -242,3 +242,195 @@ fn question_option_text_wraps_beside_badge_inside_card_in_dark_and_light() {
         }
     }
 }
+
+fn queued_question() -> Question {
+    Question {
+        title: "The agent asks 2 questions".to_owned(),
+        prompt: Some("19s remaining".to_owned()),
+        options: Vec::new(),
+        multi_select: false,
+        tabs: [
+            "Which color?",
+            "Which shape would you put on the small round badge for the annual garden fair?",
+        ]
+        .map(|text| horizon_conversation::QuestionTab {
+            title: text.to_owned(),
+            answered: false,
+        })
+        .into(),
+        active_tab: None,
+        review: Vec::new(),
+        allow_free_text: false,
+    }
+}
+
+fn click_answer(
+    ctx: &egui::Context,
+    state: &mut ComposerWidgetState,
+    props: &ComposerProps<'_>,
+    target: Pos2,
+) -> Vec<ComposerAction> {
+    let button = |pressed| Event::PointerButton {
+        pos: target,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let _ = frame(
+        ctx,
+        380.0,
+        vec![Event::PointerMoved(target), button(true)],
+        state,
+        props,
+    );
+    frame(ctx, 380.0, vec![button(false)], state, props).0
+}
+
+#[test]
+fn queued_card_shows_one_button_and_keeps_the_draft() {
+    let question = queued_question();
+    for resolved in [ResolvedTheme::Dark, ResolvedTheme::Light] {
+        let _guard = with_theme(resolved);
+        let mut props = ComposerProps::new("queued_question");
+        props.agent_kind = Some(horizon_conversation::AgentKind::Codex);
+        props.agent_state = AgentState::Asking;
+        props.question = Some(&question);
+        let mut state = ComposerWidgetState::new();
+        state.draft.set_text("Keep my draft").expect("valid");
+        let (ctx, texts) = settled(380.0, &mut state, &props);
+        for label in [
+            &question.title,
+            &question.tabs[0].title,
+            &question.tabs[1].title,
+            "19s remaining",
+            "Answer",
+        ] {
+            assert_whole_and_inside(only(&texts, label), 380.0);
+        }
+        assert!(only(&texts, &question.tabs[1].title).rows > 1);
+        assert!(
+            !texts
+                .iter()
+                .any(|t| matches!(t.text.as_str(), "Open terminal view" | "Submit" | "Skip" | "1" | "2"))
+        );
+        let target = only(&texts, "Answer").rect.center();
+        assert_eq!(
+            click_answer(&ctx, &mut state, &props, target),
+            [ComposerAction::OpenQueuedQuestions]
+        );
+        assert_eq!(state.draft.text, "Keep my draft");
+
+        for (pending, read_only) in [(true, false), (false, true)] {
+            props.model_change_pending = pending;
+            props.model_read_only = read_only;
+            let (ctx, texts) = settled(380.0, &mut state, &props);
+            let target = only(&texts, "Answer").rect.center();
+            assert_eq!(click_answer(&ctx, &mut state, &props, target), []);
+        }
+    }
+}
+
+#[test]
+fn queued_card_keeps_digits_and_enter_in_the_message_field() {
+    let mut question = queued_question();
+    question.prompt = None;
+    let mut props = ComposerProps::new("queued_message");
+    props.agent_kind = Some(horizon_conversation::AgentKind::Codex);
+    props.agent_state = AgentState::Asking;
+    props.question = Some(&question);
+    let mut state = ComposerWidgetState::new();
+    let (ctx, texts) = settled(380.0, &mut state, &props);
+    assert!(!texts.iter().any(|t| t.text.contains("remaining")));
+    only(&texts, "Message the agent");
+    let key = |k| super::key_event(k, Modifiers::NONE);
+    let events = vec![key(egui::Key::Num2), Event::Text("2".to_owned())];
+    assert_eq!(frame(&ctx, 380.0, events, &mut state, &props).0, []);
+    assert_eq!(state.draft.text, "2");
+    let actions = frame(&ctx, 380.0, vec![key(egui::Key::Enter)], &mut state, &props).0;
+    assert_eq!(
+        actions,
+        [ComposerAction::Submit {
+            text: "2".to_owned(),
+            attachments: Vec::new()
+        }]
+    );
+}
+
+#[test]
+fn queued_card_drops_a_press_that_finishes_on_another_group() {
+    let question = queued_question();
+    let mut next = question.clone();
+    next.tabs[0].title = "Which fruit?".to_owned();
+    for (replace_text, block, epoch) in [(true, 10, 1), (false, 11, 1), (false, 10, 2)] {
+        let mut props = ComposerProps::new("queued_change");
+        props.agent_kind = Some(horizon_conversation::AgentKind::Codex);
+        props.agent_state = AgentState::Asking;
+        props.question = Some(&question);
+        let mut state = ComposerWidgetState::new();
+        state.set_question_block(Some(horizon_conversation::BlockId(10)), 1);
+        let (ctx, texts) = settled(380.0, &mut state, &props);
+        let pos = only(&texts, "Answer").rect.center();
+        let press = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let _ = frame(
+            &ctx,
+            380.0,
+            vec![Event::PointerMoved(pos), press(true)],
+            &mut state,
+            &props,
+        );
+        if replace_text {
+            props.question = Some(&next);
+        }
+        state.set_question_block(Some(horizon_conversation::BlockId(block)), epoch);
+        let (actions, texts) = frame(&ctx, 380.0, vec![press(false)], &mut state, &props);
+        assert!(actions.is_empty(), "old click retargeted to {actions:?}");
+        assert_eq!(only(&texts, "Answer").rect.center(), pos);
+
+        // A terminal fallback for the opened form can return to the same group.
+        state.note_opening_questions();
+        state.set_question_block(None, 0);
+        state.set_question_block(Some(horizon_conversation::BlockId(block)), epoch);
+        assert_eq!(
+            click_answer(&ctx, &mut state, &props, pos),
+            [ComposerAction::OpenQueuedQuestions]
+        );
+    }
+}
+
+#[test]
+fn queued_card_scrolls_long_text_without_losing_the_action() {
+    let mut question = queued_question();
+    question.title = "The agent asks 3 questions".to_owned();
+    question.tabs.push(question.tabs[0].clone());
+    for (i, tab) in question.tabs.iter_mut().enumerate() {
+        tab.title = format!("Question {i} {}", LONG_DESCRIPTION.repeat(4));
+    }
+    let mut props = ComposerProps::new("queued_scroll");
+    props.agent_kind = Some(horizon_conversation::AgentKind::Codex);
+    props.agent_state = AgentState::Asking;
+    props.panel_height = Some(280.0);
+    props.question = Some(&question);
+    let mut state = ComposerWidgetState::new();
+    let (ctx, _) = settled(380.0, &mut state, &props);
+    let (_, texts) = frame(&ctx, 380.0, Vec::new(), &mut state, &props);
+    let card = state.card_measure().expect("visible");
+    assert!(card.body.want > card.body.shown);
+    let key = card.key;
+    let answer = only(&texts, "Answer").rect;
+    assert!(answer.bottom() <= 280.0 && answer.top() >= card.body.viewport.expect("scroll area").bottom());
+    let mut tick = question.clone();
+    tick.prompt = Some("18s remaining".to_owned());
+    props.question = Some(&tick);
+    let (_, texts) = frame(&ctx, 380.0, Vec::new(), &mut state, &props);
+    assert_eq!(state.card_measure().expect("same card").key, key);
+    assert_eq!(only(&texts, "Answer").rect, answer);
+    assert_eq!(
+        click_answer(&ctx, &mut state, &props, answer.center()),
+        [ComposerAction::OpenQueuedQuestions]
+    );
+}

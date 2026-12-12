@@ -123,6 +123,10 @@ pub struct ComposerWidgetState {
     last_drop_rect: Option<Rect>,
     /// What the open card measured in the last frame, `None` without a card.
     card_measure: Option<card_space::CardMeasure>,
+    /// Live block of the current question, never a scrolled history block.
+    question_block: Option<card_space::QuestionBlock>,
+    /// Only one operation can own the next key for this group.
+    last_queued_write: Option<card_space::QueuedWrite>,
     /// The open card had the panel body alone in the last frame: the
     /// composer was not shown.
     card_owned_body: bool,
@@ -186,6 +190,8 @@ impl ComposerWidgetState {
             last_text_edit_id: None,
             last_drop_rect: None,
             card_measure: None,
+            question_block: None,
+            last_queued_write: None,
             card_owned_body: false,
             composer_extras: 0.0,
             tray_open_request: false,
@@ -747,7 +753,7 @@ fn slash_popup_blocked(state: &ComposerWidgetState, props: &ComposerProps<'_>, p
 /// Render the conversation composer and collect [`ComposerAction`]s.
 pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<'_>) -> ComposerOutput {
     let mut output = ComposerOutput::default();
-    let enabled = props.process_life == horizon_core::AgentProcessLife::Alive;
+    let enabled = props.process_life == horizon_core::AgentProcessLife::Alive && !state.opening_questions();
     state.accepts_input = enabled;
     let text_edit_id = composer_text_edit_id(props.id_salt);
     state.last_text_edit_id = Some(text_edit_id);

@@ -138,7 +138,7 @@ workstation. The receiver examines the block again.
   than the only evidence. Startup welcome commands before the first real marker
   and `esc again to edit` footers are stripped. In Claude Code, styled unshaded
   `❯\u{00A0}` live drafts are rejected, and an open live input box (in Claude
-  Code or Codex) suppresses trailing question and permission detectors. Stated
+  Code or Codex) suppresses blocking question and permission detectors. Stated
   limits: (1) when a frame is ambiguous (caught mid-redraw), the reader emits
   nothing for that region and waits for the next frame so an unsubmitted draft
   or popup never switches a panel out of Terminal view or steals keyboard focus;
@@ -705,7 +705,7 @@ until validated.
   cards. Multi-step writes execute through the checked state machine in
   `crates/horizon-core/src/panel/conversation/write_machine.rs`
   (`CheckedWriteSequence`, `ExpectedPanelStates`, and
-  `DelayedTerminalWrites::advance_due`): before a delayed step fires,
+  `DelayedTerminalWrites::advance_due_guarded`): before a delayed step fires,
   `validate_step` checks the live terminal state against that step's expected
   states (`WaitingForInput` for plain prompts and model commands;
   `FreeTextQuestionEdit` accepting
@@ -770,6 +770,27 @@ until validated.
   `Esc` writes zero bytes. Stop, forwarded keys, question-card
   actions, and permission-card answers emit only the fixed bytes permitted by
   that state and card form.
+- **Queued Codex questions (CONV-127).** The preview text and the question
+  fields from a home are untrusted. Only a complete queue immediately
+  above a live input box, with matching previews in the last 80 rows,
+  gives the reader a waiting card. This card leaves the main input box
+  available for ordinary messages. The terminal input guard and the
+  delayed Enter check still apply. Reject a submit or its delayed Enter
+  if the original group is no longer current or the local reader has
+  unread bytes. Question labels are plain text with
+  deceptive characters escaped. They supply no key bytes. Only a click
+  on **Answer** for the current Codex queue can send the fixed
+  `Shift+Left` sequence through the composer. It sends no choice or Enter.
+  Check the group on press, release and dispatch. A countdown change
+  does not change the group. Reject duplicate clicks and a stale or
+  read-only target. The away check requires a complete current stream
+  with no pending resync and compares the epoch and question block.
+  The subscriber checks the live panel and document under its queue lock.
+  Pending input for this panel blocks the action. The subscriber drops
+  the key after 500 ms or on disconnect. It rechecks the group before
+  dispatch. The key never approves a request or submits a choice.
+  Terminal output can imitate the entire structure. This check cannot
+  authenticate a question or prevent a change of screen in transit.
 - **Permission prompt display and unknown-prompt safety net.** Terminal text
   inside a permission prompt (command, environment, agent description, diff,
   structured fields, plan Markdown, path, title, option labels) is untrusted

@@ -4,7 +4,10 @@
 //! three-column table [`plan_composer_key_rule`] in `horizon-core`.
 
 use egui::{Id, Key, Modifiers, Ui};
-use horizon_conversation::{ComposerAction, ComposerError, ComposerKey, ForwardedKey, KeyInput, resolve_key_action};
+use horizon_conversation::{
+    AgentState, ComposerAction, ComposerError, ComposerKey, ForwardedKey, KeyInput, QuestionCardForm,
+    resolve_key_action,
+};
 use horizon_core::{
     ComposerKeyClass, ComposerKeyWrite, ModelSwitchComposerGate, PanelAgentState, plan_composer_key_rule,
 };
@@ -24,6 +27,7 @@ use super::{
 struct FrameKeyCtx {
     text_edit_id: Id,
     panel_state: PanelAgentState,
+    key_state: AgentState,
     cursor_on_first_line: bool,
     cursor_on_last_line: bool,
     cursor_char_idx: Option<usize>,
@@ -41,10 +45,13 @@ pub(super) fn handle_keyboard_events(
     let (cursor_on_first_line, cursor_on_last_line, cursor_char_idx) =
         cursor_line_flags(ui.ctx(), text_edit_id, &state.draft.text);
     let panel_state = panel_agent_state(props);
-    let draft_empty_for_shortcuts = if matches!(
-        panel_state,
-        PanelAgentState::PermissionOpen(_) | PanelAgentState::OverlayOpen | PanelAgentState::QuestionOpen(_)
-    ) {
+    // A queued question is visible, but the message field still owns the keys.
+    let queued = panel_state == PanelAgentState::QuestionOpen(QuestionCardForm::Queued);
+    let draft_empty_for_shortcuts = if !queued
+        && matches!(
+            panel_state,
+            PanelAgentState::PermissionOpen(_) | PanelAgentState::OverlayOpen | PanelAgentState::QuestionOpen(_)
+        ) {
         state.draft.is_empty_or_whitespace()
     } else {
         state.draft.is_empty()
@@ -60,6 +67,7 @@ pub(super) fn handle_keyboard_events(
     let frame_ctx = FrameKeyCtx {
         text_edit_id,
         panel_state,
+        key_state: if queued { AgentState::Idle } else { props.agent_state },
         cursor_on_first_line,
         cursor_on_last_line,
         cursor_char_idx,
@@ -144,7 +152,7 @@ fn handle_single_key_event(
         && !modifiers.command
         && !state.ime_composing;
 
-    let action = resolve_key_action(key_input, &state.draft, props.agent_state);
+    let action = resolve_key_action(key_input, &state.draft, frame_ctx.key_state);
     if state.card_owns_body() && key_needs_shown_composer(action.as_ref(), plain_enter, &state.draft) {
         consume_key_event(ctx, key);
         return false;
@@ -218,7 +226,8 @@ fn handle_plain_ctrl_c_copy(
         cursor_on_first_line: frame_ctx.cursor_on_first_line,
         cursor_on_last_line: frame_ctx.cursor_on_last_line,
     };
-    if let Some(ComposerAction::ForwardKey(forwarded)) = resolve_key_action(key_input, &state.draft, props.agent_state)
+    if let Some(ComposerAction::ForwardKey(forwarded)) =
+        resolve_key_action(key_input, &state.draft, frame_ctx.key_state)
     {
         let rule = plan_composer_key_rule(ComposerKeyClass::from_forwarded(forwarded), frame_ctx.panel_state);
         if rule.consume {

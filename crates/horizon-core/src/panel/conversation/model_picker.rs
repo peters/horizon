@@ -295,6 +295,7 @@ pub const fn model_switch_state_refusal(state: PanelAgentState, card_open: bool)
             QuestionCardForm::SingleSelect { .. }
             | QuestionCardForm::MultiSelect { .. }
             | QuestionCardForm::Review { .. }
+            | QuestionCardForm::Queued
             | QuestionCardForm::Fallback => Some(ModelSwitchRefusal::QuestionOpen),
         },
         PanelAgentState::Starting => Some(ModelSwitchRefusal::AgentStarting),
@@ -329,6 +330,7 @@ pub const fn model_switch_step_state_allowed(
             QuestionCardForm::SingleSelect { .. }
             | QuestionCardForm::MultiSelect { .. }
             | QuestionCardForm::Review { .. }
+            | QuestionCardForm::Queued
             | QuestionCardForm::Fallback => Err(ModelSwitchRefusal::QuestionOpen),
         },
         PanelAgentState::Starting => Err(ModelSwitchRefusal::AgentStarting),

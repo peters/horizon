@@ -1588,6 +1588,59 @@ The conversation view has a text field below the conversation.
   painter (`mono_text`) that keeps thin `-` and `_` glyphs visible below zoom
   1.0.
 
+#### Codex questions that can wait (CONV-127)
+
+In default mode Codex can ask several questions and keep its main input box
+open. A blocking choice card would take keys that belong to a new message.
+
+- Only the live Codex tail can give a waiting card. Start at the input box.
+  The three rows directly above it must be `• Queued follow-up inputs`,
+  `  ? 2 questions` (or another positive count with the correct singular or
+  plural) and `    shift+← to answer`. Only a suffix of the form ` · 20s`
+  supplies a countdown. Use the seconds on the screen. No clock runs in
+  the view.
+- Read the queue before the layout pass can mark its two indented,
+  colored rows as code. Check the preceding turn and fence state in
+  each pass before accepting the group.
+- In the 80 rows before the box, require the same number of consecutive
+  question previews below the last person or agent marker. Each preview
+  starts with `? ` in the first column. Join its indented continuations.
+  Skip its list of choices. A live `Working` row can separate the
+  previews from the queue. The spinner alternates between `•` and `◦`.
+  Accept a cut interrupt hint only when its ellipsis reaches the end
+  of the input rule. Keep the earlier reply.
+  Without this proof, keep the previous result. This includes a cut
+  group, a later turn, a tool result, a fence, an ordinary queued message
+  and the open form.
+- Replace only this group with one last question block. The block ID is the
+  first preview row. Each unanswered tab holds one question. No tab is
+  active and there are no options or review answers. The title gives the
+  count and the optional prompt gives the countdown. This form fits the
+  existing `conversation-v1` question fields, so both desktops can use
+  the same card and input rules.
+- Only **Answer** on this Codex card sends `Shift+Left` (`1b 5b 31 3b 32 44`
+  in hexadecimal). It opens the form and keeps the draft. The composer
+  accepts an ordinary message with the same input field and delayed
+  `Enter` checks as a new prompt. Check the same group again before
+  the delayed key. An interrupt, a different group, unread output or
+  an open form cancels the key. The message has no option digit.
+  Use **Terminal** to answer the questions. On an away desktop,
+  the form can switch the panel to the terminal fallback.
+- The question list scrolls in the same space as the body of other cards.
+  The title and **Answer** stay outside the list. A countdown update
+  keeps the scroll position. A different group cancels a held click.
+  After a click, wait for the card to change before sending another key.
+  The away desktop compares the stream epoch, block ID and questions
+  in the latest received document. A gap in updates blocks the action.
+  The desktop checks that it has Full access and the home is reachable.
+  Under the subscriber lock it checks for earlier pending input on
+  this panel and checks the same document again. The fixed key goes
+  into the ordinary ordered outbox with a 500 ms lifetime. The worker
+  checks the same group again before dispatch. Only the current connection
+  can send it. If the connection drops, check the panel before trying again.
+  The key never approves a request or submits a choice. The home can
+  still change during delivery.
+
 #### Composer PTY write table
 
 One total function (`plan_composer_action_with_prompt`, with
@@ -1597,7 +1650,7 @@ QuestionCardForm, Option<PermissionPrompt>, draft, attachments)`. Every match
 over state, question form and permission form is exhaustive with no wildcard
 fallthrough. If a state does not permit free text, a submit is refused with an
 inline reason and the draft stays in the field. When a delayed `\r` timer fires
-after a paste, `DelayedTerminalWrites::advance_due` checks the live terminal
+after a paste, `DelayedTerminalWrites::advance_due_guarded` checks the live terminal
 state again and drops the `\r` with an inline reason (restoring the draft) if
 the state changed (a question card or permission prompt opened, the card form
 changed, the agent started working or exited, or an alternate screen started).
@@ -1653,6 +1706,7 @@ by the reader's live `AgentInputField` observation
 | Panel state / card form | Submit text | Stop button | Digits `1`..`9` (empty) | `Esc` / `Ctrl+C` (empty) | `Shift+Tab` (empty) | `Tab` / `Left` / `Right` (empty) | `Enter` (empty) | `Space` (empty) | `Up` / `Down` (empty) | Slash popup | Model control |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `WaitingForInput` | Paste + delayed `\r` | `\x03` | No write | `\x1b` / `\x03` | `\x1b[Z` | No write | No write | No write | History (local) | Open | Paste + delayed `\r` (if recorded) |
+| `Queued` | Paste + delayed `\r` | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | `\x1b[Z` | No write | No write | No write | History (local) | Blocked | Refused (`QuestionRequiresChoice`) |
 | `Working` | Refused (`AgentBusy`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | `\x1b[Z` | No write | No write | No write | History (local) | Blocked | Refused (`AgentBusy`) |
 | `PermissionOpen(Parsed)` | Refused (`PermissionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option bytes (`send_bytes`) | `\x1b` / `\x03` | No write | No write | No write | No write | No write | Blocked | Refused (`PermissionRequiresChoice`) |
 | `PermissionOpen(Unknown)` | Refused (`UnknownPromptRequiresTerminal`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | No write | No write | No write | No write | No write | Blocked | Refused (`UnknownPromptRequiresTerminal`) |
@@ -1710,6 +1764,7 @@ write zero PTY bytes, including `Esc` while `Working`.
 | Panel state / card form | `SubmitText` | `ShiftEnterEmpty` | `OptionKey` | `Esc` / `CtrlC` | `ShiftTab` | `Tab` / `Left` / `Right` | `EnterEmpty` | `SpaceEmpty` | `ArrowUpDown` | `WhitespaceOnlyInput` | `DraftEdit` |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `WaitingForInput` | `W/C/D` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
+| `Queued` | `W/C/D` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
 | `Working` | `R/C/N` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
 | `PermissionOpen(Parsed)` | `R/C/N` | `-/C/N` | `W/C/N` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
 | `PermissionOpen(Unknown)` | `R/C/N` | `-/C/N` | `-/P/D` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
@@ -1967,6 +2022,14 @@ appear as an answer and then as one centered divider before the new turn.
 A label at the byte limit wraps without truncation. The receiver tests
 in [Device Sync](device-sync.md#divider-on-a-mirrored-panel) check that the
 old request stays out of **Why** even if it is in the document.
+
+For CONV-127, replay the Codex frames in
+[CV-132](../testing/procedures/conversation-view.md). Both desktops show
+one card. The last seconds can go away before the card goes away. A click
+opens the form and keeps the draft. Run
+`cargo nextest run -p horizon-conversation -p horizon-core -p horizon-ui -- codex_queue`
+for the recorded bytes, a wrapped question and an incomplete group.
+The incomplete group must keep its text and give no action.
 
 1. **Fixture tests.** The crate has recorded terminal text for each agent kind
    and the expected blocks for each file. The tests run in CI on Linux and
