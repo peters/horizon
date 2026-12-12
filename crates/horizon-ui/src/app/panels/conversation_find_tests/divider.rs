@@ -205,7 +205,7 @@ fn find_navigates_between_dividers_and_skips_hidden_notice_text() {
     assert_eq!(state.query(), "differently");
     assert_eq!(compute_counter_text_for_test(state), FindCounterText::NoMatches);
     assert_eq!(state.last_painted_highlight_count(), 0);
-    assert!(take_writes(&writes).is_empty());
+    assert_eq!(take_writes(&writes), Vec::<u8>::new());
 }
 
 #[test]

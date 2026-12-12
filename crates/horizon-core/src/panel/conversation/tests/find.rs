@@ -187,8 +187,7 @@ fn block_lines_skips_questions() {
         roles: vec![FindRole::Agent],
     };
     block_lines(&question, true, &mut out);
-    assert!(out.lines.is_empty());
-    assert!(out.roles.is_empty());
+    assert_eq!(out, BlockLines::default());
 }
 
 #[test]
