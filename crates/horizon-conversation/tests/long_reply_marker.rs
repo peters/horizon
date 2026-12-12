@@ -110,7 +110,7 @@ fn full_input_single_marker_and_no_marker_passes_meet_timing_budget() {
     };
     let full_input = ReaderLimits::MAX_PARSED_LINES - 3;
     for family in &FAMILIES {
-        let reply = TerminalLines::from_raw_lines(0, &single_marker_reply(family, full_input));
+        let reply = TerminalLines::from_raw_lines(0, single_marker_reply(family, full_input));
         let no_marker_lines: Vec<String> = (0..ReaderLimits::MAX_PARSED_LINES)
             .map(|idx| format!("{}Start screen line {idx:04}", family.continuation_indent))
             .collect();
