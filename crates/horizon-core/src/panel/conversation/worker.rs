@@ -783,12 +783,11 @@ fn build_tail_document(
     let custom = (shared.custom_build_fn.as_ref()).map(|custom| custom(agent_kind, lines, previous.map(Arc::as_ref)));
     #[cfg(not(test))]
     let custom: Option<ConversationDocument> = None;
-    let (built, reply_cut) = match custom {
-        Some(document) => (document, false),
-        None => {
-            let builders = &mut caches.incremental_builders;
-            build_incremental(builders, panel_id, agent_kind, stream_epoch, lines)
-        }
+    let (built, reply_cut) = if let Some(document) = custom {
+        (document, false)
+    } else {
+        let builders = &mut caches.incremental_builders;
+        build_incremental(builders, panel_id, agent_kind, stream_epoch, lines)
     };
     let model_info = extract_model_info(agent_kind, lines);
     let interrupt_marker = extract_interrupt_marker(agent_kind, lines);
