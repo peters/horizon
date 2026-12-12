@@ -174,14 +174,12 @@ fn plan_dock(ui: &Ui, panel: &Panel, composer: &mut ComposerWidgetState, state: 
             composer_width: composer_inner_x_max - composer_inner_x_min,
             file_drop_hovered: state.file_drop_hovered,
             field_text,
+            outer_margin: COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN,
         },
     );
     let reserved_h = clamp_reserved_composer_height(
         planned_layout.predicted_composer_height + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN,
         body_rect.height(),
-        field_text.line_height,
-        // The kept composer shows no choice card.
-        false,
     );
     let split_y = (body_rect.max.y - reserved_h).max(body_rect.min.y);
     let notice_top = (split_y - NOTICE_HEIGHT).max(body_rect.min.y);
