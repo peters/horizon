@@ -49,6 +49,9 @@ function, update this document in the same PR.
 | Remote Hosts: SSH, VNC and Tailscale | Yes | Yes |
 | Native image paste into a terminal | Yes | Partial (note 2) |
 | Panel screenshot and image copy | Yes | Yes |
+| Text in Latin, Greek, Cyrillic, Chinese, Japanese and Korean | Yes | Yes |
+| Text in Hebrew, Arabic and other right-to-left scripts | No (note 4) | No (note 4) |
+| Emoji | Partial (note 4) | Partial (note 4) |
 
 1. Safari WebDriver is available only on macOS
    (`crates/horizon-browser/src/webdriver/service.rs:60-62`).
@@ -57,6 +60,19 @@ function, update this document in the same PR.
 3. Casting (`castctl-airplay`, casting UI, and the `cast` MCP tool) is
    Linux-only (`crates/horizon-ui/src/app/casting/`,
    `crates/horizon-ui/src/mcp.rs`). See [Linux casting](casting.md).
+4. Horizon draws text with the same fonts on each platform, and does not use
+   the fonts of the operating system. The fonts are Inter, JetBrains Mono,
+   Noto Sans CJK SC and Noto Sans Symbols 2
+   ([the font families](design/guidelines.md#families)), and behind them the
+   default fonts of the UI library: Ubuntu Light, Hack, a Noto Emoji subset
+   and an emoji icon font (`configure_fonts` in
+   `crates/horizon-ui/src/app/bootstrap.rs`). These fonts have no Hebrew or
+   Arabic letters, and Horizon does not shape right-to-left text, so each
+   such letter shows as an empty box in the Terminal view and in the
+   Conversation view. An emoji that the fonts have shows as a symbol in one
+   color. An emoji that the fonts do not have shows as an empty box, and an
+   emoji sequence (for example with a skin tone or a joiner) can show as
+   separate symbols or boxes.
 
 A shell panel starts the program in the `SHELL` variable. Without `SHELL` it
 starts `/bin/zsh` on macOS and `/bin/bash` on Linux
@@ -100,27 +116,11 @@ through `$SHELL -ic` (`crates/horizon-core/src/panel/spawn.rs`).
 | Release binary (note 1) | x64 | arm64 and x64 |
 | Homebrew | x64 | Yes |
 | Code signing and notarization in the release | n/a | No (note 2) |
-| Text in Latin, Greek, Cyrillic, Chinese, Japanese and Korean | Yes | Yes |
-| Text in Hebrew, Arabic and other right-to-left scripts | No (note 3) | No (note 3) |
-| Emoji | Partial (note 3) | Partial (note 3) |
 
 1. The release assets and the Homebrew tap come from the release workflow. See
    [the release flow](release-flow.md).
 2. The release workflow and the packaging scripts have no signing or
    notarization step.
-3. Horizon draws text with the same fonts on each platform, and does not use
-   the fonts of the operating system. The fonts are Inter, JetBrains Mono,
-   Noto Sans CJK SC and Noto Sans Symbols 2
-   ([the font families](design/guidelines.md#families)), and behind them the
-   default fonts of the UI library: Ubuntu Light, Hack, a Noto Emoji subset
-   and an emoji icon font (`configure_fonts` in
-   `crates/horizon-ui/src/app/bootstrap.rs`). These fonts have no Hebrew or
-   Arabic letters, and Horizon does not shape right-to-left text, so each
-   such letter shows as an empty box in the Terminal view and in the
-   Conversation view. An emoji that the fonts have shows as a symbol in one
-   color. An emoji that the fonts do not have shows as an empty box, and an
-   emoji sequence (for example with a skin tone or a joiner) can show as
-   separate symbols or boxes.
 
 ## Agent skills
 

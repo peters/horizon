@@ -545,7 +545,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   not shape right-to-left text. Other emoji show as symbols in one color.
   This is not a failure of the step. See
   [the platform support](../../platform-support.md#panels-and-the-board),
-  note 3.
+  note 4.
 - **CV-66** Do the checks of the why summary. Run
   `cargo nextest run --locked -p horizon-conversation -- why lane`,
   `cargo nextest run --locked -p horizon-conversation --test lane_reader`, and
