@@ -713,6 +713,14 @@ pub struct ComposerOutput {
     pub(crate) attachment_remove_rects: Vec<Option<Rect>>,
 }
 
+/// True while the slash command popup must stay closed.
+fn slash_popup_blocked(state: &ComposerWidgetState, props: &ComposerProps<'_>, panel_state: PanelAgentState) -> bool {
+    !props.slash_popup_allowed
+        || !panel_state.allows_slash_popup()
+        || props.model_change_pending
+        || state.model_picker.is_open()
+}
+
 /// Render the conversation composer and collect [`ComposerAction`]s.
 pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<'_>) -> ComposerOutput {
     let mut output = ComposerOutput::default();
@@ -745,10 +753,7 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
         effective_selection,
         &mut output.actions,
     );
-    let slash_blocked = !props.slash_popup_allowed
-        || !panel_state.allows_slash_popup()
-        || props.model_change_pending
-        || state.model_picker.is_open();
+    let slash_blocked = slash_popup_blocked(state, props, panel_state);
     state
         .slash
         .sync_commands(props.agent_kind, &state.draft.text, slash_blocked);
