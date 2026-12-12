@@ -88,7 +88,7 @@ fn single_keyword_first_line_joins_the_card_at_each_streamed_step() {
         let head = lines.len() - 3;
         for end in head..=lines.len() {
             let doc = builder.build(&TerminalLines::from_raw_lines(1, &lines[..end]));
-            let nodes = agent_nodes(&doc);
+            let nodes = agent_nodes(doc);
             let codes = code_texts(&nodes);
             if end >= lines.len() - 1 {
                 assert_eq!(codes.len(), 1, "{kind:?} step {end}: one code card, got {nodes:?}");
