@@ -2,6 +2,7 @@ mod bounded_lock;
 mod composer;
 mod composer_key_rules;
 mod composer_replay;
+mod composer_replay_own_answer;
 mod composer_replay_tabs;
 mod composer_table;
 mod find;
