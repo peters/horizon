@@ -231,7 +231,7 @@ pub(super) fn show_composer_frame(
     output: &mut ComposerOutput,
 ) -> Rect {
     let focused_now =
-        ui.memory(|mem| mem.has_focus(text_edit_id)) || (state.model_picker.is_open() && frame_layout.height_focused);
+        ui.memory(|mem| mem.has_focus(text_edit_id)) || (state.model_picker.is_open() && frame_layout.focus_cue);
     let frame = composer_container_frame(focused_now, enabled, props.file_drop_hovered);
 
     let frame_resp = frame.show(ui, |ui| {
@@ -303,7 +303,7 @@ pub(super) fn show_composer_frame(
             &row_props,
             &row_result,
             ActionRowClickContext {
-                height_focused: frame_layout.height_focused,
+                focus_cue: frame_layout.focus_cue,
                 panel_active: props.active,
                 insert_slash,
             },
@@ -403,7 +403,7 @@ fn record_action_row_geometry(
 
 #[derive(Clone, Copy)]
 struct ActionRowClickContext {
-    height_focused: bool,
+    focus_cue: bool,
     panel_active: bool,
     insert_slash: bool,
 }
@@ -449,7 +449,7 @@ fn handle_action_row_clicks(
     if row_result.model_clicked && row_props.model_enabled {
         let opened = state.model_picker.toggle();
         if opened {
-            state.height.latch_picker_focus(click_ctx.height_focused);
+            state.height.latch_picker_focus(click_ctx.focus_cue);
         } else {
             state.height.clear_picker_lock();
             if click_ctx.panel_active {

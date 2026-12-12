@@ -261,7 +261,6 @@ fn verify_idle_long_chip_heights(ctx: &egui::Context, app: &mut HorizonApp, cloc
         "1-line chip click must not trigger reservation settle repaint"
     );
     let rest_h = panel_field_text(ctx, app, idle_id).line_height;
-    let focused_min_h = 3.0 * rest_h;
     let popup_1 = assert_picker_panel_cell(
         ctx,
         app,
@@ -275,7 +274,7 @@ fn verify_idle_long_chip_heights(ctx: &egui::Context, app: &mut HorizonApp, cloc
         },
     );
 
-    // 2. Close with Esc -> returns focus to composer (3 lines); reopen -> keeps 3 lines.
+    // 2. Close with Esc -> returns focus to composer (still 1 line); reopen -> keeps 1 line.
     let _ = frame(ctx, app, vec![key_press(Key::Escape, Modifiers::NONE)]);
     for _ in 0..3 {
         let _ = run_idle_step(ctx, app, clock, false);
@@ -286,7 +285,7 @@ fn verify_idle_long_chip_heights(ctx: &egui::Context, app: &mut HorizonApp, cloc
     assert_eq!(
         app.panel_render_caches.conversation_composers[&idle_id].reservation_settle_repaint_count(),
         settles_before_3,
-        "3-line chip click must not trigger reservation settle repaint"
+        "focused chip click must not trigger reservation settle repaint"
     );
     let _ = assert_picker_panel_cell(
         ctx,
@@ -294,17 +293,16 @@ fn verify_idle_long_chip_heights(ctx: &egui::Context, app: &mut HorizonApp, cloc
         clock,
         &PickerCellSpec {
             panel_id: idle_id,
-            expected_height: focused_min_h,
+            expected_height: rest_h,
             expected_notice: None,
             expect_flush: true,
-            label: "idle wide 3-line longest chip",
+            label: "idle wide focused longest chip",
         },
     );
     let _ = frame(ctx, app, vec![key_press(Key::Escape, Modifiers::NONE)]);
     let _ = run_idle_step(ctx, app, clock, false);
     assert!(
-        (app.panel_render_caches.conversation_composers[&idle_id].last_rendered_field_height() - focused_min_h).abs()
-            < 0.5
+        (app.panel_render_caches.conversation_composers[&idle_id].last_rendered_field_height() - rest_h).abs() < 0.5
     );
 
     verify_idle_eight_line_long_chip(ctx, app, clock, idle_id, popup_1);

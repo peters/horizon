@@ -20,8 +20,9 @@ use super::super::test_support::{
 };
 use crate::app::HorizonApp;
 
-// Tall enough to keep the picture caption's Open button inside the viewport under the 76 px two-row head.
-const VIEWPORT: [f32; 2] = [1440.0, 960.0];
+// Tall enough to keep the picture caption's Open button inside the viewport under the 76 px two-row head,
+// with the transcript at its top (the 1-line composer leaves room for the whole picture turn).
+const VIEWPORT: [f32; 2] = [1440.0, 1080.0];
 
 fn make_png(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
     let mut buf = Vec::new();

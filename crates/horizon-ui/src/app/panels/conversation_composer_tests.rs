@@ -14,6 +14,7 @@ mod attachment_thumbnails;
 mod background_shell;
 mod composer_column;
 mod focus_height;
+mod focus_keeps_height;
 mod idle_and_layout;
 mod model_picker;
 mod model_picker_focus;
