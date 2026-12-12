@@ -6,6 +6,7 @@ pub(crate) mod tail;
 
 use std::collections::BTreeMap;
 
+use crate::reader::OpenReply;
 use crate::reader::common::{
     ActiveBlock, PrefixCut, PrefixKind, cut_line_prefix, ensure_code_mark, strip_left, trim_spaces, truncate_argument,
     update_fence,
@@ -89,6 +90,13 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
             latest_status: None,
             saw_marker: false,
         }
+    }
+
+    /// Continue the reply whose marker is above the parse window.
+    pub fn continue_open_reply(&mut self, open: OpenReply) {
+        self.active = Some(ActiveBlock::continued_reply(open.fence));
+        self.active_start = open.marker_line;
+        self.saw_marker = true;
     }
 
     #[must_use]

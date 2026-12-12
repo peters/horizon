@@ -277,8 +277,8 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 79;
-pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 142;
+pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 80;
+pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 144;
 pub(crate) const G2_TICKETED_EXPECTED_LEN: usize = 28;
 
 /// Raw thread starts in all other workspace files:
@@ -745,6 +745,13 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
         1,
         SpawnClass::PanelOutput,
         "terminal PTY event-loop teardown and async join helpers",
+    ),
+    (
+        "crates/horizon-core/src/terminal/support.rs",
+        "fn spawn_reaped",
+        2,
+        SpawnClass::NotWindow,
+        "collects the exit status of a URL opener; delivers nothing to the window",
     ),
     (
         "crates/horizon-hub/src/server.rs",

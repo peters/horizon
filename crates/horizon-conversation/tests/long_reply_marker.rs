@@ -3,8 +3,8 @@
 
 mod common;
 
-use horizon_conversation::AgentKind;
 use horizon_conversation::reader::{ReaderLimits, TerminalLines, read};
+use horizon_conversation::{AgentKind, BlockBody, IncrementalDocumentBuilder};
 
 struct Family {
     label: &'static str,
@@ -83,6 +83,43 @@ fn reply_of_400_and_of_the_full_reader_input_stays_a_conversation() {
         for continuation_lines in [400, 1_000, full_input] {
             assert_reply_is_a_conversation(family, continuation_lines);
         }
+    }
+}
+
+#[test]
+fn reply_longer_than_the_reader_input_continues_for_each_reader_family() {
+    // Line of the answer marker: the prompt and one blank line are before it.
+    const MARKER_LINE: u64 = 2;
+    for family in &FAMILIES {
+        let lines = single_marker_reply(family, ReaderLimits::MAX_PARSED_LINES + 600);
+        let mut builder = IncrementalDocumentBuilder::new(family.kind);
+        let mut end = 3;
+        while end <= lines.len() {
+            let doc = builder.build(&TerminalLines::from_raw_lines(0, &lines[..end]));
+            assert!(
+                doc.has_conversation_form,
+                "{}: the reply must stay a conversation at {end} lines",
+                family.label
+            );
+            let reply = doc
+                .blocks
+                .iter()
+                .find(|block| matches!(block.body, BlockBody::Agent(_)));
+            assert_eq!(
+                reply.map(|block| block.id.line()),
+                Some(MARKER_LINE),
+                "{}: the reply must keep the id of its marker at {end} lines",
+                family.label
+            );
+            end += 40;
+        }
+        assert_eq!(builder.continued_reply(), Some(MARKER_LINE), "{}", family.label);
+        let stateless = read(family.kind, &TerminalLines::from_raw_lines(0, &lines));
+        assert!(
+            !stateless.has_conversation_form,
+            "{}: a reader with no memory finds no marker in this input",
+            family.label
+        );
     }
 }
 

@@ -297,6 +297,7 @@ impl PanelPagedState {
             clear_floor_line: self.observed_clear_floor,
             clear_divider_loaded: self.has_loaded_clear_divider(),
             reached_grid_top: self.reached_grid_top,
+            reply_cut: self.reply_cut_blocks_older_history(),
         }
     }
 
@@ -346,6 +347,7 @@ impl PanelPagedState {
             clear_floor_line: self.observed_clear_floor,
             clear_divider_loaded,
             reached_grid_top,
+            reply_cut: self.reply_cut_blocks_older_history(),
         }
     }
 

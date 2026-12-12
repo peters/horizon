@@ -31,6 +31,8 @@ use horizon_conversation::ComposerLimits;
 
 use super::input::{ByteLimitedBuffer, COMPOSER_EVENT_FILTER};
 use super::paint::{CTRL_SIZE, FieldText, SECTION_GAP, TILE_GAP, TILE_SIZE, composer_frame_total_margin_sum};
+use super::short_panel::fit_field_to_plan;
+use super::space_order::TrayMode;
 use super::{ComposerWidgetState, clear_error_if_valid};
 use crate::theme;
 
@@ -125,8 +127,12 @@ pub struct AttachmentTrayLayout {
     pub rows: usize,
     /// Total vertical height added to the composer container frame, including
     /// the trailing [`SECTION_GAP`] separating the tray from the next section
-    /// (`0.0` when empty).
+    /// (`0.0` when empty). In a short panel this is the height that the space
+    /// order gives to the tray.
     pub vertical_span: f32,
+    /// How the tray is shown: all tiles, one line, or tiles that scroll below
+    /// the line.
+    pub mode: TrayMode,
 }
 
 /// Pure layout rule for the staged attachment tile tray, shared by pre-frame
@@ -138,6 +144,7 @@ pub fn attachment_tray_layout(attachment_count: usize, wrap_width: f32) -> Attac
             columns: 1,
             rows: 0,
             vertical_span: 0.0,
+            mode: TrayMode::Empty,
         };
     }
     let safe_width = if wrap_width.is_finite() {
@@ -162,6 +169,7 @@ pub fn attachment_tray_layout(attachment_count: usize, wrap_width: f32) -> Attac
         columns,
         rows,
         vertical_span: tiles_height + SECTION_GAP,
+        mode: TrayMode::Open,
     }
 }
 
@@ -186,6 +194,9 @@ pub struct ComposerLayoutInput<'a> {
     pub file_drop_hovered: bool,
     /// Font size and line height of the composer text field for this frame.
     pub field_text: FieldText,
+    /// Height around the composer that the panel body keeps free: the gap
+    /// above it and the margin below it.
+    pub outer_margin: f32,
 }
 
 /// Single-source-of-truth composer layout computed once per frame and shared
@@ -304,6 +315,9 @@ pub(super) struct ComposerHeightState {
     last_rendered_height: f32,
     last_focus_cue: bool,
     last_attachment_tray_height: f32,
+    /// Field height that the draft asked for in the newest plan, before the
+    /// space order.
+    planned_field_want: f32,
     last_frame_chrome_height: f32,
     press_locked_focus: Option<bool>,
     picker_locked_focus: Option<bool>,
@@ -343,6 +357,7 @@ impl ComposerHeightState {
             last_rendered_height: 0.0,
             last_focus_cue: false,
             last_attachment_tray_height: 0.0,
+            planned_field_want: 0.0,
             last_frame_chrome_height: 0.0,
             press_locked_focus: None,
             picker_locked_focus: None,
@@ -563,7 +578,6 @@ impl ComposerWidgetState {
         let frame_margin = composer_frame_total_margin_sum(input.enabled, input.file_drop_hovered);
         let wrap_width = (input.composer_width - frame_margin.x).max(40.0);
         let frame_chrome_height = frame_margin.y + SECTION_GAP + CTRL_SIZE;
-        let attachment_tray = attachment_tray_layout(self.draft.attachments.len(), wrap_width);
         let raw_focused = composer_focus_cue(ComposerFocusInput {
             has_focus,
             wants_initial_focus: self.wants_initial_focus,
@@ -576,16 +590,32 @@ impl ComposerWidgetState {
             picker_open: self.model_picker.is_open(),
             enabled: input.enabled,
         });
-        let field = self.evaluate_field_layout(ui, wrap_width, input.panel_height, input.field_text);
-        let predicted_composer_height = match (self.last_drop_rect, self.height.has_rendered) {
-            (Some(prev_rect), true) => {
-                let delta = (field.height - self.height.last_rendered_height)
-                    + (attachment_tray.vertical_span - self.height.last_attachment_tray_height)
-                    + (frame_chrome_height - self.height.last_frame_chrome_height);
-                (prev_rect.height() + delta).max(0.0)
-            }
-            _ => frame_chrome_height + attachment_tray.vertical_span + field.height,
+        let field_want = self.evaluate_field_layout(ui, wrap_width, input.panel_height, input.field_text);
+        // Height of the parts that this plan does not size: an open card, the
+        // stopped-draft banner and an inline refusal.
+        let other_parts = match (self.last_drop_rect, self.height.has_rendered) {
+            (Some(prev_rect), true) => (prev_rect.height()
+                - self.height.last_rendered_height
+                - self.height.last_attachment_tray_height
+                - self.height.last_frame_chrome_height)
+                .max(0.0),
+            _ => 0.0,
         };
+        self.height.planned_field_want = field_want.height;
+        let (plan, tray_grid) = self.plan_short_panel_space(
+            &input,
+            wrap_width,
+            input.outer_margin + frame_chrome_height + other_parts,
+            field_want.height,
+        );
+        let field = fit_field_to_plan(field_want, plan.draft, input.field_text.line_height);
+        let attachment_tray = AttachmentTrayLayout {
+            vertical_span: plan.tray,
+            mode: plan.tray_mode,
+            ..tray_grid
+        };
+        let predicted_composer_height =
+            frame_chrome_height + attachment_tray.vertical_span + field.height + other_parts;
         ComposerFrameLayout {
             focus_cue,
             field_text: input.field_text,
@@ -755,10 +785,13 @@ pub(super) fn settle_composer_height_after_frame(
         frame_layout.panel_height,
         frame_layout.field_text,
     );
-    if state
-        .height
-        .should_request_field_settle_repaint(frame_layout.field.height, post_layout.height, input_mutated)
-    {
+    // Compare the heights that the draft asks for. The space order can show
+    // the field smaller than that, and such a field is already settled.
+    if state.height.should_request_field_settle_repaint(
+        state.height.planned_field_want,
+        post_layout.height,
+        input_mutated,
+    ) {
         ui.ctx().request_repaint();
     }
 }

@@ -61,12 +61,38 @@ key binding; you can bind a key in **Settings > Shortcuts**.
 - Agent kinds without a reader and non-agent panels have no entry.
 - The terminal continues to run in the two views. A change of view does not
   change the size of the terminal and sends nothing to the agent.
+- A change of view in the focused panel is not a change of focus for the
+  agent. The keyboard target of the panel changes from the Conversation widget
+  to the terminal widget, or back, and the two belong to the same panel. The
+  panel sends a focus report (DECSET 1004) only when the focus goes to a
+  widget outside the panel or comes back from one.
 - If the reader finds no conversation in the terminal, or if the terminal enters
   the alternate screen or starts up, the panel shows the terminal. The **Terminal**
   tab highlights as the active view, one quiet inline reason appears beside it in
   the panel head (`No conversation yet`, `Full-screen app`, or `Starting…`), and
   the tooltip on both tabs gives the full reason. No text is lost, and the stored
   view choice does not change.
+- A fallback never sends the draft to the agent. Keyboard focus does not move
+  from the field to the terminal by itself. If the field holds a draft at the
+  moment of the fallback, or holds keyboard focus and receives a key in that
+  frame, the field stays at the bottom of the panel below the terminal, and
+  one quiet line above it says
+  `Conversation view is not available for this output. Your draft is kept.`
+  Each key goes to the draft, and Horizon writes zero bytes to the agent. Send
+  uses the usual delivery path. The kept field goes away after a send, after a
+  click into the terminal (the draft stays stored), or when it loses keyboard
+  focus with an empty draft. A click on the **Conversation** tab shows the
+  kept field again. When the Conversation view comes back, the field and the
+  draft are there. If the field has no draft and receives no key, the fallback
+  shows the terminal only, and the terminal gets keyboard focus. The kept
+  field reserves its height with the same layout input and the same height
+  limit as the composer of Conversation view (`CONV-99`), thus the two
+  cannot differ in a short panel. The checks are
+  `fallback_mid_word_keeps_draft_and_writes_nothing_to_agent`,
+  `first_key_in_the_fallback_frame_goes_to_the_empty_composer`,
+  `conversation_tab_after_a_terminal_tab_shows_the_hidden_composer_again`,
+  `fallback_without_draft_or_typing_gives_the_keys_to_the_terminal` and step
+  CV-107 of the procedure.
 
 ### 2. One reader crate, at the home workstation
 
@@ -78,10 +104,52 @@ It has no dependency on the UI and does no I/O.
    The input is the last 2,000 lines of the terminal with their styles.
    A marker at any line of this input makes a conversation. Thus a long reply
    that has one marker at its start stays in Conversation view while it
-   streams. Known limit: when one reply has more than 2,000 lines with no new
-   marker, its marker leaves the input and the panel shows the terminal until
-   the next marker. A subsequent change will remove this limit in the paging
-   layer.
+   streams.
+
+   When one text reply of the agent has more than 2,000 lines, its marker
+   leaves the input. The document builder of the panel keeps a memory of that
+   reply: the line of its marker and the state of a fenced code block at each
+   of its lines. With this memory the reader gives the first lines of the
+   input to the same reply. The panel stays in Conversation view, the block
+   keeps the id of its marker, and an input that starts in a fenced code block
+   stays code.
+
+   The builder never continues a reply on a guess. It uses the memory only
+   when the first eight lines of the new input are equal to the same lines of
+   the last input. An agent program can remove rows below its last output,
+   for example a status row. The input then starts above the last input. The
+   builder continues the reply in this case only when the input starts at
+   most 256 lines above the last input, the first eight lines of the last
+   input are equal to the same lines of the new input, and the memory holds
+   the state of each line between the two starts. It drops the memory when the lines do not continue the last
+   input, when a clear command is in the input, when the terminal goes to the
+   alternate screen, when the terminal restarts or changes its width, and
+   when the worker starts again. Then the usual rule applies: lines with no
+   marker are not a conversation.
+
+   Limits of the continued reply:
+
+   - While the first block of the input is a continued reply, Conversation
+     view shows only the input. Older history does not load, because a page
+     above the input cannot name the lines of that reply. Older history loads
+     again when the rest of that reply has left the input. The module
+     `paging/reply_cut.rs` is the only place that holds this rule.
+   - A local panel shows no top status row during that time. A subsequent
+     change adds a line that names the Terminal view as the place of the
+     earlier part, on local panels and on away clients.
+   - Only a text reply of the agent continues. A tool block of more than
+     2,000 lines does not.
+   - A change of the panel width during a continued reply drops the memory,
+     and the panel shows the terminal until the next marker.
+   - When the agent stops and a new agent starts in the same terminal, the
+     lines continue the last input, and the memory stays. The rest of the old
+     reply stays one block with the id of the old marker, above the turns of
+     the new agent. No line of the old reply goes into a turn of the new
+     agent (`agent_restart_in_the_same_terminal_keeps_the_old_reply_out_of_the_new_turns`).
+   - When nearly 2,000 lines or more arrive between two updates, the new
+     input has no lines of the last input. The builder then drops the memory.
+   - The builder reads the full input at each update during that time. It
+     cannot join the new lines to the last document.
 2. **Each reader writes Markdown** (CommonMark with tables, fenced code and
    task lists). A character from the terminal that has a meaning in Markdown
    is written with an escape. A property test proves that plain text in gives
@@ -137,7 +205,25 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   changes) is a status of the session: the notice does not start a
   conversation, and the reader skips each notice before the first real
   marker. After the first real marker, the notice stays in the transcript as
-  before. Codex also strips `esc again to
+  before. Rows that the Codex program writes between the turns are not text
+  of a reply (`CONV-106`). The startup tip below a Codex banner (`Tip: ...`
+  with the two-space indent of the banner) and the rows that it wraps to,
+  until the first blank row, are removed. The reader removes the tip below
+  each banner, not only before the first marker, because Codex can print the
+  banner and a tip again later in the same terminal. Four rows become a quiet
+  divider (`BlockBody::Divider`): `■ Conversation interrupted ...` gives
+  `Conversation interrupted`, the row with exactly the text
+  `• Context compacted` gives `Conversation compacted`,
+  `>> Code review started: <target> <<` gives `Code review started: <target>`
+  and `<< Code review finished >>` gives `Code review finished`. The reader
+  finds the interruption row and the review rows by the fixed first words of
+  the program in the first column, where text of the agent and of the person
+  never starts, and never by the marker alone. A wrapped interruption row
+  takes at most three more rows that start with a word. A wrapped review row
+  takes at most 16 rows and must end with its closing marker; a start row
+  that does not close stays as text. A row with these words in a reply or in
+  a code block stays as text. A divider is not a reply: the outline and the
+  why strip do not count it. Codex also strips `esc again to
   edit` footers, drops
   `Worked for <duration>` (including `<1s`, seconds, minutes and seconds, and
   hours, with or without a `•` or `·` 12-hour, 24-hour, or date-prefixed clock
@@ -230,7 +316,13 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   turn that the earlier reader did not show. It parses both multi-question tab
   bars with check boxes and single-question `Ask · <topic>` headers (including
   `Type something else`) into typed question cards without leaking the topic
-  into the person bubble. When Claude Code shows its multi-question
+  into the person bubble. While an own answer is in the free-text row of a
+  question, Claude Code shows the typed text in place of the row label and
+  changes the footer to `enter to submit`. The reader keeps that screen a
+  question and does not read it as a confirmation, so the `Enter` that follows
+  the typed answer is sent
+  (`claude_own_answer_in_the_edit_row_stays_a_question_and_gets_its_enter`).
+  When Claude Code shows its multi-question
   `Ask <tabs> Submit` tab bar above a form with a `←/→ to switch` footer, the
   reader keeps the tab bar out of the person bubble and reads the tab titles (a
   title that ends with ` ✔` is answered), the active tab (identified by SGR
@@ -1082,7 +1174,13 @@ The conversation view has a text field below the conversation.
   dynamic card or in-frame edit settle repaints are bounded to at most one extra
   repaint. When the field grows, the transcript keeps its scroll anchor
   (bottom-anchored in follow mode, pinned offset when scrolled up). **Stop**
-  and **Send** stay fixed under the pointer across a click. One pure focus cue
+  and **Send** stay fixed under the pointer across a click. A press on
+  **Send** or **Stop** has no time limit: the release acts after a short press
+  and after a long press, if the pointer is still on the control. A release
+  away from the control does nothing
+  (`long_press_on_send_sends_the_draft_on_release`,
+  `long_press_on_stop_interrupts_on_release`,
+  `long_press_released_off_the_control_does_nothing`). One pure focus cue
   (`composer_focus_cue`) keeps the focus ring steady while the model picker is
   open; it does not change a height.
 - The crate decides what a send writes to the terminal: one line and a
@@ -1203,10 +1301,62 @@ The conversation view has a text field below the conversation.
   text column, which ends 8 points before the key badge. The selection mark
   and the key badge stay level with the first line of the label. Consequence:
   the height of a card depends on the panel width.
-- While a permission card or a question card is open, the composer area can
-  use the full height of the panel body. The message list gives its space to
-  the card before a part of the card or of the action row is cut. Without a
-  card, the composer area uses at most 72 percent of the body.
+- A panel has no minimum height for Conversation view. When the panel body is
+  too short for all parts, the parts give up height in one fixed order, the
+  space order. The choices of an open card and the action row with **Send**
+  never give up height, and Horizon draws no part outside the panel body. The
+  order is:
+  1. The message list, down to no height. Thus the composer area can use the
+     full height of the body.
+  2. The attachment tray. It becomes one line that states the number of
+     attachments, for example `2 attachments`.
+  3. The draft, down to one line. The draft scrolls in the field. A field
+     that the space order makes smaller has a height of whole lines. If the
+     body is still too short, the line of the tray goes away and the number
+     of attachments moves into the action row.
+  4. The body of an open card (the description and the command preview), down
+     to one line.
+  5. The choices of an open card. They scroll as one list.
+
+  Staged files always have a visible sign, because **Send** delivers them:
+
+  - The number in the action row takes the place of the hint text. It shows
+    an attachment icon and the words, for example `2 attachments`. When the
+    action row is too narrow for the words, it shows the icon and the number
+    only. The tooltip and the accessible name always have the words. **Send**
+    and the other controls keep their position and size.
+  - The number is read from the staged files in each frame, thus it is the
+    number that **Send** delivers.
+  - A click on the line or on the number opens the tiles. When the body holds
+    the line, one row of tiles and one draft line, the tiles open in place
+    below the line, and they scroll in the height that remains. If not, the
+    tiles open as a popup in the top layer. The popup shows each tile with its
+    remove control and the name of the file.
+  - One pure function, `place_popup` in
+    `crates/horizon-ui/src/conversation_composer/popup_place.rs`, gives the
+    position of the popup: below the control when the full popup fits there,
+    else above the control when it fits there, else on the side with more
+    height, with that height and a scroll inside. The popup stays inside the
+    window with a margin of 8 points.
+  - The popup closes when the last attachment is removed, on `Escape`, on a
+    click outside it, on a second click on the control, and when the message
+    is sent. `Escape` does only that on that press: the agent receives
+    nothing. The popup takes `Escape` only on the active panel, and only
+    while the keyboard focus is in the composer or in no widget. Thus the
+    command palette, a dialog and another panel keep their own `Escape`. The popup does not take the keyboard focus, thus typed keys go
+    to the draft and **Send** operates while the popup is open.
+  - When the tiles fit again, or when no attachment remains, the tray follows
+    the space order again.
+
+  One pure function, `plan_space` in
+  `crates/horizon-ui/src/conversation_composer/space_order.rs`, makes this
+  decision from the heights that the parts ask for. The painting code reads
+  its result and makes no decision of its own. In this change the tray and
+  the draft follow the plan. Steps 4 and 5 are in the function and its test
+  table, and the cards follow them in a subsequent change. Until then, an open
+  card keeps its full height. Consequence: the draft and the staged files stay
+  in the composer state while the tray is one line, so no content is lost
+  when the panel becomes short.
 - When the field is empty, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent.
   When the field holds text, `Shift+Tab` and `Ctrl+C` stay local. While the
   agent works with text in the field, plain `Esc` interrupts the agent
@@ -1303,9 +1453,12 @@ by the reader's live `AgentInputField` observation
   are refused with `ModelSwitchRefusal::TerminalInputNotEmpty` and zero bytes,
   until the field is empty. Direct terminal input passes unchanged so the
   person can edit or clear the field in Terminal view.
-- In Codex, a top-level `■ ` interrupt notice outside a tinted person band
-  (such as `■ Conversation interrupted - use /feedback if something went wrong`)
-  flushes the person bubble and renders as an agent notice line.
+- In Codex, the row `■ Conversation interrupted ...` (such as
+  `■ Conversation interrupted - use /feedback if something went wrong`) with
+  the rows that it wraps to ends the person bubble and becomes the quiet
+  `Conversation interrupted` divider (`CONV-106`). Each other top-level `■ `
+  notice outside a tinted person band (a stream error or a usage limit, for
+  example) ends the person bubble and renders as an agent notice line.
 
 | Panel state / card form | Submit text | Stop button | Digits `1`..`9` (empty) | `Esc` / `Ctrl+C` (empty) | `Shift+Tab` (empty) | `Tab` / `Left` / `Right` (empty) | `Enter` (empty) | `Space` (empty) | `Up` / `Down` (empty) | Slash popup | Model control |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -1396,6 +1549,12 @@ text.
    repaints. A `Refused` path is never re-checked unless panel roots change.
 4. A surface has one small drawer for each kind. An unknown kind shows the
    fallback: the file name and an **Open** control.
+
+**Open**, **Show in folder** and a link start the handler of the operating
+system through `horizon_core::open_url`. Horizon collects the exit status of
+that handler on a thread of its own, so an ended handler does not stay in the
+process table as a defunct process, and the caller does not wait for the
+opened program (`ended_opener_leaves_the_process_table`).
 
 The first kind is `image`. A later kind, for example a document page, adds a
 drawer and no new message type.
@@ -1627,6 +1786,11 @@ The feature has three levels of checks. Each requirement in
    (`model_change_notice_alone_does_not_start_a_conversation`,
    `model_change_notice_before_the_first_turn_is_not_a_reply`,
    `model_change_notice_after_a_turn_stays_in_the_transcript`).
+   A Codex startup tip, interruption row, compaction row and review row give
+   no reply block, at each streamed update also, and the same words in a
+   reply or a code block stay as text (`tests/codex_program_rows.rs`,
+   `codex_wrapped_program_rows_in_tail_match_full_build`,
+   `reader::line_format::codex_rows::tests`).
 2. **Property and limit tests.** Random text keeps its content through the
    Markdown step. Input above each limit is cut and does not stop the reader.
    A reply of 200, 400 and 1,997 lines after one marker stays a conversation
@@ -1637,6 +1801,22 @@ The feature has three levels of checks. Each requirement in
    streams through a real terminal grid stays a conversation at each update
    (`streamed_400_line_reply_after_one_marker_never_falls_back_to_terminal`,
    `streamed_reply_of_1900_lines_after_one_marker_never_falls_back_to_terminal`).
+   A reply of 2,600 lines stays a conversation after its marker leaves the
+   input, keeps the block id of its marker, and holds older history until it
+   leaves the input
+   (`reply_longer_than_the_reader_input_stays_a_conversation_with_its_marker_id`,
+   `older_history_loads_again_after_the_cut_reply_leaves_the_reader_input`,
+   `cut_inside_a_code_fence_keeps_the_rest_as_code`). A clear command, the
+   alternate screen, a new terminal stream and lines that do not continue the
+   last input end the continued reply (`clear_ends_the_continued_reply`,
+   `alternate_screen_ends_the_continued_reply`,
+   `new_stream_epoch_ends_the_continuation`,
+   `lines_that_do_not_continue_the_last_window_end_the_continuation`).
+   An input that starts a small number of lines above the last input
+   continues the reply, also in a fenced code block, and a larger step back
+   ends it (`window_that_moves_back_keeps_the_continuation`,
+   `window_that_moves_back_inside_a_code_fence_keeps_the_rest_as_code`,
+   `window_that_moves_back_more_than_the_limit_ends_the_continuation`).
    The two passes of 2,000 lines, with one marker and with no marker, stay in
    the time budget
    (`full_input_single_marker_and_no_marker_passes_meet_timing_budget`).
@@ -1663,10 +1843,57 @@ Option text of the cards (`CONV-98`):
 - Boundary case: a click on the second line of a wrapped permission option
   sends that option. Check:
   `conversation_composer::tests::option_wrap::wrapped_permission_option_answers_on_click_in_second_line`.
-- Boundary case: a card with wrapped options that needs more than 72 percent
-  of the body gets its full height, and stays inside the body. Check:
-  `app::panels::conversation_body::composer::tests::open_choice_card_uses_message_list_space_before_it_is_cut`.
+- Boundary case: a card with wrapped options that needs most of the body
+  gets its full height, and stays inside the body. Check:
+  `app::panels::conversation_body::composer::tests::composer_area_uses_message_list_space_before_it_is_cut`.
 - Real window: `CV-39j` in
+  [the conversation view procedure](../testing/procedures/conversation-view.md).
+
+Space order of a short panel (`CONV-99`):
+
+- Normal case: the table of `plan_space` gives the height of each part for a
+  body that becomes shorter in steps, and each part gives up height only
+  after the part before it in the order. Check:
+  `conversation_composer::tests::space_order::parts_give_up_height_in_the_space_order`.
+- Normal case: with a draft of four lines and one staged picture at text size
+  200 %, the action row and **Send** are inside the body at each height from
+  240 to 120 points. The tray shows the tiles, then one line, then the number
+  in the action row, and the tiles come back in a tall body. Check:
+  `conversation_composer::tests::space_order::short_panel_keeps_the_action_row_inside_and_always_shows_the_attachments`.
+- Normal case: a click on the number in the action row opens the popup
+  inside the window, a typed key goes to the draft, one removal leaves one
+  tile and the number, and the last removal closes the popup. Check:
+  `conversation_composer::tests::space_order::click_on_the_count_opens_the_tiles_as_a_popup_and_a_removal_updates_the_count`.
+- Boundary case: for each body height from 120 to 520 points, the planned
+  parts use the body height exactly. Check:
+  `conversation_composer::tests::space_order::planned_parts_stay_inside_the_body_while_the_smallest_sizes_fit`.
+- Boundary case: a click on the tray line opens the tray in place when one
+  row of tiles fits, the full tile and the action row stay inside the body,
+  and an empty tray closes again. One point below that body height, the tray
+  takes no height, and a click on the line opens the popup. Check:
+  `conversation_composer::tests::space_order::click_on_the_tray_line_opens_the_tray_in_place_when_one_tile_row_fits`,
+  `conversation_composer::tests::space_order::tray_that_the_person_opened_stays_in_place_while_one_tile_row_fits`
+  and
+  `conversation_composer::tests::space_order::click_on_the_tray_line_opens_a_popup_when_one_tile_row_does_not_fit`.
+- Boundary case: the popup opens below, above or on the side with more
+  height, and stays inside the window at each edge. Check:
+  `conversation_composer::tests::space_order::popup_opens_below_then_above_then_on_the_larger_side`.
+- Boundary case: when the words do not fit, the number shows alone and the
+  accessible name keeps the words. Without attachments, no number shows.
+  Check:
+  `conversation_composer::tests::space_order::count_shows_the_number_alone_when_the_words_do_not_fit`.
+- Failure case: `Escape`, a click outside the popup and a second click on the
+  number close the popup. They send nothing to the agent and they do not
+  change the draft or the staged files. Check:
+  `conversation_composer::tests::space_order::escape_and_a_click_outside_close_the_popup_and_do_nothing_else`.
+- Failure case: with the keyboard focus in another widget, and on a panel
+  that is not the active panel, `Escape` does not close the popup and stays
+  for its owner. Check:
+  `conversation_composer::tests::space_order::escape_is_not_for_the_popup_of_an_inactive_panel_or_with_focus_elsewhere`.
+- Failure case: a body height of zero, or a height that is not a number, gives
+  a plan with one draft line and no negative height. Check: the last rows of
+  the table in `parts_give_up_height_in_the_space_order`.
+- Real window: `CV-32b` in
   [the conversation view procedure](../testing/procedures/conversation-view.md).
 
 The reading position has this invariant: after a restart that kept the agent
@@ -1683,6 +1910,15 @@ prove the normal case. The tests
 and
 `runtime_state::tests::panels::reading_position_round_trips_and_is_omitted_at_the_live_tail`
 prove the boundary cases, and `CV-106` proves the rule in the real window.
+
+Focus reports at a change of view (`CONV-03`):
+
+- Normal case: a click on **Terminal** and then on **Conversation** in the
+  focused panel of an agent that enabled focus reports sends no byte, and the
+  composer has the keyboard again. Check:
+  `tab_click_in_the_focused_panel_sends_no_focus_report`.
+- Real window: `CV-02` in
+  [the conversation view procedure](../testing/procedures/conversation-view.md).
 
 The away restart rule (`CONV-111`) has a test with a real home service that
 stops and starts again on the same address while the away view shows older
