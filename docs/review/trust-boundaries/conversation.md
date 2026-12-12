@@ -270,7 +270,10 @@ workstation. The receiver examines the block again.
     a Grok `╶╶ ` or `▾ ` line.
   - A Claude Code collapsed thinking preview (italic muted `(ctrl+o to expand)`
     row, `∴` thinking preview, or standalone muted `Thought for <duration>`
-    row), muted `› Message from @... (ctrl+o to expand)` notice, program-
+    row), program notice span (a column-0 `∷ ` row with a colored glyph and
+    italic text or a fully muted `› Message from ` row, with its indented
+    continuation rows that have no cell in the default upright text style,
+    up to the first empty row), program-
     appended muted parenthesised key hints on tool headers/results, an
     `OpenCode` or Kilo Code `▣` or `+ Thought` line, or a boxed startup banner.
     Chromatic Claude Code `●` or `⏺` background completion notices become tool

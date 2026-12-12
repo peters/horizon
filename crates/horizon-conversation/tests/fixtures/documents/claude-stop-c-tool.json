@@ -193,11 +193,7 @@
             "argument": "",
             "preview": [
               " · Which zone? (High / Low)",
-              "· Which tool? (Net / Lens)",
-              "",
-              "∷ Unknown command: /statusCall",
-              "",
-              "∷ Args from unknown skill: AskUserQuestion: 2 questions: Zone (High, Low) and Tool (Net, Lens)."
+              "· Which tool? (Net / Lens)"
             ]
           }
         ]
