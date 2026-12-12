@@ -88,6 +88,50 @@ class DecisionTests(GitFixture):
                 self.assert_missing()
                 self.base = self.git("rev-parse", "HEAD").strip()
 
+    def test_only_existing_dependency_versions_are_exempt(self):
+        manifest = ('[workspace.dependencies]\nexample = "1.2.3"\n'
+                    'widget = { version = "=2.0.0", features = ["one"] }\n')
+        self.write("Cargo.toml", manifest)
+        self.advance_base()
+        updated = manifest.replace("1.2.3", "1.2.4").replace("2.0.0", "2.1.0")
+        self.write("Cargo.toml", updated)
+        self.write("Cargo.lock")
+        self.commit()
+        self.assertEqual(self.run_check()[0], 0)
+        self.assertEqual(self.run_ci(self.base, "HEAD")[0], 0)
+        for text in [updated.replace("one", "two"), updated.replace("example", "other"),
+                     updated.replace("=2.1.0", "2.1.0"), updated + 'new = "1.0"\n',
+                     updated + '[workspace.package]\nversion = "1.0"\n', "bad toml"]:
+            with self.subTest(text=text):
+                self.write("Cargo.toml", text)
+                self.commit()
+                self.assert_missing()
+
+    def test_action_pins_do_not_exempt_a_workflow_edit_or_code(self):
+        path = ".github/workflows/test.yml"
+        jobs = ("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@v6\n"
+                "      - name: Save\n        uses: actions/upload-artifact@" + "a" * 40 + " # v3.2.1\n"
+                "      - run: echo ok\n")
+        self.write(path, jobs)
+        self.advance_base()
+        updated = jobs.replace("@v6", "@v7").replace("a" * 40, "b" * 40).replace("v3.2.1", "v4.0.0")
+        self.write(path, updated)
+        self.commit()
+        self.assertEqual(self.run_check()[0], 0)
+        self.assertEqual(self.run_ci(self.base, "HEAD")[0], 0)
+        for text in [updated.replace("actions/checkout", "other/checkout"), updated.replace("@v7", "@main"),
+                     updated.replace("@v7", "@tag"), updated.replace("b" * 40 + " # v4.0.0", "sha"),
+                     updated.replace("echo ok", "echo changed"), updated + "      - uses: actions/setup-go@v6\n"]:
+            with self.subTest(text=text):
+                self.write(path, text)
+                self.commit()
+                self.assert_missing()
+        self.write(path, updated)
+        self.write("test.rs")
+        self.commit()
+        self.assert_missing()
+        self.assertEqual(self.run_ci(self.base, "HEAD")[0], 1)
+
     def test_executable_bit_is_an_input(self):
         self.write("tool", "#!/bin/sh\n")
         self.advance_base()

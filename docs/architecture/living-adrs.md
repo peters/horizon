@@ -56,6 +56,26 @@ target branch cannot supply the record for a PR.
   decision or a change to line wrapping alone cannot pass. An index, a
   README or a template cannot serve as the record.
 
+### Existing dependency versions
+
+A version update alone follows the dependency review procedure. It carries
+no new design choice. This also applies when Dependabot opens the PR. The
+check compares the files. It does not trust a branch name, title or author.
+
+- In an existing `Cargo.toml`, a registry dependency can change its version
+  number. Its name, version operator, source, features and all other fields
+  must stay the same. A generated `Cargo.lock` can change with it.
+- In an existing workflow, an action can change from one numeric `v` tag
+  to another or from one full commit ID to another. The optional version
+  comment after a commit ID can change. The action path and the rest of the
+  workflow must stay the same. The check recognizes the job and step layouts
+  in this repository.
+- New dependencies, source edits, workflow commands, file moves and changes
+  of mode still need an ADR. Unrecognized formats require a record. All
+  other review and test requirements still apply.
+
+### Review
+
 The check establishes a minimum. The reviewer checks that each affected
 decision is covered, that the results are explicit and that the named
 checks exist and exercise the rule. A path list cannot identify every new
@@ -64,7 +84,7 @@ A change to the checker itself follows the same rule.
 
 ## Verification
 
-Run the following command on Linux or macOS with Git and Python 3. It uses
+Run the following command on Linux or macOS with Git and Python 3.11 or later. It uses
 temporary repositories. It needs no service or credential.
 
 ```bash
@@ -79,6 +99,7 @@ python3 -B scripts/test_check_pr_readiness.py -v
 | ADR-4 | A local file outside the commit and a declaration of no visible change cannot replace the ADR. | `test_no_visible_change_and_untracked_record_do_not_bypass_the_rule` |
 | ADR-5 | CI uses the PR head even when the checkout has a different record. An unknown base fails. | `test_ci_compares_exact_head_to_merge_base` |
 | ADR-6 | A test command in a record is text. The check never runs it. | `test_commands_in_a_record_are_just_text` |
+| ADR-7 | An update to dependency versions alone passes. A change to features, the action owner, a workflow command or source needs a decision. | `test_only_existing_dependency_versions_are_exempt` and `test_action_pins_do_not_exempt_a_workflow_edit_or_code` |
 
 For the current branch run `python3 -B scripts/check-pr-readiness.py` with
 the PR title and body. For the ADR check alone run

@@ -24,6 +24,10 @@ credential or privileged event.
   from an ADR, open a link, follow a symbolic link or put a file name from
   the PR into a workflow command.
 
+- Determine an update of dependency versions from the two committed files.
+  Do not use the author or PR title for this decision. A change to source
+  code or to other workflow steps still needs an ADR.
+
 ## Limits
 
 The repository supplies the checker itself. Review changes to the script,

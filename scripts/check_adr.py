@@ -8,6 +8,7 @@ change are data. See docs/architecture/living-adrs.md for the review contract.
 import argparse
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 
 CODE = {".rs", ".py", ".sh", ".ps1", ".js", ".cjs", ".mjs", ".ts", ".tsx", ".swift", ".kt", ".java", ".c", ".h", ".m"}
@@ -47,14 +48,21 @@ def is_record(path, mode):
             and Path(path).stem.lower() not in {"readme", "index", "template"})
 
 
-def sections(repo, oid):
+def read_text(repo, oid):
     """Read a bounded text blob without following paths in the checkout."""
     if int(git(repo, "cat-file", "-s", oid)) > MAX_BYTES:
         return None
     data = git(repo, "cat-file", "blob", oid)
     if b"\0" in data:
         return None
-    return record_sections(data.decode("utf-8", "replace"))
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def sections(repo, oid):
+    return record_sections(read_text(repo, oid) or "")
 
 
 def record_sections(markdown):
@@ -86,15 +94,82 @@ def record_sections(markdown):
     return None
 
 
+# Only the version may differ. Keep the action path, pin type and indentation.
+# These are the job and step layouts in this repository. A run block is deeper.
+ACTION = re.compile(
+    r"^(?P<uses>(?:    |      - |        )uses: +[\w.-]+/[\w./-]+@)"
+    r"(?:(?P<tag>v\d+(?:\.\d+){0,2})|[0-9a-f]{40}(?: +# +v\d+(?:\.\d+){0,2})?)$",
+    re.M,
+)
+VERSION = re.compile(r"([=~^]?)\d+(?:\.\d+){0,2}(?:[-+][\w.+-]+)?")
+
+
+def action_refs(text):
+    refs = []
+    for line in text.splitlines(keepends=True):
+        match = ACTION.match(line)
+        refs.append((match["uses"], bool(match["tag"])) if match else line)
+    return refs
+
+
+def mask_versions(manifest):
+    """Mask only registry versions in dependency tables, preserving all other fields."""
+    tables = [manifest, manifest.get("workspace")]
+    targets = manifest.get("target")
+    if isinstance(targets, dict):
+        tables.extend(targets.values())
+    for table in tables:
+        if not isinstance(table, dict):
+            continue
+        for key in ("dependencies", "dev-dependencies", "build-dependencies"):
+            dependencies = table.get(key)
+            if not isinstance(dependencies, dict):
+                continue
+            for name, spec in dependencies.items():
+                if isinstance(spec, str):
+                    owner, field = dependencies, name
+                elif isinstance(spec, dict) and "git" not in spec and "path" not in spec:
+                    owner, field = spec, "version"
+                else:
+                    continue
+                version = owner.get(field)
+                if isinstance(version, str) and (match := VERSION.fullmatch(version)):
+                    # A tuple cannot collide with a literal value in the input.
+                    owner[field] = (match[1],)
+
+
+def version_update(repo, path, old, new):
+    """An existing dependency pin can change without a new architecture decision."""
+    workflow = path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml"))
+    if not workflow and Path(path).name != "Cargo.toml":
+        return False
+    before, after = read_text(repo, old), read_text(repo, new)
+    if not before or not after or before == after:
+        return False
+    if workflow:
+        return action_refs(before) == action_refs(after)
+    try:
+        left, right = tomllib.loads(before), tomllib.loads(after)
+    except (tomllib.TOMLDecodeError, RecursionError):
+        return False
+    if left == right:
+        return False
+    mask_versions(left)
+    mask_versions(right)
+    return left == right
+
+
 def adr_error(repo, base, head="HEAD"):
     # --no-renames reports the source too when a file moves out of a code path.
     diff = git(repo, "diff", "--raw", "--no-abbrev", "--no-renames", "-z", base, head, "--").split(b"\0")
     required = False
     candidates = set()
     for header, name in zip(diff[::2], diff[1::2]):
-        old_mode, mode, _, oid, _ = header[1:].decode("ascii").split()
+        old_mode, mode, old, oid, status = header[1:].decode("ascii").split()
         path = name.decode("utf-8", "surrogateescape")
-        required |= code_input(path, (old_mode, mode))
+        if not required and code_input(path, (old_mode, mode)):
+            unchanged_mode = status == "M" and old_mode == mode == "100644"
+            required = not (unchanged_mode and version_update(repo, path, old, oid))
         if is_record(path, mode):
             candidates.add(oid)
     if not required:

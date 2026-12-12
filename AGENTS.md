@@ -118,6 +118,7 @@ crates/
 - In every PR that changes code, tests or executable inputs, update the relevant architecture decision record (ADR) under `docs/architecture/` or add one there. This includes fixes, refactors, removals, scripts, build definitions and CI. Prefer an existing record. Cover each decision that the change affects.
 - State the context. In `## Decision` give the rule, its reason and its limits. In `## Verification` give the observable result for the normal case and a failure or boundary case. Name the test or command, or link the test procedure. Keep the tests and procedures in step with the decision. Put one run's evidence in the PR or a report.
 - Follow [the ADR for this rule](docs/architecture/living-adrs.md). The local readiness script and **Repo checks** examine the committed change. Review the relevance of the record and run the applicable checks. Prose outside executable inputs does not need an ADR.
+- A [version update of existing dependencies alone](docs/architecture/living-adrs.md#existing-dependency-versions) does not need an ADR. Keep all dependency safety and review checks. An update that also changes code, features or workflow behavior needs a record.
 
 ### Validation by changed inputs
 
