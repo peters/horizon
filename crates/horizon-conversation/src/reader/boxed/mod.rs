@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use crate::model::{AgentKind, PermissionPromptKind};
 use crate::reader::agent_common::{
-    AGENT_TOOL_VERBS, MARKER_SEARCH_WINDOW, SidebarCounts, TranscriptBuilder, drop_agent_tail, full_row_band_bg,
-    is_heavy_rail, open_code_composer_bottom_edge, split_verb_arg, strip_heavy_border,
+    AGENT_TOOL_VERBS, SidebarCounts, TranscriptBuilder, drop_agent_tail, full_row_band_bg, is_heavy_rail,
+    open_code_composer_bottom_edge, split_verb_arg, strip_heavy_border,
 };
 use crate::reader::common::{
     ActiveBlock, PrefixCut, PrefixKind, cut_line_prefix, hide_model_command_echoes, is_border, strip_embedded_banners,
@@ -379,10 +379,11 @@ fn parse_boxed_format(
     let skip_raw = on_answer.is_some();
     let (boxes, box_open_fence, trailing_box_start) =
         collect_boxes(terminal_slice, plain_slice, body_end, is_pi, skip_raw, &colors.wrap);
-    let search_start = body_end.saturating_sub(MARKER_SEARCH_WINDOW);
-    let has_marker = boxes.values().any(|span| span.end >= search_start)
+    // The whole reader input counts: a long reply keeps its one marker far
+    // above the tail (CONV-06).
+    let has_marker = !boxes.is_empty()
         || (!is_pi
-            && (search_start..body_end).any(|idx| {
+            && (0..body_end).any(|idx| {
                 is_open_code_footer(&plain_slice[idx]) || parse_open_code_inline_tool(&plain_slice[idx]).is_some()
             }));
     if !has_marker {

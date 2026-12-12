@@ -76,6 +76,12 @@ It has no dependency on the UI and does no I/O.
 1. **A reader for each agent kind** finds the messages of the person, the text
    of the agent, the tool calls, a question that waits and the status line.
    The input is the last 2,000 lines of the terminal with their styles.
+   A marker at any line of this input makes a conversation. Thus a long reply
+   that has one marker at its start stays in Conversation view while it
+   streams. Known limit: when one reply has more than 2,000 lines with no new
+   marker, its marker leaves the input and the panel shows the terminal until
+   the next marker. A subsequent change will remove this limit in the paging
+   layer.
 2. **Each reader writes Markdown** (CommonMark with tables, fenced code and
    task lists). A character from the terminal that has a meaning in Markdown
    is written with an escape. A property test proves that plain text in gives
@@ -280,8 +286,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   2-space continuation indent rather than terminal soft wrap. Block kind is
   decided once at the row where the block starts: a row that is a wrapped
   continuation of the row before it stays in that row's block whatever its
-  leading characters are (`|`, `- `, `* `, `+ `, `1. `, `> `, `▎`, `# `,
-  ```` ``` ````, `───`, syntax-colored words, single-space `⎿`, or collapsed
+  leading characters are (`|`, `- `, `* `, `+ `, `1. `, `> `, `▎`,
+  `# `, ```` ``` ````, `───`, syntax-colored words, single-space `⎿`, or collapsed
   tool phrases). One function (`reader::wrap::is_wrapped_continuation`) decides
   wrapped continuation for every reachable reader, layout, banner, tail-trim,
   and fence pass, combining three checks: (a) no blank row between the rows and
@@ -1475,6 +1481,17 @@ The feature has three levels of checks. Each requirement in
    macOS.
 2. **Property and limit tests.** Random text keeps its content through the
    Markdown step. Input above each limit is cut and does not stop the reader.
+   A reply of 200, 400 and 1,997 lines after one marker stays a conversation
+   for each reader family, and text with no marker does not become one
+   (`reply_at_the_former_200_line_boundary_stays_a_conversation`,
+   `reply_of_400_and_of_the_full_reader_input_stays_a_conversation`,
+   `start_screen_without_a_marker_has_no_conversation_form`). A reply that
+   streams through a real terminal grid stays a conversation at each update
+   (`streamed_400_line_reply_after_one_marker_never_falls_back_to_terminal`,
+   `streamed_reply_of_1900_lines_after_one_marker_never_falls_back_to_terminal`).
+   The two passes of 2,000 lines, with one marker and with no marker, stay in
+   the time budget
+   (`full_input_single_marker_and_no_marker_passes_meet_timing_budget`).
 3. **Smoke procedures with real agents.**
    [The conversation view procedure](../testing/procedures/conversation-view.md)
    and

@@ -20,9 +20,6 @@ use crate::reader::wrap::{WrapInfo, is_pipe_table_row};
 
 pub(crate) use tail::{drop_agent_tail, is_agent_empty_prompt, is_agent_footer_hint, open_code_composer_bottom_edge};
 
-/// Number of trailing lines searched for a conversation marker.
-pub(crate) const MARKER_SEARCH_WINDOW: usize = 200;
-
 /// Maximum leading spaces before a `┃` rail in boxed or Grok formats.
 pub(crate) const MAX_RAIL_INDENT: usize = 2;
 
