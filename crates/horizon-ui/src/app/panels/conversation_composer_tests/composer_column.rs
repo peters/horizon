@@ -243,3 +243,58 @@ fn composer_edges_equal_column_edges_on_both_sides_of_the_wide_step() {
         );
     }
 }
+
+#[test]
+fn composer_and_column_start_on_the_same_whole_pixel_at_a_fractional_scale() {
+    let scale = 1.25_f32;
+    let (_temp, ctx, mut app) = app_with_flag(true);
+    // The app keeps the zoom factor at 1.0, so the scale comes from the display.
+    let scaled_input = || {
+        let mut input = raw_input([2000.0, 900.0], None);
+        input
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .native_pixels_per_point = Some(scale);
+        input
+    };
+    let _ = run_app_frame_with_input(&ctx, &mut app, scaled_input());
+    let (panel_id, _writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        IDLE_CLAUDE_TRANSCRIPT,
+        [20.0, 20.0],
+        [1450.0, 640.0],
+    );
+    let _ = wait_for_conversation(&ctx, &mut app, panel_id, "composer pixel doc", |conv| {
+        conv.current().is_some_and(|d| !d.blocks.is_empty())
+    });
+    for _ in 0..3 {
+        let _ = run_app_frame_with_input(&ctx, &mut app, scaled_input());
+    }
+    assert!((ctx.pixels_per_point() - scale).abs() < f32::EPSILON);
+
+    let conv_view = &app.panel_render_caches.conversation_views[&panel_id];
+    let scroll_rect = conv_view.last_scroll_rect();
+    let layout = text_layout(scroll_rect.width(), 1.0);
+    assert!(
+        crate::conversation_view::style::wide_layout(scroll_rect.width(), &layout).is_some(),
+        "the view must be wide, width {}",
+        scroll_rect.width()
+    );
+    let col_rect = conv_view.last_layout().column_rect.expect("rendered column rect");
+    let composer_rect = app.panel_render_caches.conversation_composers[&panel_id]
+        .last_drop_rect()
+        .expect("rendered composer rect");
+    let column_px = col_rect.min.x * scale;
+    assert!(
+        (column_px - column_px.round()).abs() < 0.05,
+        "the column starts at {column_px} px, which is not a whole pixel"
+    );
+    assert!(
+        (composer_rect.min.x - col_rect.min.x).abs() < 0.01,
+        "composer left {} != column left {}",
+        composer_rect.min.x,
+        col_rect.min.x
+    );
+}

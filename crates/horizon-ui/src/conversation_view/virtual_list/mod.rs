@@ -65,6 +65,9 @@ pub enum AnchorRestoreMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockAlign {
     Top,
+    /// Top of the block one `scroll_pad_top` below the top of the viewport, on
+    /// the line where the first block of a conversation and the outline header start.
+    TopInset,
     Center,
     Bottom,
 }

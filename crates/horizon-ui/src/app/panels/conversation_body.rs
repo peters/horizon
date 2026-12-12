@@ -33,7 +33,7 @@ use super::super::sync::file_download::{
 use super::conversation_find::{self, ConversationFindState, FindPaintSummary, FindPreShowInput};
 use super::conversation_why::{PreparedConversationDoc, WhyFrameInput, WhyGoalFrame, show_why_strip_row};
 use crate::conversation_composer::{self, ComposerLayoutInput, ComposerWidgetState, FieldText};
-use crate::conversation_view::style::ViewColumns;
+use crate::conversation_view::style::{ViewColumns, ViewPlacement};
 use crate::conversation_view::{
     ConversationView, ConversationViewOptions, NavPageInputs, dispatch_conversation_nav_actions,
     take_conversation_nav_actions,
@@ -405,7 +405,8 @@ pub(super) fn show_conversation_body(
     };
     let id_salt = format!("panel_{}", panel.id.0);
     let composer_kbd_id = conversation_composer::composer_text_edit_id(&id_salt);
-    let conv_columns = ViewColumns::for_view(body_rect.width(), conv_options.zoom);
+    let conv_columns =
+        ViewColumns::for_view(body_rect.width(), conv_options.zoom).placed(ViewPlacement::of(ui.ctx(), body_rect));
     conv_options.columns = Some(conv_columns);
     let field_text = FieldText::for_body_size(conv_columns.layout.body_size, ui.ctx().pixels_per_point());
     let (composer_inner_x_min, composer_inner_x_max) = composer_inner_horizontal_bounds(body_rect, &conv_columns);

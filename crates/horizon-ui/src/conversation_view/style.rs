@@ -159,12 +159,49 @@ pub fn column_bounds(view_width: f32, layout: &TextLayout) -> (f32, f32) {
     }
 }
 
+/// Screen position of a conversation view and the display scale. With these the
+/// outline and the reading column start on whole physical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewPlacement {
+    /// Left edge of the view in logical points.
+    pub left: f32,
+    /// Physical pixels in one logical point.
+    pub pixels_per_point: f32,
+}
+
+impl ViewPlacement {
+    /// Placement of a view that paints in `view_rect` on the display of `ctx`.
+    #[must_use]
+    pub fn of(ctx: &egui::Context, view_rect: egui::Rect) -> Self {
+        Self {
+            left: view_rect.min.x,
+            pixels_per_point: ctx.pixels_per_point(),
+        }
+    }
+
+    /// Move `offset` (from the left edge of the view) by less than one physical
+    /// pixel, so that `left + offset` is on a whole physical pixel.
+    fn snap_offset(self, offset: f32) -> f32 {
+        let scale = self.pixels_per_point;
+        if !(scale.is_finite() && scale > 0.0 && self.left.is_finite()) {
+            return offset;
+        }
+        ((self.left + offset) * scale).round() / scale - self.left
+    }
+
+    fn same_as(self, other: Self) -> bool {
+        self.left.to_bits() == other.left.to_bits()
+            && self.pixels_per_point.to_bits() == other.pixels_per_point.to_bits()
+    }
+}
+
 /// Horizontal geometry of one conversation view. The transcript, its chrome and
 /// the composer read the reading column from this one value.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewColumns {
     view_width: f32,
     text_factor: f32,
+    placement: Option<ViewPlacement>,
     /// Body size and column width for the view width and text size.
     pub layout: TextLayout,
     /// Outline and column positions at or above the wide step.
@@ -183,23 +220,50 @@ impl ViewColumns {
         Self {
             view_width,
             text_factor,
+            placement: None,
             layout,
             wide: wide_layout(view_width, &layout),
             column_left,
         }
     }
 
-    /// Return `given` when it was computed for this width and text size, and a
-    /// new value if not, so a caller cannot paint with the geometry of another view.
+    /// Put the left edge of the outline and of the reading column of a wide view
+    /// on whole physical pixels for a view at `placement`. The narrow form does
+    /// not change.
     #[must_use]
-    pub fn resolve(given: Option<Self>, view_width: f32, text_factor: f32) -> Self {
+    pub fn placed(mut self, placement: ViewPlacement) -> Self {
+        self.placement = Some(placement);
+        if let Some(wide) = self.wide.as_mut() {
+            wide.outline_left = placement.snap_offset(wide.outline_left);
+            wide.column_left = placement.snap_offset(wide.column_left);
+            self.column_left = wide.column_left;
+        }
+        self
+    }
+
+    /// Screen x of the reading column of a wide view with a known placement.
+    fn wide_column_x(&self) -> Option<f32> {
+        let placement = self.placement?;
+        self.wide.map(|wide| placement.left + wide.column_left)
+    }
+
+    /// Return `given` when it was computed for this width, text size and
+    /// placement, and a new value if not, so a caller cannot paint with the
+    /// geometry of another view. Without a `placement` (a caller that needs only
+    /// vertical metrics) the placement of `given` is not compared.
+    #[must_use]
+    pub fn resolve(given: Option<Self>, view_width: f32, text_factor: f32, placement: Option<ViewPlacement>) -> Self {
         let text_factor = clamp_zoom(text_factor);
         given
             .filter(|columns| {
                 columns.view_width.to_bits() == view_width.to_bits()
                     && columns.text_factor.to_bits() == text_factor.to_bits()
+                    && placement.is_none_or(|wanted| columns.placement.is_some_and(|have| have.same_as(wanted)))
             })
-            .unwrap_or_else(|| Self::for_view(view_width, text_factor))
+            .unwrap_or_else(|| {
+                let columns = Self::for_view(view_width, text_factor);
+                placement.map_or(columns, |placement| columns.placed(placement))
+            })
     }
 }
 
@@ -213,6 +277,10 @@ pub struct ConversationMetrics {
     pub max_column_width: f32,
     pub column_width: f32,
     pub column_left: f32,
+    /// Screen x of the reading column of a wide view with a known placement.
+    /// It is on a whole physical pixel. The transcript puts the column there,
+    /// because egui can move the origin of the scroll content by part of a pixel.
+    pub column_x: Option<f32>,
     pub wide: Option<WideLayout>,
     pub scroll_pad_top: f32,
     pub scroll_pad_bottom: f32,
@@ -257,6 +325,15 @@ pub struct ConversationMetrics {
 }
 
 impl ConversationMetrics {
+    /// Space from `origin_x` (the left edge of the scroll content) to the
+    /// reading column. For a wide view with a known placement the column
+    /// starts on its whole physical pixel, also when egui moved the origin.
+    #[must_use]
+    pub fn column_margin(&self, origin_x: f32) -> f32 {
+        self.column_x
+            .map_or(self.column_left, |column_x| (column_x - origin_x).max(0.0))
+    }
+
     /// Construct view-scaled metrics for `view_width`, `text_factor`, and the active theme.
     #[must_use]
     pub fn for_view(view_width: f32, text_factor: f32, resolved_theme: ResolvedTheme) -> Self {
@@ -281,6 +358,7 @@ impl ConversationMetrics {
             max_column_width: layout.max_column_width,
             column_width: layout.column_width,
             column_left,
+            column_x: columns.wide_column_x(),
             wide,
             scroll_pad_top: 18.0 * z,
             scroll_pad_bottom: 10.0 * z,

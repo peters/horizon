@@ -82,6 +82,8 @@ mod tests;
 #[cfg(test)]
 mod why_strip_tests;
 #[cfg(test)]
+mod wide_outline_input_tests;
+#[cfg(test)]
 mod wide_outline_tests;
 
 use std::collections::HashSet;
@@ -181,10 +183,11 @@ impl Default for ConversationViewOptions {
 /// Metrics for one frame, from the caller's horizontal geometry when it fits this view.
 fn frame_metrics(
     view_width: f32,
+    placement: Option<style::ViewPlacement>,
     options: ConversationViewOptions,
     resolved_theme: theme::ResolvedTheme,
 ) -> ConversationMetrics {
-    let columns = style::ViewColumns::resolve(options.columns, view_width, options.zoom);
+    let columns = style::ViewColumns::resolve(options.columns, view_width, options.zoom, placement);
     ConversationMetrics::for_columns(&columns, resolved_theme)
 }
 
@@ -333,6 +336,19 @@ impl Default for ConversationView {
     fn default() -> Self {
         Self::new(0)
     }
+}
+
+/// Metrics of a frame that paints in `full_rect`: the columns of a wide view
+/// start on whole physical pixels there.
+fn placed_frame_metrics(
+    ui: &Ui,
+    full_rect: Rect,
+    options: ConversationViewOptions,
+    resolved_theme: theme::ResolvedTheme,
+) -> ConversationMetrics {
+    let placement = style::ViewPlacement::of(ui.ctx(), full_rect);
+    frame_metrics(full_rect.width(), Some(placement), options, resolved_theme)
+        .with_italic_face(crate::typeface::has_italic_face(ui.ctx()))
 }
 
 impl ConversationView {
@@ -554,7 +570,7 @@ impl ConversationView {
         doc: &ConversationDocument,
         options: ConversationViewOptions,
     ) -> bool {
-        let metrics = frame_metrics(full_rect.width(), options, theme::current_theme());
+        let metrics = frame_metrics(full_rect.width(), None, options, theme::current_theme());
         let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
         let status_height = if options.show_status_line && doc.status.is_some() {
             metrics.status_height
@@ -666,8 +682,7 @@ impl ConversationView {
         let atlas_epoch = crate::typeface::font_atlas_epoch(ui.ctx());
         let resolved_theme = theme::current_theme();
         let full_rect = ui.available_rect_before_wrap();
-        let metrics = frame_metrics(full_rect.width(), options, resolved_theme)
-            .with_italic_face(crate::typeface::has_italic_face(ui.ctx()));
+        let metrics = placed_frame_metrics(ui, full_rect, options, resolved_theme);
         if self.cache.sync_atlas_epoch(atlas_epoch) {
             self.virtual_list.invalidate_all_measured(metrics.scroll_pad_top);
         }

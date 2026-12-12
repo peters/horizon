@@ -19,6 +19,7 @@ use super::style::{ConversationMetrics, muted_text};
 use super::virtual_list::BlockSlot;
 use super::{exact_clicked, exact_hovered};
 
+mod frame;
 mod galley;
 
 use galley::{CachedOutlineGalley, OutlineGalleyKey, RowSpec, layout_header_galley, layout_outline_row_galley};
@@ -95,6 +96,8 @@ pub(super) struct TurnOutlineState {
     last_viewport_height: f32,
     last_current_block: Option<BlockId>,
     keep_current_in_view: bool,
+    /// Row that held keyboard focus in the last frame, to scroll one time for each focus move.
+    last_focused_block: Option<BlockId>,
     /// Bit patterns of the row text width and font size of the last frame. A
     /// change gives each row a new height, so the current row must be found again.
     last_row_geometry: Option<(u32, u32)>,
@@ -307,12 +310,8 @@ impl TurnOutlineState {
         if current_block != self.last_current_block || self.keep_current_in_view {
             self.last_current_block = current_block;
             self.keep_current_in_view = false;
-            if let Some((row_top, row_bottom)) = current_index.and_then(|idx| self.row_spans.get(idx).copied()) {
-                if row_top < self.scroll_offset_y {
-                    self.scroll_offset_y = row_top.clamp(0.0, max_scroll);
-                } else if row_bottom > self.scroll_offset_y + viewport_height {
-                    self.scroll_offset_y = (row_bottom - viewport_height).clamp(0.0, max_scroll);
-                }
+            if let Some(span) = current_index.and_then(|idx| self.row_spans.get(idx).copied()) {
+                self.scroll_span_into_view(span);
             }
         }
 
@@ -326,9 +325,25 @@ impl TurnOutlineState {
         self.paint_visible_rows(ui, frame, &spec, list_rect, current_block)
     }
 
+    /// Scroll the list by the least distance that shows the row `span` in full.
+    /// The current row and a row that takes keyboard focus both use this.
+    /// Returns `true` when the offset changed.
+    fn scroll_span_into_view(&mut self, (row_top, row_bottom): (f32, f32)) -> bool {
+        let max_scroll = (self.last_content_height - self.last_viewport_height).max(0.0);
+        let before = self.scroll_offset_y;
+        if row_top < before {
+            self.scroll_offset_y = row_top.clamp(0.0, max_scroll);
+        } else if row_bottom > before + self.last_viewport_height {
+            self.scroll_offset_y = (row_bottom - self.last_viewport_height).clamp(0.0, max_scroll);
+        }
+        self.scroll_offset_y.to_bits() != before.to_bits()
+    }
+
     /// Paint the rows that cross the visible part of the list. The first one is
     /// found by a binary search in `row_spans`, so the cost follows the rows on
-    /// screen and not the rows of the conversation.
+    /// screen and not the rows of the conversation. One row above and one row
+    /// below the visible part are also registered (the clip hides them), so
+    /// keyboard focus can move to them; the list then scrolls that row into view.
     fn paint_visible_rows(
         &mut self,
         ui: &mut Ui,
@@ -342,7 +357,14 @@ impl TurnOutlineState {
         let vis_top = scroll_y;
         let vis_bottom = scroll_y + list_rect.height();
         let pointer_interactive = frame.pointer_interactive;
-        let first = self.row_spans.partition_point(|span| span.1 <= vis_top);
+        let first = self
+            .row_spans
+            .partition_point(|span| span.1 <= vis_top)
+            .saturating_sub(1);
+        let half_gap = spec.gap * 0.5;
+        let pixels_per_point = ui.ctx().pixels_per_point();
+        let bar_width = (OUTLINE_ACCENT_BAR_WIDTH * pixels_per_point).round().max(1.0) / pixels_per_point;
+        let mut focused_span = None;
 
         ui.scope_builder(
             UiBuilder::new()
@@ -353,9 +375,7 @@ impl TurnOutlineState {
                 let rows = self.rows.get(first..).unwrap_or_default();
                 let spans = self.row_spans.get(first..).unwrap_or_default();
                 for (row, &(y, row_bottom)) in rows.iter().zip(spans) {
-                    if y >= vis_bottom {
-                        break;
-                    }
+                    let below_view = y >= vis_bottom;
                     #[cfg(test)]
                     {
                         self.last_rows_visited = self.last_rows_visited.saturating_add(1);
@@ -378,10 +398,13 @@ impl TurnOutlineState {
                     } else {
                         Sense::focusable_noninteractive()
                     };
-                    let row_resp = list_ui.interact(row_rect, row_id, sense);
+                    // The hit rect takes half of the gap above and below the row,
+                    // so no place between two rows is without a target.
+                    let hit_rect = row_rect.expand2(Vec2::new(0.0, half_gap));
+                    let row_resp = list_ui.interact(hit_rect, row_id, sense);
                     row_resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &row.text));
 
-                    let hovered = pointer_interactive && exact_hovered(&row_resp, row_rect);
+                    let hovered = pointer_interactive && exact_hovered(&row_resp, hit_rect);
                     let is_current = current_block == Some(row.block_id);
                     let focused = row_resp.has_focus();
                     if hovered {
@@ -390,7 +413,7 @@ impl TurnOutlineState {
 
                     let painter = list_ui.painter();
                     if is_current {
-                        let bar_rect = Rect::from_min_size(row_rect.min, Vec2::new(OUTLINE_ACCENT_BAR_WIDTH, row_h));
+                        let bar_rect = Rect::from_min_size(row_rect.min, Vec2::new(bar_width, row_h));
                         painter.rect_filled(bar_rect, 0.0, theme::ACCENT());
                     }
                     if focused {
@@ -401,6 +424,7 @@ impl TurnOutlineState {
                             StrokeKind::Inside,
                         );
                         output.has_focus = true;
+                        focused_span = Some((row.block_id, (y, row_bottom)));
                         #[cfg(test)]
                         {
                             self.last_focused_row = Some(row.block_id);
@@ -419,17 +443,35 @@ impl TurnOutlineState {
                     );
 
                     let pointer_click = pointer_interactive
-                        && exact_clicked(&row_resp, row_rect)
+                        && exact_clicked(&row_resp, hit_rect)
                         && row_resp.interact_pointer_pos().is_some();
                     let kbd_click = focused && row_resp.clicked() && row_resp.interact_pointer_pos().is_none();
                     if pointer_click || kbd_click {
                         output.clicked_block = Some(row.block_id);
                     }
+                    if below_view {
+                        break;
+                    }
                 }
             },
         );
 
+        self.follow_focus(ui.ctx(), focused_span);
         output
+    }
+
+    /// Scroll the list to the row that took keyboard focus, one time for each focus move.
+    fn follow_focus(&mut self, ctx: &egui::Context, focused_span: Option<(BlockId, (f32, f32))>) {
+        let focused_block = focused_span.map(|(block_id, _)| block_id);
+        if focused_block == self.last_focused_block {
+            return;
+        }
+        self.last_focused_block = focused_block;
+        if let Some((_, span)) = focused_span
+            && self.scroll_span_into_view(span)
+        {
+            ctx.request_repaint();
+        }
     }
 
     fn header_galley(
@@ -497,49 +539,6 @@ impl TurnOutlineState {
 fn current_row_index(rows: &[OutlineRow], first_visible: Option<BlockId>) -> Option<usize> {
     let fv = first_visible?;
     rows.partition_point(|row| row.block_id <= fv).checked_sub(1)
-}
-
-impl super::ConversationView {
-    pub(super) fn prepare_outline_for_frame(
-        &mut self,
-        ui: &Ui,
-        doc: &ConversationDocument,
-        scroll_rect: Rect,
-        options: super::ConversationViewOptions,
-        metrics: &ConversationMetrics,
-    ) {
-        if metrics.wide.is_some() {
-            self.outline
-                .sync(doc, options.history.history_generation, self.virtual_list.slots());
-            self.outline
-                .consume_wheel_if_hovered(ui, scroll_rect, metrics, options.pointer_interactive);
-        }
-    }
-
-    pub(super) fn show_outline_for_frame(
-        &mut self,
-        ui: &mut Ui,
-        scroll_rect: Rect,
-        atlas_epoch: u64,
-        options: super::ConversationViewOptions,
-        metrics: &ConversationMetrics,
-    ) -> bool {
-        let frame = OutlineFrame {
-            id_salt: self.id_salt,
-            scroll_rect,
-            first_visible_block: self.virtual_list.first_visible_block(metrics.scroll_pad_top),
-            atlas_epoch,
-            pointer_interactive: options.pointer_interactive,
-            metrics,
-        };
-        let outline_out = self.outline.show(ui, &frame);
-        if let Some(target_block) = outline_out.clicked_block
-            && self.animate_scroll_to_block(target_block, super::BlockAlign::Top) == super::ScrollToBlock::Scheduled
-        {
-            ui.ctx().request_repaint();
-        }
-        outline_out.has_focus
-    }
 }
 
 #[cfg(test)]

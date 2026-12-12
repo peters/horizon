@@ -1267,14 +1267,21 @@ board for the run before and the run after.
   column, the composer, status line, loading row, and **Jump to live** pill
   align to the column, and the why strip, find bar, and vertical scroll bar
   keep the full view width. Clicking or pressing `Enter` or `Space` on a row
-  smoothly scrolls that turn to the top of the viewport and moves the 2 px
-  accent bar to that row; scrolling the transcript updates the current row and
+  smoothly scrolls that turn until the top of its message is on the line of
+  the `Turns` header (a small gap stays between the why strip and the message)
+  and moves the 2 px accent bar to that row; a click in the space between two
+  rows goes to the nearer row; `Tab` and `Shift+Tab` move focus through the
+  rows, and when focus moves to a row outside the visible part, the outline
+  scrolls to show that row in full; at a display scale of 125 % or 150 % the
+  row text and the accent bar are sharp; scrolling the transcript updates the current row and
   keeps it in view; wheel events over the outline scroll only the outline (no
   scroll bar at rest), wheel events over the empty band at its left scroll the
   transcript, dragging from an outline row does not select transcript text,
   hostile characters render as visible escapes, long rows elide after two
   lines, and crossing the 1088 to 1089 pt step moves x only without re-laying
-  out prose or shifting the reading position.
+  out prose or shifting the reading position. Open the why sheet and click
+  `Go to the message`. Result: the message stops with the same small gap below
+  the why strip.
 
 ## 7. Pass criteria
 

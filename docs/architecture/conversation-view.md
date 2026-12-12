@@ -456,7 +456,11 @@ the full document in each frame and has no block model.
   only x positions (zero prose relayout, zero height change). The outline
   keeps the top and the bottom of each row (`row_spans`) for one galley key
   and finds the current row and the first visible row by binary search, so a
-  steady frame does no work for the rows that are not on the screen. The code text is
+  steady frame does no work for the rows that are not on the screen.
+  `ViewColumns::placed` puts the left edge of the outline and of the column
+  of a wide view on whole physical pixels. An outline click and the jump
+  from the why sheet use `BlockAlign::TopInset`: the top of the message
+  stops one `scroll_pad_top` below the top of the transcript. The code text is
   0.78 em of the body text size, so a code line of 80 characters fits in a
   column of 40 em.
 - Ordered lists widen their marker column to fit multi-digit numbers (`10.`,

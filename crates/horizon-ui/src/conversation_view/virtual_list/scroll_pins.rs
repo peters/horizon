@@ -417,6 +417,13 @@ impl VirtualListState {
                     block_top
                 }
             }
+            BlockAlign::TopInset => {
+                if self.top_reserve_height() <= 0.0 && slot.y_start <= 0.0 {
+                    0.0
+                } else {
+                    block_top - f64::from(scroll_pad_top)
+                }
+            }
             BlockAlign::Center => block_top + f64::from(slot.height) * 0.5 - f64::from(viewport_height) * 0.5,
             BlockAlign::Bottom => block_top + f64::from(slot.height) - f64::from(viewport_height),
         };

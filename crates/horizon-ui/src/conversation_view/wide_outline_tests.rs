@@ -550,9 +550,8 @@ fn outline_click_and_keyboard_scroll_to_turn_and_current_row_follows_scroll() {
             ],
         ),
     );
-    let mut out = super::ConversationViewOutput::default();
     for step in 1..=6 {
-        out = run_view_frame(
+        let _ = run_view_frame(
             &ctx,
             &mut view,
             &doc,
@@ -561,12 +560,15 @@ fn outline_click_and_keyboard_scroll_to_turn_and_current_row_follows_scroll() {
             raw_input(size, 0.2 + f64::from(step) * 0.1, vec![]),
         );
     }
-    assert_eq!(out.first_visible_block, Some(target_block));
+    // The message stops one `scroll_pad_top` below the top of the transcript,
+    // so the block on the reading line is the target, not the first visible block.
+    let header_rect = view.outline_state().last_header_rect().expect("header rect");
+    let pad = header_rect.min.y - view.last_layout().scroll_rect.min.y;
+    assert_eq!(view.virtual_list.block_at_reading_line(pad), Some(target_block));
     assert_eq!(view.outline_state().last_current_row(), Some(target_block));
 
     let (row0_block, row0_id, _) = view.outline_state().last_row_rects()[0];
-    let header_rect = view.outline_state().last_header_rect().expect("header rect");
-    assert!(header_rect.min.y > view.last_layout().scroll_rect.min.y);
+    assert!(pad > 0.0);
     ctx.memory_mut(|mem| mem.request_focus(row0_id));
     let focus_out = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, 1.0, vec![]));
     assert!(focus_out.outline_has_focus);
@@ -589,6 +591,7 @@ fn outline_click_and_keyboard_scroll_to_turn_and_current_row_follows_scroll() {
             }],
         ),
     );
+    let mut out = super::ConversationViewOutput::default();
     for step in 1..=6 {
         out = run_view_frame(
             &ctx,
@@ -599,7 +602,8 @@ fn outline_click_and_keyboard_scroll_to_turn_and_current_row_follows_scroll() {
             raw_input(size, 1.1 + f64::from(step) * 0.1, vec![]),
         );
     }
-    assert_eq!(out.first_visible_block, Some(row0_block));
+    assert!(out.first_visible_block.is_some());
+    assert_eq!(view.virtual_list.block_at_reading_line(pad), Some(row0_block));
     assert_eq!(view.outline_state().last_current_row(), Some(row0_block));
 }
 
@@ -797,18 +801,18 @@ fn steady_and_pointer_only_frames_do_not_walk_all_outline_rows() {
 #[test]
 fn view_columns_are_reused_only_for_the_same_width_and_text_size() {
     let given = ViewColumns::for_view(1450.0, 1.0);
-    assert_eq!(ViewColumns::resolve(Some(given), 1450.0, 1.0), given);
+    assert_eq!(ViewColumns::resolve(Some(given), 1450.0, 1.0, None), given);
     assert_eq!(
-        ViewColumns::resolve(Some(given), 1000.0, 1.0),
+        ViewColumns::resolve(Some(given), 1000.0, 1.0, None),
         ViewColumns::for_view(1000.0, 1.0),
         "geometry of another width must not be used"
     );
     assert_eq!(
-        ViewColumns::resolve(Some(given), 1450.0, 1.5),
+        ViewColumns::resolve(Some(given), 1450.0, 1.5, None),
         ViewColumns::for_view(1450.0, 1.5),
         "geometry of another text size must not be used"
     );
-    assert_eq!(ViewColumns::resolve(None, 1450.0, 1.0), given);
+    assert_eq!(ViewColumns::resolve(None, 1450.0, 1.0, None), given);
     let layout = text_layout(1450.0, 1.0);
     assert_eq!(given.wide, wide_layout(1450.0, &layout));
     assert_eq!(given.column_left, column_bounds(1450.0, &layout).0);
