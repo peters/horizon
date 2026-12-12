@@ -392,7 +392,7 @@ pub(super) fn show_conversation_body(
         is_remote,
         remote_history_supported,
         remote_snap.as_ref(),
-    );
+    ) && (is_remote || !panel.conversation().reply_continues_from_above());
     let mut conv_options = ConversationViewOptions {
         zoom: panel.conversation_text_size().factor(),
         hide_trailing_question: question.is_some(),

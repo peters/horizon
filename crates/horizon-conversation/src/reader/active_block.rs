@@ -55,6 +55,30 @@ impl ActiveBlock {
         matches!(self, Self::Result { .. })
     }
 
+    /// Agent prose that continues a reply from above the parse window.
+    ///
+    /// An open `fence` puts the lines back into a code block: the line that
+    /// opened the fence is above the window.
+    #[must_use]
+    pub fn continued_reply(fence: Option<(char, usize)>) -> Self {
+        let paragraphs: Vec<RawParagraph> = fence
+            .map(|(ch, len)| {
+                let opener: String = std::iter::repeat_n(ch, len).collect();
+                RawParagraph::plain(ensure_code_mark(&opener).as_ref())
+            })
+            .into_iter()
+            .collect();
+        Self::Prose {
+            is_person: false,
+            new_para: paragraphs.is_empty(),
+            last_len: fence.map_or(0, |(_, len)| len),
+            paragraphs,
+            last_table: false,
+            table_rows: 0,
+            in_fence: fence,
+        }
+    }
+
     #[must_use]
     pub const fn is_in_fence(&self) -> bool {
         matches!(self, Self::Prose { in_fence: Some(_), .. })

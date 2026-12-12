@@ -93,6 +93,7 @@ pub struct ConversationSource {
     panel_id: PanelId,
     agent_kind: Option<AgentKind>,
     alternate_screen: bool,
+    continuity_epoch: u64,
     process_life: AgentProcessLife,
     scroll_tracker: ConversationScrollTracker,
     current_doc: Option<Arc<ConversationDocument>>,
@@ -139,6 +140,7 @@ impl ConversationSource {
             panel_id,
             agent_kind: agent_kind_for_panel(panel_kind),
             alternate_screen: false,
+            continuity_epoch: 0,
             process_life: AgentProcessLife::NotStarted,
             scroll_tracker: ConversationScrollTracker::default(),
             current_doc: None,
@@ -376,6 +378,23 @@ impl ConversationSource {
     #[must_use]
     pub fn has_more_history_above(&self) -> bool {
         self.fallback_reason().is_none() && self.paging.has_more_history_above()
+    }
+
+    /// Whether the first block continues an agent reply whose start is above
+    /// the lines that the reader parses. No older history loads in this
+    /// state: the Terminal view shows the lines above.
+    #[must_use]
+    pub fn reply_continues_from_above(&self) -> bool {
+        self.fallback_reason().is_none() && self.paging.reply_continues_from_above()
+    }
+
+    /// Record the screen of a new snapshot. A visit to the alternate screen
+    /// ends the proof that the next lines continue the last parsed lines.
+    const fn note_screen(&mut self, alternate_screen: bool) {
+        if alternate_screen && !self.alternate_screen {
+            self.continuity_epoch = self.continuity_epoch.saturating_add(1);
+        }
+        self.alternate_screen = alternate_screen;
     }
 
     /// Whether the terminal still keeps each row since the conversation
@@ -670,7 +689,7 @@ impl ConversationSource {
         let snapshot = extract_grid_snapshot(terminal, &mut self.scroll_tracker);
         self.retention
             .record_min_surviving_hrow(self.scroll_tracker.min_surviving_hrow());
-        self.alternate_screen = snapshot.is_alternate_screen();
+        self.note_screen(snapshot.is_alternate_screen());
         self.last_submitted_generation = Some(generation);
         self.pending_generation = None;
 
@@ -687,6 +706,7 @@ impl ConversationSource {
             panel_id: self.panel_id,
             request_seq: self.next_request_seq,
             reset_epoch: self.paging.reset_epoch(),
+            continuity_epoch: self.continuity_epoch,
             max_older_pages: self.paging.max_older_pages(),
             agent_kind,
             snapshot,
@@ -758,7 +778,7 @@ impl ConversationSource {
         let Some(agent_kind) = self.agent_kind else {
             return true;
         };
-        self.alternate_screen = snapshot.is_alternate_screen();
+        self.note_screen(snapshot.is_alternate_screen());
         if self.alternate_screen {
             return true;
         }
@@ -770,6 +790,7 @@ impl ConversationSource {
             panel_id: self.panel_id,
             request_seq: self.next_request_seq,
             reset_epoch: self.paging.reset_epoch(),
+            continuity_epoch: self.continuity_epoch,
             max_older_pages: self.paging.max_older_pages(),
             agent_kind,
             snapshot,
