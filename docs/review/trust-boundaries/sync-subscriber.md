@@ -422,6 +422,12 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   quoted for a POSIX shell by `format_posix_path` and through the paste
   encoder of the mirror terminal. It never types a path of this device into a
   mirrored panel on a drag or file drop, and it types nothing when a file fails.
+  A drop or a paste on a mirrored agent panel that shows the Conversation
+  view with the conversation document of the home stages a tile in the
+  composer tray and types nothing (`panel_accepts_conversation_composer_drops`
+  reads the remote document for a mirrored panel). The document only selects
+  between the two routes; both routes send the file with the same upload and
+  never send a path of this device.
   A file in the composer tray of a mirrored panel uses the same job
   (`crates/horizon-ui/src/app/sync/file_upload/composer.rs`). The tile path is
   the person's own choice and stays on this device. The saved path in the
