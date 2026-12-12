@@ -817,7 +817,7 @@ fn a_wide_link_word_ends_with_an_ellipsis_inside_its_head_slot() {
         let mut galley = None;
         let _ = ctx
             .run_ui(egui::RawInput::default(), |ui| {
-                galley = Some(link.word_galley(ui.painter(), egui::Color32::WHITE));
+                galley = Some(link.word_galley(ui.painter(), egui::Color32::WHITE, 1.0));
             })
             .discard_textures();
         let galley = galley.expect("one frame");

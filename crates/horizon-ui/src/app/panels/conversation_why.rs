@@ -59,6 +59,7 @@ impl HorizonApp {
     /// Decide once for this frame whether the why strip replaces the Goal row,
     /// paint the Goal row when it stays visible, and return the effective body
     /// rect, unchanged PTY body size, and resolved summary for the panel body.
+    #[expect(clippy::too_many_arguments, reason = "panel body goal/why preparation entry point")]
     pub(super) fn prepare_panel_goal_and_why(
         &mut self,
         ui: &mut Ui,
@@ -66,8 +67,9 @@ impl HorizonApp {
         goal_bar: Option<Rect>,
         body_rect: Rect,
         goal_height: f32,
+        pty_body_size: Vec2,
+        boost: f32,
     ) -> WhyGoalFrame {
-        let pty_body_size = body_rect.size();
         let why_strip_enabled = self.template_config.features.conversation_why_strip;
         let (resolved_summary, prepared_doc) = self.resolve_panel_why_for_frame(ui.ctx(), panel_id);
         let effective_body_rect = if resolved_summary.is_some() {
@@ -77,7 +79,7 @@ impl HorizonApp {
             )
         } else {
             if let Some(goal_rect) = goal_bar {
-                self.render_panel_goal_line(ui, panel_id, goal_rect);
+                self.render_panel_goal_line(ui, panel_id, goal_rect, boost);
             }
             body_rect
         };

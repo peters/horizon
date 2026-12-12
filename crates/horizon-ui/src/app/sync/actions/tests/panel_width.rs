@@ -70,6 +70,7 @@ fn check_initial_grid(remote: bool, mode: ConversationPtyWidthMode) {
         panel.layout.size.into(),
         app.panel_has_row2(panel),
         PanelBodyInsets::ZERO,
+        1.0,
     );
     let waiting_size = term_size(&app, id);
 

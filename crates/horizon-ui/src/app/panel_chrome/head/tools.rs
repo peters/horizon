@@ -21,6 +21,7 @@ use super::{
 pub(super) struct ToolsClusterInput {
     pub row: Rect,
     pub panel_width: f32,
+    pub boost: f32,
     pub right_edge: f32,
     pub min_left: f32,
     pub min_left_for_history: f32,
@@ -55,17 +56,19 @@ pub(super) fn place_tools_cluster(
     has_status: bool,
     input: HeadLayoutInput,
 ) -> ToolsClusterLayout {
+    let boost = head.boost;
     if let Some(row2) = head.row2 {
         let right_edge = row2.max.x - head.pad_x
             + if panel_w >= DETAILS_COMPACT_THRESHOLD {
-                TOOL_PAD_X
+                TOOL_PAD_X * boost
             } else {
                 0.0
             };
-        let min_left = input.row2_tabs_right + ROW2_TABS_TOOLS_GAP;
+        let min_left = input.row2_tabs_right + ROW2_TABS_TOOLS_GAP * boost;
         layout_tools_in_row(ToolsClusterInput {
             row: row2,
             panel_width: panel_w,
+            boost,
             right_edge,
             min_left,
             min_left_for_history: min_left,
@@ -78,14 +81,15 @@ pub(super) fn place_tools_cluster(
         })
     } else {
         let tools_right = if has_status {
-            *row1_cursor - TOOLS_STATUS_GAP
+            *row1_cursor - TOOLS_STATUS_GAP * boost
         } else {
             *row1_cursor
         };
-        let min_left_for_history = title_start_x + MIN_TITLE_FOR_ROW1_HISTORY + TITLE_RIGHT_GAP;
+        let min_left_for_history = title_start_x + (MIN_TITLE_FOR_ROW1_HISTORY + TITLE_RIGHT_GAP) * boost;
         let placed = layout_tools_in_row(ToolsClusterInput {
             row: head.row1,
             panel_width: panel_w,
+            boost,
             right_edge: tools_right,
             min_left: title_start_x,
             min_left_for_history,
@@ -103,6 +107,7 @@ pub(super) fn place_tools_cluster(
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "internal row layout helper")]
 fn place_tool_button(
     row: Rect,
     cursor: &mut f32,
@@ -111,8 +116,9 @@ fn place_tool_button(
     word_width: f32,
     compact_width: f32,
     height: f32,
+    boost: f32,
 ) -> (Option<Rect>, bool) {
-    let full_width = head_tool_width(word_width, TOOL_PAD_X, true, compact_width);
+    let full_width = head_tool_width(word_width, TOOL_PAD_X, true, compact_width, boost);
     let (width, show_word) = if want_word && *cursor - full_width >= min_left {
         (full_width, true)
     } else if *cursor - compact_width >= min_left {
@@ -125,12 +131,15 @@ fn place_tool_button(
         pos2(left, row.center().y - height * 0.5),
         pos2(*cursor, row.center().y + height * 0.5),
     );
-    *cursor = left - TOOLS_GAP;
+    *cursor = left - TOOLS_GAP * boost;
     (Some(rect), show_word)
 }
 
 fn layout_tools_in_row(input: ToolsClusterInput) -> ToolsClusterLayout {
-    let mut cursor = input.right_edge.min(input.row.max.x - 2.0);
+    let boost = input.boost;
+    let tool_height = TOOL_HEIGHT * boost;
+    let cast_height = CAST_HEIGHT * boost;
+    let mut cursor = input.right_edge.min(input.row.max.x - 2.0 * boost);
     let mut leftmost_x: Option<f32> = None;
 
     let (details_rect, details_show_word) = place_tool_button(
@@ -139,8 +148,9 @@ fn layout_tools_in_row(input: ToolsClusterInput) -> ToolsClusterLayout {
         input.min_left,
         input.panel_width >= DETAILS_COMPACT_THRESHOLD,
         input.details_word_width,
-        TOOL_HEIGHT,
-        TOOL_HEIGHT,
+        tool_height,
+        tool_height,
+        boost,
     );
     if let Some(rect) = details_rect {
         leftmost_x = Some(rect.min.x);
@@ -153,8 +163,9 @@ fn layout_tools_in_row(input: ToolsClusterInput) -> ToolsClusterLayout {
             input.min_left,
             input.panel_width >= CAST_COMPACT_THRESHOLD,
             input.cast_word_width,
-            CAST_HEIGHT,
-            CAST_HEIGHT,
+            cast_height,
+            cast_height,
+            boost,
         )
     } else {
         (None, false)
@@ -170,8 +181,9 @@ fn layout_tools_in_row(input: ToolsClusterInput) -> ToolsClusterLayout {
             input.min_left,
             input.panel_width >= TEXT_SIZE_COMPACT_THRESHOLD,
             full_width,
-            TOOL_HEIGHT,
-            TOOL_HEIGHT,
+            tool_height,
+            tool_height,
+            boost,
         )
     } else {
         (None, false)
@@ -186,9 +198,10 @@ fn layout_tools_in_row(input: ToolsClusterInput) -> ToolsClusterLayout {
             &mut cursor,
             input.min_left,
             false,
-            TOOL_HEIGHT,
-            TOOL_HEIGHT,
-            TOOL_HEIGHT,
+            tool_height,
+            tool_height,
+            tool_height,
+            boost,
         )
         .0
     } else {
@@ -198,12 +211,13 @@ fn layout_tools_in_row(input: ToolsClusterInput) -> ToolsClusterLayout {
         leftmost_x = Some(rect.min.x);
     }
 
+    let history_half_h = 8.0 * boost;
     let history_rect = input.history_width.and_then(|w| {
         let left = cursor - w;
         (left >= input.min_left_for_history && w > 0.0).then(|| {
             Rect::from_min_max(
-                pos2(left, input.row.center().y - 8.0),
-                pos2(cursor, input.row.center().y + 8.0),
+                pos2(left, input.row.center().y - history_half_h),
+                pos2(cursor, input.row.center().y + history_half_h),
             )
         })
     });
@@ -229,6 +243,7 @@ fn layout_tools_in_row(input: ToolsClusterInput) -> ToolsClusterLayout {
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "internal row layout helper")]
 fn place_sized_tool_button(
     row: Rect,
     cursor: &mut f32,
@@ -237,6 +252,7 @@ fn place_sized_tool_button(
     full_width: f32,
     compact_width: f32,
     height: f32,
+    boost: f32,
 ) -> (Option<Rect>, bool) {
     let (width, show_word) = if want_word && *cursor - full_width >= min_left {
         (full_width, true)
@@ -250,6 +266,6 @@ fn place_sized_tool_button(
         pos2(left, row.center().y - height * 0.5),
         pos2(*cursor, row.center().y + height * 0.5),
     );
-    *cursor = left - TOOLS_GAP;
+    *cursor = left - TOOLS_GAP * boost;
     (Some(rect), show_word)
 }

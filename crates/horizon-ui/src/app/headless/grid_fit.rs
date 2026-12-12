@@ -28,7 +28,8 @@ impl HorizonApp {
             }
             // A headless home draws no goal line and no prompt bar, so the grid keeps the full
             // panel body. Insets here would resize the agent's PTY each time a prompt starts.
-            let body_size = panel_body_size_for_panel_size(panel.layout.size.into(), has_row2, PanelBodyInsets::ZERO);
+            let body_size =
+                panel_body_size_for_panel_size(panel.layout.size.into(), has_row2, PanelBodyInsets::ZERO, 1.0);
             let viewport = initial_viewport_for_available_space(body_size);
             let PanelPtyGridAction::Local(target) = resolve_panel_pty_grid(
                 panel,
@@ -88,6 +89,7 @@ mod tests {
             panel.layout.size.into(),
             app.panel_has_row2(panel),
             crate::app::panels::PanelBodyInsets::ZERO,
+            1.0,
         ));
         assert_eq!(narrow, (expected.rows, expected.cols));
         assert!(narrow.0 < wide.0 && narrow.1 < wide.1, "{narrow:?} < {wide:?}");
@@ -169,6 +171,7 @@ mod tests {
                 panel.layout.size.into(),
                 app.panel_has_row2(panel),
                 PanelBodyInsets::ZERO,
+                1.0,
             );
             assert!(
                 (window_body - headless_body).length() <= 0.01,
@@ -190,7 +193,7 @@ mod tests {
         let mut width = (f32::from(target_cols) * 7.8) + 40.0;
         let mut height = (f32::from(target_rows) * 16.9) + 100.0;
         for _ in 0..64 {
-            let body = panel_body_size_for_panel_size([width, height].into(), has_row2, PanelBodyInsets::ZERO);
+            let body = panel_body_size_for_panel_size([width, height].into(), has_row2, PanelBodyInsets::ZERO, 1.0);
             let vp = initial_viewport_for_available_space(body);
             if vp.cols == target_cols && vp.rows == target_rows {
                 return [width, height];
@@ -233,6 +236,7 @@ mod tests {
             narrow_size.into(),
             has_row2,
             PanelBodyInsets::ZERO,
+            1.0,
         ));
         assert_eq!((narrow_vp.cols, narrow_vp.rows), (62, 16));
 

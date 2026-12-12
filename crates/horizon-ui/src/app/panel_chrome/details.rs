@@ -40,6 +40,7 @@ pub(in crate::app) fn show_details_tool(
     rect: Rect,
     show_word: bool,
     is_open: bool,
+    boost: f32,
     interactive: bool,
 ) -> DetailsToolOutcome {
     let response = ui.interact(
@@ -66,7 +67,7 @@ pub(in crate::app) fn show_details_tool(
         &ui.painter_at(rect),
         rect,
         HeadToolStyle {
-            scale: 1.0,
+            scale: boost,
             pad_x: TOOL_PAD_X,
             show_word,
             bg_fill,
@@ -277,17 +278,22 @@ pub(in crate::app) fn prepare_details_drawer(
     focused: bool,
     pairs: Vec<DetailsPair>,
 ) -> PreparedDetailsDrawer {
+    let boost = head.boost;
     let border_inset = if focused { 1.5 } else { 1.0 };
     let content_left = panel_rect.min.x + head.pad_x;
     let content_right = panel_rect.max.x - head.pad_x;
     let content_width = (content_right - content_left).max(1.0);
     let drawer_top = head.head_rect.max.y;
 
-    let label_font = FontId::proportional(LABEL_FONT_SIZE);
-    let value_font = FontId::proportional(VALUE_FONT_SIZE);
-    let mono_font = FontId::monospace(VALUE_FONT_SIZE);
+    let label_font = FontId::proportional(LABEL_FONT_SIZE * boost);
+    let value_font = FontId::proportional(VALUE_FONT_SIZE * boost);
+    let mono_font = FontId::monospace(VALUE_FONT_SIZE * boost);
     let label_color = drawer_label_color();
     let value_color = drawer_value_color();
+    let pad_y = DRAWER_PAD_Y * boost;
+    let pair_gap_x = PAIR_GAP_X * boost;
+    let line_gap_y = LINE_GAP_Y * boost;
+    let label_value_gap_y = LABEL_VALUE_GAP_Y * boost;
 
     let mut x = 0.0_f32;
     let mut y = 0.0_f32;
@@ -318,19 +324,19 @@ pub(in crate::app) fn prepare_details_drawer(
         let value_galley = painter.layout_job(value_job);
 
         let pair_w = label_galley.size().x.max(value_galley.size().x).min(content_width);
-        let pair_h = label_galley.size().y + LABEL_VALUE_GAP_Y + value_galley.size().y;
+        let pair_h = label_galley.size().y + label_value_gap_y + value_galley.size().y;
 
         if x > 0.0 && x + pair_w > content_width {
-            y += row_height + LINE_GAP_Y;
+            y += row_height + line_gap_y;
             x = 0.0;
             row_height = 0.0;
         }
 
-        let label_pos = pos2(content_left + x, drawer_top + DRAWER_PAD_Y + y);
-        let value_pos = pos2(label_pos.x, label_pos.y + label_galley.size().y + LABEL_VALUE_GAP_Y);
+        let label_pos = pos2(content_left + x, drawer_top + pad_y + y);
+        let value_pos = pos2(label_pos.x, label_pos.y + label_galley.size().y + label_value_gap_y);
         let rect = Rect::from_min_size(label_pos, egui::vec2(pair_w, pair_h));
 
-        x += pair_w + PAIR_GAP_X;
+        x += pair_w + pair_gap_x;
         row_height = row_height.max(pair_h);
 
         placed.push(PlacedPair {
@@ -344,7 +350,7 @@ pub(in crate::app) fn prepare_details_drawer(
     }
 
     let content_height = if placed.is_empty() { 0.0 } else { y + row_height };
-    let desired_bottom = drawer_top + DRAWER_PAD_Y * 2.0 + content_height + 1.0;
+    let desired_bottom = drawer_top + pad_y * 2.0 + content_height + 1.0;
     let clamped_bottom = desired_bottom.min(panel_rect.max.y - border_inset).max(drawer_top);
     let rect = Rect::from_min_max(
         pos2(panel_rect.min.x + border_inset, drawer_top),

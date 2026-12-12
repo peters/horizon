@@ -36,12 +36,13 @@ pub(super) fn paint_titlebar_contents(
     context: Option<(ContextChip<'_>, f32)>,
     accent: Color32,
 ) {
+    let boost = layout.head.boost;
     let row1_cy = layout.head.row1.center().y;
 
     if let (Some(dot_center), Some(color)) = (layout.accent_dot_center, chrome.workspace_accent) {
         painter.circle_filled(
             dot_center,
-            ACCENT_DOT_RADIUS,
+            ACCENT_DOT_RADIUS * boost,
             theme::alpha(color, if chrome.focused { 240 } else { 180 }),
         );
     }
@@ -49,12 +50,19 @@ pub(super) fn paint_titlebar_contents(
     let mut painted_title_right = layout.title_start_x;
     if let Some(title) = chrome.title {
         let max_width = (layout.title_max_right - layout.title_start_x).max(0.0);
-        let title_width =
-            paint_truncated_title(painter, title, layout.title_start_x, row1_cy, max_width, chrome.focused);
+        let title_width = paint_truncated_title(
+            painter,
+            title,
+            layout.title_start_x,
+            row1_cy,
+            max_width,
+            chrome.focused,
+            boost,
+        );
         painted_title_right = (layout.title_start_x + title_width).min(layout.title_max_right);
     }
 
-    let after_title_x = painted_title_right + SESSION_ID_GAP;
+    let after_title_x = painted_title_right + SESSION_ID_GAP * boost;
     if layout.session_id_fits
         && let Some(session_id) = chrome.session_id
     {
@@ -62,7 +70,7 @@ pub(super) fn paint_titlebar_contents(
             pos2(after_title_x, row1_cy),
             Align2::LEFT_CENTER,
             short_session_id(session_id),
-            FontId::monospace(SESSION_ID_FONT_SIZE),
+            FontId::monospace(SESSION_ID_FONT_SIZE * boost),
             theme::FG_DIM(),
         );
     }
@@ -71,13 +79,21 @@ pub(super) fn paint_titlebar_contents(
             pos2(after_title_x + offset, row1_cy),
             Align2::LEFT_CENTER,
             chip.text,
-            FontId::monospace(CONTEXT_FONT_SIZE),
+            FontId::monospace(CONTEXT_FONT_SIZE * boost),
             context_color(chip.cold),
         );
     }
 
     if let Some(rect) = layout.attention_rect {
-        paint_attention_status(ui, painter, rect, chrome.attention, accent, layout.attention_show_word);
+        paint_attention_status(
+            ui,
+            painter,
+            rect,
+            chrome.attention,
+            accent,
+            layout.attention_show_word,
+            boost,
+        );
     }
 
     if let (Some(rect), Some(ssh_status)) = (layout.ssh_rect, chrome.ssh_status) {
@@ -87,21 +103,28 @@ pub(super) fn paint_titlebar_contents(
             ssh_status,
             chrome.ssh_status_attempt,
             layout.ssh_show_word,
+            boost,
         );
     }
 
     if let (Some(rect), Some(text)) = (layout.history_rect, history_text) {
-        paint_history_text(painter, rect, text);
+        paint_history_text(painter, rect, text, boost);
     }
 
-    paint_close_control(painter, layout.head.close_rect, chrome.close_hovered);
+    paint_close_control(painter, layout.head.close_rect, chrome.close_hovered, boost);
 }
 
-fn paint_close_control(painter: &Painter, close_rect: Rect, close_hovered: bool) {
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped positive corner radius fits in u8"
+)]
+fn paint_close_control(painter: &Painter, close_rect: Rect, close_hovered: bool, boost: f32) {
     if close_hovered {
+        let radius = (f32::from(CLOSE_HOVER_RADIUS) * boost).round().clamp(1.0, 255.0) as u8;
         painter.rect_filled(
             close_rect,
-            CornerRadius::same(CLOSE_HOVER_RADIUS),
+            CornerRadius::same(radius),
             theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.08),
         );
     }
@@ -111,26 +134,23 @@ fn paint_close_control(painter: &Painter, close_rect: Rect, close_hovered: bool)
         theme::FG_DIM()
     };
     let c = close_rect.center();
-    let stroke = Stroke::new(CLOSE_GLYPH_STROKE, color);
-    painter.line_segment(
-        [
-            pos2(c.x - CLOSE_GLYPH_HALF, c.y - CLOSE_GLYPH_HALF),
-            pos2(c.x + CLOSE_GLYPH_HALF, c.y + CLOSE_GLYPH_HALF),
-        ],
-        stroke,
-    );
-    painter.line_segment(
-        [
-            pos2(c.x + CLOSE_GLYPH_HALF, c.y - CLOSE_GLYPH_HALF),
-            pos2(c.x - CLOSE_GLYPH_HALF, c.y + CLOSE_GLYPH_HALF),
-        ],
-        stroke,
-    );
+    let half = CLOSE_GLYPH_HALF * boost;
+    let stroke = Stroke::new(CLOSE_GLYPH_STROKE * boost, color);
+    painter.line_segment([pos2(c.x - half, c.y - half), pos2(c.x + half, c.y + half)], stroke);
+    painter.line_segment([pos2(c.x + half, c.y - half), pos2(c.x - half, c.y + half)], stroke);
 }
 
 #[profiling::function]
-fn paint_truncated_title(painter: &Painter, title: &str, x: f32, center_y: f32, max_width: f32, focused: bool) -> f32 {
-    let font = FontId::proportional(TITLE_FONT_SIZE);
+fn paint_truncated_title(
+    painter: &Painter,
+    title: &str,
+    x: f32,
+    center_y: f32,
+    max_width: f32,
+    focused: bool,
+    boost: f32,
+) -> f32 {
+    let font = FontId::proportional(TITLE_FONT_SIZE * boost);
     let mut job = single_line_job(max_width);
     job.append(
         title,
@@ -147,7 +167,8 @@ pub(in crate::app) fn panel_title_content_rect(layout: &HeadLayout) -> Rect {
     let row1 = layout.head.row1;
     let left = layout.title_start_x;
     let right = layout.title_max_right.max(left + 1.0);
-    Rect::from_min_max(pos2(left, row1.min.y + 4.0), pos2(right, row1.max.y - 4.0))
+    let inset_y = 4.0 * layout.head.boost;
+    Rect::from_min_max(pos2(left, row1.min.y + inset_y), pos2(right, row1.max.y - inset_y))
 }
 
 pub(in crate::app) fn show_inline_rename_editor(

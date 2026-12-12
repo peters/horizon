@@ -39,7 +39,7 @@ pub(super) enum ZoomSettle {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ZoomSettleState {
-    last_font_size_bits: u32,
+    last_boost_bits: u32,
     changed_at: Option<f64>,
     settled_pass: Option<u64>,
 }
@@ -48,33 +48,38 @@ fn settle_state_id(ctx: &Context) -> Id {
     Id::unique(("terminal_zoom_settle", ctx.viewport_id()))
 }
 
-/// Tracks changes to the boosted terminal font size for the current viewport.
+/// Tracks changes to the canvas zoom boost for the current viewport.
+///
+/// Tracking the continuous `zoom_boost(zoom)` factor ensures that both font
+/// size changes and boosted title-bar/status-line height changes go through the
+/// same [`ZOOM_SETTLE_DELAY`] settle window, producing one PTY resize per zoom
+/// gesture.
 ///
 /// Returns [`ZoomSettle::Settling`] while the zoom is still settling and
 /// schedules a single repaint for the end of [`ZOOM_SETTLE_DELAY`]. Returns
 /// [`ZoomSettle::JustSettled`] on the pass where the delay completes so the
 /// PTY resize commits immediately without waiting on an extra debounce flush.
-pub(super) fn zoom_resize_settle(ctx: &Context, target_font_size: f32) -> ZoomSettle {
+pub(super) fn zoom_resize_settle(ctx: &Context, target_boost: f32) -> ZoomSettle {
     let id = settle_state_id(ctx);
     let now = ctx.input(|input| input.time);
     let pass = ctx.cumulative_pass_nr();
-    let target_bits = target_font_size.to_bits();
+    let target_bits = target_boost.to_bits();
     let delay_secs = ZOOM_SETTLE_DELAY.as_secs_f64();
 
     let prev = ctx.data(|data| data.get_temp::<ZoomSettleState>(id));
     let (next, outcome, remaining_secs) = match prev {
         None => (
             ZoomSettleState {
-                last_font_size_bits: target_bits,
+                last_boost_bits: target_bits,
                 changed_at: None,
                 settled_pass: None,
             },
             ZoomSettle::Idle,
             None,
         ),
-        Some(state) if state.last_font_size_bits != target_bits => (
+        Some(state) if state.last_boost_bits != target_bits => (
             ZoomSettleState {
-                last_font_size_bits: target_bits,
+                last_boost_bits: target_bits,
                 changed_at: Some(now),
                 settled_pass: None,
             },
@@ -82,7 +87,7 @@ pub(super) fn zoom_resize_settle(ctx: &Context, target_font_size: f32) -> ZoomSe
             Some(delay_secs),
         ),
         Some(ZoomSettleState {
-            last_font_size_bits,
+            last_boost_bits,
             changed_at: Some(changed_at),
             ..
         }) => {
@@ -90,7 +95,7 @@ pub(super) fn zoom_resize_settle(ctx: &Context, target_font_size: f32) -> ZoomSe
             if elapsed >= delay_secs {
                 (
                     ZoomSettleState {
-                        last_font_size_bits,
+                        last_boost_bits,
                         changed_at: None,
                         settled_pass: Some(pass),
                     },
@@ -101,7 +106,7 @@ pub(super) fn zoom_resize_settle(ctx: &Context, target_font_size: f32) -> ZoomSe
                 let effective_changed_at = if now >= changed_at { changed_at } else { now };
                 (
                     ZoomSettleState {
-                        last_font_size_bits,
+                        last_boost_bits,
                         changed_at: Some(effective_changed_at),
                         settled_pass: None,
                     },
@@ -161,31 +166,31 @@ mod tests {
         };
 
         // Initial frame starts settled.
-        let (state, _) = run(1.00, FONT_SIZE);
+        let (state, _) = run(1.00, zoom_boost(1.0));
         assert_eq!(state, ZoomSettle::Idle);
 
         // Zoom changes -> defers and schedules repaint for 200ms.
-        let (state, delay) = run(1.02, boosted_font_size(0.75));
+        let (state, delay) = run(1.02, zoom_boost(0.75));
         assert_eq!(state, ZoomSettle::Settling);
         assert!(delay <= ZOOM_SETTLE_DELAY + Duration::from_millis(5));
 
         // Consecutive change resets the 200ms window.
-        let (state, delay) = run(1.10, boosted_font_size(0.57));
+        let (state, delay) = run(1.10, zoom_boost(0.57));
         assert_eq!(state, ZoomSettle::Settling);
         assert!(delay <= ZOOM_SETTLE_DELAY + Duration::from_millis(5));
 
         // Still inside the 200ms window at t=1.25 (150ms elapsed).
-        let (state, delay) = run(1.25, boosted_font_size(0.57));
+        let (state, delay) = run(1.25, zoom_boost(0.57));
         assert_eq!(state, ZoomSettle::Settling);
         assert!(delay <= Duration::from_millis(55));
 
         // Past 200ms at t=1.31 (210ms elapsed) -> just settled with no forced repaint.
-        let (state, delay) = run(1.31, boosted_font_size(0.57));
+        let (state, delay) = run(1.31, zoom_boost(0.57));
         assert_eq!(state, ZoomSettle::JustSettled);
         assert!(delay > Duration::from_secs(1), "settled frame must not loop repaints");
 
         // Subsequent frame is Idle.
-        let (state, delay) = run(1.35, boosted_font_size(0.57));
+        let (state, delay) = run(1.35, zoom_boost(0.57));
         assert_eq!(state, ZoomSettle::Idle);
         assert!(delay > Duration::from_secs(1));
     }

@@ -167,13 +167,18 @@ pub(super) fn paint_panel_chrome(
 ) -> HeadLayout {
     let painter = ui.painter_at(chrome.panel_rect);
     let accent = panel_chrome_accent(chrome.kind, chrome.workspace_accent);
-    let static_widths = label_widths.measure(&painter);
+    let boost = chrome.head.boost;
+    let static_widths = label_widths.measure(&painter, boost);
 
     let history_text =
         (chrome.scrollback_limit > 0).then(|| format_history_text(chrome.history_size, chrome.scrollback_limit));
     let history_width = history_text.as_deref().map(|text| {
         painter
-            .layout_no_wrap(text.to_owned(), FontId::monospace(HISTORY_FONT_SIZE), theme::FG_DIM())
+            .layout_no_wrap(
+                text.to_owned(),
+                FontId::monospace(HISTORY_FONT_SIZE * boost),
+                theme::FG_DIM(),
+            )
             .size()
             .x
             .ceil()
@@ -181,7 +186,7 @@ pub(super) fn paint_panel_chrome(
     let session_id_width = chrome.session_id.map(|id| {
         let short = short_session_id(id);
         painter
-            .layout_no_wrap(short.to_owned(), FontId::monospace(10.5), theme::FG_DIM())
+            .layout_no_wrap(short.to_owned(), FontId::monospace(10.5 * boost), theme::FG_DIM())
             .size()
             .x
             .ceil()
@@ -189,7 +194,7 @@ pub(super) fn paint_panel_chrome(
     let ssh_label_width = chrome.ssh_status.map(|ssh| {
         let label = ssh_status_label(ssh, chrome.ssh_status_attempt);
         painter
-            .layout_no_wrap(label.into_owned(), FontId::proportional(12.5), theme::FG_SOFT())
+            .layout_no_wrap(label.into_owned(), FontId::proportional(12.5 * boost), theme::FG_SOFT())
             .size()
             .x
             .ceil()
@@ -199,7 +204,7 @@ pub(super) fn paint_panel_chrome(
         painter
             .layout_no_wrap(
                 chip.text.to_owned(),
-                FontId::monospace(CONTEXT_FONT_SIZE),
+                FontId::monospace(CONTEXT_FONT_SIZE * boost),
                 theme::FG_DIM(),
             )
             .size()
@@ -227,7 +232,7 @@ pub(super) fn paint_panel_chrome(
     let context = chrome
         .context
         .filter(|_| context_fits)
-        .map(|chip| (chip, session_id_width.map_or(0.0, |id| id + SESSION_ID_GAP)));
+        .map(|chip| (chip, session_id_width.map_or(0.0, |id| id + SESSION_ID_GAP * boost)));
 
     // 1. Body fill (flat PANEL_BG, radius 10).
     painter.rect_filled(
@@ -273,7 +278,7 @@ fn layout_with_context(head: PanelHead, input: HeadLayoutInput, context_width: O
         // shows no session id, as a mirrored panel does.
         let slot = input
             .session_id_width
-            .map_or(context, |id| id + SESSION_ID_GAP + context);
+            .map_or(context, |id| id + SESSION_ID_GAP * head.boost + context);
         let layout = HeadLayout::compute(
             head,
             HeadLayoutInput {

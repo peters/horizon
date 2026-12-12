@@ -355,10 +355,18 @@ impl HorizonApp {
                 let rect = ui.available_rect_before_wrap();
                 let interactive = !self.host_dialog_open() && session_picker_panel(ui.ctx()).is_none();
                 let layout = panel_content_layout(rect, insets);
-                let why_goal =
-                    self.prepare_panel_goal_and_why(ui, panel_id, layout.goal_bar, layout.body, insets.goal_height);
+                let why_goal = self.prepare_panel_goal_and_why(
+                    ui,
+                    panel_id,
+                    layout.goal_bar,
+                    layout.body,
+                    insets.goal_height,
+                    layout.body.size(),
+                    1.0,
+                );
                 if let Some(prompt_rect) = layout.prompt_bar {
-                    let prompt_bar = self.render_panel_prompt_bar(ui, panel_id, prompt_rect, interactive, 0.0, true);
+                    let prompt_bar =
+                        self.render_panel_prompt_bar(ui, panel_id, prompt_rect, interactive, 0.0, 1.0, true);
                     if prompt_bar.consumed_keyboard {
                         self.terminal_keyboard_events.clear();
                     }

@@ -115,13 +115,21 @@ struct MirrorWidths {
 }
 
 impl MirrorWidths {
-    fn for_visibility(input: MirrorHeadInput, vis: WordVisibility, static_widths: StaticLabelWidths) -> Self {
+    fn for_visibility(
+        input: MirrorHeadInput,
+        vis: WordVisibility,
+        static_widths: StaticLabelWidths,
+        boost: f32,
+    ) -> Self {
+        let passive_compact = TOOL_PASSIVE_COMPACT_WIDTH * boost;
+        let tool_height = TOOL_HEIGHT * boost;
         let origin = input.origin_text_width.map(|w| {
             head_tool_width(
-                w.clamp(0.0, ORIGIN_MAX_TEXT_WIDTH),
+                w.clamp(0.0, ORIGIN_MAX_TEXT_WIDTH * boost),
                 TOOL_PASSIVE_PAD_X,
                 vis.origin,
-                TOOL_PASSIVE_COMPACT_WIDTH,
+                passive_compact,
+                boost,
             )
         });
         let fit = input.fit_fitted.map(|fitted| {
@@ -130,19 +138,26 @@ impl MirrorWidths {
             } else {
                 static_widths.fit
             };
-            head_tool_width(word_w, TOOL_PAD_X, vis.fit, TOOL_HEIGHT)
+            head_tool_width(word_w, TOOL_PAD_X, vis.fit, tool_height, boost)
         });
         let upload = input.upload_text_width.map(|w| {
             head_tool_width(
-                w.clamp(0.0, UPLOAD_MAX_TEXT_WIDTH),
+                w.clamp(0.0, UPLOAD_MAX_TEXT_WIDTH * boost),
                 TOOL_PASSIVE_PAD_X,
                 vis.upload,
-                TOOL_PASSIVE_COMPACT_WIDTH,
+                passive_compact,
+                boost,
             )
         });
-        let linked = input
-            .linked_text_width
-            .map(|w| head_tool_width(w.clamp(0.0, LINKED_MAX_TEXT_WIDTH), TOOL_PAD_X, vis.linked, TOOL_HEIGHT));
+        let linked = input.linked_text_width.map(|w| {
+            head_tool_width(
+                w.clamp(0.0, LINKED_MAX_TEXT_WIDTH * boost),
+                TOOL_PAD_X,
+                vis.linked,
+                tool_height,
+                boost,
+            )
+        });
         Self {
             origin,
             fit,
@@ -151,7 +166,8 @@ impl MirrorWidths {
         }
     }
 
-    fn total_width(self) -> f32 {
+    fn total_width(self, boost: f32) -> f32 {
+        let gap = TOOLS_GAP * boost;
         let mut total = 0.0;
         for (count, w) in [self.origin, self.fit, self.upload, self.linked]
             .into_iter()
@@ -159,7 +175,7 @@ impl MirrorWidths {
             .enumerate()
         {
             if count > 0 {
-                total += TOOLS_GAP;
+                total += gap;
             }
             total += w;
         }
@@ -176,33 +192,36 @@ pub(in crate::app) fn place_mirror_items(
     title_start_x: f32,
     input: MirrorHeadInput,
     static_widths: StaticLabelWidths,
+    boost: f32,
 ) -> (MirrorHeadLayout, f32) {
-    let min_left_for_words = title_start_x + MIN_TITLE_FOR_MIRROR_WORDS + TITLE_RIGHT_GAP;
+    let min_left_for_words = title_start_x + (MIN_TITLE_FOR_MIRROR_WORDS + TITLE_RIGHT_GAP) * boost;
     let avail_for_words = (right_edge - min_left_for_words).max(0.0);
 
     let mut chosen_vis = DROP_STAGES[DROP_STAGES.len() - 1];
-    let mut chosen_widths = MirrorWidths::for_visibility(input, chosen_vis, static_widths);
+    let mut chosen_widths = MirrorWidths::for_visibility(input, chosen_vis, static_widths, boost);
     for vis in DROP_STAGES {
-        let widths = MirrorWidths::for_visibility(input, vis, static_widths);
-        if widths.total_width() <= avail_for_words {
+        let widths = MirrorWidths::for_visibility(input, vis, static_widths, boost);
+        if widths.total_width(boost) <= avail_for_words {
             chosen_vis = vis;
             chosen_widths = widths;
             break;
         }
     }
 
+    let gap = TOOLS_GAP * boost;
+    let half_h = TOOL_HEIGHT * boost * 0.5;
     let mut cursor = right_edge;
     let mut placed_any = false;
     let mut place_one = |width: Option<f32>, show_word: bool| -> Option<MirrorItemSlot> {
         let w = width?;
-        let item_right = if placed_any { cursor - TOOLS_GAP } else { cursor };
+        let item_right = if placed_any { cursor - gap } else { cursor };
         let item_left = item_right - w;
         if item_left < title_start_x || item_right <= item_left {
             return None;
         }
         let rect = Rect::from_min_max(
-            pos2(item_left, row1.center().y - TOOL_HEIGHT * 0.5),
-            pos2(item_right, row1.center().y + TOOL_HEIGHT * 0.5),
+            pos2(item_left, row1.center().y - half_h),
+            pos2(item_right, row1.center().y + half_h),
         );
         cursor = item_left;
         placed_any = true;
@@ -384,7 +403,7 @@ mod tests {
         // Sweep right_edge downward and record distinct (upload, fit, origin, linked) word states.
         let mut observed = Vec::new();
         for width in (140_u16..=600).rev() {
-            let (layout, _) = place_mirror_items(row1, f32::from(width), title_start_x, input, static_widths);
+            let (layout, _) = place_mirror_items(row1, f32::from(width), title_start_x, input, static_widths, 1.0);
             let (Some(u), Some(f), Some(o), Some(l)) = (layout.upload, layout.fit, layout.origin, layout.linked) else {
                 continue;
             };
@@ -418,7 +437,7 @@ mod tests {
             linked_text_width: None,
         };
         let row1 = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 40.0));
-        let (wide, _) = place_mirror_items(row1, 700.0, 20.0, input, static_widths);
+        let (wide, _) = place_mirror_items(row1, 700.0, 20.0, input, static_widths, 1.0);
 
         let fit = wide.fit.expect("fit slot");
         assert!(fit.show_word);
@@ -453,7 +472,7 @@ mod tests {
         assert!(upload_word_right <= upload.rect.max.x + 1e-3);
 
         // Glyph-only compact mode also keeps glyphs inside hit rects.
-        let (narrow, _) = place_mirror_items(row1, 160.0, 20.0, input, static_widths);
+        let (narrow, _) = place_mirror_items(row1, 160.0, 20.0, input, static_widths, 1.0);
         let fit_compact = narrow.fit.expect("compact fit slot");
         assert!(!fit_compact.show_word);
         let fit_compact_glyph = head_tool_glyph_rect(

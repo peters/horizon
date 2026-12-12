@@ -82,7 +82,16 @@ impl HorizonApp {
             if size_for_start {
                 let has_row2 =
                     super::panel_chrome::panel_shows_view_tabs(panel.kind, pty_policy.conversation_view_enabled);
-                let body_size = panel_body_size_for_panel_size(panel.layout.size.into(), has_row2, insets);
+                let chrome_boost = if pty_policy.conversation_view_enabled && panel.has_opened_conversation(true) {
+                    1.0
+                } else {
+                    horizon_core::panel_chrome_boost(
+                        self.canvas_view.zoom,
+                        self.template_config.features.zoom_text_boost,
+                    )
+                };
+                let body_size =
+                    panel_body_size_for_panel_size(panel.layout.size.into(), has_row2, insets, chrome_boost);
                 let viewport = initial_viewport_for_available_space(body_size);
                 let action = resolve_panel_pty_grid(
                     panel,

@@ -16,9 +16,11 @@ mod tools;
 use tools::place_tools_cluster;
 
 /// Height of row 1 (title, status, close).
-pub(in crate::app) const ROW1_HEIGHT: f32 = 40.0;
+#[cfg(test)]
+pub(in crate::app) const ROW1_HEIGHT: f32 = horizon_core::PANEL_HEAD_ROW1_HEIGHT;
 /// Height of row 2 (view tabs, tools), present only when view tabs are shown.
-pub(in crate::app) const ROW2_HEIGHT: f32 = 36.0;
+#[cfg(test)]
+pub(in crate::app) const ROW2_HEIGHT: f32 = horizon_core::PANEL_HEAD_ROW2_HEIGHT;
 /// Panel outer corner radius.
 pub(in crate::app) const PANEL_CORNER_RADIUS: u8 = 10;
 /// Horizontal padding in wide panels.
@@ -85,6 +87,7 @@ pub(in crate::app) const fn panel_shows_view_tabs(kind: PanelKind, conversation_
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::app) struct PanelHead {
     pub has_row2: bool,
+    pub boost: f32,
     pub height: f32,
     pub pad_x: f32,
     pub head_rect: Rect,
@@ -94,6 +97,7 @@ pub(in crate::app) struct PanelHead {
 }
 
 impl PanelHead {
+    #[cfg(test)]
     #[must_use]
     pub(in crate::app) const fn height_for(has_row2: bool) -> f32 {
         if has_row2 {
@@ -118,20 +122,30 @@ impl PanelHead {
         }
     }
 
+    #[cfg(test)]
     #[must_use]
     pub(in crate::app) fn for_rect(panel_rect: Rect, has_row2: bool) -> Self {
-        let height = Self::height_for(has_row2);
-        let pad_x = Self::pad_x_for_width(panel_rect.width());
+        Self::for_rect_with_boost(panel_rect, has_row2, 1.0)
+    }
+
+    #[must_use]
+    pub(in crate::app) fn for_rect_with_boost(panel_rect: Rect, has_row2: bool, boost: f32) -> Self {
+        let boost = horizon_core::sanitize_chrome_boost(boost);
+        let heights = horizon_core::PanelChromeHeights::new(has_row2, 0.0, 0.0, boost);
+        let height = heights.head;
+        let pad_x = Self::pad_x_for_width(panel_rect.width()) * boost;
         let head_rect = Rect::from_min_max(panel_rect.min, pos2(panel_rect.max.x, panel_rect.min.y + height));
-        let row1 = Rect::from_min_max(panel_rect.min, pos2(panel_rect.max.x, panel_rect.min.y + ROW1_HEIGHT));
+        let row1 = Rect::from_min_max(panel_rect.min, pos2(panel_rect.max.x, panel_rect.min.y + heights.row1));
         let row2 = has_row2.then(|| Rect::from_min_max(pos2(panel_rect.min.x, row1.max.y), head_rect.max));
-        let close_right = (row1.max.x - pad_x + CLOSE_RIGHT_INSET_ADJUST).min(row1.max.x - 2.0);
+        let close_hit = CLOSE_HIT_SIZE * boost;
+        let close_right = (row1.max.x - pad_x + CLOSE_RIGHT_INSET_ADJUST * boost).min(row1.max.x - 2.0 * boost);
         let close_rect = Rect::from_min_max(
-            pos2(close_right - CLOSE_HIT_SIZE, row1.center().y - CLOSE_HIT_SIZE * 0.5),
-            pos2(close_right, row1.center().y + CLOSE_HIT_SIZE * 0.5),
+            pos2(close_right - close_hit, row1.center().y - close_hit * 0.5),
+            pos2(close_right, row1.center().y + close_hit * 0.5),
         );
         Self {
             has_row2,
+            boost,
             height,
             pad_x,
             head_rect,
@@ -149,11 +163,12 @@ impl PanelHead {
     }
 }
 
-/// Cached widths of static head labels, invalidated on theme or scale change.
+/// Cached widths of static head labels, invalidated on theme, scale, or boost change.
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::app) struct HeadLabelWidths {
     theme: Option<theme::ResolvedTheme>,
     pixels_per_point_bits: u32,
+    boost_bits: u32,
     pub cast_word: f32,
     pub details_word: f32,
     pub fit_word: f32,
@@ -168,15 +183,19 @@ impl HeadLabelWidths {
     pub(in crate::app) fn invalidate(&mut self) {
         self.theme = None;
         self.pixels_per_point_bits = 0;
+        self.boost_bits = 0;
     }
 
-    pub(in crate::app) fn measure(&mut self, painter: &Painter) -> StaticLabelWidths {
+    pub(in crate::app) fn measure(&mut self, painter: &Painter, boost: f32) -> StaticLabelWidths {
+        let boost = horizon_core::sanitize_chrome_boost(boost);
         let current = theme::current_theme();
         let ppp_bits = painter.ctx().pixels_per_point().to_bits();
-        if self.theme != Some(current) || self.pixels_per_point_bits != ppp_bits {
+        let boost_bits = boost.to_bits();
+        if self.theme != Some(current) || self.pixels_per_point_bits != ppp_bits || self.boost_bits != boost_bits {
             self.theme = Some(current);
             self.pixels_per_point_bits = ppp_bits;
-            let regular = FontId::proportional(12.5);
+            self.boost_bits = boost_bits;
+            let regular = FontId::proportional(12.5 * boost);
             let fg = theme::FG();
             self.cast_word = painter
                 .layout_no_wrap("Cast".to_owned(), regular.clone(), fg)
@@ -215,7 +234,7 @@ impl HeadLabelWidths {
                 .ceil();
             let needs_job = egui::text::LayoutJob::single_section(
                 "Needs you".to_owned(),
-                typeface::format(&FontId::proportional(12.0), fg, Weight::Semibold),
+                typeface::format(&FontId::proportional(12.0 * boost), fg, Weight::Semibold),
             );
             self.needs_you_word = painter.layout_job(needs_job).size().x.ceil();
         }
@@ -276,24 +295,30 @@ impl StaticLabelWidths {
 
 /// Width of the attention status element (with or without its word).
 #[must_use]
-pub(in crate::app) fn attention_status_width(attention: Attention, show_word: bool, widths: StaticLabelWidths) -> f32 {
+pub(in crate::app) fn attention_status_width(
+    attention: Attention,
+    show_word: bool,
+    widths: StaticLabelWidths,
+    boost: f32,
+) -> f32 {
     match attention {
         Attention::Idle => 0.0,
         Attention::NeedsYou => {
-            NEEDS_YOU_PAD_LEFT + NEEDS_YOU_DIAMOND_SIZE + STATUS_MARK_LABEL_GAP + widths.needs_you + NEEDS_YOU_PAD_RIGHT
+            (NEEDS_YOU_PAD_LEFT + NEEDS_YOU_DIAMOND_SIZE + STATUS_MARK_LABEL_GAP + NEEDS_YOU_PAD_RIGHT) * boost
+                + widths.needs_you
         }
         Attention::Working => {
             if show_word {
-                WORKING_RING_DIAMETER + STATUS_MARK_LABEL_GAP + widths.working
+                (WORKING_RING_DIAMETER + STATUS_MARK_LABEL_GAP) * boost + widths.working
             } else {
-                WORKING_RING_DIAMETER
+                WORKING_RING_DIAMETER * boost
             }
         }
         Attention::Done | Attention::Background => {
             if show_word {
-                STATUS_DOT_DIAMETER + STATUS_MARK_LABEL_GAP + widths.attention_word_width(attention)
+                (STATUS_DOT_DIAMETER + STATUS_MARK_LABEL_GAP) * boost + widths.attention_word_width(attention)
             } else {
-                STATUS_DOT_DIAMETER
+                STATUS_DOT_DIAMETER * boost
             }
         }
     }
@@ -364,22 +389,23 @@ impl HeadLayout {
         let Some(row2) = self.head.row2 else {
             return 0.0;
         };
+        let gap = ROW2_TABS_TOOLS_GAP * self.head.boost;
         let mut right = row2.max.x - self.head.pad_x;
         if let Some(rect) = self.history_rect {
-            right = right.min(rect.min.x - ROW2_TABS_TOOLS_GAP);
+            right = right.min(rect.min.x - gap);
         }
         if let Some(rect) = self.find_rect {
-            right = right.min(rect.min.x - ROW2_TABS_TOOLS_GAP);
+            right = right.min(rect.min.x - gap);
         }
         if let Some(rect) = self.text_size_rect {
-            right = right.min(rect.min.x - ROW2_TABS_TOOLS_GAP);
+            right = right.min(rect.min.x - gap);
         }
         #[cfg(any(target_os = "linux", test))]
         if let Some(rect) = self.cast_rect {
-            right = right.min(rect.min.x - ROW2_TABS_TOOLS_GAP);
+            right = right.min(rect.min.x - gap);
         }
         if let Some(rect) = self.details_rect {
-            right = right.min(rect.min.x - ROW2_TABS_TOOLS_GAP);
+            right = right.min(rect.min.x - gap);
         }
         right
     }
@@ -387,21 +413,23 @@ impl HeadLayout {
     /// Compute non-overlapping rectangles for row 1 and (when present) row 2.
     #[must_use]
     pub(in crate::app) fn compute(head: PanelHead, input: HeadLayoutInput) -> Self {
+        let boost = head.boost;
         let row1 = head.row1;
         let panel_w = head.head_rect.width();
 
         let (accent_dot_center, title_start_x) = if input.has_workspace_accent {
-            let cx = row1.min.x + head.pad_x + ACCENT_DOT_RADIUS;
+            let dot_r = ACCENT_DOT_RADIUS * boost;
+            let cx = row1.min.x + head.pad_x + dot_r;
             (
                 Some(pos2(cx, row1.center().y)),
-                cx + ACCENT_DOT_RADIUS + ACCENT_DOT_TITLE_GAP,
+                cx + dot_r + ACCENT_DOT_TITLE_GAP * boost,
             )
         } else {
             (None, row1.min.x + head.pad_x)
         };
 
         // 1. Right side of row 1: close button is already placed in `head.close_rect`.
-        let mut row1_cursor = head.close_rect.min.x - STATUS_CLOSE_GAP;
+        let mut row1_cursor = head.close_rect.min.x - STATUS_CLOSE_GAP * boost;
 
         // 2. Status element in row 1 (Attention, and/or SSH connection status).
         let (attention_rect, attention_show_word) = place_attention_in_row1(
@@ -410,6 +438,7 @@ impl HeadLayout {
             title_start_x,
             input.attention,
             input.static_widths,
+            boost,
         );
         let (ssh_rect, ssh_show_word) = place_ssh_in_row1(
             row1,
@@ -417,6 +446,7 @@ impl HeadLayout {
             title_start_x,
             attention_rect.is_some(),
             input.ssh_label_width,
+            boost,
         );
 
         // 3. Tools cluster: row 2 when present, else row 1 left of status.
@@ -431,11 +461,12 @@ impl HeadLayout {
 
         // 4. Mirrored panel head items sit left of the row-1 right cluster (status + row-1 tools).
         let mirror = if let Some(mirror_input) = input.mirror {
+            let mirror_gap = MIRROR_CHIPS_GAP * boost;
             let mirror_right_edge =
                 if attention_rect.is_some() || ssh_rect.is_some() || (!head.has_row2 && tools.leftmost_x.is_some()) {
-                    row1_cursor - MIRROR_CHIPS_GAP
+                    row1_cursor - mirror_gap
                 } else {
-                    head.close_rect.min.x - MIRROR_CHIPS_GAP
+                    head.close_rect.min.x - mirror_gap
                 };
             let (mirror_layout, next_cursor) = place_mirror_items(
                 row1,
@@ -443,6 +474,7 @@ impl HeadLayout {
                 title_start_x,
                 mirror_input,
                 input.static_widths,
+                boost,
             );
             if mirror_layout.leftmost_x().is_some() {
                 row1_cursor = next_cursor;
@@ -453,11 +485,13 @@ impl HeadLayout {
         };
 
         // 5. Title and optional session id.
-        let title_area_right = (row1_cursor - TITLE_RIGHT_GAP).max(title_start_x);
+        let title_area_right = (row1_cursor - TITLE_RIGHT_GAP * boost).max(title_start_x);
         let avail_for_title = (title_area_right - title_start_x).max(0.0);
+        let sid_gap = SESSION_ID_GAP * boost;
+        let sid_min_title = SESSION_ID_MIN_TITLE_WIDTH * boost;
         let (session_id_fits, title_max_right) = match input.session_id_width {
-            Some(sid_w) if avail_for_title >= SESSION_ID_MIN_TITLE_WIDTH + SESSION_ID_GAP + sid_w => {
-                (true, (title_area_right - SESSION_ID_GAP - sid_w).max(title_start_x))
+            Some(sid_w) if avail_for_title >= sid_min_title + sid_gap + sid_w => {
+                (true, (title_area_right - sid_gap - sid_w).max(title_start_x))
             }
             _ => (false, title_area_right),
         };
@@ -495,18 +529,19 @@ fn place_attention_in_row1(
     title_start_x: f32,
     attention: Attention,
     static_widths: StaticLabelWidths,
+    boost: f32,
 ) -> (Option<Rect>, bool) {
     if attention == Attention::Idle {
         return (None, false);
     }
-    let full_w = attention_status_width(attention, true, static_widths);
+    let full_w = attention_status_width(attention, true, static_widths, boost);
     let show_word = attention == Attention::NeedsYou
-        || *row1_cursor - full_w - TITLE_RIGHT_GAP - title_start_x >= MIN_TITLE_FOR_STATUS_WORD;
-    let width = attention_status_width(attention, show_word, static_widths);
+        || *row1_cursor - full_w - TITLE_RIGHT_GAP * boost - title_start_x >= MIN_TITLE_FOR_STATUS_WORD * boost;
+    let width = attention_status_width(attention, show_word, static_widths, boost);
     let height = if attention == Attention::NeedsYou {
-        NEEDS_YOU_CHIP_HEIGHT
+        NEEDS_YOU_CHIP_HEIGHT * boost
     } else {
-        20.0
+        20.0 * boost
     };
     let left = (*row1_cursor - width).max(title_start_x);
     let rect = Rect::from_min_max(
@@ -523,20 +558,23 @@ fn place_ssh_in_row1(
     title_start_x: f32,
     has_attention: bool,
     ssh_label_width: Option<f32>,
+    boost: f32,
 ) -> (Option<Rect>, bool) {
     let Some(label_w) = ssh_label_width else {
         return (None, false);
     };
     if has_attention {
-        *row1_cursor -= TOOLS_STATUS_GAP;
+        *row1_cursor -= TOOLS_STATUS_GAP * boost;
     }
-    let full_w = STATUS_DOT_DIAMETER + STATUS_MARK_LABEL_GAP + label_w;
-    let show_word = *row1_cursor - full_w - TITLE_RIGHT_GAP - title_start_x >= MIN_TITLE_FOR_STATUS_WORD;
-    let width = if show_word { full_w } else { STATUS_DOT_DIAMETER };
+    let full_w = (STATUS_DOT_DIAMETER + STATUS_MARK_LABEL_GAP) * boost + label_w;
+    let show_word =
+        *row1_cursor - full_w - TITLE_RIGHT_GAP * boost - title_start_x >= MIN_TITLE_FOR_STATUS_WORD * boost;
+    let width = if show_word { full_w } else { STATUS_DOT_DIAMETER * boost };
     let left = (*row1_cursor - width).max(title_start_x);
+    let half_h = 10.0 * boost;
     let rect = Rect::from_min_max(
-        pos2(left, row1.center().y - 10.0),
-        pos2((*row1_cursor).max(left), row1.center().y + 10.0),
+        pos2(left, row1.center().y - half_h),
+        pos2((*row1_cursor).max(left), row1.center().y + half_h),
     );
     *row1_cursor = rect.min.x;
     (Some(rect), show_word)
@@ -548,6 +586,7 @@ fn place_ssh_in_row1(
 pub(in crate::app) struct CastButtonSlot {
     pub rect: Rect,
     pub show_word: bool,
+    pub boost: f32,
 }
 
 /// Converts the canvas-space Cast slot reserved by [`HeadLayout`] into screen
@@ -568,5 +607,6 @@ pub(in crate::app) fn cast_slot_to_screen(
     Some(CastButtonSlot {
         rect: Rect::from_min_size(panel_unclipped_screen_rect.min + offset, size),
         show_word: layout.cast_show_word,
+        boost: layout.head.boost,
     })
 }

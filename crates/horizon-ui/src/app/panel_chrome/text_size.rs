@@ -36,6 +36,7 @@ const COMPACT_GLYPH: &str = "Aa";
 pub(in crate::app) struct TextSizeLabelWidthCache {
     theme: Option<theme::ResolvedTheme>,
     pixels_per_point_bits: u32,
+    boost_bits: u32,
     stop_widths: [f32; ConversationTextSize::STOPS.len()],
 }
 
@@ -43,31 +44,35 @@ impl TextSizeLabelWidthCache {
     pub(in crate::app) fn invalidate(&mut self) {
         self.theme = None;
         self.pixels_per_point_bits = 0;
+        self.boost_bits = 0;
         self.stop_widths = [0.0; ConversationTextSize::STOPS.len()];
     }
 
-    fn sync_context(&mut self, painter: &Painter) {
+    fn sync_context(&mut self, painter: &Painter, boost: f32) {
         let current = theme::current_theme();
         let ppp_bits = painter.ctx().pixels_per_point().to_bits();
-        if self.theme != Some(current) || self.pixels_per_point_bits != ppp_bits {
+        let boost_bits = boost.to_bits();
+        if self.theme != Some(current) || self.pixels_per_point_bits != ppp_bits || self.boost_bits != boost_bits {
             self.invalidate();
             self.theme = Some(current);
             self.pixels_per_point_bits = ppp_bits;
+            self.boost_bits = boost_bits;
         }
     }
 
     /// Full canvas-point width of the wide Text size tool (label + chevron + padding).
-    pub(in crate::app) fn tool_width(&mut self, painter: &Painter, size: ConversationTextSize) -> f32 {
-        self.sync_context(painter);
+    pub(in crate::app) fn tool_width(&mut self, painter: &Painter, size: ConversationTextSize, boost: f32) -> f32 {
+        let boost = horizon_core::sanitize_chrome_boost(boost);
+        self.sync_context(painter, boost);
         let index = stop_index(size);
         let mut label_w = self.stop_widths[index];
         if label_w <= 0.0 {
-            let font = FontId::proportional(TOOL_FONT_SIZE);
+            let font = FontId::proportional(TOOL_FONT_SIZE * boost);
             let galley = painter.layout_no_wrap(text_size_label(size).to_owned(), font, theme::FG());
             label_w = galley.size().x.ceil();
             self.stop_widths[index] = label_w;
         }
-        TOOL_PAD_X + label_w + CHEVRON_GAP + CHEVRON_WIDTH + TOOL_PAD_X
+        (TOOL_PAD_X + CHEVRON_GAP + CHEVRON_WIDTH + TOOL_PAD_X) * boost + label_w
     }
 }
 
@@ -121,6 +126,7 @@ pub(in crate::app) struct TextSizeToolInput {
     pub view_width: f32,
     pub show_word: bool,
     pub current: ConversationTextSize,
+    pub boost: f32,
     pub interactive: bool,
 }
 
@@ -222,6 +228,7 @@ pub(in crate::app) fn show_text_size_tool(
             focused: has_focus,
             label_color,
             chevron_color,
+            boost: input.boost,
         },
     );
     if hovered {
@@ -265,20 +272,22 @@ struct TextSizeButtonStyle {
     focused: bool,
     label_color: Color32,
     chevron_color: Color32,
+    boost: f32,
 }
 
 fn paint_text_size_button(painter: &Painter, rect: Rect, label: &str, style: TextSizeButtonStyle) {
-    paint_head_tool_chrome(painter, rect, 1.0, style.bg_fill, style.focused);
+    let boost = style.boost;
+    paint_head_tool_chrome(painter, rect, boost, style.bg_fill, style.focused);
 
-    let font = FontId::proportional(TOOL_FONT_SIZE);
+    let font = FontId::proportional(TOOL_FONT_SIZE * boost);
     if style.show_word {
         let galley = painter.layout_no_wrap(label.to_owned(), font, style.label_color);
-        let text_pos = pos2(rect.min.x + TOOL_PAD_X, rect.center().y - galley.size().y * 0.5);
+        let text_pos = pos2(rect.min.x + TOOL_PAD_X * boost, rect.center().y - galley.size().y * 0.5);
         painter.galley(text_pos, galley, Color32::TRANSPARENT);
 
-        let cx = rect.max.x - TOOL_PAD_X - CHEVRON_WIDTH * 0.5;
-        let cy = rect.center().y + 0.5;
-        paint_down_chevron(painter, pos2(cx, cy), style.chevron_color);
+        let cx = rect.max.x - (TOOL_PAD_X + CHEVRON_WIDTH * 0.5) * boost;
+        let cy = rect.center().y + 0.5 * boost;
+        paint_down_chevron(painter, pos2(cx, cy), style.chevron_color, boost);
     } else {
         let galley = painter.layout_no_wrap(COMPACT_GLYPH.to_owned(), font, style.label_color);
         let text_pos = pos2(
@@ -289,13 +298,13 @@ fn paint_text_size_button(painter: &Painter, rect: Rect, label: &str, style: Tex
     }
 }
 
-fn paint_down_chevron(painter: &Painter, center: egui::Pos2, color: Color32) {
-    let half_w = CHEVRON_WIDTH * 0.5 - 0.5;
-    let half_h = CHEVRON_HEIGHT * 0.5;
+fn paint_down_chevron(painter: &Painter, center: egui::Pos2, color: Color32, boost: f32) {
+    let half_w = (CHEVRON_WIDTH * 0.5 - 0.5) * boost;
+    let half_h = CHEVRON_HEIGHT * 0.5 * boost;
     let left = pos2(center.x - half_w, center.y - half_h);
     let mid = pos2(center.x, center.y + half_h);
     let right = pos2(center.x + half_w, center.y - half_h);
-    let stroke = Stroke::new(1.4, color);
+    let stroke = Stroke::new(1.4 * boost, color);
     painter.line_segment([left, mid], stroke);
     painter.line_segment([mid, right], stroke);
 }
@@ -516,6 +525,7 @@ mod tests {
                             view_width: panel_rect.width() - 16.0,
                             show_word: panel_rect.width() >= 420.0,
                             current: ConversationTextSize::AUTO,
+                            boost: 1.0,
                             interactive: true,
                         },
                         &mut open_menu,

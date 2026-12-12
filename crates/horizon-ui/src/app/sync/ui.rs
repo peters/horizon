@@ -208,6 +208,7 @@ impl HorizonApp {
         ui: &mut Ui,
         id: PanelId,
         row1: Rect,
+        boost: f32,
         origin_slot: Option<MirrorItemSlot>,
         fit_slot: Option<MirrorItemSlot>,
     ) {
@@ -230,7 +231,7 @@ impl HorizonApp {
                 &ui.painter_at(row1),
                 slot.rect,
                 HeadToolStyle {
-                    scale: 1.0,
+                    scale: boost,
                     pad_x: TOOL_PASSIVE_PAD_X,
                     show_word: slot.show_word,
                     bg_fill: None,
@@ -243,11 +244,19 @@ impl HorizonApp {
             );
         }
         if let Some(slot) = fit_slot {
-            self.paint_sync_fit_chip(ui, id, row1, slot, online);
+            self.paint_sync_fit_chip(ui, id, row1, boost, slot, online);
         }
     }
 
-    fn paint_sync_fit_chip(&mut self, ui: &mut Ui, id: PanelId, bar: Rect, slot: MirrorItemSlot, online: bool) {
+    fn paint_sync_fit_chip(
+        &mut self,
+        ui: &mut Ui,
+        id: PanelId,
+        bar: Rect,
+        boost: f32,
+        slot: MirrorItemSlot,
+        online: bool,
+    ) {
         let is_terminal = self.board.panel(id).is_some_and(|panel| panel.terminal().is_some());
         if !online || !is_terminal || self.template_config.sync.effective_device_role() != SyncDeviceRole::Full {
             return;
@@ -289,7 +298,7 @@ impl HorizonApp {
             &ui.painter_at(bar),
             slot.rect,
             HeadToolStyle {
-                scale: 1.0,
+                scale: boost,
                 pad_x: TOOL_PAD_X,
                 show_word: slot.show_word,
                 bg_fill,

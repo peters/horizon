@@ -329,7 +329,7 @@ impl SyncController {
             .unwrap_or("Panel")
     }
 
-    fn reuse_link_galley(&self, pid: PanelId, word: &str) -> Option<(u64, u32, Color32, Arc<egui::Galley>)> {
+    fn reuse_link_galley(&self, pid: PanelId, word: &str) -> Option<(u64, u32, u32, Color32, Arc<egui::Galley>)> {
         self.owner_links
             .get(&pid)
             .filter(|prev| prev.word == word)
@@ -367,13 +367,19 @@ pub(in crate::app) struct SyncPromptBarOutcome {
 impl HorizonApp {
     /// Measures mirrored head inputs for `HeadLayout`. Returns `None` with zero
     /// allocations or text layout for local (non-mirrored) panels.
-    pub(in crate::app) fn prepare_mirror_head_input(&mut self, ui: &Ui, id: PanelId) -> Option<MirrorHeadInput> {
+    pub(in crate::app) fn prepare_mirror_head_input(
+        &mut self,
+        ui: &Ui,
+        id: PanelId,
+        boost: f32,
+    ) -> Option<MirrorHeadInput> {
         if !self.sync.is_mirror_panel(id) {
             return None;
         }
+        let boost = horizon_core::sanitize_chrome_boost(boost);
         self.sync.rebuild_owner_links_if_dirty();
         let painter = ui.painter();
-        let font = FontId::proportional(TOOL_FONT_SIZE);
+        let font = FontId::proportional(TOOL_FONT_SIZE * boost);
 
         let (origin_text_width, online) = match self.sync.origins.get(&id) {
             Some((_, chip_text, online)) => {
@@ -383,7 +389,7 @@ impl HorizonApp {
                     .size()
                     .x
                     .ceil()
-                    .min(ORIGIN_MAX_TEXT_WIDTH);
+                    .min(ORIGIN_MAX_TEXT_WIDTH * boost);
                 (Some(width), *online)
             }
             None => (None, false),
@@ -400,7 +406,7 @@ impl HorizonApp {
                 .size()
                 .x
                 .ceil()
-                .min(UPLOAD_MAX_TEXT_WIDTH)
+                .min(UPLOAD_MAX_TEXT_WIDTH * boost)
         });
 
         let linked_text_width = if self.sync.owner_links.is_empty() {
@@ -408,8 +414,8 @@ impl HorizonApp {
         } else {
             let word_color = head_tool_word_color(theme::PALETTE_CYAN());
             self.sync.owner_links.get_mut(&id).map(|entry| {
-                let galley = entry.word_galley(painter, word_color);
-                galley.size().x.ceil().min(LINKED_MAX_TEXT_WIDTH)
+                let galley = entry.word_galley(painter, word_color, boost);
+                galley.size().x.ceil().min(LINKED_MAX_TEXT_WIDTH * boost)
             })
         };
 
@@ -431,7 +437,7 @@ impl HorizonApp {
         head: PanelHead,
         mirror: MirrorHeadLayout,
     ) {
-        self.paint_sync_origin_chip(ui, id, head.row1, mirror.origin, mirror.fit);
+        self.paint_sync_origin_chip(ui, id, head.row1, head.boost, mirror.origin, mirror.fit);
         let Some(remote) = self.sync.remote_state(id) else {
             return;
         };
@@ -448,11 +454,11 @@ impl HorizonApp {
         }
         self.paint_mirror_upload_chip(ui, id, head, mirror.upload);
         if let Some(slot) = mirror.linked {
-            self.paint_sync_linked_pill(ui, id, head.row1, slot);
+            self.paint_sync_linked_pill(ui, id, head.row1, head.boost, slot);
         }
     }
 
-    fn paint_sync_linked_pill(&mut self, ui: &mut Ui, id: PanelId, bar: Rect, slot: MirrorItemSlot) {
+    fn paint_sync_linked_pill(&mut self, ui: &mut Ui, id: PanelId, bar: Rect, boost: f32, slot: MirrorItemSlot) {
         self.sync.rebuild_owner_links_if_dirty();
         if self.sync.owner_links.is_empty() {
             return;
@@ -463,7 +469,7 @@ impl HorizonApp {
             let Some(entry) = self.sync.owner_links.get_mut(&id) else {
                 return;
             };
-            let galley = entry.word_galley(ui.painter(), word_color);
+            let galley = entry.word_galley(ui.painter(), word_color, boost);
             (galley, matches!(entry.targets, SyncLinkTargets::Owner(_)))
         };
         let sense = if self.canvas_pan_input_claimed {
@@ -486,7 +492,7 @@ impl HorizonApp {
             &ui.painter_at(bar),
             slot.rect,
             HeadToolStyle {
-                scale: 1.0,
+                scale: boost,
                 pad_x: TOOL_PAD_X,
                 show_word: slot.show_word,
                 bg_fill,
@@ -547,7 +553,7 @@ impl HorizonApp {
             return SyncPromptBarOutcome::default();
         }
         let (bar_rect, _) = ui.allocate_exact_size(egui::Vec2::new(ui.available_width(), height), Sense::hover());
-        self.render_panel_prompt_bar(ui, id, bar_rect, interactive, 0.0, true)
+        self.render_panel_prompt_bar(ui, id, bar_rect, interactive, 0.0, 1.0, true)
     }
 
     pub(in crate::app) fn dispatch_sync_prompt_action(
@@ -598,29 +604,39 @@ pub(super) struct CachedSyncLink {
     pub(super) word: String,
     pub(super) label: String,
     pub(super) tooltip: String,
-    pub(super) cached_galley: Option<(u64, u32, Color32, Arc<egui::Galley>)>,
+    pub(super) cached_galley: Option<(u64, u32, u32, Color32, Arc<egui::Galley>)>,
 }
 
 impl CachedSyncLink {
     /// The laid-out word of the link, not wider than its slot in the head. It
-    /// is kept until the font atlas, the display scale or the colour changes.
-    pub(super) fn word_galley(&mut self, painter: &egui::Painter, word_color: Color32) -> Arc<egui::Galley> {
+    /// is kept until the font atlas, the display scale, the boost, or the colour changes.
+    pub(super) fn word_galley(
+        &mut self,
+        painter: &egui::Painter,
+        word_color: Color32,
+        boost: f32,
+    ) -> Arc<egui::Galley> {
+        let boost = horizon_core::sanitize_chrome_boost(boost);
         let atlas_epoch = crate::typeface::font_atlas_epoch(painter.ctx());
         let ppp_bits = painter.ctx().pixels_per_point().to_bits();
+        let boost_bits = boost.to_bits();
         match &self.cached_galley {
-            Some((epoch, bits, color, galley))
-                if *epoch == atlas_epoch && *bits == ppp_bits && *color == word_color =>
+            Some((epoch, bits, cached_boost, color, galley))
+                if *epoch == atlas_epoch
+                    && *bits == ppp_bits
+                    && *cached_boost == boost_bits
+                    && *color == word_color =>
             {
                 Arc::clone(galley)
             }
             _ => {
-                // The head layout gives the word at most `LINKED_MAX_TEXT_WIDTH`,
+                // The head layout gives the word at most `LINKED_MAX_TEXT_WIDTH * boost`,
                 // so a longer word ends with an ellipsis and stays in its slot.
-                let mut job = crate::text::single_line_job(LINKED_MAX_TEXT_WIDTH);
-                let font = FontId::proportional(TOOL_FONT_SIZE);
+                let mut job = crate::text::single_line_job(LINKED_MAX_TEXT_WIDTH * boost);
+                let font = FontId::proportional(TOOL_FONT_SIZE * boost);
                 job.append(&self.word, 0.0, egui::TextFormat::simple(font, word_color));
                 let laid = painter.layout_job(job);
-                self.cached_galley = Some((atlas_epoch, ppp_bits, word_color, Arc::clone(&laid)));
+                self.cached_galley = Some((atlas_epoch, ppp_bits, boost_bits, word_color, Arc::clone(&laid)));
                 laid
             }
         }

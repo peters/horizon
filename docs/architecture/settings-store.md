@@ -179,11 +179,12 @@ and stops new automatic saves while keeping manual **Download** and active
 transfers.
 
 `features.zoom_text_boost` (default `true`) controls whether local terminal
-panels increase their base font size on a zoomed-out canvas so text stays
-readable. **Settings > General** shows the **Readable terminal text when zoomed
-out** switch in the **APPEARANCE** card. A store without the key reads as
-`true`. Turning it off persists `false` in the store and keeps local terminals
-at the unboosted 13-point base at every canvas zoom.
+text and the title bar and status line of a canvas panel increase in size on a
+zoomed-out canvas so they stay readable. **Settings > General** shows the
+**Readable panel text when zoomed out** switch in the **APPEARANCE** card. A
+store without the key reads as `true`. Turning it off persists `false` in the
+store and keeps local terminals at the unboosted 13-point base and panel chrome
+at its unboosted height at every canvas zoom.
 
 ## What is not in the store
 

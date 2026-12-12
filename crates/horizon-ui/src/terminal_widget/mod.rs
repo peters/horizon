@@ -499,8 +499,8 @@ impl<'a> TerminalView<'a> {
                 } else {
                     GridFit::Exact
                 };
-                let settle = if effective_zoom.is_some() {
-                    zoom_boost::zoom_resize_settle(ctx, target_font_size)
+                let settle = if let Some(zoom) = effective_zoom {
+                    zoom_boost::zoom_resize_settle(ctx, horizon_core::zoom_boost(zoom))
                 } else {
                     zoom_boost::ZoomSettle::Idle
                 };

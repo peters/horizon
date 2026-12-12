@@ -74,7 +74,10 @@ pub use board::{
     RecentFolderEvent, ShutdownProgress, WorkspaceAlignment, WorkspaceDockSide, WorkspaceLayout, WorkspaceTidy,
     WorkspaceTidyGeometry, WorkspaceTidyPlacement, plan_workspace_tidy_row,
 };
-pub use canvas_zoom_boost::{ZOOM_BOOST_CAP, ZOOM_BOOST_EXPONENT, zoom_boost};
+pub use canvas_zoom_boost::{
+    PANEL_BODY_PADDING, PANEL_HEAD_ROW1_HEIGHT, PANEL_HEAD_ROW2_HEIGHT, PanelChromeHeights, ZOOM_BOOST_CAP,
+    ZOOM_BOOST_EXPONENT, panel_body_size, panel_chrome_boost, panel_head_height, sanitize_chrome_boost, zoom_boost,
+};
 pub use config::{
     AppearanceConfig, AppearanceTheme, BrowserHostConfig, Config, ConversationPtyWidthMode, FeaturesConfig,
     MAX_SAVED_HOMES, OverlaysConfig, PresetConfig, RemoteHostsConfig, SYNC_PROMPT_LABEL_INPUT,

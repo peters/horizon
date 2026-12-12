@@ -59,9 +59,12 @@ fn away_fit_request_and_inset_transitions_use_inset_body_rows() {
     let has_row2 = app.panel_has_row2(app.board.panel(mirror_pid).expect("mirror"));
     let full_vp = viewport_for_available_space(
         &ctx,
-        panel_body_size_for_panel_size(panel_size, has_row2, PanelBodyInsets::ZERO),
+        panel_body_size_for_panel_size(panel_size, has_row2, PanelBodyInsets::ZERO, 1.0),
     );
-    let goal_vp = viewport_for_available_space(&ctx, panel_body_size_for_panel_size(panel_size, has_row2, goal_insets));
+    let goal_vp = viewport_for_available_space(
+        &ctx,
+        panel_body_size_for_panel_size(panel_size, has_row2, goal_insets, 1.0),
+    );
     assert!(goal_vp.rows < full_vp.rows);
 
     // Fit to this device requests the inset body rows, not the full-height rows.
@@ -79,7 +82,7 @@ fn away_fit_request_and_inset_transitions_use_inset_body_rows() {
     assert!(waiting_insets.prompt_bar_height > 0.0);
     let waiting_vp = viewport_for_available_space(
         &ctx,
-        panel_body_size_for_panel_size(panel_size, has_row2, waiting_insets),
+        panel_body_size_for_panel_size(panel_size, has_row2, waiting_insets, 1.0),
     );
     assert!(waiting_vp.rows < goal_vp.rows);
 
@@ -106,4 +109,130 @@ fn away_fit_request_and_inset_transitions_use_inset_body_rows() {
         .expect("restored fit lease");
     assert_eq!((lease.rows, lease.cols), (goal_vp.rows, goal_vp.cols));
     assert_eq!(app.sync.pub_sub.1.as_ref().expect("sub").input_records().len(), 3);
+}
+
+fn shell_mirror_summary() -> SyncBoardSummary {
+    let mut node = SyncNodeSummary::default();
+    (node.node_id, node.display_name, node.online) = ("home-node".into(), "Home".into(), true);
+    let mut rws = SyncWorkspaceSummary::default();
+    (rws.node_id, rws.workspace_id, rws.name) = ("home-node".into(), "ws-home".into(), "Work".into());
+    let mut rpn = SyncPanelSummary::default();
+    (rpn.node_id, rpn.workspace_id, rpn.panel_id, rpn.name) =
+        ("home-node".into(), "ws-home".into(), "p-shell".into(), "Shell".into());
+    rpn.kind = SyncPanelKind::Shell as i32;
+    rpn.width = 640.0;
+    rpn.height = 420.0;
+    SyncBoardSummary {
+        store_id: "store-1".into(),
+        board_rev: 1,
+        nodes: vec![node],
+        workspaces: vec![rws],
+        panels: vec![rpn],
+        machines: Vec::new(),
+        agent_models: Vec::new(),
+    }
+}
+
+#[test]
+fn away_fit_lease_grid_is_independent_of_canvas_zoom() {
+    use crate::app::sync::board_mode::BoardViewMode;
+    use crate::test_egui::DiscardTextures as _;
+
+    let ctx = Context::default();
+    let canvas_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1600.0, 1000.0));
+    let _ = ctx
+        .run_ui(
+            egui::RawInput {
+                screen_rect: Some(canvas_rect),
+                time: Some(0.5),
+                ..egui::RawInput::default()
+            },
+            |_| {},
+        )
+        .discard_textures();
+
+    let (tmp, mut app) = test_app();
+    app.template_config.features.zoom_text_boost = true;
+    app.sync.pub_sub.1 = Some(mk_sub(&tmp, "away-fit-zoom.db", SyncDeviceRole::Full));
+
+    let wake = app.output_wake.clone();
+    assert!(
+        app.sync
+            .reconcile(&app.template_config, &shell_mirror_summary(), &mut app.board, &wake)
+    );
+    app.switch_board_view_mode(&ctx, BoardViewMode::RemoteNode("home-node".into()));
+    app.canvas_view = horizon_core::CanvasViewState {
+        zoom: 1.0,
+        pan_offset: [0.0, 0.0],
+    };
+    let mirror_pid = app.board.panels[0].id;
+    app.board.panel_mut(mirror_pid).expect("mirror").layout.position = [40.0, 40.0];
+
+    let render_at = |app: &mut crate::app::HorizonApp, time: f64| {
+        let _ = ctx
+            .run_ui(
+                egui::RawInput {
+                    screen_rect: Some(canvas_rect),
+                    time: Some(time),
+                    ..egui::RawInput::default()
+                },
+                |ui| app.render_panels(ui.ctx()),
+            )
+            .discard_textures();
+    };
+
+    // Fit the mirrored panel at zoom 1.0 and render once.
+    assert!(app.toggle_sync_panel_fit(&ctx, mirror_pid));
+    render_at(&mut app, 1.00);
+    assert!(
+        app.panel_screen_rects.contains_key(&mirror_pid),
+        "mirror panel must render on canvas"
+    );
+
+    let lease_at_100 = app
+        .sync
+        .away_fitted_panels
+        .get(&mirror_pid)
+        .map(|lease| (lease.rows, lease.cols))
+        .expect("active fit lease at zoom 1.0");
+    let sent_before_zoom = app.sync.pub_sub.1.as_ref().expect("sub").input_records().len();
+    assert_eq!(sent_before_zoom, 1);
+
+    // Zoom out to 0.57 with zoom_text_boost enabled and run frames past the 200 ms settle window.
+    app.canvas_view.zoom = 0.57;
+    assert!(app.panel_chrome_boost() > 1.4);
+    for t in [1.05, 1.15, 1.40, 1.60] {
+        render_at(&mut app, t);
+    }
+
+    let sent_after_zoom = app.sync.pub_sub.1.as_ref().expect("sub").input_records().len();
+    assert_eq!(
+        sent_after_zoom, sent_before_zoom,
+        "canvas zoom must not send a new FitPanel action"
+    );
+    let lease_after_zoom = app
+        .sync
+        .away_fitted_panels
+        .get(&mirror_pid)
+        .map(|lease| (lease.rows, lease.cols))
+        .expect("active fit lease after zoom");
+    assert_eq!(
+        lease_after_zoom, lease_at_100,
+        "fit lease grid must stay unchanged after canvas zoom"
+    );
+
+    // Toggling Fit off and back on at zoom 0.57 requests the same grid as at zoom 1.0.
+    assert!(app.toggle_sync_panel_fit(&ctx, mirror_pid));
+    assert!(!app.sync.away_fitted_panels.contains_key(&mirror_pid));
+    assert!(app.toggle_sync_panel_fit(&ctx, mirror_pid));
+    let lease_reacquired_at_057 = app
+        .sync
+        .away_fitted_panels
+        .get(&mirror_pid)
+        .map(|lease| (lease.rows, lease.cols))
+        .expect("reacquired fit lease at zoom 0.57");
+    assert_eq!(
+        lease_reacquired_at_057, lease_at_100,
+        "toggling Fit at zoom 0.57 must request the same grid as at zoom 1.0"
+    );
 }
