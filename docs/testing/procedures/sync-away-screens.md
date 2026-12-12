@@ -16,7 +16,7 @@ This procedure checks the away controller (`away_ctrl.rs`), the guided
 **Connect to a home** (`A1`) screen, the dynamic `<home>` away toolbar (`A2`),
 and the **Connected away device** (`A3`) popover (`SYNC-47`, `SYNC-48`,
 `SYNC-49`, and `SYNC-85`). It covers the default flag-off baseline, the
-isolated-desktop visual check, pairing-link auto-fill, real multi-home pairing
+isolated-desktop visual check, pairing-link confirmation, real multi-home pairing
 and switching, the **Show in this window** board list, **Use this computer as a
 home**, per-home `0600` token isolation, **Unpair**, and relaunch persistence.
 
@@ -89,11 +89,15 @@ home**, per-home `0600` token isolation, **Unpair**, and relaunch persistence.
    Connect** button, with no **Hub URL**, **Node ID**, **Device ID**, role
    switch, or publish/mirror checkboxes.
 
-3. Focus **Pairing code or pairing link** and enter a `horizon://pair` link
-   pointing to a synthetic local home (`cloud-node`), then click
+> **CAUTION:** Use only a link for the test home. Check the address before
+> you send the code and the device name.
+
+3. Paste a `horizon://pair` link for the test home (`cloud-node`) into
+   **Pairing code or pairing link**. Check **Pair with this home?** and click
    **Pair & Connect**.
 
-   Result: The code and address auto-fill cleanly. After pairing completes, the
+   Result: The confirmation shows the address and hides the code. The green
+   **Connected to cloud-node** message appears on the live board. The
    toolbar button switches to `cloud-node` (`A2`). When you open the popover,
    screen `A3` shows **SHOW IN THIS WINDOW** and the state pill on the first
    row, with no `Device Sync` title and no close button. Below it are the row of
@@ -103,6 +107,8 @@ home**, per-home `0600` token isolation, **Unpair**, and relaunch persistence.
    switch, the row of this device, and **Unpair**. The toolbar shows no separate
    board switch, and the frame-rate reading stands at the left, after the
    tagline.
+
+> **CAUTION:** Use a second test home and a test device for this step.
 
 4. Pair a second synthetic home (`office-desktop`) through **Add a home**,
    click the row of each home in `A3`, click the **Local** row and then the row
@@ -141,7 +147,7 @@ home**, per-home `0600` token isolation, **Unpair**, and relaunch persistence.
    ```
 
    Result: All tests pass, proving:
-   - `A1` auto-fills a `horizon://pair` link and omits all legacy hub fields;
+   - `A1` confirms the address of a `horizon://pair` link and omits all legacy hub fields;
    - Pairing against a real `SyncHomeService` redeems an eight-character short
      code on `horizon-sync-ctrl`, adopts the granted `ViewAndApprove` role,
      saves `<HORIZON_HOME>/sync-home-token-<home_id>` (`0600`) without creating
@@ -315,47 +321,83 @@ home**, per-home `0600` token isolation, **Unpair**, and relaunch persistence.
    Result: The window switches to the **Local** board at once, clears the
    waiting state, and shows the local workspace.
 
-### 6.8 AWAY-LINK — Pair from a terminal
+### 6.8 AWAY-LINK — Confirm a link and open the correct board
 
-Use guided setup on an isolated away desktop. Use two test homes, each with
-one terminal. Hide all pairing codes in screenshots and recordings. Keep
-them out of logs. On macOS, use Command-click for each Ctrl-click below.
+Use an isolated away desktop with guided setup. Use two test homes with
+different names. Start with one terminal on each home. Keep the codes out
+of logs and recordings. On macOS, use Command-click for each Ctrl-click.
+Repeat the visual checks in the dark and light themes at `800 × 600`
+and at the normal window size.
 
-> **CAUTION:** A click can grant access. Use only a link from the test home.
+1. Ctrl-click a full pairing link in a local terminal.
 
-1. In a local terminal, Ctrl-click the full pairing link for the first home.
+   Result: **Pair with this home?** shows the full address and the device
+   name. The code is hidden. No file preview or other application opens.
+   The home has no new device.
 
-   Result: Horizon opens the first board. No file preview or external
-   application opens.
+2. Click **Cancel**. Repeat step 1 and press Escape.
 
-2. In its mirror panel, click an OSC 8 label for the second home.
+   Result: The local board stays open. The same code is still valid.
 
-   Result: **Connect to a home** shows the second address and code. Pairing
-   waits for **Pair & Connect**. Close the popover.
+> **CAUTION:** **Pair & Connect** sends the code and device name. Check
+> that the address belongs to the first test home.
 
-3. Ctrl-click a link that has a duplicate `home` field.
+3. Open the link again and click **Pair & Connect**.
 
-   Result: **Connect to a home** shows **Invalid pairing link** without the
-   code. Close the popover.
+   Result: The toolbar and the board show the first home. A green
+   **Connected to <home>** message appears once. Click **Dismiss** to
+   close it. The first workspace fits the window without a sidebar click.
+
+4. In the mirror panel, Ctrl-click an OSC 8 label for the second home.
+   Repeat with a link that has an encoded address and a link that wraps.
+
+   Result: Each confirmation shows the actual address. There is no new
+   device on the second home. Click **Cancel** after each check.
+
+5. Ctrl-click a link with a duplicate `home` field. Paste the same link
+   into **Pairing code or pairing link**.
+
+   Result: **Invalid pairing link** appears without a code. The first
+   board stays open. No green message appears. Close the popover.
 
 > **CAUTION:** Use a code that the second test home has replaced.
 
-4. Ctrl-click the link with the old code in the mirror panel.
+6. Ctrl-click the old link and click **Pair & Connect**.
 
-   Result: The second home refuses the code. The first board connects again.
-   Close the popover.
+   Result: The second home refuses the code. No green message appears.
+   The first home connects again. Close the popover.
 
-> **CAUTION:** Make sure the full link points to the second test home.
+7. Select **Local**. Click **Add a home**. Type part of a code and paste
+   the new link for the second home over it. Wait for a discovery refresh.
 
-5. Ctrl-click the new link in the mirror panel. Repeat with a line break in
-   the link on a fresh away device.
+   Result: The same confirmation as in step 1 shows the second address.
+   No other address replaces it. The code stays hidden.
 
-   Result: The second board opens. The list shows both homes.
+> **CAUTION:** Check the second address. The role of the code sets the
+> access of this device.
 
-6. Ctrl-click a link to a saved address.
+8. Click **Pair & Connect**. Repeat on a fresh away device with a link
+   from the first mirror panel. Repeat with a second home that has no
+   workspaces.
 
-   Result: **Connect to a home** waits for **Pair & Connect**. Close the
-   popover. The saved pairing still works.
+   Result: The second board opens. The list shows both homes and selects
+   the second home. A home without workspaces shows its own welcome page.
+   Only the new live board shows a green message after the token is saved.
+   The message closes after five seconds. A reconnect does not repeat it.
+
+9. Ctrl-click a link for a saved home. Click **Cancel**.
+
+   Result: **Pair with this home again?** explains the effect on saved
+   access. Cancel keeps the current board and both saved pairings.
+
+> **CAUTION:** Pairing again replaces the access for this device at the
+> selected home. Use only a test pairing.
+
+10. Pair again with a fresh code for the other role. Switch homes and
+    restart the away desktop.
+
+    Result: The selected home has one entry and the new role. Its board
+    opens again without another code. The other saved home still works.
 
 ## 7. Pass criteria
 

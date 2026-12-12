@@ -30,7 +30,7 @@ use self::viewport_scroll::{
 };
 use super::grid_viewport::GridViewport;
 use super::layout::{SCROLLBAR_HIT_PADDING, TerminalInteraction};
-use super::open_target::{open_terminal_cell, open_terminal_target};
+use super::open_target::open_terminal_target;
 use super::scroll_state::{TerminalScrollState, VerticalReattach, scroll_rows, set_rows};
 use super::scrollbar::{
     horizontal_scrollbar_pointer_to_col0, horizontal_scrollbar_thumb_width, scrollbar_pointer_to_scrollback,
@@ -659,8 +659,10 @@ fn handle_pointer_button(
         && button == egui::PointerButton::Primary
         && pressed
         && let Some(point) = pointer.viewport.cell_at(pointer.interaction.layout.body, pos)
-        && open_terminal_cell(&pointer.ui_ctx, panel, point)
+        && let Some(terminal) = panel.terminal()
+        && let Some(target) = terminal.clickable_at_point(point.line, point.column)
     {
+        open_terminal_target(&pointer.ui_ctx, panel, &target);
         return Some(CapturedPrimaryGesture::Horizon);
     }
 

@@ -897,7 +897,11 @@ impl HorizonApp {
                 _ => {}
             }
         }
-        changed |= self.poll_sync_sub(&cfg, ctx);
+        // A pending subscriber may still hold an offline board from an earlier pairing.
+        if self.sync.away.pending_pair.is_none() {
+            changed |= self.poll_sync_sub(&cfg, ctx);
+        }
+        self.update_pairing_confirmation(ctx, Instant::now());
         self.advance_pending_home_start(ctx, Instant::now(), None);
         self.advance_mirror_file_uploads(ctx);
         self.advance_mirror_file_opens(ctx);

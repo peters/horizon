@@ -6,9 +6,6 @@
 use egui::{Context, ViewportId};
 use horizon_core::sync::PairingLink;
 use horizon_core::{Panel, PanelId, Terminal};
-use zeroize::Zeroizing;
-
-use crate::input::GridPoint;
 
 const FILE_SCHEME: &str = "file:";
 
@@ -18,7 +15,6 @@ struct HomeFileClick(PanelId, String, ViewportId);
 
 #[derive(Clone)]
 pub(crate) enum PairingClick {
-    Submit(PairingLink),
     Confirm(PairingLink),
     Invalid,
 }
@@ -32,24 +28,7 @@ pub(crate) fn take_pairing_click(ctx: &Context) -> Option<PairingClick> {
         .flatten()
 }
 
-/// A Ctrl/Cmd-click can act directly only on a literal pairing link at this cell.
-pub(crate) fn open_terminal_cell(ctx: &Context, panel: &Panel, point: GridPoint) -> bool {
-    let Some(terminal) = panel.terminal() else { return false };
-    let Some(target) = terminal.clickable_at_point(point.line, point.column) else {
-        return false;
-    };
-    let target = Zeroizing::new(target);
-    open_target(ctx, panel, &target, || {
-        terminal.is_plain_url_at_point(point.line, point.column, &target)
-    });
-    true
-}
-
 pub(crate) fn open_terminal_target(ctx: &Context, panel: &Panel, target: &str) {
-    open_target(ctx, panel, target, || false);
-}
-
-fn open_target(ctx: &Context, panel: &Panel, target: &str, is_literal: impl FnOnce() -> bool) {
     let trimmed = target.trim_ascii_start();
     let horizon_url = trimmed
         .split_once(':')
@@ -57,11 +36,9 @@ fn open_target(ctx: &Context, panel: &Panel, target: &str, is_literal: impl FnOn
     // A clipped mirror row may have lost the scheme. Never send that code as a home file path.
     let clipped_pair = trimmed
         .get(.."//pair?".len())
-        .is_some_and(|s| s.eq_ignore_ascii_case("//pair?"))
-        && trimmed.contains("code=");
+        .is_some_and(|s| s.eq_ignore_ascii_case("//pair?"));
     if horizon_url || clipped_pair {
         let click = match PairingLink::parse(target) {
-            Ok(link) if !target.contains('%') && is_literal() => PairingClick::Submit(link),
             Ok(link) => PairingClick::Confirm(link),
             Err(_) => PairingClick::Invalid,
         };

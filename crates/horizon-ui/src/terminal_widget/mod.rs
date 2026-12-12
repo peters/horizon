@@ -33,11 +33,11 @@ use self::input::{
 };
 pub(crate) use self::layout::terminal_viewport_size;
 use self::layout::{mirror_body_size, terminal_interaction, terminal_layout_with_horizontal_bar};
+#[cfg(test)]
+pub(crate) use self::open_target::put_home_file_click_for_test;
 pub(crate) use self::open_target::{
     PairingClick, is_file_url, open_terminal_target, take_home_file_click, take_pairing_click,
 };
-#[cfg(test)]
-pub(crate) use self::open_target::{open_terminal_cell, put_home_file_click_for_test};
 #[cfg(test)]
 pub(crate) use self::pty_size::pty_resize_audit;
 pub(crate) use self::pty_size::{

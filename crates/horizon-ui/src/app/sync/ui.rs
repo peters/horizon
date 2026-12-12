@@ -306,33 +306,58 @@ impl HorizonApp {
     }
 
     pub(in crate::app) fn render_sync_notice(&mut self, ctx: &Context) {
-        let Some((message, _)) = self.sync.notice.clone() else {
+        let (message, success) = if let Some((notice, _)) = &self.sync.notice {
+            (notice.clone(), false)
+        } else if let Some(name) = self.paired_home_name() {
+            (format!("Connected to {name}"), true)
+        } else {
             return;
         };
         let vp = util::viewport_local_rect(ctx);
         let mut dismiss = false;
+        let color = if success {
+            theme::PALETTE_GREEN()
+        } else {
+            theme::PALETTE_YELLOW()
+        };
         egui::Area::new(Id::unique("sync_input_notice"))
             .order(Order::Foreground)
             .anchor(Align2::CENTER_TOP, Vec2::new(0.0, TOOLBAR_HEIGHT + 10.0))
             .constrain_to(vp)
             .show(ctx, |ui| {
-                let stroke = Stroke::new(1.0, theme::alpha(theme::PALETTE_YELLOW(), 190));
-                let card = Frame::new()
-                    .fill(theme::BG_ELEVATED())
-                    .corner_radius(CornerRadius::same(10));
-                card.stroke(stroke)
+                let fill = if success {
+                    theme::blend(theme::BG_ELEVATED(), color, 0.10)
+                } else {
+                    theme::BG_ELEVATED()
+                };
+                Frame::new()
+                    .fill(fill)
+                    .corner_radius(CornerRadius::same(10))
+                    .stroke(Stroke::new(1.0, theme::alpha(color, 148)))
                     .inner_margin(Margin::symmetric(12, 8))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            let (dot_r, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-                            ui.painter().circle_filled(dot_r.center(), 3.5, theme::PALETTE_YELLOW());
-                            ui.label(RichText::new(message).size(12.0).color(theme::FG()));
+                            if success {
+                                let color = theme::blend(color, theme::FG(), 0.18);
+                                ui.label(RichText::new("✓").size(15.0).strong().color(color));
+                                ui.add(
+                                    egui::Label::new(RichText::new(message).size(13.0).strong().color(color)).wrap(),
+                                );
+                            } else {
+                                let (dot_r, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                                ui.painter().circle_filled(dot_r.center(), 3.5, color);
+                                ui.label(RichText::new(message).size(12.0).color(theme::FG()));
+                            }
                             dismiss = ui.small_button("Dismiss").clicked();
                         });
                     });
             });
         if dismiss {
-            self.sync.notice = None;
+            if success {
+                self.sync.away.confirmation = None;
+            } else {
+                self.sync.notice = None;
+            }
         }
     }
 

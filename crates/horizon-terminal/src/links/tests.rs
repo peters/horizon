@@ -231,7 +231,6 @@ fn sync_pairing_link_survives_terminal_and_program_wraps() {
         let term = test_term(4, split + 6, format!("Link  {head}\r\n{tail}").as_bytes());
         for point in [at(0, 6), at(1, 0)] {
             assert_eq!(target_at(&term, point), Some(Target::Url(link.into())), "split {split}");
-            assert!(crate::is_plain_url_at(&term, point, link));
         }
     }
     for separator in ["", "\r\n"] {
@@ -239,13 +238,12 @@ fn sync_pairing_link_survives_terminal_and_program_wraps() {
         let term = test_term(4, 40, format!("{head}{separator}{tail}").as_bytes());
         for point in [at(0, 2), at(0, 10), at(1, 3)] {
             assert_eq!(target_at(&term, point), Some(Target::Url(link.into())));
-            assert!(crate::is_plain_url_at(&term, point, link));
         }
     }
 }
 
 #[test]
-fn sync_pairing_link_does_not_trust_a_label_or_hidden_text() {
+fn sync_pairing_link_preserves_the_target_for_confirmation() {
     let link = "horizon://pair?home=studio&code=ABCD-2345";
     for row in [
         format!("\x1b]8;;{link}\x07Read this\x1b]8;;\x07"),
@@ -257,12 +255,10 @@ fn sync_pairing_link_does_not_trust_a_label_or_hidden_text() {
     ] {
         let term = test_term(4, 80, row.as_bytes());
         assert_eq!(text(target_at(&term, at(0, 3))).as_deref(), Some(link));
-        assert!(!crate::is_plain_url_at(&term, at(0, 3), link));
     }
     let term = test_term(4, 80, format!("`{link}`").as_bytes());
     assert_eq!(target_at(&term, at(0, link.len() + 1)), None);
     let url = format!("https://example.org/?next={link}");
     let term = test_term(4, 80, url.as_bytes());
     assert_eq!(text(target_at(&term, at(0, 32))), Some(url));
-    assert!(!crate::is_plain_url_at(&term, at(0, 32), link));
 }

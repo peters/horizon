@@ -176,11 +176,10 @@ fn a1_connect_home_view_autofills_pairing_link_and_omits_legacy_hub_fields() {
         Zeroizing::new("horizon://pair?home=office-desktop.ts.net:8787&code=abcd2345".into());
     app.sync.away.on_pairing_input_changed();
     assert_eq!(app.sync.away.draft.pairing_input.as_str(), "ABCD-2345");
-    assert!(!app.sync.away.draft.use_manual_address && app.sync.away.can_submit_pair());
-    assert_eq!(
-        app.sync.away.draft.selected_discovered_url.as_deref(),
-        Some("ws://office-desktop.ts.net:8787/sync")
-    );
+    // A matching discovery card can disappear. The reviewed address must stay fixed.
+    assert!(app.sync.away.draft.use_manual_address && app.sync.away.can_submit_pair());
+    assert!(app.sync.away.draft.reviewing_link);
+    assert_eq!(app.sync.away.draft.manual_address, "office-desktop.ts.net:8787");
 
     app.sync.away.draft.pairing_input = Zeroizing::new("horizon://pair?home=127.0.0.1:9443&code=wxyz6789".into());
     app.sync.away.on_pairing_input_changed();

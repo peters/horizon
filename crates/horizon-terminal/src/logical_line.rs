@@ -73,38 +73,6 @@ pub(crate) struct LogicalLine {
 /// the previous row's trailing padding, so a click on those blank cells has no
 /// logical position.
 pub(crate) fn logical_line_at<T>(term: &Term<T>, point: Point, join: RowJoin) -> Option<LogicalLine> {
-    collect_line(term, point, join, |cell| cell.c)
-}
-
-/// Whether the clicked URL is literal terminal text. A hyperlink can hide its
-/// destination behind a label, and terminal attributes can hide part of a URL.
-#[must_use]
-pub fn is_plain_url_at<T>(term: &Term<T>, point: Point, url: &str) -> bool {
-    let Some(line) = collect_line(term, point, RowJoin::UrlHardWraps, |cell| {
-        if cell.flags.contains(Flags::HIDDEN)
-            || cell.fg == cell.bg
-            || cell.hyperlink().is_some()
-            || cell.zerowidth().is_some()
-        {
-            '\0'
-        } else {
-            cell.c
-        }
-    }) else {
-        return false;
-    };
-    crate::links::url_range_at_column(&line.chars, line.column).is_some_and(|range| {
-        (range.start == 0 || crate::links::is_url_boundary(line.chars[range.start - 1]))
-            && line.chars[range].iter().copied().eq(url.chars())
-    })
-}
-
-fn collect_line<T>(
-    term: &Term<T>,
-    point: Point,
-    join: RowJoin,
-    cell_char: impl Fn(&Cell) -> char,
-) -> Option<LogicalLine> {
     let grid = term.grid();
     let (cols, col, clicked) = (grid.columns(), point.column.0, point.line);
     if col >= cols || clicked < grid.topmost_line() || clicked > grid.bottommost_line() {
@@ -135,7 +103,7 @@ fn collect_line<T>(
             }
             column = Some(chars.len() + col - start);
         }
-        chars.extend((start..end).map(|column| cell_char(&cells[Column(column)])));
+        chars.extend(row_chars(cells, start..end));
         line += 1;
     }
 

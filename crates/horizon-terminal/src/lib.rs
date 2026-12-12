@@ -20,7 +20,6 @@ use alacritty_terminal::index::Point;
 use alacritty_terminal::term::Term;
 
 pub use links::hyperlink_at;
-pub use logical_line::is_plain_url_at;
 pub use search::{MAX_MATCHES, SearchMatch, SearchOptions, search_lines};
 
 use logical_line::{RowJoin, logical_line_at};

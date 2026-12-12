@@ -33,11 +33,6 @@ fn nonempty_hyperlink(cell: &Cell) -> Option<Hyperlink> {
 }
 
 pub(crate) fn find_url_at_column(chars: &[char], col: usize) -> Option<String> {
-    let range = url_range_at_column(chars, col)?;
-    Some(chars[range].iter().collect())
-}
-
-pub(super) fn url_range_at_column(chars: &[char], col: usize) -> Option<std::ops::Range<usize>> {
     // Take the outer URL first. A scheme inside its query is not a second click target.
     for (start, ch) in chars.iter().enumerate().take(col.saturating_add(1)) {
         if !matches!(ch, 'h' | 'H' | 'f' | 'F') {
@@ -52,14 +47,10 @@ pub(super) fn url_range_at_column(chars: &[char], col: usize) -> Option<std::ops
         }
         let end = url_end_column(chars, start);
         if col < end {
-            return Some(start..end);
+            return Some(chars[start..end].iter().collect());
         }
     }
     None
-}
-
-pub(super) fn is_url_boundary(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '(' | '[' | '{' | '<' | '"' | '\'' | '`')
 }
 
 fn url_end_column(chars: &[char], start: usize) -> usize {
