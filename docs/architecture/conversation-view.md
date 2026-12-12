@@ -61,6 +61,11 @@ key binding; you can bind a key in **Settings > Shortcuts**.
 - Agent kinds without a reader and non-agent panels have no entry.
 - The terminal continues to run in the two views. A change of view does not
   change the size of the terminal and sends nothing to the agent.
+- A change of view in the focused panel is not a change of focus for the
+  agent. The keyboard target of the panel changes from the Conversation widget
+  to the terminal widget, or back, and the two belong to the same panel. The
+  panel sends a focus report (DECSET 1004) only when the focus goes to a
+  widget outside the panel or comes back from one.
 - If the reader finds no conversation in the terminal, or if the terminal enters
   the alternate screen or starts up, the panel shows the terminal. The **Terminal**
   tab highlights as the active view, one quiet inline reason appears beside it in
@@ -1798,6 +1803,15 @@ prove the normal case. The tests
 and
 `runtime_state::tests::panels::reading_position_round_trips_and_is_omitted_at_the_live_tail`
 prove the boundary cases, and `CV-106` proves the rule in the real window.
+
+Focus reports at a change of view (`CONV-03`):
+
+- Normal case: a click on **Terminal** and then on **Conversation** in the
+  focused panel of an agent that enabled focus reports sends no byte, and the
+  composer has the keyboard again. Check:
+  `tab_click_in_the_focused_panel_sends_no_focus_report`.
+- Real window: `CV-02` in
+  [the conversation view procedure](../testing/procedures/conversation-view.md).
 
 A change to the crate, the renderer or the capability must keep each
 requirement that has the status Pass.

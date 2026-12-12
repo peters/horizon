@@ -2,6 +2,7 @@ mod clipboard_paste;
 mod grid_viewport;
 mod ime;
 mod input;
+mod keyboard_target;
 mod layout;
 mod open_target;
 mod pty_size;
@@ -231,9 +232,7 @@ impl<'a> TerminalView<'a> {
             interaction.body.surrender_focus();
         }
         let window_focused = ui.input(|input| input.viewport().focused.unwrap_or(true));
-        let other_widget_has_focus = ui
-            .memory(egui::Memory::focused)
-            .is_some_and(|focused| focused != interaction.body.id);
+        let other_widget_has_focus = keyboard_target::focus_is_outside_panel(ui, self.panel.id, interaction.body.id);
         let has_terminal_focus =
             window_focused && (interaction.body.has_focus() || (is_active_panel && !other_widget_has_focus));
         let has_terminal_focus = has_terminal_focus && !self.panel_input_has_focus;
@@ -416,9 +415,7 @@ impl<'a> TerminalView<'a> {
             kbd_response.surrender_focus();
         }
         let window_focused = ui.input(|input| input.viewport().focused.unwrap_or(true));
-        let other_widget_has_focus = ui
-            .memory(egui::Memory::focused)
-            .is_some_and(|focused| focused != kbd_id);
+        let other_widget_has_focus = keyboard_target::focus_is_outside_panel(ui, self.panel.id, kbd_id);
         let has_terminal_focus =
             window_focused && (kbd_response.has_focus() || (sync.is_active_panel && !other_widget_has_focus));
         // Report focus to the PTY once per frame from the combined panel focus state:

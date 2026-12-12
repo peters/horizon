@@ -85,6 +85,11 @@ that names the design.
   Record the terminal size (`stty size` in a shell panel is not enough; read the
   size from the panel debug overlay) before and after. Result: the view changes
   each time. The size is the same. The agent got no input.
+  Then start a synthetic agent script that enables DECSET 1004
+  (`\x1b[?1004h`) and logs each received byte. Click the composer, click
+  **Terminal**, wait 1 second, click **Conversation** and wait 1 second.
+  Result: the byte log has no `ESC[O` and no `ESC[I` from the two clicks, and
+  the composer has the text cursor.
 - **CV-03** Open two Claude Code panels. Set the second Claude Code panel to
   Terminal. Result: the first Claude Code panel stays in Conversation and the
   second shows Terminal. Restart the candidate. Result: the first Claude Code
