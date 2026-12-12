@@ -635,6 +635,48 @@ Long jumps in Conversation view use one bounded state machine in
   `ctx.request_repaint()`; once it lands or is cancelled the next frames
   request zero repaints.
 
+#### Reading position through a restart (`reading_position`)
+
+A person who scrolls up to read keeps that place when Horizon starts again and
+the agent program of the panel ran on
+([the panel holder](panel-holder.md)). Before this
+rule, each start opened the panel at the live tail.
+
+- **What the position is.** `horizon_core::ReadingPosition` names the message
+  at the top of the view and the part of its height above the top of the view,
+  in thousandths. It does not hold pixels: the width of the panel, the text
+  size and the block ids can all be different after the restart.
+- **How the message is named.** The position holds a fingerprint of the
+  content of the message and a fingerprint of the message before it. A block
+  id is the line number of the message in the terminal log of one process, so
+  it is not the same in the next process. `ReadingPosition::resolve` reads the
+  shown messages from the newest to the oldest and takes the first message
+  with the two fingerprints. If no message has the two, it takes the newest
+  message with the content fingerprint. The same call works on each
+  `ConversationDocument`, also on one from a new stream epoch.
+- **What is saved.** The runtime state saves `reading_position` for a panel
+  only while the view is off the live tail. The saved value holds the two
+  fingerprints and the offset. It holds no message text, and Horizon saves no
+  draft text for this function. A scroll does not start a save: the position
+  goes into the next save of the runtime state and into the save when Horizon
+  closes. After a stop without that last save, the panel can open at an older
+  position or at the live tail.
+- **When Horizon restores it.** One time, on the first frame that shows the
+  conversation of the kept agent program. The view puts the message at the top
+  with the saved part above it, does not follow the tail, and shows
+  **Jump to live** as usual. The restore goes through the one anchor rule
+  (`ScrollPin::Anchor`), so later height changes do not move the message.
+- **When Horizon drops it.** The panel opens at the live tail, as before, in
+  each of these cases: the agent program is new (the keep function is off, the
+  agent stopped, or the session was resumed in a new program); the message is
+  not in the shown part of the conversation (for example it is on an older
+  page that is not loaded, or the agent cleared its screen); the panel is a
+  mirror of a session on another home.
+- **Cost.** The view gives its top message each frame. The panel calculates
+  fingerprints only when the top message or the document revision changes; a
+  scroll in one message changes only the offset. A fingerprint reads at most
+  64 KiB of one message.
+
 #### Paged history prefetch and scrollbar estimate (`scrollbar_estimate` and `conversation_paging`)
 
 `crates/horizon-ui/src/conversation_view/scrollbar_estimate.rs` and
@@ -1556,6 +1598,21 @@ Option text of the cards (`CONV-98`):
   `app::panels::conversation_body::composer::tests::open_choice_card_uses_message_list_space_before_it_is_cut`.
 - Real window: `CV-39j` in
   [the conversation view procedure](../testing/procedures/conversation-view.md).
+
+The reading position has this invariant: after a restart that kept the agent
+program, the message that was at the top of the view is at the top again with
+the same part of its height above it, and in each other case the view opens at
+the live tail (`CONV-101`). The tests
+`panel::conversation::tests::reading_position::position_names_the_same_message_when_the_block_ids_are_new`,
+`panel::conversation::tests::reading_position::saved_position_is_given_one_time_when_the_program_ran_on`
+and
+`conversation_view::anchor_tests::reading_position::restored_reading_position_opens_at_the_message_and_offset_not_at_the_tail`
+prove the normal case. The tests
+`panel::conversation::tests::reading_position::saved_position_is_dropped_for_a_new_program`,
+`panel::conversation::tests::reading_position::saved_position_is_dropped_when_the_message_is_gone`
+and
+`runtime_state::tests::panels::reading_position_round_trips_and_is_omitted_at_the_live_tail`
+prove the boundary cases, and `CV-106` proves the rule in the real window.
 
 A change to the crate, the renderer or the capability must keep each
 requirement that has the status Pass.
