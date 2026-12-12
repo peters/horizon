@@ -14,6 +14,12 @@ use crate::reader::{OpenReply, TerminalLine};
 /// same lines of the previous window.
 const CONTIGUITY_PROOF_LINES: usize = 8;
 
+/// Largest number of lines that the window can move back between two builds.
+/// The line count of a terminal decreases when the agent program removes
+/// rows below its last output, for example a status row. The window then
+/// starts some lines above the previous window.
+const MAX_BACK_STEP_LINES: usize = 256;
+
 type Fence = Option<(char, usize)>;
 
 /// One agent reply and the code fence state of its lines in the last window.
@@ -28,6 +34,10 @@ struct ReplyTrack {
     fence_before: Fence,
     /// `fence_after[i]` is the fence that is open after line `scan_start + i`.
     fence_after: Vec<Fence>,
+    /// The fence that is open before each of the lines directly above
+    /// `scan_start`, from an earlier window. The last entry is for the line
+    /// `scan_start - 1`.
+    fence_above: Vec<Fence>,
 }
 
 impl ReplyTrack {
@@ -61,13 +71,35 @@ impl ReplyTrack {
             scan_start,
             fence_before,
             fence_after,
+            fence_above: Vec::new(),
         }
+    }
+
+    /// Keep the fence state of the lines above this track that `earlier`
+    /// saw, so that a window that moves back can continue the reply.
+    fn with_lines_above(mut self, earlier: &Self) -> Self {
+        let first = self
+            .scan_start
+            .saturating_sub(MAX_BACK_STEP_LINES as u64)
+            .max(self.marker_line.saturating_add(1));
+        let mut above: Vec<Fence> = (first..self.scan_start)
+            .rev()
+            .map_while(|line| earlier.fence_before_line(line))
+            .collect();
+        above.reverse();
+        self.fence_above = above;
+        self
     }
 
     /// Fence that is open before `line`, when this track saw the line before it.
     fn fence_before_line(&self, line: u64) -> Option<Fence> {
         if line == self.scan_start {
             return Some(self.fence_before);
+        }
+        if line < self.scan_start {
+            let back = usize::try_from(self.scan_start - line).ok()?;
+            let index = self.fence_above.len().checked_sub(back)?;
+            return self.fence_above.get(index).copied();
         }
         let index = usize::try_from(line.checked_sub(self.scan_start)?.checked_sub(1)?).ok()?;
         self.fence_after.get(index).copied()
@@ -99,21 +131,27 @@ pub(super) struct WindowStep<'a> {
 }
 
 impl WindowStep<'_> {
-    /// Whether the new window starts in the previous window with equal lines.
+    /// Whether the two windows hold the same stream: the window that starts
+    /// lower starts in the other window with equal lines. The new window can
+    /// start a small number of lines above the previous window.
     fn is_contiguous(&self) -> bool {
-        let Some(shift) = self
-            .base
-            .checked_sub(self.prev_base)
-            .and_then(|shift| usize::try_from(shift).ok())
-        else {
+        let (upper, lower, shift) = if self.base >= self.prev_base {
+            (self.prev_hashes, self.hashes, self.base - self.prev_base)
+        } else {
+            (self.hashes, self.prev_hashes, self.prev_base - self.base)
+        };
+        let Ok(shift) = usize::try_from(shift) else {
             return false;
         };
-        let Some(overlap) = self.prev_hashes.get(shift..) else {
+        if self.base < self.prev_base && shift > MAX_BACK_STEP_LINES {
+            return false;
+        }
+        let Some(overlap) = upper.get(shift..) else {
             return false;
         };
         overlap.len() >= CONTIGUITY_PROOF_LINES
-            && self.hashes.len() >= CONTIGUITY_PROOF_LINES
-            && overlap[..CONTIGUITY_PROOF_LINES] == self.hashes[..CONTIGUITY_PROOF_LINES]
+            && lower.len() >= CONTIGUITY_PROOF_LINES
+            && overlap[..CONTIGUITY_PROOF_LINES] == lower[..CONTIGUITY_PROOF_LINES]
     }
 }
 
@@ -157,10 +195,19 @@ impl ReplyMemory {
         window_base: u64,
         slice: &[TerminalLine],
     ) {
-        self.cut = continued.map(|open| {
+        let cut = continued.map(|open| {
             let end_line = doc.blocks.get(1).map(|block| block.id.line());
-            ReplyTrack::scan(open.marker_line, end_line, window_base, slice, open.fence)
+            let track = ReplyTrack::scan(open.marker_line, end_line, window_base, slice, open.fence);
+            let earlier = [self.cut.as_ref(), self.tail.as_ref()]
+                .into_iter()
+                .flatten()
+                .find(|earlier| earlier.marker_line == open.marker_line);
+            match earlier {
+                Some(earlier) => track.with_lines_above(earlier),
+                None => track,
+            }
         });
+        self.cut = cut;
         self.tail = doc
             .blocks
             .last()
@@ -372,6 +419,58 @@ mod tests {
                 .collect(),
         };
         let doc = builder.build(&other);
+        assert!(!doc.has_conversation_form);
+        assert_eq!(builder.continued_reply(), None);
+    }
+
+    /// An agent program can remove rows below its last output, for example a
+    /// status row. The terminal then has fewer lines and the window starts
+    /// above the previous window.
+    #[test]
+    fn window_that_moves_back_keeps_the_continuation() {
+        let (mut builder, mut raw) = cut_reply();
+        let reply_end = raw.len();
+        raw.extend([String::new(), "  Working".to_owned(), String::new()]);
+        assert!(builder.build(&input(&raw)).has_conversation_form);
+        assert_eq!(builder.continued_reply(), Some(MARKER_LINE));
+
+        raw.truncate(reply_end);
+        let doc = builder.build(&input(&raw)).clone();
+        assert!(doc.has_conversation_form, "the window moved back by three lines");
+        assert_eq!(builder.continued_reply(), Some(MARKER_LINE));
+        assert_eq!(doc.blocks[0].id.line(), MARKER_LINE);
+
+        raw.extend(reply_lines(30_000, STEP_LINES));
+        assert!(builder.build(&input(&raw)).has_conversation_form);
+        assert_eq!(builder.continued_reply(), Some(MARKER_LINE));
+    }
+
+    #[test]
+    fn window_that_moves_back_inside_a_code_fence_keeps_the_rest_as_code() {
+        let mut raw = reply_start();
+        raw.extend([String::new(), "  ```text".to_owned()]);
+        raw.extend(
+            (0..ReaderLimits::MAX_PARSED_LINES + 300).map(|idx| format!("  level[{idx:04}] = nominal * 2 # not prose")),
+        );
+        let mut builder = IncrementalDocumentBuilder::new(AgentKind::Claude);
+        stream(&mut builder, &raw, 3);
+        raw.truncate(raw.len() - 5);
+        let doc = builder.build(&input(&raw));
+        let BlockBody::Agent(nodes) = &doc.blocks[0].body else {
+            panic!("the first block must be the agent reply");
+        };
+        assert!(
+            matches!(nodes.as_slice(), [Node::Code { .. }]),
+            "the rest of the fence is one code node: {nodes:?}"
+        );
+        assert_eq!(builder.continued_reply(), Some(MARKER_LINE));
+    }
+
+    #[test]
+    fn window_that_moves_back_more_than_the_limit_ends_the_continuation() {
+        let (mut builder, mut raw) = cut_reply();
+        raw.truncate(raw.len() - super::MAX_BACK_STEP_LINES - 1);
+        let doc = builder.build(&input(&raw));
         assert!(!doc.has_conversation_form);
         assert_eq!(builder.continued_reply(), None);
     }

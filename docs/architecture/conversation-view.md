@@ -90,7 +90,12 @@ It has no dependency on the UI and does no I/O.
 
    The builder never continues a reply on a guess. It uses the memory only
    when the first eight lines of the new input are equal to the same lines of
-   the last input. It drops the memory when the lines do not continue the last
+   the last input. An agent program can remove rows below its last output,
+   for example a status row. The input then starts above the last input. The
+   builder continues the reply in this case only when the input starts at
+   most 256 lines above the last input, the first eight lines of the last
+   input are equal to the same lines of the new input, and the memory holds
+   the state of each line between the two starts. It drops the memory when the lines do not continue the last
    input, when a clear command is in the input, when the terminal goes to the
    alternate screen, when the terminal restarts or changes its width, and
    when the worker starts again. Then the usual rule applies: lines with no
@@ -1573,6 +1578,11 @@ The feature has three levels of checks. Each requirement in
    `alternate_screen_ends_the_continued_reply`,
    `new_stream_epoch_ends_the_continuation`,
    `lines_that_do_not_continue_the_last_window_end_the_continuation`).
+   An input that starts a small number of lines above the last input
+   continues the reply, also in a fenced code block, and a larger step back
+   ends it (`window_that_moves_back_keeps_the_continuation`,
+   `window_that_moves_back_inside_a_code_fence_keeps_the_rest_as_code`,
+   `window_that_moves_back_more_than_the_limit_ends_the_continuation`).
    The two passes of 2,000 lines, with one marker and with no marker, stay in
    the time budget
    (`full_input_single_marker_and_no_marker_passes_meet_timing_budget`).
