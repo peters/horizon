@@ -212,7 +212,12 @@ workstation. The receiver examines the block again.
   order in the later frame and a proved redraw signal holds (an incomplete turn
   with no completion status, a shared completion status, or a tool-only
   multi-turn replay after a redraw seam), never deleting genuine repeated user
-  turns. In Codex, an agent cannot hide arbitrary answer text with a dim style
+  turns. During one read-only search over overlapping turns, the reader
+  retains at most one normalized signature list per turn. Comparisons use
+  the full signatures. No index or signature survives a change to the turn
+  sequence or a later reader pass.
+
+  In Codex, an agent cannot hide arbitrary answer text with a dim style
   alone. A dropped Codex dim line must have `DIM` or `Ansi(8)` on every visible
   character and match `Worked for <duration>` (including `<1s`, seconds,
   minutes and seconds, and hours, with or without a `•` or `·` 12-hour,

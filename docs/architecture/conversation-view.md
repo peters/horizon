@@ -1920,6 +1920,22 @@ as a row.
   `crates/horizon-conversation/tests/fixtures/documents/`. Raw screenshots and
   full run logs stay outside the public repository.
 
+### 11. Comparing overlapping turns during a redraw
+
+A terminal can redraw several earlier turns at once. The reader tests
+overlapping runs of two to eight turns. It used to rebuild each turn's
+normalized block list on every comparison. In a 2,000-line release workload
+this took most of the time in the final reader pass.
+
+For one search, keep at most one normalized list per input turn. Build it on
+the first comparison with a matching prompt. Compare the normalized content and
+order of the blocks and require the same redraw evidence as before. Discard
+the lists when the search returns, before any turn can be removed or changed.
+A later search starts with the new indices. Nothing persists across updates.
+
+Verify with `CV-54` and the overlapping redraw tests in
+`incremental_differential` (`CONV-07`, `CONV-09`, `CONV-13`).
+
 ## Trust boundary
 
 The text of an agent is untrusted input. The rules are in
