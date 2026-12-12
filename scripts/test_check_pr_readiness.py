@@ -10,6 +10,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "check-pr-readiness.py"
+ADR_SCRIPT = ROOT / "scripts" / "check_adr.py"
+ADR = "docs/architecture/example.md"
+RECORD = "## Decision\nFirst choice.\n\n## Verification\nRun `a_test`.\n"
 
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "CI Fixture",
@@ -21,7 +24,7 @@ GIT_ENV = {
 }
 
 
-class ReadinessTests(unittest.TestCase):
+class GitFixture(unittest.TestCase):
     def setUp(self):
         self.repo = Path(tempfile.mkdtemp(prefix="pr-readiness-"))
         self.addCleanup(subprocess.run, ["rm", "-rf", str(self.repo)], check=False)
@@ -55,15 +58,166 @@ class ReadinessTests(unittest.TestCase):
                              capture_output=True, text=True, check=False)
         return out.returncode, out.stdout
 
+    def commit_with_adr(self, message="change"):
+        self.write(ADR, RECORD)
+        self.commit(message)
+
+
+class DecisionTests(GitFixture):
+    def assert_missing(self, *args, **kwargs):
+        code, out = self.run_check(*args, **kwargs)
+        self.assertEqual(code, 1)
+        self.assertIn("error adr:", out)
+
+    def advance_base(self):
+        self.commit("base decision")
+        self.base = self.git("rev-parse", "HEAD").strip()
+
+    def run_ci(self, base, head):
+        result = subprocess.run([sys.executable, "-B", str(ADR_SCRIPT), base, head], cwd=self.repo,
+                                capture_output=True, text=True, check=False)
+        return result.returncode, result.stdout
+
+    def test_code_and_test_inputs_need_a_record(self):
+        for path in ["lib.rs", "tests/restart.rs", "scripts/example.py", "docs/testing/example.sh",
+                     ".github/workflows/test.yml", "Cargo.toml", "crates/test/data.json",
+                     "docs/architecture/sample.schema.json", "agent.ts", "api.proto", "horizon"]:
+            with self.subTest(path=path):
+                self.write(path)
+                self.commit()
+                self.assert_missing()
+                self.base = self.git("rev-parse", "HEAD").strip()
+
+    def test_executable_bit_is_an_input(self):
+        self.write("tool", "#!/bin/sh\n")
+        self.advance_base()
+        (self.repo / "tool").chmod(0o755)
+        self.commit()
+        self.assert_missing()
+
+    def test_no_visible_change_and_untracked_record_do_not_bypass_the_rule(self):
+        self.write("crates/horizon-ui/src/main.rs")
+        self.commit()
+        self.write(ADR, RECORD)
+        self.assert_missing("--no-visible-change", body="No visible change: extract a helper.")
+        self.commit()
+        self.assertEqual(self.run_check("--no-visible-change", body="No visible change: extract a helper.")[0], 0)
+
+    def test_prose_static_image_and_lockfile_alone_pass(self):
+        self.write("docs/guide.md")
+        self.write("logo.png")
+        self.write("Cargo.lock")
+        self.commit()
+        self.assertEqual(self.run_check()[0], 0)
+
+    def test_commands_in_a_record_are_just_text(self):
+        self.write("script.py")
+        self.write(ADR, RECORD.replace("`a_test`", f"`touch {self.repo}/marker`"))
+        self.commit()
+        self.assertEqual(self.run_check()[0], 0)
+        self.assertFalse((self.repo / "marker").exists())
+
+    def test_move_out_of_code_and_delete_still_need_a_record(self):
+        self.write("test\nname.rs", "fn test() {}\n")
+        self.advance_base()
+        self.git("mv", "test\nname.rs", "prose.md")
+        self.commit()
+        self.assert_missing()
+        self.git("rm", "prose.md")
+        self.commit()
+        self.assert_missing()
+
+    def test_renamed_deleted_copied_and_reformatted_records_do_not_count(self):
+        self.write(ADR, RECORD)
+        self.advance_base()
+        self.write("test.rs")
+        other = "docs/architecture/other.md"
+        self.write(other, RECORD)
+        self.commit()
+        self.assert_missing()
+        self.git("rm", ADR)
+        self.commit()
+        self.assert_missing()
+        self.write(other, RECORD.replace("First choice", "First\nchoice") + "\n<!-- note -->\n")
+        self.commit()
+        self.assert_missing()
+        self.git("rm", other)
+        self.commit()
+        self.assert_missing()
+
+    def test_renaming_a_template_requires_a_real_edit(self):
+        template = "docs/architecture/TEMPLATE.md"
+        self.write(template, RECORD)
+        self.advance_base()
+        self.git("mv", template, ADR)
+        self.write("test.rs")
+        self.commit()
+        self.assert_missing()
+        self.write(ADR, "# New title\n" + RECORD)
+        self.commit()
+        self.assert_missing()
+        self.write(ADR, RECORD.replace("First choice.", "Keep the old process until the replacement is ready."))
+        self.commit()
+        self.assertEqual(self.run_check()[0], 0)
+
+    def test_invalid_records_do_not_count(self):
+        self.write("test.rs")
+        self.write("docs/architecture/README.md", RECORD)
+        self.write("docs/architecture/TEMPLATE.md", RECORD)
+        self.write("docs/notes.md", RECORD)
+        (self.repo / "docs/architecture/link.md").symlink_to("../notes.md")
+        for text in ["", "## Decision\nPick a value.\n", "## Verification\nRun `a_test`.\n",
+                     "```\n" + RECORD + "```\n", "<!--\n" + RECORD + "-->\n",
+                     RECORD.replace("`a_test`", "the tests"), RECORD.replace("First choice.", ""),
+                     RECORD.replace("`a_test`", "` `"), RECORD + "\0", RECORD + "x" * (1024 * 1024)]:
+            with self.subTest(text=text[:80]):
+                self.write(ADR, text)
+                self.commit()
+                self.assert_missing()
+
+    def test_update_an_existing_decision_or_verification(self):
+        self.write(ADR, RECORD)
+        self.advance_base()
+        self.write("test.rs")
+        self.write(ADR, "# Revised title\n" + RECORD)
+        self.commit()
+        self.assert_missing()
+        for text in [RECORD.replace("First", "Second"), RECORD.replace("`a_test`", "`another_test`"),
+                     RECORD.replace("`a_test`", "[the task](../testing/procedures/restart.md#step)"),
+                     RECORD.replace("`a_test`.", "\n```sh\ncargo test --locked\n```")]:
+            with self.subTest(text=text):
+                self.write(ADR, text)
+                self.commit()
+                self.assertEqual(self.run_check()[0], 0)
+
+    def test_ci_compares_exact_head_to_merge_base(self):
+        self.write("code.rs")
+        self.commit()
+        missing = self.git("rev-parse", "HEAD").strip()
+        self.write(ADR, RECORD)
+        self.commit()
+        passing = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "-b", "base", self.base)
+        self.write(ADR, RECORD)
+        self.commit()
+        new_base = self.git("rev-parse", "HEAD").strip()
+        self.assertEqual(self.run_ci(new_base, passing)[0], 0)
+        code, out = self.run_ci(new_base, missing)
+        self.assertEqual(code, 1)
+        self.assertIn("error adr:", out)
+        self.assertNotEqual(self.run_ci("no-such-base", passing)[0], 0)
+
+
+class ReadinessTests(GitFixture):
     def test_small_change_passes(self):
         self.write("crates/horizon-core/src/lib.rs")
-        self.commit()
+        self.commit_with_adr()
         self.assertEqual(self.run_check()[0], 0)
 
     def test_large_file_count_gives_advisory_note(self):
         for i in range(11):
             self.write(f"crates/horizon-core/src/m{i}.rs")
-        self.commit()
+        self.commit_with_adr()
         code, out = self.run_check()
         self.assertEqual(code, 0)
         self.assertIn("note  scope: 11 source or test files and 11 changed lines", out)
@@ -75,7 +229,7 @@ class ReadinessTests(unittest.TestCase):
 
     def test_scope_counts_lines(self):
         self.write("crates/horizon-core/src/big.rs", "x\n" * 1501)
-        self.commit()
+        self.commit_with_adr()
         code, out = self.run_check()
         self.assertEqual(code, 0)
         self.assertIn("note  scope: 1 source or test files and 1501 changed lines", out)
@@ -83,7 +237,7 @@ class ReadinessTests(unittest.TestCase):
     def test_exact_size_thresholds_do_not_give_a_note(self):
         for i in range(10):
             self.write(f"crates/horizon-core/src/m{i}.rs", "x\n" * 150)
-        self.commit()
+        self.commit_with_adr()
         code, out = self.run_check()
         self.assertEqual(code, 0)
         self.assertNotIn("scope:", out)
@@ -104,7 +258,7 @@ class ReadinessTests(unittest.TestCase):
         self.commit()
         self.base = self.git("rev-parse", "HEAD").strip()
         self.git("mv", "crates/horizon-core/src/big.rs", "crates/horizon-core/src/moved.rs")
-        self.commit()
+        self.commit_with_adr()
         code, out = self.run_check()
         self.assertEqual(code, 0)
         self.assertNotIn("scope:", out)
@@ -116,7 +270,7 @@ class ReadinessTests(unittest.TestCase):
         self.base = self.git("rev-parse", "HEAD").strip()
         for i in range(11):
             self.git("mv", f"crates/horizon-core/src/a{i}.rs", f"crates/horizon-core/src/b{i}.rs")
-        self.commit()
+        self.commit_with_adr()
         code, out = self.run_check()
         self.assertEqual(code, 0)
         self.assertNotIn("scope:", out)
@@ -145,7 +299,7 @@ class ReadinessTests(unittest.TestCase):
 
     def test_ui_change_needs_procedure_and_gif(self):
         self.write("crates/horizon-ui/src/app/panel.rs")
-        self.commit()
+        self.commit_with_adr()
         code, out = self.run_check(body="Changes the panel.\n")
         self.assertEqual(code, 1)
         self.assertIn("error ui-procedure:", out)
@@ -158,7 +312,7 @@ class ReadinessTests(unittest.TestCase):
     def test_ui_gif_low_in_the_body_is_a_note(self):
         self.write("crates/horizon-ui/src/app/panel.rs")
         self.write("docs/testing/procedures/panel.md")
-        self.commit()
+        self.commit_with_adr()
         body = "".join(f"Line {i}.\n" for i in range(20)) + "![panel](https://example.invalid/panel.gif)\n"
         code, out = self.run_check(body=body)
         self.assertEqual(code, 0)
@@ -167,7 +321,7 @@ class ReadinessTests(unittest.TestCase):
     def test_ui_gif_must_be_embedded(self):
         self.write("crates/horizon-ui/src/app/panel.rs")
         self.write("docs/testing/procedures/panel.md")
-        self.commit()
+        self.commit_with_adr()
         for body in ["The recording is recording.gif.\n", "See https://github.com/user-attachments/assets/abc for details.\n",
                      "![still](https://example.invalid/shot.png)\n", "<video src=\"https://example.invalid/a.mp4\"></video>\n",
                      "<!-- ![f](https://example.invalid/a.gif) -->\n", "```\n![f](https://example.invalid/a.gif)\n```\n",
@@ -191,14 +345,14 @@ class ReadinessTests(unittest.TestCase):
     def test_ui_gif_is_a_note_without_body(self):
         self.write("crates/horizon-ui/src/app/panel.rs")
         self.write("docs/testing/procedures/panel.md")
-        self.commit()
+        self.commit_with_adr()
         code, out = self.run_check()
         self.assertEqual(code, 0)
         self.assertIn("note  ui-gif:", out)
 
     def test_ui_tests_and_invisible_changes(self):
         self.write("crates/horizon-ui/src/app/panel/tests.rs")
-        self.commit()
+        self.commit_with_adr()
         self.assertEqual(self.run_check()[0], 0)
         self.write("crates/horizon-ui/src/app/panel.rs")
         self.commit()
@@ -223,7 +377,7 @@ class ReadinessTests(unittest.TestCase):
 
     def test_feature_title_needs_procedure(self):
         self.write("crates/horizon-core/src/lib.rs")
-        self.commit()
+        self.commit_with_adr()
         code, out = self.run_check("--title", "feat(cloud): add a thing")
         self.assertEqual(code, 1)
         self.assertIn("error feature-procedure:", out)
@@ -231,7 +385,7 @@ class ReadinessTests(unittest.TestCase):
 
     def test_skill_copies_change_together(self):
         self.write("assets/plugins/claude-code/skills/horizon-cloud/SKILL.md")
-        self.commit()
+        self.commit_with_adr()
         self.assertIn("error skill-copies:", self.run_check()[1])
         self.write("assets/plugins/codex/skills/horizon-cloud/SKILL.md")
         self.commit()
@@ -255,7 +409,7 @@ class ReadinessTests(unittest.TestCase):
 
     def test_skip_marker_on_head_is_a_note(self):
         self.write("crates/horizon-core/src/lib.rs")
-        self.commit("fix a thing [" + "skip ci]")
+        self.commit_with_adr("fix a thing [" + "skip ci]")
         code, out = self.run_check()
         self.assertEqual(code, 0)
         self.assertIn("note  skip-marker:", out)

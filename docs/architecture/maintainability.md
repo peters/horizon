@@ -735,6 +735,12 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   to the YAML buffer, and its input buffers are scrubbed when the settings
   editor closes.
 
+## Decisions and regression checks
+
+The [ADR rule](living-adrs.md) applies to each code change. The local
+readiness check and the PR job use `scripts/check_adr.py`. Review connects
+the changed rule to its expected results and tests.
+
 ## File Size Policy
 
 The automated line-limit and `too_many_lines` suppression checks cover

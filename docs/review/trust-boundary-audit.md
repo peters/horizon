@@ -596,6 +596,13 @@ guarantee that the code gives, and what the code does not guarantee.
     claims when multiple persistent windows share a home, or an answer from a
     suspended/exiting window.
 
+### Repository checks added after the audit
+
+- [The ADR check](trust-boundaries/adr-check.md) treats the proposed paths,
+  file modes and Markdown as data. It reads regular files by Git object ID
+  and never runs the commands in a record. Review must still verify that the
+  decision and tests cover the change.
+
 ## Retired and extracted boundaries
 
 The cloud, tailnet, browser VM, exposure, image-publishing, setup-agent, and
