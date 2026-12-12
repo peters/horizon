@@ -5,6 +5,7 @@
 use egui::{Rect, ScrollArea, Ui};
 
 use super::attachments::{AttachmentTrayResult, show_attachment_tiles};
+use super::card_space::CardMeasure;
 use super::focus_height::{AttachmentTrayLayout, ComposerFieldLayout, ComposerLayoutInput, attachment_tray_layout};
 use super::paint::{SECTION_GAP, TILE_SIZE};
 use super::space_order::{Flex, SpaceDemand, SpacePlan, TrayMode, plan_space};
@@ -55,8 +56,18 @@ impl ComposerWidgetState {
             tray_row: tray_line + TILE_SIZE + SECTION_GAP,
             tray_pinned: false,
             draft: Flex::new(draft_want, input.field_text.line_height),
-            card_body: Flex::default(),
-            choices: Flex::default(),
+            card_body: self
+                .card_measure
+                .as_ref()
+                .map_or_else(Flex::default, CardMeasure::body_flex),
+            choices: self
+                .card_measure
+                .as_ref()
+                .map_or_else(Flex::default, CardMeasure::choices_flex),
+            card_alone: self
+                .card_measure
+                .as_ref()
+                .map(|card| input.outer_margin + card.fixed_alone),
         };
         let mut plan = plan_space(demand);
         if matches!(plan.tray_mode, TrayMode::Empty | TrayMode::Open) {

@@ -29,6 +29,7 @@
 //! [`ComposerWidgetState::offer_dropped_files`].
 
 mod attachments;
+mod card_space;
 mod drops;
 mod fallback_dock;
 mod focus_height;
@@ -74,8 +75,9 @@ use self::focus_height::{
     ComposerHeightState, settle_composer_height_after_frame, short_panel_composer_height as focus_short_panel_height,
 };
 use self::frame::{
-    dispatch_composer_frame_keys, finalize_composer_frame, process_open_model_picker_keys, resolve_show_frame_layout,
-    show_active_card, show_composer_frame, show_floating_popups,
+    CardInput, dispatch_composer_frame_keys, finalize_composer_frame, hide_composer_frame,
+    process_open_model_picker_keys, resolve_show_frame_layout, show_active_card, show_composer_frame,
+    show_floating_popups,
 };
 #[cfg(test)]
 pub(crate) use self::input::copy_event_forwards_ctrl_c;
@@ -119,6 +121,14 @@ pub struct ComposerWidgetState {
     wants_initial_focus: bool,
     last_text_edit_id: Option<Id>,
     last_drop_rect: Option<Rect>,
+    /// What the open card measured in the last frame, `None` without a card.
+    card_measure: Option<card_space::CardMeasure>,
+    /// The open card had the panel body alone in the last frame: the
+    /// composer was not shown.
+    card_owned_body: bool,
+    /// Height of the stopped-draft banner and the inline refusal when the
+    /// composer was last shown.
+    composer_extras: f32,
     /// The person asked to open the tiles from the tray line or the count.
     tray_open_request: bool,
     /// Form of the tray in the last plan.
@@ -175,6 +185,9 @@ impl ComposerWidgetState {
             wants_initial_focus: true,
             last_text_edit_id: None,
             last_drop_rect: None,
+            card_measure: None,
+            card_owned_body: false,
+            composer_extras: 0.0,
             tray_open_request: false,
             tray_mode: space_order::TrayMode::Empty,
             tray_anchor_rect: None,
@@ -734,6 +747,7 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
     state.last_text_edit_id = Some(text_edit_id);
 
     let frame_layout = resolve_show_frame_layout(ui, state, props, enabled);
+    state.card_owned_body = frame_layout.card_owns_body;
 
     if enabled && props.active && state.wants_initial_focus && !state.model_picker.is_open() {
         ui.memory_mut(|mem| mem.request_focus(text_edit_id));
@@ -785,15 +799,15 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
     let option_keys_disabled = panel_state.has_option_keys() && has_non_whitespace_draft;
     let vertical_resp = ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = SECTION_GAP;
-        show_active_card(
-            ui,
-            state,
-            props,
+        let card = CardInput {
             enabled,
             option_keys_disabled,
-            messages.card_notice,
-            &mut output.actions,
-        );
+            notice: messages.card_notice,
+        };
+        show_active_card(ui, state, props, card, &frame_layout, &mut output.actions);
+        if frame_layout.card_owns_body {
+            return hide_composer_frame(ui, state, text_edit_id);
+        }
         show_composer_frame(
             ui,
             state,

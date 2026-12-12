@@ -1221,9 +1221,9 @@ The conversation view has a text field below the conversation.
   the height of a card depends on the panel width.
 - A panel has no minimum height for Conversation view. When the panel body is
   too short for all parts, the parts give up height in one fixed order, the
-  space order. The choices of an open card and the action row with **Send**
-  never give up height, and Horizon draws no part outside the panel body. The
-  order is:
+  space order. The action row with **Send** never gives up height while the
+  composer is shown, the choices of an open card stay in view, and Horizon
+  draws no part outside the panel body. The order is:
   1. The message list, down to no height. Thus the composer area can use the
      full height of the body.
   2. The attachment tray. It becomes one line that states the number of
@@ -1233,8 +1233,56 @@ The conversation view has a text field below the conversation.
      body is still too short, the line of the tray goes away and the number
      of attachments moves into the action row.
   4. The body of an open card (the description and the command preview), down
-     to one line.
-  5. The choices of an open card. They scroll as one list.
+     to one line. The body scrolls inside the card.
+  5. The choices of an open card, down to one choice. They scroll as one list
+     with a scrollbar that is always visible while the list scrolls.
+
+  An open card has four parts. The title is one line: a title that is too
+  long ends with an ellipsis. The body and the choices are the two parts that
+  scroll. The buttons below the choices and the note of the card keep their
+  height. The rules for the two parts that scroll are:
+
+  - The scrollbar is drawn on top of the content and takes no width. Thus the
+    text does not wrap again when the scrollbar appears, and the height of the
+    card does not change because of the scrollbar.
+  - When a card opens, when the selection moves, and when the selected choice
+    gets a different size or place in the list (a different panel width wraps
+    the labels again), the list scrolls to the selected choice. Between these
+    events the person scrolls the list freely. The smallest list holds the
+    selected choice, or the first choice when no choice is selected.
+  - A card with other content starts at its first line: the scroll position
+    belongs to the content of the card.
+  - Permission cards and question cards follow the same rules.
+  - Each frame, the card records the content height and the visible height of
+    the two parts. The plan of the next frame reads these heights. In the
+    frame in which a card opens, no height is recorded, thus the card shows
+    its full content in that frame and the plan applies from the next frame.
+
+  The smallest card has its title, one line of its body and one choice. The
+  smallest composer has one draft line and the action row. A panel with the
+  minimum height does not hold these two together. In such a body, the open
+  card has the body alone:
+
+  - Horizon does not show the draft field, the tray or the action row. The
+    reason is that the card is the question that stops the agent, and each
+    of its choices must be readable and selectable.
+  - The card keeps its title. The card body and the choices get the height
+    that the composer used. If the body is still too short, the last line of
+    the card body gives up its height before the choices do.
+  - A question card shows the line `Make the panel taller to write an
+    answer`, because a written answer needs the field.
+  - The keys of the card act as with the composer in view: the option keys,
+    the arrow keys, `Enter` on an empty draft and `Escape`.
+  - A draft that is not in view cannot go to the agent and cannot change. A
+    key that sends the draft or changes it does nothing, and typed text is
+    not added. With text in the draft, the option keys stay off, as they are
+    with the composer in view, and the card says that a click on an option or
+    a taller panel is necessary.
+  - The draft and the staged files stay in the composer state, and the field
+    keeps the keyboard focus. When the card closes, or when the body holds
+    the two smallest forms again, the composer comes back with them.
+  - `plan_space` makes this decision also (`card_owns_body` in its result).
+    The minimum panel height does not change.
 
   Staged files always have a visible sign, because **Send** delivers them:
 
@@ -1269,10 +1317,8 @@ The conversation view has a text field below the conversation.
   One pure function, `plan_space` in
   `crates/horizon-ui/src/conversation_composer/space_order.rs`, makes this
   decision from the heights that the parts ask for. The painting code reads
-  its result and makes no decision of its own. In this change the tray and
-  the draft follow the plan. Steps 4 and 5 are in the function and its test
-  table, and the cards follow them in a subsequent change. Until then, an open
-  card keeps its full height. Consequence: the draft and the staged files stay
+  its result and makes no decision of its own. The tray, the draft, the card
+  body and the card choices follow the plan. Consequence: the draft and the staged files stay
   in the composer state while the tray is one line, so no content is lost
   when the panel becomes short.
 - When the field is empty, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent.
@@ -1790,6 +1836,61 @@ Space order of a short panel (`CONV-99`):
   a plan with one draft line and no negative height. Check: the last rows of
   the table in `parts_give_up_height_in_the_space_order`.
 - Real window: `CV-32b` in
+  [the conversation view procedure](../testing/procedures/conversation-view.md).
+
+Cards in a short panel (`CONV-110`):
+
+- Normal case: with a permission card that has a command of twelve lines and
+  two long choices, in a body of 420 points at the widths 380, 440 and 520
+  points and at text size 100 % and 200 %, the card, the action row and
+  **Send** are inside the body. Check:
+  `conversation_composer::tests::card_space::permission_card_and_action_row_stay_inside_a_short_body`.
+- Normal case: the same is true for a question card with a long question
+  text and six choices. Check:
+  `conversation_composer::tests::card_space::question_card_and_action_row_stay_inside_a_short_body`.
+- Normal case: in a body of 138 points, which is the body of a panel with
+  the minimum height, the card has the body alone: no draft field, no action
+  row and no **Send**, the choices show inside the body, and the reserved
+  height and the painted height agree. Checks:
+  `conversation_composer::tests::card_space::permission_card_has_the_smallest_body_alone`,
+  `conversation_composer::tests::card_space::question_card_has_the_smallest_body_alone`.
+- Normal case: the planner gives the body to the card one point below the
+  sum of the two smallest forms, and the card parts give up height in order.
+  Check:
+  `conversation_composer::tests::space_order::card_has_the_body_alone_below_the_smallest_card_and_composer`.
+- Normal case: an option key answers a card that has the body alone. Check:
+  `conversation_composer::tests::card_space::option_key_answers_a_card_that_has_the_body_alone`.
+- Normal case: after the body becomes tall again, the composer is in the
+  body with the same draft and with keyboard focus. Check:
+  `conversation_composer::tests::card_space::composer_returns_with_its_draft_when_the_body_is_tall_again`.
+- Normal case: the card body scrolls, one full choice stays visible, and the
+  choices scroll only after the body is one line. Check:
+  `conversation_composer::tests::card_space::card_body_gives_up_height_before_the_choices_and_both_scroll_inside`.
+- Boundary case: with the third choice selected, that choice is in the visible
+  part of the list. Check:
+  `conversation_composer::tests::card_space::selected_choice_is_in_view_when_the_choices_scroll`.
+- Boundary case: after the panel width changes, the selected choice is in
+  the visible part of the list again. Check:
+  `conversation_composer::tests::card_space::selected_choice_stays_in_view_when_the_card_width_changes`.
+- Boundary case: at each body height from 120 to 460 points in steps of 10,
+  the card is inside the body, with or without the composer. Check:
+  `conversation_composer::tests::card_space::card_never_leaves_the_body_at_any_height`.
+- Boundary case: without an open card, the planner never hides the composer.
+  Check:
+  `conversation_composer::tests::space_order::surface_without_a_card_never_hides_the_composer`.
+- Failure case: with a draft that is not in view, typed text, `Enter`,
+  `ArrowUp` and `Backspace` give no action and do not change the draft.
+  Check:
+  `conversation_composer::tests::card_space::hidden_draft_is_not_sent_and_does_not_change`.
+- Boundary case: in a body of 900 points, the two parts show their full
+  content and do not scroll. Check:
+  `conversation_composer::tests::card_space::card_shows_its_full_content_in_a_tall_body`.
+- Failure case: the height that the plan reserves and the height that the
+  card paints agree after the card settles, and the form of the surface is
+  the same in the next frame, thus the card does not change its height from
+  frame to frame. Check:
+  `conversation_composer::tests::card_space::card_height_is_stable_after_it_settles`.
+- Real window: `CV-115` in
   [the conversation view procedure](../testing/procedures/conversation-view.md).
 
 The reading position has this invariant: after a restart that kept the agent
