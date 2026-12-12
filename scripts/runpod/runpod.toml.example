@@ -2,6 +2,6 @@ project = "horizon"
 data_centre = "EU-RO-1"
 image = "runpod/base:2.1.1-ubuntu2604"
 container_disk_gb = 200
-network_volume = "cdi7k1bsis"
+network_volume = "<volume id>"
 mount_path = "/workspace"
 standing_approval = false

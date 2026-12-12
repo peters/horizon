@@ -5,9 +5,15 @@ RunPod tool of the company (`pod.py` in the `runpod-renting` skill) rents the
 pod, connects to it and deletes it. The rules of that skill apply. This folder
 does not rent or delete a pod.
 
-`runpod.toml` in the repository root gives the tool the data centre, the image,
-the disk size and the network volume. `standing_approval` is `false`: get the
-approval of the user before each rent, then pass `--user-approved`.
+The tool reads `runpod.toml`: the data centre, the image, the disk size and
+the network volume. This file is not in the repository, because it names a
+network volume of one account. Copy `runpod.toml.example` to a folder above
+the task worktrees, for example `../horizon-wt/runpod.toml`, and write the id
+of the network volume in it. The tool finds the file from the worktree upward.
+
+Keep `standing_approval = false` unless the user gave a standing approval for
+that workstation. With `false`, get the approval of the user before each rent,
+then pass `--user-approved`.
 
 ## What the scripts do
 
@@ -22,11 +28,11 @@ approval of the user before each rent, then pass `--user-approved`.
 
 1. Rent a pod with the shared tool. Use 32 vCPU for the full matrix.
 
-   CAUTION: THIS STEP RENTS COMPUTE. GET THE APPROVAL OF THE USER FIRST.
+   CAUTION: THIS STEP RENTS COMPUTE. MAKE SURE THAT THE USER APPROVED IT.
 
    ```bash
    POD=~/.agents/company/skills/runpod-renting/pod.py
-   "$POD" rent <lease folder> <purpose> --minutes 120 --cpu --cores 32 --memory-gb 64 --user-approved
+   "$POD" rent <lease folder> <purpose> --minutes 120 --cpu --cores 32 --memory-gb 64
    ```
 
 2. Make sure that the worktree has the Git LFS files (`git lfs pull`).

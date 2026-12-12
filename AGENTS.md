@@ -181,7 +181,7 @@ localci skill install
 
 ### Builds and tests on a RunPod pod
 
-- To run the full local matrix on a rented RunPod pod, use `runpod.toml` and the job steps in [`scripts/runpod/`](scripts/runpod/README.md). The shared RunPod tool of the company rents and deletes the pod, and its rules apply. Get the approval of the user before each rent.
+- To run the full local matrix on a rented RunPod pod, use the job steps in [`scripts/runpod/`](scripts/runpod/README.md). The shared RunPod tool of the company rents and deletes the pod, and its rules apply. Its `runpod.toml` is a local file of the workstation, not a file of the repository. Rent only with the approval of the user: for each rent, or a standing approval in that local file.
 - A result from a pod is a local result. Apply the reuse rules above to it.
 
 ### Feature skills
