@@ -52,7 +52,7 @@ applyTo: "crates/horizon-core/src/dir_search.rs,crates/horizon-core/src/dir_sear
 
 ## The boundary groups
 
-The active boundaries in this repository belong to one group. The group shows
+The active boundaries in this repository belong to two groups. The group shows
 the neighbours of a subsystem, not the crate that holds it.
 [`trust-boundary-audit.md`](trust-boundary-audit.md) gives the untrusted input,
 the guarantee and the limit of each boundary.
@@ -66,6 +66,9 @@ the guarantee and the limit of each boundary.
    `panel-holder`, `pty-socket`, `recent-folders`, `remote-browser-sessions`, `remote-machine-panels`,
    `repo-clone`, `sync-device`,
    `sync-folder-list`, `sync-hub`, `sync-link-simulator`, `sync-protocol`, `sync-publisher`, `sync-repo-clone`, `sync-subscriber`, `window-wake`.
+
+2. **Development pods** — a rented pod restores a build cache that an earlier
+   pod wrote. Boundaries: `runpod-build-cache`.
 
 The standalone browser engine, MCP and CLI boundaries (`browser-profile-host`,
 `standalone-remote-host`, `browser-webauthn`, `browser-semantic-actions` and

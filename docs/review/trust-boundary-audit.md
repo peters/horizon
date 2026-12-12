@@ -573,6 +573,14 @@ guarantee that the code gives, and what the code does not guarantee.
   - Untrusted: `recent-folders.json` in the active Horizon data folder and every `.git` or `.git/HEAD` file inside a recent folder.
   - Guarantees: all reads, writes, canonicalizations, existence checks, and `HEAD` reads run on `RecentFoldersWorker` off the UI thread; `recent-folders.json` uses `O_NOFOLLOW | O_NONBLOCK`, owner-only `0600` checks, `deny_unknown_fields`, atomic `0600` writes, a `256` KiB read cap (`MAX_RECENT_FOLDERS_BYTES`), and a `50`-entry cap (`MAX_RECENT_FOLDERS`); `--ephemeral` runs never read or write disk; `Board` buffers at most `64` pending events (`MAX_PENDING_RECENT_FOLDER_EVENTS`) with duplicate merging; `.git` and `HEAD` reads refuse symlinks, pipes, and devices, allow one `gitdir:` step, cap reads at `4` KiB (`MAX_GIT_HEAD_BYTES`), and never start `git`.
   - Does not guarantee: protection against another local process of the same OS user, non-Unix path-swap TOCTOU, or a hanging network mount behind a worktree `gitdir:`.
+- [`runpod-build-cache`](trust-boundaries/runpod-build-cache.md)
+  - Untrusted: the build cache archive on the network volume, and the code of
+    an external contributor.
+  - Guarantees: a run writes the archive only when the operator gives
+    `--write-cache`; the scripts put no credential on a pod.
+  - Does not guarantee: protection of the volume against other code on a pod
+    that has it, or an examination of an archive before the restore. This
+    boundary was added after the audit of 2026-10-24.
 - [`window-wake`](trust-boundaries/window-wake.md)
   - Untrusted: every file and JSON field in `<home>/runtime/window-wake/`.
   - Guarantees: only `version = 1`, `verb = "show"`, and `requested_at_millis`
