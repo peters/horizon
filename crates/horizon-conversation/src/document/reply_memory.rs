@@ -323,6 +323,35 @@ mod tests {
     }
 
     #[test]
+    fn agent_restart_in_the_same_terminal_keeps_the_old_reply_out_of_the_new_turns() {
+        let (mut builder, mut raw) = cut_reply();
+        let new_person = raw.len() as u64 + 6;
+        raw.extend([
+            String::new(),
+            "$ claude".to_owned(),
+            " \x1b[38;5;209m▐▛███▛█\x1b[0m   Claude Code v2.1.99".to_owned(),
+            " \x1b[38;5;209m▝▜█████▛\x1b[0m  Opus 5.5 · Claude Max".to_owned(),
+            " \x1b[38;5;209m  ▘▘ ▝▝\x1b[0m    /work/tides".to_owned(),
+            String::new(),
+            "❯ Start a new report".to_owned(),
+            String::new(),
+            "● The new report is empty.".to_owned(),
+        ]);
+        let from = raw.len();
+        let doc = stream(&mut builder, &raw, from);
+        assert!(doc.has_conversation_form);
+        let ids: Vec<u64> = doc.blocks.iter().map(|block| block.id.line()).collect();
+        assert_eq!(ids, vec![MARKER_LINE, new_person, new_person + 2]);
+        // The rest of the old reply stays one block of the old reply, above the
+        // new turns. No line of it is in a turn of the new session.
+        for block in &doc.blocks[1..] {
+            let text = format!("{:?}", block.body);
+            assert!(!text.contains("nominal water level"), "{text}");
+        }
+        assert!(!format!("{:?}", doc.blocks[0].body).contains("The new report"));
+    }
+
+    #[test]
     fn new_stream_epoch_ends_the_continuation() {
         let (mut builder, mut raw) = cut_reply();
         builder.set_stream_epoch((0, 1));

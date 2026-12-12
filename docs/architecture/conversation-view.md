@@ -110,6 +110,11 @@ It has no dependency on the UI and does no I/O.
      2,000 lines does not.
    - A change of the panel width during a continued reply drops the memory,
      and the panel shows the terminal until the next marker.
+   - When the agent stops and a new agent starts in the same terminal, the
+     lines continue the last input, and the memory stays. The rest of the old
+     reply stays one block with the id of the old marker, above the turns of
+     the new agent. No line of the old reply goes into a turn of the new
+     agent (`agent_restart_in_the_same_terminal_keeps_the_old_reply_out_of_the_new_turns`).
    - When nearly 2,000 lines or more arrive between two updates, the new
      input has no lines of the last input. The builder then drops the memory.
    - The builder reads the full input at each update during that time. It
