@@ -22,6 +22,7 @@ use super::super::test_support::{
 use crate::conversation_view::find::{FindScope, Occurrence};
 use crate::conversation_view::find_bar::{FIND_BAR_HEIGHT_NARROW, FIND_BAR_HEIGHT_WIDE, FIND_WELL_HEIGHT, FindBarIds};
 
+mod divider;
 mod paging_and_layout;
 mod table_pan;
 mod tools;

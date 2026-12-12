@@ -139,7 +139,8 @@ pub fn block_lines(block: &Block, lane_rows: bool, out: &mut BlockLines) {
                 }
             }
         }
-        BlockBody::Question(_) | BlockBody::Divider(_) => {}
+        BlockBody::Divider(label) => push_split_lines(label, FindRole::Agent, out),
+        BlockBody::Question(_) => {}
     }
 }
 

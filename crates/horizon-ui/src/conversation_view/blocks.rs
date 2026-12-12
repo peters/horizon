@@ -149,9 +149,6 @@ fn render_divider(ui: &mut Ui, label: &str, ctx: &mut BlockRenderCtx<'_, '_, '_>
     let rule_color = ConversationMetrics::quote_bar_color();
     let height = (ctx.metrics.body_line_height + 6.0 * ctx.metrics.zoom).max(20.0 * ctx.metrics.zoom);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ctx.column_width, height), Sense::hover());
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
 
     let gap = 10.0 * ctx.metrics.zoom;
     let max_label_width = (ctx.column_width - gap * 2.0 - 24.0 * ctx.metrics.zoom).max(40.0);
@@ -185,7 +182,20 @@ fn render_divider(ui: &mut Ui, label: &str, ctx: &mut BlockRenderCtx<'_, '_, '_>
         ui.painter()
             .line_segment([pos2(right_start, center_y), pos2(rect.max.x, center_y)], stroke);
     }
-    ui.painter().galley(pos2(label_x, label_y), cached.galley, label_color);
+    let label_pos = pos2(label_x, label_y);
+    // The label counts for Find before the visibility check of the galley, so
+    // the count of a divider outside the view is equal to the document count.
+    super::find::paint_galley_with_find(
+        ui,
+        &cached.galley,
+        horizon_core::FindRole::Agent,
+        super::find::HorizontalReveal::None,
+        ctx.find.as_deref_mut(),
+        |ui| {
+            ui.painter().galley(label_pos, cached.galley.clone(), label_color);
+            (egui::Rect::from_min_size(label_pos, galley_size), ())
+        },
+    );
 }
 
 fn render_person_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_, '_, '_>) {

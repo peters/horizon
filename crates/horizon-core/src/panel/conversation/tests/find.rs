@@ -182,10 +182,6 @@ fn block_lines_skips_non_searchable_blocks() {
                 allow_free_text: false,
             }),
         },
-        Block {
-            id: BlockId::new(5),
-            body: BlockBody::Divider("hash divider".to_owned()),
-        },
     ];
 
     let mut out = BlockLines {
@@ -197,6 +193,28 @@ fn block_lines_skips_non_searchable_blocks() {
         assert!(out.lines.is_empty(), "block {:?} must be skipped", skipped.id);
         assert!(out.roles.is_empty());
     }
+}
+
+#[test]
+fn divider_label_is_searchable_text_of_the_agent() {
+    let divider = Block {
+        id: BlockId::new(5),
+        body: BlockBody::Divider("Conversation interrupted".to_owned()),
+    };
+    let mut out = BlockLines::default();
+    block_lines(&divider, true, &mut out);
+    assert_eq!(out.lines, ["Conversation interrupted"]);
+    assert_eq!(out.roles, [FindRole::Agent]);
+
+    let doc = ConversationDocument {
+        blocks: vec![divider],
+        ..ConversationDocument::default()
+    };
+    let query = FindQuery::new("interrupted", false).expect("valid query");
+    let counts = count_matches(&doc, &query, true);
+    assert_eq!(counts.blocks.len(), 1);
+    assert_eq!(counts.blocks[0].block_id, BlockId::new(5));
+    assert_eq!(counts.by_role[FindRole::Agent as usize], 1);
 }
 
 #[test]
