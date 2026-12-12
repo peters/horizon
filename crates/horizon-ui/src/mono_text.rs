@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use egui::epaint::text::ByteIndex;
-use egui::{Color32, CornerRadius, FontId, Galley, Pos2, Rect, Sense, Ui, pos2};
+use egui::{Color32, CornerRadius, Galley, Pos2, Rect, Ui, pos2};
 
 /// Reinforce any sub-pixel-tall glyph quads in `galley` painted at `origin` on
 /// `painter` so thin horizontal glyphs (`'-'`, `'_'`) never disappear under
@@ -98,17 +98,9 @@ pub fn paint_mono_galley(ui: &Ui, origin: Pos2, galley: Arc<Galley>, fallback_co
     reinforced
 }
 
-/// Layout and paint a single-line monospace label with thin-glyph reinforcement.
-pub fn paint_mono_label(ui: &mut Ui, text: String, font: FontId, color: Color32) -> Rect {
-    let galley = ui.painter().layout_no_wrap(text, font, color);
-    let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
-    let _ = paint_mono_galley(ui, rect.min, galley, color);
-    rect
-}
-
 #[cfg(test)]
 mod tests {
-    use egui::{Color32, FontId, RawInput, Rect, pos2, vec2};
+    use egui::{Color32, FontId, RawInput, Rect, Sense, pos2, vec2};
 
     use super::*;
 

@@ -7,6 +7,7 @@ mod causes;
 mod embed_convergence;
 mod layout_and_property;
 mod paged_history;
+mod reading_position;
 
 use std::fmt::Write as _;
 use std::time::Duration;

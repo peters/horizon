@@ -216,7 +216,10 @@ fn not_found_keeps_the_failure_tile_while_its_reprobe_is_in_flight() {
         tile_heights.push(rig.visible_frame(&embed));
         assert!(matches!(
             rig.painted(&embed),
-            ImageEmbedPaintState::Failed(ImageLoadFailure::Missing)
+            ImageEmbedPaintState::Failed {
+                failure: ImageLoadFailure::Missing,
+                ..
+            }
         ));
 
         rig.advance(Duration::from_secs(2));
@@ -225,7 +228,10 @@ fn not_found_keeps_the_failure_tile_while_its_reprobe_is_in_flight() {
         assert!(
             matches!(
                 rig.painted(&embed),
-                ImageEmbedPaintState::Failed(ImageLoadFailure::Missing)
+                ImageEmbedPaintState::Failed {
+                    failure: ImageLoadFailure::Missing,
+                    ..
+                }
             ),
             "the tile stays while the re-probe is in flight"
         );
@@ -258,18 +264,17 @@ impl XorShift {
     }
 }
 
-/// The box that a painted state shows, or `Hidden` when a failure tile is painted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PaintedBox {
-    Hidden,
-    Shown(Option<[u32; 2]>),
-}
-
-fn painted_box(state: ImageEmbedPaintState) -> PaintedBox {
+/// The size that reserves the box of a painted state, or `None` for the standard box. A
+/// failure tile has a box as each other state has.
+fn painted_box(state: ImageEmbedPaintState) -> Option<[u32; 2]> {
     match state {
-        ImageEmbedPaintState::Placeholder { known_size, .. } => PaintedBox::Shown(known_size),
-        ImageEmbedPaintState::Ready { file_size, .. } => PaintedBox::Shown(Some(file_size)),
-        ImageEmbedPaintState::Failed(_) => PaintedBox::Hidden,
+        ImageEmbedPaintState::Placeholder { known_size, .. } => known_size,
+        ImageEmbedPaintState::Ready {
+            file_size,
+            standard_box,
+            ..
+        } => (!standard_box).then_some(file_size),
+        ImageEmbedPaintState::Failed { box_size, .. } => box_size,
     }
 }
 
@@ -279,7 +284,8 @@ fn painted_box(state: ImageEmbedPaintState) -> PaintedBox {
 ///     cancelled or dropped transfers;
 /// (b) the failure tile is painted only after a `NotFound` or a final failure, never for a
 ///     transient failure;
-/// (c) the box size changes only when the stamp of the document changes or bytes are accepted.
+/// (c) the box size changes only when the stamp of the document changes, when bytes are
+///     accepted, or while the row is not on the screen.
 #[test]
 fn model_property_random_event_orders_bound_requests_painted_state_and_box_size() {
     let worker = DecodeWorker::spawn();
@@ -310,16 +316,12 @@ struct PaintModel {
     ready_unapplied: bool,
     /// Bytes were polled outside a frame and wait for their upload.
     preview_pending: bool,
-    /// The box was permitted to change while a failure tile hid it.
-    hidden_box_change: bool,
     last_box: Option<[u32; 2]>,
 }
 
 impl PaintModel {
     fn new(rig: &PaintRig, embed: Embed, stamp: Option<[u32; 2]>) -> Self {
-        let PaintedBox::Shown(last_box) = painted_box(rig.painted(&embed)) else {
-            panic!("a new entry paints the placeholder");
-        };
+        let last_box = painted_box(rig.painted(&embed));
         Self {
             embed,
             stamp,
@@ -330,7 +332,6 @@ impl PaintModel {
             hard_failure_unapplied: false,
             ready_unapplied: false,
             preview_pending: false,
-            hidden_box_change: false,
             last_box,
         }
     }
@@ -348,7 +349,9 @@ impl PaintModel {
                     self.credits += 1;
                 }
                 rig.hidden_frame();
-                self.frame_polled(false)
+                let _ = self.frame_polled(false);
+                // A row that is not on the screen can take the box of its size.
+                true
             }
             5 => {
                 let next = pick(rng, &MODEL_STAMPS);
@@ -431,7 +434,7 @@ impl PaintModel {
 
         // (b) The failure tile needs a `NotFound` or a final failure.
         let painted = rig.painted(&self.embed);
-        if let ImageEmbedPaintState::Failed(failure) = painted {
+        if let ImageEmbedPaintState::Failed { failure, .. } = painted {
             assert!(
                 self.hard_failure,
                 "{when}: failure tile {failure:?} without a hard failure"
@@ -442,19 +445,15 @@ impl PaintModel {
             self.hard_failure = false;
         }
 
-        // (c) The box changes only with the stamp of the document or with accepted bytes.
-        let permitted = box_may_change || self.hidden_box_change;
-        if let PaintedBox::Shown(now_box) = painted_box(painted) {
-            assert!(
-                now_box == self.last_box || permitted,
-                "{when}: box changed from {:?} to {now_box:?}",
-                self.last_box
-            );
-            self.last_box = now_box;
-            self.hidden_box_change = false;
-        } else {
-            self.hidden_box_change = permitted;
-        }
+        // (c) The box changes only with the stamp of the document, with accepted bytes, or
+        // while the row is not on the screen.
+        let now_box = painted_box(painted);
+        assert!(
+            now_box == self.last_box || box_may_change,
+            "{when}: box changed from {:?} to {now_box:?}",
+            self.last_box
+        );
+        self.last_box = now_box;
     }
 }
 

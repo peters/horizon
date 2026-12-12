@@ -479,7 +479,7 @@ fn check_batch_frame_states(
                     );
                 }
             }
-            ImageEmbedPaintState::Failed(failure) => {
+            ImageEmbedPaintState::Failed { failure, .. } => {
                 panic!("count={count} dims={with_doc_dims} pic={i} t={t:.3}: unexpected failure {failure:?}");
             }
         }

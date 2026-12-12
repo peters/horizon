@@ -514,6 +514,9 @@ pub(super) fn show_conversation_body(
             },
         );
     }
+    if !is_remote {
+        super::conversation_reading::restore_reading_position(panel, conversation_view, &render_doc);
+    }
     conversation_view.mark_rendered_in(frame_index);
     let active_query = conversation_find::active_find_query(find_state);
     let (mut find_paint, find_marks) =
@@ -558,6 +561,9 @@ pub(super) fn show_conversation_body(
         remote_sync,
         find_state.hold_older_pages(),
     );
+    if !is_remote {
+        super::conversation_reading::record_reading_position(panel, &render_doc, &conv_output);
+    }
     let why_claims_keyboard = why_frame.show_sheet_and_apply_jump(ui, conversation_view);
 
     let sent_file_actions = if pointer_interactive {

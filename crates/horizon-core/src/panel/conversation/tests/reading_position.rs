@@ -1,0 +1,259 @@
+use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, Inline, InlineStyle, Node};
+
+use super::super::{ReadingPosition, ReadingTarget};
+use crate::board::Board;
+use crate::panel::{PanelId, PanelKind, PanelOptions};
+
+fn agent(id: u64, text: &str) -> Block {
+    Block {
+        id: BlockId::new(id),
+        body: BlockBody::Agent(vec![Node::Paragraph(vec![Inline {
+            text: text.to_owned(),
+            style: InlineStyle::NONE,
+            link: None,
+        }])]),
+    }
+}
+
+fn doc(blocks: Vec<Block>, revision: u64) -> ConversationDocument {
+    ConversationDocument::from_parts(true, blocks, None, revision, Vec::new())
+}
+
+fn tide_doc(first_id: u64, revision: u64) -> ConversationDocument {
+    doc(
+        vec![
+            agent(first_id, "The tide table shifts by one hour on 25 October."),
+            agent(first_id + 4, "The harbour gauge reads 1.2 m at low water."),
+            agent(first_id + 9, "The pilot boat leaves at 06:40."),
+        ],
+        revision,
+    )
+}
+
+#[test]
+fn position_names_the_same_message_when_the_block_ids_are_new() {
+    let before_restart = tide_doc(120, 7);
+    let position = ReadingPosition::capture(&before_restart, BlockId::new(124), 0.25).expect("block is in the doc");
+
+    // A new process numbers the lines of the terminal log from zero.
+    let after_restart = tide_doc(0, 1);
+    assert_eq!(
+        position.resolve(&after_restart),
+        Some(ReadingTarget {
+            block_id: BlockId::new(4),
+            fraction: 0.25,
+        })
+    );
+}
+
+#[test]
+fn position_of_a_message_that_is_gone_resolves_to_nothing() {
+    let before_restart = tide_doc(0, 1);
+    let position = ReadingPosition::capture(&before_restart, BlockId::new(4), 0.5).expect("block is in the doc");
+
+    let after_restart = doc(vec![agent(0, "The pilot boat leaves at 06:40.")], 1);
+    assert_eq!(position.resolve(&after_restart), None);
+    assert_eq!(
+        ReadingPosition::capture(&before_restart, BlockId::new(77), 0.5),
+        None,
+        "a block that the document does not hold has no position"
+    );
+}
+
+#[test]
+fn the_message_before_selects_between_messages_with_the_same_content() {
+    let repeated = "Done.";
+    let before_restart = doc(
+        vec![
+            agent(0, "First task: read the tide table."),
+            agent(3, repeated),
+            agent(5, "Second task: read the harbour gauge."),
+            agent(8, repeated),
+            agent(10, "Third task: read the pilot plan."),
+            agent(13, repeated),
+        ],
+        4,
+    );
+    let position = ReadingPosition::capture(&before_restart, BlockId::new(8), 0.0).expect("block is in the doc");
+
+    let after_restart = doc(
+        vec![
+            agent(20, "First task: read the tide table."),
+            agent(23, repeated),
+            agent(25, "Second task: read the harbour gauge."),
+            agent(28, repeated),
+            agent(30, "Third task: read the pilot plan."),
+            agent(33, repeated),
+        ],
+        1,
+    );
+    assert_eq!(
+        position.resolve(&after_restart).map(|target| target.block_id),
+        Some(BlockId::new(28))
+    );
+
+    // Without the message before it, the newest message with the content wins.
+    let trimmed = doc(
+        vec![agent(40, repeated), agent(42, "Other text."), agent(44, repeated)],
+        1,
+    );
+    assert_eq!(
+        position.resolve(&trimmed).map(|target| target.block_id),
+        Some(BlockId::new(44))
+    );
+}
+
+#[test]
+fn offset_is_a_clamped_part_of_the_message_height() {
+    let source = tide_doc(0, 1);
+    for (given, expected) in [(-3.0, 0), (0.3334, 333), (7.0, 1000), (f32::NAN, 0)] {
+        let position = ReadingPosition::capture(&source, BlockId::new(0), given).expect("block is in the doc");
+        assert_eq!(position.offset, expected, "offset for {given}");
+    }
+}
+
+#[test]
+fn saved_position_holds_fingerprints_and_no_message_text() {
+    let source = tide_doc(0, 1);
+    let position = ReadingPosition::capture(&source, BlockId::new(4), 0.5).expect("block is in the doc");
+    let yaml = serde_yaml::to_string(&position).expect("serialize position");
+    assert!(!yaml.contains("harbour"), "saved position leaked message text: {yaml}");
+    let loaded: ReadingPosition = serde_yaml::from_str(&yaml).expect("deserialize position");
+    assert_eq!(loaded, position);
+}
+
+#[test]
+fn long_messages_that_differ_after_the_byte_limit_still_resolve() {
+    let long = "tide ".repeat(40_000);
+    let source = doc(vec![agent(0, "Start."), agent(2, &long)], 1);
+    let position = ReadingPosition::capture(&source, BlockId::new(2), 1.0).expect("block is in the doc");
+    let later = doc(vec![agent(10, "Start."), agent(12, &long)], 1);
+    assert_eq!(
+        position.resolve(&later).map(|target| target.block_id),
+        Some(BlockId::new(12))
+    );
+}
+
+fn board_with_saved_position(position: ReadingPosition) -> (Board, PanelId) {
+    let mut board = Board::new();
+    let workspace = board.create_workspace("tide-pool");
+    let panel = board
+        .create_panel(
+            PanelOptions {
+                name: Some("Claude Code".to_string()),
+                kind: PanelKind::Claude,
+                command: Some("/bin/sh".to_string()),
+                args: vec!["-c".to_string(), "sleep 30".to_string()],
+                ..PanelOptions::default()
+            },
+            workspace,
+        )
+        .expect("spawn agent panel");
+    board
+        .panel_mut(panel)
+        .expect("agent panel")
+        .restore_reading_position(Some(position));
+    (board, panel)
+}
+
+#[test]
+fn saved_position_is_given_one_time_when_the_program_ran_on() {
+    let shown = tide_doc(0, 1);
+    let position = ReadingPosition::capture(&tide_doc(300, 9), BlockId::new(304), 0.5).expect("block is in the doc");
+    let (mut board, id) = board_with_saved_position(position);
+    let panel = board.panel_mut(id).expect("agent panel");
+    panel
+        .terminal_mut()
+        .expect("terminal panel")
+        .mark_kept_through_restart();
+
+    assert_eq!(panel.conversation_reading_position(), Some(position));
+    assert_eq!(
+        panel.take_restored_reading_target(&doc(Vec::new(), 1)),
+        None,
+        "a conversation with no message yet does not use the saved position"
+    );
+    assert_eq!(panel.conversation_reading_position(), Some(position));
+    assert_eq!(
+        panel.take_restored_reading_target(&shown),
+        Some(ReadingTarget {
+            block_id: BlockId::new(4),
+            fraction: 0.5,
+        })
+    );
+    assert_eq!(panel.take_restored_reading_target(&shown), None, "given one time only");
+    assert_eq!(panel.conversation_reading_position(), None);
+    board.shutdown_terminal_panels();
+}
+
+#[test]
+fn saved_position_is_dropped_for_a_new_program() {
+    let shown = tide_doc(0, 1);
+    let position = ReadingPosition::capture(&shown, BlockId::new(4), 0.5).expect("block is in the doc");
+    let (mut board, id) = board_with_saved_position(position);
+    let panel = board.panel_mut(id).expect("agent panel");
+
+    assert_eq!(panel.take_restored_reading_target(&shown), None);
+    assert_eq!(
+        panel.conversation_reading_position(),
+        None,
+        "a new program does not keep the saved position"
+    );
+    board.shutdown_terminal_panels();
+}
+
+#[test]
+fn saved_position_is_dropped_when_the_message_is_gone() {
+    let position = ReadingPosition::capture(&tide_doc(0, 1), BlockId::new(4), 0.5).expect("block is in the doc");
+    let (mut board, id) = board_with_saved_position(position);
+    let panel = board.panel_mut(id).expect("agent panel");
+    panel
+        .terminal_mut()
+        .expect("terminal panel")
+        .mark_kept_through_restart();
+
+    let shown = doc(vec![agent(0, "Only a new message.")], 1);
+    assert_eq!(panel.take_restored_reading_target(&shown), None);
+    assert_eq!(panel.conversation_reading_position(), None);
+    board.shutdown_terminal_panels();
+}
+
+#[test]
+fn view_position_replaces_itself_and_clears_at_the_live_tail() {
+    let shown = tide_doc(0, 3);
+    let (mut board, id) = {
+        let mut board = Board::new();
+        let workspace = board.create_workspace("tide-pool");
+        let panel = board
+            .create_panel(
+                PanelOptions {
+                    kind: PanelKind::Claude,
+                    command: Some("/bin/sh".to_string()),
+                    args: vec!["-c".to_string(), "sleep 30".to_string()],
+                    ..PanelOptions::default()
+                },
+                workspace,
+            )
+            .expect("spawn agent panel");
+        (board, panel)
+    };
+    let panel = board.panel_mut(id).expect("agent panel");
+
+    panel.record_conversation_reading_position(&shown, Some((BlockId::new(4), 0.2)));
+    let first = panel.conversation_reading_position().expect("position off the tail");
+    assert_eq!(first.offset, 200);
+    panel.record_conversation_reading_position(&shown, Some((BlockId::new(4), 0.8)));
+    let moved = panel.conversation_reading_position().expect("position off the tail");
+    assert_eq!(
+        (moved.message, moved.before, moved.offset),
+        (first.message, first.before, 800)
+    );
+    panel.record_conversation_reading_position(&shown, Some((BlockId::new(9), 0.0)));
+    assert_ne!(
+        panel.conversation_reading_position().map(|position| position.message),
+        Some(first.message)
+    );
+    panel.record_conversation_reading_position(&shown, None);
+    assert_eq!(panel.conversation_reading_position(), None);
+    board.shutdown_terminal_panels();
+}
