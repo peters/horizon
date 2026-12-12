@@ -770,17 +770,7 @@
     {
       "id": 92,
       "body": {
-        "Agent": [
-          {
-            "Paragraph": [
-              {
-                "text": "Conversation interrupted - use /feedback if something went wrong",
-                "style": 4,
-                "link": null
-              }
-            ]
-          }
-        ]
+        "Divider": "Conversation interrupted"
       }
     },
     {

@@ -1,11 +1,11 @@
 //! A reply that streams many lines after one answer marker stays a
-//! conversation in `ConversationSource` while the reader input holds its
-//! marker.
+//! conversation in `ConversationSource`, also when its marker leaves the
+//! reader input.
 
 use std::time::{Duration, Instant};
 
-use super::super::{ConversationFallback, ConversationSource, ConversationWorker};
-use super::paging::step_update_and_settle;
+use super::super::{ConversationFallback, ConversationSource, ConversationWorker, PageRequestStatus};
+use super::paging::{feed_synthetic_claude_turns, settle, step_update_and_settle};
 use super::{feed_lines, make_mirror_terminal};
 use crate::panel::{PanelId, PanelKind};
 use crate::terminal::Terminal;
@@ -73,4 +73,164 @@ fn streamed_reply_of_1900_lines_after_one_marker_never_falls_back_to_terminal() 
         Vec::new(),
         "a reply inside the reader input must stay a conversation at every streamed update"
     );
+}
+
+const EARLIER_TURNS: usize = 30;
+const CUT_REPLY_LINES: usize = 2_600;
+
+struct CutReply {
+    worker: ConversationWorker,
+    terminal: Terminal,
+    source: ConversationSource,
+    clock: Instant,
+    marker_line: u64,
+}
+
+impl CutReply {
+    /// Streams short turns and then one reply that is longer than the reader
+    /// input. The panel must stay a conversation at each update.
+    fn stream(panel: u64) -> Self {
+        let worker = ConversationWorker::new();
+        let terminal = make_mirror_terminal(30, 120, 8_192);
+        let mut source = ConversationSource::new(PanelId(panel), PanelKind::Claude);
+        let mut clock = Instant::now();
+
+        feed_synthetic_claude_turns(&terminal, "cut", 0, EARLIER_TURNS);
+        terminal.feed_test_bytes(b"\r\n");
+        feed_lines(
+            &terminal,
+            &["❯ Describe every tide station", "", "● Station report follows."],
+        );
+        step_update_and_settle(&mut source, &terminal, &worker, &mut clock);
+        let marker_line = first_or_last_block_line(&source, false);
+
+        let mut cut = Self {
+            worker,
+            terminal,
+            source,
+            clock,
+            marker_line,
+        };
+        let mut fed = 0usize;
+        while fed < CUT_REPLY_LINES {
+            feed_reply_lines(&cut.terminal, fed, STREAM_STEP_LINES);
+            fed += STREAM_STEP_LINES;
+            cut.step();
+            assert_eq!(
+                cut.source.fallback_reason(),
+                None,
+                "the reply must stay a conversation after {fed} lines"
+            );
+        }
+        cut
+    }
+
+    fn step(&mut self) {
+        step_update_and_settle(&mut self.source, &self.terminal, &self.worker, &mut self.clock);
+    }
+
+    fn finish(self) {
+        assert!(self.worker.shutdown_and_wait(Duration::from_secs(2)));
+    }
+}
+
+fn first_or_last_block_line(source: &ConversationSource, first: bool) -> u64 {
+    let Some(document) = source.current() else {
+        panic!("the panel must show a conversation");
+    };
+    let block = if first {
+        document.blocks.first()
+    } else {
+        document.blocks.last()
+    };
+    block.map_or(u64::MAX, |block| block.id.line())
+}
+
+#[test]
+fn reply_longer_than_the_reader_input_stays_a_conversation_with_its_marker_id() {
+    let mut cut = CutReply::stream(8_233);
+
+    assert!(cut.source.reply_continues_from_above());
+    assert_eq!(
+        first_or_last_block_line(&cut.source, true),
+        cut.marker_line,
+        "the visible part keeps the id of the marker that left the reader input"
+    );
+    assert!(!cut.source.has_more_history_above());
+    assert_eq!(
+        cut.source.request_older_page(&cut.terminal, &cut.worker),
+        PageRequestStatus::NoMoreHistory,
+        "older history does not load while the reply continues from above"
+    );
+    assert_eq!(cut.source.older_page_count(), 0);
+    cut.finish();
+}
+
+#[test]
+fn older_history_loads_again_after_the_cut_reply_leaves_the_reader_input() {
+    let mut cut = CutReply::stream(8_234);
+    assert!(cut.source.reply_continues_from_above());
+
+    for batch in 0..11 {
+        feed_synthetic_claude_turns(&cut.terminal, "after", batch * 50, 50);
+        cut.step();
+        assert_eq!(cut.source.fallback_reason(), None);
+    }
+    assert!(!cut.source.reply_continues_from_above());
+    assert!(first_or_last_block_line(&cut.source, true) > cut.marker_line);
+    assert!(cut.source.has_more_history_above());
+    assert_eq!(
+        cut.source.request_older_page(&cut.terminal, &cut.worker),
+        PageRequestStatus::Scheduled
+    );
+    settle(&mut cut.source, &cut.worker);
+    assert_eq!(cut.source.older_page_count(), 1);
+    cut.finish();
+}
+
+#[test]
+fn clear_ends_the_continued_reply() {
+    let mut cut = CutReply::stream(8_235);
+    cut.terminal.feed_test_bytes(b"\r\n");
+    feed_lines(
+        &cut.terminal,
+        &[
+            " \x1b[38;5;209m▐▛███▛█\x1b[0m   Claude Code v2.1.99",
+            " \x1b[38;5;209m▝▜█████▛\x1b[0m  Opus 5.5 · Claude Max",
+            "",
+            "\x1b[38;5;250m❯ /clear\x1b[0m",
+            "",
+            "❯ Start a new report",
+            "",
+            "● The new report is empty.",
+        ],
+    );
+    cut.step();
+
+    assert_eq!(cut.source.fallback_reason(), None);
+    assert!(!cut.source.reply_continues_from_above());
+    assert!(first_or_last_block_line(&cut.source, true) > cut.marker_line);
+    cut.finish();
+}
+
+#[test]
+fn alternate_screen_ends_the_continued_reply() {
+    let mut cut = CutReply::stream(8_236);
+    cut.terminal.feed_test_bytes(b"\x1b[?1049hfull screen program");
+    cut.step();
+    assert_eq!(
+        cut.source.fallback_reason(),
+        Some(ConversationFallback::AlternateScreen)
+    );
+    assert!(!cut.source.reply_continues_from_above());
+
+    cut.terminal.feed_test_bytes(b"\x1b[?1049l");
+    feed_reply_lines(&cut.terminal, 9_000, STREAM_STEP_LINES);
+    cut.step();
+    assert!(
+        cut.source.fallback_reason().is_some(),
+        "lines with no marker are not an agent reply after the alternate screen"
+    );
+    assert!(!cut.source.reply_continues_from_above());
+    cut.finish();
 }

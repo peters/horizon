@@ -246,13 +246,33 @@ const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
 /// Returns the process spawn error when the platform handler cannot start.
 pub fn open_url(url: &str) -> std::io::Result<()> {
     let (program, args) = url_opener_invocation(url);
-    std::process::Command::new(program)
-        .args(args)
+    let mut command = std::process::Command::new(program);
+    command.args(args);
+    spawn_reaped(command).map(|_| ())
+}
+
+/// Starts `command` without input or output and collects its exit status on a
+/// thread, so the ended handler does not stay in the process table. Returns
+/// the process id of the handler.
+fn spawn_reaped(mut command: std::process::Command) -> std::io::Result<u32> {
+    let mut child = command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .spawn()
-        .map(|_| ())
+        .spawn()?;
+    let pid = child.id();
+    // The handler can stay alive as long as the program that it opens, so the
+    // wait must not run on the caller. If the thread cannot start, the handler
+    // still runs and only its exit status stays uncollected.
+    let reaper = std::thread::Builder::new()
+        .name("open-url-reaper".to_owned())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+    if let Err(error) = reaper {
+        tracing::warn!(%error, pid, "could not start the thread that collects the opener exit status");
+    }
+    Ok(pid)
 }
 
 fn url_opener_invocation(url: &str) -> (&'static str, Vec<&str>) {
@@ -267,7 +287,7 @@ fn url_opener_invocation(url: &str) -> (&'static str, Vec<&str>) {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{parse_lsof_cwd, url_opener_invocation};
+    use super::{parse_lsof_cwd, spawn_reaped, url_opener_invocation};
 
     #[test]
     fn url_opener_uses_the_platform_default_handler() {
@@ -278,6 +298,31 @@ mod tests {
         } else {
             assert_eq!(program, "xdg-open");
             assert_eq!(args, ["https://example.com"]);
+        }
+    }
+
+    /// `ps -p` fails for a process id that is not in the process table. An
+    /// ended child whose exit status nobody collected is still in the table.
+    fn in_process_table(pid: u32) -> bool {
+        std::process::Command::new("ps")
+            .args(["-p", &pid.to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    #[test]
+    fn ended_opener_leaves_the_process_table() {
+        let pid = spawn_reaped(std::process::Command::new("true")).expect("start the stand-in opener");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while in_process_table(pid) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the ended opener {pid} must leave the process table"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
 

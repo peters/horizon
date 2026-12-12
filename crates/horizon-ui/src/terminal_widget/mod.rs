@@ -2,6 +2,7 @@ mod clipboard_paste;
 mod grid_viewport;
 mod ime;
 mod input;
+mod keyboard_target;
 mod layout;
 mod open_target;
 mod pty_size;
@@ -93,6 +94,9 @@ pub struct TerminalView<'a> {
     conversation_pty_policy: ConversationPtyPolicy,
     /// Active canvas zoom for adaptive terminal text scaling; `None` keeps base 13 pt.
     canvas_zoom: Option<f32>,
+    /// Another input of this panel holds the keyboard. The agent keeps its
+    /// focus report, and the terminal takes no keys.
+    panel_input_has_focus: bool,
 }
 
 /// Candidate local file paths captured from a terminal `Event::Paste` on a
@@ -146,6 +150,7 @@ impl<'a> TerminalView<'a> {
             pointer_blocked: false,
             conversation_pty_policy: ConversationPtyPolicy::default(),
             canvas_zoom: None,
+            panel_input_has_focus: false,
         }
     }
 
@@ -176,6 +181,14 @@ impl<'a> TerminalView<'a> {
 
     pub const fn with_canvas_zoom(mut self, zoom: Option<f32>) -> Self {
         self.canvas_zoom = zoom;
+        self
+    }
+
+    /// Report the panel as focused to the agent while another input of the
+    /// same panel holds the keyboard, such as a composer docked under the
+    /// terminal. The terminal takes no keys in that state.
+    pub const fn with_panel_input_focus(mut self, panel_input_has_focus: bool) -> Self {
+        self.panel_input_has_focus = panel_input_has_focus;
         self
     }
 
@@ -219,12 +232,12 @@ impl<'a> TerminalView<'a> {
             interaction.body.surrender_focus();
         }
         let window_focused = ui.input(|input| input.viewport().focused.unwrap_or(true));
-        let other_widget_has_focus = ui
-            .memory(egui::Memory::focused)
-            .is_some_and(|focused| focused != interaction.body.id);
+        let other_widget_has_focus = keyboard_target::focus_is_outside_panel(ui, self.panel.id, interaction.body.id);
         let has_terminal_focus =
             window_focused && (interaction.body.has_focus() || (is_active_panel && !other_widget_has_focus));
-        self.panel.set_focused(has_terminal_focus);
+        let has_terminal_focus = has_terminal_focus && !self.panel_input_has_focus;
+        self.panel
+            .set_focused(has_terminal_focus || (window_focused && self.panel_input_has_focus));
 
         if interactive && has_terminal_focus {
             let target_id = egui::Id::unique(("native_image_paste_target", ui.ctx().viewport_id()));
@@ -402,9 +415,7 @@ impl<'a> TerminalView<'a> {
             kbd_response.surrender_focus();
         }
         let window_focused = ui.input(|input| input.viewport().focused.unwrap_or(true));
-        let other_widget_has_focus = ui
-            .memory(egui::Memory::focused)
-            .is_some_and(|focused| focused != kbd_id);
+        let other_widget_has_focus = keyboard_target::focus_is_outside_panel(ui, self.panel.id, kbd_id);
         let has_terminal_focus =
             window_focused && (kbd_response.has_focus() || (sync.is_active_panel && !other_widget_has_focus));
         // Report focus to the PTY once per frame from the combined panel focus state:

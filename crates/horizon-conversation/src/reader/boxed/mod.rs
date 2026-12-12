@@ -21,6 +21,7 @@ use crate::reader::permission::{extract_trailing_permission, strip_embedded_prom
 use crate::reader::raw::RawDocument;
 use crate::reader::stability::ReaderStability;
 use crate::reader::wrap::{WrapInfo, compute_wrap_info_with_min_width};
+use crate::reader::{OpenReply, ParseWindow};
 
 /// Maximum leading spaces before an `OpenCode`/Kilo Code inline tool or footer marker.
 const MAX_OPEN_CODE_MARGIN: usize = 5;
@@ -67,12 +68,14 @@ pub(crate) fn read_with_stability_with_min_width(
     kind: AgentKind,
     input: &TerminalLines,
     min_window_width: usize,
+    open_reply: Option<OpenReply>,
 ) -> (RawDocument, ReaderStability) {
     if input.lines.is_empty() {
         return (RawDocument::no_conversation_form(), ReaderStability::default());
     }
     let slice_start = input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
     let window_base = input.base_line.saturating_add(slice_start as u64);
+    let window = ParseWindow::new(window_base, open_reply);
     let borrowed_slice: &[TerminalLine] = &input.lines[slice_start..];
 
     let sidebar_col = if matches!(kind, AgentKind::OpenCode | AgentKind::KiloCode) {
@@ -105,9 +108,7 @@ pub(crate) fn read_with_stability_with_min_width(
         window_base,
         true,
         min_window_width,
-        |lines, colors, on_answer| {
-            parse_boxed_format(terminal_slice, lines, body_end, window_base, kind, colors, on_answer)
-        },
+        |lines, colors, on_answer| parse_boxed_format(terminal_slice, lines, body_end, window, kind, colors, on_answer),
     );
     let perm_start = trailing_permission.as_ref().map(|(s, _)| *s);
     if let Some((_, prompt)) = trailing_permission {
@@ -370,18 +371,20 @@ fn parse_boxed_format(
     terminal_slice: &[TerminalLine],
     plain_slice: &[String],
     body_end: usize,
-    window_base: u64,
+    window: ParseWindow,
     kind: AgentKind,
     colors: &LayoutColors,
     on_answer: Option<&mut dyn FnMut(AnswerLine)>,
 ) -> BoxedBodyOutput {
+    let window_base = window.base;
     let is_pi = kind == AgentKind::Pi;
     let skip_raw = on_answer.is_some();
     let (boxes, box_open_fence, trailing_box_start) =
         collect_boxes(terminal_slice, plain_slice, body_end, is_pi, skip_raw, &colors.wrap);
     // The whole reader input counts: a long reply keeps its one marker far
     // above the tail (CONV-06).
-    let has_marker = !boxes.is_empty()
+    let has_marker = window.open_reply.is_some()
+        || !boxes.is_empty()
         || (!is_pi
             && (0..body_end).any(|idx| {
                 is_open_code_footer(&plain_slice[idx]) || parse_open_code_inline_tool(&plain_slice[idx]).is_some()
@@ -400,6 +403,9 @@ fn parse_boxed_format(
     let live_status_idx = boxed_live_status_index(kind, plain_slice, &boxes, body_end, is_pi);
 
     let mut builder = TranscriptBuilder::new(window_base, colors, on_answer);
+    if let Some(open) = window.open_reply {
+        builder.continue_open_reply(open);
+    }
     let mut user_band_bg: Option<TerminalColor> = None;
     let mut idx = 0usize;
 

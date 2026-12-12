@@ -18,7 +18,7 @@ use super::{key_event, key_release, run_frame};
 use crate::test_egui::{DiscardTextures as _, with_theme};
 use crate::theme::ResolvedTheme;
 
-fn sample_catalog() -> SyncAgentModelCatalog {
+pub(super) fn sample_catalog() -> SyncAgentModelCatalog {
     SyncAgentModelCatalog {
         node_id: String::new(),
         kind: SyncPanelKind::Claude as i32,
@@ -94,11 +94,11 @@ fn click_at_in(pos: Pos2, viewport: [f32; 2]) -> RawInput {
     }
 }
 
-fn click_at(pos: Pos2) -> RawInput {
+pub(super) fn click_at(pos: Pos2) -> RawInput {
     click_at_in(pos, [720.0, 520.0])
 }
 
-fn press_key(key: Key) -> RawInput {
+pub(super) fn press_key(key: Key) -> RawInput {
     RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(720.0, 520.0))),
         events: vec![key_event(key, Modifiers::NONE), key_release(key, Modifiers::NONE)],
@@ -126,7 +126,7 @@ fn collect_shape_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
     }
 }
 
-fn run_at_offset(
+pub(super) fn run_at_offset(
     ctx: &egui::Context,
     input: RawInput,
     viewport: [f32; 2],
