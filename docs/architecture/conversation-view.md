@@ -49,6 +49,17 @@ key binding; you can bind a key in **Settings > Shortcuts**.
   change the text size of the focused Conversation panel without changing the
   terminal size or writing to the agent. Text size is local to the device and
   not sent over Device Sync.
+- The focused panel can cover a menu in its own layer and take a click
+  on a choice. The **Text size** menu uses the top layer for paint and
+  input (`CONV-104`). The menu keeps its right edge at the tool where
+  possible. The shared `place_popup` rule uses window coordinates and
+  keeps 8 points clear at each edge. It tries the full menu below the tool,
+  then above it.
+
+  If neither side has enough space, the menu uses the larger side.
+  The current choice starts in view. A wheel step over the menu scrolls
+  its contents even where the menu extends outside the panel.
+  The board stays in place.
 - When a person changes the view of an agent panel, that choice also becomes the
   remembered view for that agent kind in the settings store (one entry for each
   agent kind; an absent entry means Conversation).
@@ -1995,6 +2006,21 @@ The feature has three levels of checks. Each requirement in
    A cross-machine run proves the `conversation-v1` capability between Linux
    and macOS
    ([the 2026-12-08 cross-machine report](../testing/reports/2026-12-08-sync-conversation-cross-machine.md)).
+
+The **Text size** menu (`CONV-104`)
+
+- `text_size_menu_fits_below_then_above_with_window_margins` checks that
+  the full menu opens below the tool and moves above it near the bottom.
+- `text_size_menu_counts_wrapped_help_at_the_exact_fit_boundary` checks
+  that one point less than the full height changes the side.
+- `short_text_size_menu_scrolls_on_the_larger_side` checks that a short
+  menu shows the current choice and lets the person scroll to other choices.
+- `text_size_menu_gets_the_click_over_the_draft` checks that a click
+  selects a size and does not reach the field below it.
+- `wheel_in_the_text_size_menu_above_the_panel_does_not_pan_the_board`
+  checks that the list moves and the tool stays in place.
+- `CV-109` in [the conversation view procedure](../testing/procedures/conversation-view.md)
+  checks all three positions in the candidate window.
 
 Option text of the cards (`CONV-98`):
 

@@ -580,6 +580,45 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   then the **Text size** tool hides while **Cast** and **Details** stay and
   **150 %** stays applied. Hold `Ctrl` and turn the wheel over the conversation
   text: the canvas zooms and the text size of the panel stays unchanged.
+- **CV-109** Examine the **Text size** menu in a short Conversation panel.
+  1. Make the candidate window 600 points high.
+  2. Open a Conversation panel 520 points wide and 220 points high near
+     the top of the candidate window.
+  3. Type `Harbor` in the draft field.
+  4. Click **Text size** in the panel head.
+
+     Result: The full menu opens below the tool, in front of the panel.
+     The menu stays at least 8 points from each window edge.
+  5. Click the left end of the draft field outside the menu.
+
+     Result: The menu closes.
+  6. Click **Text size** again.
+
+     Result: The panel hides no part of the menu.
+  7. Click **90 %** where the row covers the draft field.
+
+     Result: The menu closes. The tool shows **90 %**. The draft
+     stays `Harbor`. The field gets no click.
+  8. Move the panel near the bottom of the candidate window.
+  9. Click **Text size**.
+
+     Result: The full menu opens above the tool.
+  10. Select **200 %**.
+  11. Move the panel until the tool is just below the middle of the window.
+  12. Click **Text size**.
+
+      Result: The full menu fits on neither side. The menu opens above
+      the tool and stops 8 points from the top edge. It shows **200 %**.
+  13. Scroll to the first choice.
+
+      Result: The menu shows **80 %**.
+  14. Scroll to the help text.
+
+      Result: Only the menu scrolls. The tool stays in place.
+  15. Press `Escape`.
+
+      Result: The menu closes. The tool still shows **200 %**.
+      The draft stays `Harbor`.
 - **CV-76** Do the checks of the session plan in the why strip:
   1. Start the candidate binary on an isolated desktop with a synthetic agent
      session.

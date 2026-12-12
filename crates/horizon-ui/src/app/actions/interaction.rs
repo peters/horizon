@@ -395,14 +395,19 @@ impl HorizonApp {
         #[cfg(not(target_os = "linux"))]
         let pointer_over_cast_controls = false;
         let page_owns_scroll = visible_workspace.is_none() && self.welcome_page_visible();
-        let pointer_in_canvas = pointer_position.is_some_and(|position| {
-            canvas_rect.contains(position)
-                && !pointer_over_cast_controls
-                && !(visible_workspace.is_none()
-                    && self
-                        .work_resume_overlay_rect(ctx)
-                        .is_some_and(|rect| rect.contains(position)))
-        });
+        let pointer_over_overlay = pointer_over_cast_controls
+            || pointer_position.is_some_and(|position| {
+                self.panel_render_caches
+                    .open_text_size_menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.contains_pointer(ctx, position))
+                    || (visible_workspace.is_none()
+                        && self
+                            .work_resume_overlay_rect(ctx)
+                            .is_some_and(|rect| rect.contains(position)))
+            });
+        let pointer_in_canvas =
+            !pointer_over_overlay && pointer_position.is_some_and(|position| canvas_rect.contains(position));
         let zoom_delta = canvas_zoom_delta(ctx, pointer_in_canvas && !page_owns_scroll);
         let space_drag_claimed =
             pointer_in_canvas && primary_down && space_down && space_drag_modifier_active(modifiers);
