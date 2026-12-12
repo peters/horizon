@@ -116,6 +116,7 @@ pub struct RawParagraph {
     spans: Vec<ParagraphSpan>,
     code_tokens: Vec<CodeToken>,
     list_indents: Vec<(usize, usize)>,
+    list_content_column: Option<usize>,
 }
 
 impl RawParagraph {
@@ -124,6 +125,7 @@ impl RawParagraph {
     pub fn plain(text: impl Into<String>) -> Self {
         let bounded = clamp_utf8(&text.into(), ReaderLimits::MAX_TEXT_BYTES).to_owned();
         Self {
+            list_content_column: list_marker_display_width(&bounded),
             text: bounded,
             prose_color: None,
             spans: Vec::new(),
@@ -185,6 +187,7 @@ impl RawParagraph {
             }
         });
         let mut para = Self {
+            list_content_column: list_marker_display_width(&full_text),
             text: full_text,
             prose_color: initial_prose,
             spans: Vec::new(),
@@ -324,31 +327,35 @@ impl RawParagraph {
         &self.code_tokens
     }
 
-    fn indented_marker(plain: &str) -> Option<(usize, &str)> {
-        let row = plain.strip_prefix("  ")?;
-        let body = row.trim_start_matches(' ');
-        let indent = row.len() - body.len();
-        if indent == 0 || !is_list_marker(body) {
+    /// Only override the paragraph boundary for an indented marker after
+    /// another item. A heading or an outdented row ends the active parent.
+    pub(super) fn list_boundary(&self, plain: &str) -> Option<bool> {
+        let text = plain.strip_prefix("   ")?.trim_start_matches(' ').trim_end();
+        if !is_list_marker(text)
+            || self.text.starts_with([CODE_MARK, QUOTE_BAR])
+            || self.text.len() + 1 + text.len() > ReaderLimits::MAX_TEXT_BYTES
+            || !self.text.rsplit('\n').next().is_some_and(is_list_marker)
+        {
             return None;
         }
-        Some((indent, body.trim_end()))
-    }
-
-    pub(super) fn continues_list(&self, plain: &str) -> bool {
-        let Some((_, text)) = Self::indented_marker(plain) else {
-            return false;
-        };
-        !self.text.starts_with([CODE_MARK, QUOTE_BAR])
-            && self.text.len() + 1 + text.len() <= ReaderLimits::MAX_TEXT_BYTES
-            && self.text.rsplit('\n').next().is_some_and(is_list_marker)
+        Some(self.list_content_column.is_none())
     }
 
     /// Keep terminal columns separate from the trimmed text used for styled
     /// spans and wrapping. Only a complete, separate list row has a column.
     pub(crate) fn record_list_indent(&mut self, plain: &str) {
-        let Some((indent, text)) = Self::indented_marker(plain) else {
+        let body = plain.trim_start_matches(' ');
+        let indent = (plain.len() - body.len()).saturating_sub(2);
+        let Some(width) = list_marker_display_width(body) else {
+            if self
+                .list_content_column
+                .is_some_and(|column| indent < column || is_heading(body))
+            {
+                self.list_content_column = None;
+            }
             return;
         };
+        let text = body.trim_end();
         let Some(prefix) = self.text.strip_suffix(text) else {
             return;
         };
@@ -359,7 +366,7 @@ impl RawParagraph {
             return;
         }
         let painted = text.starts_with(['☑', '☐']);
-        if painted && !prefix.trim_end().rsplit('\n').next().is_some_and(is_list_marker) {
+        if painted && (indent == 0 || !prefix.trim_end().rsplit('\n').next().is_some_and(is_list_marker)) {
             return;
         }
         if !prefix.is_empty() && !prefix.ends_with('\n') {
@@ -370,7 +377,10 @@ impl RawParagraph {
             }
             self.text.replace_range(start - 1..start, "\n");
         }
-        self.list_indents.push((start, indent));
+        self.list_content_column = Some(indent + width);
+        if indent > 0 {
+            self.list_indents.push((start, indent));
+        }
     }
 
     pub(crate) fn list_indent(&self, line_start: usize) -> usize {
@@ -640,6 +650,11 @@ fn find_double_star(chars: &[char], from: usize) -> Option<usize> {
         return None;
     }
     (from..chars.len() - 1).find(|&idx| chars[idx] == '*' && chars[idx + 1] == '*')
+}
+
+fn is_heading(text: &str) -> bool {
+    let title = text.trim_start_matches('#');
+    (1..=6).contains(&(text.len() - title.len())) && (title.is_empty() || title.starts_with([' ', '\t']))
 }
 
 fn is_list_marker(text: &str) -> bool {

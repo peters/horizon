@@ -699,8 +699,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   The checked task is under the first numbered item. The last sentence
   is outside the list. Use **Find** for
   `Pears` and copy the item text. Check the match and the clipboard.
-  Narrow the panel. A wrapped row stays in its item. Repeat on the
-  paired away panel. Do the check with Claude Code and Codex.
+  Narrow the panel. A wrapped row stays in its item. In a separate
+  reply, put `## Next` on a line directly after `1. Pack`. Indent a
+  new Fruit, Apples and Bread list below the heading. Fruit and
+  Bread must start a new outer list. Only Apples sits inside Fruit.
+  The heading text may stay with Pack. Repeat on the paired away
+  panel. Do the check with Claude Code and Codex.
 - **CV-82** Open the conversation gallery at view width 936 points in dark and
   light themes and scroll to the emphasis block. Result: emphasised prose words,
   bold emphasised words, emphasised links, and emphasised words in headings,

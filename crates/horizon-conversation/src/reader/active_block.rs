@@ -270,13 +270,12 @@ impl ActiveBlock {
         else {
             return None;
         };
-        // A blank line can separate two items in one list. Keep the parent
-        // column only when an indented marker follows another list row.
-        if *new_para
-            && let Some(last) = paragraphs.last()
-            && last.continues_list(plain)
+        // A blank row can separate two items. A hard interruption must
+        // also win when prose folding joined it to the preceding item.
+        if let Some(last) = paragraphs.last()
+            && let Some(start_new) = last.list_boundary(plain)
         {
-            *new_para = false;
+            *new_para = start_new;
         }
         self.prose_position()
     }

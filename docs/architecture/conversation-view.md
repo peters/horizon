@@ -527,9 +527,15 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   The first marker sets the outer level. A move of at least two spaces
   to the right opens one level, even when the marker changes from a
   number to a bullet or a task. A blank row before an indented marker
-  keeps the list open if the last line was a list item. A program can
-  draw a task as `☑` or `☐` without a bullet. Treat that box as a task
-  only on an indented row after a list item. A box alone stays text.
+  keeps the list open if the last line was a list item.
+  A heading with one to six leading hashes or a hard prose row to
+  the left of the item text ends this relationship. The next indented
+  marker starts its own list. The reader keeps the existing prose
+  joining rule, so the heading can still appear as literal text in
+  the previous item. A continuation at the item text column can keep
+  the parent. A program can draw a task as `☑` or `☐` without a bullet.
+  Treat that box as a task only on an indented row after a list item.
+  A box alone stays text.
   One space keeps the current level.
   A move to the left returns to the nearest earlier column at or to the
   left of the marker. A marker to the left of the first column sets a

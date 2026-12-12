@@ -86,7 +86,9 @@ workstation. The receiver examines the block again.
   at that level within the existing item and text limits. The marker
   cannot change a wrapped row into a list or add a link or an embed.
   A blank line can join list items only when the next marker is
-  indented. A checkbox without a bullet needs a preceding item.
+  indented. A heading or a hard prose row left of the item text
+  prevents the next group from inheriting that item as its parent.
+  A checkbox without a bullet needs a preceding item.
 - **An embed names only a panel file.** An asset reference is an opaque value
   for the panel file path. It is never a URL. Embed discovery in
   `horizon_conversation::embeds` runs only on structured sources (attached file

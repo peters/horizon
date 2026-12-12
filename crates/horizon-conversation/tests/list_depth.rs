@@ -398,3 +398,64 @@ fn a_status_box_outside_a_list_stays_text_and_a_wrapped_marker_stays_in_its_task
         );
     }
 }
+
+#[test]
+fn headings_and_dedented_prose_end_a_list_before_an_indented_group() {
+    for reader in READERS {
+        for heading in ["## Next", " ## Next", "  ## Next", "     ## Next"] {
+            let rows = [
+                "  1. Pack",
+                heading,
+                "      • Fruit",
+                "        • Apples",
+                "      • Bread",
+            ];
+            assert_eq!(
+                outline(&reply(reader, &rows)),
+                [(0, "Pack ## Next"), (0, "Fruit"), (1, "Apples"), (0, "Bread")],
+                "{heading:?}"
+            );
+        }
+        let rows = [
+            "  - Stock",
+            "    - Count",
+            "    Another group.",
+            "",
+            "      - Flour",
+            "        - Rye",
+            "      - Milk",
+        ];
+        assert_eq!(
+            outline(&reply(reader, &rows)),
+            [
+                (0, "Stock"),
+                (1, "Count Another group."),
+                (0, "Flour"),
+                (1, "Rye"),
+                (0, "Milk")
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_hanging_continuation_keeps_the_parent_for_its_child_items() {
+    for reader in READERS {
+        let rows = [
+            "  1. Pack",
+            "     Verify these supplies:",
+            "      • Apples",
+            "      • Pears",
+            "  2. Bring",
+        ];
+        assert_eq!(
+            outline(&reply(reader, &rows)),
+            [
+                (0, "Pack Verify these supplies:"),
+                (1, "Apples"),
+                (1, "Pears"),
+                (0, "Bring")
+            ]
+        );
+    }
+}
