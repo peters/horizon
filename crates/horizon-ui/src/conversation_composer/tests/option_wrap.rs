@@ -104,14 +104,14 @@ fn assert_whole_and_inside(text: &PaintedText, width: f32) {
     );
 }
 
-fn long_scope_prompt() -> PermissionPrompt {
+pub(super) fn long_scope_prompt() -> PermissionPrompt {
     let mut prompt = sample_command_prompt();
     prompt.options[1].label = PERSISTENT_SCOPE.to_owned();
     prompt.options[2].label = LONG_REFUSAL.to_owned();
     prompt
 }
 
-fn long_question() -> Question {
+pub(super) fn long_question() -> Question {
     let option = |label: &str, description: &str| QuestionOption {
         label: label.to_owned(),
         description: Some(description.to_owned()),

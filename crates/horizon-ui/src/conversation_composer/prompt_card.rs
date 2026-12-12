@@ -18,6 +18,10 @@ use horizon_conversation::{
 };
 use horizon_core::{CardNoticeTone, plan_permission_option_bytes};
 
+use super::card_space::{
+    CardFrame, CardMeasure, keep_selected_choice_in_view, least_choice_height, show_card_body, show_card_choices,
+    show_card_note,
+};
 use super::prompt_plan::show_prompt_plan_box;
 use crate::mono_text::paint_mono_galley;
 use crate::theme;
@@ -38,16 +42,19 @@ const PROMPT_KEY_CHIP_HEIGHT: f32 = 16.0;
 const PROMPT_KEY_GAP: f32 = 8.0;
 const MAX_CODE_BOX_HEIGHT: f32 = 180.0;
 
-/// Render the permission or approval prompt card above the composer.
+/// Render the permission or approval prompt card above the composer. The
+/// title, the buttons and the note keep their height. The body and the
+/// choices scroll inside the heights of `card`.
 pub(super) fn show_permission_card(
     ui: &mut Ui,
-    id_salt: &str,
+    card: CardFrame<'_>,
     prompt: &PermissionPrompt,
     enabled: bool,
     option_keys_disabled: bool,
     card_notice: Option<(&str, CardNoticeTone)>,
     actions: &mut Vec<ComposerAction>,
-) {
+) -> CardMeasure {
+    let mut measure = CardMeasure::default();
     let is_overlay = prompt.kind == PermissionPromptKind::AgentOverlay;
     let yellow = theme::PALETTE_YELLOW();
     let frame = if is_overlay {
@@ -64,16 +71,14 @@ pub(super) fn show_permission_card(
             .inner_margin(Margin::symmetric(12, 10))
     };
 
-    frame.show(ui, |ui| {
+    let card = frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 8.0;
 
         show_prompt_header(ui, prompt, yellow);
 
         if is_overlay {
-            if let Some((notice_text, tone)) = card_notice {
-                paint_card_notice(ui, notice_text, tone);
-            }
+            show_card_note(ui, &mut measure, card_notice, 12.0);
             let row_width = prompt_button_row_width(ui);
             if show_prompt_button(ui, "Open terminal view", None, false, true, row_width) {
                 actions.push(ComposerAction::SwitchToTerminal);
@@ -81,38 +86,16 @@ pub(super) fn show_permission_card(
             return;
         }
 
-        if let Some(environment) = prompt.environment.as_deref().filter(|e| !e.trim().is_empty()) {
-            show_prompt_environment(ui, environment);
-        }
-
-        if prompt.fields.is_empty() {
-            if let Some(code) = &prompt.code {
-                if prompt.kind == PermissionPromptKind::Plan {
-                    show_prompt_plan_box(ui, id_salt, code, actions);
-                } else {
-                    show_prompt_code_box(ui, id_salt, code, actions);
-                }
-            }
-
-            if let Some(description) = prompt.description.as_deref().filter(|d| !d.trim().is_empty()) {
-                show_prompt_description(ui, description);
-            }
-        } else {
-            if let Some(description) = prompt.description.as_deref().filter(|d| !d.trim().is_empty()) {
-                ui.label(
-                    RichText::new(escape_untrusted_display_text(description))
-                        .size(12.0)
-                        .color(theme::FG_SOFT()),
-                );
-            }
-            show_prompt_fields(ui, &prompt.fields);
+        if prompt_has_body(prompt) {
+            measure.body = show_card_body(ui, card, |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                show_prompt_body(ui, card.id_salt, prompt, actions);
+            });
         }
 
         let form = PermissionPromptForm::from_prompt(prompt);
         if form == PermissionPromptForm::Unknown {
-            if let Some((notice_text, tone)) = card_notice {
-                paint_card_notice(ui, notice_text, tone);
-            }
+            show_card_note(ui, &mut measure, card_notice, 12.0);
             let row_width = prompt_button_row_width(ui);
             if show_prompt_button(ui, "Open terminal view", None, true, true, row_width) {
                 actions.push(ComposerAction::SwitchToTerminal);
@@ -120,33 +103,76 @@ pub(super) fn show_permission_card(
             return;
         }
 
-        let row_width = prompt_button_row_width(ui);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-            for (index, opt) in prompt.options.iter().enumerate() {
-                let label = escape_untrusted_display_text(&opt.label);
-                let key = (!option_keys_disabled && !opt.key.is_empty()).then_some(opt.key.as_str());
-                let is_default = opt.is_default || prompt.default_option == Some(index);
-                let option_enabled = enabled && plan_permission_option_bytes(form, Some(prompt), index).is_some();
-                if show_prompt_button(ui, &label, key, is_default, option_enabled, row_width) {
-                    actions.push(ComposerAction::AnswerPermission { option: index });
+        let selected = prompt
+            .options
+            .iter()
+            .position(|opt| opt.is_default)
+            .or(prompt.default_option);
+        let mut choice_rects = Vec::with_capacity(prompt.options.len());
+        measure.choices = show_card_choices(ui, card, |ui| {
+            let row_width = prompt_button_row_width(ui);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+                for (index, opt) in prompt.options.iter().enumerate() {
+                    let label = escape_untrusted_display_text(&opt.label);
+                    let key = (!option_keys_disabled && !opt.key.is_empty()).then_some(opt.key.as_str());
+                    let is_default = opt.is_default || prompt.default_option == Some(index);
+                    let option_enabled = enabled && plan_permission_option_bytes(form, Some(prompt), index).is_some();
+                    let (clicked, rect) = show_prompt_button_at(ui, &label, key, is_default, option_enabled, row_width);
+                    if clicked {
+                        actions.push(ComposerAction::AnswerPermission { option: index });
+                    }
+                    if selected == Some(index) {
+                        keep_selected_choice_in_view(ui, card, selected, rect, &choice_rects);
+                    }
+                    choice_rects.push(rect);
                 }
-            }
+            });
         });
+        measure.choice_least = least_choice_height(&choice_rects, selected);
+        measure.selected = selected;
+        measure.choice_rects = choice_rects;
 
-        if let Some((notice_text, tone)) = card_notice {
-            paint_card_notice(ui, notice_text, tone);
-        }
+        show_card_note(ui, &mut measure, card_notice, 12.0);
     });
+    measure.height = card.response.rect.height();
+    measure
 }
 
-fn paint_card_notice(ui: &mut Ui, text: &str, tone: CardNoticeTone) {
-    let (size, color) = match tone {
-        CardNoticeTone::Subtle => (11.5, theme::FG_DIM()),
-        CardNoticeTone::Body => (12.0, theme::FG_SOFT()),
-        CardNoticeTone::Warning => (11.5, theme::PALETTE_YELLOW()),
-    };
-    ui.label(RichText::new(text).size(size).color(color));
+fn prompt_has_body(prompt: &PermissionPrompt) -> bool {
+    let filled = |text: &Option<String>| text.as_deref().is_some_and(|text| !text.trim().is_empty());
+    filled(&prompt.environment) || filled(&prompt.description) || !prompt.fields.is_empty() || prompt.code.is_some()
+}
+
+/// The card body: the environment, the command preview or the fields, and
+/// the description.
+fn show_prompt_body(ui: &mut Ui, id_salt: &str, prompt: &PermissionPrompt, actions: &mut Vec<ComposerAction>) {
+    if let Some(environment) = prompt.environment.as_deref().filter(|e| !e.trim().is_empty()) {
+        show_prompt_environment(ui, environment);
+    }
+
+    if prompt.fields.is_empty() {
+        if let Some(code) = &prompt.code {
+            if prompt.kind == PermissionPromptKind::Plan {
+                show_prompt_plan_box(ui, id_salt, code, actions);
+            } else {
+                show_prompt_code_box(ui, id_salt, code, actions);
+            }
+        }
+
+        if let Some(description) = prompt.description.as_deref().filter(|d| !d.trim().is_empty()) {
+            show_prompt_description(ui, description);
+        }
+    } else {
+        if let Some(description) = prompt.description.as_deref().filter(|d| !d.trim().is_empty()) {
+            ui.label(
+                RichText::new(escape_untrusted_display_text(description))
+                    .size(12.0)
+                    .color(theme::FG_SOFT()),
+            );
+        }
+        show_prompt_fields(ui, &prompt.fields);
+    }
 }
 
 /// Match a pressed key against the active permission prompt's own option keys
@@ -254,7 +280,9 @@ fn show_prompt_header(ui: &mut Ui, prompt: &PermissionPrompt, yellow: Color32) {
         PermissionPromptKind::Unknown => "Unrecognized prompt",
     };
 
-    ui.horizontal_wrapped(|ui| {
+    // The title stays on one line. A title that is too long ends with an
+    // ellipsis, and the pointer shows the full title.
+    ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
         if !is_overlay {
             let (mark_rect, _) = ui.allocate_exact_size(vec2(12.0, 14.0), Sense::hover());
@@ -268,7 +296,7 @@ fn show_prompt_header(ui: &mut Ui, prompt: &PermissionPrompt, yellow: Color32) {
             badge.to_owned(),
             typeface::format(&FontId::proportional(12.5), badge_color, Weight::Semibold),
         );
-        ui.label(badge_job);
+        ui.add(egui::Label::new(badge_job).truncate());
 
         let title = escape_untrusted_display_text(&prompt.title);
         let subtitle = match prompt.target.as_deref().filter(|t| !t.is_empty()) {
@@ -283,7 +311,7 @@ fn show_prompt_header(ui: &mut Ui, prompt: &PermissionPrompt, yellow: Color32) {
             None => title,
         };
         if !subtitle.is_empty() && !subtitle.eq_ignore_ascii_case(badge) {
-            ui.label(RichText::new(subtitle).size(12.5).color(theme::FG_SOFT()));
+            ui.add(egui::Label::new(RichText::new(subtitle).size(12.5).color(theme::FG_SOFT())).truncate());
         }
     });
 }
@@ -535,6 +563,18 @@ pub(super) fn show_prompt_button(
     enabled: bool,
     row_width: f32,
 ) -> bool {
+    show_prompt_button_at(ui, label, key_hint, primary, enabled, row_width).0
+}
+
+/// Show one option and return its click and its rectangle.
+fn show_prompt_button_at(
+    ui: &mut Ui,
+    label: &str,
+    key_hint: Option<&str>,
+    primary: bool,
+    enabled: bool,
+    row_width: f32,
+) -> (bool, Rect) {
     let fg = if !enabled {
         theme::FG_DIM()
     } else if primary {
@@ -608,7 +648,7 @@ pub(super) fn show_prompt_button(
 
     // Primary pointer clicks only: keyboard Enter or Space on a focused card
     // button must never activate a permission option.
-    enabled && response.clicked_by(PointerButton::Primary)
+    (enabled && response.clicked_by(PointerButton::Primary), rect)
 }
 
 fn paint_needs_mark(painter: &egui::Painter, center: Pos2, yellow: Color32) {

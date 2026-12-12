@@ -11,10 +11,11 @@
 //! 4. the card body, down to one line (it scrolls inside);
 //! 5. the card choices, which then scroll as one list.
 //!
-//! If the body is smaller than the smallest sizes of all parts together, the
-//! choices list keeps one choice while the card body gives up its last
-//! line. Only then the choices list becomes smaller than one
-//! choice, so that the action row stays inside the panel.
+//! If an open card and the composer do not fit together in their smallest
+//! sizes, the card has the body alone and the composer is not shown. The
+//! card body then becomes one line. If that is still too high, the choices
+//! list keeps one choice while the card body gives up its last line, and only
+//! then the choices list becomes smaller than one choice.
 
 /// A part that can become smaller: the height that it asks for and the
 /// smallest height that the space order gives it.
@@ -89,6 +90,9 @@ pub struct SpaceDemand {
     /// The card choices: all choices together, and one choice as the smallest
     /// list.
     pub choices: Flex,
+    /// Height of the fixed parts when the open card has the body alone: the
+    /// margins, the card frame and the card title. `None` without a card.
+    pub card_alone: Option<f32>,
 }
 
 /// Heights that the space order gives to each part.
@@ -108,6 +112,8 @@ pub struct SpacePlan {
     pub choices: f32,
     /// The choices list is smaller than its content and scrolls.
     pub choices_scroll: bool,
+    /// The open card has the body alone: the composer is not shown.
+    pub card_owns_body: bool,
 }
 
 fn non_negative(value: f32) -> f32 {
@@ -145,7 +151,13 @@ pub fn plan_space(demand: SpaceDemand) -> SpacePlan {
         card_body: card_body.want,
         choices: choices.want,
         choices_scroll: false,
+        card_owns_body: false,
     };
+    if let Some(alone) = demand.card_alone
+        && fixed + draft.least + card_body.least + choices.least > body
+    {
+        return plan_card_alone(body, non_negative(alone), card_body, choices);
+    }
     let wanted = fixed + plan.tray + plan.draft + plan.card_body + plan.choices;
     if wanted <= body {
         plan.transcript = body - wanted;
@@ -174,18 +186,38 @@ pub fn plan_space(demand: SpaceDemand) -> SpacePlan {
         deficit -= tray_line;
     }
     if deficit > 0.0 {
-        (plan.card_body, deficit) = Flex::shrink(plan.card_body, card_body.least, deficit);
-    }
-    if deficit > 0.0 {
-        (plan.choices, deficit) = Flex::shrink(plan.choices, choices.least, deficit);
-    }
-    if deficit > 0.0 {
-        (plan.card_body, deficit) = Flex::shrink(plan.card_body, 0.0, deficit);
-    }
-    if deficit > 0.0 {
-        (plan.choices, deficit) = Flex::shrink(plan.choices, 0.0, deficit);
+        (plan.card_body, plan.choices, deficit) = shrink_card(card_body, choices, deficit);
     }
     plan.transcript = (-deficit).max(0.0);
     plan.choices_scroll = plan.choices < choices.want;
     plan
+}
+
+/// The card parts after they give up `deficit`: the card body down to one
+/// line, the choices down to one choice, the last line of the card body, and
+/// then the choices below one choice. Returns the two heights and the deficit
+/// that remains.
+fn shrink_card(card_body: Flex, choices: Flex, deficit: f32) -> (f32, f32, f32) {
+    let (body, deficit) = Flex::shrink(card_body.want, card_body.least, deficit.max(0.0));
+    let (list, deficit) = Flex::shrink(choices.want, choices.least, deficit);
+    let (body, deficit) = Flex::shrink(body, 0.0, deficit);
+    let (list, deficit) = Flex::shrink(list, 0.0, deficit);
+    (body, list, deficit)
+}
+
+/// The plan of a card that has the body alone. The composer has no height:
+/// no tray, no draft field and no action row.
+fn plan_card_alone(body: f32, fixed: f32, card_body: Flex, choices: Flex) -> SpacePlan {
+    let wanted = fixed + card_body.want + choices.want;
+    let (body_height, list, _) = shrink_card(card_body, choices, wanted - body);
+    SpacePlan {
+        transcript: (body - wanted).max(0.0),
+        tray_mode: TrayMode::Empty,
+        tray: 0.0,
+        draft: 0.0,
+        card_body: body_height,
+        choices: list,
+        choices_scroll: list < choices.want,
+        card_owns_body: true,
+    }
 }
