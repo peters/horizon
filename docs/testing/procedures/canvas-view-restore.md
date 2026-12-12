@@ -133,7 +133,7 @@ tasks on an isolated desktop, for example
    HORIZON_HOME="$T/tidy" "$CANDIDATE" --config "$T/tidy/board.yaml" --new-session
    ```
 
-   Result: The window shows the workspace **Notes**.
+   Result: The main window opens maximized on the active workspace.
 
 2. Click **Review** in the sidebar, wait for the view to stop, and close the
    window.

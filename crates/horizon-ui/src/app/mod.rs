@@ -385,6 +385,7 @@ pub struct HorizonApp {
     initial_pan_done: bool,
     view_restore: view_restore::ViewRestoreState,
     root_viewport_stabilizer: Option<root_viewport::RootViewportStabilizer>,
+    macos_zoom: Option<(Rect, bool)>,
     file_hover_positions: HashMap<ViewportId, Pos2>,
     file_drop_highlight: Option<file_drop::FileDropHighlight>,
     ssh_upload_flow: Option<ssh_upload::SshUploadFlow>,
@@ -506,7 +507,7 @@ impl HorizonApp {
         }
 
         let block_root_interaction = self.root_viewport_stabilization_blocks_interaction();
-        let root_viewport_is_stable = self.poll_root_viewport_stabilizer(ctx);
+        let viewport = self.poll_root_viewport_stabilizer(ctx);
         if block_root_interaction {
             self.suppress_root_viewport_interaction(ctx);
         }
@@ -524,7 +525,12 @@ impl HorizonApp {
         self.apply_pending_workspace_changes();
         // The restored board must be normalized and include queued changes
         // before its one-shot layout and initial viewport are finalized.
-        if root_viewport_is_stable {
+        if viewport == root_viewport::RootViewport::MaximizedLaunch
+            && self.startup_workspace_organization_pending
+            && self.sync.is_local_board_mode()
+        {
+            self.tidy_maximized_startup(ctx);
+        } else if viewport != root_viewport::RootViewport::Waiting {
             let organization_was_requested = self.startup_workspace_organization_pending;
             let view_before_organization = self.canvas_view;
             let aligned_leftmost_workspace = self.apply_startup_workspace_organization(ctx);
@@ -574,8 +580,11 @@ impl eframe::App for HorizonApp {
         self.logic_pass(ctx);
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let start = crate::desktop_profile::begin_ui();
+        if cfg!(target_os = "macos") {
+            self.observe_macos_zoom(ui.ctx(), frame);
+        }
         self.panel_render_caches.conversation_frame_index =
             self.panel_render_caches.conversation_frame_index.saturating_add(1);
         for state in self.panel_render_caches.device_ui_state.values_mut() {

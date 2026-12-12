@@ -93,24 +93,15 @@ pub(super) fn render_general(ui: &mut Ui, config: &mut Config, view: GeneralView
             });
         }
         _ => {
-            changed |= render_window_card(
-                ui,
-                &mut config.window,
-                &mut config.features.when_window_closes,
-                view.cannot_hide_window,
-            );
+            changed |= render_window_card(ui, config, view.cannot_hide_window);
         }
     });
 
     changed
 }
 
-fn render_window_card(
-    ui: &mut Ui,
-    window: &mut horizon_core::WindowConfig,
-    when_window_closes: &mut WindowCloseSetting,
-    cannot_hide_window: bool,
-) -> bool {
+fn render_window_card(ui: &mut Ui, config: &mut Config, cannot_hide_window: bool) -> bool {
+    let window = &mut config.window;
     let mut changed = false;
     let close_options = WindowCloseSetting::VALUES.map(|setting| SegmentOption {
         value: setting,
@@ -120,8 +111,37 @@ fn render_window_card(
     widgets::card(ui, "WINDOW", None, |ui, scope| {
         scope.setting_row(
             ui,
+            "When the window is closed",
+            "Ask shows a question while a local program runs. Keep Horizon running hides the window, and \
+             starting Horizon again shows it. Quit Horizon ends all local programs.",
+            cannot_hide_window.then_some(CANNOT_HIDE),
+            330.0,
+            |ui| {
+                changed |= widgets::segmented_choice(
+                    ui,
+                    "settings_window_close",
+                    &mut config.features.when_window_closes,
+                    &close_options,
+                );
+            },
+        );
+
+        scope.setting_row(
+            ui,
+            "Start maximized",
+            "Open the main window maximized on the next launch. Choose automatic layout in Workspaces.",
+            None,
+            40.0,
+            |ui| {
+                changed |=
+                    widgets::toggle_switch(ui, &mut config.features.start_maximized, "Start maximized").changed();
+            },
+        );
+
+        scope.setting_row(
+            ui,
             "Size on launch",
-            "Width and height of a new window.",
+            "Normal size for a new session. Saved sessions keep their own size.",
             None,
             190.0,
             |ui| {
@@ -153,7 +173,7 @@ fn render_window_card(
         scope.setting_row(
             ui,
             "Position on launch",
-            "Leave empty to let the system place the window.",
+            "Normal position for a new session. Leave empty for automatic placement.",
             None,
             230.0,
             |ui| {
@@ -165,18 +185,6 @@ fn render_window_card(
                     ui.label(RichText::new("Y").size(12.0).color(theme::FG_SOFT()));
                     changed |= optional_f32_drag(ui, "window_y", &mut window.y, "px");
                 });
-            },
-        );
-
-        scope.setting_row(
-            ui,
-            "When the window is closed",
-            "Ask shows a question while a local program runs. Keep Horizon running hides the window, and \
-             starting Horizon again shows it. Quit Horizon ends all local programs.",
-            cannot_hide_window.then_some(CANNOT_HIDE),
-            330.0,
-            |ui| {
-                changed |= widgets::segmented_choice(ui, "settings_window_close", when_window_closes, &close_options);
             },
         );
     });
@@ -193,9 +201,8 @@ pub(super) fn render_workspaces(ui: &mut Ui, config: &mut Config) -> bool {
                 scope.setting_row(
                     ui,
                     "Organize workspaces on session load",
-                    "Arrange the panels of each workspace with its layout (Grid when placed by hand) and line the \
-                     workspaces up in sidebar order whenever a session loads, including at startup. Ctrl+Shift+A does \
-                     the same at any time. Detached workspaces are unchanged.",
+                    "Run Tidy Workspaces (Ctrl+Shift+A by default) after the window settles. A maximized start \
+                     shows the active workspace. Only local workspaces in the main window move.",
                     None,
                     40.0,
                     |ui| {

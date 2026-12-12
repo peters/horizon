@@ -60,6 +60,12 @@ impl HorizonApp {
             startup,
             observed_keyboard_inputs,
         );
+        // eframe creates the root hidden. X11 can ignore the builder request until
+        // the first frame maps the window, before it processes viewport commands.
+        #[cfg(target_os = "linux")]
+        if config.features.start_maximized {
+            cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        }
         app.notifications.use_desktop_sink();
         app
     }
@@ -72,7 +78,7 @@ impl HorizonApp {
         startup: StartupDecision,
         observed_keyboard_inputs: input::ObservedKeyboardInputs,
     ) -> Self {
-        Self::new_after_restart(
+        let mut app = Self::new_after_restart(
             egui_ctx,
             config,
             config_path,
@@ -80,7 +86,11 @@ impl HorizonApp {
             startup,
             observed_keyboard_inputs,
             Vec::new(),
-        )
+        );
+        if config.features.start_maximized && app.startup_chooser.is_none() {
+            app.wait_for_maximized_viewport();
+        }
+        app
     }
 
     /// Like [`Self::new_with_egui_context`], for a windowless home that starts
@@ -232,7 +242,7 @@ impl HorizonApp {
             startup_workspace_organization_pending: false,
             startup_selection_restored: false,
             initial_pan_done: false, view_restore: super::view_restore::ViewRestoreState::default(),
-            root_viewport_stabilizer: None,
+            root_viewport_stabilizer: None, macos_zoom: None,
             file_hover_positions: HashMap::new(),
             file_drop_highlight: None,
             ssh_upload_flow: None,

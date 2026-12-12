@@ -235,6 +235,16 @@ workspace and puts the workspace frames in one row with an even gap. This
 requires **Full access**. The home publishes the positions to its devices.
 The shortcut on the local board arranges the local workspaces.
 
+On Linux and macOS, the main window starts maximized by default. After the
+window size is stable, Horizon runs **Tidy Workspaces** once on the local
+board and shows the active workspace. A session load leaves detached
+workspaces and the home board unchanged.
+
+In **Settings** on **This device**, select **General → Window → Start
+maximized** to change the next launch. Select **Workspaces → Organize
+workspaces on session load** to change the automatic layout. Both switches
+default to on. Select **Save** to keep the changes.
+
 ## Manage a running home
 
 Run these commands on the home machine (or over SSH to a headless home):

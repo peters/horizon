@@ -135,7 +135,7 @@ fn main() -> eframe::Result {
 
     desktop_profile::checkpoint(&mut checkpoint, "prepare_session");
     let window = startup_window_config(&startup, &config.window);
-    let options = native_window_options(&window);
+    let options = native_window_options(&window, config.features.start_maximized);
 
     let observed_keyboard_inputs = input::ObservedKeyboardInputs::default();
     let app_keyboard_inputs = observed_keyboard_inputs.clone();
@@ -165,7 +165,7 @@ fn main() -> eframe::Result {
     )
 }
 
-fn native_window_options(window: &WindowConfig) -> eframe::NativeOptions {
+fn native_window_options(window: &WindowConfig, start_maximized: bool) -> eframe::NativeOptions {
     // Clamp to reasonable bounds so we don't open larger than the screen.
     let width = window.width.clamp(800.0, 7680.0);
     let height = window.height.clamp(600.0, 4320.0);
@@ -175,6 +175,7 @@ fn native_window_options(window: &WindowConfig) -> eframe::NativeOptions {
         .with_decorations(true)
         .with_transparent(false)
         .with_inner_size([width, height])
+        .with_maximized(start_maximized)
         .with_min_inner_size([800.0, 600.0])
         .with_resizable(true);
 
@@ -919,6 +920,24 @@ mod tests {
     use horizon_core::{SessionSummary, StartupChooser, StartupPromptReason};
 
     use super::{BrowserMcpMode, parse_browser_mcp_args, startup_chooser_window_config, summarize_adapter, wgpu};
+
+    #[test]
+    fn native_launch_keeps_normal_geometry_for_both_window_modes() {
+        let window = horizon_core::WindowConfig {
+            width: 1100.0,
+            height: 720.0,
+            x: Some(50.0),
+            y: Some(80.0),
+        };
+        for maximized in [true, false] {
+            let options = super::native_window_options(&window, maximized);
+            assert_eq!(options.viewport.maximized, Some(maximized));
+            assert_ne!(options.viewport.fullscreen, Some(true));
+            assert_eq!(options.viewport.inner_size, Some(egui::vec2(1100.0, 720.0)));
+            assert_eq!(options.viewport.position, Some(egui::pos2(50.0, 80.0)));
+            assert!(!options.centered);
+        }
+    }
 
     fn browser_mcp_mode(arguments: &[&str]) -> Result<Option<BrowserMcpMode>, String> {
         parse_browser_mcp_args(arguments.iter().map(std::ffi::OsString::from))

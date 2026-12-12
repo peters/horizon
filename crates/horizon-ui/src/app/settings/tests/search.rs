@@ -2,6 +2,29 @@ use super::{ephemeral, find_text, window_frame};
 use crate::app::test_support::test_app_with_startup;
 
 #[test]
+fn startup_choices_belong_to_this_device_only() {
+    use super::super::menu::{HOME_SECTIONS, SECTIONS, SettingsTab, section_matches_query};
+
+    for (name, expected) in [
+        ("Start maximized", SettingsTab::General),
+        ("tidy startup", SettingsTab::Workspaces),
+        ("Organize workspaces on session load", SettingsTab::Workspaces),
+    ] {
+        let local: Vec<_> = SECTIONS
+            .iter()
+            .filter(|section| section_matches_query(section, name, false))
+            .map(|section| section.tab)
+            .collect();
+        assert_eq!(local, [expected], "{name}");
+        assert!(
+            !HOME_SECTIONS
+                .iter()
+                .any(|section| section_matches_query(section, name, false))
+        );
+    }
+}
+
+#[test]
 fn search_filter_matches_labels_and_keywords_case_insensitively() {
     use super::super::menu::{SECTIONS, SettingsTab, section_matches_query};
 
@@ -57,10 +80,6 @@ fn search_filter_matches_labels_and_keywords_case_insensitively() {
         vec![SettingsTab::Shortcuts, SettingsTab::Agents]
     );
     assert_eq!(matching("Accordion sidebar"), vec![SettingsTab::Workspaces]);
-    assert_eq!(
-        matching("Organize workspaces on session load"),
-        vec![SettingsTab::Workspaces]
-    );
     assert_eq!(matching("Reset all settings to defaults"), vec![SettingsTab::Advanced]);
     assert_eq!(matching("Named secrets"), vec![SettingsTab::Secrets]);
     assert_eq!(matching("Add a secret"), vec![SettingsTab::Secrets]);
@@ -71,7 +90,10 @@ fn search_filter_matches_labels_and_keywords_case_insensitively() {
     assert_eq!(matching("Built in"), vec![SettingsTab::Shortcuts]);
     assert_eq!(matching("Not editable"), vec![SettingsTab::Shortcuts]);
     assert_eq!(matching("Reconnect SSH"), vec![SettingsTab::Shortcuts]);
-    assert_eq!(matching("Tidy Workspaces"), vec![SettingsTab::Shortcuts]);
+    assert_eq!(
+        matching("Tidy Workspaces"),
+        vec![SettingsTab::Workspaces, SettingsTab::Shortcuts]
+    );
     assert_eq!(
         matching("Command Palette"),
         vec![SettingsTab::Shortcuts, SettingsTab::Presets]

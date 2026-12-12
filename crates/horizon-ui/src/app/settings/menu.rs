@@ -42,14 +42,16 @@ pub(super) const SECTIONS: &[SectionMeta] = &[
         label: "General",
         lead: "Appearance, the window and notifications.",
         keywords: "appearance theme auto dark light system desktop notifications notification agent needs done off \
-                   window size width height position launch when the is closed close ask keep horizon running quit",
+                   window size width height position launch start maximized maximised startup when the is closed \
+                   close ask keep horizon running quit",
     },
     SectionMeta {
         tab: SettingsTab::Workspaces,
         group: None,
         label: "Workspaces",
         lead: "How workspaces, the sidebar and the minimap behave.",
-        keywords: "organize workspaces on session load layout accordion sidebar minimap map overlay size dimensions canvas",
+        keywords: "organize workspaces on session load tidy startup layout accordion sidebar minimap map overlay \
+                   size dimensions canvas",
     },
     SectionMeta {
         tab: SettingsTab::Shortcuts,

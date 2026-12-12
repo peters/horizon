@@ -58,7 +58,26 @@ impl HorizonApp {
         self.restore_window_viewport(ctx);
     }
 
+    /// The local board is ready. Restore its selection and zoom first so a saved
+    /// pan cannot undo the shortcut's framing of the active workspace.
+    pub(super) fn tidy_maximized_startup(&mut self, ctx: &Context) {
+        self.startup_workspace_organization_pending = false;
+        self.apply_pending_local_view_restore(ctx, self.canvas_view);
+        self.execute_command(ctx, &crate::command_registry::CommandId::AlignWorkspacesHorizontally);
+        if let Some(target) = self.pan_target.take() {
+            self.canvas_view.set_pan_offset([target.x, target.y]);
+            self.mark_runtime_dirty();
+        }
+        self.initial_pan_done = true;
+    }
+
     pub(super) fn restore_window_viewport(&mut self, ctx: &Context) {
+        if self.template_config.features.start_maximized {
+            // Choosing a session must not resize the maximized root back to its saved bounds.
+            self.wait_for_maximized_viewport();
+            return;
+        }
+
         let width = self.window_config.width.clamp(800.0, 7680.0);
         let height = self.window_config.height.clamp(600.0, 4320.0);
         self.arm_root_viewport_stabilizer(true, [width, height]);
@@ -226,4 +245,55 @@ fn render_action_row(ui: &mut egui::Ui, state: &StartupChooserState, action: &mu
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::test_support::{raw_input, test_app_with_config_and_startup};
+    use crate::test_egui::DiscardTextures;
+    use egui::ViewportCommand;
+    use horizon_core::{Config, RuntimeState, StartupChooser, StartupDecision, StartupPromptReason, WindowConfig};
+
+    #[test]
+    fn choosing_a_session_restores_its_bounds_only_on_windowed_launch() {
+        for maximized in [true, false] {
+            let mut config = Config::default();
+            config.features.start_maximized = maximized;
+            let chooser = StartupChooser {
+                reason: StartupPromptReason::MultipleRecoverable,
+                config_path: "config.yaml".into(),
+                sessions: Vec::new(),
+            };
+            let (_temp, ctx, mut app) = test_app_with_config_and_startup(&config, StartupDecision::Choose(chooser));
+            let session = app
+                .session_store
+                .create_session_from_runtime(RuntimeState {
+                    window: Some(WindowConfig {
+                        width: 1150.0,
+                        height: 755.0,
+                        x: Some(20.0),
+                        y: Some(30.0),
+                    }),
+                    ..RuntimeState::default()
+                })
+                .expect("session");
+            let output = ctx
+                .run_ui(raw_input([1600.0, 900.0], None), |ui| {
+                    app.activate_startup_session(ui.ctx(), &session);
+                })
+                .discard_textures();
+            let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+            assert_eq!(
+                commands.iter().any(|cmd| matches!(cmd, ViewportCommand::InnerSize(_))),
+                !maximized
+            );
+            assert_eq!(
+                commands
+                    .iter()
+                    .any(|cmd| matches!(cmd, ViewportCommand::OuterPosition(_))),
+                !maximized
+            );
+            assert!(app.root_viewport_stabilization_blocks_interaction());
+        }
+    }
 }
