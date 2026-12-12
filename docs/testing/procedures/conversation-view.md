@@ -1121,9 +1121,14 @@ board for the run before and the run after.
   `PageUp`. Result: each input loads older history once through the single
   scroll-position trigger path, loaded content never waits for the network, the
   view keeps its anchor when older blocks arrive, the top shows
-  `"Loading earlier messages…"` while older history remains or loads, the top
-  shows `"Start of conversation"` when no older history exists, and steady
-  frames after loading request zero repaints. On the away mirror panel with
+  `"Loading earlier messages…"` while older history remains or loads, and
+  steady frames after loading request zero repaints. When no older history
+  can load, the top of the local panel shows `"Start of conversation"` and
+  the top of the away mirror panel shows `"No earlier messages"`. On a local
+  panel, let the agent write more rows than the scrollback keeps (24,000
+  rows), then press `Home` until the top status does not change. Result: the
+  top shows `"Earlier messages are no longer kept"` and does not show
+  `"Start of conversation"`. On the away mirror panel with
   the agent that keeps producing output, load two or more older pages, stay in
   the older history until the agent has written more than the live tail
   holds, then scroll down to the newest loaded older block. Result: a divider
@@ -1135,11 +1140,11 @@ board for the run before and the run after.
   not touch the away panel. Result: the older history loads in at most 30
   seconds after the home is connected again, without a restart of the away
   device. On the away mirror panel of a conversation with more than 3,000
-  turns, press `Home` until `"Start of conversation"` shows, stay there until
+  turns, press `Home` until `"No earlier messages"` shows, stay there until
   the agent has written 750 more turns at a slow rate, go to the newest
   message and press `Home` again until the top status does not change.
   Result: each page shows the turns directly above the turns that were
-  loaded before it, `"Start of conversation"` does not show directly above
+  loaded before it, `"No earlier messages"` does not show directly above
   the live tail, and the oldest kept turn is in view at the end.
 
 ### 6.8 Find bar

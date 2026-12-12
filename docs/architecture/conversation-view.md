@@ -634,10 +634,25 @@ the single S3 scroll-anchor path (`CONV-69`):
   clip. When the unloaded top reserve intersects the viewport (or a page request
   is pending), `viewport.rs` paints a cached plain static
   `"Loading earlier messages…"` row with zero animation loop, zero overlap with
-  blocks, and zero idle repaints. When no older history exists above the oldest
-  loaded block and no request is pending, `viewport.rs` paints a cached plain
-  static `"Start of conversation"` row inside the top padding band with zero
-  extra layout height and zero idle repaints. Wheel input over the top reserve
+  blocks, and zero idle repaints. When no older history can load above the
+  oldest loaded block and no request is pending, `viewport.rs` paints one
+  cached plain static status row inside the top padding band with zero extra
+  layout height and zero idle repaints. One pure function,
+  `top_status::top_status`, selects the row from `has_more_above`,
+  `loading_older` and the proof state `HistoryStart`:
+  - `"Start of conversation"` shows only when the source proves that the
+    first loaded line is the true start. A local panel has this proof while
+    `ConversationSource::history_start_is_kept()` is `true`: the scrollback
+    dropped no row and was never full since the terminal started.
+  - `"Earlier messages are no longer kept"` shows on a local panel after the
+    scrollback dropped rows or became full. This state stays until the
+    terminal restarts, also when the history becomes smaller again.
+  - `"No earlier messages"` shows on an away panel. The home sends no fact
+    that proves or disproves the true start: the first line of a stream epoch
+    is the oldest row that the home kept when the epoch started, and rows can
+    be dropped before that line.
+
+  Wheel input over the top reserve
   stays inside the conversation panel and never chains to the canvas, and
   scrollbar track clicks and thumb drags keep egui's standard behavior.
 - **Single scroll-position trigger, page window, and width-reflow restore.**
@@ -677,7 +692,7 @@ the single S3 scroll-anchor path (`CONV-69`):
   ends directly below the requested line. When its history source has a gap
   at that line, the home loads the page for that line first. It does not
   answer from an older loaded range below the gap, and it does not end the
-  history there. Thus `"Start of conversation"` shows on an away panel only
+  history there. Thus `"No earlier messages"` shows on an away panel only
   when no kept line is above the loaded lines.
 - **Stated limits.** An away panel connected to a home or hub without
   `conversation-history-v1` keeps the live tail with zero history requests.

@@ -20,8 +20,8 @@ use horizon_core::sync::{RemoteConversationSnapshot, SyncSubscriber};
 use horizon_core::{ConversationWorker, HistoryGenerationChangeReason, PageRequestStatus, Panel};
 
 use crate::conversation_view::{
-    BlockAlign, ConversationView, ConversationViewOutput, HistoryExtentInput, PrefetchTarget, ReflowRestoreState,
-    ScrollToBlock,
+    BlockAlign, ConversationView, ConversationViewOutput, HistoryExtentInput, HistoryStart, PrefetchTarget,
+    ReflowRestoreState, ScrollToBlock,
 };
 
 /// Maximum bounded `request_page_containing` worker steps during one PTY
@@ -106,6 +106,21 @@ pub(super) fn history_extent_input(
         unloaded_older_rows: source.unloaded_older_rows(),
         has_more_above: source.has_more_history_above(),
         loading_older: source.is_page_job_in_flight(),
+    }
+}
+
+/// What the source of the panel knows about the first loaded line.
+///
+/// A local panel proves the true start while its terminal kept each row. An
+/// away panel has no fact from the home that proves or disproves it.
+#[must_use]
+pub(super) fn history_start_for_panel(panel: &Panel, is_remote: bool) -> HistoryStart {
+    if is_remote {
+        HistoryStart::Unknown
+    } else if panel.conversation().history_start_is_kept() {
+        HistoryStart::Proven
+    } else {
+        HistoryStart::RowsDropped
     }
 }
 

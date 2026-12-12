@@ -658,7 +658,7 @@ fn top_indicator_shows_loading_while_pending_and_start_of_conversation_at_top() 
         .map_or(Duration::MAX, |vp| vp.repaint_delay);
     assert!(
         delay > Duration::ZERO,
-        "steady frame at Start of conversation must request zero repaints (delay={delay:?})"
+        "steady frame at the top status row must request zero repaints (delay={delay:?})"
     );
 }
 
@@ -676,8 +676,12 @@ fn find_text_screen_y(output: &FullOutput, needle: &str) -> Option<f32> {
 #[test]
 fn away_panel_without_history_capability_never_claims_start_of_conversation() {
     use super::conversation_paging::history_paging_supported_for_panel;
-    use crate::conversation_view::{ConversationView, ConversationViewOptions};
+    use crate::conversation_view::{ConversationView, ConversationViewOptions, HistoryStart};
     use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, Inline, InlineStyle, Node};
+
+    const START: &str = "Start of conversation";
+    const NOT_KEPT: &str = "Earlier messages are no longer kept";
+    const NO_EARLIER: &str = "No earlier messages";
 
     let doc = std::sync::Arc::new(ConversationDocument {
         has_conversation_form: true,
@@ -722,39 +726,45 @@ fn away_panel_without_history_capability_never_claims_start_of_conversation() {
     let ctx = egui::Context::default();
     ctx.set_fonts(configure_fonts());
     let mut view = ConversationView::new(77);
-    let mut out_unsupported = ctx.run_ui(raw_input([820.0, 620.0], None), |ui| {
-        let _ = view.show(
-            ui,
-            &doc,
-            ConversationViewOptions {
-                history_paging_supported: false,
-                ..ConversationViewOptions::default()
-            },
-        );
-    });
-    out_unsupported.textures_delta.clear();
-    let texts_unsupported = collect_output_texts(&out_unsupported);
-    assert!(
-        !texts_unsupported.iter().any(|t| t == "Start of conversation"),
-        "away panel without history capability must never claim Start of conversation"
-    );
+    let mut top_texts = |history_paging_supported: bool, history_start: HistoryStart| {
+        let mut out = ctx.run_ui(raw_input([820.0, 620.0], None), |ui| {
+            let _ = view.show(
+                ui,
+                &doc,
+                ConversationViewOptions {
+                    history_paging_supported,
+                    history_start,
+                    ..ConversationViewOptions::default()
+                },
+            );
+        });
+        out.textures_delta.clear();
+        collect_output_texts(&out)
+    };
 
-    let mut out_supported = ctx.run_ui(raw_input([820.0, 620.0], None), |ui| {
-        let _ = view.show(
-            ui,
-            &doc,
-            ConversationViewOptions {
-                history_paging_supported: true,
-                ..ConversationViewOptions::default()
-            },
+    for start in [HistoryStart::Proven, HistoryStart::RowsDropped, HistoryStart::Unknown] {
+        let texts = top_texts(false, start);
+        assert!(
+            !texts
+                .iter()
+                .any(|t| [START, NOT_KEPT, NO_EARLIER].contains(&t.as_str())),
+            "a panel without history capability must show no top status row ({start:?})"
         );
-    });
-    out_supported.textures_delta.clear();
-    let texts_supported = collect_output_texts(&out_supported);
-    assert!(
-        texts_supported.iter().any(|t| t == "Start of conversation"),
-        "panel with history capability and no more above must show Start of conversation"
-    );
+    }
+    for (start, shown) in [
+        (HistoryStart::Proven, START),
+        (HistoryStart::RowsDropped, NOT_KEPT),
+        (HistoryStart::Unknown, NO_EARLIER),
+    ] {
+        let texts = top_texts(true, start);
+        for label in [START, NOT_KEPT, NO_EARLIER] {
+            assert_eq!(
+                texts.iter().any(|t| t == label),
+                label == shown,
+                "top status row for {start:?} must be exactly '{shown}' (examined '{label}')"
+            );
+        }
+    }
 }
 
 fn assert_local_anchor_screen_y_holds_across_page_land() {
@@ -924,8 +934,12 @@ fn away_600_turn_panel_reaches_first_turn_and_start_of_conversation() {
     }
     let texts = collect_output_texts(&at_top);
     assert!(
-        texts.iter().any(|t| t == "Start of conversation"),
-        "away 600-turn panel at scroll_y=0 must show 'Start of conversation'"
+        texts.iter().any(|t| t == "No earlier messages"),
+        "away 600-turn panel at scroll_y=0 must show 'No earlier messages'"
+    );
+    assert!(
+        !texts.iter().any(|t| t == "Start of conversation"),
+        "an away panel has no proof of the true start and must not claim it"
     );
     assert!(
         texts

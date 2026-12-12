@@ -399,6 +399,7 @@ pub(super) fn show_conversation_body(
         pointer_interactive,
         history: super::conversation_paging::history_extent_input(panel, remote_snap.as_ref(), is_remote),
         history_paging_supported,
+        history_start: super::conversation_paging::history_start_for_panel(panel, is_remote),
         lane_rows: why_goal.why_strip_enabled,
         ..ConversationViewOptions::default()
     };

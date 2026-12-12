@@ -11,6 +11,7 @@ use horizon_conversation::{
 
 use super::super::{PanelId, PanelKind};
 use super::paging::{HistoryGenerationChange, HistoryView, HistoryViewKey, PageRequestStatus, SourcePagingState};
+use super::retention::HistoryRetention;
 use super::worker::{PagedTailRequest, SourceWorkerOutcome};
 use super::{
     ConversationScrollTracker, ConversationWorker, GridSnapshot, RepaintHook, StopGuard, active_permission,
@@ -112,6 +113,7 @@ pub struct ConversationSource {
     attached_files_version: u64,
     stop_guard: StopGuard,
     paging: SourcePagingState,
+    retention: HistoryRetention,
 }
 
 impl std::fmt::Debug for ConversationSource {
@@ -157,6 +159,7 @@ impl ConversationSource {
             attached_files_version: 0,
             stop_guard: StopGuard::new(),
             paging: SourcePagingState::new(),
+            retention: HistoryRetention::default(),
         }
     }
 
@@ -373,6 +376,16 @@ impl ConversationSource {
     #[must_use]
     pub fn has_more_history_above(&self) -> bool {
         self.fallback_reason().is_none() && self.paging.has_more_history_above()
+    }
+
+    /// Whether the terminal still keeps each row since the conversation
+    /// started, so the first line that can load is the true start.
+    ///
+    /// `false` after the scrollback dropped rows or became full. The value
+    /// stays `false` until the terminal restarts.
+    #[must_use]
+    pub const fn history_start_is_kept(&self) -> bool {
+        !self.retention.rows_dropped()
     }
 
     /// Whether an older-page load or window-release job is currently queued or
@@ -637,6 +650,7 @@ impl ConversationSource {
         let Some(agent_kind) = self.agent_kind else {
             return;
         };
+        self.retention.observe(terminal);
         if !visible || !in_conversation_view {
             return;
         }
@@ -654,6 +668,8 @@ impl ConversationSource {
         }
 
         let snapshot = extract_grid_snapshot(terminal, &mut self.scroll_tracker);
+        self.retention
+            .record_min_surviving_hrow(self.scroll_tracker.min_surviving_hrow());
         self.alternate_screen = snapshot.is_alternate_screen();
         self.last_submitted_generation = Some(generation);
         self.pending_generation = None;
@@ -803,6 +819,7 @@ impl ConversationSource {
         self.alternate_screen = false;
         self.process_life = AgentProcessLife::NotStarted;
         self.scroll_tracker.reset();
+        self.retention.reset();
         self.current_doc = None;
         self.why_summary = None;
         self.interrupt_marker = None;

@@ -15,13 +15,13 @@ use super::find::{FindPaint, ScrollbarFindMarks, paint_scrollbar_find_marks};
 use super::frame;
 use super::inline::GalleyPool;
 use super::style::{ConversationMetrics, muted_text};
+use super::top_status::{TopStatus, TopStatusInput, top_status};
 use super::virtual_list::ScrollAnchor;
 use super::{CachedStatusGalley, ConversationAction, ConversationView, ConversationViewOptions, EmbedPainter};
 
 /// Plain static loading indicator painted inside the unloaded top reserve.
-pub(super) const LOADING_EARLIER_LABEL: &str = "Loading earlier messages…";
-/// Plain static top-of-history indicator painted when no older history exists.
-pub(super) const START_OF_CONVERSATION_LABEL: &str = "Start of conversation";
+#[cfg(test)]
+pub(super) const LOADING_EARLIER_LABEL: &str = TopStatus::Loading.label();
 
 pub(super) struct ViewportRenderOutcome {
     pub(super) visible_count: usize,
@@ -361,7 +361,7 @@ impl ConversationView {
             ui.allocate_exact_size(Vec2::new(full_w, full_content_h), Sense::hover());
         }
         let loading_row_rect =
-            paint_static_loading_row_if_visible(ui, loading_layout, metrics, false, &mut self.cached_loading_row);
+            paint_static_loading_row_if_visible(ui, loading_layout, metrics, None, &mut self.cached_loading_row);
         #[cfg(not(test))]
         let _ = loading_row_rect;
         self.cache.trim_to_budget(frame);
@@ -386,10 +386,13 @@ impl ConversationView {
             ui,
             loading_layout,
             metrics,
-            options.history_paging_supported
-                && !options.history.has_more_above
-                && !options.history.loading_older
-                && !is_empty,
+            top_status(TopStatusInput {
+                paging_supported: options.history_paging_supported,
+                is_empty,
+                has_more_above: options.history.has_more_above,
+                loading_older: options.history.loading_older,
+                start: options.history_start,
+            }),
             &mut self.cached_loading_row,
         )
     }
@@ -473,14 +476,14 @@ impl ConversationView {
 }
 
 /// Paint the plain static loading indicator inside the visible slice of the
-/// top reserve (or `"Start of conversation"` inside the top padding band when
-/// no older history exists) without adding layout height, requesting repaints,
-/// or shaping text on steady frames.
+/// top reserve (or the row that [`top_status`] selects inside the top padding
+/// band when no older history can load) without adding layout height,
+/// requesting repaints, or shaping text on steady frames.
 fn paint_static_loading_row_if_visible(
     ui: &Ui,
     layout: LoadingRowLayout,
     metrics: &ConversationMetrics,
-    show_start_of_conversation: bool,
+    status: Option<TopStatus>,
     cached_loading_row: &mut Option<CachedStatusGalley>,
 ) -> Option<Rect> {
     if layout.column_width <= 8.0 {
@@ -490,15 +493,17 @@ fn paint_static_loading_row_if_visible(
         let reserve_min_y =
             f64::from(layout.content_origin_y) + f64::from(metrics.scroll_pad_top) + layout.subpixel_residual;
         (
-            LOADING_EARLIER_LABEL,
+            TopStatus::Loading.label(),
             12.5 * metrics.zoom,
             reserve_min_y,
             reserve_min_y + f64::from(layout.top_reserve),
         )
-    } else if show_start_of_conversation && metrics.scroll_pad_top >= 8.0 {
+    } else if let Some(status) = status.filter(|status| *status != TopStatus::Loading)
+        && metrics.scroll_pad_top >= 8.0
+    {
         let pad_min_y = f64::from(layout.content_origin_y) + layout.subpixel_residual;
         (
-            START_OF_CONVERSATION_LABEL,
+            status.label(),
             11.5 * metrics.zoom,
             pad_min_y,
             pad_min_y + f64::from(metrics.scroll_pad_top),
