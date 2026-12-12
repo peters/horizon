@@ -6,13 +6,22 @@ This procedure verifies the `conversation-v1` capability.
 
 ### CONVO-SYNC-01: Protocol wire schema, bounds, chunking, and old-peer compatibility
 
-Run the protocol test suite:
+Run both test suites.
 
 ```bash
-cargo nextest run --locked -p horizon-sync-protocol --test conversation_v1
+cargo nextest run --locked -p horizon-sync-protocol --test conversation_v1 --test conversation_divider
 ```
 
-Confirm all 18 tests pass:
+Result: All tests pass. Check these results for `SYNC-163`.
+
+- A new client receives the same divider ID and label from a full document,
+  a delta and an older page.
+- An older client reads the label as an italic agent paragraph.
+  A new client reads the same paragraph from an older home as agent text.
+- A label at the byte limit passes. A longer label fails. A flag on another
+  block kind, a link, a second inline or a blank label also fails.
+
+Check the other protocol results.
 
 - Round-trip and lossless model conversion for every block, node, inline, code
   token, embed, and question type.
