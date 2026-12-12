@@ -108,10 +108,10 @@ fn long_press_on_send_sends_the_draft_on_release() {
         clock.frame(&ctx, &mut app, 0.05, Vec::new());
     }
 
-    let sent = String::from_utf8_lossy(&written(&writes)).into_owned();
+    let wire_text = String::from_utf8_lossy(&written(&writes)).into_owned();
     assert!(
-        sent.contains("Harbor1"),
-        "a 1.1 s press on Send must send the draft on release, wrote {sent:?}"
+        wire_text.contains("Harbor1"),
+        "a 1.1 s press on Send must send the draft on release, wrote {wire_text:?}"
     );
     assert!(
         app.panel_render_caches.conversation_composers[&panel_id]
