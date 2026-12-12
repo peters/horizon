@@ -147,9 +147,8 @@ pub struct Block {
 impl Block {
     /// Whether this block is the divider of a `/clear` session boundary.
     ///
-    /// The divider has no kind of its own: it is a divider with the label of the `/clear`
-    /// boundary. The home publisher decides with this function. The sync wire sends the divider
-    /// as agent text, so a receiver of that wire cannot use it.
+    /// Only a divider with the clear label starts a new session. An agent can write the
+    /// same words, and an older sync peer can send the label as an ordinary paragraph.
     #[must_use]
     pub fn is_clear_divider(&self) -> bool {
         matches!(&self.body, BlockBody::Divider(label) if label == CONVERSATION_CLEARED_LABEL)

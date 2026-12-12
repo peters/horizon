@@ -1256,9 +1256,10 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   older pages and the tail. The receiver makes this divider itself, with the
   end line as its block id. It keeps the older pages and holds no rows that
   the tail released, so memory stays bounded.
-- **`/clear` rule.** The wire gives the divider of a `/clear` no form that the
-  away device can identify: the divider arrives as a block of agent text. Thus
-  the away device does not look for the divider. It uses the statement of the
+- **`/clear` rule.** A home can mark a divider on the wire (`SYNC-163`), but
+  an older home sends the divider of a `/clear` as a block of agent text that
+  the away device cannot identify. Thus the away device does not look for the
+  divider to decide about history. It uses the statement of the
   home. While the tail of the home holds the divider, each full document and
   each delta of the home says that no history is above the tail
   (`has_more_above` is `false`). When an applied full document or delta says
@@ -1275,6 +1276,21 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   person returns to the live bottom, which releases the older pages, and
   scrolls up again. The hole rule compares lines, so it can show the divider
   when the hidden lines belong to a block that is still partly in the tail.
+
+## Divider mark (`SYNC-163`)
+
+Treat the flag and the label from the home as untrusted display data.
+Apply the [wire checks](sync-protocol.md) to full documents, deltas and
+history pages before use. Restore the marked block as a divider with its
+original ID. An invalid delta cannot replace the last good document.
+Without the flag, keep the agent paragraph even if the words match a
+divider. An older home or relay can omit the flag.
+
+A home can mark `Conversation cleared` to exclude earlier requests from
+**Why** on its own mirror. The flag is no proof that any text was erased.
+It grants no access, starts no operation and does not decide which pages
+are available. The receiver uses `has_more_above` for that decision.
+**Turns** continues to list only person messages.
 
 ## Browser handoff (`SYNC-160`)
 

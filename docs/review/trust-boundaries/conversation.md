@@ -330,6 +330,11 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
 
 ## What the renderer guarantees
 
+- **Divider labels (`CONV-117`).** The home can supply a label up to
+  `DocumentLimits::MAX_STATUS_BYTES` bytes in a [marked block](sync-protocol.md).
+  Draw it as plain text. Measure the wrapped label and reserve its full
+  height so it cannot cover other messages. The label cannot open
+  links or send input. A marked clear can limit the **Why** summary.
 - **No panic on invalid documents.** The renderer tolerates any
   `ConversationDocument`, also a document that fails `validate`. It ignores
   out-of-bounds, inverted or mid-character token ranges, clamps heading levels

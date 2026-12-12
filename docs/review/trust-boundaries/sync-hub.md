@@ -513,6 +513,10 @@ Every network-share frame from an away device, every byte from the remote networ
 `crates/horizon-hub/src/conversation/outbound.rs` relay `conversation-v1`
 messages in RAM only with zero SQLite writes.
 
+- **Divider flag (`SYNC-163`).** The hub relays the validated flag with
+  the block. It cannot infer a divider from an italic paragraph. An older
+  hub can drop field `6` when it re-encodes a block. The paragraph remains
+  readable, and the subscription and history rules stay the same.
 - **Access control and per-device limits.** Both `DeviceRole::Full` and
   `DeviceRole::ViewAndApprove` authenticated away devices that declare
   `conversation-v1` may subscribe to published panels in `panel_heads`.

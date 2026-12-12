@@ -306,6 +306,38 @@ fn sanitize_blocks(blocks: &mut [ConversationBlock], field: &'static str) -> VRe
     Ok(total_embeds)
 }
 
+/// A marked block must also be a complete fallback paragraph for older peers.
+/// Check the model's smaller label limit before a full, delta or page can use it.
+pub(super) fn divider_label(block: &ConversationBlock) -> VResult<&str> {
+    let invalid = VErr::InvalidPayload("conversation_block.divider");
+    let [node] = block.nodes.as_slice() else {
+        return Err(invalid);
+    };
+    let [inline] = node.inlines.as_slice() else {
+        return Err(invalid);
+    };
+    ensure(
+        block.kind == ConversationBlockKind::Agent as i32
+            && block.tool_calls.is_empty()
+            && block.question.is_none()
+            && node.kind == ConversationNodeKind::Paragraph as i32
+            && !has_unused_fields_for(node, ConversationNodeKind::Paragraph)
+            && inline.style_bits == u32::from(InlineStyle::ITALIC.bits())
+            && inline.link.is_none(),
+        invalid,
+    )?;
+    let label = inline.text.as_str();
+    check_bytes(label, DocumentLimits::MAX_STATUS_BYTES, "divider.label")?;
+    ensure(
+        !label.trim().is_empty()
+            && !label
+                .chars()
+                .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')),
+        VErr::InvalidPayload("divider.label"),
+    )?;
+    Ok(label)
+}
+
 pub(crate) fn sanitize_block(block: &mut ConversationBlock) -> VResult<usize> {
     let kind = ConversationBlockKind::try_from(block.kind).unwrap_or(ConversationBlockKind::Unspecified);
     match kind {
@@ -316,11 +348,14 @@ pub(crate) fn sanitize_block(block: &mut ConversationBlock) -> VResult<usize> {
             )?;
             let mut block_embeds = 0usize;
             sanitize_nodes(&mut block.nodes, 0, &mut block_embeds)?;
+            if block.divider {
+                divider_label(block)?;
+            }
             Ok(block_embeds)
         }
         ConversationBlockKind::ToolRun => {
             ensure(
-                block.nodes.is_empty() && block.question.is_none(),
+                block.nodes.is_empty() && block.question.is_none() && !block.divider,
                 VErr::InvalidPayload("conversation_block.unused_fields"),
             )?;
             validate_tool_calls(&block.tool_calls)?;
@@ -328,7 +363,7 @@ pub(crate) fn sanitize_block(block: &mut ConversationBlock) -> VResult<usize> {
         }
         ConversationBlockKind::Question => {
             ensure(
-                block.nodes.is_empty() && block.tool_calls.is_empty(),
+                block.nodes.is_empty() && block.tool_calls.is_empty() && !block.divider,
                 VErr::InvalidPayload("conversation_block.unused_fields"),
             )?;
             let Some(question) = &block.question else {
