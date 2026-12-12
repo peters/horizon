@@ -3,10 +3,10 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    ConversationDelta, ConversationFallback, ConversationFallbackReason, ConversationFileChunk, ConversationFull,
-    ConversationHistoryPage, ConversationPictureChunk, ConversationResync, ConversationSubscribe,
-    ConversationUnsubscribe, EnvelopePayload, MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, PanelRef,
-    conversation_history_usable_on_connection, conversation_usable_on_connection, validate_sync_id,
+    ConversationDelta, ConversationFallback, ConversationFileChunk, ConversationFull, ConversationHistoryPage,
+    ConversationPictureChunk, ConversationResync, ConversationSubscribe, ConversationUnsubscribe, EnvelopePayload,
+    MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, PanelRef, conversation_history_usable_on_connection,
+    conversation_usable_on_connection, validate_sync_id,
 };
 
 use super::conversation_file_client::{
@@ -419,9 +419,7 @@ impl ConversationSubState {
         if !self.sent.contains(&key) {
             return;
         }
-        let reason =
-            ConversationFallbackReason::try_from(msg.reason).unwrap_or(ConversationFallbackReason::Unavailable);
-        self.states.entry(key.clone()).or_default().apply_fallback(reason);
+        self.states.entry(key.clone()).or_default().apply_wire_fallback(msg);
         self.pictures.on_panel_fallback(&key.0, &key.1);
         let _ = self.history.cancel_panel(&key);
         self.clear_panel_resync(&key);
@@ -577,7 +575,8 @@ mod tests {
     use horizon_sync_protocol::{CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_V1};
 
     use horizon_sync_protocol::{
-        CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS, ConversationHistoryOutcome, ConversationHistoryRequest,
+        CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS, ConversationFallbackReason, ConversationHistoryOutcome,
+        ConversationHistoryRequest,
     };
 
     use super::super::conversation_history::{
@@ -837,10 +836,37 @@ mod tests {
             subscriber_id: 0,
             reason: ConversationFallbackReason::AlternateScreen as i32,
             stream_epoch: 0,
+            approval_open: false,
         });
         assert_eq!(
             st.states.get(&key).map(RemoteConversationState::buffered_chunks),
             Some(0)
+        );
+        assert_eq!(
+            st.snapshot("node-home", "pa-1").map(|snap| snap.approval_open),
+            Some(false)
+        );
+
+        // An open approval at the home: the snapshot carries the flag, and a later fallback
+        // without the flag clears it.
+        let mut approval = ConversationFallback {
+            node_id: "node-home".into(),
+            panel_id: "pa-1".into(),
+            subscriber_id: 0,
+            reason: ConversationFallbackReason::Unavailable as i32,
+            stream_epoch: 0,
+            approval_open: true,
+        };
+        st.apply_fallback(&approval);
+        assert_eq!(
+            st.snapshot("node-home", "pa-1").map(|snap| snap.approval_open),
+            Some(true)
+        );
+        approval.approval_open = false;
+        st.apply_fallback(&approval);
+        assert_eq!(
+            st.snapshot("node-home", "pa-1").map(|snap| snap.approval_open),
+            Some(false)
         );
 
         st.apply_full(chunks[0].clone(), now);

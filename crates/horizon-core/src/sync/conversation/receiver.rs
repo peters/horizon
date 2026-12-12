@@ -7,7 +7,7 @@ use horizon_conversation::{
     AssetRef, Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, MAX_LOADED_HISTORY_PAGES, Node,
 };
 use horizon_sync_protocol::{
-    ConversationDelta, ConversationFallbackReason, ConversationFull, ConversationFullReassembler,
+    ConversationDelta, ConversationFallback, ConversationFallbackReason, ConversationFull, ConversationFullReassembler,
     ConversationHistoryOutcome, ConversationHistoryPage, ConversationHistoryPageReassembler,
     MAX_CONVERSATION_FULL_CHUNKS, ProtocolValidationError, conversation_block_into_model,
     conversation_status_into_model, sanitize_conversation_delta,
@@ -56,6 +56,8 @@ pub struct RemoteConversationSnapshot {
     /// Identity of the latest accepted full document: `0` before the first one, and a value
     /// that no other full document of this process has, also across receiver states.
     pub full_generation: u64,
+    /// `true` while the fallback says that the agent asks for an approval.
+    pub approval_open: bool,
     pub unobserved_since: Option<Instant>,
 }
 
@@ -102,6 +104,8 @@ pub struct RemoteConversationState {
     unloaded_older_rows: u32,
     history_reassembler: ConversationHistoryPageReassembler,
     full_generation: u64,
+    /// The last fallback said that the agent asks for an approval.
+    approval_open: bool,
     unobserved_since: Option<Instant>,
 }
 
@@ -132,6 +136,7 @@ impl RemoteConversationState {
             unloaded_older_rows: 0,
             history_reassembler: ConversationHistoryPageReassembler::new(),
             full_generation: 0,
+            approval_open: false,
             unobserved_since: None,
         }
     }
@@ -157,6 +162,7 @@ impl RemoteConversationState {
             loaded_history_rows: (self.tail_loaded_rows as usize).saturating_add(older_rows),
             loading_older,
             full_generation: self.full_generation,
+            approval_open: self.approval_open(),
             unobserved_since: self.unobserved_since,
         }
     }
@@ -354,6 +360,12 @@ impl RemoteConversationState {
         }
     }
 
+    /// `true` while the current fallback says that the agent asks for an approval.
+    #[must_use]
+    pub const fn approval_open(&self) -> bool {
+        self.approval_open
+    }
+
     /// Fallback reason if the panel is currently in fallback state.
     #[must_use]
     pub const fn fallback_reason(&self) -> Option<ConversationFallbackReason> {
@@ -499,6 +511,7 @@ impl RemoteConversationState {
         self.total_embeds = doc.blocks.iter().map(count_block_embeds).sum();
         self.stream_epoch = Some(stream_epoch);
         self.status = RemoteConversationStatus::Document(Arc::new(doc));
+        self.approval_open = false;
         self.needs_resync = false;
         if epoch_changed {
             self.older_pages.clear();
@@ -654,7 +667,15 @@ impl RemoteConversationState {
         self.unloaded_older_rows = 0;
         self.history_generation = self.history_generation.saturating_add(1);
         self.unobserved_since = None;
+        self.approval_open = false;
         self.status = RemoteConversationStatus::Fallback(reason);
+    }
+
+    /// Apply a validated fallback for a subscribed panel.
+    pub(in crate::sync) fn apply_wire_fallback(&mut self, msg: &ConversationFallback) {
+        let reason = ConversationFallbackReason::try_from(msg.reason).ok();
+        self.apply_fallback(reason.unwrap_or(ConversationFallbackReason::Unavailable));
+        self.approval_open = msg.approval_open && reason == Some(ConversationFallbackReason::Unavailable);
     }
 }
 

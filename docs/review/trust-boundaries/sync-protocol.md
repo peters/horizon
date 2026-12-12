@@ -441,11 +441,12 @@ protocol version `2` capability `conversation-v1`.
   targets, excess embeds, excess nesting depth, and unspecified enum values
   with typed `ProtocolValidationError` values. Unknown inline style bits are
   truncated to known `InlineStyle` flags.
-- **No silent drop of active permission prompts.** Carrying `permission_prompt`
-  on `conversation-v1` is a later change. `conversation_full_chunks_from_document`
-  and `conversation_delta_from_diff` explicitly refuse any document that carries
-  `permission_prompt = Some(_)` with `ProtocolValidationError::InvalidPayload`
-  so an open permission prompt is never silently stripped on the wire.
+- **Permission prompt notice.** The full and delta encoders refuse a document
+  with an active `permission_prompt`. The untrusted Boolean field
+  `ConversationFallback.approval_open` (field `6`) carries no prompt text,
+  option or answer. `sanitize_conversation_fallback` accepts `true` only
+  with reason `Unavailable`. An older peer ignores the field. A missing
+  field means `false`. Validation cannot establish that a prompt is open.
 
 ## Conversation pictures (`conversation-pictures-v1`)
 

@@ -709,6 +709,7 @@ fn away_panel_without_history_capability_never_claims_start_of_conversation() {
         loaded_history_rows: 0,
         loading_older: false,
         full_generation: 0,
+        approval_open: false,
         unobserved_since: None,
     };
     let mut new_home_snap = old_home_snap.clone();

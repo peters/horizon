@@ -1184,6 +1184,18 @@ the status line.
 - The limits of the terminal mirror apply: a bounded message size, a bounded
   rate and bounded text lengths. The sync contract gets a requirement for each
   new rule.
+- The conversation stream cannot show a permission card. When the home
+  reports an open prompt (`SYNC-165`), the panel shows the prompt in
+  **Terminal**. A notice explains why the panel changed views (`CONV-131`).
+  With **Full access**, it directs the person to answer in the terminal.
+  With **View & approve**, it explains the limit on terminal input.
+  If the full notice does not fit, use a shorter label when possible.
+  Both tab tooltips keep the explanation at every width.
+
+The notice does not change the chosen view. When the next document
+arrives, a panel in **Conversation** returns to the conversation.
+A person who chose **Terminal** stays in that view. An older home or hub
+that sends no approval flag gives the usual fallback.
 
 ### 6. The composer
 
@@ -2088,6 +2100,13 @@ Focus reports at a change of view (`CONV-03`):
   `tab_click_in_the_focused_panel_sends_no_focus_report`.
 - Real window: `CV-02` in
   [the conversation view procedure](../testing/procedures/conversation-view.md).
+
+For `CONV-131`, run [CV-136](../testing/procedures/conversation-view.md#67-away-devices)
+on an isolated desktop. An open prompt selects **Terminal** until the
+answer. A fallback without the flag gives no approval notice
+(`mirrored_panel_names_an_open_approval_instead_of_a_start`).
+A narrow panel keeps the tools clear and both tooltips explain the
+prompt (`approval_notice_fits_the_space_between_tabs_and_tools`).
 
 A change to the crate, the renderer or the capability must keep each
 requirement that has the status Pass.

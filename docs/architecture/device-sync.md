@@ -1214,15 +1214,25 @@ disconnect, reconnect, fallback, or unsubscribe, drops stale deltas of the same
 epoch without a reply, applies deltas in ascending block-ID order only when both
 `stream_epoch` and `base_revision` match, requests `ConversationResync` once per
 gap with bounded exponential backoff (`1 s` to `30 s`, max `5` attempts), and
-records typed fallbacks. Carrying
-`permission_prompt` on the `conversation-v1` wire is a later change: wire
-encoding (`conversation_full_chunks_from_document` and
-`conversation_delta_from_diff`) refuses any document with an active
-`permission_prompt`, `ConversationPublisher` sends
-`ConversationFallbackReason::Unavailable` while a permission prompt is open so
-the away device shows the terminal mirror where the prompt is visible, and the
-home resumes with a `ConversationFull` on the same `stream_epoch` once the
-prompt closes. Composer submissions planned by
+records typed fallbacks.
+
+An agent that asks for permission needs a different notice from an agent
+that starts (`SYNC-165`). The `conversation-v1` encoders refuse a document
+with an active `permission_prompt`. The home sends `ConversationFallback`
+with reason `Unavailable` and `approval_open = true` (field `6`). The flag
+explains why the away device shows the terminal mirror. It carries no
+prompt data and grants no access. The protocol refuses a true flag with
+any other reason.
+
+An older peer can reject a new reason, so the home keeps the existing
+reason and adds a Boolean field. An older client ignores it. An older
+home omits it and an older hub can drop it. In both cases the away
+device reads `false` and keeps the usual fallback. The publisher compares
+both fields for each subscriber so a change of the flag alone causes one
+update. When the prompt closes, the home resumes with a `ConversationFull`
+in the same `stream_epoch`.
+
+Composer submissions planned by
 `horizon_conversation::composer::plan_submit_bytes` travel over existing
 `ClientInputPayload::RawBytes` with `PROMPT_SUBMIT_ENTER_DELAY` preserved. On
 the home side, while a permission prompt is open on an agent panel,
@@ -1447,6 +1457,19 @@ with a home and an away desktop. Run
 | Refuse a tile without a path on the home (`SYNC-93`) | A **Send** before the home saved the file writes nothing, keeps the draft and shows the upload message. | `sync_composer_send_on_a_mirror_never_writes_a_path_of_the_away_desktop` |
 | Upload each new tile (`SYNC-93`) | A new tile on a mirrored panel starts one upload and shows its progress. A tile on a local panel starts no upload. | `sync_composer_tile_uploads_to_a_live_home_and_reports_its_refusal`, `sync_composer_tile_on_a_local_panel_starts_no_upload` |
 | Remove a tile that cannot go to the home (`SYNC-93`) | An offline home, a home with panel files off or a saved path that the composer cannot send removes the tile, and the card gives the cause. | `sync_composer_tile_on_a_mirror_with_an_offline_home_is_removed_with_the_cause`, `sync_composer_tile_uploads_to_a_live_home_and_reports_its_refusal`, `sync_composer_tile_refuses_a_home_path_that_the_composer_cannot_send` |
+
+### Open permission prompt on a mirror
+
+Run [CV-136](../testing/procedures/conversation-view.md#67-away-devices)
+with a headless home and an away desktop. The automated checks for
+`SYNC-165` run on Linux and macOS.
+
+| Rule | Expected result | Regression test |
+|---|---|---|
+| Send the reason once | An open prompt causes one flagged fallback. The next full document clears the notice and keeps the epoch. | `permission_prompt_emits_unavailable_fallback_without_loop_and_resumes_full_with_same_epoch` |
+| Change the flag | Each subscriber gets one update after the rate limit, even when the reason stays `Unavailable`. | `approval_flag_changes_reach_each_subscriber_even_when_the_reason_stays_unavailable` |
+| Relay the notice | The flag reaches the away device through the hub, also when the prompt opens before the first catalog. The home still refuses composer input. | `sync_conversation_permission_prompt_falls_back_and_refuses_only_composer_submit`, `sync_conversation_deferred_subscribe_while_permission_prompt_open_emits_unavailable` |
+| Check the flag | A different reason with the flag fails validation. An older client reads `Unavailable`. An older home gives no approval notice. | `approval_flag_is_refused_with_another_reason`, `older_client_reads_the_fallback_of_a_new_home_as_unavailable`, `new_client_reads_the_fallback_of_an_older_home_without_the_flag` |
 
 ### Mandatory verification for changes
 

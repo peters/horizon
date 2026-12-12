@@ -1,4 +1,5 @@
 mod deferred;
+mod fallback;
 mod files;
 mod history;
 mod pictures;
@@ -12,12 +13,13 @@ use std::time::{Duration, Instant};
 
 use horizon_conversation::{AgentKind, ConversationDocument};
 use horizon_sync_protocol::{
-    Attention as SyncAttention, CONVERSATION_MIN_UPDATE_INTERVAL_MS, ConversationFallback, ConversationFallbackReason,
-    ConversationResync, ConversationSubscribe, ConversationUnsubscribe, EnvelopePayload,
-    MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, PanelKind as SyncPanelKind,
+    Attention as SyncAttention, CONVERSATION_MIN_UPDATE_INTERVAL_MS, ConversationFallbackReason, ConversationResync,
+    ConversationSubscribe, ConversationUnsubscribe, EnvelopePayload, MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE,
+    PanelKind as SyncPanelKind,
 };
 
 use self::deferred::DeferredSubscribes;
+use self::fallback::{SentFallback, fallback_payload};
 use self::files::effective_asset_source;
 #[cfg(test)]
 pub(crate) use self::files::tests::sent_file_fixture;
@@ -89,7 +91,7 @@ fn generate_stream_epoch(previous: Option<u64>) -> u64 {
 #[derive(Default)]
 struct SubscriberSendState {
     last_sent_revision: u64,
-    last_sent_fallback: Option<ConversationFallbackReason>,
+    last_sent_fallback: Option<SentFallback>,
     needs_full: bool,
     force_reply: bool,
     resume_base: Option<(u64, u64)>,
@@ -765,17 +767,8 @@ fn emit_panel_document(
     data_out: &mut Vec<EnvelopePayload>,
     next_wake: &mut Option<Instant>,
 ) {
-    let fallback = if !doc.has_conversation_form {
-        Some(ConversationFallbackReason::NoConversationForm)
-    } else if doc.permission_prompt.is_some() {
-        // `conversation-v1` does not carry `permission_prompt` yet (a later protocol addition).
-        // Fall back to the terminal mirror while a prompt is open; resume with full on close.
-        Some(ConversationFallbackReason::Unavailable)
-    } else {
-        None
-    };
-    if let Some(reason) = fallback {
-        emit_fallback_to_all(node_id, pid, state, reason, now, fallbacks_out, next_wake);
+    if let Some(fallback) = SentFallback::for_document(doc) {
+        emit_fallback_to_all(node_id, pid, state, fallback, now, fallbacks_out, next_wake);
         return;
     }
     emit_document_updates(node_id, pid, state, doc, now, fallbacks_out, data_out, next_wake);
@@ -840,34 +833,19 @@ fn submit_panel_build_if_due(
     }
 }
 
-fn fallback_payload(
-    node_id: &str,
-    panel_id: &str,
-    subscriber_id: u64,
-    stream_epoch: u64,
-    reason: ConversationFallbackReason,
-) -> EnvelopePayload {
-    EnvelopePayload::ConversationFallback(ConversationFallback {
-        node_id: node_id.to_owned(),
-        panel_id: panel_id.to_owned(),
-        subscriber_id,
-        reason: reason as i32,
-        stream_epoch,
-    })
-}
-
 fn emit_fallback_to_all(
     node_id: &str,
     panel_id: &str,
     state: &mut PanelConversationState,
-    reason: ConversationFallbackReason,
+    fallback: impl Into<SentFallback>,
     now: Instant,
     out: &mut Vec<EnvelopePayload>,
     next_wake: &mut Option<Instant>,
 ) {
+    let fallback = fallback.into();
     let stream_epoch = state.stream_epoch;
     for (&subscriber_id, sub) in &mut state.subscribers {
-        let state_changed = sub.last_sent_fallback != Some(reason);
+        let state_changed = sub.last_sent_fallback != Some(fallback);
         if !state_changed && !sub.force_reply {
             continue;
         }
@@ -878,8 +856,14 @@ fn emit_fallback_to_all(
                 continue;
             }
         }
-        out.push(fallback_payload(node_id, panel_id, subscriber_id, stream_epoch, reason));
-        sub.last_sent_fallback = Some(reason);
+        out.push(fallback_payload(
+            node_id,
+            panel_id,
+            subscriber_id,
+            stream_epoch,
+            fallback,
+        ));
+        sub.last_sent_fallback = Some(fallback);
         sub.last_sent_revision = 0;
         sub.needs_full = true;
         sub.force_reply = false;
@@ -946,7 +930,8 @@ fn emit_document_updates(
                 }
             }
         } else if let Some(sub_mut) = state.subscribers.get_mut(&subscriber_id)
-            && (sub_mut.last_sent_fallback != Some(ConversationFallbackReason::Unavailable) || sub_mut.force_reply)
+            && (sub_mut.last_sent_fallback != Some(ConversationFallbackReason::Unavailable.into())
+                || sub_mut.force_reply)
         {
             fallbacks_out.push(fallback_payload(
                 node_id,
@@ -955,7 +940,7 @@ fn emit_document_updates(
                 state.stream_epoch,
                 ConversationFallbackReason::Unavailable,
             ));
-            sub_mut.last_sent_fallback = Some(ConversationFallbackReason::Unavailable);
+            sub_mut.last_sent_fallback = Some(ConversationFallbackReason::Unavailable.into());
             sub_mut.last_sent_revision = 0;
             sub_mut.needs_full = true;
             sub_mut.force_reply = false;

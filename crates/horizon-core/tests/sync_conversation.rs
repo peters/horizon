@@ -12,10 +12,10 @@ use horizon_conversation::composer::{
 };
 use horizon_conversation::{AgentKind, AssetRef, ConversationDocument, changed_blocks, document};
 use horizon_core::sync::{
-    ProfileName, RemoteConversationStatus, SimulatedLinkRequest, SyncActivePrompt, SyncBoardAction,
-    SyncBoardActionKind, SyncConversationFallbackReason, SyncDeviceRole, SyncHomeConfig, SyncHomeService,
-    SyncInputOutcome, SyncNodeCatalog, SyncPanelKind, SyncPanelRef, SyncPanelRegistration, SyncPromptAction,
-    SyncPromptDecision, SyncPublisher, SyncPublisherConfig, SyncSetAgentModelAction, SyncSubscriber,
+    ProfileName, RemoteConversationSnapshot, RemoteConversationStatus, SimulatedLinkRequest, SyncActivePrompt,
+    SyncBoardAction, SyncBoardActionKind, SyncConversationFallbackReason, SyncDeviceRole, SyncHomeConfig,
+    SyncHomeService, SyncInputOutcome, SyncNodeCatalog, SyncPanelKind, SyncPanelRef, SyncPanelRegistration,
+    SyncPromptAction, SyncPromptDecision, SyncPublisher, SyncPublisherConfig, SyncSetAgentModelAction, SyncSubscriber,
     SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
 };
 use horizon_core::{ConversationScrollTracker, Terminal, TerminalSpawnOptions, extract_grid_snapshot};
@@ -183,11 +183,15 @@ fn wait_doc(
     })
 }
 
-fn wait_fallback(sub: &SyncSubscriber, panel_id: &str, expected: SyncConversationFallbackReason) {
+fn wait_fallback(
+    sub: &SyncSubscriber,
+    panel_id: &str,
+    expected: SyncConversationFallbackReason,
+) -> RemoteConversationSnapshot {
     wait_until(Duration::from_secs(4), || {
         let snap = sub.remote_conversation("node-home", panel_id)?;
-        (snap.status == RemoteConversationStatus::Fallback(expected)).then_some(())
-    });
+        (snap.status == RemoteConversationStatus::Fallback(expected)).then_some(snap)
+    })
 }
 
 fn write_and_wait_text(term: &mut Terminal, bytes: &[u8], needle: &str) {
@@ -557,7 +561,7 @@ fn sync_conversation_fallbacks_alt_screen_panel_close_flag_off_and_old_peer() {
         node_id: "node-home".into(),
         panel_id: "pa-1".into(),
     }]);
-    wait_fallback(&sub, "pa-1", SyncConversationFallbackReason::Unavailable);
+    assert!(!wait_fallback(&sub, "pa-1", SyncConversationFallbackReason::Unavailable).approval_open);
     assert!(pub_off.shutdown(ms(1_500)));
 
     // 2. Flag on -> document arrives; old peer without capability still mirrors terminal cleanly.
@@ -1994,7 +1998,7 @@ fn sync_conversation_permission_prompt_falls_back_and_refuses_only_composer_subm
         "Esc to cancel",
     );
     publisher.notify_output();
-    wait_fallback(&sub, "pa-1", SyncConversationFallbackReason::Unavailable);
+    assert!(wait_fallback(&sub, "pa-1", SyncConversationFallbackReason::Unavailable).approval_open);
 
     // 2. Refused composer submits (single paste + Enter, chunked paste + Enter, ReplyText) write ZERO PTY bytes.
     let mut single_paste = BRACKETED_PASTE_START.to_vec();
@@ -2023,12 +2027,10 @@ fn sync_conversation_permission_prompt_falls_back_and_refuses_only_composer_subm
         d.revision > initial_doc.revision && doc_contains_text(d, "Removed build_dir.")
     });
     assert!(resumed_doc.permission_prompt.is_none());
-    let epoch_after = sub
-        .remote_conversation("node-home", "pa-1")
-        .expect("resumed snapshot")
-        .stream_epoch;
+    let resumed = sub.remote_conversation("node-home", "pa-1").expect("resumed snapshot");
+    assert!(!resumed.approval_open);
     assert_eq!(
-        epoch_after, epoch_before,
+        resumed.stream_epoch, epoch_before,
         "resume after prompt closes keeps stream_epoch"
     );
 
@@ -2194,7 +2196,7 @@ fn sync_conversation_deferred_subscribe_while_permission_prompt_open_emits_unava
     // First catalog arrives while the permission prompt is already open: the flushed
     // subscribe must emit Unavailable fallback (never a document refused by the wire guard).
     pub2.set_catalog(catalog_for(vec![("p-defer-perm", SyncPanelKind::Claude, &term)]));
-    wait_fallback(&sub, "p-defer-perm", SyncConversationFallbackReason::Unavailable);
+    assert!(wait_fallback(&sub, "p-defer-perm", SyncConversationFallbackReason::Unavailable).approval_open);
 
     // Once the permission prompt closes, the stream recovers cleanly with a full document
     // on the restarted home's new stream_epoch.
@@ -2207,12 +2209,12 @@ fn sync_conversation_deferred_subscribe_while_permission_prompt_open_emits_unava
     pub2.notify_output();
     let resumed_doc = wait_doc(&sub, "p-defer-perm", |d| doc_contains_text(d, "Removed build_dir."));
     assert!(resumed_doc.permission_prompt.is_none());
-    let epoch_after = sub
+    let resumed = sub
         .remote_conversation("node-home", "p-defer-perm")
-        .expect("resumed snapshot")
-        .stream_epoch;
-    assert_ne!(epoch_after, 0);
-    assert_ne!(epoch_after, epoch_before);
+        .expect("resumed snapshot");
+    assert!(!resumed.approval_open);
+    assert_ne!(resumed.stream_epoch, 0);
+    assert_ne!(resumed.stream_epoch, epoch_before);
 
     assert!(sub.shutdown(ms(1_500)));
     assert!(pub2.shutdown(ms(1_500)));

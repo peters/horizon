@@ -1243,6 +1243,9 @@ message ConversationFallback {
   uint64 subscriber_id = 3;
   ConversationFallbackReason reason = 4;
   uint64 stream_epoch = 5;
+  // True when the reason is UNAVAILABLE because the agent of the panel asks for an approval
+  // that this protocol version does not carry. An older peer ignores the field.
+  bool approval_open = 6;
 }
 
 // Delivery outcome carried on `ConversationHistoryPage`.
