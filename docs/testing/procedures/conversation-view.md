@@ -1382,7 +1382,10 @@ board for the run before and the run after.
   home, and turn the mouse wheel one step while the view shows the new live
   tail. Result: the view stays where the person put it and does not move to
   the older message. Click **Jump to live**, then stop and start the home.
-  Result: the view stays at the live bottom. Known limit: a message that the
+  Result: the view stays at the live bottom. Scroll up again, then stop
+  the connection of the away device to the home for 20 seconds without a
+  stop of the home, and connect again. Result: the view shows the same
+  message at the top again. Known limit: a message that the
   new transcript of the agent does not hold is not shown again; the view
   stays at the new live tail.
 

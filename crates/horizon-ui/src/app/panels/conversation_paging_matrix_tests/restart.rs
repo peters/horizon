@@ -7,7 +7,7 @@ use egui::{Event, Modifiers, MouseWheelUnit, TouchPhase, Vec2};
 use horizon_core::sync::{RemoteConversationSnapshot, RemoteConversationStatus};
 
 use super::{
-    AwayMirrorFixture, ScrollInputKind, TURNS, build_synthetic_claude_history, drive_input_to_top,
+    AwayMirrorFixture, ScrollInputKind, TURNS, VIEWPORT, build_synthetic_claude_history, drive_input_to_top, raw_input,
     setup_away_mirrored_app, start_home_service_with_claude_panel, step_panels_only,
 };
 
@@ -94,6 +94,24 @@ fn restart_home_on_the_same_address(fx: &mut AwayMirrorFixture) {
         .and_then(|port| port.parse().ok())
         .expect("home port");
     fx.home.stop(Duration::from_millis(500));
+    // The away device sees the lost connection, as it does when a real home is down for some
+    // seconds. A real panel then shows its terminal mirror in the same view, and that
+    // document moves the view to its top. This panel has no terminal mirror, so the test
+    // moves the view in the same way.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while fx.app.sync.subscriber().expect("sub").hub_supports_conversation() {
+        assert!(
+            Instant::now() < deadline,
+            "the away device must see the lost connection"
+        );
+        let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    let view = fx.app.panel_render_caches.conversation_views.get_mut(&fx.mirror_id);
+    let _ = view.expect("view").scroll_to_loaded_top();
+    for _ in 0..5 {
+        let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+    }
     let (home, src_term) = start_home_service_with_claude_panel(&fx.temp, port, FIRST_TURNS);
     fx.home = home;
     fx.src_term = src_term;
@@ -172,5 +190,47 @@ fn sync_away_view_loads_older_history_again_after_a_home_restart() {
         reading_line(&fx),
         Some(line_before),
         "the view must show the same line again after the home restart"
+    );
+}
+
+/// Frames that do not show the mirrored document, for example while the connection is lost
+/// and the panel shows its terminal mirror, move the view. The person did not scroll, so the
+/// view must show the same message when the mirrored document is back.
+#[test]
+fn sync_away_view_shows_the_same_message_after_frames_without_the_mirrored_document() {
+    let mut fx = setup_away_mirrored_app();
+    let generation = snapshot(&fx).history_generation;
+    drive_input_to_top(
+        &fx.ctx,
+        &mut fx.app,
+        fx.mirror_id,
+        &mut fx.clock,
+        ScrollInputKind::MouseWheel,
+        |_, _| {},
+    );
+    assert!(
+        step_until(&mut fx, Duration::from_secs(10), |snap| {
+            older_history_is_loaded(snap) && snap.history_generation > generation
+        }),
+        "an older page must load"
+    );
+    wheel(&mut fx, -600.0, 2);
+    let _ = step_until(&mut fx, Duration::from_secs(1), |_| false);
+    let line_before = reading_line(&fx).expect("the view reads older history");
+
+    for _ in 0..3 {
+        fx.clock += 1.0 / 60.0;
+        let mut input = raw_input(VIEWPORT, None);
+        input.time = Some(fx.clock);
+        let _ = fx.ctx.run_ui(input, |_| {});
+    }
+    let view = fx.app.panel_render_caches.conversation_views.get_mut(&fx.mirror_id);
+    let _ = view.expect("view").scroll_to_loaded_top();
+    let _ = step_until(&mut fx, Duration::from_secs(1), |_| false);
+
+    assert_eq!(
+        reading_line(&fx),
+        Some(line_before),
+        "the view must show the same line again after the interruption"
     );
 }

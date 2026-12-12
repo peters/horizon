@@ -7,6 +7,10 @@
 //! message is loaded, the view shows the new live tail. The restore ends when the message is
 //! in an older page that the view keeps. A scroll or a jump by the person also ends it, and so
 //! does `RESTORE_LIMIT`, for a new transcript that never gets the message.
+//!
+//! Frames that do not show the mirrored document, such as the terminal mirror of a lost
+//! connection, move the view without the person. The first frame with the mirrored document
+//! starts the same restore from the last reading position.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -42,26 +46,31 @@ pub(super) fn drive(
     if !snapshot_document_is(snap, render_doc) {
         return view.paging_state().remote_restore.is_some();
     }
+    let frame = ui.ctx().cumulative_frame_nr();
     let state = view.paging_state_mut();
+    // A frame that did not show the mirrored document can show another document, for example
+    // the terminal mirror while the connection is lost. That document moves the scroll
+    // position, and the person did not ask for that.
+    if std::mem::replace(&mut state.remote_last_frame, frame).saturating_add(1) < frame {
+        state.remote_interrupted = true;
+    }
     // A snapshot without a stream epoch (`0`) comes between two epochs of a home restart. It
     // neither replaces the last epoch nor moves the reading position.
     let epoch = snap.stream_epoch;
     if epoch != 0 {
         let previous_epoch = std::mem::replace(&mut state.remote_stream_epoch, epoch);
-        if previous_epoch != 0 && previous_epoch != epoch {
+        let new_epoch = previous_epoch != 0 && previous_epoch != epoch;
+        // The same restore puts the message back at the top after an interruption.
+        let resumed = std::mem::take(&mut state.remote_interrupted);
+        if new_epoch || resumed {
             state.last_prefetch_attempt = None;
-            state.remote_restore = state.remote_reading.take().map(|reading| RemoteRestoreState {
-                position: reading.position,
-                depth_lines: reading.depth_lines,
-                searched: None,
-                found: None,
-                started: Instant::now(),
-            });
+            state.remote_restore =
+                restore_to_start(state.remote_restore.take(), state.remote_reading.take(), new_epoch);
         }
     }
     let Some(mut restore) = state.remote_restore else {
-        // A lost connection keeps the old document, so its messages stay valid. Only a frame
-        // of a live connection with a stream epoch can move the reading position.
+        // Only a frame of a live connection with a stream epoch can move the reading
+        // position.
         if epoch != 0 && remote.0.is_online() {
             state.remote_reading = record(state.remote_reading, render_doc, output);
         }
@@ -93,8 +102,9 @@ pub(super) fn drive(
             }
         }
         // The message is in an older page that the view keeps, so new output cannot move it
-        // out of the document. A message in the live tail can still leave it.
-        Some(block_id) if in_kept_older_page(snap, block_id) => {
+        // out of the document. A message in the live tail of a new stream epoch can still
+        // leave it.
+        Some(block_id) if !restore.new_epoch || in_kept_older_page(snap, block_id) => {
             view.paging_state_mut().remote_restore = None;
         }
         // The live tail moved away from the older pages and the message is in the lines
@@ -114,6 +124,40 @@ pub(super) fn drive(
         Some(_) | None => {}
     }
     true
+}
+
+/// Mark that this frame did not show the mirrored document of a live connection.
+///
+/// A scroll by the person in that frame ends the reading position, as it ends a restore.
+pub(super) fn interrupt(view: &mut ConversationView, output: &ConversationViewOutput) {
+    let state = view.paging_state_mut();
+    state.remote_interrupted = true;
+    if output.user_scrolled_this_frame {
+        state.remote_reading = None;
+        state.remote_restore = None;
+    }
+}
+
+/// Restore for a new document. A restore that is in progress keeps its message; without one,
+/// the last reading position gives the message.
+fn restore_to_start(
+    active: Option<RemoteRestoreState>,
+    reading: Option<RemoteReading>,
+    new_epoch: bool,
+) -> Option<RemoteRestoreState> {
+    let (position, depth_lines, new_epoch) = match (active, reading) {
+        (Some(restore), _) => (restore.position, restore.depth_lines, new_epoch || restore.new_epoch),
+        (None, Some(reading)) => (reading.position, reading.depth_lines, new_epoch),
+        (None, None) => return None,
+    };
+    Some(RemoteRestoreState {
+        position,
+        depth_lines,
+        searched: None,
+        found: None,
+        started: Instant::now(),
+        new_epoch,
+    })
 }
 
 /// `true` when `render_doc` is the document that `snap` holds.

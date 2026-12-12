@@ -117,8 +117,9 @@ pub(crate) struct RemoteReading {
     pub(crate) depth_lines: u64,
 }
 
-/// Restore state armed when a new stream epoch replaces the document of a mirrored panel
-/// while the view is off the live bottom.
+/// Restore state armed when a new stream epoch replaces the document of a mirrored panel, or
+/// when the mirrored document shows again after an interruption, while the view is off the
+/// live bottom.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RemoteRestoreState {
     /// Message that was at the top of the view in the old epoch.
@@ -131,6 +132,9 @@ pub(crate) struct RemoteRestoreState {
     pub(crate) found: Option<BlockId>,
     /// Time when the new epoch started. The restore stops after a fixed time from here.
     pub(crate) started: std::time::Instant,
+    /// `true` when a new stream epoch started the restore. Its live tail can still grow,
+    /// so the restore holds a message that is in the live tail.
+    pub(crate) new_epoch: bool,
 }
 
 /// Per-panel UI paging controller state owned by [`super::ConversationView`].
@@ -152,6 +156,11 @@ pub(crate) struct ConversationPagingState {
     pub(crate) remote_reading: Option<RemoteReading>,
     /// Active restore of the reading position after a new stream epoch of a mirrored panel.
     pub(crate) remote_restore: Option<RemoteRestoreState>,
+    /// `true` after a frame of a mirrored panel without the mirrored document of a live
+    /// connection, until the next frame with it.
+    pub(crate) remote_interrupted: bool,
+    /// Frame number of the last frame that showed the mirrored document.
+    pub(crate) remote_last_frame: u64,
 }
 
 /// Smoothed height estimate for unloaded older scrollback rows.

@@ -800,7 +800,16 @@ the single S3 scroll-anchor path (`CONV-69`):
   scroll by the person, a jump to the live bottom, or 90 seconds from the new
   stream epoch also stops the restore, and the view stays where it is. A
   frame that still shows the document of the old stream epoch changes
-  nothing. A view at the live bottom has no reading position and does not
+  nothing. While the connection to the home is lost, the panel shows its
+  terminal mirror in the same view, and that document moves the scroll
+  position of the view. The view does not record a reading position from
+  such a frame. At the first frame that shows the mirrored document again,
+  the view starts the same restore from the last recorded reading position,
+  also when the stream epoch did not change. In the same stream epoch the
+  restore ends when the message is at the top again. A scroll by the person during
+  the lost connection removes the reading position. A restore that is in
+  progress at a new stream epoch keeps its message. A view at the live
+  bottom has no reading position and does not
   move. A message that the new transcript does not hold is not found, and the
   view stays at the new live tail (`CONV-111`).
 - **Away hole rule.** The home moves the start of its live tail forward while
@@ -1680,7 +1689,10 @@ stops and starts again on the same address while the away view shows older
 history (`sync_away_view_loads_older_history_again_after_a_home_restart`).
 The panel of the new home starts with a short transcript and prints the other
 turns later, and the test fails unless the view shows the same message at its
-top again without input. `CV-116` proves the rule in the real window.
+top again without input. A second test moves the view during frames that do
+not show the mirrored document and fails unless the view shows the same
+message again
+(`sync_away_view_shows_the_same_message_after_frames_without_the_mirrored_document`). `CV-116` proves the rule in the real window.
 
 A change to the crate, the renderer or the capability must keep each
 requirement that has the status Pass.

@@ -227,9 +227,11 @@ fn drive_remote_conversation_paging(
     hold_older_pages: bool,
 ) {
     if !sub.hub_supports_conversation_history() {
+        remote_restore::interrupt(view, output);
         return;
     }
     let Some(snap) = sub.remote_conversation(node_id, remote_panel_id) else {
+        remote_restore::interrupt(view, output);
         return;
     };
     let remote = (sub, node_id, remote_panel_id);
