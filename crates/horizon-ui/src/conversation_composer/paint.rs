@@ -12,6 +12,7 @@ use horizon_core::{AgentProcessLife, CardNoticeTone, ModelChipState};
 
 use super::model_picker::{ModelChipPaintOptions, paint_model_chip, parse_fallback_chip};
 use super::question_option::show_question_option;
+use super::tray_line::show_tray_count;
 use crate::theme;
 use crate::typeface::{Weight, format as typeface_format};
 
@@ -350,6 +351,9 @@ pub(super) struct ActionRowProps<'a> {
     pub(super) model_muted: bool,
     pub(super) model_disabled_reason: Option<&'a str>,
     pub(super) hint: Option<&'a str>,
+    /// Number of attachments to show in place of the hint text. Zero when
+    /// the tray shows them.
+    pub(super) attachment_count: usize,
 }
 
 /// Outcome of painting the bottom control row.
@@ -366,6 +370,8 @@ pub(super) struct ActionRowResult {
     pub(super) send_button_rect: Option<Rect>,
     pub(super) model_chip_rect: Option<Rect>,
     pub(super) slash_button_rect: Option<Rect>,
+    /// Click and rectangle of the number of attachments, when it shows.
+    pub(super) tray_count: Option<(bool, Rect)>,
 }
 
 /// Render the bottom control row inside the composer frame.
@@ -387,6 +393,7 @@ pub(super) fn show_action_row(
     let mut send_button_rect = None;
     let mut model_chip_rect = None;
     let mut slash_button_rect = None;
+    let mut tray_count = None;
     let row_resp = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
 
@@ -421,7 +428,16 @@ pub(super) fn show_action_row(
             }
         }
 
-        paint_action_row_hint(ui, row_width, props);
+        // The number of attachments takes the place of the hint text.
+        tray_count = show_tray_count(
+            ui,
+            props.attachment_count,
+            ui.available_width() - action_row_reserved_right(props),
+            props.enabled,
+        );
+        if tray_count.is_none() {
+            paint_action_row_hint(ui, row_width, props);
+        }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if props.agent_state == AgentState::Working {
@@ -465,6 +481,16 @@ pub(super) fn show_action_row(
         send_button_rect,
         model_chip_rect,
         slash_button_rect,
+        tray_count,
+    }
+}
+
+/// Width that the buttons at the right end of the action row use.
+fn action_row_reserved_right(props: &ActionRowProps<'_>) -> f32 {
+    if props.agent_state == AgentState::Working && props.has_draft {
+        SEND_WIDTH * 2.0 + 18.0
+    } else {
+        SEND_WIDTH + 12.0
     }
 }
 
@@ -475,11 +501,7 @@ fn paint_action_row_hint(ui: &mut Ui, row_width: f32, props: &ActionRowProps<'_>
     let Some(hint) = props.hint else {
         return;
     };
-    let reserved_right = if props.agent_state == AgentState::Working && props.has_draft {
-        SEND_WIDTH * 2.0 + 18.0
-    } else {
-        SEND_WIDTH + 12.0
-    };
+    let reserved_right = action_row_reserved_right(props);
     let hint_galley = ui
         .painter()
         .layout_no_wrap(hint.to_owned(), FontId::proportional(11.5), theme::FG_DIM());

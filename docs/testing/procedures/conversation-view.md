@@ -731,6 +731,38 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   and one on a second panel. Result: each local file shows its tile in less
   than 1 second, and after 10 seconds the panel with the 9 files shows the
   inline message `cannot read attachment`.
+- **CV-32b** Use a panel that is 936 points wide. Type `A`, `B`, `C` and `D`
+  on four lines with `Shift+Enter`. Set **Text size** to 200 %. Paste one
+  small picture from the clipboard. Make the panel shorter in steps, down to
+  the smallest height that the panel permits, in the dark theme and the light
+  theme.
+  Result: at each height the full action row with **Send**, the attach
+  button and the model chip is inside the panel. First the message list
+  becomes shorter until it has no height. Then the tile changes to the line
+  `1 attachment`. Then the draft shows fewer lines, at least one, and scrolls.
+  Then the line goes away, and the action row shows an attachment icon and
+  `1 attachment` in place of the hint text. Nothing is drawn outside the
+  panel, and at each height the tile, the line or the number is visible.
+  At a height that shows the line, click the line `1 attachment`. Result: a
+  popup opens inside the window with the tile, and the action row stays
+  inside the panel. Click the line again. Result: the popup closes.
+  Set **Text size** to 100 % and make the panel 190 points high. Result: the
+  line `1 attachment` shows. Click the line. Result: the line changes to
+  `Hide 1 attachment`, the full tile shows below the line, no popup opens,
+  and the action row stays inside the panel. Click the line again. Result:
+  the tile is hidden. Set **Text size** to 200 % again.
+  Make the panel 220 points high. Result: the action row shows the number
+  `1 attachment`. Click the number. Result: a popup opens inside the window
+  with the tile, its remove control and the name of the file. Type `E`.
+  Result: the draft gets the `E` and the popup stays open. Press `Escape`.
+  Result: the popup closes, and the agent receives nothing. Click the number
+  again, paste a second picture, and then click the remove control of one
+  tile. Result: the popup shows one tile and the number is `1 attachment`.
+  Remove the last tile. Result: the popup closes, and the action row shows
+  no number.
+  Paste one picture again.
+  Make the panel tall again. Result: the tile shows without the line, and the
+  draft has its four lines `A`, `B`, `C` and `D`.
 - **CV-33** Send `What is in these files?` with the three files. Result: the
   agent reads each file.
 - **CV-34** Type `/`. Result: the command list of the agent opens. Choose one
