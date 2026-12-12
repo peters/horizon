@@ -1008,6 +1008,33 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   At a panel height of 640 points and a width of 380 points, the full card
   and the action row with **Send** are visible, and the message list is
   shorter.
+- **CV-115** Set the panel height to its minimum, 220 points. Show a
+  permission prompt that has a command of ten lines or more and a second
+  option with a long scope. Do the step at the panel widths 380, 440 and 520
+  points, at text size Auto and at 200 %, in the dark theme and the light
+  theme, on a local panel and on a mirrored panel.
+  Result: the card has the panel body alone. The draft field and the action
+  row are not shown, and nothing is drawn outside the panel. The title of the
+  card is one line. The choices show, with the selected choice in view. When
+  not all choices fit, the list of choices has a visible scrollbar.
+  Turn the mouse wheel on the choices. Result: the list scrolls and each
+  choice can come into view.
+  Do the step again with a question that has a text of three lines and six
+  options. Result: the same, and the card shows the line `Make the panel
+  taller to write an answer`.
+  Type some letters and push `Enter`. Result: the card stays open and the
+  agent receives nothing.
+  Make the panel 420 points high. Result: the card and the full action row
+  with **Send** are inside the panel. The command preview or the question
+  text shows one line or more and scrolls inside the card. The field is
+  empty and has the keyboard focus.
+  Type a draft, then make the panel 220 points high and then 420 points high
+  again. Result: the draft is in the field, unchanged.
+  Make the panel 220 points high. Push the key of an option of a permission
+  card with an empty draft. Result: that option runs, and when the card
+  closes the composer is in the panel again.
+  Make the panel 640 points high with a card open. Result: the card shows
+  its full content and has no scrollbar.
 - **CV-39b** For offline composer smoke without signed-in agent accounts, run
   the candidate binary in an isolated desktop with a synthetic agent script on
   `PATH` that enables bracketed paste and logs every received byte with a
