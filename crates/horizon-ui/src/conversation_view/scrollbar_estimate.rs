@@ -126,8 +126,8 @@ pub(crate) struct RemoteRestoreState {
     pub(crate) searched: Option<(usize, u64, usize)>,
     /// Block of the message in the document that the restore searched last.
     pub(crate) found: Option<BlockId>,
-    /// Lines that the restore searched without a break up to the live end: the first line
-    /// and the line of the newest block of the last search.
+    /// Contiguous lines that the restore searched without a match up to the live end.
+    /// A match in the live tail clears this range until the next search.
     pub(crate) searched_lines: Option<(u64, u64)>,
     /// Time when the new epoch started. The restore stops after a fixed time from here.
     pub(crate) started: std::time::Instant,

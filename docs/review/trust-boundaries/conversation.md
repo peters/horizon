@@ -1128,8 +1128,9 @@ for the request limits.
   hasher on steady frames and requests zero repaints.
 - **Away-device and live-tail isolation.** Away panels issue no local page
   requests. A mirror uses the history extent from the home. A restore
-  requests one page at a time while the home reports more history. A gap
-  from the page limit or from new output cannot restart the search. Local panels
+  requests one page at a time while the home reports more history. The view
+  keeps the loaded pages if it searched the gap without a match.
+  It loads a gap that contains the message or lines it did not search. Local panels
   keep `ConversationSource::current()` isolated for composer cards, working
   state, `StopGuard`, and `ConversationPublisher`.
 

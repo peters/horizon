@@ -365,6 +365,30 @@ struct AwayMirrorFixture {
 /// Turns of the synthetic transcript of the home panel.
 const TURNS: usize = 600;
 
+/// A restart must bind the same address. Other tests can briefly use the released
+/// loopback port while the away view observes the disconnect.
+fn start_paging_home(config: &SyncHomeConfig) -> SyncHomeService {
+    use std::error::Error as _;
+    use std::io;
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let error = match SyncHomeService::start(config.clone()) {
+            Ok(home) => return home,
+            Err(error) => error,
+        };
+        let port_busy = error
+            .source()
+            .and_then(|source| source.downcast_ref::<io::Error>())
+            .is_some_and(|err| err.kind() == io::ErrorKind::AddrInUse);
+        assert!(
+            config.port != 0 && port_busy && Instant::now() < deadline,
+            "start home failed {error:?}"
+        );
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
 fn start_home_service_with_claude_panel(
     temp: &tempfile::TempDir,
     port: u16,
@@ -377,7 +401,7 @@ fn start_home_service_with_claude_panel(
         .with_tailnet_ips(Vec::new());
     home_cfg.enable_conversation_sync = true;
     (home_cfg.poll_interval, home_cfg.reconnect_min) = (Duration::from_millis(15), Duration::from_millis(40));
-    let home = SyncHomeService::start(home_cfg).expect("start home");
+    let home = start_paging_home(&home_cfg);
 
     let src_term = Terminal::spawn(TerminalSpawnOptions {
         program: "/bin/sh".into(),

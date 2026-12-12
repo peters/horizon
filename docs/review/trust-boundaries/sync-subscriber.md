@@ -1254,9 +1254,9 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   before the view connects again. The view uses `has_more_above` to
   decide if it can request another page. The limit of one open request
   per panel still applies. The view keeps the fingerprints of the message
-  and its predecessor in memory. It never sends them to the home or
-  writes them to a file. If the message never arrives, the view stays at
-  the live tail.
+  and its predecessor in memory, including on the frame that completes a
+  restore. It never sends them to the home or writes them to a file.
+  If the message never arrives, the view stays at the live tail.
 - **Hole rule.** The receiver records the line where the loaded older pages
   end. This line is the `before_line` of the first page, limited to the first
   line of the tail at that time, or the first line of a page that the page
@@ -1265,8 +1265,9 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   older pages and the tail. The receiver makes this divider itself, with the
   end line as its block id. It keeps the older pages and holds no rows that
   the tail released, so memory stays bounded. A restore releases pages
-  only to search lines that the live tail skipped before a search covered
-  them. New output and the page limit do not restart the search.
+  if the gap contains lines that it did not search or a message that
+  it found in an earlier live tail. A gap that it searched without a
+  match does not restart the search.
 - **`/clear` rule.** The wire gives the divider of a `/clear` no form that the
   away device can identify: the divider arrives as a block of agent text. Thus
   the away device does not look for the divider. It uses the statement of the

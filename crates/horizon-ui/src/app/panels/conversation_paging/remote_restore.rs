@@ -99,7 +99,13 @@ pub(super) fn drive(
     if new_document {
         restore.searched = searched;
         restore.found = restore.position.resolve(render_doc).map(|target| target.block_id);
-        restore.searched_lines = searched_lines(restore.searched_lines, snap, render_doc);
+        // A match in the live tail can slide into a gap before a page keeps it.
+        // Only a search without a match rules out those lines for a later frame.
+        restore.searched_lines = if restore.found.is_some() {
+            None
+        } else {
+            searched_lines(restore.searched_lines, snap, render_doc)
+        };
     }
     view.paging_state_mut().remote_restore = Some(restore);
     match restore.found {
@@ -113,13 +119,14 @@ pub(super) fn drive(
         // out of the document. A message in the live tail of a new stream epoch can still
         // leave it.
         Some(block_id) if !restore.new_epoch || in_kept_older_page(snap, block_id) => {
-            view.paging_state_mut().remote_restore = None;
+            // The cached document can finish a restore one frame before the new epoch arrives.
+            let state = view.paging_state_mut();
+            state.remote_reading = record(None, render_doc, output);
+            state.remote_restore = None;
         }
-        // New output moves the live tail past the loaded pages, and the page limit drops pages
-        // next to the tail. The restore searched those lines already, so it keeps its pages and
-        // continues toward older messages. Only lines that the tail skipped before any search
-        // need a new search from the live end.
-        None if !hold_older_pages && hole_has_unsearched_lines(snap, restore.searched_lines) => {
+        // Keep paging toward older messages across a gap that the restore already ruled out.
+        // A skipped range or a match that left the live tail needs a search from the new tail.
+        None if !hold_older_pages && hole_needs_search(snap, restore.searched_lines) => {
             if remote.0.release_older_conversation_pages(remote.1, remote.2) {
                 view.paging_state_mut().last_prefetch_attempt = None;
                 ui.ctx().request_repaint();
@@ -172,8 +179,8 @@ fn restore_to_start(
     })
 }
 
-/// Lines that the restore searched without a break up to the live end, after a search of
-/// `render_doc`: the first line and the line of the newest block.
+/// First and newest block lines of a contiguous range that the restore searched
+/// without a match up to the live end.
 ///
 /// The live tail of `render_doc` adds to the last searched lines while the newest block of the
 /// last search is still in the tail. A tail that jumped past that block can have skipped lines,
@@ -203,9 +210,8 @@ fn searched_lines(
     Some((from, newest))
 }
 
-/// `true` when the hole between the loaded older pages and the live tail has lines that no
-/// search of this restore covered.
-fn hole_has_unsearched_lines(snap: &RemoteConversationSnapshot, searched: Option<(u64, u64)>) -> bool {
+/// The gap can contain the message unless previous searches ruled out every line in it.
+fn hole_needs_search(snap: &RemoteConversationSnapshot, searched: Option<(u64, u64)>) -> bool {
     snap.history_hole_line()
         .is_some_and(|hole| searched.is_none_or(|(from, _)| hole < from))
 }

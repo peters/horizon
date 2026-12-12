@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Event, Modifiers, MouseWheelUnit, TouchPhase, Vec2};
 
-use horizon_conversation::{CONVERSATION_HISTORY_PAGE_LINES, MAX_LOADED_HISTORY_PAGES};
+use horizon_conversation::{BlockId, CONVERSATION_HISTORY_PAGE_LINES, MAX_LOADED_HISTORY_PAGES};
 use horizon_core::sync::RemoteConversationSnapshot;
 
 use crate::conversation_view::{ConversationView, RemoteReading};
@@ -183,6 +183,45 @@ fn sync_away_view_loads_older_history_again_after_a_home_restart() {
     assert_eq!(reading(&fx).map(|r| r.key.1.line()), Some(before.key.1.line()));
 }
 
+/// A replay can find the recorded message while it is still in the live tail.
+#[test]
+fn sync_away_view_reloads_a_match_that_leaves_the_live_tail() {
+    use horizon_core::sync::RemoteConversationStatus;
+
+    let mut fx = setup_away_mirrored_app();
+    read_older_message(&mut fx, 1);
+    let initial = snapshot(&fx);
+    let RemoteConversationStatus::Document(tail) = initial.status else {
+        panic!("expected live document");
+    };
+    let block = tail.blocks.get(10).expect("message near the start of the live tail").id;
+    let before = read_middle_of_message(&mut fx, block);
+
+    // Reproduce the first frame after a restart with one older page already loaded.
+    // Only the previous epoch is synthetic. The subscriber supplies both live tails and the gap.
+    view_mut(&mut fx).paging_state_mut().remote_stream_epoch = if initial.stream_epoch == 1 { 2 } else { 1 };
+    let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+    assert!(
+        view(&fx)
+            .paging_state()
+            .remote_restore
+            .is_some_and(|restore| restore.new_epoch && restore.found == Some(block)),
+        "the live tail must contain the recorded message during replay"
+    );
+
+    // Move the message into a gap, without skipping an entire window of messages.
+    let mut turn = TURNS + 1;
+    print_until_the_tail_moves(&mut fx, &mut turn);
+    let snap = snapshot(&fx);
+    assert_eq!(snap.stream_epoch, initial.stream_epoch);
+    let first = snap.tail_first_line().expect("new tail");
+    let last = tail.blocks.last().expect("previous tail").id.line();
+    assert!(first <= last, "the two live tails must overlap");
+    let gap = snap.history_hole_line().expect("gap above the new tail");
+    assert!((gap..first).contains(&block.line()), "the gap must contain the message");
+    assert_restored(&mut fx, before);
+}
+
 fn restart_with_short_tail(fx: &mut AwayMirrorFixture) {
     let epoch_before = snapshot(fx).stream_epoch;
     restart_home_on_the_same_address(fx, FIRST_TURNS);
@@ -209,9 +248,22 @@ fn assert_restored(fx: &mut AwayMirrorFixture, before: RemoteReading) {
     );
 }
 
+/// The same wheel distance can stop exactly on a block boundary on another desktop.
+fn read_middle_of_message(fx: &mut AwayMirrorFixture, block: BlockId) -> RemoteReading {
+    view_mut(fx).restore_reading_position(block, 0.5);
+    assert!(
+        step_until(fx, Duration::from_secs(5), |fx| {
+            reading(fx).is_some_and(|r| r.key.1 == block && r.position.offset == 500)
+        }),
+        "half the recorded message must be above the top before the restart"
+    );
+    reading(fx).expect("message at the top")
+}
+
 fn restore_after_new_output(extra_turns: usize, pages: usize) {
     let mut fx = setup_away_mirrored_app();
-    let before = read_older_message(&mut fx, 3);
+    let block = read_older_message(&mut fx, 3).key.1;
+    let before = read_middle_of_message(&mut fx, block);
     assert!(before.position.offset > 0, "part of the message must be above the top");
     restart_after_new_output(&mut fx, extra_turns, pages);
     assert_restored(&mut fx, before);
@@ -305,14 +357,22 @@ fn print_until_the_tail_moves(fx: &mut AwayMirrorFixture, turn: &mut usize) {
         fx.src_term
             .write_input(&build_synthetic_claude_history("harbour", *turn, TURNS_PER_FRAME));
         *turn += TURNS_PER_FRAME;
-        let batch_end = Instant::now() + Duration::from_millis(100);
-        while Instant::now() < batch_end {
-            if snapshot(fx).tail_first_line() != tail {
-                return;
+        // Each turn has seven lines. Its reply starts two lines after the prompt.
+        // Wait for this batch before printing another, or a busy subscriber can miss a whole tail.
+        let reply = ((*turn - 2) * 7 + 2) as u64;
+        loop {
+            let snap = snapshot(fx);
+            assert!(Instant::now() < deadline, "the live tail must move after new turns");
+            if let horizon_core::sync::RemoteConversationStatus::Document(ref doc) = snap.status
+                && doc.blocks.last().is_some_and(|block| block.id.line() >= reply)
+            {
+                if snap.tail_first_line() != tail {
+                    return;
+                }
+                break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(Instant::now() < deadline, "the live tail must move after new turns");
     }
 }
 
@@ -349,6 +409,23 @@ fn interrupt_frames(fx: &mut AwayMirrorFixture) {
         input.time = Some(fx.clock);
         let _ = fx.ctx.run_ui(input, |_| {});
     }
+}
+
+/// Reconnect can show the cached document just long enough to finish the
+/// interruption restore. The next frame can already have a different epoch.
+#[test]
+fn sync_away_view_records_a_completed_restore_before_the_next_epoch() {
+    let mut fx = setup_away_mirrored_app();
+    let block = read_older_message(&mut fx, 1).key.1;
+    let before = read_middle_of_message(&mut fx, block);
+    interrupt_frames(&mut fx);
+    let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+    assert!(view(&fx).paging_state().remote_restore.is_none());
+    assert_eq!(
+        reading(&fx).map(|r| r.position),
+        Some(before.position),
+        "the completion frame must leave a position for the next epoch"
+    );
 }
 
 /// Frames that do not show the mirrored document, for example while the connection is lost

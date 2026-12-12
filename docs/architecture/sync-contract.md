@@ -347,6 +347,8 @@ For `SYNC-156`, the mirror panel also uses the history pages to restore the
 reading position after a home restart. See [`CONV-111`](conversation-contract.md)
 and [`CV-116`](../testing/procedures/conversation-view.md). If the home adds
 more than one page of output, the view must still find the recorded message.
+If the message leaves the live tail during the restore, the view must load
+it again from the history of the home.
 
 ### Conversation pictures
 

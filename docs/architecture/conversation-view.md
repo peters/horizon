@@ -983,16 +983,18 @@ the single S3 scroll-anchor path (`CONV-69`):
   `has_more_above`. When there is no more history, requests stop. The
   agent can still print the message later.
 
-  The restore records the lines that it searched without a break up to
-  the live end. New output moves the live tail past the loaded pages. The
-  lines in that gap were in an earlier live tail, and the view searched
-  them there. The 16-page limit can also cause a gap when it removes a
-  page that the view already searched. In both cases the view keeps its
-  pages and continues toward older messages. A new search from the live
-  end would load the same pages again, and output that does not stop
-  would prevent the search from reaching older messages. The view
-  releases the pages only when the live tail jumped past lines that no
-  search covered. Then it searches the gap from the new tail.
+  New output or the 16-page limit can leave a gap between the loaded
+  pages and the live tail. The view records the lines it searched without
+  a match up to the live end. If this range covers the gap, the view
+  keeps its pages and continues toward older messages. A new search
+  from the live end on each update could prevent the view from reaching
+  older messages.
+
+  A match in the live tail clears this range. New output can move that
+  message into the gap before an older page holds it. If the gap can
+  contain the message, the view releases the pages and searches the gap
+  from the new tail. This also applies if the tail skipped lines between
+  two updates.
 
   Until the message arrives, the view shows the new live tail. When the
   message arrives, the view holds it at the top at the saved offset.
@@ -1006,7 +1008,9 @@ the single S3 scroll-anchor path (`CONV-69`):
   can move the view. Only a scroll by the person during the interruption
   clears the reading position. When the mirrored document returns in the
   same epoch, the view restores the message once. An interruption in the
-  same epoch does not extend the time limit.
+  same epoch does not extend the time limit. The frame that completes a
+  restore records the position. A cached document can finish a restore
+  just before the home sends a new epoch.
 
   A live update can replace the document while the mirror draws a frame.
   The frame still shows the mirror. The view counts the frame, but does
@@ -2156,12 +2160,15 @@ Focus reports at a change of view (`CONV-03`):
 - Real window: `CV-02` in
   [the conversation view procedure](../testing/procedures/conversation-view.md).
 
-For `CONV-111`, the tests restart a home service on the same address while
-the away view shows older history. The same part of the recorded message
-must return to the top without input in these cases:
+For `CONV-111`, the tests use a home service and a mirrored panel. The
+restart tests reconnect to the same address. The same part of the
+recorded message must return to the top without input in these cases.
 
 - `sync_away_view_loads_older_history_again_after_a_home_restart` starts
   with a short transcript. The agent prints the remaining turns later.
+- `sync_away_view_reloads_a_match_that_leaves_the_live_tail` puts the
+  recorded message in the live tail. More output moves the message
+  into a gap above the new tail. The view loads the message again.
 - `sync_away_view_restores_older_message_after_more_than_one_page_of_new_output`
   adds more than 512 lines before the away device connects again.
 - `sync_away_view_pages_past_the_history_limit_after_a_home_restart` adds
@@ -2176,6 +2183,9 @@ the home has no earlier page. The view waits for new output without a
 request. An interruption in the same epoch does not extend the 90 seconds.
 In `sync_away_view_shows_the_same_message_after_frames_without_the_mirrored_document`,
 the same message must return after frames that did not show the mirror.
+In `sync_away_view_records_a_completed_restore_before_the_next_epoch`,
+the cached document finishes the restore. The same frame must leave a
+reading position for the next epoch.
 In `sync_away_page_up_after_an_update_during_paint_loads_older_history`,
 a new revision arrives before the view finishes a frame. The next `PageUp`
 must continue toward older history without a restore. Use `CV-96` and
