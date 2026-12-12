@@ -84,7 +84,10 @@ key binding; you can bind a key in **Settings > Shortcuts**.
   focus with an empty draft. A click on the **Conversation** tab shows the
   kept field again. When the Conversation view comes back, the field and the
   draft are there. If the field has no draft and receives no key, the fallback
-  shows the terminal only, and the terminal gets keyboard focus. The checks are
+  shows the terminal only, and the terminal gets keyboard focus. The kept
+  field reserves its height with the same layout input and the same height
+  limit as the composer of Conversation view (`CONV-99`), thus the two
+  cannot differ in a short panel. The checks are
   `fallback_mid_word_keeps_draft_and_writes_nothing_to_agent`,
   `first_key_in_the_fallback_frame_goes_to_the_empty_composer`,
   `conversation_tab_after_a_terminal_tab_shows_the_hidden_composer_again`,
