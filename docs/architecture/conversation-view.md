@@ -137,7 +137,25 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   changes) is a status of the session: the notice does not start a
   conversation, and the reader skips each notice before the first real
   marker. After the first real marker, the notice stays in the transcript as
-  before. Codex also strips `esc again to
+  before. Rows that the Codex program writes between the turns are not text
+  of a reply (`CONV-106`). The startup tip below a Codex banner (`Tip: ...`
+  with the two-space indent of the banner) and the rows that it wraps to,
+  until the first blank row, are removed. The reader removes the tip below
+  each banner, not only before the first marker, because Codex can print the
+  banner and a tip again later in the same terminal. Four rows become a quiet
+  divider (`BlockBody::Divider`): `■ Conversation interrupted ...` gives
+  `Conversation interrupted`, the row with exactly the text
+  `• Context compacted` gives `Conversation compacted`,
+  `>> Code review started: <target> <<` gives `Code review started: <target>`
+  and `<< Code review finished >>` gives `Code review finished`. The reader
+  finds the interruption row and the review rows by the fixed first words of
+  the program in the first column, where text of the agent and of the person
+  never starts, and never by the marker alone. A wrapped interruption row
+  takes at most three more rows that start with a word. A wrapped review row
+  takes at most 16 rows and must end with its closing marker; a start row
+  that does not close stays as text. A row with these words in a reply or in
+  a code block stays as text. A divider is not a reply: the outline and the
+  why strip do not count it. Codex also strips `esc again to
   edit` footers, drops
   `Worked for <duration>` (including `<1s`, seconds, minutes and seconds, and
   hours, with or without a `•` or `·` 12-hour, 24-hour, or date-prefixed clock
@@ -1060,7 +1078,13 @@ The conversation view has a text field below the conversation.
   dynamic card or in-frame edit settle repaints are bounded to at most one extra
   repaint. When the field grows, the transcript keeps its scroll anchor
   (bottom-anchored in follow mode, pinned offset when scrolled up). **Stop**
-  and **Send** stay fixed under the pointer across a click. One pure focus cue
+  and **Send** stay fixed under the pointer across a click. A press on
+  **Send** or **Stop** has no time limit: the release acts after a short press
+  and after a long press, if the pointer is still on the control. A release
+  away from the control does nothing
+  (`long_press_on_send_sends_the_draft_on_release`,
+  `long_press_on_stop_interrupts_on_release`,
+  `long_press_released_off_the_control_does_nothing`). One pure focus cue
   (`composer_focus_cue`) keeps the focus ring steady while the model picker is
   open; it does not change a height.
 - The crate decides what a send writes to the terminal: one line and a
@@ -1281,9 +1305,12 @@ by the reader's live `AgentInputField` observation
   are refused with `ModelSwitchRefusal::TerminalInputNotEmpty` and zero bytes,
   until the field is empty. Direct terminal input passes unchanged so the
   person can edit or clear the field in Terminal view.
-- In Codex, a top-level `■ ` interrupt notice outside a tinted person band
-  (such as `■ Conversation interrupted - use /feedback if something went wrong`)
-  flushes the person bubble and renders as an agent notice line.
+- In Codex, the row `■ Conversation interrupted ...` (such as
+  `■ Conversation interrupted - use /feedback if something went wrong`) with
+  the rows that it wraps to ends the person bubble and becomes the quiet
+  `Conversation interrupted` divider (`CONV-106`). Each other top-level `■ `
+  notice outside a tinted person band (a stream error or a usage limit, for
+  example) ends the person bubble and renders as an agent notice line.
 
 | Panel state / card form | Submit text | Stop button | Digits `1`..`9` (empty) | `Esc` / `Ctrl+C` (empty) | `Shift+Tab` (empty) | `Tab` / `Left` / `Right` (empty) | `Enter` (empty) | `Space` (empty) | `Up` / `Down` (empty) | Slash popup | Model control |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -1605,6 +1632,11 @@ The feature has three levels of checks. Each requirement in
    (`model_change_notice_alone_does_not_start_a_conversation`,
    `model_change_notice_before_the_first_turn_is_not_a_reply`,
    `model_change_notice_after_a_turn_stays_in_the_transcript`).
+   A Codex startup tip, interruption row, compaction row and review row give
+   no reply block, at each streamed update also, and the same words in a
+   reply or a code block stay as text (`tests/codex_program_rows.rs`,
+   `codex_wrapped_program_rows_in_tail_match_full_build`,
+   `reader::line_format::codex_rows::tests`).
 2. **Property and limit tests.** Random text keeps its content through the
    Markdown step. Input above each limit is cut and does not stop the reader.
    A reply of 200, 400 and 1,997 lines after one marker stays a conversation

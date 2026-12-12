@@ -283,6 +283,33 @@ that names the design.
      middle, and the real table, lists, quote, and heading in the same session
      still draw as a table, lists, quote, and heading.
 
+- **CV-111** Check that rows of the Codex program are not shown as replies
+  (`CONV-106`):
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_program_rows`
+     and `cargo nextest run --locked -p horizon-conversation codex_rows`.
+     Result: all tests pass.
+  2. Open a new Codex panel in a Git repository that has one uncommitted
+     change. Send one short prompt and wait for the reply.
+     Result: Conversation view shows the prompt and one reply. No startup tip
+     of Codex is in Conversation view.
+  3. Send a prompt that asks for a long text. Press `Esc` while the agent
+     works.
+     Result: the transcript shows the quiet divider `Conversation interrupted`.
+     The interruption text is not a reply of the agent.
+  4. Send `/review` and select the review of the uncommitted changes. Wait
+     for the review.
+     Result: the transcript shows the quiet dividers
+     `Code review started: current changes` and `Code review finished`, and
+     the review as a reply of the agent. No row that starts with `>>` or `<<`
+     is in a reply.
+  5. Repeat steps 3 and 4 with the panel at a width of 60 columns, and use
+     the custom review instructions with an instruction of more than 60
+     characters.
+     Result: each divider shows one time with its full text. No part of a
+     wrapped row is a reply.
+  6. Open the same panel on an away device.
+     Result: the away device shows the same dividers and replies.
+
 ### 6.3 Drawing
 
 You can run the standalone gallery before full panel integration:
@@ -717,16 +744,20 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Result: the field height is not more than 30 % of the panel body height,
       and the field scrolls inside. The full action row stays in view. The
       transcript can be out of view at this panel height.
-  14. Hold the primary pointer button on **Send** with a draft, then release it.
+  14. Hold the primary pointer button on **Send** with a draft for 2 seconds,
+      then release it.
       Result: **Send** does not move between press and release, and release
       sends the draft.
-  15. While the agent runs, hold the primary pointer button on **Stop**, then
-      release it.
+  15. While the agent runs, hold the primary pointer button on **Stop** for
+      2 seconds, then release it.
       Result: **Stop** does not move between press and release, and release
       interrupts the agent.
-  16. Move the pointer across the unfocused composer without a click.
+  16. Type a draft. Hold the primary pointer button on **Send**, move the
+      pointer off the composer, then release it.
+      Result: Horizon sends nothing, and the draft stays in the field.
+  17. Move the pointer across the unfocused composer without a click.
       Result: Horizon runs no continuous repaint once the pointer stops.
-  17. With two lines of text in the field, widen the panel from 600 to 900
+  18. With two lines of text in the field, widen the panel from 600 to 900
       points.
       Result: the field text changes size three times together with the
       conversation text, wraps again at each new size, and the first visible
@@ -787,7 +818,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   disabled **Send** button stay visible. Click **Stop**, and in a second run
   press `Esc` while the composer has focus. Result: the agent receives the
   interrupt byte (`\x1b`), the state returns to idle, the transcript shows the
-  interrupted notice, and any draft stays in the field. In Claude Code, send a
+  `Conversation interrupted` divider, and any draft stays in the field. In Claude Code, send a
   prompt and press `Esc` or click the stop button before the agent emits any
   reply. Result: the stopped prompt returns to the empty conversation composer,
   the terminal input field is cleared, and the next message sends without
