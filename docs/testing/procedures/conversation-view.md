@@ -1216,7 +1216,10 @@ board for the run before and the run after.
   head. Type `hash`. Press `Enter` through all matches and `Shift+Enter` back.
   Click the `Code` chip, toggle `Aa`, and resize the panel to 476 pt and 380 pt
   width. Scroll away from the current match with the mouse wheel, then jump to
-  a match at column 300 of a long code line. Result: the bar spans edge to edge
+  a match at column 300 of a long code line. Then, with a table of 12 columns
+  that is wider than the panel, find a word that is only in the last column,
+  then a word that is only in the first column, then a word in a column that
+  is in view. Result: the bar spans edge to edge
   inside the panel outline (the same horizontal extent as the why strip), sits
   flush under the panel head (or under the why strip when present) at 48 pt
   height (84 pt in two rows when view width is below 620 pt), aligns the search
@@ -1226,7 +1229,10 @@ board for the run before and the run after.
   frame of the key press, the counter shows `N of M` (or `No matches` for
   `zebra`), `Enter` and `Shift+Enter` wrap around and scroll to each match,
   scrolling away stays put, and the long code line scrolls sideways without
-  moving the conversation vertically. When older history is unloaded on a local
+  moving the conversation vertically. The wide table pans to the right until
+  the whole match in the last column is in view with a margin at the right
+  edge, pans back to the left for the match in the first column, and does not
+  move for the match that is in view. When older history is unloaded on a local
   panel, the bar shows "Older messages are not searched" when it fits after the
   chips, "Older not searched" when only the short form fits (for example at
   540 pt with three-digit counts), and nothing when neither fits, without
