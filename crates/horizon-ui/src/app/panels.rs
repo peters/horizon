@@ -1,5 +1,4 @@
 use egui::{Align, Color32, Context, Layout, Order, Pos2, Rect, Sense, UiBuilder, Vec2};
-use horizon_core::sync::{RemoteConversationStatus, SyncConversationFallbackReason};
 use horizon_core::{
     AgentSessionBinding, Attention, ConversationFallback, ConversationTextSize, PanelId, PanelKind, PanelView,
     SshConnectionStatus, WorkspaceId,
@@ -281,24 +280,9 @@ impl HorizonApp {
                         && let Some(sub) = self.sync.subscriber()
                         && sub.hub_supports_conversation()
                     {
-                        match sub
-                            .remote_conversation(&node_id, &remote_panel_id)
-                            .map(|snap| snap.status)
-                        {
-                            Some(RemoteConversationStatus::Document(_)) => None,
-                            Some(RemoteConversationStatus::Fallback(
-                                SyncConversationFallbackReason::AlternateScreen,
-                            )) => Some(ConversationFallback::AlternateScreen),
-                            Some(RemoteConversationStatus::Fallback(
-                                SyncConversationFallbackReason::NoConversationForm,
-                            )) => Some(ConversationFallback::NoConversationForm),
-                            Some(RemoteConversationStatus::Fallback(SyncConversationFallbackReason::NotAnAgent)) => {
-                                Some(ConversationFallback::NotAnAgent)
-                            }
-                            Some(RemoteConversationStatus::Loading | RemoteConversationStatus::Fallback(_)) | None => {
-                                Some(ConversationFallback::NotBuiltYet)
-                            }
-                        }
+                        super::panel_chrome::view_toggle::remote_fallback(
+                            sub.remote_conversation(&node_id, &remote_panel_id).as_ref(),
+                        )
                     } else {
                         panel.conversation().fallback_reason()
                     };
@@ -625,6 +609,7 @@ impl HorizonApp {
                     }
                 }
 
+                let input_blocked = self.sync.is_mirror_input_blocked(panel_id);
                 if let (Some((active_view, fallback)), Some(toggle_rects)) = (snapshot.view_toggle, view_toggle_rects)
                     && let Some(selected) = show_view_toggle(
                         ui,
@@ -636,6 +621,7 @@ impl HorizonApp {
                         self.shortcuts.toggle_conversation_view,
                         panel_chrome_accent(snapshot.kind, snapshot.workspace_accent),
                         head_layout.row2_inline_max_x(),
+                        input_blocked,
                         interactive,
                     )
                 {
@@ -711,7 +697,6 @@ impl HorizonApp {
                         .layout(Layout::top_down(Align::Min)),
                     |ui| {
                         let mut reconnect_requested = false;
-                        let input_blocked = self.sync.is_mirror_input_blocked(panel_id);
                         let predictive_echo = self.mirror_predictive_echo_frame(panel_id, input_blocked);
                         let mut input_blocked_triggered = false;
                         let route_pasted_paths = self.panel_routes_pasted_local_paths(panel_id);

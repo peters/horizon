@@ -659,13 +659,14 @@ home`) only when `features.conversation_view` is enabled.
   capacity frees or the catalog arrives. A subscribe for a panel that never
   appears returns `ConversationFallback::PanelClosed` only after the first
   catalog arrives.
-- **Permission prompt fallback and home-side composer-submit guard.** Carrying
-  `permission_prompt` on `conversation-v1` is a later change. While
-  `doc.permission_prompt.is_some()`, `ConversationPublisher` emits
-  `ConversationFallbackReason::Unavailable` (without looping on repeated ticks)
-  so the away device shows the terminal mirror where the prompt is visible, and
-  resumes with a `ConversationFull` on the same `stream_epoch` once the prompt
-  closes. Independent of the wire state, while a permission prompt is open on a
+- **Permission prompt fallback.** The home reads untrusted terminal output.
+  Only an active `doc.permission_prompt` sets `approval_open` on an
+  `Unavailable` fallback. The flag carries no prompt content. It does not
+  prove that the action is safe. The publisher compares the flag and the
+  reason for each subscriber to prevent repeated notices. When the prompt
+  closes, the publisher resumes with a `ConversationFull` in the same
+  `stream_epoch`.
+- **Composer input at the home.** While a permission prompt is open on a
   home agent panel, `evaluate_panel_input` checks inbound away composer
   submissions (`RemoteTerminalInputKind::ComposerSubmit`) via
   `validate_remote_raw_bytes`: it refuses bracketed pastes (`ESC[200~`),

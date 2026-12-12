@@ -632,6 +632,7 @@ mod tests {
             subscriber_id: 0,
             reason: reason as i32,
             stream_epoch: 0,
+            approval_open: false,
         }
     }
 

@@ -9,10 +9,10 @@ This procedure verifies the `conversation-v1` capability.
 Run both test suites.
 
 ```bash
-cargo nextest run --locked -p horizon-sync-protocol --test conversation_v1 --test conversation_divider
+cargo nextest run --locked -p horizon-sync-protocol --test conversation_v1 --test conversation_divider --test conversation_fallback_approval
 ```
 
-Result: All tests pass. Check these results for `SYNC-163`.
+All tests must pass. Check these results for `SYNC-163`.
 
 - A new client receives the same divider ID and label from a full document,
   a delta and an older page.
@@ -36,6 +36,9 @@ Check the other protocol results.
 - Fuzz-like truncated, oversized, and random payloads never panic.
 - Capability negotiation and older-peer `WireCodecError::EmptyEnvelope`
   behavior.
+- The receiver accepts `approval_open = true` only with `Unavailable`.
+  An older client ignores the flag. A client that gets a fallback from
+  an older home reads `false`.
 
 ### CONVO-SYNC-02: Hub RAM-only relay, isolation, direction, per-device limits, and loss-free queue bounds
 
@@ -148,6 +151,9 @@ names, tailnet names, IP addresses, or local paths in any report.
    Confirm that the home does not advertise `conversation-v1`, the away device
    receives `ConversationFallback::Unavailable`, and the terminal mirror works
    unchanged (colors, Unicode, box drawing, and live input).
+4. Enable the feature again. Do [CV-136](conversation-view.md#67-away-devices).
+   Check the approval notice while the prompt is open. Check that the
+   notice goes away when the prompt closes.
 
 ### CONVO-SYNC-06: Composer bytes and Enter delay
 

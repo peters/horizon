@@ -57,6 +57,13 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   a clear. An older home, separate hub or client can leave the label as an
   italic agent paragraph. Update all three for the same divider and **Why**
   behavior on the home and the away device.
+- **An agent asks for approval.** When the home reports an open permission
+  prompt, the mirrored panel shows **Terminal**. Move the pointer to either
+  view tab for details. With **Full access**, read the prompt and answer in
+  the terminal. **View & approve** does not permit terminal input. The notice
+  has no approval controls. When the prompt closes, **Conversation** returns
+  unless you selected **Terminal**. An older home, hub or client can still
+  show **Starting…** during the prompt.
 - **Codex questions can wait.** On a local panel or an away desktop with
   **Full access**, a complete Codex question queue above the input box
   gives one card. You can still send a message. The countdown can go away

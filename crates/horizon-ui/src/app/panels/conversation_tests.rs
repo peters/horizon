@@ -350,19 +350,21 @@ fn fallback_reasons_fall_back_to_terminal_and_explain_in_tooltip() {
         PanelView::Conversation,
         Some(ConversationFallback::AlternateScreen),
         shortcut,
+        false,
     );
     assert!(alt_tip.contains("full-screen") && !alt_tip.contains('('), "{alt_tip}");
     let no_form_tip = segment_tooltip(
         PanelView::Conversation,
         Some(ConversationFallback::NoConversationForm),
         shortcut,
+        false,
     );
     assert!(
         no_form_tip.contains("no conversation") && !no_form_tip.contains('('),
         "{no_form_tip}"
     );
     let bound = horizon_core::ShortcutBinding::parse("Ctrl+Shift+T").expect("valid shortcut");
-    let bound_tip = segment_tooltip(PanelView::Terminal, None, Some(bound));
+    let bound_tip = segment_tooltip(PanelView::Terminal, None, Some(bound), false);
     assert!(bound_tip.contains("Shift+T)"), "{bound_tip}");
 }
 

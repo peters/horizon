@@ -71,6 +71,9 @@ pub enum ConversationFallback {
     NoConversationForm,
     /// No conversation build has finished for this panel yet.
     NotBuiltYet,
+    /// The agent of a mirrored panel asks for an approval, and the home does not send that
+    /// request to the away device. The person answers in the terminal.
+    ApprovalOpen,
 }
 
 /// Map a [`PanelKind`] to its [`horizon_conversation::AgentKind`], if any.
