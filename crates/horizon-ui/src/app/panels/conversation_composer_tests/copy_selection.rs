@@ -1,0 +1,89 @@
+//! The copy shortcut and a transcript selection while the composer field has
+//! keyboard focus (CONV-20, CONV-29).
+
+use egui::{Event, Modifiers, PointerButton, Pos2};
+use horizon_core::{PanelKind, PanelView};
+
+use super::{
+    IDLE_CLAUDE_TRANSCRIPT, add_capturing_panel, app_with_flag, find_text_rect, frame, take_writes, wait_for_doc,
+};
+use crate::conversation_composer::{copy_event_forwards_ctrl_c, has_transcript_selection};
+
+fn platform_copy_events(ctx: &egui::Context) -> Vec<Event> {
+    let modifiers = if copy_event_forwards_ctrl_c(ctx.os()) {
+        Modifiers::CTRL
+    } else {
+        Modifiers::MAC_CMD | Modifiers::COMMAND
+    };
+    vec![Event::ModifiersChanged(modifiers), Event::Copy]
+}
+
+fn pointer_button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+#[test]
+fn copy_shortcut_copies_transcript_selection_and_writes_nothing_while_composer_has_focus() {
+    let (_tmp, ctx, mut app) = app_with_flag(true);
+    app.minimap_visible = false;
+    let (panel_id, writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        IDLE_CLAUDE_TRANSCRIPT,
+        [40.0, 40.0],
+        [820.0, 560.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, panel_id);
+    app.sync_composer_focus_for_view(&ctx, panel_id, PanelView::Conversation);
+    let _ = frame(&ctx, &mut app, Vec::new());
+    let output = frame(&ctx, &mut app, Vec::new());
+    let _ = take_writes(&writes);
+    assert!(
+        app.panel_render_caches.conversation_composers[&panel_id].has_focus(&ctx),
+        "the empty composer field must hold keyboard focus before the drag"
+    );
+
+    // Drag across the agent answer without a click in the transcript first.
+    let prose = find_text_rect(&output, "Oslo tide table").expect("agent answer is painted");
+    let start = Pos2::new(prose.left() + 4.0, prose.center().y);
+    let end = Pos2::new(prose.right() - 4.0, prose.center().y);
+    let _ = frame(
+        &ctx,
+        &mut app,
+        vec![Event::PointerMoved(start), pointer_button(start, true)],
+    );
+    let _ = frame(&ctx, &mut app, vec![Event::PointerMoved(end)]);
+    let _ = frame(&ctx, &mut app, vec![pointer_button(end, false)]);
+    assert!(has_transcript_selection(&ctx), "the drag must select transcript text");
+    assert!(
+        app.panel_render_caches.conversation_composers[&panel_id].has_focus(&ctx),
+        "the drag must leave keyboard focus in the composer field"
+    );
+    let _ = take_writes(&writes);
+
+    let copy_events = platform_copy_events(&ctx);
+    let copy_output = frame(&ctx, &mut app, copy_events);
+    let written = take_writes(&writes);
+    let copied: Vec<&str> = copy_output
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|cmd| match cmd {
+            egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        written.is_empty(),
+        "copy with a transcript selection must write 0 bytes to the agent, wrote {written:?}"
+    );
+    assert!(
+        copied.iter().any(|text| text.contains("tide table")),
+        "copy with a transcript selection must copy the selected text, copied {copied:?}"
+    );
+}

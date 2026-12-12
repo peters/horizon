@@ -615,11 +615,7 @@ pub(super) fn show_conversation_body(
         },
     );
 
-    let preserve_copy = ui
-        .ctx()
-        .plugin::<egui::text_selection::LabelSelectionState>()
-        .lock()
-        .has_selection();
+    let preserve_copy = conversation_composer::has_transcript_selection(ui.ctx());
 
     let composer_claims_focus = composer_output.has_focus
         || composer_output.model_picker_active
