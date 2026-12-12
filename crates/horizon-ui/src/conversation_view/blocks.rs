@@ -13,7 +13,7 @@ use super::cache::{
     hash_tagged_str, hash_tagged_u64, heading_level_style_bits, list_depth_style_bits, weight_style_bits,
 };
 use super::code::render_code_block;
-use super::find::FindPaint;
+use super::find::{FindPaint, HorizontalReveal, paint_galley_with_find};
 use super::inline::{
     GalleyPool, PARAGRAPH_CHUNK_LINES, build_inlines_job, count_inline_newlines, paint_selectable_galley_with_find,
     split_inlines_into_line_chunks,
@@ -143,16 +143,15 @@ pub fn render_block(ui: &mut Ui, block: &Block, ctx: &mut BlockRenderCtx<'_, '_,
     }
 }
 
+/// The initial estimate and the minimum row height for a short divider label.
+pub(super) fn divider_min_height(metrics: &ConversationMetrics) -> f32 {
+    (metrics.body_line_height + 6.0 * metrics.zoom).max(20.0 * metrics.zoom)
+}
+
 fn render_divider(ui: &mut Ui, label: &str, ctx: &mut BlockRenderCtx<'_, '_, '_>) {
     let font = egui::FontId::proportional((11.5 * ctx.metrics.zoom).max(8.5));
     let label_color = theme::FG_SOFT();
     let rule_color = ConversationMetrics::quote_bar_color();
-    let height = (ctx.metrics.body_line_height + 6.0 * ctx.metrics.zoom).max(20.0 * ctx.metrics.zoom);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ctx.column_width, height), Sense::hover());
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
-
     let gap = 10.0 * ctx.metrics.zoom;
     let max_label_width = (ctx.column_width - gap * 2.0 - 24.0 * ctx.metrics.zoom).max(40.0);
     let cached = ctx.pool.next_or_layout(ui, || {
@@ -162,34 +161,47 @@ fn render_divider(ui: &mut Ui, label: &str, ctx: &mut BlockRenderCtx<'_, '_, '_>
             label,
             0.0,
             egui::TextFormat {
-                font_id: font.clone(),
+                font_id: font,
                 color: label_color,
                 ..Default::default()
             },
         );
         (job, Vec::new())
     });
-    let galley_size = cached.galley.size();
+    let height = divider_min_height(ctx.metrics).max(cached.galley.size().y);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ctx.column_width, height), Sense::hover());
+    let label_rect = Rect::from_center_size(rect.center(), cached.galley.size());
     let center_y = rect.center().y;
-    let label_x = rect.center().x - galley_size.x * 0.5;
-    let label_y = center_y - galley_size.y * 0.5;
 
     let stroke = Stroke::new((1.0 * ctx.metrics.zoom).max(0.75), rule_color);
-    let left_end = (label_x - gap).max(rect.min.x);
+    let left_end = (label_rect.left() - gap).max(rect.min.x);
     if left_end > rect.min.x + 2.0 {
         ui.painter()
             .line_segment([pos2(rect.min.x, center_y), pos2(left_end, center_y)], stroke);
     }
-    let right_start = (label_x + galley_size.x + gap).min(rect.max.x);
+    let right_start = (label_rect.right() + gap).min(rect.max.x);
     if rect.max.x > right_start + 2.0 {
         ui.painter()
             .line_segment([pos2(right_start, center_y), pos2(rect.max.x, center_y)], stroke);
     }
-    ui.painter().galley(pos2(label_x, label_y), cached.galley, label_color);
+    // Count even a clipped label. A painted count of zero would hide the worker's match.
+    paint_galley_with_find(
+        ui,
+        &cached.galley,
+        horizon_core::FindRole::DIVIDER_LABEL,
+        HorizontalReveal::None,
+        ctx.find.as_deref_mut(),
+        |ui| {
+            if ui.is_rect_visible(label_rect) {
+                ui.painter().galley(label_rect.min, cached.galley.clone(), label_color);
+            }
+            (label_rect, ())
+        },
+    );
 }
 
 fn render_person_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_, '_, '_>) {
-    let (pad_x, inner_max_width) = person_bubble_horizontal_metrics(ctx.column_width, ctx.metrics);
+    let (_, inner_max_width) = person_bubble_horizontal_metrics(ctx.column_width, ctx.metrics);
     let node_layout = NodeLayoutCtx {
         wrap_width: inner_max_width,
         text_color: theme::FG(),
@@ -213,7 +225,7 @@ fn render_person_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_,
     if only_text_nodes {
         if let Some(hit_width) = ctx.pool.hit_remaining_max_width() {
             let content_width = hit_width.min(inner_max_width);
-            paint_person_bubble_frame(ui, frame, pad_x, content_width, nodes, node_layout, ctx);
+            paint_person_bubble_frame(ui, frame, only_text_nodes, content_width, nodes, node_layout, ctx);
         } else {
             let start_idx = ctx.pool.miss_len();
             preshape_person_text_nodes(ui, nodes, node_layout, ctx);
@@ -235,23 +247,40 @@ fn render_person_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_,
                 actions: ctx.actions,
                 find: ctx.find.as_deref_mut(),
             };
-            paint_person_bubble_frame(ui, frame, pad_x, content_width, nodes, node_layout, &mut replay_ctx);
+            paint_person_bubble_frame(
+                ui,
+                frame,
+                only_text_nodes,
+                content_width,
+                nodes,
+                node_layout,
+                &mut replay_ctx,
+            );
         }
     } else {
-        paint_person_bubble_frame(ui, frame, pad_x, inner_max_width, nodes, node_layout, ctx);
+        paint_person_bubble_frame(ui, frame, only_text_nodes, inner_max_width, nodes, node_layout, ctx);
     }
 }
 
 fn paint_person_bubble_frame(
     ui: &mut Ui,
-    frame: Frame,
-    pad_x: f32,
-    content_width: f32,
+    mut frame: Frame,
+    only_text_nodes: bool,
+    mut content_width: f32,
     nodes: &[Node],
     node_layout: NodeLayoutCtx,
     ctx: &mut BlockRenderCtx<'_, '_, '_>,
 ) {
-    let bubble_width = (content_width + pad_x).min(ctx.column_width);
+    let bubble_width = (content_width + frame.inner_margin.sum().x).min(ctx.column_width);
+    // Selection tracks the pointer only inside a label's response. Include the
+    // right padding in that response without changing wrapping or link targets.
+    let layout = if only_text_nodes {
+        content_width += f32::from(frame.inner_margin.right);
+        frame.inner_margin.right = 0;
+        Layout::top_down_justified(Align::Min)
+    } else {
+        Layout::top_down(Align::Min)
+    };
     let left_space = (ctx.column_width - bubble_width).max(0.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
@@ -260,7 +289,7 @@ fn paint_person_bubble_frame(
         }
         frame.show(ui, |ui| {
             ui.set_width(content_width);
-            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+            ui.with_layout(layout, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(0.0, ctx.metrics.node_gap);
                 render_nodes(ui, nodes, node_layout, ctx);
             });
@@ -414,7 +443,7 @@ fn render_paragraph(
 ) {
     if let Some(chunk_count) = ctx.pool.peek_hit_chunk_count() {
         if chunk_count > 1 {
-            ui.vertical(|ui| {
+            ui.scope(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
                 for _ in 0..chunk_count {
                     if let Some(cached) = ctx.pool.next_hit_galley() {
@@ -440,7 +469,7 @@ fn render_paragraph(
     if count_inline_newlines(inlines) > PARAGRAPH_CHUNK_LINES {
         let chunks = split_inlines_into_line_chunks(inlines, PARAGRAPH_CHUNK_LINES);
         let start_idx = ctx.pool.miss_len();
-        ui.vertical(|ui| {
+        ui.scope(|ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             for chunk in &chunks {
                 render_paragraph_chunk(ui, chunk, &font, layout, ctx);
