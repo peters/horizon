@@ -16,6 +16,7 @@ mod folder_list_client;
 mod frame_jpeg;
 mod frame_pacing;
 mod home;
+pub mod home_settings;
 mod latency;
 mod mirror_page_size;
 mod mirror_quality;
@@ -36,14 +37,13 @@ mod subscriber;
 mod ws_poll;
 
 use std::collections::VecDeque;
-use std::fmt;
-use std::io::ErrorKind;
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use std::{fmt, io::ErrorKind};
 
 pub(crate) use self::agent_model_switch::prefix_chars;
 pub use self::agent_model_switch::{

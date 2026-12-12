@@ -50,6 +50,7 @@ sha2.workspace = true
 keyring-core.workspace = true
 qrcodegen.workspace = true
 zeroize.workspace = true
+crypto_box.workspace = true
 openh264.workspace = true
 bzip2.workspace = true
 ureq.workspace = true

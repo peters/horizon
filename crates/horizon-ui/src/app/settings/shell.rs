@@ -5,8 +5,8 @@ use horizon_core::remote_browser_credential::CredentialWorkbench;
 
 use super::menu::{self, SettingsTab};
 use super::{
-    SETTINGS_PANEL_ID, SettingsAction, SettingsEditor, bar, general, panel_rect, presets, remote_browsers, secrets,
-    shortcuts, widgets, yaml_editor,
+    SETTINGS_PANEL_ID, SettingsAction, SettingsEditor, bar, general, panel_rect, presets, remote_browsers, scope,
+    secrets, shortcuts, widgets, yaml_editor,
 };
 use crate::theme;
 
@@ -16,7 +16,6 @@ pub(super) struct PanelState<'a> {
     pub(super) toggle_shortcut: &'a str,
     pub(super) is_valid: bool,
     pub(super) has_changes: bool,
-    pub(super) configuration: bool,
     pub(super) general_view: general::GeneralView<'a>,
 }
 
@@ -45,13 +44,7 @@ pub(super) fn render_settings_panel(
             ui.shrink_clip_rect(ui.max_rect());
             ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-            let mut action = bar::render(
-                ui,
-                &editor.status,
-                panel_state.is_valid,
-                panel_state.has_changes,
-                panel_state.configuration,
-            );
+            let mut action = bar::render(ui, editor, panel_state.is_valid, panel_state.has_changes);
 
             // Settings renders before the root toolbar so egui reserves the right
             // edge first; inset below the 46 pt toolbar so the menu title and
@@ -74,6 +67,7 @@ pub(super) fn render_settings_panel(
                         &mut editor.search_query,
                         panel_state.toggle_shortcut,
                         body_size.y,
+                        editor.home.name(),
                         conversation_view_enabled,
                     ) {
                         switch_tab(editor, old_tab, picked);
@@ -106,6 +100,7 @@ pub(super) fn render_settings_panel(
                     editor.active_tab,
                     &mut editor.search_query,
                     panel_state.toggle_shortcut,
+                    editor.home.name(),
                     conversation_view_enabled,
                 ) {
                     switch_tab(editor, old_tab, picked);
@@ -123,6 +118,10 @@ pub(super) fn render_settings_panel(
 }
 
 pub(super) fn switch_tab(editor: &mut SettingsEditor, old_tab: SettingsTab, new_tab: SettingsTab) {
+    if old_tab != new_tab {
+        editor.secret_inputs.scrub();
+        editor.home.leave_tab();
+    }
     editor.active_tab = new_tab;
     if old_tab == SettingsTab::Advanced && new_tab != SettingsTab::Advanced {
         editor.editing_config = Config::from_yaml(&editor.buffer).ok();
@@ -164,7 +163,9 @@ fn render_content_pane(
             ui.allocate_ui_with_layout(Vec2::new(header_text_width, 0.0), Layout::top_down(Align::LEFT), |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 ui.label(RichText::new(meta.label).color(theme::FG()).size(22.0).strong());
-                ui.add(egui::Label::new(RichText::new(meta.lead).color(theme::FG_SOFT()).size(13.0)).wrap());
+                if editor.home.name().is_none() && editor.active_tab != SettingsTab::Secrets {
+                    ui.add(egui::Label::new(RichText::new(meta.lead).color(theme::FG_SOFT()).size(13.0)).wrap());
+                }
             });
             ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
                 if widgets::close_button(ui).clicked() {
@@ -173,7 +174,12 @@ fn render_content_pane(
             });
         });
 
-        ui.add_space(20.0);
+        if editor.home.name().is_some() || editor.active_tab == SettingsTab::Secrets {
+            scope::banner(ui, editor.active_tab, &editor.home);
+            ui.add_space(10.0);
+        } else {
+            ui.add_space(20.0);
+        }
         let available_height = ui.available_height().max(1.0);
 
         egui::ScrollArea::vertical()
@@ -181,6 +187,7 @@ fn render_content_pane(
             .max_height(available_height)
             .auto_shrink([false, false])
             .show(ui, |ui| match editor.active_tab {
+                tab if tab.on_home() => editor.home.render(ui, tab),
                 SettingsTab::Advanced => {
                     if yaml_editor::render(
                         ui,
@@ -259,7 +266,12 @@ fn render_gui_tab(
             allocations,
         ),
         SettingsTab::Secrets => secrets::render(ui, config, named_secrets, secret_inputs),
-        SettingsTab::Advanced | SettingsTab::Developer | SettingsTab::RemoteDevices => return,
+        SettingsTab::Advanced
+        | SettingsTab::Developer
+        | SettingsTab::RemoteDevices
+        | SettingsTab::HomeAgents
+        | SettingsTab::HomeSecrets
+        | SettingsTab::HomeStreaming => return,
     };
     if changed && let Ok(yaml) = config.to_yaml() {
         *buffer = yaml;

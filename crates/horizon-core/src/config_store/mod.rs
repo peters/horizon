@@ -164,6 +164,16 @@ impl ConfigStore {
     /// Returns an error when the store cannot be written or a section cannot be
     /// encoded.
     pub fn save(&self, config: &Config, mirror_sha256: Option<&str>) -> Result<()> {
+        self.save_checked(config, mirror_sha256, None)
+    }
+
+    /// Check the home snapshot inside the write transaction, before replacing any section.
+    pub(crate) fn save_if_current(&self, before: &Config, after: &Config) -> Result<()> {
+        let mirror = crate::config::sha256_hex(&after.to_yaml()?);
+        self.save_checked(after, Some(&mirror), Some(before))
+    }
+
+    fn save_checked(&self, config: &Config, mirror_sha256: Option<&str>, expected: Option<&Config>) -> Result<()> {
         let rows = sections::encode(config)?;
         let mut connection = self.open_for_write()?;
         // Exclusive + transactional schema creation prevents a concurrent
@@ -172,6 +182,21 @@ impl ConfigStore {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Exclusive)
             .map_err(|error| state_error(&error))?;
+        if let Some(expected) = expected {
+            let empty: bool = transaction
+                .query_row("SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema)", [], |row| row.get(0))
+                .map_err(|error| state_error(&error))?;
+            let current = if empty {
+                Config::default()
+            } else {
+                Self::read_sections(&transaction)
+                    .map_err(|fault| self.fault_error(&fault))?
+                    .config
+            };
+            if &current != expected {
+                return Err(Error::State("the home settings changed".to_owned()));
+            }
+        }
         schema::create(&transaction)?;
         let now = unix_millis();
         {
@@ -209,7 +234,12 @@ impl ConfigStore {
         )
         .map_err(reason)?;
         connection.busy_timeout(BUSY_TIMEOUT).map_err(reason)?;
-        let version = meta(&connection, META_SCHEMA_VERSION)?;
+        Self::read_sections(&connection)
+    }
+
+    fn read_sections(connection: &Connection) -> std::result::Result<StoredSettings, StoreFault> {
+        let reason = |error: rusqlite::Error| StoreFault::Damaged(error.to_string());
+        let version = meta(connection, META_SCHEMA_VERSION)?;
         match version {
             Some(version) if version == SETTINGS_SCHEMA_VERSION.to_string() => {}
             Some(version) => {
@@ -235,7 +265,7 @@ impl ConfigStore {
         }
         Ok(StoredSettings {
             config: sections::decode(&rows).map_err(|error| StoreFault::Damaged(error.to_string()))?,
-            mirror_sha256: meta(&connection, META_MIRROR_SHA256)?,
+            mirror_sha256: meta(connection, META_MIRROR_SHA256)?,
         })
     }
 

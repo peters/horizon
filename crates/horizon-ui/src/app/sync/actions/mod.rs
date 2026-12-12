@@ -36,7 +36,13 @@ impl HorizonApp {
         changed |= self.poll_repo_clone_workspace_requests(ctx);
         let actions: Vec<SyncInboundBoardAction> = if let Some(home) = &self.sync.home_service {
             match home.try_lock() {
-                Ok(svc) => svc.take_board_actions(),
+                Ok(svc) => {
+                    if let Some(job) = svc.take_settings_call() {
+                        self.handle_home_settings(job);
+                        changed = true;
+                    }
+                    svc.take_board_actions()
+                }
                 Err(_) => Vec::new(),
             }
         } else {

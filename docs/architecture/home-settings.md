@@ -1,0 +1,162 @@
+# ADR: Settings and named secrets across computers
+
+| Decision record | Detail |
+|---|---|
+| Status | Proposed on 2026-12-12 for review by the Horizon maintainers |
+| Scope | The Settings window, the embedded hub, the subscriber and the two local stores |
+| Contract | [SYNC-161 and SYNC-162](sync-contract.md#settings-of-a-home-home-settings-v1) |
+| Verification | [Home Settings](../testing/procedures/home-settings.md), HS-01 to HS-06 |
+
+## Context
+
+A person can use a laptop to start an agent on a home computer. The same
+variable name can have a different value on each computer. A change of the
+selected board must never select a different store for a pending edit.
+
+In this document **away** means the computer with the Settings window.
+**Home** means the selected computer that runs the home service. The
+**embedded hub** runs inside that service. A **standalone hub** has no
+settings worker for either computer.
+
+## Decision
+
+Each computer owns its settings and named secrets. Pairing grants a role.
+It does not copy names or values between the two local stores. A person
+selects a destination before a change. The window shows the destination
+in the menu, on the page and at the save control.
+
+| Source and operation | Information available to the caller | Effect |
+|---|---|---|
+| Away user opens **This device** | Local names and status | Local edits use the away stores only. |
+| Embedded hub asks the subscriber to inspect or remove a local secret | No reply bytes | The subscriber ends the connection. |
+| Away user opens **Home** with **Full access** | Home agent and video options, secret names and presence, revision and public key | No stored value returns. **Replace** starts empty. |
+| Away user confirms an add or replacement on **Home** | The new input and the resulting status | Only the home stores the new value. The away editor clears its input. |
+| Away user confirms removal on **Home** | The updated list | Only the home removes the name and value. |
+| Limited device, separate hub or peer without the capability | No Settings metadata | The operation is unavailable. No local save takes its place. |
+| New local agent on either computer | Values published on its own computer | Existing processes keep their environment. The named-secret feature adds nothing to a plain shell. |
+
+### Several paired homes
+
+An away device can save up to 32 homes. Each home has its own embedded hub.
+The away device keeps a separate token and role for each home.
+Several homes can be online. Only the active home in Device Sync can supply
+the home pages in Settings.
+
+The **Local** board does not change the active home. **This device**
+always uses the local stores.
+
+The window keeps the home ID, name and address from the time it opened.
+The subscriber checks the endpoint and the live session. It requires exactly
+one online node. A display name alone cannot identify the destination.
+
+When the user selects another home, the old page clears its draft and
+metadata. It discards pending actions and ignores late replies. The old
+page cannot save. Reopen Settings to get the options and permissions of
+the new home. A loss of the connection must never select another saved home.
+
+A request that already reached the first home can still change that home.
+If the result is unknown, examine that home before another change.
+Never send the request to the second home or to the local store.
+
+### Storage and transfer
+
+1. Each [settings store](settings-store.md) holds the names of its own
+   secrets. Its private `secrets/secrets.sqlite` holds the values in clear
+   text. The file mode is `0600`. Each user profile needs a private directory.
+2. The subscriber requires one active node, the selected home, a direct
+   connection, **Full access** and `home-settings-v1`. The embedded hub
+   checks the session, credential, role, capability and target independently.
+3. The settings protocol has five actions. They inspect metadata, change
+   agent options, change video options, store a secret or remove a secret.
+   There is no operation to read a value or transfer the complete settings.
+4. For a store, the subscriber seals the new input to the home process
+   before it encodes the frame. The sealed bytes include the revision, name
+   and add or replace intent. The session carries the public key. The home
+   opens the box and checks the fields before a write.
+5. The subscriber keeps a pending request and its reply in memory. Settings
+   uses no durable input queue. A disconnect or change of home clears the
+   draft and metadata. The next connection must get a new snapshot.
+
+### Ordering and failure
+
+The home checks the revision before a change. It compares the configuration
+in the write transaction and the secret row version at the value write.
+A stale request cannot overwrite the newer row. A failed value write causes
+a conditional restore of the names.
+
+The local settings worker processes writes in order. A later local save can
+start from a copy that predates a home write. The worker and the window both
+carry forward the committed fields. An explicit later local change to the
+same field takes precedence. The local editor opens after the window applies
+the home reply.
+
+Two SQLite files have separate transactions. A crash can leave a name
+without a value or a value without a name. A lost reply can also follow a
+successful write. Reload and examine the owning computer before another
+change. Never retry a write automatically or copy the input to the other
+store.
+
+## Trust limits
+
+- Trust the home and its connection before sending a value. An address
+  check and a public key from that connection cannot prove the identity
+  of the peer. Sealing protects the value in a frame capture. It does
+  not protect it from the intended home.
+- **Full access** can operate programs on the home. A program can print
+  its environment, and Sync can mirror that output. Settings prevents
+  value retrieval through its own protocol. It cannot isolate a secret
+  from an operator who controls the owning account.
+- A local administrator, another process with the same file access or a
+  backup reader can read the private file. The editor must also hold new
+  input in memory. The file checks below cannot prove erasure from memory.
+- A person can disclose data in commands, clipboard content, logs or files.
+  The tests use only synthetic data. Never use a real credential as a marker.
+
+## Options and consequences
+
+| Option | Benefit | Cost or failure mode |
+|---|---|---|
+| Separate stores with explicit home writes (selected) | Two machines can use the same name independently. Each edit has one owner. | A home edit needs a live connection. A person must re-enter a replacement. |
+| Copy or merge stores when pairing | One setup step for several computers | Private values cross the boundary. Conflicts can change the next agent environment. |
+| Return existing values for editing | A user can see the previous value | The client, its caches and its screen become additional disclosure paths. |
+| Require local administration on the home | No remote Settings writes | The owner cannot manage a headless home from the away window. |
+
+## Verification
+
+Run these checks when a change touches either end of the boundary. Keep
+the [Device Sync checks](device-sync.md#mandatory-verification-for-changes)
+and the [named-secret trust boundary](../review/trust-boundaries/named-secrets.md)
+in step. A test of a disabled button alone cannot verify the server.
+
+| Change or risk | Regression test or task | Failure that blocks the change |
+|---|---|---|
+| Direction of traffic | `sync_home_settings_hub_cannot_inspect_or_remove_away_secrets` | The hub receives any reply to a reverse operation, or the subscriber keeps the connection. |
+| New reply field or access role | `sync_home_settings_full_inspect_returns_metadata_only_on_the_wire` and `sync_home_settings_limited_inspect_is_refused_by_the_hub_itself` | A pre-existing value crosses the wire, or a limited request reaches the worker. |
+| New write format | `sync_home_settings_sealed_write_is_bound_to_the_name_revision_intent_and_key` | The value is clear in the sealed field or a changed binding opens the box. |
+| Pairing, role, cache or target | `sync_home_settings_*` in `sync_home_service` and HS-04 | A wrong target, separate hub, revoked or stale session changes a store. |
+| Switch between paired homes | [HS-06](../testing/procedures/home-settings.md#66-hs-06--switch-between-two-paired-homes), `two_real_homes_pair_switch_toggle_board_and_unpair_cleanly` and `sync_home_settings_clear_draft_and_metadata_on_disconnect_or_change_of_home` | A draft, name, permission or write moves to another home. A loss of the connection changes the destination. |
+| Editor or storage | HS-01, HS-02 and HS-05 | A value appears on the other computer, a name leaves the away profile or replacement starts with the stored value. |
+| Concurrent changes | `sync_home_settings_local_saves_on_either_side_of_commit_preserve_the_change` and HS-03 | A successful write disappears, or the store and runtime disagree. |
+| Agent launch or restore | [Named secrets](../testing/procedures/named-secrets.md) NS-2 and NS-3 | A plain shell receives a named secret or a new agent receives the other profile's value. |
+
+Use two live homes for HS-06. Two away devices on the same home test
+concurrent edits. They cannot test a change of destination.
+
+Run the focused checks from the repository root.
+
+```sh
+cargo test --locked -p horizon-core --lib --test sync_home_service sync_home_settings
+cargo test --locked -p horizon-ui --bin horizon sync_home_settings
+cargo test --locked -p horizon-core --lib named_secrets
+cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- sync
+```
+
+For a release decision, record the commit, binary hashes, systems, connection
+type, roles, test counts and failures. Record only match counts for secret
+checks. A run with two local processes verifies the application protocol.
+It leaves real cross-machine discovery and transport checks open.
+
+A change that adds a reader, direction, role, destination, cache or persistent
+copy needs a new decision in this ADR before release. Add a refusal test and
+a positive control for the new path. Update the procedure and the review
+boundary in the same change.

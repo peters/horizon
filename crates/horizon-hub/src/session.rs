@@ -99,6 +99,7 @@ pub(crate) struct SessionSlot {
     pub(crate) pending_file_chunk: Option<PanelFileChunk>,
     pub(crate) outbound_paused: bool,
     waker: Arc<mio::Waker>,
+    pub(crate) settings: crate::home_settings::SettingsSlot,
 }
 
 impl SessionSlot {
@@ -134,6 +135,7 @@ impl SessionSlot {
             repo_clone: RepoCloneSlotOutbound::default(),
             pending_file_chunk: None,
             outbound_paused: false,
+            settings: crate::home_settings::SettingsSlot::new(Arc::clone(&waker)),
             waker,
         }
     }
@@ -340,7 +342,7 @@ fn register_session(
     };
     let acked_seq = st.store.acked_input_seq(&dev.device_id).unwrap_or(0);
     let _ = st.store.touch_device_seen(&dev.device_id, now_ms);
-    let (caps, peer_caps) = client_info::negotiate_capabilities(
+    let (mut caps, peer_caps) = client_info::negotiate_capabilities(
         dev,
         hello,
         st.store.store_id(),
@@ -364,6 +366,7 @@ fn register_session(
         disconnect,
         waker,
     );
+    crate::home_settings::negotiate(&mut slot, &mut caps, st.config.home_settings.is_some());
     client_info::log_connected(&slot);
     slot.push_control(EnvelopePayload::Welcome(Welcome {
         protocol_version: PROTOCOL_VERSION,
@@ -517,6 +520,9 @@ fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Result<Vec<Sy
     };
     if slot.outbound_paused {
         return Ok(out);
+    }
+    if let Some(reply) = slot.settings.take_reply() {
+        out.push(env_of(EnvelopePayload::HomeSettingsReply(reply)));
     }
     let drained_node_id = slot.node_id.clone();
     let mut drained_control = false;
@@ -675,6 +681,9 @@ fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>,
         // A revoke or a later pairing of the device ID ends the token of this session.
         if closing || !st.store.holds_credential(&dev_id, &token_sha256).unwrap_or(false) {
             return false;
+        }
+        if let EnvelopePayload::HomeSettingsRequest(request) = payload {
+            return crate::home_settings::dispatch(&mut st, conn_id, request);
         }
         if matches!(payload, EnvelopePayload::DeviceSelfRevoke(_)) {
             return crate::self_revoke::handle_device_self_revoke(ws, shared, st, conn_id, now_ms);
@@ -907,6 +916,7 @@ fn unregister_session(shared: &Arc<SharedHub>, conn_id: u64) {
     let mut st = shared.lock();
     let _ = flush_and_distribute(&mut st, now_ms);
     if let Some(mut slot) = st.sessions.remove(&conn_id) {
+        slot.disconnect.store(true, Ordering::Release);
         shared.refresh_online_devices(&st);
         let _ = st.store.touch_device_seen(&slot.device_id, now_ms);
         on_panel_file_client_disconnect(&mut st, conn_id);

@@ -199,6 +199,43 @@ impl NamedSecretVault {
         Ok(Some(bytes))
     }
 
+    pub(crate) fn revision(&self, name: &SecretName) -> Result<Option<(i64, i64)>, NamedSecretError> {
+        let Some(store) = self.read_store()? else {
+            return Ok(None);
+        };
+        store.revision(&secret_row_id(name))
+    }
+
+    pub(crate) fn change_if_current(
+        &self,
+        name: &SecretName,
+        version: Option<(i64, i64)>,
+        value: Option<&[u8]>,
+    ) -> Result<bool, NamedSecretError> {
+        let id = secret_row_id(name);
+        if let Some(value) = value {
+            check_value(name, value)?;
+            let text =
+                std::str::from_utf8(value).map_err(|_| NamedSecretError::ValueNotText { name: name.to_string() })?;
+            if !self.write_store()?.change_if_current(&id, version, Some(value))? {
+                return Ok(false);
+            }
+            self.learn(name);
+            set_published(name.clone(), Zeroizing::new(text.to_owned()));
+        } else {
+            let removed = match self.read_store()? {
+                Some(store) => store.change_if_current(&id, version, None)?,
+                None => version.is_none(),
+            };
+            if !removed {
+                return Ok(false);
+            }
+            self.forget(name);
+            remove_published(name);
+        }
+        Ok(true)
+    }
+
     /// Whether `name` currently has a valid stored value on this computer.
     ///
     /// # Errors

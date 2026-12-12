@@ -1,6 +1,7 @@
 mod bar;
 mod developer;
 mod general;
+mod home;
 mod menu;
 mod presets;
 mod remote_browsers;
@@ -9,6 +10,7 @@ mod remote_devices;
 mod remote_recovery;
 mod remote_usage;
 mod routes;
+mod scope;
 mod secrets;
 mod shell;
 mod shortcuts;
@@ -61,6 +63,7 @@ pub(super) struct SettingsEditor {
     portable_profile: remote_browsers::PortableProfilePanel,
     provider_usage: remote_usage::UsagePanels,
     secret_inputs: secrets::SecretInputs,
+    home: home::HomePage,
     developer: developer::DeveloperPanel,
     #[cfg(target_os = "linux")]
     remote_devices: remote_devices::RemoteDevicesPanel,
@@ -108,6 +111,9 @@ enum SettingsAction {
 
 impl HorizonApp {
     pub(super) fn toggle_settings(&mut self) {
+        if self.settings_io.defer_settings_toggle() {
+            return;
+        }
         if self.settings.is_some() {
             self.close_settings();
         } else {
@@ -127,7 +133,12 @@ impl HorizonApp {
                 panel_rect: None,
                 previous_focused,
                 pending_focus_clear: previous_focused.is_some(),
-                active_tab: SettingsTab::General,
+                active_tab: if !self.sync.is_local_board_mode() && home::target(&self.template_config).is_some() {
+                    SettingsTab::HomeAgents
+                } else {
+                    SettingsTab::General
+                },
+                home: home::HomePage::new(&self.template_config),
                 search_query: String::new(),
                 editing_config,
                 credential_inputs: remote_browsers::CredentialInputs::default(),
@@ -203,7 +214,6 @@ impl HorizonApp {
             toggle_shortcut: &toggle_shortcut,
             is_valid,
             has_changes,
-            configuration: true,
             general_view: general::GeneralView {
                 cannot_hide_window,
                 missing_notification_program: missing_notification_program.as_deref(),
@@ -232,6 +242,12 @@ impl HorizonApp {
             editor.developer.sync_runtime(has_away, active_sim);
         }
         if let Some(editor) = self.settings.as_mut() {
+            editor.home.update(
+                editor.active_tab,
+                &self.template_config,
+                self.sync.subscriber(),
+                ui.ctx(),
+            );
             let action = shell::render_settings_panel(
                 ui,
                 panel_state,
@@ -240,6 +256,7 @@ impl HorizonApp {
                 &mut self.browser_create_host.remote_allocations,
                 &mut self.named_secrets,
             );
+            editor.home.submit(self.sync.subscriber(), ui.ctx());
             // A press in the panel or bar is applied after the panel drew it.
             self.apply_settings_action(action);
         }
@@ -416,6 +433,26 @@ impl HorizonApp {
         }
     }
 
+    pub(super) fn handle_home_settings(&self, job: horizon_core::sync::home_settings::HomeSettingsJob) {
+        if self.settings_io.is_busy()
+            || self.named_secrets.is_busy()
+            || self.is_shutting_down()
+            || self
+                .settings
+                .as_ref()
+                .is_some_and(|editor| job.is_write() || editor.buffer != editor.original)
+        {
+            job.finish(Err(horizon_core::sync::home_settings::HomeSettingsOutcome::Busy));
+            return;
+        }
+        self.settings_io.home_settings(
+            job,
+            self.config_path.clone(),
+            self.template_config.clone(),
+            std::sync::Arc::clone(self.named_secrets.vault()),
+        );
+    }
+
     /// Apply what the settings thread finished, in this frame.
     ///
     /// The settings worker wakes the UI context after queuing each reply, so no
@@ -430,6 +467,27 @@ impl HorizonApp {
             return false;
         };
         match reply {
+            SettingsReply::Home {
+                job,
+                result,
+                generation,
+            } => {
+                if job.is_write() {
+                    let adoption = self.settings_io.adopt_home_write(&self.template_config);
+                    if let Some(config) = adoption.config {
+                        // Later saves in this generation already carry the same changes.
+                        self.apply_runtime_config_inner(&config, false);
+                    }
+                    job.finish(result);
+                    if adoption.open_editor && !self.is_shutting_down() {
+                        self.toggle_settings();
+                    }
+                } else if generation == self.settings_io.current_generation() {
+                    job.finish(result);
+                } else {
+                    job.finish(Err(horizon_core::sync::home_settings::HomeSettingsOutcome::Stale));
+                }
+            }
             SettingsReply::Saved(saved) => {
                 self.apply_saved_reply(saved);
             }

@@ -77,6 +77,8 @@ qrcodegen = "1.8.0"
 # Test-only QR decoder used to verify pairing QR matrices round-trip to the exact link.
 rqrr = { version = "0.11.0", default-features = false }
 zeroize = "1.9.0"
+# Sealed boxes keep named secret values out of sync frames and WebSocket diagnostics.
+crypto_box = { version = "0.9.1", features = ["seal"] }
 zbus-secret-service-keyring-store = { version = "1.0.1", default-features = false, features = ["rt-async-io-crypto-rust"] }
 secret-service = { version = "5.2.0", default-features = false, features = ["rt-async-io-crypto-rust"] }
 apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }

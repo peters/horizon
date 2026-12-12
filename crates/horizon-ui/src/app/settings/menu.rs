@@ -3,7 +3,7 @@ use egui::{
     Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
 };
 
-use super::widgets;
+use super::{scope, widgets};
 use crate::theme;
 
 pub(super) const WIDE_MENU_WIDTH: f32 = 248.0;
@@ -21,6 +21,9 @@ pub(super) enum SettingsTab {
     RemoteDevices,
     Developer,
     Advanced,
+    HomeAgents,
+    HomeStreaming,
+    HomeSecrets,
 }
 
 #[derive(Clone, Copy)]
@@ -114,10 +117,49 @@ pub(super) const SECTIONS: &[SectionMeta] = &[
     },
 ];
 
+pub(super) const HOME_SECTIONS: &[SectionMeta] = &[
+    SectionMeta {
+        tab: SettingsTab::HomeAgents,
+        group: None,
+        label: "Agents",
+        lead: "How agents run on this home.",
+        keywords: "home hub agent restart update keep running remote tmux machines",
+    },
+    SectionMeta {
+        tab: SettingsTab::HomeStreaming,
+        group: None,
+        label: "Device streaming",
+        lead: "Picture format and frame rate for mirrored devices.",
+        keywords: "home hub video streaming device fps codec jpeg h264 frame rate",
+    },
+    SectionMeta {
+        tab: SettingsTab::HomeSecrets,
+        group: None,
+        label: "Secrets",
+        lead: "Environment variables for new agent panels on this home.",
+        keywords: "home hub named secrets key add token value replace remove environment",
+    },
+];
+
 impl SettingsTab {
+    pub(super) const fn on_home(self) -> bool {
+        matches!(self, Self::HomeAgents | Self::HomeSecrets | Self::HomeStreaming)
+    }
+
+    fn counterpart(self) -> Self {
+        match self {
+            Self::HomeSecrets => Self::Secrets,
+            Self::HomeAgents => Self::Agents,
+            Self::Secrets => Self::HomeSecrets,
+            Self::Agents => Self::HomeAgents,
+            _ if self.on_home() => Self::General,
+            _ => Self::HomeAgents,
+        }
+    }
+
     #[must_use]
     pub(super) fn meta(self) -> &'static SectionMeta {
-        for section in SECTIONS {
+        for section in SECTIONS.iter().chain(HOME_SECTIONS) {
             if section.tab == self {
                 return section;
             }
@@ -194,6 +236,7 @@ pub(super) fn render_side_menu(
     query: &mut String,
     shortcut_label: &str,
     height: f32,
+    home: Option<&str>,
     conversation_view_enabled: bool,
 ) -> Option<SettingsTab> {
     let mut picked = None;
@@ -230,32 +273,44 @@ pub(super) fn render_side_menu(
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
-                        for section in SECTIONS {
-                            if !searching && let Some(group) = section.group {
-                                Frame::NONE
-                                    .inner_margin(Margin {
-                                        left: 10,
-                                        right: 10,
-                                        top: 12,
-                                        bottom: 4,
-                                    })
-                                    .show(ui, |ui| {
-                                        // `FG_DIM` on `BG_ELEVATED` is 3.48 in light mode (< 4.5:1), so use `FG_SOFT`.
-                                        ui.label(
-                                            RichText::new(group)
-                                                .size(11.0)
-                                                .color(theme::FG_SOFT())
-                                                .strong()
-                                                .extra_letter_spacing(0.6),
-                                        );
-                                    });
-                            }
-                            if !section_matches_query(section, query, conversation_view_enabled) {
+                        for (remote, sections) in [(false, SECTIONS), (true, HOME_SECTIONS)] {
+                            if remote && home.is_none() {
                                 continue;
                             }
-                            any_match = true;
-                            if render_side_nav_item(ui, section, active == section.tab) {
-                                picked = Some(section.tab);
+                            let mut heading = true;
+                            for section in sections {
+                                if !section_matches_query(section, query, conversation_view_enabled) {
+                                    continue;
+                                }
+                                if heading && let Some(name) = home {
+                                    scope::heading(ui, remote, name);
+                                    heading = false;
+                                }
+                                if home.is_none()
+                                    && !searching
+                                    && let Some(group) = section.group
+                                {
+                                    Frame::NONE
+                                        .inner_margin(Margin {
+                                            left: 10,
+                                            right: 10,
+                                            top: 12,
+                                            bottom: 4,
+                                        })
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                RichText::new(group)
+                                                    .size(11.0)
+                                                    .color(theme::FG_SOFT())
+                                                    .strong()
+                                                    .extra_letter_spacing(0.6),
+                                            );
+                                        });
+                                }
+                                any_match = true;
+                                if render_side_nav_item(ui, section, active == section.tab) {
+                                    picked = Some(section.tab);
+                                }
                             }
                         }
 
@@ -285,6 +340,7 @@ pub(super) fn render_narrow_header(
     active: SettingsTab,
     query: &mut String,
     shortcut_label: &str,
+    home: Option<&str>,
     conversation_view_enabled: bool,
 ) -> Option<SettingsTab> {
     let mut picked = None;
@@ -300,6 +356,12 @@ pub(super) fn render_narrow_header(
             let _ = widgets::search_field(ui, query, Id::unique("settings_nav_search"));
             ui.add_space(10.0);
 
+            if let Some(name) = home {
+                if scope::switch(ui, active.on_home(), name) {
+                    picked = Some(active.counterpart());
+                }
+                ui.add_space(8.0);
+            }
             let mut any_match = false;
             ScrollArea::horizontal()
                 .id_salt("settings_narrow_nav_scroll")
@@ -307,7 +369,7 @@ pub(super) fn render_narrow_header(
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        for section in SECTIONS {
+                        for section in if active.on_home() { HOME_SECTIONS } else { SECTIONS } {
                             if !section_matches_query(section, query, conversation_view_enabled) {
                                 continue;
                             }
@@ -369,23 +431,24 @@ fn render_side_nav_item(ui: &mut Ui, section: &SectionMeta, selected: bool) -> b
 
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered();
-        let fill = if selected || hovered {
+        let accent = scope::accent(section.tab.on_home());
+        let fill = if selected {
+            theme::alpha(accent, 27)
+        } else if hovered {
             theme::PANEL_BG_ALT()
         } else {
             Color32::TRANSPARENT
         };
-        let stroke = if selected {
-            Stroke::new(1.0, theme::BORDER_SUBTLE())
-        } else {
-            Stroke::NONE
-        };
-        let label_color = if selected || hovered {
+        let stroke = Stroke::NONE;
+        let label_color = if selected {
+            accent
+        } else if hovered {
             theme::FG()
         } else {
             theme::FG_SOFT()
         };
         let icon_color = if selected {
-            theme::ACCENT()
+            accent
         } else if hovered {
             theme::FG()
         } else {
@@ -396,6 +459,13 @@ fn render_side_nav_item(ui: &mut Ui, section: &SectionMeta, selected: bool) -> b
         painter.rect(rect, CornerRadius::same(8), fill, stroke, StrokeKind::Inside);
 
         let icon_rect = Rect::from_min_size(Pos2::new(rect.min.x + 10.0, rect.center().y - 8.0), Vec2::splat(16.0));
+        if selected {
+            painter.rect_filled(
+                Rect::from_center_size(Pos2::new(rect.left() + 1.5, rect.center().y), Vec2::new(3.0, 22.0)),
+                CornerRadius::same(2),
+                accent,
+            );
+        }
         paint_section_icon(painter, icon_rect, section.tab, icon_color);
 
         let mut text = RichText::new(section.label).size(13.0).color(label_color);
@@ -491,7 +561,7 @@ fn paint_section_icon(painter: &Painter, rect: Rect, tab: SettingsTab, color: Co
             }
             painter.line_segment([pt(8.0, 14.0), pt(16.0, 14.0)], stroke);
         }
-        SettingsTab::Agents => {
+        SettingsTab::Agents | SettingsTab::HomeAgents => {
             let pts = vec![
                 pt(12.0, 3.0),
                 pt(14.5, 8.5),
@@ -514,14 +584,18 @@ fn paint_section_icon(painter: &Painter, rect: Rect, tab: SettingsTab, color: Co
                 );
             }
         }
-        SettingsTab::Secrets => {
+        SettingsTab::Secrets | SettingsTab::HomeSecrets => {
             let radius = rect.width() * (3.6 / 24.0);
             painter.circle_stroke(pt(15.0, 8.5), radius, stroke);
             painter.line_segment([pt(12.2, 11.3), pt(5.0, 18.5)], stroke);
             painter.line_segment([pt(8.0, 15.5), pt(10.0, 17.5)], stroke);
             painter.line_segment([pt(5.5, 18.0), pt(7.5, 20.0)], stroke);
         }
-        SettingsTab::RemoteBrowsers | SettingsTab::RemoteDevices | SettingsTab::Developer | SettingsTab::Advanced => {
+        SettingsTab::RemoteBrowsers
+        | SettingsTab::RemoteDevices
+        | SettingsTab::HomeStreaming
+        | SettingsTab::Developer
+        | SettingsTab::Advanced => {
             paint_remote_or_more_icon(painter, tab, color, stroke, pt);
         }
     }
@@ -545,7 +619,7 @@ fn paint_remote_or_more_icon(
             painter.line_segment([pt(3.0, 9.0), pt(21.0, 9.0)], stroke);
             painter.circle_filled(pt(7.0, 7.0), 1.0, color);
         }
-        SettingsTab::RemoteDevices => {
+        SettingsTab::RemoteDevices | SettingsTab::HomeStreaming => {
             painter.rect_stroke(
                 Rect::from_min_max(pt(3.0, 5.0), pt(21.0, 16.0)),
                 CornerRadius::same(2),

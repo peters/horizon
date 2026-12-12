@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/named_secrets/**,crates/horizon-core/src/config.rs,crates/horizon-core/src/config_store/sections.rs,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/panel/spawn.rs,crates/horizon-core/src/panel/spawn/terminal.rs,crates/horizon-ui/src/app/bootstrap.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/mod.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/settings/secrets.rs,crates/horizon-ui/src/app/settings/mod.rs"
+applyTo: "crates/horizon-core/src/named_secrets/**,crates/horizon-core/src/config.rs,crates/horizon-core/src/config_store/sections.rs,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/panel/spawn.rs,crates/horizon-core/src/panel/spawn/terminal.rs,crates/horizon-ui/src/app/bootstrap.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/mod.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/settings/secrets.rs,crates/horizon-ui/src/app/settings/home.rs,crates/horizon-ui/src/app/settings_io.rs,crates/horizon-core/src/sync/home_settings.rs,crates/horizon-core/src/config_store/mod.rs,crates/horizon-ui/src/app/settings/mod.rs"
 ---
 
 # Trust boundary of the named secrets
@@ -59,13 +59,35 @@ and what the code does not guarantee.
   panels, and remote machine panels from `place_command`, get no named secrets.
   Horizon sets its own `HORIZON*` and work-ledger variables after
   `named_secrets::apply`.
-- **UI thread and memory hygiene.** `NamedSecretWorkbench` runs all SQLite work
+- **UI thread and memory hygiene.** `NamedSecretWorkbench` runs local editor SQLite work
   on its `"horizon-named-secrets"` worker thread and wakes the window after each
   event. Startup session restore waits up to `PUBLISH_BOUND` (`2` s) on the
   startup worker thread, never on the UI thread, and replays
   `NAMED_SECRETS_LATE_LINE` if that wait times out. `SecretInputs` masks typed
   values, clears undo state, and zeroizes buffers on submit, cancel, save,
   revert, close, and drop.
+
+## Edits from an away device
+
+The [settings ADR](../../architecture/home-settings.md) specifies tests of
+both directions. The away subscriber closes the connection if a hub asks
+it to inspect or remove a local secret. A full subscriber can inspect home
+metadata. A limited subscriber cannot get that list even if it sends a
+well-formed request without the window.
+
+The **Home** page sends only explicit writes. An away device can list names
+and presence. A value from the away device stays in memory until the subscriber
+seals it to the public key of the current home process. The home settings
+worker opens the box. It checks the name, add or replace intent, revision and
+value before a write. It uses the same home vault and publication rules as
+the local editor. A stale operation cannot replace a newer row version.
+
+There is no automatic copy between devices. The user must trust the home, the
+connection, and every device with **Full access**. Such a device can also
+operate a terminal or an agent on the home. The settings interface does not
+prevent a process from disclosing its environment. A backup of the home
+still contains clear text. A crash can interrupt the separate name and value
+writes. Inspect the home after a failure.
 
 ## What this boundary does not guarantee
 

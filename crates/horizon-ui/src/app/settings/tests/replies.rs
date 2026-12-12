@@ -4,6 +4,8 @@ use super::super::SettingsStatus;
 use super::{ephemeral, find_text, window_frame};
 use crate::app::test_support::test_app_with_startup;
 
+mod home_writes;
+
 const VIEWPORT: [f32; 2] = [1600.0, 1000.0];
 
 fn yaml_with_theme(theme: &str) -> String {

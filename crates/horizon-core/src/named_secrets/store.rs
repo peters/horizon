@@ -263,6 +263,56 @@ impl SecretStore {
         Ok(stored.map(Zeroizing::new))
     }
 
+    /// Metadata for stale edit detection, without reading the value.
+    pub(super) fn revision(&self, id: &str) -> Result<Option<(i64, i64)>, NamedSecretError> {
+        self.lock()
+            .query_row(
+                "SELECT version, updated_millis FROM secrets WHERE id=?1",
+                params![id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|error| store_error(&self.path, &error.to_string()))
+    }
+
+    /// One conditional statement prevents another writer from changing the row between the check and the write.
+    pub(super) fn change_if_current(
+        &self,
+        id: &str,
+        version: Option<(i64, i64)>,
+        value: Option<&[u8]>,
+    ) -> Result<bool, NamedSecretError> {
+        let connection = self.lock();
+        let changed = match (version, value) {
+            (None, Some(body)) => connection.execute(
+                "INSERT INTO secrets (id, body, version, updated_millis) VALUES (?1, ?2, 1, ?3)
+                 ON CONFLICT (id) DO NOTHING",
+                params![id, body, now_millis()],
+            ),
+            (Some((v, t)), Some(body)) => connection.execute(
+                "UPDATE secrets SET body=?4, version=version+1, updated_millis=?5
+                 WHERE id=?1 AND version=?2 AND updated_millis=?3",
+                params![id, v, t, body, now_millis()],
+            ),
+            (Some((v, t)), None) => connection.execute(
+                "DELETE FROM secrets WHERE id=?1 AND version=?2 AND updated_millis=?3",
+                params![id, v, t],
+            ),
+            (None, None) => {
+                return connection
+                    .query_row(
+                        "SELECT NOT EXISTS(SELECT 1 FROM secrets WHERE id=?1)",
+                        params![id],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| store_error(&self.path, &error.to_string()));
+            }
+        };
+        changed
+            .map(|n| n == 1)
+            .map_err(|error| store_error(&self.path, &error.to_string()))
+    }
+
     /// Insert or replace the secret bytes at `id`.
     ///
     /// # Errors

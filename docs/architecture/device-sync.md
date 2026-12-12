@@ -1331,6 +1331,45 @@ uses the current request token and **Full access** for the return action.
 Only the home driver can clear the request. A timeout ends a wait and leaves
 the person in control. See `SYNC-160` in [the contract](sync-contract.md).
 
+### 21. Settings of one home (`home-settings-v1`)
+
+See [the settings ADR](home-settings.md) for the access matrix, trust limits
+and required tests in each direction. The [rules for several paired homes](home-settings.md#several-paired-homes)
+also apply when two homes are online. A switch clears the old form.
+The user opens Settings again to edit the new home.
+
+The settings of each computer stay separate. **This device** edits the local
+configuration. On an away device, **Home** shows the name of the selected home.
+Its pages use a separate request and reply on the direct connection to that home.
+A separate hub has no local settings handler.
+
+The embedded hub accepts one request at a time from each subscriber with
+**Full access** and the capability. It checks the current credential and the
+internal publisher. A bounded channel takes the request to the home process.
+The settings worker reads the local store and the metadata of named secrets.
+The allowed changes are three agent options, the video codec, the frame rate
+limit and individual named secrets. No request accepts a configuration file.
+
+A reply gives the options, a revision, the public key of this process, and the
+name and presence of each secret. For a new value, the subscriber seals the
+revision, operation, name and value together before the WebSocket write.
+Only the home process has the private key. The key comes from the same
+connection. Use a trusted direct connection. The box does not authenticate
+the home or replace the transport.
+
+The home compares the current revision before a change. It checks the stored
+configuration again in the write transaction. A secret update checks the row
+version at the write. A failure to write a value causes a conditional restore
+of the name list. A crash can interrupt the two separate database operations.
+After an unknown result, reload the list. A reconnect drops the draft and
+requests a new snapshot. The input queue never retries a settings change.
+
+On the home, the same worker processes home writes and local saves in order.
+A local save can start before the window receives the reply to a home write.
+The save and the window both keep the fields that the earlier write changed.
+An explicit later change to the same field takes precedence. The local editor
+opens after the window applies the reply, so it uses the new name list.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the

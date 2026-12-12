@@ -191,6 +191,28 @@ horizon home join --home <host>[:<port>] --code <code> [--name <device-name>]
   keep them. The code is single-use and stops after 10 minutes.
 - After the pairing, start Horizon on the away device to see the home board.
 
+## Choose the computer in Settings
+
+- **This device** changes the settings of the computer with the open window.
+  The local **Secrets** page writes values to this computer immediately.
+  Save the name list to keep it after restart.
+- For a paired home, select **Home** with its name. In a narrow window, use
+  the two buttons above the sections. Check the destination above the controls.
+  **Agents** and **Device streaming** save automatically on that home.
+  Restart the home service for a new video limit or codec.
+- **Secrets** under the home shows names and status only. **Add secret**,
+  **Replace** and **Remove** affect that home. Only new local agent panels on
+  that computer receive the values. The same name can exist on each computer.
+  Pairing does not copy values. Never ask a user to send a secret in chat.
+- Home settings require **Full access**, a direct trusted loopback or Tailscale
+  connection and `home-settings-v1` on both ends. A separate hub, an older home,
+  a simulated link or a limited role cannot supply these settings. A disconnect
+  discards the form. After a lost reply, reload the current state before another
+  change. No settings request uses the durable input queue.
+- These controls are in the desktop window on Linux and macOS. The automatic
+  restart option for updated agents applies to a Linux home only. There is no
+  new CLI or MCP operation for secret values.
+
 ## Open a workspace on the home
 
 On a **Full access** away device, show the home board and select `+` in the

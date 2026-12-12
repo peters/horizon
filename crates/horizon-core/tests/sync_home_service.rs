@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "sync_home_service/settings.rs"]
+mod settings;
+
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
 use std::os::unix::fs::MetadataExt as _;

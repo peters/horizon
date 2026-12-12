@@ -20,15 +20,14 @@ use zeroize::{Zeroize as _, Zeroizing};
 use super::widgets::{self, CardScope, TextWellOptions};
 use crate::theme;
 
-const VALUE_CHAR_LIMIT: usize = MAX_VALUE_BYTES;
+// Keep an extra character so an oversized paste fails validation instead of storing its truncated prefix.
+const VALUE_CHAR_LIMIT: usize = MAX_VALUE_BYTES + 1;
 const NAME_SIZE: f32 = 13.0;
 const STATE_SIZE: f32 = 12.0;
 const MIN_FIELD_WIDTH: f32 = 110.0;
 const PRESENT_MASKED_LABEL: &str = "•••••••• · Stored on this computer";
-const SECRETS_NOTE: &str = "Each named secret becomes an environment variable in every local agent panel that \
-    Horizon starts from now on. Running panels keep the environment from their launch. Plain Shell, Command, SSH, \
-    Browser, Device, and remote machine panels never receive named secrets. Secret values stay in this computer's \
-    private secrets store and are never written to settings or session files.";
+const SECRETS_NOTE: &str = "Store writes the value to this device immediately. Save the list of names to keep it after restart. \
+    Shells and remote panels do not receive these values.";
 
 /// Transient text buffers for the Secrets tab, zeroized on submit, close, or drop.
 #[derive(Default)]
@@ -156,7 +155,7 @@ fn render_names(
     if names.is_empty() {
         scope.note_row(
             ui,
-            "No named secrets configured yet. Add one in the Add a secret card and start a local agent panel.",
+            "No secrets on this device. Add one for the next local agent you start.",
         );
         return false;
     }
@@ -420,7 +419,7 @@ fn add_secret(config: &mut Config, workbench: &mut NamedSecretWorkbench, inputs:
     }
 }
 
-fn value_field(ui: &mut Ui, buffer: &mut Zeroizing<String>, salt: impl egui::AsIdSalt, width: f32) -> bool {
+pub(super) fn value_field(ui: &mut Ui, buffer: &mut Zeroizing<String>, salt: impl egui::AsIdSalt, width: f32) -> bool {
     let id = ui.scope_id().with(salt);
     let width = width.max(MIN_FIELD_WIDTH);
     let (rect, well) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::CLICK);
@@ -478,7 +477,7 @@ fn value_field(ui: &mut Ui, buffer: &mut Zeroizing<String>, salt: impl egui::AsI
     submitted
 }
 
-fn cut_label(ui: &mut Ui, text: &str, size: f32, color: egui::Color32, strong: bool) -> egui::Response {
+pub(super) fn cut_label(ui: &mut Ui, text: &str, size: f32, color: egui::Color32, strong: bool) -> egui::Response {
     let mut rich = RichText::new(text).color(color).size(size).monospace();
     if strong {
         rich = rich.strong();

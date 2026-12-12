@@ -22,6 +22,7 @@ mod client_info;
 mod conversation;
 mod device;
 mod folder_list;
+mod home_settings;
 mod input_modes;
 mod network_share;
 pub mod osc8;
@@ -54,6 +55,7 @@ pub use self::client_info::*;
 pub use self::conversation::*;
 pub use self::device::*;
 pub use self::folder_list::*;
+pub use self::home_settings::*;
 pub use self::input_modes::*;
 pub use self::network_share::*;
 pub use self::outbox::*;
@@ -63,7 +65,7 @@ pub use self::panel_upload::*;
 pub use self::pb::{
     board_action::Action as BoardActionKind, browser_action::Action as BrowserActionKind,
     client_input::Payload as ClientInputPayload, device_action::Action as DeviceActionKind,
-    sync_envelope::Payload as EnvelopePayload, *,
+    home_settings_request::Action as HomeSettingsAction, sync_envelope::Payload as EnvelopePayload, *,
 };
 pub use self::prompt_detail::*;
 pub use self::repo_clone::*;

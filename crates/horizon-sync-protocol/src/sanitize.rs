@@ -247,6 +247,14 @@ pub fn validate_and_sanitize_envelope(envelope: SyncEnvelope) -> Result<SyncEnve
         | EnvelopePayload::Pong(_)
         | EnvelopePayload::DeviceSelfRevoke(_)
         | EnvelopePayload::DeviceSelfRevokeResult(_)) => p,
+        EnvelopePayload::HomeSettingsRequest(m) => {
+            m.validate()?;
+            EnvelopePayload::HomeSettingsRequest(m)
+        }
+        EnvelopePayload::HomeSettingsReply(m) => {
+            m.validate()?;
+            EnvelopePayload::HomeSettingsReply(m)
+        }
         EnvelopePayload::Error(mut m) => {
             validate_sync_id(&m.code, "protocol_error.code")?;
             m.message = sanitize_label(&m.message, MAX_LABEL_CHARS);
