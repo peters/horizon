@@ -3,6 +3,7 @@
 mod blank_marker;
 pub(crate) mod history;
 mod input_box;
+mod notice_span;
 mod question;
 
 use std::ops::Range;
@@ -24,7 +25,7 @@ use crate::reader::permission::{
 };
 use crate::reader::program_notices::{
     background_notice_tool_name, is_claude_background_notice_pending_at_tail, is_claude_collapsed_thinking_line,
-    is_claude_muted_agent_message_notice, parse_claude_background_notice, strip_program_key_hint_plain_and_raw,
+    parse_claude_background_notice, strip_program_key_hint_plain_and_raw,
 };
 use crate::reader::raw::{RawBlock, RawBlockContent, RawDocument, RawParagraph, RawQuestionState, RawStatus};
 use crate::reader::stability::{ReaderStability, TurnDedupKey};
@@ -290,6 +291,7 @@ struct ClaudeParserState {
     skip_compacted_saved_path: bool,
     pending_redraw_seam: bool,
     active_is_bare_local_echo: bool,
+    notice_span: notice_span::ClaudeNoticeSpan,
 }
 
 struct ClaudeBodyCtx<'a> {
@@ -313,6 +315,7 @@ impl ClaudeParserState {
             skip_compacted_saved_path: false,
             pending_redraw_seam: false,
             active_is_bare_local_echo: false,
+            notice_span: notice_span::ClaudeNoticeSpan::default(),
         }
     }
 
@@ -679,6 +682,13 @@ impl ClaudeParserState {
                 return;
             }
         }
+        let in_fence = self.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
+        if self
+            .notice_span
+            .consume(plain, terminal_line, in_fence, ctx.colors.wrap.is_wrapped(idx))
+        {
+            return;
+        }
         if plain.is_empty() {
             if let Some(block) = self.active.as_mut() {
                 block.append_blank();
@@ -693,7 +703,6 @@ impl ClaudeParserState {
             return;
         }
         let in_prose = matches!(self.active, Some(ActiveBlock::Prose { .. }));
-        let in_fence = self.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
         let allow_bare_thought_for = !matches!(
             self.active,
             Some(ActiveBlock::Prose {
@@ -702,9 +711,7 @@ impl ClaudeParserState {
                 ..
             })
         );
-        if is_claude_collapsed_thinking_line(plain, terminal_line, in_fence, allow_bare_thought_for)
-            || is_claude_muted_agent_message_notice(plain, terminal_line, in_fence)
-        {
+        if is_claude_collapsed_thinking_line(plain, terminal_line, in_fence, allow_bare_thought_for) {
             return;
         }
         if !in_prose && !in_fence && ctx.prepass.is_compacted_divider(idx) {
