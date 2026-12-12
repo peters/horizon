@@ -778,6 +778,31 @@ the single S3 scroll-anchor path (`CONV-69`):
   cause never ends the paging. A reconnect, a new stream epoch, a fallback and
   a return to the live bottom end the retry; a new full document of the same
   epoch makes it due at once.
+- **Away restart rule.** A home that starts again, and a burst that the home
+  cannot follow, give the panel a new stream epoch. The away receiver then
+  drops the older pages. The block ids of the new document are not those of
+  the old one, and the new live tail can start short and grow while the agent
+  prints its transcript again. While the home is connected and the view is
+  not at the live bottom, the view keeps a reading position
+  (`ReadingPosition`, the type of the local restart rule): fingerprints of
+  the message at its top and of the message before it, and the part of the
+  height of the message that is above the top. It also keeps the number of
+  logical lines from that message to the end of the document. At a new stream
+  epoch with a reading position, the view starts a restore. It searches each
+  new document for the message one time. When the document is shorter than
+  the recorded number of lines, the view asks for an older page with no input
+  from the person. When the live tail moved away from the loaded older pages
+  and the message is in neither, the view releases those pages, so the next
+  request starts at the live tail. When the message is loaded, the view holds
+  it at the top with the same part above the top. Until then the view shows
+  the new live tail. The restore ends when the message is in an older page
+  that the view keeps, because new output cannot move it out of that page. A
+  scroll by the person, a jump to the live bottom, or 90 seconds from the new
+  stream epoch also stops the restore, and the view stays where it is. A
+  frame that still shows the document of the old stream epoch changes
+  nothing. A view at the live bottom has no reading position and does not
+  move. A message that the new transcript does not hold is not found, and the
+  view stays at the new live tail (`CONV-111`).
 - **Away hole rule.** The home moves the start of its live tail forward while
   the agent writes, and the page limit can drop the older page next to the
   tail. Then some lines are in no loaded part. The away receiver keeps the
@@ -1649,6 +1674,13 @@ prove the normal case. The tests
 and
 `runtime_state::tests::panels::reading_position_round_trips_and_is_omitted_at_the_live_tail`
 prove the boundary cases, and `CV-106` proves the rule in the real window.
+
+The away restart rule (`CONV-111`) has a test with a real home service that
+stops and starts again on the same address while the away view shows older
+history (`sync_away_view_loads_older_history_again_after_a_home_restart`).
+The panel of the new home starts with a short transcript and prints the other
+turns later, and the test fails unless the view shows the same message at its
+top again without input. `CV-116` proves the rule in the real window.
 
 A change to the crate, the renderer or the capability must keep each
 requirement that has the status Pass.

@@ -1369,6 +1369,22 @@ board for the run before and the run after.
   tail. Known limits: a message on an older page that is not loaded after the
   restart is not restored (the panel opens at the live tail), and text in the
   composer that was not sent is not kept through a restart.
+- **CV-116** On a home, start an agent panel with a conversation of at least
+  1,500 turns. On an away desktop, open the mirror of that panel in the
+  Conversation view. Scroll up until two or more older pages are loaded and a
+  message in the middle of the older history is at the top of the view, with
+  a part of it above the top. Record the message and the part that shows.
+  Stop the home, start it again after 20 seconds and do not touch the away
+  panel. Result: when the agent of the home panel has printed its transcript
+  again, the view shows the recorded message at the top with the same part
+  above the top, not the newest message, without a restart of the away
+  device. **Jump to live** shows. Scroll up again, then stop and start the
+  home, and turn the mouse wheel one step while the view shows the new live
+  tail. Result: the view stays where the person put it and does not move to
+  the older message. Click **Jump to live**, then stop and start the home.
+  Result: the view stays at the live bottom. Known limit: a message that the
+  new transcript of the agent does not hold is not shown again; the view
+  stays at the new live tail.
 
 ## 7. Pass criteria
 

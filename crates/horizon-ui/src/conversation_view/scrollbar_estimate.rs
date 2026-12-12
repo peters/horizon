@@ -8,6 +8,7 @@
 //! independent width or zoom fields.
 
 use horizon_conversation::BlockId;
+use horizon_core::ReadingPosition;
 
 use super::cache::LayoutInputs;
 
@@ -105,6 +106,33 @@ pub(crate) struct ReflowRestoreState {
     pub(crate) sync_retries: u8,
 }
 
+/// Reading position of a mirrored panel, recorded while the view is off the live bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RemoteReading {
+    /// Document revision and top-visible block of the capture.
+    pub(crate) key: (u64, BlockId),
+    /// Message at the top of the view, by content.
+    pub(crate) position: ReadingPosition,
+    /// Logical lines from the top-visible block to the last block of the document.
+    pub(crate) depth_lines: u64,
+}
+
+/// Restore state armed when a new stream epoch replaces the document of a mirrored panel
+/// while the view is off the live bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RemoteRestoreState {
+    /// Message that was at the top of the view in the old epoch.
+    pub(crate) position: ReadingPosition,
+    /// Logical lines that the old document held from that message to its end.
+    pub(crate) depth_lines: u64,
+    /// Document that the restore searched last: address, revision and block count.
+    pub(crate) searched: Option<(usize, u64, usize)>,
+    /// Block of the message in the document that the restore searched last.
+    pub(crate) found: Option<BlockId>,
+    /// Time when the new epoch started. The restore stops after a fixed time from here.
+    pub(crate) started: std::time::Instant,
+}
+
 /// Per-panel UI paging controller state owned by [`super::ConversationView`].
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -117,6 +145,13 @@ pub(crate) struct ConversationPagingState {
     pub(crate) reflow_restore: Option<ReflowRestoreState>,
     /// Last `(tail_revision, history_generation, target)` where prefetch ran.
     pub(crate) last_prefetch_attempt: Option<(u64, u64, PrefetchTarget)>,
+    /// Newest stream epoch shown for a mirrored panel, `0` before the first one.
+    pub(crate) remote_stream_epoch: u64,
+    /// Reading position of a mirrored panel while the view is off the live bottom and the
+    /// home is connected.
+    pub(crate) remote_reading: Option<RemoteReading>,
+    /// Active restore of the reading position after a new stream epoch of a mirrored panel.
+    pub(crate) remote_restore: Option<RemoteRestoreState>,
 }
 
 /// Smoothed height estimate for unloaded older scrollback rows.

@@ -1,0 +1,167 @@
+//! Reading position of a mirrored panel across a new stream epoch.
+//!
+//! A home restart replaces the conversation document of a mirrored panel: the older pages are
+//! gone, the block ids are new, and the new live tail can start empty. The view keeps the
+//! message that was at its top as a content anchor ([`ReadingPosition`]), loads older pages
+//! again until the document holds that message, and holds the message at its top. Until the
+//! message is loaded, the view shows the new live tail. The restore ends when the message is
+//! in an older page that the view keeps. A scroll or a jump by the person also ends it, and so
+//! does `RESTORE_LIMIT`, for a new transcript that never gets the message.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use egui::Ui;
+use horizon_conversation::{BlockId, ConversationDocument};
+use horizon_core::ReadingPosition;
+use horizon_core::sync::{RemoteConversationSnapshot, RemoteConversationStatus, SyncSubscriber};
+
+use super::request_older_remote_page;
+use crate::conversation_view::{ConversationView, ConversationViewOutput, RemoteReading, RemoteRestoreState};
+
+/// Longest time that a restore waits for its message after the new epoch starts.
+const RESTORE_LIMIT: Duration = Duration::from_secs(90);
+
+/// Record the reading position of a mirrored panel and drive an active restore.
+///
+/// `hold_older_pages` is `true` while another function, such as Find, needs the loaded older
+/// pages; the restore then releases none.
+///
+/// Returns `true` while a restore owns the scroll position and the page requests of this frame.
+pub(super) fn drive(
+    ui: &Ui,
+    remote: (&SyncSubscriber, &str, &str),
+    snap: &RemoteConversationSnapshot,
+    view: &mut ConversationView,
+    render_doc: &ConversationDocument,
+    output: &ConversationViewOutput,
+    hold_older_pages: bool,
+) -> bool {
+    // The frame can show the document of an older snapshot than `snap`. Its blocks belong to
+    // another stream epoch, so such a frame changes nothing.
+    if !snapshot_document_is(snap, render_doc) {
+        return view.paging_state().remote_restore.is_some();
+    }
+    let state = view.paging_state_mut();
+    // A snapshot without a stream epoch (`0`) comes between two epochs of a home restart. It
+    // neither replaces the last epoch nor moves the reading position.
+    let epoch = snap.stream_epoch;
+    if epoch != 0 {
+        let previous_epoch = std::mem::replace(&mut state.remote_stream_epoch, epoch);
+        if previous_epoch != 0 && previous_epoch != epoch {
+            state.last_prefetch_attempt = None;
+            state.remote_restore = state.remote_reading.take().map(|reading| RemoteRestoreState {
+                position: reading.position,
+                depth_lines: reading.depth_lines,
+                searched: None,
+                found: None,
+                started: Instant::now(),
+            });
+        }
+    }
+    let Some(mut restore) = state.remote_restore else {
+        // A lost connection keeps the old document, so its messages stay valid. Only a frame
+        // of a live connection with a stream epoch can move the reading position.
+        if epoch != 0 && remote.0.is_online() {
+            state.remote_reading = record(state.remote_reading, render_doc, output);
+        }
+        return false;
+    };
+    // The restore itself moves the view only with a pin, so an animated scroll is a jump that
+    // the person started.
+    let person_took_over = output.user_scrolled_this_frame || view.is_scroll_animating();
+    if person_took_over || restore.started.elapsed() > RESTORE_LIMIT {
+        view.paging_state_mut().remote_restore = None;
+        return false;
+    }
+    let searched = Some((
+        std::ptr::from_ref(render_doc).addr(),
+        render_doc.revision,
+        render_doc.blocks.len(),
+    ));
+    let new_document = restore.searched != searched;
+    if new_document {
+        restore.searched = searched;
+        restore.found = restore.position.resolve(render_doc).map(|target| target.block_id);
+    }
+    view.paging_state_mut().remote_restore = Some(restore);
+    match restore.found {
+        Some(block_id) if output.first_visible_block != Some(block_id) => {
+            view.restore_reading_position(block_id, restore.position.fraction());
+            if new_document {
+                ui.ctx().request_repaint();
+            }
+        }
+        // The message is in an older page that the view keeps, so new output cannot move it
+        // out of the document. A message in the live tail can still leave it.
+        Some(block_id) if in_kept_older_page(snap, block_id) => {
+            view.paging_state_mut().remote_restore = None;
+        }
+        // The live tail moved away from the older pages and the message is in the lines
+        // between them. The next page request must start at the live tail again.
+        None if snap.history_has_hole() && !hold_older_pages => {
+            if remote.0.release_older_conversation_pages(remote.1, remote.2) {
+                view.paging_state_mut().last_prefetch_attempt = None;
+                ui.ctx().request_repaint();
+            }
+        }
+        // The old document held `depth_lines` from the message to its end. A document that
+        // is shorter can get the message from an older page; a longer one waits for the
+        // agent to print the message again.
+        None if loaded_lines(render_doc) < restore.depth_lines => {
+            request_older_remote_page(remote, snap, view, render_doc);
+        }
+        Some(_) | None => {}
+    }
+    true
+}
+
+/// `true` when `render_doc` is the document that `snap` holds.
+fn snapshot_document_is(snap: &RemoteConversationSnapshot, render_doc: &ConversationDocument) -> bool {
+    let current = snap.history_document.as_ref().or(match &snap.status {
+        RemoteConversationStatus::Document(doc) => Some(doc),
+        RemoteConversationStatus::Fallback(_) | RemoteConversationStatus::Loading => None,
+    });
+    current.is_some_and(|doc| std::ptr::eq(Arc::as_ptr(doc), render_doc))
+}
+
+/// `true` when `block_id` is in a loaded older page, above the live tail.
+fn in_kept_older_page(snap: &RemoteConversationSnapshot, block_id: BlockId) -> bool {
+    snap.history_document.is_some()
+        && snap
+            .tail_first_line()
+            .is_some_and(|tail_first| block_id.line() < tail_first)
+}
+
+/// Reading position of this frame, `None` at the live bottom. The content anchor is made
+/// again only when the document or the top-visible block changed.
+fn record(
+    last: Option<RemoteReading>,
+    render_doc: &ConversationDocument,
+    output: &ConversationViewOutput,
+) -> Option<RemoteReading> {
+    if output.is_at_bottom {
+        return None;
+    }
+    let block_id = output.first_visible_block?;
+    let key = (render_doc.revision, block_id);
+    if let Some(mut reading) = last.filter(|reading| reading.key == key) {
+        reading.position = reading.position.with_fraction(output.first_visible_fraction);
+        return Some(reading);
+    }
+    let position = ReadingPosition::capture(render_doc, block_id, output.first_visible_fraction)?;
+    let last_line = render_doc.blocks.last().map_or(0, |block| block.id.line());
+    Some(RemoteReading {
+        key,
+        position,
+        depth_lines: last_line.saturating_sub(block_id.line()),
+    })
+}
+
+/// Logical lines from the first block to the last block of `render_doc`.
+fn loaded_lines(render_doc: &ConversationDocument) -> u64 {
+    match (render_doc.blocks.first(), render_doc.blocks.last()) {
+        (Some(first), Some(last)) => last.id.line().saturating_sub(first.id.line()),
+        _ => 0,
+    }
+}

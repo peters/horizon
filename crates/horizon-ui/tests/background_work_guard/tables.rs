@@ -839,8 +839,8 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 202;
-pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 340;
+pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 203;
+pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 341;
 
 /// Wall-clock hits in the G3-guarded files that are not periodic starters of
 /// ticketed work: `(file, site, hits, reason)`. A periodic starter migrates to
@@ -1565,6 +1565,12 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
         "fn show_conversation_body",
         1,
         "UI conversation write-machine repaint scheduling",
+    ),
+    (
+        "crates/horizon-ui/src/app/panels/conversation_paging/remote_restore.rs",
+        "fn drive",
+        1,
+        "time limit of one reading-position restore on a mirrored panel after a home restart",
     ),
     (
         "crates/horizon-ui/src/app/panels/details_drawer.rs",

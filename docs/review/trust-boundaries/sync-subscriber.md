@@ -1247,7 +1247,15 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   fallback, a release of the older pages and a panel close end the retry. A
   connection end, and a release of the older pages that ends a request, give
   the panel a new history generation, so the view asks again for the same
-  position later.
+  position later. A new stream epoch drops the older pages. When the view
+  was not at the live bottom, it asks for older pages again until the
+  message that it showed is loaded, for at most 90 seconds
+  (`remote_restore`). This uses the same request path and the same limits:
+  one open request for each panel. The view finds the message by fingerprints
+  that it made from the document of the home. The fingerprints stay in the
+  memory of the view: the home does not receive them, and they are not
+  written to a file. A document of the home that never holds the message
+  only keeps the view at the live tail.
 - **Hole rule.** The receiver records the line where the loaded older pages
   end. This line is the `before_line` of the first page, limited to the first
   line of the tail at that time, or the first line of a page that the page
