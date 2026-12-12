@@ -1190,7 +1190,15 @@ The conversation view has a text field below the conversation.
   note. Opening or navigating the picker keeps the composer field's focus-height
   state steady without jumping and schedules zero idle repaints while open;
   pressing `Esc` or clicking outside closes the popup, returns keyboard focus to
-  the composer, keeps the draft, and writes zero PTY bytes. One pure total
+  the composer, keeps the draft, and writes zero PTY bytes. The picker and the
+  chip never disagree about the running model. When the chip names a model
+  that the model list does not hold, the first row of the picker shows that
+  name, is marked as the current model and has the text `Running now · not in
+  the list`; its selection closes the picker and writes zero PTY bytes. Only
+  when no model name is known does the picker show `Model not reported`, and
+  then no row is marked as the current model
+  (`running_model_outside_the_list_gets_the_first_row_marked_current`,
+  `no_model_name_shows_model_not_reported_and_no_current_row`). One pure total
   function in
   `horizon-core` (`decide_model_switch`) validates every choice over
   `(AgentKind, PanelAgentState, card_open, draft_present, requested model and

@@ -848,6 +848,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Result: The field height stays steady with no jump when the picker opens, navigates, and closes. The picker anchors to the chip above the composer field without covering the caret line, clamps inside the panel, and runs zero idle repaints while open.
   12. Repeat steps 1, 2, and 6 on an away panel of a paired home (Claude Code and Codex).
       Result: The chip shows the home model name (never bare `Model` when known), clicking opens Horizon's picker with zero bytes sent, choosing another model sends `SetAgentModelAction` while Conversation view stays in place, and the chip updates to the new model.
+  13. Start Codex with a model that its model list does not hold (for example a model of a configured provider), complete one short turn, and click the model chip.
+      Result: The first row of the picker shows the model name of the chip, is marked as the current model, and has the text `Running now · not in the list`. The picker does not show `Model not reported`.
+  14. Press `Enter` on that first row.
+      Result: The picker closes, the draft stays, and the agent receives zero bytes.
+  15. Click the model chip of a new agent panel before the agent reports a model name (the chip shows `Model`).
+      Result: The picker shows `Model not reported` above the list and no row is marked as the current model.
 - **CV-36** During a long turn, streaming reply, or tool run in Claude Code and
   in Codex, check the composer with an empty field and with a multi-line draft.
   Result: when empty, the red **Stop** button (with the `Stop (Esc)` tooltip)
