@@ -3,6 +3,7 @@ use horizon_conversation::{
     Node, Question, QuestionOption, QuestionReviewAnswer, QuestionTab, StatusLine, TokenClass, ToolCall,
 };
 
+use super::validate::divider_label;
 use crate::{
     ConversationBlock, ConversationBlockKind, ConversationCodeToken, ConversationEmbed, ConversationInline,
     ConversationListItem, ConversationNode, ConversationNodeKind, ConversationQuestion, ConversationQuestionOption,
@@ -66,6 +67,7 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
             nodes: nodes.iter().map(node_from_model).collect(),
             tool_calls: Vec::new(),
             question: None,
+            divider: false,
         },
         BlockBody::Agent(nodes) => ConversationBlock {
             id: block.id.line(),
@@ -73,6 +75,7 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
             nodes: nodes.iter().map(node_from_model).collect(),
             tool_calls: Vec::new(),
             question: None,
+            divider: false,
         },
         BlockBody::ToolRun(calls) => ConversationBlock {
             id: block.id.line(),
@@ -87,6 +90,7 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
                 })
                 .collect(),
             question: None,
+            divider: false,
         },
         BlockBody::Question(q) => ConversationBlock {
             id: block.id.line(),
@@ -94,17 +98,23 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
             nodes: Vec::new(),
             tool_calls: Vec::new(),
             question: Some(question_from_model(q)),
+            divider: false,
         },
         BlockBody::Divider(label) => ConversationBlock {
             id: block.id.line(),
             kind: ConversationBlockKind::Agent as i32,
-            nodes: vec![node_from_model(&Node::Paragraph(vec![Inline {
-                text: label.clone(),
-                style: InlineStyle::ITALIC,
-                link: None,
-            }]))],
+            nodes: vec![ConversationNode {
+                kind: ConversationNodeKind::Paragraph as i32,
+                inlines: vec![ConversationInline {
+                    text: label.clone(),
+                    style_bits: u32::from(InlineStyle::ITALIC.bits()),
+                    link: None,
+                }],
+                ..Default::default()
+            }],
             tool_calls: Vec::new(),
             question: None,
+            divider: true,
         },
     }
 }
@@ -112,10 +122,11 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
 /// Convert a validated protobuf [`ConversationBlock`] into a model [`Block`].
 ///
 /// # Errors
-/// Returns [`ProtocolValidationError`] if any enum discriminant, nesting depth, or required submessage is invalid.
+/// Returns [`ProtocolValidationError`] if any enum discriminant, nesting depth, divider, or required submessage is invalid.
 pub fn conversation_block_to_model(pb: &ConversationBlock) -> Result<Block, ProtocolValidationError> {
     let kind = ConversationBlockKind::try_from(pb.kind).unwrap_or(ConversationBlockKind::Unspecified);
     let body = match kind {
+        _ if pb.divider => BlockBody::Divider(divider_label(pb)?.to_owned()),
         ConversationBlockKind::Person => BlockBody::Person(
             pb.nodes
                 .iter()
@@ -156,10 +167,14 @@ pub fn conversation_block_to_model(pb: &ConversationBlock) -> Result<Block, Prot
 /// Convert an owned validated protobuf [`ConversationBlock`] into a model [`Block`] without cloning strings.
 ///
 /// # Errors
-/// Returns [`ProtocolValidationError`] if any enum discriminant, nesting depth, or required submessage is invalid.
-pub fn conversation_block_into_model(pb: ConversationBlock) -> Result<Block, ProtocolValidationError> {
+/// Returns [`ProtocolValidationError`] if any enum discriminant, nesting depth, divider, or required submessage is invalid.
+pub fn conversation_block_into_model(mut pb: ConversationBlock) -> Result<Block, ProtocolValidationError> {
     let kind = ConversationBlockKind::try_from(pb.kind).unwrap_or(ConversationBlockKind::Unspecified);
     let body = match kind {
+        _ if pb.divider => {
+            divider_label(&pb)?;
+            BlockBody::Divider(std::mem::take(&mut pb.nodes[0].inlines[0].text))
+        }
         ConversationBlockKind::Person => BlockBody::Person(
             pb.nodes
                 .into_iter()

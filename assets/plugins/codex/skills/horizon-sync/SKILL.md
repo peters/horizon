@@ -53,6 +53,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   `conversation-v1` with **Terminal** one click away in the title bar. When
   either side disables the flag or runs an older build without
   `conversation-v1`, Device Sync falls back to the terminal mirror automatically.
+- **Conversation dividers.** A mirrored panel shows a centered divider after
+  a clear. An older home, separate hub or client can leave the label as an
+  italic agent paragraph. Update all three for the same divider and **Why**
+  behavior on the home and the away device.
 - **A file that the agent sent downloads from a mirrored panel.** On an away
   desktop, the Conversation view of a mirrored panel shows **Download** on the
   row of a file that the agent sent. A click saves the file to

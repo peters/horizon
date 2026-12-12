@@ -1150,6 +1150,10 @@ message ConversationBlock {
   repeated ConversationNode nodes = 3;
   repeated ConversationToolCall tool_calls = 4;
   ConversationQuestion question = 5;
+  // A divider uses an agent block with one paragraph and one unlinked italic inline.
+  // Its single-line label fits the status byte limit. Older peers display the paragraph.
+  // A missing or false flag always leaves agent text as agent text.
+  bool divider = 6;
 }
 
 // Single-line transient status indicator shown outside message blocks.

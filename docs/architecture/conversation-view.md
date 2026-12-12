@@ -397,8 +397,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   repeat one local command echo on the next row, put an echo directly below
   tool output, or leave a stale status footer below an echo and its result. The
   reader hides each of these echoes with its proved result row and updates the
-  model chip from that row. Where the result row is not proved, the echo stays
-  visible, as before this rule. `tests/claude_real_recordings.rs` reads 433
+  model chip from that row. A bare overlay echo without a proved result
+  stays visible. `tests/claude_real_recordings.rs` reads 433
   snapshots of real Claude Code sessions and fails if the reader shows a person
   turn that the earlier reader did not show. It parses both multi-question tab
   bars with check boxes and single-question `Ask · <topic>` headers (including
@@ -465,6 +465,27 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   blocking state and returns to `WaitingForInput`, any state-blocking composer
   refusal clears automatically. While the Conversation view is active, Horizon
   hides the legacy terminal bottom prompt bar so no second reply bar shows.
+- **Local actions in Claude Code (`CONV-114`).** A local action does not
+  ask the agent a question. A person block for that action would add a
+  false turn to the outline. The reader hides `❯ /rename <name>` and
+  `❯ /remote-control` with the result directly below and its continuations
+  at an indent of five spaces or more. The exact `❯ /remote-control` echo
+  can occur alone. Other slash prompts can ask the model for a reply.
+  The reader does not use the absence of a reply as proof of a local action.
+
+  A column-zero `! <command>` with a result directly below starts one
+  `Shell (you)` call. The name identifies who ran the command. The normal
+  tool preview keeps the output with the command, also after another tool.
+  A picture name in a shell command or its output stays in the call.
+  It gives no evidence that the agent sent a picture. A subsequent reply
+  marker starts a new agent block.
+
+  In a styled recording, these echoes start on the prompt band. The
+  `❯` has the normal prompt color and the `!` has an accent color.
+  The result starts with the muted `⎿` at column two. In a plain recording,
+  the reader requires the same columns and the two spaces after `⎿`.
+  A plain rename also needs a confirmation with the same name.
+  The reader leaves indented examples and fenced code outside this rule.
 - **A proved Codex question form shows one time (`CONV-119`).** A trailing
   prompt that the reader does not recognize shows in the fallback card, and
   its lines also stay in the reply, because the reader finds such a prompt
@@ -1067,6 +1088,18 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   show no link style and do nothing. Strip and sheet galleys cache by summary
   revision, width, zoom, theme, and font atlas epoch so hover and idle frames
   do zero text layout and request zero repaints.
+- **Sheet in a short panel (`CONV-103`).** The composer can use all the
+  space for the transcript. The sheet uses the panel body to set its height.
+  It starts below the fixed strip and ends at or above the bottom of the
+  body. The 60 % limit in `CONV-66` still applies. The panel draws the sheet
+  after the transcript and the composer. Only the sheet gets clicks and
+  wheel input in the area that it covers. If the space below the sheet
+  cannot hold the action row and its margins, hide the rest of the composer.
+  This prevents a click just outside the sheet from operating the exposed
+  edge of **Send**. The up arrow stays outside the scroll area.
+  The composer keeps its draft and gets keyboard
+  focus when the sheet closes in the active panel. A request to open
+  **Find** gives focus to **Find**.
 - **Plan, ticks, and live state (`why_strip/plan.rs`, `CONV-72`).** When
   `WhySummary::lane` is present, the closed strip adds plan progress ticks
   (`16 x 5` pt segments, radius `2.5`, gap `3`, scaled by zoom, capped at
@@ -1250,6 +1283,13 @@ them: a revision number, the new and changed blocks by ID, the removed IDs and
 the status line.
 
 - An away device draws the blocks with its own renderer. It has no reader.
+- The receiver restores each divider from the home before the shared view
+  draws it (`CONV-117`, `SYNC-163`). The view centers its label between two
+  rules. The row grows to fit a long label, so Find can highlight every
+  match on a mirrored panel just as it can at home (`CONV-118`). **Turns** lists
+  person messages. A `Conversation cleared` divider limits **Why** to the new
+  session. Without the flag, even an italic answer with these words stays
+  agent text. This preserves replies and lets older peers show the label.
 - An away device without the capability, or a home workstation without it,
   uses the terminal mirror as before.
 - The limits of the terminal mirror apply: a bounded message size, a bounded
@@ -1939,6 +1979,12 @@ contract.
 
 The feature has three levels of checks. Each requirement in
 [the conversation contract](conversation-contract.md) names its check.
+For `CONV-117`, run `cargo nextest run -p horizon-ui -- sync_conversation_divider`
+and [CV-122](../testing/procedures/conversation-view.md). The same words first
+appear as an answer and then as one centered divider before the new turn.
+A label at the byte limit wraps without truncation. The receiver tests
+in [Device Sync](device-sync.md#divider-on-a-mirrored-panel) check that the
+old request stays out of **Why** even if it is in the document.
 
 1. **Fixture tests.** The crate has recorded terminal text for each agent kind
    and the expected blocks for each file. The tests run in CI on Linux and
@@ -1976,6 +2022,10 @@ The feature has three levels of checks. Each requirement in
    (`model_change_notice_alone_does_not_start_a_conversation`,
    `model_change_notice_before_the_first_turn_is_not_a_reply`,
    `model_change_notice_after_a_turn_stays_in_the_transcript`).
+   In `tests/claude_local_actions.rs`, local controls give no turn or tool.
+   The shell call owns its output. The replies on each side keep their
+   text. A custom slash prompt stays a person message, and an exclamation
+   mark in prose gives no shell call. See `CV-119` for the panel check.
    A Codex startup tip, interruption row, compaction row and review row give
    no reply block, at each streamed update also, and the same words in a
    reply or a code block stay as text (`tests/codex_program_rows.rs`,
@@ -2033,6 +2083,22 @@ The feature has three levels of checks. Each requirement in
    A cross-machine run proves the `conversation-v1` capability between Linux
    and macOS
    ([the 2026-12-08 cross-machine report](../testing/reports/2026-12-08-sync-conversation-cross-machine.md)).
+
+The **WHY** sheet in a short panel (`CONV-103`)
+
+- At a height of 640 points, the sheet opens below the strip. A long list
+  scrolls inside the sheet. The strip and the transcript stay in place.
+  See `why_sheet_scrolls_inside_the_body_and_returns_focus_on_close`.
+- At the minimum height of 220 points, the sheet covers the field.
+  A click over **Send** or on its lower edge leaves the draft in the composer.
+  See `why_sheet_covers_the_composer_at_minimum_height` and
+  `a_click_in_the_why_sheet_cannot_send_the_draft`.
+- With a long draft at 200 % text size, the wheel scrolls the sheet and
+  the up arrow stays in view. Opening **Find** hands focus to the search field.
+  See `a_scrolling_draft_cannot_take_the_wheel_or_hide_the_close_control`
+  and `opening_find_from_the_why_sheet_keeps_focus_in_find`.
+- [Step CV-108](../testing/procedures/conversation-view.md) checks both
+  heights in a real window.
 
 The **Text size** menu (`CONV-104`)
 

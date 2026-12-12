@@ -380,6 +380,42 @@ that names the design.
      Result: the away device shows the same prompts and replies. No reply
      holds a row of the program.
 
+- **CV-119** Check local actions in Claude Code (`CONV-114`).
+  1. Run the reader tests.
+
+     ```sh
+     cargo nextest run --locked -p horizon-conversation --test claude_local_actions
+     ```
+
+     Result: All tests pass. A custom slash prompt stays visible. A quoted example gives no shell call.
+  2. Open a wide Claude Code panel with a stand-in program that prints these rows and waits.
+
+     ```text
+     ❯ /rename Notes
+       ⎿  Session renamed to Notes
+
+     ❯ /remote-control
+
+     ❯ Check
+
+     ● Ready
+
+     ! echo hello
+       ⎿  hello
+
+     ● Done
+     ```
+
+     Result: The **Turns** list and **WHY** show only `Check`. The replies are `Ready` and `Done`.
+  3. Open the tool run between the replies.
+     Result: One `Shell (you)` call shows `echo hello` and the output `hello`. No unnamed call appears.
+  4. Select **Terminal**.
+     Result: The terminal still shows both control commands, the shell command and their output.
+  5. Select **Conversation**.
+     Result: The panel shows the same turn and the same tool run as before.
+  6. Open the same panel on an away device.
+     Result: The away device shows the same turn, both replies, and the same `Shell (you)` call.
+
 - **CV-138** Check the link in a submitted Codex prompt (`CONV-133`).
   1. Run the reader tests in the checkout.
 
@@ -845,6 +881,40 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   7. Set `features.conversation_why_strip` to `false` in the private settings
      store and start Horizon again.
      Result: the panel shows the `Goal` row and no why strip.
+
+- **CV-108** Examine the **WHY** sheet in a short panel (`CONV-103`).
+  1. Open a Conversation panel with a stand-in agent that shows nine short
+     person messages and their replies.
+     Result: The **WHY** strip shows the last person message.
+  2. Set the panel size to 380 points wide by 220 points high.
+  3. Type `harbor` in the composer.
+     Result: The **Send** button is active.
+  4. Click **WHY**.
+     Result: The sheet opens above the transcript and the composer.
+     The sheet stays inside the panel body. The up arrow stays in view.
+     The composer action row is out of view.
+  5. Click in the sheet at the position of the **Send** button.
+     Result: The sheet stays open. The agent gets no input.
+  6. Scroll down inside the sheet to the last message in the list.
+     Result: Only the contents of the sheet move. The up arrow stays in view.
+  7. Click the up arrow.
+     Result: The sheet closes. The composer shows `harbor`.
+  8. Without a click, type ` lights`.
+     Result: The composer shows `harbor lights`. The agent gets no input.
+  9. Click **WHY**.
+  10. Click just below the sheet at the lower edge of the **Send** button.
+      Result: The sheet closes. The draft stays in the composer.
+      The agent gets no input.
+  11. Increase the panel height to 640 points.
+  12. Click **WHY**.
+      Result: The sheet opens below the strip. The composer stays at the bottom
+      of the panel. The transcript does not move.
+  13. Scroll up inside the sheet.
+      Result: The first quote comes into view. The up arrow stays in view.
+  14. Press `Escape`.
+      Result: The sheet closes. The draft and the text cursor are in the composer.
+  15. Repeat the test at a width of 936 points.
+  16. Do the test in the dark theme and the light theme.
 
 ### 6.4 Composer
 
@@ -1458,6 +1528,47 @@ board for the run before and the run after.
   `"Conversation cleared"` shows in the live tail, the top shows
   `"No earlier messages"` while that divider is in the live tail, and
   `"Loading earlier messages…"` does not show.
+- **CV-122** Check a divider on a mirrored panel (`CONV-117`, `SYNC-163`).
+
+  Use a paired home and away desktop with the same candidate.
+  A headless home and an away window on one computer can use separate private settings and different node IDs.
+
+  1. On the home, use this stand-in script as the command of a test Claude panel.
+
+     ```sh
+     #!/bin/sh
+     stty -echo
+     printf '❯ Repeat the label\n\n● Conversation cleared\n\n'
+     read -r next
+     printf '\033[38;5;209m ▐▛███▛█   Claude Code v2.1.99\n'
+     printf '▝▜██████▀  Opus 5.5 · Claude Max\n ▝▝   ▝▝   Orchard\033[0m\n\n'
+     printf '\033[38;5;250m❯ /clear\033[0m\n\n❯ Check\n\n● Ready\n'
+     exec cat
+     ```
+
+     Result: The stand-in waits after the first answer.
+  2. On the away desktop, open **Conversation** in the mirrored panel.
+     Result: `Conversation cleared` shows as an ordinary agent answer.
+  3. Select **Terminal**.
+     Result: The terminal shows the first message and answer.
+  4. Press Enter in the terminal.
+     Result: The stand-in prints the banner, `/clear`, `Check` and `Ready`.
+  5. Select **Conversation**.
+     Result: One centered `Conversation cleared` label shows between two rules.
+     The person message `Check` and the answer `Ready` follow it in that order.
+  6. Make the panel wide enough to show **Turns**.
+     Result: **Turns** lists only `Check`.
+  7. Open the **Why** sheet.
+     Result: The sheet shows only the request `Check`.
+  8. Close the sheet and open the same board again from a new away window.
+     Result: The divider and both messages keep their order.
+
+  9. Run `cargo nextest run -p horizon-ui -- sync_conversation_divider`.
+     Result: Both tests pass. A long label wraps inside the column.
+     The view shows the whole label, including its last character.
+
+  For the checks with an older peer, use
+  [CONVO-SYNC-01](sync-conversation.md).
 
 ### 6.8 Find bar
 

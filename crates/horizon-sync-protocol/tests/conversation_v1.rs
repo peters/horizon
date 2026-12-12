@@ -317,6 +317,7 @@ fn golden_full_payload() -> EnvelopePayload {
             }],
             tool_calls: Vec::new(),
             question: None,
+            divider: false,
         }],
         status: Some(ConversationStatusLine { text: "ok".into() }),
         stream_epoch: 7,
