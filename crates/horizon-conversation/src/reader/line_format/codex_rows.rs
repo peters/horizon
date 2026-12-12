@@ -49,7 +49,7 @@ pub(super) struct CodexBoundaryRow {
 /// the text. The compaction row has the marker of a reply, so only the row
 /// with exactly the words of the program counts. The same applies to the row
 /// that marks an imported session.
-fn codex_boundary_row(plain_slice: &[String], idx: usize, body_end: usize) -> Option<CodexBoundaryRow> {
+pub(super) fn codex_boundary_row(plain_slice: &[String], idx: usize, body_end: usize) -> Option<CodexBoundaryRow> {
     let plain = plain_slice.get(idx)?;
     if plain == IMPORTED_ROW {
         return Some(CodexBoundaryRow {

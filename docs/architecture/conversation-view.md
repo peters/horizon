@@ -199,7 +199,17 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   that starts something else (an agent marker row, a tool row, a chrome row, or
   the live input box); a blank row never ends a submitted person turn by itself,
   and the background band where shown is extra evidence for extent, never the
-  only evidence (`CONV-73`). Codex also skips
+  only evidence (`CONV-73`). The `› ` row of a long Codex prompt can be above
+  the reader input, for example in the first lines that a panel reads. Then
+  the input starts in the band of the prompt. The reader gives these rows to
+  the person when each row from the first row of the input is on one band
+  that has no colour, each row with text has the two-space indent of a
+  prompt, and the first row with text below the band is a reply marker, a
+  tool row or the live status (`CONV-121`). A plan and a draft use a band
+  too, but no marker of the agent follows them, so they do not become text of
+  the person. A prompt without a band cannot be told from the rest of a
+  reply; it stays text of the agent until older history loads the `› ` row.
+  Codex also skips
   startup welcome commands before the first real marker. A Codex model change
   notice (`• Model changed to ...`, which Codex also prints when the mode
   changes) is a status of the session: the notice does not start a
