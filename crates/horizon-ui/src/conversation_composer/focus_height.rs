@@ -2,25 +2,23 @@
 //! conversation composer.
 //!
 //! ## Height rule (single source of truth)
-//! [`composer_field_layout`] maps `(focused, draft_lines, panel_height, line_height)` to
+//! [`composer_field_layout`] maps `(draft_lines, panel_height, line_height)` to
 //! `(height, max_height, is_scrolling)` with no animation loop and no idle
-//! repaints:
-//! - **Rest height:** `1` line (`REST_FIELD_LINES * line_height`) when
-//!   unfocused and `draft_lines == 0`.
-//! - **Focused / draft minimum:** `3` lines (`FOCUSED_MIN_FIELD_LINES * line_height`)
-//!   when `focused` is `true` or `draft_lines > 0`. Focus loss with
-//!   a non-empty draft keeps the grown height so typed text stays readable and
-//!   never jumps when focus moves elsewhere.
+//! repaints. Keyboard focus is not an input: the focus ring and the caret show
+//! focus, and the field height never changes when focus moves.
+//! - **Least height:** `1` line (`REST_FIELD_LINES * line_height`), for an
+//!   empty draft and for a one-line draft, focused or not.
 //! - **Draft growth:** grows line by line with `draft_lines`
-//!   (`draft_lines * line_height`).
+//!   (`draft_lines * line_height`). A draft keeps this height when focus
+//!   leaves the field.
 //! - **Panel-clamped maximum:** `min(MAX_FIELD_LINES * line_height, panel_height * MAX_PANEL_HEIGHT_SHARE)`,
 //!   floored at `1` line so a very short panel never collapses the
 //!   field below one line.
 //!
 //! ## Redraw surface (UI perf checklist)
-//! No animation timer runs. A height change occurs only when keyboard focus
-//! changes, the draft's visual line count changes, or the panel height/wrap
-//! width changes. Pointer-only frames reuse the cached wrapped line count with
+//! No animation timer runs. A height change occurs only when the draft's
+//! visual line count changes or the panel height, wrap width, or text size
+//! changes. Pointer-only frames reuse the cached wrapped line count with
 //! zero heap allocations and request zero repaints (while focused in a focused
 //! window, only the existing caret-blink timer schedules wakeups).
 
@@ -47,7 +45,7 @@ pub fn composer_text_edit_id(id_salt: &str) -> Id {
     Id::unique((id_salt, "conversation_composer_input"))
 }
 
-/// Inputs to [`composer_focus_for_layout`].
+/// Inputs to [`composer_focus_cue`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ComposerFocusInput {
     pub has_focus: bool,
@@ -57,20 +55,19 @@ pub struct ComposerFocusInput {
 }
 
 /// Single pure rule deciding whether the composer text field counts as
-/// focused for layout sizing on the current frame.
+/// focused for the focus cue on the current frame. The cue never changes the
+/// field height.
 ///
 /// A pending `wants_initial_focus` request counts as focus only when the
 /// composer will actually consume it this frame (`active && enabled`, where
 /// `active` is `panel_focused && interactive`).
 #[must_use]
-pub const fn composer_focus_for_layout(input: ComposerFocusInput) -> bool {
+pub const fn composer_focus_cue(input: ComposerFocusInput) -> bool {
     input.enabled && (input.has_focus || (input.active && input.wants_initial_focus))
 }
 
-/// Minimum visible lines when the composer is unfocused and empty.
+/// Least visible lines of the composer field, focused or not.
 pub const REST_FIELD_LINES: usize = 1;
-/// Minimum visible lines while the composer holds focus or a non-empty draft.
-pub const FOCUSED_MIN_FIELD_LINES: usize = 3;
 /// Hard ceiling on visible lines before the field scrolls internally (`CONV-22`).
 pub const MAX_FIELD_LINES: usize = 8;
 
@@ -195,8 +192,9 @@ pub struct ComposerLayoutInput<'a> {
 /// between parent panel reservation and composer widget rendering.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ComposerFrameLayout {
-    /// Effective focus flag used for field sizing (after any press-release lock).
-    pub height_focused: bool,
+    /// Effective focus flag after any press-release or picker lock. It keeps the
+    /// focus ring while the model picker is open and never changes the height.
+    pub focus_cue: bool,
     /// Font size and line height of the composer text field for this frame.
     pub field_text: FieldText,
     /// Computed text-field height, panel-clamped ceiling, and scrolling flag.
@@ -207,10 +205,6 @@ pub struct ComposerFrameLayout {
     pub wrap_width: f32,
     /// Enclosing panel body height used for clamping.
     pub panel_height: f32,
-    /// Active flag (`panel_focused && interactive`) captured for this frame.
-    pub active: bool,
-    /// Live-agent flag captured for this frame.
-    pub enabled: bool,
     /// Vertical chrome height inside the composer container frame excluding
     /// field, attachment tray, active card, recovery banner, and inline error.
     pub frame_chrome_height: f32,
@@ -259,34 +253,23 @@ pub struct ComposerFieldLayout {
 
 /// Pure height rule for the conversation composer text field.
 ///
-/// Maps `(focused, draft_lines, panel_height, line_height)` to a [`ComposerFieldLayout`]:
-/// - When unfocused and empty (`!focused && draft_lines == 0`): `1` line.
-/// - When focused or holding a draft (`focused || draft_lines > 0`): at least
-///   `3` lines, growing by `line_height` for each line in `draft_lines`.
+/// Maps `(draft_lines, panel_height, line_height)` to a [`ComposerFieldLayout`]:
+/// - At least `1` line, growing by `line_height` for each line in
+///   `draft_lines`. Keyboard focus is not an input, so a focus change alone
+///   never changes the height.
 /// - Clamped to `min(8 * line_height, panel_height * MAX_PANEL_HEIGHT_SHARE)`,
 ///   floored at `1` line so a very short panel never collapses the field below
 ///   one line.
 #[must_use]
-pub fn composer_field_layout(
-    focused: bool,
-    draft_lines: usize,
-    panel_height: f32,
-    line_height: f32,
-) -> ComposerFieldLayout {
+pub fn composer_field_layout(draft_lines: usize, panel_height: f32, line_height: f32) -> ComposerFieldLayout {
     let line_height = safe_line_height(line_height);
     let max_height = max_field_height_for_panel(panel_height, line_height);
-    let min_lines = if focused || draft_lines > 0 {
-        FOCUSED_MIN_FIELD_LINES
-    } else {
-        REST_FIELD_LINES
-    };
-    let min_height = lines_height(min_lines, line_height);
     // Any line count above MAX_FIELD_LINES exceeds 8 lines, so saturating at
     // MAX_FIELD_LINES + 1 preserves exact scrolling semantics for every `usize`
     // including `usize::MAX` without lossy float casts.
     let content_lines = draft_lines.clamp(REST_FIELD_LINES, MAX_FIELD_LINES + 1);
     let content_height = lines_height(content_lines, line_height);
-    let height = content_height.max(min_height).min(max_height);
+    let height = content_height.min(max_height);
     let is_scrolling = content_height > max_height;
     ComposerFieldLayout {
         height,
@@ -310,8 +293,8 @@ struct CachedDraftLines {
 ///
 /// Holds only the last rendered heights/focus, a cached visual line count so
 /// pointer-only frames avoid heap allocations and text shaping, a
-/// press-to-release focus lock so clicking **Stop**, **Send**, or another
-/// action-row button never moves the control under the pointer mid-click, and
+/// press-to-release focus lock so the focus cue that the model picker latches
+/// is the state from before the press on the action row, and
 /// one-shot settle counters so a dynamic mismatch can trigger at most one
 /// follow-up repaint and never loop.
 #[derive(Clone, Copy, Debug)]
@@ -319,7 +302,7 @@ pub(super) struct ComposerHeightState {
     initialized: bool,
     has_rendered: bool,
     last_rendered_height: f32,
-    last_height_focused: bool,
+    last_focus_cue: bool,
     last_attachment_tray_height: f32,
     last_frame_chrome_height: f32,
     press_locked_focus: Option<bool>,
@@ -358,7 +341,7 @@ impl ComposerHeightState {
             initialized: false,
             has_rendered: false,
             last_rendered_height: 0.0,
-            last_height_focused: false,
+            last_focus_cue: false,
             last_attachment_tray_height: 0.0,
             last_frame_chrome_height: 0.0,
             press_locked_focus: None,
@@ -376,26 +359,25 @@ impl ComposerHeightState {
         }
     }
 
-    /// Latch the pre-open focus-height state when opening the model picker
-    /// popup so opening or navigating the picker never jumps the field height.
-    pub fn latch_picker_focus(&mut self, height_focused: bool) {
+    /// Latch the pre-open focus cue when opening the model picker popup so the
+    /// focus ring stays as it was while the picker holds keyboard focus.
+    pub fn latch_picker_focus(&mut self, focus_cue: bool) {
         self.initialized = true;
-        self.picker_locked_focus = Some(height_focused);
+        self.picker_locked_focus = Some(focus_cue);
     }
 
-    /// Clear any model-picker focus-height lock when the picker closes.
+    /// Clear any model-picker focus cue lock when the picker closes.
     pub fn clear_picker_lock(&mut self) {
         self.picker_locked_focus = None;
     }
 
-    /// Resolve the focus flag used for field sizing this frame, latching the
-    /// pre-press state across an action-row pointer press through release and
-    /// preserving the pre-open focus-height state while the model picker popup
-    /// is open.
+    /// Resolve the focus cue for this frame, latching the pre-press state
+    /// across an action-row pointer press through release and preserving the
+    /// pre-open state while the model picker popup is open.
     pub fn resolve_focus_for_frame(&mut self, flags: FrameFocusFlags) -> bool {
         if !self.initialized {
             self.initialized = true;
-            self.last_height_focused = flags.has_focus;
+            self.last_focus_cue = flags.has_focus;
         }
         if !flags.enabled {
             self.press_locked_focus = None;
@@ -403,7 +385,7 @@ impl ComposerHeightState {
             return false;
         }
         if flags.picker_open {
-            let locked = *self.picker_locked_focus.get_or_insert(self.last_height_focused);
+            let locked = *self.picker_locked_focus.get_or_insert(self.last_focus_cue);
             if flags.primary_pressed_in_action_row {
                 self.press_locked_focus = Some(locked);
             }
@@ -411,33 +393,9 @@ impl ComposerHeightState {
         }
         self.picker_locked_focus = None;
         if flags.primary_pressed_in_action_row {
-            self.press_locked_focus = Some(self.last_height_focused);
+            self.press_locked_focus = Some(self.last_focus_cue);
         }
         self.press_locked_focus.unwrap_or(flags.has_focus)
-    }
-
-    /// Inspect the effective focus flag without mutating state.
-    #[must_use]
-    pub const fn effective_focus_now(&self, flags: FrameFocusFlags) -> bool {
-        if !flags.enabled {
-            return false;
-        }
-        if flags.picker_open {
-            if let Some(locked) = self.picker_locked_focus {
-                return locked;
-            }
-            if self.initialized {
-                return self.last_height_focused;
-            }
-            return flags.has_focus;
-        }
-        if flags.primary_pressed_in_action_row && self.initialized {
-            self.last_height_focused
-        } else if let Some(locked) = self.press_locked_focus {
-            locked
-        } else {
-            flags.has_focus
-        }
     }
 
     /// Release the action-row press lock once the primary button is no longer held.
@@ -452,7 +410,7 @@ impl ComposerHeightState {
         self.initialized = true;
         self.has_rendered = true;
         self.last_rendered_height = layout.field.height;
-        self.last_height_focused = layout.height_focused;
+        self.last_focus_cue = layout.focus_cue;
         self.last_attachment_tray_height = layout.attachment_tray.vertical_span;
         self.last_frame_chrome_height = layout.frame_chrome_height;
     }
@@ -479,7 +437,7 @@ impl ComposerHeightState {
     }
 
     /// Bounded one-shot guard for post-frame field-height settlement after
-    /// in-frame edits or focus changes inside `conversation_composer::show`.
+    /// in-frame draft edits inside `conversation_composer::show`.
     pub fn should_request_field_settle_repaint(
         &mut self,
         rendered_height: f32,
@@ -575,54 +533,20 @@ impl ComposerHeightState {
     }
 }
 
-#[derive(Clone, Copy)]
-struct FieldLayoutEvalInput {
-    has_focus: bool,
-    active: bool,
-    enabled: bool,
-    primary_pressed_in_action_row: bool,
-    latch_press_lock: bool,
-    wrap_width: f32,
-    panel_height: f32,
-    field_text: FieldText,
-}
-
 impl ComposerWidgetState {
-    /// Single production call site deciding focus for layout and invoking
+    /// Single production call site measuring the draft and invoking
     /// [`composer_field_layout`].
-    fn evaluate_field_layout(&mut self, ui: &Ui, input: FieldLayoutEvalInput) -> (bool, ComposerFieldLayout) {
-        let picker_open = self.model_picker.is_open();
-        let raw_focused = composer_focus_for_layout(ComposerFocusInput {
-            has_focus: input.has_focus,
-            wants_initial_focus: self.wants_initial_focus,
-            active: input.active,
-            enabled: input.enabled,
-        });
-        let height_focused = if input.latch_press_lock {
-            self.height.resolve_focus_for_frame(FrameFocusFlags {
-                has_focus: raw_focused,
-                primary_pressed_in_action_row: input.primary_pressed_in_action_row,
-                picker_open,
-                enabled: input.enabled,
-            })
-        } else {
-            self.height.effective_focus_now(FrameFocusFlags {
-                has_focus: raw_focused,
-                primary_pressed_in_action_row: false,
-                picker_open,
-                enabled: input.enabled,
-            })
-        };
+    fn evaluate_field_layout(
+        &mut self,
+        ui: &Ui,
+        wrap_width: f32,
+        panel_height: f32,
+        field_text: FieldText,
+    ) -> ComposerFieldLayout {
         let draft_lines = self
             .height
-            .measure_draft_lines(ui, &self.draft.text, input.field_text, input.wrap_width);
-        let field = composer_field_layout(
-            height_focused,
-            draft_lines,
-            input.panel_height,
-            input.field_text.line_height,
-        );
-        (height_focused, field)
+            .measure_draft_lines(ui, &self.draft.text, field_text, wrap_width);
+        composer_field_layout(draft_lines, panel_height, field_text.line_height)
     }
 
     /// Compute the complete composer layout once for the current frame.
@@ -640,19 +564,19 @@ impl ComposerWidgetState {
         let wrap_width = (input.composer_width - frame_margin.x).max(40.0);
         let frame_chrome_height = frame_margin.y + SECTION_GAP + CTRL_SIZE;
         let attachment_tray = attachment_tray_layout(self.draft.attachments.len(), wrap_width);
-        let (height_focused, field) = self.evaluate_field_layout(
-            ui,
-            FieldLayoutEvalInput {
-                has_focus,
-                active: input.active,
-                enabled: input.enabled,
-                primary_pressed_in_action_row: pressed_in_action_row,
-                latch_press_lock: true,
-                wrap_width,
-                panel_height: input.panel_height,
-                field_text: input.field_text,
-            },
-        );
+        let raw_focused = composer_focus_cue(ComposerFocusInput {
+            has_focus,
+            wants_initial_focus: self.wants_initial_focus,
+            active: input.active,
+            enabled: input.enabled,
+        });
+        let focus_cue = self.height.resolve_focus_for_frame(FrameFocusFlags {
+            has_focus: raw_focused,
+            primary_pressed_in_action_row: pressed_in_action_row,
+            picker_open: self.model_picker.is_open(),
+            enabled: input.enabled,
+        });
+        let field = self.evaluate_field_layout(ui, wrap_width, input.panel_height, input.field_text);
         let predicted_composer_height = match (self.last_drop_rect, self.height.has_rendered) {
             (Some(prev_rect), true) => {
                 let delta = (field.height - self.height.last_rendered_height)
@@ -663,14 +587,12 @@ impl ComposerWidgetState {
             _ => frame_chrome_height + attachment_tray.vertical_span + field.height,
         };
         ComposerFrameLayout {
-            height_focused,
+            focus_cue,
             field_text: input.field_text,
             field,
             attachment_tray,
             wrap_width,
             panel_height: input.panel_height,
-            active: input.active,
-            enabled: input.enabled,
             frame_chrome_height,
             predicted_composer_height,
         }
@@ -817,31 +739,21 @@ pub(super) fn show_multiline_field(
 }
 
 /// Release any action-row press lock once the primary button is up and request
-/// at most one bounded settle repaint if an in-frame edit or focus change
-/// inside `show()` altered the post-frame field height relative to what was
-/// painted this frame.
+/// at most one bounded settle repaint if an in-frame draft edit inside `show()`
+/// altered the post-frame field height relative to what was painted this frame.
 pub(super) fn settle_composer_height_after_frame(
     ui: &Ui,
     state: &mut ComposerWidgetState,
-    text_edit_id: Id,
     frame_layout: &ComposerFrameLayout,
     input_mutated: bool,
 ) {
     let primary_down = ui.input(|i| i.pointer.primary_down());
     state.height.release_press_lock_if_pointer_up(primary_down);
-    let post_has_focus = ui.memory(|mem| mem.has_focus(text_edit_id));
-    let (_, post_layout) = state.evaluate_field_layout(
+    let post_layout = state.evaluate_field_layout(
         ui,
-        FieldLayoutEvalInput {
-            has_focus: post_has_focus,
-            active: frame_layout.active,
-            enabled: frame_layout.enabled,
-            primary_pressed_in_action_row: false,
-            latch_press_lock: false,
-            wrap_width: frame_layout.wrap_width,
-            panel_height: frame_layout.panel_height,
-            field_text: frame_layout.field_text,
-        },
+        frame_layout.wrap_width,
+        frame_layout.panel_height,
+        frame_layout.field_text,
     );
     if state
         .height
@@ -943,7 +855,7 @@ mod tests {
         assert_close(ft.line_height, 27.0, "18 pt line height at 1.0 ppp");
 
         // 600 pt body: 30% share = 180 pt (< 8 * 27 = 216 pt), so an 8-line draft clamps to 180 pt and scrolls.
-        let clamped = composer_field_layout(true, 8, 600.0, ft.line_height);
+        let clamped = composer_field_layout(8, 600.0, ft.line_height);
         assert_close(clamped.height, 180.0, "600 pt panel 8-line height");
         assert_close(clamped.max_height, 180.0, "600 pt panel max height");
         assert!(
@@ -952,7 +864,7 @@ mod tests {
         );
 
         // 720 pt body: 30% share = 216 pt (= 8 * 27), so an 8-line draft fits without scrolling.
-        let exact = composer_field_layout(true, 8, 720.0, ft.line_height);
+        let exact = composer_field_layout(8, 720.0, ft.line_height);
         assert_close(exact.height, 216.0, "720 pt panel 8-line height");
         assert_close(exact.max_height, 216.0, "720 pt panel max height");
         assert!(
@@ -962,46 +874,29 @@ mod tests {
     }
 
     #[test]
-    fn pure_height_rule_covers_rest_focus_draft_and_panel_share_exhaustively() {
+    fn pure_height_rule_covers_empty_draft_and_panel_share_exhaustively() {
         // Tall panel (800 pt): share = 240 pt -> capped at 8 lines for both 15 pt (184 pt) and 18 pt (216 pt).
         let tall = 800.0;
         for body in BODY_SIZES {
             let ft = FieldText::for_body_size(body, 1.0);
-            let rest_h = ft.line_height;
-            let focused_min_h = 3.0 * ft.line_height;
             let max_h = 8.0 * ft.line_height;
 
-            let rest = composer_field_layout(false, 0, tall, ft.line_height);
-            assert_close(rest.height, rest_h, &format!("body={body} rest empty"));
-            assert_close(rest.max_height, max_h, &format!("body={body} tall max"));
-            assert!(!rest.is_scrolling);
+            let empty = composer_field_layout(0, tall, ft.line_height);
+            assert_close(empty.height, ft.line_height, &format!("body={body} empty"));
+            assert_close(empty.max_height, max_h, &format!("body={body} tall max"));
+            assert!(!empty.is_scrolling);
 
-            let focused_empty = composer_field_layout(true, 0, tall, ft.line_height);
-            assert_close(
-                focused_empty.height,
-                focused_min_h,
-                &format!("body={body} focused empty"),
-            );
-            assert!(!focused_empty.is_scrolling);
-
-            // Focus loss with a draft keeps at least the focused minimum height (3 lines)
-            // and grows line-by-line up to 8 lines before scrolling.
-            for focused in [false, true] {
-                for lines in 1..=12 {
-                    let layout = composer_field_layout(focused, lines, tall, ft.line_height);
-                    let expected_lines = lines.clamp(FOCUSED_MIN_FIELD_LINES, MAX_FIELD_LINES);
-                    let expected_h = f32::from(u8::try_from(expected_lines).expect("<= 8")) * ft.line_height;
-                    assert_close(
-                        layout.height,
-                        expected_h,
-                        &format!("body={body} tall focused={focused} lines={lines}"),
-                    );
-                    assert_eq!(
-                        layout.is_scrolling,
-                        lines > MAX_FIELD_LINES,
-                        "body={body} tall scrolling mismatch for focused={focused} lines={lines}"
-                    );
-                }
+            // The field shows each draft line, from 1 line up to 8 lines, then scrolls.
+            for lines in 1..=12 {
+                let layout = composer_field_layout(lines, tall, ft.line_height);
+                let expected_lines = lines.clamp(REST_FIELD_LINES, MAX_FIELD_LINES);
+                let expected_h = f32::from(u8::try_from(expected_lines).expect("<= 8")) * ft.line_height;
+                assert_close(layout.height, expected_h, &format!("body={body} tall lines={lines}"));
+                assert_eq!(
+                    layout.is_scrolling,
+                    lines > MAX_FIELD_LINES,
+                    "body={body} tall scrolling mismatch for lines={lines}"
+                );
             }
         }
     }
@@ -1016,59 +911,46 @@ mod tests {
             // Medium panel sized so 30% share equals exactly 5 lines.
             let five_lines_h = 5.0 * ft.line_height;
             let medium_panel = five_lines_h / MAX_PANEL_HEIGHT_SHARE;
-            for focused in [false, true] {
-                for lines in 0..=10 {
-                    let layout = composer_field_layout(focused, lines, medium_panel, ft.line_height);
-                    assert_close(layout.max_height, five_lines_h, &format!("body={body} medium max"));
-                    assert!(layout.height <= five_lines_h + 1e-4);
-                    assert!(layout.height >= rest_h - 1e-4);
-                    assert_eq!(
-                        layout.is_scrolling,
-                        lines > 5,
-                        "body={body} medium scroll lines={lines}"
-                    );
-                }
+            for lines in 0..=10 {
+                let layout = composer_field_layout(lines, medium_panel, ft.line_height);
+                assert_close(layout.max_height, five_lines_h, &format!("body={body} medium max"));
+                assert!(layout.height <= five_lines_h + 1e-4);
+                assert!(layout.height >= rest_h - 1e-4);
+                assert_eq!(
+                    layout.is_scrolling,
+                    lines > 5,
+                    "body={body} medium scroll lines={lines}"
+                );
             }
 
             // Very short panel (140 pt): share = 42 pt (< 2 lines for both 15 pt and 18 pt).
             let short_cap = 140.0 * MAX_PANEL_HEIGHT_SHARE;
-            let short_rest = composer_field_layout(false, 0, 140.0, ft.line_height);
-            assert_close(short_rest.height, rest_h, &format!("body={body} short rest"));
-            assert_close(short_rest.max_height, short_cap, &format!("body={body} short max"));
-            assert!(!short_rest.is_scrolling);
-
-            let short_focused = composer_field_layout(true, 0, 140.0, ft.line_height);
-            assert_close(
-                short_focused.height,
-                short_cap,
-                &format!("body={body} short focused clamps below 3 lines"),
-            );
-            assert!(!short_focused.is_scrolling, "empty focused field must not scroll");
-
-            let short_one_line = composer_field_layout(true, 1, 140.0, ft.line_height);
-            assert_close(short_one_line.height, short_cap, &format!("body={body} short 1 line"));
-            assert!(!short_one_line.is_scrolling);
-
-            let short_two_lines = composer_field_layout(true, 2, 140.0, ft.line_height);
-            assert_close(short_two_lines.height, short_cap, &format!("body={body} short 2 lines"));
-            assert!(short_two_lines.is_scrolling, "body={body}: 2 lines exceeds 42 pt");
+            for lines in [0, 1] {
+                let short = composer_field_layout(lines, 140.0, ft.line_height);
+                assert_close(short.height, rest_h, &format!("body={body} short lines={lines}"));
+                assert_close(short.max_height, short_cap, &format!("body={body} short max"));
+                assert!(!short.is_scrolling, "body={body}: {lines} line(s) fit in 42 pt");
+            }
+            for lines in [2, 3] {
+                let short = composer_field_layout(lines, 140.0, ft.line_height);
+                assert_close(short.height, short_cap, &format!("body={body} short lines={lines}"));
+                assert!(short.is_scrolling, "body={body}: {lines} lines exceed 42 pt");
+            }
 
             // Ultra-short and degenerate panel heights always floor safely at 1 line.
             for degenerate in [0.0, -50.0, 20.0, 69.0, f32::NAN, f32::NEG_INFINITY] {
-                for focused in [false, true] {
-                    let empty = composer_field_layout(focused, 0, degenerate, ft.line_height);
-                    assert_close(empty.height, rest_h, &format!("body={body} degenerate empty"));
-                    assert_close(empty.max_height, rest_h, &format!("body={body} degenerate max"));
-                    assert!(!empty.is_scrolling);
+                let empty = composer_field_layout(0, degenerate, ft.line_height);
+                assert_close(empty.height, rest_h, &format!("body={body} degenerate empty"));
+                assert_close(empty.max_height, rest_h, &format!("body={body} degenerate max"));
+                assert!(!empty.is_scrolling);
 
-                    let two = composer_field_layout(focused, 2, degenerate, ft.line_height);
-                    assert_close(two.height, rest_h, &format!("body={body} degenerate 2 lines"));
-                    assert!(two.is_scrolling);
-                }
+                let two = composer_field_layout(2, degenerate, ft.line_height);
+                assert_close(two.height, rest_h, &format!("body={body} degenerate 2 lines"));
+                assert!(two.is_scrolling);
             }
 
             // Unconstrained (+INF) panel height uses the 8-line cap, and usize::MAX never overflows.
-            let inf_huge = composer_field_layout(true, usize::MAX, f32::INFINITY, ft.line_height);
+            let inf_huge = composer_field_layout(usize::MAX, f32::INFINITY, ft.line_height);
             assert_close(inf_huge.height, max_h, &format!("body={body} +inf usize::MAX height"));
             assert_close(inf_huge.max_height, max_h, &format!("body={body} +inf max_height"));
             assert!(inf_huge.is_scrolling);
@@ -1076,7 +958,7 @@ mod tests {
     }
 
     #[test]
-    fn pure_height_rule_is_monotonic_in_focus_lines_and_panel_height() {
+    fn pure_height_rule_is_monotonic_in_lines_and_panel_height() {
         let panel_heights = [0.0, 40.0, 80.0, 120.0, 158.0, 180.0, 240.0, 360.0, 480.0, 600.0, 1200.0];
         let line_counts = [0, 1, 2, 3, 4, 5, 7, 8, 9, 20, usize::MAX];
 
@@ -1084,43 +966,36 @@ mod tests {
             let ft = FieldText::for_body_size(body, 1.0);
             for &h in &panel_heights {
                 for &lines in &line_counts {
-                    let unfocused = composer_field_layout(false, lines, h, ft.line_height);
-                    let focused = composer_field_layout(true, lines, h, ft.line_height);
-                    assert!(focused.height >= unfocused.height - 1e-4);
-                    assert!(unfocused.height <= unfocused.max_height + 1e-4);
-                    assert!(focused.height <= focused.max_height + 1e-4);
-                    assert!(unfocused.height >= ft.line_height - 1e-4);
+                    let layout = composer_field_layout(lines, h, ft.line_height);
+                    assert!(layout.height <= layout.max_height + 1e-4);
+                    assert!(layout.height >= ft.line_height - 1e-4);
                 }
-                for focused in [false, true] {
-                    for pair in line_counts.windows(2) {
-                        let a = composer_field_layout(focused, pair[0], h, ft.line_height);
-                        let b = composer_field_layout(focused, pair[1], h, ft.line_height);
-                        assert!(b.height >= a.height - 1e-4);
-                    }
+                for pair in line_counts.windows(2) {
+                    let a = composer_field_layout(pair[0], h, ft.line_height);
+                    let b = composer_field_layout(pair[1], h, ft.line_height);
+                    assert!(b.height >= a.height - 1e-4);
                 }
             }
 
-            for focused in [false, true] {
-                for &lines in &line_counts {
-                    for pair in panel_heights.windows(2) {
-                        let a = composer_field_layout(focused, lines, pair[0], ft.line_height);
-                        let b = composer_field_layout(focused, lines, pair[1], ft.line_height);
-                        assert!(b.height >= a.height - 1e-4);
-                        assert!(b.max_height >= a.max_height - 1e-4);
-                    }
+            for &lines in &line_counts {
+                for pair in panel_heights.windows(2) {
+                    let a = composer_field_layout(lines, pair[0], ft.line_height);
+                    let b = composer_field_layout(lines, pair[1], ft.line_height);
+                    assert!(b.height >= a.height - 1e-4);
+                    assert!(b.max_height >= a.max_height - 1e-4);
                 }
             }
         }
     }
 
     #[test]
-    fn composer_focus_for_layout_covers_all_sixteen_input_combinations() {
+    fn composer_focus_cue_covers_all_sixteen_input_combinations() {
         for has_focus in [false, true] {
             for wants_initial_focus in [false, true] {
                 for active in [false, true] {
                     for enabled in [false, true] {
                         let expected = enabled && (has_focus || (active && wants_initial_focus));
-                        let actual = composer_focus_for_layout(ComposerFocusInput {
+                        let actual = composer_focus_cue(ComposerFocusInput {
                             has_focus,
                             wants_initial_focus,
                             active,
@@ -1135,7 +1010,7 @@ mod tests {
             }
         }
         let check = |has_focus, wants_initial_focus, active, enabled| {
-            composer_focus_for_layout(ComposerFocusInput {
+            composer_focus_cue(ComposerFocusInput {
                 has_focus,
                 wants_initial_focus,
                 active,
@@ -1216,7 +1091,7 @@ mod tests {
     }
 
     #[test]
-    fn picker_focus_lock_preserves_pre_open_height_state_and_clears_on_close_or_disable() {
+    fn picker_focus_lock_preserves_pre_open_focus_cue_and_clears_on_close_or_disable() {
         let flags = |has_focus, picker_open, enabled| FrameFocusFlags {
             has_focus,
             primary_pressed_in_action_row: false,
@@ -1228,7 +1103,6 @@ mod tests {
         assert!(state.resolve_focus_for_frame(flags(true, false, true)));
         state.latch_picker_focus(true);
         assert!(state.resolve_focus_for_frame(flags(false, true, true)));
-        assert!(state.effective_focus_now(flags(false, true, true)));
         // Closing releases the lock and returns to live raw focus.
         assert!(!state.resolve_focus_for_frame(flags(false, false, true)));
         assert!(state.resolve_focus_for_frame(flags(true, false, true)));
@@ -1238,13 +1112,11 @@ mod tests {
         assert!(!unfocused.resolve_focus_for_frame(flags(false, false, true)));
         unfocused.latch_picker_focus(false);
         assert!(!unfocused.resolve_focus_for_frame(flags(true, true, true)));
-        assert!(!unfocused.effective_focus_now(flags(true, true, true)));
 
         // Disabling (exited agent) always clears locks and yields false.
         let mut disabled = ComposerHeightState::new();
         assert!(disabled.resolve_focus_for_frame(flags(true, false, true)));
         disabled.latch_picker_focus(true);
         assert!(!disabled.resolve_focus_for_frame(flags(true, true, false)));
-        assert!(!disabled.effective_focus_now(flags(true, true, false)));
     }
 }

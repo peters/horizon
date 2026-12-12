@@ -419,10 +419,10 @@ fn assert_no_flicker_for_close_mode(
     props.model_selection = Some(selection);
     props.model_chip = Some(chip);
 
-    let focused_min_h = 3.0 * props.field_text.line_height;
+    let rest_h = props.field_text.line_height;
     let initial = h.settle(viewport, panel, &mut props);
     assert!(h.composer.has_focus(&h.ctx));
-    assert!((initial.output.field_height - focused_min_h).abs() < 0.01);
+    assert!((initial.output.field_height - rest_h).abs() < 0.01);
     let base_comp_h = initial.comp_rect.height();
     let chip_pos = initial.output.model_chip_rect.expect("chip").center();
     let settles_before = h.composer.reservation_settle_repaint_count();
@@ -430,13 +430,10 @@ fn assert_no_flicker_for_close_mode(
 
     let check_no_flicker = |frame: &PanelSplitFrame, step: &str| {
         assert!(
-            (frame.planned.field.height - focused_min_h).abs() < 0.01,
+            (frame.planned.field.height - rest_h).abs() < 0.01,
             "{close_mode}/{step}"
         );
-        assert!(
-            (frame.output.field_height - focused_min_h).abs() < 0.01,
-            "{close_mode}/{step}"
-        );
+        assert!((frame.output.field_height - rest_h).abs() < 0.01, "{close_mode}/{step}");
         assert!(
             (frame.comp_rect.height() - base_comp_h).abs() < 0.5,
             "{close_mode}/{step}"
@@ -582,7 +579,7 @@ fn zero_idle_repaints_with_picker_closed_and_open_and_longest_chip_keeps_height_
         assert_eq!(h.composer.line_measure_count(), measures_before);
     }
 
-    // 2. Picker open on focused 3-line field with longest chip text (Idle):
+    // 2. Picker open on focused empty field with longest chip text (Idle):
     //    same-frame parity + 0 idle repaints even when viewport_focused == true.
     props.agent_state = AgentState::Idle;
     h.composer.request_focus();
@@ -593,7 +590,7 @@ fn zero_idle_repaints_with_picker_closed_and_open_and_longest_chip_keeps_height_
     assert!(h.composer.model_picker_open());
 
     let settled_open = h.settle(viewport, wide_panel, &mut props);
-    assert!((settled_open.output.field_height - 3.0 * props.field_text.line_height).abs() < 0.01);
+    assert!((settled_open.output.field_height - props.field_text.line_height).abs() < 0.01);
     assert!((settled_open.actual_reserved - settled_open.reserved_h).abs() < 0.5);
 
     let settles_open_start = h.composer.reservation_settle_repaint_count();

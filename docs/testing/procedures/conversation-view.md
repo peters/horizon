@@ -654,20 +654,21 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      936 points wide) and does not repaint when idle. The buttons, tiles, chips,
      and hint row keep their size.
   2. Click the field.
-     Result: the field grows at once to 3 lines (`69` points at 476 points wide;
-     `81` points at 936 points wide) with no animation loop. The action row
-     stays fixed, and the transcript stays at the last line.
+     Result: the field shows the focus ring and the caret. The field stays 1
+     line tall, and no frame shows another height. The action row stays fixed,
+     and the transcript does not move.
   3. Scroll the transcript up.
      Result: the transcript stays at that scroll position.
   4. Remove keyboard focus from the field.
-     Result: the field returns at once to 1 line, and the visible transcript
-     text does not jump.
+     Result: the focus ring goes off. The field stays 1 line tall, and the
+     visible transcript text does not move.
   5. Click the field again.
-     Result: the field grows to 3 lines, and the visible transcript text does
-     not jump.
+     Result: the field stays 1 line tall, and the visible transcript text does
+     not move.
   6. Type five lines with `Shift+Enter`.
-     Result: the typed text has the same size as the conversation text above it,
-     and the field grows to 5 lines.
+     Result: the typed text has the same size as the conversation text above it.
+     The field is 2 lines tall after the first `Shift+Enter` and grows by 1 line
+     for each added line, to 5 lines. The transcript stays at the last line.
   7. Remove keyboard focus from the field.
      Result: the field keeps its 5-line height.
   8. Click the field.
@@ -677,9 +678,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: the field stops at 8 lines (`184` points at 476 points wide; `216`
      points at 936 points wide) and scrolls inside.
   10. Press `Enter`.
-      Result: Horizon sends the message, and the field returns to 3 lines.
+      Result: Horizon sends the message, and the field returns to 1 line.
   11. Remove keyboard focus from the field.
-      Result: the field returns at once to 1 line.
+      Result: the field stays 1 line tall.
   12. Resize the panel to its smallest height (220 points) at the 18-point text
       size.
       Result: the panel stays open, and the composer with its full action row

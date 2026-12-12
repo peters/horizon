@@ -275,7 +275,7 @@ fn laid_out_draft_height_matches_field_height_across_pixel_scales() {
                     (active_ppp - ppp).abs() < 1e-4,
                     "body={body_size} ppp={ppp} lines={lines}: expected active ppp {ppp}, got {active_ppp}"
                 );
-                let field_h = composer_field_layout(true, lines, 900.0, field_text.line_height).height;
+                let field_h = composer_field_layout(lines, 900.0, field_text.line_height).height;
                 let galley_h = find_shape_galley_height(&full.shapes, "Tide row 1")
                     .unwrap_or_else(|| panic!("body={body_size} ppp={ppp} lines={lines}: missing draft galley"));
                 // `epaint` snaps row heights with `round_to_pixel`, then `round_output_to_gui()`

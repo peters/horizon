@@ -777,7 +777,7 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
     );
     let input_mutated =
         output.user_edited_text || output.focus_released || slash_accepted || !output.actions.is_empty();
-    settle_composer_height_after_frame(ui, state, text_edit_id, &frame_layout, input_mutated);
+    settle_composer_height_after_frame(ui, state, &frame_layout, input_mutated);
     state.last_drop_rect = Some(composer_rect);
     output.drop_rect = Some(composer_rect);
     output.model_picker_active = picker_was_open || state.model_picker.is_open();
