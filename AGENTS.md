@@ -179,6 +179,11 @@ localci skill install
   GitHub, or on a computer with macOS.
 - A local result does not replace the CI result on GitHub.
 
+### Builds and tests on a RunPod pod
+
+- To run the full local matrix on a rented RunPod pod, use `runpod.toml` and the job steps in [`scripts/runpod/`](scripts/runpod/README.md). The shared RunPod tool of the company rents and deletes the pod, and its rules apply. Get the approval of the user before each rent.
+- A result from a pod is a local result. Apply the reuse rules above to it.
+
 ### Feature skills
 
 - When you add or change a feature, add a focused skill or update the existing skill that covers it. Keep the guidance correct for the current behavior, MCP tools, supported platforms, setup requirements, and limitations.

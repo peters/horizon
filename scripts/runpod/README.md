@@ -1,0 +1,111 @@
+# Horizon on a RunPod pod
+
+These scripts are the job steps of Horizon on a rented RunPod pod. The shared
+RunPod tool of the company (`pod.py` in the `runpod-renting` skill) rents the
+pod, connects to it and deletes it. The rules of that skill apply. This folder
+does not rent or delete a pod.
+
+`runpod.toml` in the repository root gives the tool the data centre, the image,
+the disk size and the network volume. `standing_approval` is `false`: get the
+approval of the user before each rent, then pass `--user-approved`.
+
+## What the scripts do
+
+| Script | Where it runs | Function |
+|---|---|---|
+| `lane.sh` | workstation | Copies the source to the pod, starts a job and waits for its result. |
+| `pod-setup.sh` | pod | Installs the build tools and restores the build cache. |
+| `pod-gates.sh` | pod | Runs the blocking and strict tiers of the full local matrix. |
+| `pod-snapshot.sh` | pod | Writes the build cache to the network volume. |
+
+## Procedure
+
+1. Rent a pod with the shared tool. Use 32 vCPU for the full matrix.
+
+   CAUTION: THIS STEP RENTS COMPUTE. GET THE APPROVAL OF THE USER FIRST.
+
+   ```bash
+   POD=~/.agents/company/skills/runpod-renting/pod.py
+   "$POD" rent <lease folder> <purpose> --minutes 120 --cpu --cores 32 --memory-gb 64 --user-approved
+   ```
+
+2. Make sure that the worktree has the Git LFS files (`git lfs pull`).
+3. Prepare the pod from the task worktree:
+
+   ```bash
+   scripts/runpod/lane.sh prepare <lease folder> .
+   ```
+
+4. Run the matrix. Start the command as a background command of the agent.
+   The command stops when the job stops, and its exit code is the exit code
+   of the job. Thus the agent gets the result without a poll.
+
+   ```bash
+   scripts/runpod/lane.sh gates <lease folder> .
+   ```
+
+5. To run one command, give it a job name:
+
+   ```bash
+   scripts/runpod/lane.sh run <lease folder> focus "cargo nextest run -p horizon-core sync"
+   ```
+
+6. Delete the pod with the shared tool when the work is done.
+
+   CAUTION: THIS STEP DELETES THE POD AND ITS LOCAL DISK. COPY RESULTS FIRST.
+
+   ```bash
+   "$POD" finish <lease folder>
+   ```
+
+## Results of a job
+
+- Each job runs in a tmux session with the name of the job on the pod.
+- `/root/jobs/<job>.out` holds the output and `/root/jobs/<job>.rc` holds the
+  exit code.
+- `pod-gates.sh` writes one log for each step in `/root/jobs/gates/`. It
+  continues after a step fails, and its last line is `GATES_FAIL=<count>`.
+- Exit code 3 from `lane.sh` means that the pod did not answer. Examine the
+  pod with the shared tool.
+- `pod-gates.sh` does not run the advisory pedantic tier. The UI smoke needs
+  the isolated desktop fixture and is not part of these scripts.
+
+## Build cache
+
+- The source is always in `/root/horizon` on the pod. A cached `target`
+  folder is valid only for that path. Use one pod for one worktree.
+- The `target` folder stays on the local disk of the pod. A build with the
+  `target` folder on the network volume is too slow.
+- The network volume holds one archive for each compiler version:
+  `/workspace/horizon-build/cache-<key>.tar.zst`. The archive contains the
+  `target` folder and the cargo registry.
+- `pod-setup.sh` restores the archive when the pod has no `target` folder.
+- `pod-gates.sh` writes the archive after a full run without a failure, if
+  the archive is absent or `Cargo.lock` changed. It replaces an archive of
+  another `Cargo.lock` only when that archive is older than 6 hours.
+- Many pods can read the archive at the same time. A pod writes a temporary
+  file and then renames it, so a reader gets the old archive or the new
+  archive. If two pods write at the same time, the last one stays.
+- `pod-snapshot.sh` deletes archives of other compiler versions after 14 days
+  and does not write when the cache folder would exceed 200 GB.
+- To start from an empty cache, delete the archive on the volume.
+
+## Measured times
+
+Measured on 2026-12-12 on a pod with 32 vCPU and 64 GB of memory.
+
+| Step | Empty pod | With the archive |
+|---|---|---|
+| `lane.sh prepare` | 13 s | 48 s to 54 s |
+| `lane.sh gates` | 366 s | 54 s to 72 s |
+| `lane.sh gates` after a change in `horizon-core` | | 88 s |
+
+The first full run on an empty volume also writes the archive (about 50 s,
+about 10 GB).
+
+## Limits
+
+- Do not put a credential on a pod. The scripts copy the worktree without
+  its `.git` folder and need no token.
+- A network volume belongs to one data centre. A pod in another data centre
+  has no archive and builds from an empty cache.
