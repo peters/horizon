@@ -322,6 +322,8 @@ impl GalleryApp {
                     file_drop_hovered: false,
                     field_text,
                     outer_margin: 16.0,
+                    // This panel shows no card.
+                    card_open: false,
                 },
             );
             let bottom_margin = 12.0_f32;
