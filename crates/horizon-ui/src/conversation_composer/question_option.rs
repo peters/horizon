@@ -95,15 +95,29 @@ fn layout_option(
     layout
 }
 
+/// The state of one question option.
+#[derive(Clone, Copy)]
+pub(super) struct OptionLook {
+    pub(super) selected: bool,
+    pub(super) multi_select: bool,
+    pub(super) enabled: bool,
+    /// The option waits for the second press of its key.
+    pub(super) marked: bool,
+}
+
 pub(super) fn show_question_option(
     ui: &mut Ui,
     index: usize,
     label: &str,
     description: Option<&str>,
-    selected: bool,
-    multi_select: bool,
-    enabled: bool,
+    look: OptionLook,
 ) -> (bool, Rect) {
+    let OptionLook {
+        selected,
+        multi_select,
+        enabled,
+        marked,
+    } = look;
     let width = ui.available_width();
     let text_color = if enabled { theme::FG() } else { theme::FG_DIM() };
     let layout = layout_option(ui, index, label, description, text_color, width);
@@ -115,7 +129,8 @@ pub(super) fn show_question_option(
     if ui.is_rect_visible(rect) {
         let fill = if selected {
             theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.14)
-        } else if enabled && response.hovered() {
+        } else if enabled && (response.hovered() || marked) {
+            // A marked option has the look of an option under the pointer.
             theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.06)
         } else {
             theme::PANEL_BG_ALT()

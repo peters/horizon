@@ -1283,10 +1283,37 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   Type a draft, then make the panel 220 points high and then 420 points high
   again. Result: the draft is in the field, unchanged.
   Make the panel 220 points high. Push the key of an option of a permission
-  card with an empty draft. Result: that option runs, and when the card
-  closes the composer is in the panel again.
+  card that is in view, with an empty draft. Result: that option runs, and
+  when the card closes the composer is in the panel again.
   Make the panel 640 points high with a card open. Result: the card shows
   its full content and has no scrollbar.
+- **CV-117** Open a 440 × 220 point panel. Use a synthetic question with
+  six choices and a test program that logs every input byte. Leave the
+  draft empty and start each case with option 6 outside the list.
+  1. Hold `6`. The list shows option 6, marks it like a hovered choice
+     and displays `Press 6 again to confirm`. The log must stay empty.
+     Release the key and press `6` again. Check for one answer.
+  2. Repeat with `Enter` to confirm. Try `Escape` instead. It should
+     clear the mark and leave the card open with no input.
+  3. Mark option 6 and press a different hidden option key. Check that
+     the mark moves. In separate runs, scroll the mark out of view,
+     click an empty part of the panel and move focus to another panel.
+     Each action should clear the mark without answering.
+     Repeat the click on empty space while pressing the confirmation
+     key in the same frame. The byte log must stay empty. The
+     `a_pointer_press_in_the_confirmation_frame_cancels_the_mark`
+     test delivers both events in one frame for this check.
+  4. Click a visible choice. Then try the key of a fully visible choice.
+     Each should answer in one step.
+  5. In a local panel, use a permission card with a long second option at 380 and 520
+     points, at 100% and 200% text size. Check its last choice as well.
+     A choice taller than the list should show its start and the note
+     `Press 2 again to confirm. Scroll to read the whole choice.` for
+     option 2. The mark should remain as long as part of the choice is
+     visible. A new card must not inherit the mark.
+  6. Check the question cases in local and mirrored panels in both light
+     and dark themes. For permissions on a mirrored panel, verify the
+     switch to Terminal in CV-136. There is no mirrored card to mark.
 - **CV-39b** For offline composer smoke without signed-in agent accounts, run
   the candidate binary in an isolated desktop with a synthetic agent script on
   `PATH` that enables bracketed paste and logs every received byte with a

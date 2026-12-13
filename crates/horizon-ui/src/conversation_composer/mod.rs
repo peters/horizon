@@ -30,6 +30,7 @@
 
 mod attachments;
 mod card_space;
+mod choice_confirm;
 mod drops;
 mod fallback_dock;
 mod focus_height;
@@ -130,6 +131,8 @@ pub struct ComposerWidgetState {
     /// The open card had the panel body alone in the last frame: the
     /// composer was not shown.
     card_owned_body: bool,
+    /// The choice that waits for the second press of its option key.
+    marked_choice: Option<choice_confirm::MarkedChoice>,
     /// Height of the stopped-draft banner and the inline refusal when the
     /// composer was last shown.
     composer_extras: f32,
@@ -193,6 +196,7 @@ impl ComposerWidgetState {
             question_block: None,
             last_queued_write: None,
             card_owned_body: false,
+            marked_choice: None,
             composer_extras: 0.0,
             tray_open_request: false,
             tray_mode: space_order::TrayMode::Empty,

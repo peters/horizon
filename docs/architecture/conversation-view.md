@@ -1555,6 +1555,31 @@ The conversation view has a text field below the conversation.
   - `plan_space` makes this decision also (`card_owns_body` in its result).
     The minimum panel height does not change.
 
+  In a permission or question card, an option key answers at once when
+  the whole choice is in view. This includes every wrapped line of the
+  label and its description. A click on a visible choice also answers
+  immediately.
+
+  - If the choice is partly hidden, outside the list or still unmeasured,
+    the first press sends no input. The list brings its start into view
+    and marks it like a choice under the pointer. The note shows
+    `Press 2 again to confirm` for option 2.
+  - A second press of the same key or `Enter` answers after the marked
+    choice appears. Holding a key or pressing twice before that paint
+    sends nothing. `Escape` clears the mark and leaves the card open.
+  - A different key, a click, loss of focus, a different card or a
+    change to the choice or action clears the mark. A new option key
+    starts the check again. A scroll that hides the choice clears the
+    mark. A visible mark has no timeout.
+  - When the choice is taller than the list, the note adds
+    `Scroll to read the whole choice.` The list includes enough blank
+    space after the last choice to align its start at the top. That space
+    does not increase the requested card height. The mark stays while
+    part of that choice remains visible.
+  - `plan_option_key` uses the last measured choice and list. The hint may
+    shrink the list. Until the choice reaches its position, align its
+    start on each paint. Drop the mark if the choice never arrives.
+
   Staged files always have a visible sign, because **Send** delivers them:
 
   - The number in the action row takes the place of the hint text. It shows
@@ -2343,6 +2368,34 @@ Cards in a short panel (`CONV-110`):
   `conversation_composer::tests::card_space::card_height_is_stable_after_it_settles`.
 - Real window: `CV-115` in
   [the conversation view procedure](../testing/procedures/conversation-view.md).
+
+The option key checks for `CONV-112` live in
+`conversation_composer::tests::choice_confirm`.
+
+- `option_key_rule_table`, `missing_geometry_does_not_authorize_an_answer`
+  and `key_for_a_choice_in_full_view_answers_at_once` check the visibility rule.
+- `first_key_for_a_choice_out_of_view_sends_nothing_and_marks_it` and
+  `first_key_for_a_permission_choice_out_of_view_sends_nothing` check both cards.
+  `a_marked_choice_shows_before_its_second_press` checks all positions,
+  both widths and both text sizes.
+- `held_digit_never_confirms_its_own_mark`,
+  `auto_repeat_of_enter_is_not_a_second_press` and
+  `a_second_press_before_the_first_paint_cannot_confirm_a_hidden_choice`
+  require a fresh press after the choice appears.
+- `enter_answers_with_the_marked_choice`, `escape_only_clears_the_mark`,
+  `a_different_key_clears_the_mark_and_starts_over`, `a_click_clears_the_mark`,
+  `a_pointer_press_in_the_confirmation_frame_cancels_the_mark`,
+  `a_scroll_that_moves_the_marked_choice_out_of_view_clears_the_mark` and
+  `loss_of_keyboard_focus_clears_the_mark` check the other actions.
+- `different_card_content_clears_the_mark`,
+  `a_changed_description_invalidates_the_mark_even_before_the_new_card_is_painted`,
+  `a_changed_action_invalidates_a_permission_mark_with_the_same_labels`,
+  `a_new_block_needs_its_own_first_press_even_with_identical_text` and
+  `new_keys_or_bytes_for_the_same_permission_need_a_new_mark` check replacements.
+- `choice_higher_than_the_list_shows_its_start_and_a_longer_hint` and
+  `choice_that_the_list_holds_has_the_short_hint` check both hints.
+- Run `CV-117` in [the Conversation view procedure](../testing/procedures/conversation-view.md)
+  to measure terminal input in a real window.
 
 The reading position has this invariant: after a restart that kept the agent
 program, the message that was at the top of the view is at the top again with

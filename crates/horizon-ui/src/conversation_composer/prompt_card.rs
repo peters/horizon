@@ -22,6 +22,7 @@ use super::card_space::{
     CardFrame, CardMeasure, keep_selected_choice_in_view, least_choice_height, show_card_body, show_card_choices,
     show_card_note,
 };
+use super::choice_confirm::ChoiceMark;
 use super::prompt_plan::show_prompt_plan_box;
 use crate::mono_text::paint_mono_galley;
 use crate::theme;
@@ -109,7 +110,7 @@ pub(super) fn show_permission_card(
             .position(|opt| opt.is_default)
             .or(prompt.default_option);
         let mut choice_rects = Vec::with_capacity(prompt.options.len());
-        measure.choices = show_card_choices(ui, card, |ui| {
+        measure.choices = show_card_choices(ui, card, |ui, edge_gap| {
             let row_width = prompt_button_row_width(ui);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
@@ -118,9 +119,14 @@ pub(super) fn show_permission_card(
                     let key = (!option_keys_disabled && !opt.key.is_empty()).then_some(opt.key.as_str());
                     let is_default = opt.is_default || prompt.default_option == Some(index);
                     let option_enabled = enabled && plan_permission_option_bytes(form, Some(prompt), index).is_some();
-                    let (clicked, rect) = show_prompt_button_at(ui, &label, key, is_default, option_enabled, row_width);
+                    let marked = ChoiceMark::is_at(card.mark, index);
+                    let (clicked, rect) =
+                        show_prompt_button_at(ui, &label, key, is_default, option_enabled, row_width, marked);
                     if clicked {
                         actions.push(ComposerAction::AnswerPermission { option: index });
+                    }
+                    if marked {
+                        ChoiceMark::scroll_into_view(card.mark, ui, card, rect, edge_gap);
                     }
                     if selected == Some(index) {
                         keep_selected_choice_in_view(ui, card, selected, rect, &choice_rects);
@@ -563,10 +569,11 @@ pub(super) fn show_prompt_button(
     enabled: bool,
     row_width: f32,
 ) -> bool {
-    show_prompt_button_at(ui, label, key_hint, primary, enabled, row_width).0
+    show_prompt_button_at(ui, label, key_hint, primary, enabled, row_width, false).0
 }
 
-/// Show one option and return its click and its rectangle.
+/// Show one option and return its click and its rectangle. `marked` is true
+/// for the choice that waits for the second press of its key.
 fn show_prompt_button_at(
     ui: &mut Ui,
     label: &str,
@@ -574,6 +581,7 @@ fn show_prompt_button_at(
     primary: bool,
     enabled: bool,
     row_width: f32,
+    marked: bool,
 ) -> (bool, Rect) {
     let fg = if !enabled {
         theme::FG_DIM()
@@ -588,15 +596,17 @@ fn show_prompt_button_at(
     let (rect, response) = ui.allocate_exact_size(layout.size, sense);
 
     if ui.is_rect_visible(rect) {
+        // A marked choice has the look of a choice under the pointer.
+        let lifted = response.hovered() || marked;
         let (fill, border) = if primary && enabled {
-            let base = if response.hovered() {
+            let base = if lifted {
                 theme::blend(theme::PALETTE_YELLOW(), theme::FG(), 0.12)
             } else {
                 theme::PALETTE_YELLOW()
             };
             (base, base)
         } else {
-            let base = if enabled && response.hovered() {
+            let base = if enabled && lifted {
                 theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.06)
             } else {
                 theme::PANEL_BG_ALT()

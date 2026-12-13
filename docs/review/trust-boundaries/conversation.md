@@ -869,7 +869,20 @@ until validated.
   `Right` bytes from the proved active tab, and unproved tab bars stay static.
   A multi-select tab never gets option buttons: it shows the read-only agent
   menu card, and every other form maps to `QuestionCardForm::Fallback`; both
-  offer **Open terminal view**. Interactive
+  offer **Open terminal view**.
+- **Option keys in a short panel (CONV-112).** Treat labels, descriptions,
+  prompt fields and option bytes as untrusted. A keyboard mark is a local
+  request to show a choice. It does not set the terminal cursor, establish
+  a default, grant a role or store a command for later execution. Its
+  content hash only invalidates a layout measurement and the mark. It
+  cannot authenticate a prompt or distinguish two identical permission
+  screens. A partial or unmeasured choice requires a new key press after
+  the choice comes into view. A choice taller than the viewport must
+  show its start first. A key repeat or a simultaneous pointer press
+  cannot confirm a mark. A confirmed choice goes through the current
+  form and composer rules and the existing write checks. A direct click
+  on a visible option remains a single action.
+- Interactive
   agent overlays and pickers
   (such as Claude Code `/model`, expanded `More models`, `/status`, and
   bordered navigation overlays like `Rewind` with `to navigate`,
