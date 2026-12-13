@@ -19,7 +19,7 @@ use super::{
 const FIRST_TURNS: usize = 5;
 const TURNS_PER_FRAME: usize = 20;
 
-fn snapshot(fx: &AwayMirrorFixture) -> RemoteConversationSnapshot {
+pub(super) fn snapshot(fx: &AwayMirrorFixture) -> RemoteConversationSnapshot {
     fx.app
         .sync
         .subscriber()
@@ -40,7 +40,11 @@ fn older_history_is_loaded(snap: &RemoteConversationSnapshot) -> bool {
 }
 
 /// Step frames without input until `done` holds. Returns `false` at the time limit.
-fn step_until(fx: &mut AwayMirrorFixture, limit: Duration, done: impl Fn(&AwayMirrorFixture) -> bool) -> bool {
+pub(super) fn step_until(
+    fx: &mut AwayMirrorFixture,
+    limit: Duration,
+    done: impl Fn(&AwayMirrorFixture) -> bool,
+) -> bool {
     let deadline = Instant::now() + limit;
     loop {
         let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
@@ -54,7 +58,7 @@ fn step_until(fx: &mut AwayMirrorFixture, limit: Duration, done: impl Fn(&AwayMi
     }
 }
 
-fn wheel(fx: &mut AwayMirrorFixture, delta_y: f32, frames: usize) {
+pub(super) fn wheel(fx: &mut AwayMirrorFixture, delta_y: f32, frames: usize) {
     let center = view(fx).last_scroll_rect().center();
     for _ in 0..frames {
         let wheel = Event::MouseWheel {
@@ -167,7 +171,7 @@ fn print_the_other_turns(fx: &mut AwayMirrorFixture) {
     }
 }
 
-fn view(fx: &AwayMirrorFixture) -> &ConversationView {
+pub(super) fn view(fx: &AwayMirrorFixture) -> &ConversationView {
     fx.app
         .panel_render_caches
         .conversation_views
@@ -175,7 +179,7 @@ fn view(fx: &AwayMirrorFixture) -> &ConversationView {
         .expect("view")
 }
 
-fn view_mut(fx: &mut AwayMirrorFixture) -> &mut ConversationView {
+pub(super) fn view_mut(fx: &mut AwayMirrorFixture) -> &mut ConversationView {
     fx.app
         .panel_render_caches
         .conversation_views

@@ -1214,6 +1214,13 @@ for the request limits.
   spin, and PTY width-reflow restoration is bounded by
   `MAX_REFLOW_RESTORE_STEPS` (`64`) worker steps and cancels immediately on user
   scroll or return to live bottom.
+- **Short page on an away panel.** An untrusted transcript can have
+  many physical rows and few visible messages. When the loading row
+  fits, an upward scroll can request one page. Idle frames cannot start
+  a request or repeat one while it is pending. Use the measured height
+  and the validated page extent to keep a complete page above the live
+  tail. A gap, a pending request or a live jump prevents this exception.
+  The page limit and the live document stay the same.
 - **No animation or idle repaint loop.** The static `"Loading earlier messages…"`
   row reuses one `LayoutInputs`-keyed cached galley without calling the content
   hasher on steady frames and requests zero repaints.

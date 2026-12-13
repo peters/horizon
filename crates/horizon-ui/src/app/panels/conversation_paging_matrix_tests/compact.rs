@@ -1,0 +1,259 @@
+//! A short older page can fit alongside the live tail even when the PTY spans many rows.
+
+use std::time::{Duration, Instant};
+
+use egui::{Event, Key, Modifiers};
+use horizon_conversation::reader::ReaderLimits;
+use horizon_core::sync::{RemoteConversationSnapshot, RemoteConversationStatus};
+
+use super::restart::{snapshot, step_until, view, view_mut, wheel};
+use super::{
+    AwayMirrorFixture, ScrollInputKind, assert_steady_zero_repaints, collect_output_texts, drive_input_to_top,
+    make_stream_chunk, setup_away_mirrored_app, setup_away_with_replay, step_panels_only,
+};
+
+fn short_tail(blank_rows: usize) -> AwayMirrorFixture {
+    // At 120 columns the row budget leaves just the last answer in the live tail.
+    let mut replay = String::from("\r\n❯ Check the warehouse inventory.\r\n\r\n● Bash(show-stock)\r\n  ⎿  first\r\n");
+    replay.push_str(&"\r\n".repeat(blank_rows));
+    replay.push_str("\r\n● Sorted.\r\n");
+    setup_away_with_replay(replay.into_bytes())
+}
+
+fn load_short_page() -> AwayMirrorFixture {
+    let mut fx = short_tail(908);
+    let tail = snapshot(&fx);
+    assert!(tail.has_more_above && tail.history_document.is_none());
+    drive_input_to_top(
+        &fx.ctx,
+        &mut fx.app,
+        fx.mirror_id,
+        &mut fx.clock,
+        ScrollInputKind::MouseWheel,
+        |_, _| {},
+    );
+
+    assert_loaded_prefix(&mut fx, &tail);
+    fx
+}
+
+fn assert_loaded_prefix(fx: &mut AwayMirrorFixture, tail: &RemoteConversationSnapshot) {
+    assert!(
+        step_until(fx, Duration::from_secs(10), |fx| {
+            snapshot(fx).history_generation != tail.history_generation
+        }),
+        "the older page must arrive"
+    );
+    let loaded = snapshot(fx);
+    assert!(!loaded.loading_older && !loaded.has_more_above && loaded.history_hole_line().is_none());
+    assert_eq!(loaded.status, tail.status, "a loaded page leaves the live tail intact");
+    assert_steady_zero_repaints(&fx.ctx, &mut fx.app, &mut fx.clock, "short mirror");
+    let output = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+    let text = collect_output_texts(&output);
+    for expected in ["warehouse inventory", "tool call", "Sorted."] {
+        assert!(text.iter().any(|row| row.contains(expected)), "missing {expected}");
+    }
+    assert!(text.iter().all(|row| !row.contains("Loading earlier")));
+    let stable = snapshot(fx);
+    assert!(stable.history_document.is_some());
+    assert_eq!(stable.history_generation, loaded.history_generation);
+    assert!(view(fx).is_following_tail() && view(fx).last_jump_to_live_rect().is_none());
+}
+
+fn assert_returns_to_tail(fx: &mut AwayMirrorFixture) {
+    assert!(
+        step_until(fx, Duration::from_secs(10), |fx| {
+            let snap = snapshot(fx);
+            !snap.loading_older && snap.history_document.is_none()
+        }),
+        "release the older page at the live bottom"
+    );
+    let released = snapshot(fx);
+    assert!(released.has_more_above);
+    assert_steady_zero_repaints(&fx.ctx, &mut fx.app, &mut fx.clock, "live mirror");
+    let stable = snapshot(fx);
+    assert_eq!(stable.history_generation, released.history_generation);
+    assert!(!stable.loading_older && stable.history_document.is_none());
+}
+
+#[test]
+fn sync_away_keeps_a_fitting_page_until_live_output_needs_scrolling() {
+    let mut fx = load_short_page();
+    let output: Vec<_> = (0..32).flat_map(make_stream_chunk).collect();
+    fx.src_term.write_input(&output);
+    assert_returns_to_tail(&mut fx);
+    assert!(view(&fx).is_following_tail() && view(&fx).scroll_offset_y() > 1.0);
+}
+
+#[test]
+fn sync_away_explicit_end_releases_even_a_fitting_page() {
+    let mut fx = load_short_page();
+    ctrl_end(&mut fx);
+    assert_returns_to_tail(&mut fx);
+}
+
+fn ctrl_end(fx: &mut AwayMirrorFixture) {
+    let end = Event::Key {
+        key: Key::End,
+        physical_key: Some(Key::End),
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::CTRL,
+    };
+    let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, vec![end]);
+}
+
+fn finish_previous_frame(fx: &mut AwayMirrorFixture, painted: &horizon_conversation::ConversationDocument) {
+    use super::super::conversation_paging::drive_conversation_paging_post_show;
+    use crate::conversation_view::ConversationViewOutput;
+
+    fx.clock += 1.0 / 60.0;
+    let mut input = super::raw_input(super::VIEWPORT, None);
+    input.time = Some(fx.clock);
+    let _ = fx.ctx.run_ui(input, |ui| {
+        let app = &mut fx.app;
+        drive_conversation_paging_post_show(
+            ui,
+            app.board.panel_mut(fx.mirror_id).expect("mirror"),
+            &app.conversation_worker,
+            app.panel_render_caches
+                .conversation_views
+                .get_mut(&fx.mirror_id)
+                .expect("view"),
+            painted,
+            &ConversationViewOutput {
+                is_at_bottom: true,
+                fitted_start_line: Some(painted.blocks.first().expect("older prompt").id.line()),
+                ..Default::default()
+            },
+            Some((app.sync.subscriber().expect("subscriber"), "home-paging", "p-mirror-1")),
+            false,
+        );
+    });
+}
+
+// Leave enough overlap with the 833-row snapshot to preserve line numbers in each update.
+const BATCH_ROWS: usize = 460;
+
+fn append_spaced_reply(fx: &AwayMirrorFixture, index: usize) -> RemoteConversationSnapshot {
+    let before = snapshot(fx);
+    let RemoteConversationStatus::Document(tail) = &before.status else {
+        panic!("expected the live document");
+    };
+    let last = tail.blocks.last().expect("last reply").id.line();
+    let update = format!("{}\r\n● More stock {index}.\r\n", "\r\n".repeat(BATCH_ROWS));
+    fx.src_term.write_input(update.as_bytes());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let next = snapshot(fx);
+        assert_eq!(next.stream_epoch, before.stream_epoch);
+        if let RemoteConversationStatus::Document(doc) = &next.status
+            && doc
+                .blocks
+                .last()
+                .is_some_and(|block| block.id.line() >= last + BATCH_ROWS as u64)
+        {
+            return next;
+        }
+        assert!(Instant::now() < deadline, "the newer tail must arrive");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+#[test]
+fn sync_away_a_racing_update_keeps_the_fitting_page_until_a_gap() {
+    let mut fx = load_short_page();
+    let painted = snapshot(&fx).history_document.expect("painted document");
+    // A live update can arrive between painting the page and the decision to release it.
+    let updated = append_spaced_reply(&fx, 1);
+    assert!(updated.history_hole_line().is_none());
+    finish_previous_frame(&mut fx, &painted);
+    assert!(snapshot(&fx).history_document.is_some());
+    let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+    assert!(snapshot(&fx).history_document.is_some());
+
+    // Move the live tail past the loaded page without filling the panel with visible replies.
+    for index in 2..=ReaderLimits::MAX_PARSED_LINES.div_ceil(BATCH_ROWS) + 1 {
+        if append_spaced_reply(&fx, index).history_hole_line().is_some() {
+            assert_returns_to_tail(&mut fx);
+            return;
+        }
+    }
+    panic!("the newer tail must leave a gap");
+}
+
+#[test]
+fn sync_away_an_instant_live_jump_releases_even_a_fitting_page() {
+    let mut fx = load_short_page();
+    view_mut(&mut fx).jump_to_latest();
+    assert_returns_to_tail(&mut fx);
+}
+
+#[test]
+fn sync_away_a_scroll_back_to_live_releases_the_older_page() {
+    let mut fx = setup_away_mirrored_app();
+    drive_input_to_top(
+        &fx.ctx,
+        &mut fx.app,
+        fx.mirror_id,
+        &mut fx.clock,
+        ScrollInputKind::MouseWheel,
+        |_, _| {},
+    );
+    assert!(step_until(&mut fx, Duration::from_secs(10), |fx| {
+        let snap = snapshot(fx);
+        !snap.loading_older && snap.history_document.is_some()
+    }));
+    assert!(!view(&fx).is_following_tail());
+    wheel(&mut fx, -1_000_000.0, 3);
+    assert_returns_to_tail(&mut fx);
+    assert!(view(&fx).is_following_tail());
+}
+
+fn panel_with_fitting_reserve() -> AwayMirrorFixture {
+    // At 120 columns, 850 rows overflow the live tail but leave a short loading reserve.
+    let mut fx = short_tail(850);
+    let tail = snapshot(&fx);
+    assert_steady_zero_repaints(&fx.ctx, &mut fx.app, &mut fx.clock, "tall mirror");
+    let layout = view(&fx).last_layout();
+    assert!(layout.loading_row_rect.is_some());
+    assert!(
+        layout.actual_content_height <= layout.scroll_rect.height() + 1.0,
+        "{layout:?}"
+    );
+    assert!(view(&fx).is_following_tail() && view(&fx).scroll_offset_y() <= 1.0);
+    wheel(&mut fx, -4.0, 1);
+    assert_steady_zero_repaints(&fx.ctx, &mut fx.app, &mut fx.clock, "downward wheel");
+    let idle = snapshot(&fx);
+    assert!(idle.has_more_above && !idle.loading_older && idle.history_document.is_none());
+    assert_eq!(idle.history_generation, tail.history_generation);
+    fx
+}
+
+#[test]
+fn sync_away_one_upward_gesture_loads_a_page_when_the_reserve_also_fits() {
+    let mut fx = panel_with_fitting_reserve();
+    let tail = snapshot(&fx);
+    wheel(&mut fx, 4.0, 1);
+    let next = snapshot(&fx);
+    assert!(next.loading_older || next.history_document.is_some());
+    assert_loaded_prefix(&mut fx, &tail);
+}
+
+#[test]
+fn sync_away_a_live_jump_after_the_request_keeps_a_fitting_panel_at_live() {
+    for instant in [false, true] {
+        let mut fx = panel_with_fitting_reserve();
+        let tail = snapshot(&fx);
+        wheel(&mut fx, 4.0, 1);
+        let next = snapshot(&fx);
+        assert!(next.loading_older || next.history_document.is_some());
+        if instant {
+            view_mut(&mut fx).jump_to_latest();
+        } else {
+            ctrl_end(&mut fx);
+        }
+        assert_returns_to_tail(&mut fx);
+        assert!(snapshot(&fx).history_generation > tail.history_generation);
+    }
+}

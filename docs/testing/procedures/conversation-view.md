@@ -636,6 +636,26 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   every automated test passes (including preserved-coordinate and
   broken-coordinate PTY width-reflow restore, user-scroll cancel of reflow
   restore, 20-page window enforcement and gap reload, and away-panel isolation).
+- **CV-143** Check a short page on an away device with a paired test home.
+  1. On the home, use a test panel with 120 columns and 40 rows.
+  2. Use test output with one request, one tool call, 908 blank rows and one short reply.
+  3. On the away device, open **Conversation** in a panel tall enough
+     for the loading row and the reply. Wait for the panel to settle.
+     The first message stays outside the panel until you scroll up.
+  4. Scroll up once over the messages.
+     Result: The request, tool call and reply stay visible after the page arrives.
+     The panel shows **No earlier messages**. The loading row stays out of view.
+  5. With focus on the messages, press **Ctrl+End**.
+     Result: The view returns to the live reply.
+  6. Scroll up again.
+     Result: The first message stays visible again.
+  7. On the home, add enough replies to fill the panel.
+     Result: The away panel follows the last reply.
+  8. Scroll up on the away panel.
+  9. Select **Jump to live**.
+     Result: The panel shows the last reply again.
+  10. Repeat the first four steps on a local panel. The page stays in
+      view with **Start of conversation** at the top.
 - **CV-74** Open a Conversation panel and check view widths 476, 700, 740, 936
   and 1,816 points in dark and light themes. Result: the body text size is 15,
   16, 17, 18 and 18 points; the text column is 431, 640, 680, 720 and 720

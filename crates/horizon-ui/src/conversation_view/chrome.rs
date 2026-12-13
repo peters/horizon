@@ -34,8 +34,8 @@ pub(super) enum TranscriptScrollIntent {
     /// or release follow mode while nested horizontal areas still receive `x`.
     HorizontalDominant,
     /// Real upward vertical scroll (`delta.y > 0.0 && delta.y > delta.x.abs()`)
-    /// that egui's `ScrollArea::vertical()` will apply when the transcript can
-    /// move up and no nested scroll area consumes the vertical delta.
+    /// that can move the transcript up or request an older page when no
+    /// nested scroll area consumes the vertical delta.
     UpwardVertical,
     /// Real downward vertical scroll (`delta.y < 0.0 && delta.y.abs() > delta.x.abs()`)
     /// over the transcript viewport (cancels an active scroll animation without
@@ -91,7 +91,8 @@ pub(super) enum TranscriptScrollIntent {
 /// | None | Vertical up (`y > 0, x = 0`) | Point | Yes (nested consumes event) | Yes | No |
 /// | None | Horizontal-dominant diagonal (`\|x\| >= y > 0`) | Point | Yes (can scroll sideways) | Yes | No |
 /// | None | Pure horizontal (`x != 0, y = 0`) | Point | Yes (can scroll sideways) | Yes | No |
-/// | None | Vertical up (`y > 0, x = 0`) | Point / Line / Page | No | No (content fits) | No |
+/// | None | Vertical up (`y > 0, x = 0`) | Point / Line / Page | No | No (complete content fits) | No |
+/// | None | Vertical up (`y > 0, x = 0`) | Point / Line / Page | No | Older history still available | Yes |
 /// | None | Vertical up (`y > 0, x = 0`) | Point / Line | No | No (already at top) | No |
 pub(super) fn classify_transcript_scroll_intent(
     ui: &Ui,

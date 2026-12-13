@@ -54,6 +54,13 @@ impl ConversationView {
         }
     }
 
+    fn can_scroll_or_page_up(&self, max_scroll: f32, options: &ConversationViewOptions) -> bool {
+        if max_scroll <= 1.0 {
+            return options.history_paging_supported && options.history.has_more_above;
+        }
+        self.virtual_list.scroll_offset_y() > 0.5 || self.virtual_list.is_animating()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_frame_rects(
         &mut self,
@@ -94,8 +101,7 @@ impl ConversationView {
         let suppress_wheel_y = executing_explicit_jump || self.virtual_list.ignoring_stale_wheel_coast();
         let base_viewport_height = scroll_viewport_height(base_scroll_rect);
         let current_max_scroll = (self.virtual_list.total_height() + content_pad_y - base_viewport_height).max(0.0);
-        let can_scroll_up =
-            current_max_scroll > 1.0 && (self.virtual_list.scroll_offset_y() > 0.5 || self.virtual_list.is_animating());
+        let can_scroll_up = self.can_scroll_or_page_up(current_max_scroll, &options);
         let outline_wheel_rect = self.outline.wheel_rect(base_scroll_rect, metrics);
         let scroll_intent = if options.pointer_interactive && !suppress_wheel_y {
             classify_transcript_scroll_intent(ui, base_scroll_rect, outline_wheel_rect, can_scroll_up)

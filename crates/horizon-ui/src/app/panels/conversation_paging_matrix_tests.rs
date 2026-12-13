@@ -1,5 +1,6 @@
 //! Scroll-input matrix (local/mirrored x idle/streaming x 4 inputs) and top-of-history indicator tests.
 
+mod compact;
 mod divider;
 
 use std::time::{Duration, Instant};

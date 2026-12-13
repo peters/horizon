@@ -1063,9 +1063,10 @@ the single S3 scroll-anchor path (`CONV-69`):
   (`PREFETCH_OLDER_VIEWPORTS = 2.5` viewports from the top of loaded content)
   and never from the input kind. Requests are guarded once per
   `(tail_revision, history_generation, target)` so there is no loop at the top.
-  Returning to the live bottom releases older pages; scrolling through more than
-  `MAX_LOADED_HISTORY_PAGES` (`16`) enforces the window around the visible range
-  and reloads released gaps when the person scrolls back. After a PTY column
+  A scroll back to the live bottom releases older pages (`CONV-138`).
+  If a scroll loads more than `MAX_LOADED_HISTORY_PAGES` (`16`), the view
+  keeps the pages near the visible range. The view reloads the other
+  pages when the person scrolls back. After a PTY column
   width change drops loaded pages on a local panel, `conversation_paging`
   restores the saved reading anchor line through bounded
   `request_page_containing` steps (at most `MAX_REFLOW_RESTORE_STEPS = 64`) and
@@ -1141,6 +1142,23 @@ the single S3 scroll-anchor path (`CONV-69`):
   The frame still shows the mirror. The view counts the frame, but does
   not record a position from the older document against the new revision.
   This keeps a live update from interrupting `PageUp` (`CONV-92`).
+- **Short history (`CONV-138`).** Many blank rows can put the first
+  message outside the live tail. If the reply and the loading row both
+  fit, a local or away panel waits for an upward scroll over the messages.
+  A wheel or trackpad gesture that moves a code block sideways stays in
+  that block. The view requests one page and waits for it. A jump to
+  live ends the wait.
+
+  On the away device, when the full document fits,
+  the view follows the tail without a scroll. If the view releases that
+  page, the first message disappears on the next frame. Keep the visible
+  page if it joins the tail and no older page remains to load. Use the same
+  one-point tolerance as the scroll list, with both margins.
+
+  If a new document arrives during the frame, check its height in the
+  next frame. A jump to live still releases the page. So does new output
+  that needs a scroll while the view follows the tail. Find can still
+  keep the page.
 - **Away hole rule.** The home moves the start of its live tail forward while
   the agent writes, and the page limit can drop the older page next to the
   tail. Then some lines are in no loaded part. The away receiver keeps the
@@ -2197,6 +2215,12 @@ appear as an answer and then as one centered divider before the new turn.
 A label at the byte limit wraps without truncation. The receiver tests
 in [Device Sync](device-sync.md#divider-on-a-mirrored-panel) check that the
 old request stays out of **Why** even if it is in the document.
+
+For `CONV-138`, run
+`cargo nextest run -p horizon-ui -- conversation_paging_matrix_tests::compact fitted_history_tests`
+and [CV-143](../testing/procedures/conversation-view.md). The first message
+must stay visible after the page arrives. Check the return to live with
+**Ctrl+End**, a scroll and new output.
 
 For `CONV-123`, run
 `cargo test -p horizon-conversation --test list_depth` and

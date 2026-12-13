@@ -217,6 +217,12 @@ impl VirtualListState {
         self.scroll_anim.is_targeting_bottom()
     }
 
+    /// Includes the landing frame of a live jump, even when its destination is already visible.
+    #[must_use]
+    pub const fn is_jumping_to_latest(&self) -> bool {
+        self.is_animating_to_bottom() || (self.pending_explicit_jump && self.pending_scroll_to_bottom)
+    }
+
     #[must_use]
     pub const fn applied_scroll_to_bottom_this_frame(&self) -> bool {
         self.applied_scroll_to_bottom_this_frame
@@ -273,10 +279,14 @@ impl VirtualListState {
 
     /// Return whether the viewport is scrolled up within
     /// [`PREFETCH_OLDER_VIEWPORTS`] of the top of loaded content while older
-    /// scrollback remains above.
+    /// scrollback remains above. A fitting panel requests one page per gesture.
     #[must_use]
-    pub fn should_prefetch_older(&self, scroll_pad_top: f32, viewport_height: f32) -> bool {
-        if self.follow_tail || self.scroll_anim.is_targeting_bottom() || !self.synced_history.has_more_above {
+    pub fn should_prefetch_older(&self, scroll_pad_top: f32, viewport_height: f32, fits: bool) -> bool {
+        if self.follow_tail
+            || self.scroll_anim.is_targeting_bottom()
+            || !self.synced_history.has_more_above
+            || (fits && self.synced_history.loading_older)
+        {
             return false;
         }
         let threshold = f64::from(viewport_height.max(1.0)) * f64::from(PREFETCH_OLDER_VIEWPORTS);

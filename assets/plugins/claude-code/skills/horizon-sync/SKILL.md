@@ -61,6 +61,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   or a separate line to the left of the item text ends that list
   before the next indented group. A checked box under an item stays
   checked. A wrapped row stays in its item.
+- **A short conversation on the away device.** Scroll up to load older
+  messages. If the full conversation fits, the first message stays visible.
+  With focus on the messages, press **Ctrl+End** to go back to live.
+  If **Jump to live** appears, you can also select it or scroll down.
 - **Conversation dividers.** A mirrored panel shows a centered divider after
   a clear. An older home, separate hub or client can leave the label as an
   italic agent paragraph. Update all three for the same divider and **Why**

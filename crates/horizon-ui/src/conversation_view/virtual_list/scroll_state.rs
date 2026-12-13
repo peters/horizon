@@ -524,7 +524,11 @@ impl VirtualListState {
         }
 
         if max_scroll <= 1.0 {
-            self.follow_tail = true;
+            // When the reserve itself fits, an upward gesture still needs a frame to
+            // request older messages. Do not cancel that request while it is in flight.
+            let requesting = user_scrolled_up && self.synced_history.has_more_above;
+            let waiting = !self.follow_tail && self.synced_history.loading_older;
+            self.follow_tail = !requesting && !waiting;
             self.active_pin = None;
         } else if user_scrolled_up || moved_up {
             self.follow_tail = false;

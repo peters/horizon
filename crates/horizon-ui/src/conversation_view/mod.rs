@@ -58,6 +58,8 @@ mod embed_download_tests;
 #[cfg(test)]
 mod embed_open_tests;
 #[cfg(test)]
+mod fitted_history_tests;
+#[cfg(test)]
 mod hit_test_tests;
 #[cfg(test)]
 mod idle_hash_tests;
@@ -244,6 +246,8 @@ pub struct ConversationViewOutput {
     /// Half-open absolute line range currently visible in the scroll viewport
     /// (`None` when the viewport is strictly inside the unloaded top reserve).
     pub visible_line_range: Option<LineRange>,
+    /// First line when the whole document fits without scrolling or an explicit jump to live.
+    pub(crate) fitted_start_line: Option<u64>,
     /// Scroll viewport height in logical points for this frame.
     pub scroll_viewport_height: f32,
     /// Top scroll padding in logical points for this frame.
@@ -706,18 +710,17 @@ impl ConversationView {
         let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
         self.set_find_open_tool_run(find_paint.as_ref().and_then(|fp| fp.find_open), metrics.scroll_pad_top);
         self.virtual_list.stage_history_inputs(options.history);
+        let jumping_to_latest = self.virtual_list.is_jumping_to_latest();
         let rects = self.prepare_frame_rects(ui, full_rect, doc, options, &metrics, embed_painter, content_pad_y);
-        let scroll_rect = rects.scroll_rect;
-        let column_width = rects.column_width;
 
         let mut actions = Vec::new();
-        let viewport_height = viewport::scroll_viewport_height(scroll_rect);
+        let viewport_height = viewport::scroll_viewport_height(rects.scroll_rect);
         self.prepare_scroll_animation_for_frame(ui, viewport_height, content_pad_y, &metrics);
         let pass_out = self.run_scroll_viewport_pass(
             ui,
             &rects,
             viewport_height,
-            column_width,
+            rects.column_width,
             frame,
             atlas_epoch,
             doc,
@@ -761,7 +764,7 @@ impl ConversationView {
                 metrics.scroll_pad_top,
             );
 
-        let outline_has_focus = self.show_outline_for_frame(ui, scroll_rect, atlas_epoch, options, &metrics);
+        let outline_has_focus = self.show_outline_for_frame(ui, rects.scroll_rect, atlas_epoch, options, &metrics);
         let chrome = self.paint_frame_chrome(
             ui,
             rects.jump_strip_rect,
@@ -779,7 +782,7 @@ impl ConversationView {
         #[cfg(test)]
         self.record_test_layout(
             full_rect,
-            scroll_rect,
+            rects.scroll_rect,
             pass_out.first_column_rect,
             pass_out.loading_row_rect,
             chrome,
@@ -794,6 +797,7 @@ impl ConversationView {
             &metrics,
             viewport_height,
             outline_has_focus,
+            jumping_to_latest,
         )
     }
 
@@ -829,21 +833,32 @@ impl ConversationView {
         metrics: &ConversationMetrics,
         viewport_height: f32,
         outline_has_focus: bool,
+        jumping_to_latest: bool,
     ) -> ConversationViewOutput {
         let top = self.virtual_list.capture_anchor(metrics.scroll_pad_top);
+        let visible_line_range = self
+            .virtual_list
+            .visible_line_range(metrics.scroll_pad_top, viewport_height);
+        let total_height = self.virtual_list.total_height();
+        let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
+        // Match the one-point tolerance used when the virtual list resumes following the tail.
+        let fits = total_height + content_pad_y - viewport_height <= 1.0;
         ConversationViewOutput {
             actions,
             is_at_bottom: self.virtual_list.is_following_tail(),
             visible_block_count,
-            total_height: self.virtual_list.total_height(),
+            total_height,
             first_visible_block: top.map(|anchor| anchor.block_id),
             first_visible_fraction: top.map_or(0.0, |anchor| anchor.within_fraction),
-            request_older_history: self
-                .virtual_list
-                .should_prefetch_older(metrics.scroll_pad_top, viewport_height),
-            visible_line_range: self
-                .virtual_list
-                .visible_line_range(metrics.scroll_pad_top, viewport_height),
+            request_older_history: self.virtual_list.should_prefetch_older(
+                metrics.scroll_pad_top,
+                viewport_height,
+                fits,
+            ),
+            visible_line_range,
+            fitted_start_line: visible_line_range
+                .filter(|_| fits && !jumping_to_latest)
+                .map(|range| range.start_line),
             scroll_viewport_height: viewport_height,
             scroll_pad_top: metrics.scroll_pad_top,
             user_scrolled_this_frame: self.virtual_list.take_user_moved_scroll_this_frame(),
