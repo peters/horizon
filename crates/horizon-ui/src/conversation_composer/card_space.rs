@@ -20,6 +20,7 @@ use horizon_core::CardNoticeTone;
 
 use crate::theme;
 
+use super::choice_confirm::ChoiceMark;
 use super::paint::SECTION_GAP;
 use super::space_order::{Flex, SpacePlan};
 
@@ -195,6 +196,16 @@ pub(super) struct CardFrame<'a> {
     pub(super) space: CardSpace,
     /// The measure of the frame before, `None` for a card that opens now.
     pub(super) previous: Option<&'a CardMeasure>,
+    /// The choice that waits for its second key press.
+    pub(super) mark: Option<ChoiceMark>,
+}
+
+impl CardFrame<'_> {
+    /// True when the choices list scrolls in this frame.
+    pub(super) fn choices_scroll(&self) -> bool {
+        self.previous
+            .is_some_and(|previous| previous.choices.scrolls_in(self.space.choices))
+    }
 }
 
 /// A scrollbar that is always visible while the part scrolls and that
@@ -232,7 +243,7 @@ fn show_card_part(
         return CardPart {
             want: rect.height(),
             shown: rect.height(),
-            viewport: Some(rect),
+            viewport: Some(rect.intersect(ui.clip_rect())),
         };
     }
     let max_height = if max_height.is_nan() { 0.0 } else { max_height.max(0.0) };
@@ -269,14 +280,31 @@ pub(super) fn show_card_body(ui: &mut Ui, frame: CardFrame<'_>, add_contents: im
 
 /// Show the choices as one list. It scrolls inside the height of the space
 /// order, with a visible scrollbar.
-pub(super) fn show_card_choices(ui: &mut Ui, frame: CardFrame<'_>, add_contents: impl FnOnce(&mut Ui)) -> CardPart {
-    show_card_part(
+pub(super) fn show_card_choices(
+    ui: &mut Ui,
+    frame: CardFrame<'_>,
+    add_contents: impl FnOnce(&mut Ui, f32),
+) -> CardPart {
+    // The scroll area reads this space when it scrolls to a target.
+    let edge_gap = ui.spacing().item_spacing.y;
+    let end_space = ChoiceMark::end_space(frame.mark, frame.space.choices).filter(|_| frame.choices_scroll());
+    let mut part = show_card_part(
         ui,
         Id::unique((frame.id_salt, frame.key, "card_choices")),
         frame.space.choices,
         frame.previous.map(|previous| previous.choices),
-        add_contents,
-    )
+        |ui| {
+            add_contents(ui, edge_gap);
+            if let Some(space) = end_space {
+                ui.add_space(space);
+            }
+        },
+    );
+    // The space is not content: the card must not ask for more height.
+    if let Some(space) = end_space {
+        part.want = (part.want - space).max(0.0);
+    }
+    part
 }
 
 /// Keep the selected choice in view: scroll to it when the list starts to
@@ -295,7 +323,8 @@ pub(super) fn keep_selected_choice_in_view(
         return;
     };
     let space = frame.space.choices;
-    if !previous.choices.scrolls_in(space) {
+    // A marked choice has the view until its key answers or the mark clears.
+    if !frame.choices_scroll() || frame.mark.is_some() {
         return;
     }
     let started = previous.choices.shown >= previous.choices.want - 0.5;
@@ -349,9 +378,9 @@ pub(super) enum QueuedWrite {
     Message(u64),
 }
 
-/// Identity of the content of the open card: the title, the body text and
-/// the labels of the choices. The selection is not part of it, so a moved
-/// selection keeps the scroll position.
+/// Identity of the content and actions of the open card. A moved selection
+/// keeps the scroll position. A replacement action must lose its mark even
+/// when its label is unchanged.
 pub(super) fn card_key(
     prompt: Option<&PermissionPrompt>,
     question: Option<&Question>,
@@ -359,10 +388,26 @@ pub(super) fn card_key(
 ) -> u64 {
     let mut hasher = DefaultHasher::new();
     if let Some(prompt) = prompt {
-        (0_u8, &prompt.title, &prompt.target, &prompt.description).hash(&mut hasher);
-        prompt.code.as_ref().map(|code| &code.text).hash(&mut hasher);
+        (
+            0_u8,
+            prompt.kind,
+            &prompt.title,
+            &prompt.target,
+            &prompt.description,
+            &prompt.environment,
+        )
+            .hash(&mut hasher);
+        prompt
+            .code
+            .as_ref()
+            .map(|code| (&code.language, &code.text, code.truncated))
+            .hash(&mut hasher);
+        prompt.fields.len().hash(&mut hasher);
+        for field in &prompt.fields {
+            (&field.label, &field.value).hash(&mut hasher);
+        }
         for option in &prompt.options {
-            option.label.hash(&mut hasher);
+            (&option.key, &option.label, &option.send_bytes).hash(&mut hasher);
         }
     } else if let Some(question) = question {
         if QuestionCardForm::from_question(question) == QuestionCardForm::Queued {
@@ -373,9 +418,26 @@ pub(super) fn card_key(
             }
             return hasher.finish();
         }
-        (1_u8, &question.title, &question.prompt, question.active_tab).hash(&mut hasher);
+        (
+            1_u8,
+            block,
+            &question.title,
+            &question.prompt,
+            question.active_tab,
+            question.multi_select,
+            question.allow_free_text,
+        )
+            .hash(&mut hasher);
+        question.tabs.len().hash(&mut hasher);
+        for tab in &question.tabs {
+            (&tab.title, tab.answered).hash(&mut hasher);
+        }
+        question.review.len().hash(&mut hasher);
+        for entry in &question.review {
+            (&entry.question, &entry.answer).hash(&mut hasher);
+        }
         for option in &question.options {
-            option.label.hash(&mut hasher);
+            (&option.label, &option.description).hash(&mut hasher);
         }
     }
     hasher.finish()

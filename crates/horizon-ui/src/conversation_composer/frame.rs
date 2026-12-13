@@ -11,6 +11,7 @@ use horizon_core::{
 };
 
 use super::card_space::{CardFrame, CardSpace, alone_card_note, card_key, keep_hidden_field_focus};
+use super::choice_confirm::note_or_hint;
 use super::focus_height::{AttachmentTrayLayout, ComposerFrameLayout, show_multiline_field};
 use super::input::{
     collect_clipboard_image_pastes, lock_composer_focus, panel_agent_state, pointer_in_rect, return_focus_to_composer,
@@ -246,10 +247,12 @@ pub(super) fn show_active_card(
     let question = props.question.filter(|_| props.agent_state == AgentState::Asking);
     let queued = props.agent_kind == Some(AgentKind::Codex)
         && question.is_some_and(|q| QuestionCardForm::from_question(q) == QuestionCardForm::Queued);
-    let with_composer = card_notice;
-    let alone = alone_card_note(with_composer, question.is_some(), option_keys_disabled);
-    let card_notice = if layout.card_owns_body { alone } else { with_composer };
     let key = card_key(props.permission_prompt, question, state.question_block);
+    let hint = state.marked_choice_hint(key);
+    let with_composer = note_or_hint(hint.as_deref(), card_notice);
+    let alone = alone_card_note(with_composer, question.is_some(), option_keys_disabled);
+    let alone = note_or_hint(hint.as_deref(), alone);
+    let card_notice = if layout.card_owns_body { alone } else { with_composer };
     // A measure of other card content does not apply to this card.
     let before = state.card_measure.take();
     let had_card = before.is_some();
@@ -266,6 +269,7 @@ pub(super) fn show_active_card(
             CardSpace::default()
         },
         previous: previous.as_ref(),
+        mark: state.choice_mark(key),
     };
     if let Some(prompt) = props.permission_prompt {
         let before = actions.len();
@@ -299,6 +303,7 @@ pub(super) fn show_active_card(
         measure.settle_fixed_heights(ui, with_composer, alone);
         state.card_measure = Some(measure);
     }
+    state.settle_marked_choice(ui, key);
     // The plan of the next frame reads this measure. Without a new frame, a
     // card that opened, changed or closed would keep the form of the old plan
     // until the next input.

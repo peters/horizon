@@ -14,8 +14,9 @@ use super::card_space::{
     CardFrame, CardMeasure, keep_selected_choice_in_view, least_choice_height, show_card_body, show_card_choices,
     show_card_note,
 };
+use super::choice_confirm::ChoiceMark;
 use super::model_picker::{ModelChipPaintOptions, paint_model_chip, parse_fallback_chip};
-use super::question_option::show_question_option;
+use super::question_option::{OptionLook, show_question_option};
 use super::tray_line::show_tray_count;
 use crate::theme;
 use crate::typeface::{Weight, format as typeface_format};
@@ -181,20 +182,27 @@ pub(super) fn show_question_card(
         if !question.options.is_empty() {
             let selected = question.options.iter().position(|option| option.selected);
             let mut choice_rects = Vec::with_capacity(question.options.len());
-            measure.choices = show_card_choices(ui, card, |ui| {
+            measure.choices = show_card_choices(ui, card, |ui, edge_gap| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 for (index, option) in question.options.iter().enumerate() {
+                    let marked = ChoiceMark::is_at(card.mark, index);
                     let (clicked, rect) = show_question_option(
                         ui,
                         index,
                         &option.label,
                         option.description.as_deref(),
-                        option.selected,
-                        question.multi_select,
-                        enabled,
+                        OptionLook {
+                            selected: option.selected,
+                            multi_select: question.multi_select,
+                            enabled,
+                            marked,
+                        },
                     );
                     if clicked {
                         actions.push(ComposerAction::AnswerQuestion { option: index });
+                    }
+                    if marked {
+                        ChoiceMark::scroll_into_view(card.mark, ui, card, rect, edge_gap);
                     }
                     if selected == Some(index) {
                         keep_selected_choice_in_view(ui, card, selected, rect, &choice_rects);

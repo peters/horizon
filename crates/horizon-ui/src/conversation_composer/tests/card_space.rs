@@ -16,33 +16,33 @@ use crate::conversation_view::ConversationView;
 const WINDOW_MARGIN: f32 = 16.0;
 /// Body of a Conversation panel with the smallest panel height (220 points),
 /// measured in the real window.
-const SMALLEST_BODY: f32 = 138.0;
+pub(super) const SMALLEST_BODY: f32 = 138.0;
 /// A body that holds the smallest card and the smallest composer together.
-const SHORT_BODY: f32 = 420.0;
+pub(super) const SHORT_BODY: f32 = 420.0;
 const TALL_BODY: f32 = 900.0;
 const WIDTHS: [f32; 3] = [380.0, 440.0, 520.0];
 /// Body text size at 100 percent and at 200 percent.
 const BODY_SIZES: [f32; 2] = [14.0, 28.0];
 
-enum Card {
+pub(super) enum Card {
     Permission(PermissionPrompt),
     Question(Question),
     /// The card closed: the agent has no question for the person.
     Closed,
 }
 
-struct CardPanel {
-    ctx: egui::Context,
+pub(super) struct CardPanel {
+    pub(super) ctx: egui::Context,
     doc: horizon_conversation::ConversationDocument,
     view: ConversationView,
-    composer: ComposerWidgetState,
-    card: Card,
+    pub(super) composer: ComposerWidgetState,
+    pub(super) card: Card,
     width: f32,
     body_size: f32,
 }
 
 impl CardPanel {
-    fn new(card: Card, width: f32, body_size: f32) -> Self {
+    pub(super) fn new(card: Card, width: f32, body_size: f32) -> Self {
         Self {
             ctx: egui::Context::default(),
             doc: synthetic_doc(12),
@@ -54,7 +54,7 @@ impl CardPanel {
         }
     }
 
-    fn frame_with(&mut self, body_height: f32, events: Vec<Event>) -> SplitFrameResult {
+    pub(super) fn frame_with(&mut self, body_height: f32, events: Vec<Event>) -> SplitFrameResult {
         let mut props = ComposerProps::new("card_space");
         props.active = true;
         props.field_text = FieldText::for_body_size(self.body_size, 1.0);
@@ -76,7 +76,7 @@ impl CardPanel {
         )
     }
 
-    fn settle(&mut self, body_height: f32) -> SplitFrameResult {
+    pub(super) fn settle(&mut self, body_height: f32) -> SplitFrameResult {
         let mut last = self.frame_with(body_height, Vec::new());
         for _ in 0..5 {
             last = self.frame_with(body_height, Vec::new());
@@ -84,7 +84,7 @@ impl CardPanel {
         last
     }
 
-    fn what(&self) -> String {
+    pub(super) fn what(&self) -> String {
         format!("{} pt wide, body text {}", self.width, self.body_size)
     }
 
@@ -147,7 +147,7 @@ impl CardPanel {
 }
 
 /// A command of twelve lines and two long choices.
-fn tall_prompt() -> PermissionPrompt {
+pub(super) fn tall_prompt() -> PermissionPrompt {
     let mut prompt = long_scope_prompt();
     let code = prompt.code.as_mut().expect("command preview");
     code.text = (1..=12)
@@ -158,7 +158,7 @@ fn tall_prompt() -> PermissionPrompt {
 }
 
 /// A question text of many lines and six choices.
-fn tall_question() -> Question {
+pub(super) fn tall_question() -> Question {
     let mut question = long_question();
     question.prompt = Some(
         "The survey can cover the whole shore or only a part of it. A larger part takes more low tides. \
@@ -185,7 +185,7 @@ fn each_panel(body_height: f32, card: impl Fn() -> Card, check: impl Fn(&mut Car
     }
 }
 
-fn key(key: Key) -> Event {
+pub(super) fn key(key: Key) -> Event {
     Event::Key {
         key,
         physical_key: None,
