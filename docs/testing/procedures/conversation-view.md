@@ -420,6 +420,45 @@ that names the design.
   6. Open the same panel on an away device.
      Result: The away device shows the same turn, both replies, and the same `Shell (you)` call.
 
+- **CV-138** Check the link in a submitted Codex prompt (`CONV-133`).
+  1. Run the reader tests in the checkout.
+
+     ```bash
+     cargo nextest run --locked -p horizon-conversation --lib prompt_links
+     ```
+
+     Result: The tests pass for the default foreground and for the neutral
+     RGB band. A live draft and a menu item do not start a person block.
+     A different label, an HTTP target and a URL without an OSC 8 link stay
+     plain text.
+  2. In an empty test folder, open a new Codex panel with this command.
+
+     ```bash
+     codex --no-alt-screen -c 'developer_instructions="Reply only with Ready. Do not use tools or open links."'
+     ```
+
+     Result: The panel shows **Terminal** and **No conversation yet**.
+  3. In **Terminal**, type this prompt.
+
+     ```text
+     See https://example.org/orchard/fresh-apples-and-pears
+     ```
+
+     Result: The draft stays in the input field. There is no person block yet.
+  4. Press `Enter`.
+     Result: **Conversation** shows all 54 characters once in the person
+     block. Only the URL has an underline and the link color.
+  5. Wait for the reply.
+     Result: The link stays in the person block. The reply appears below it
+     in a separate block.
+  6. Start a drag at the first letter. Move across the last letter into
+     the space to its right inside the bubble. Release and copy.
+     Result: The clipboard contains all 54 characters from step 3, including
+     the final `s`. The drag does not open a link. A click in that space
+     also leaves the link closed.
+  7. Decrease the panel width until the URL wraps.
+     Result: All parts of the URL keep the underline and the link color.
+
 ### 6.3 Drawing
 
 You can run the standalone gallery before full panel integration:
@@ -691,6 +730,24 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: all tests pass, including all five state words, drop order at 476,
      380, and 300 points, contrast ratios in both themes, keyboard order, ten
      steps scroll, and zero idle layout rebuilds or repaint requests.
+- **CV-128** Open a Conversation panel on the home. Ask the agent to
+  `Make a list. Put Fruit and Bread at the top level. Put Apples under
+  Fruit and Pears under Apples. After a blank line put Lemons at the
+  same level as Apples. Add a numbered list with a checked task inside
+  the first item. End with a sentence outside the lists.`
+  In **Terminal**, check that each inner marker is at least two spaces
+  to the right of its parent. In **Conversation**, check that Fruit and
+  Bread start at the same column. Apples starts to the right of Fruit.
+  Pears starts to the right of Apples. Lemons lines up with Apples.
+  The checked task is under the first numbered item. The last sentence
+  is outside the list. Use **Find** for
+  `Pears` and copy the item text. Check the match and the clipboard.
+  Narrow the panel. A wrapped row stays in its item. In a separate
+  reply, put `## Next` on a line directly after `1. Pack`. Indent a
+  new Fruit, Apples and Bread list below the heading. Fruit and
+  Bread must start a new outer list. Only Apples sits inside Fruit.
+  The heading text may stay with Pack. Repeat on the paired away
+  panel. Do the check with Claude Code and Codex.
 - **CV-82** Open the conversation gallery at view width 936 points in dark and
   light themes and scroll to the emphasis block. Result: emphasised prose words,
   bold emphasised words, emphasised links, and emphasised words in headings,
@@ -1545,6 +1602,31 @@ board for the run before and the run after.
   terminal mirror as before.
 - **CV-63** Send three lines from the composer of the away device. Result: the
   agent gets the same paste as in `CV-31`.
+- **CV-136** Use a headless home and an away device with **Full access** on
+  the isolated desktop. Use the same candidate on both sides.
+
+  1. Open a mirrored agent panel in **Conversation** at a width of 936 pt.
+     Result: the panel shows the conversation.
+  2. Ask the agent to write a test file in a folder that needs permission.
+     Use a synthetic command prompt from `CV-39f` for an offline check.
+     Result: the panel highlights **Terminal** and shows the prompt.
+     The notice says that the agent needs approval and where to answer.
+     The panel does not show **Starting…**.
+  3. Put the pointer on each view tab in turn.
+     Result: each tooltip explains why the panel shows the terminal.
+  4. Click **Conversation**.
+     Result: the prompt stays open. The agent gets no answer.
+  5. Decrease the panel width to 380 pt.
+     Result: a shorter notice fits between the tabs and the tools.
+     If no notice fits, both tooltips still give the full explanation.
+  6. Use the key for **No** in the terminal.
+     Result: the prompt closes and the notice goes away.
+     The panel shows **Conversation** again.
+  7. Repeat the check with **Terminal** selected before you answer.
+     Result: the panel stays in **Terminal** after the answer.
+  8. Connect with **View & approve** and repeat steps 1 to 3.
+     Result: the notice explains that terminal input needs **Full access**.
+     A key in the terminal sends no answer.
 - **CV-96** Open a long synthetic conversation (600 turns, well above the first
   page) in four setups: a local panel and a synced away mirror panel, each with
   an idle agent and with an agent that keeps producing output. In each setup,

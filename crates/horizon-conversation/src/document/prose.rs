@@ -1,9 +1,12 @@
 //! Conversion of person and agent [`RawParagraph`] sequences into Horizon
 //! Markdown and bounded [`Node`]s.
 
-use std::collections::HashSet;
+mod prompt_links;
 
-use crate::embeds::{self, SentFileSegment, SentFileSpan};
+use std::collections::HashSet;
+use std::ops::Range;
+
+use crate::embeds::{self, SentFileSpan};
 use crate::markdown::parse::{allowed_https_link, truncate_utf8};
 use crate::markdown::{self, write};
 use crate::model::{AgentKind, AssetRef, CodeToken, DocumentLimits, Inline, InlineStyle, Node};
@@ -13,9 +16,7 @@ use crate::reader::{RawInlineRun, RawParagraph};
 use super::table::format_table_paragraph;
 use super::trim_embeds_recursive;
 
-/// Convert a person turn's paragraphs into plain escaped [`Node`]s, preserving
-/// line breaks and preventing any Markdown structure injection, and append any
-/// embeds discovered from explicit attachment markers or sent-file markers.
+/// Keep person text literal, with explicit prompt links and file markers.
 #[must_use]
 pub(crate) fn person_nodes(agent: AgentKind, paragraphs: &[RawParagraph], max_embeds: usize) -> Vec<Node> {
     let embed_limit = max_embeds.min(DocumentLimits::MAX_EMBEDS_PER_BLOCK);
@@ -27,41 +28,41 @@ pub(crate) fn person_nodes(agent: AgentKind, paragraphs: &[RawParagraph], max_em
 
     for para in paragraphs.iter().take(DocumentLimits::MAX_NODES_PER_CONTAINER) {
         let has_sent_marker = embed_limit > emitted_embeds
+            && para.text.contains('[')
+            && para.text.contains('(')
             && para.text.split('\n').any(|line| {
-                embeds::split_sent_file_markers_in_line(line, embed_limit - emitted_embeds)
+                embeds::split_sent_file_spans_in_line(line, embed_limit - emitted_embeds)
                     .iter()
-                    .any(|seg| matches!(seg, SentFileSegment::Embed(_)))
+                    .any(|seg| matches!(seg, SentFileSpan::Embed { .. }))
             });
 
         if !has_sent_marker {
-            if !remaining_raw_text.is_empty() {
-                remaining_raw_text.push('\n');
-            }
-            remaining_raw_text.push_str(&para.text);
-            let escaped = markdown::escape(&para.text);
-            if !escaped.is_empty() {
-                md_blocks.push(escaped);
-            }
+            push_person_text(
+                para,
+                0..para.text.len(),
+                &mut remaining_raw_text,
+                &mut md_blocks,
+                &mut nodes,
+            );
             continue;
         }
 
-        flush_md_blocks(&mut md_blocks, &mut nodes);
-        let mut pending_lines: Vec<String> = Vec::new();
+        // A file splits one paragraph. Keep the original byte offsets on both sides.
+        let mut pending: Option<Range<usize>> = None;
+        let mut line_start = 0;
         for line in para.text.split('\n').take(DocumentLimits::MAX_NODES_PER_CONTAINER) {
             let budget = embed_limit.saturating_sub(emitted_embeds);
-            let segments = embeds::split_sent_file_markers_in_line(line, budget);
-            let line_has_embed = segments.iter().any(|seg| matches!(seg, SentFileSegment::Embed(_)));
-            if !line_has_embed {
-                pending_lines.push(line.to_owned());
-                continue;
-            }
-            for seg in segments {
+            for seg in embeds::split_sent_file_spans_in_line(line, budget) {
                 match seg {
-                    SentFileSegment::Prose(prose) => {
-                        pending_lines.push(prose.to_owned());
+                    SentFileSpan::Prose(range) => {
+                        let start = line_start + range.start;
+                        pending.get_or_insert(start..start).end = line_start + range.end;
                     }
-                    SentFileSegment::Embed(embed) => {
-                        flush_person_lines(&mut pending_lines, &mut remaining_raw_text, &mut nodes);
+                    SentFileSpan::Embed { embed, .. } => {
+                        if let Some(range) = pending.take() {
+                            push_person_text(para, range, &mut remaining_raw_text, &mut md_blocks, &mut nodes);
+                        }
+                        flush_md_blocks(&mut md_blocks, &mut nodes);
                         if emitted_embeds < embed_limit && nodes.len() < DocumentLimits::MAX_NODES_PER_CONTAINER {
                             seen_assets.insert(embed.asset.as_str().to_owned());
                             nodes.push(Node::Embed(embed));
@@ -70,8 +71,11 @@ pub(crate) fn person_nodes(agent: AgentKind, paragraphs: &[RawParagraph], max_em
                     }
                 }
             }
+            line_start += line.len() + 1;
         }
-        flush_person_lines(&mut pending_lines, &mut remaining_raw_text, &mut nodes);
+        if let Some(range) = pending {
+            push_person_text(para, range, &mut remaining_raw_text, &mut md_blocks, &mut nodes);
+        }
     }
 
     flush_md_blocks(&mut md_blocks, &mut nodes);
@@ -91,25 +95,34 @@ pub(crate) fn person_nodes(agent: AgentKind, paragraphs: &[RawParagraph], max_em
     nodes
 }
 
-fn flush_person_lines(pending_lines: &mut Vec<String>, remaining_raw_text: &mut String, nodes: &mut Vec<Node>) {
-    if pending_lines.is_empty() {
-        return;
-    }
-    let joined = pending_lines.join("\n");
-    pending_lines.clear();
+fn push_person_text(
+    para: &RawParagraph,
+    range: Range<usize>,
+    remaining_raw_text: &mut String,
+    md_blocks: &mut Vec<String>,
+    nodes: &mut Vec<Node>,
+) {
+    let text = &para.text[range.clone()];
     if !remaining_raw_text.is_empty() {
         remaining_raw_text.push('\n');
     }
-    remaining_raw_text.push_str(&joined);
-    let escaped = markdown::escape(&joined);
-    if !escaped.is_empty() && nodes.len() < DocumentLimits::MAX_NODES_PER_CONTAINER {
-        let remaining = DocumentLimits::MAX_NODES_PER_CONTAINER.saturating_sub(nodes.len());
-        nodes.extend(
-            markdown::to_nodes(&escaped, &DocumentLimits)
-                .into_iter()
-                .take(remaining),
-        );
+    remaining_raw_text.push_str(text);
+    let escaped = markdown::escape(text);
+    if escaped.is_empty() {
+        return;
     }
+    if !para.has_links() {
+        md_blocks.push(escaped);
+        return;
+    }
+    flush_md_blocks(md_blocks, nodes);
+    let remaining = DocumentLimits::MAX_NODES_PER_CONTAINER.saturating_sub(nodes.len());
+    if remaining == 0 {
+        return;
+    }
+    let mut parsed = markdown::to_nodes(&escaped, &DocumentLimits);
+    prompt_links::apply(para, range, &mut parsed);
+    nodes.extend(parsed.into_iter().take(remaining));
 }
 
 fn flush_md_blocks(md_blocks: &mut Vec<String>, nodes: &mut Vec<Node>) {
@@ -352,7 +365,7 @@ fn append_prose_with_sent_file_markers(para: &RawParagraph, nodes: &mut Vec<Node
     let mut line_start = 0usize;
     for raw_line in para.text.split('\n').take(DocumentLimits::MAX_NODES_PER_CONTAINER) {
         let line_end = line_start + raw_line.len();
-        classified.push(classify_line(raw_line, line_start, line_end));
+        classified.push(classify_line(para, raw_line, line_start, line_end));
         line_start = line_end + 1;
     }
 
@@ -379,7 +392,7 @@ fn append_prose_with_sent_file_markers(para: &RawParagraph, nodes: &mut Vec<Node
                 while idx < classified.len() && matches!(classified[idx], ClassifiedLine::ListItem { .. }) {
                     idx += 1;
                 }
-                let list_md = format_list_slice(para, &classified[start..idx], 0);
+                let list_md = list_markdown(para, &mut classified[start..idx]);
                 if !list_md.is_empty() {
                     sections.push(list_md);
                     flush_md_blocks_bounded(&mut sections, nodes, budget.block, budget.doc);
@@ -502,7 +515,7 @@ fn format_prose_range(para: &RawParagraph, body_start: usize) -> String {
     let mut line_start = body_start;
     for raw_line in body.split('\n').take(DocumentLimits::MAX_NODES_PER_CONTAINER) {
         let line_end = line_start + raw_line.len();
-        classified.push(classify_line(raw_line, line_start, line_end));
+        classified.push(classify_line(para, raw_line, line_start, line_end));
         line_start = line_end + 1;
     }
 
@@ -535,7 +548,7 @@ fn format_prose_range(para: &RawParagraph, body_start: usize) -> String {
                 while idx < classified.len() && matches!(classified[idx], ClassifiedLine::ListItem { .. }) {
                     idx += 1;
                 }
-                let list_md = format_list_slice(para, &classified[start..idx], 0);
+                let list_md = list_markdown(para, &mut classified[start..idx]);
                 if !list_md.is_empty() {
                     sections.push(list_md);
                 }
@@ -546,30 +559,53 @@ fn format_prose_range(para: &RawParagraph, body_start: usize) -> String {
     sections.join("\n\n")
 }
 
-fn format_list_slice(para: &RawParagraph, lines: &[ClassifiedLine], depth: usize) -> String {
-    if lines.is_empty() {
-        return String::new();
+/// Convert observed marker columns to consecutive levels. A partial dedent
+/// returns to the nearest shallower column. Repeating that position stays at
+/// the same level. At the depth bound keep further items as siblings.
+fn list_markdown(para: &RawParagraph, lines: &mut [ClassifiedLine]) -> String {
+    let mut columns = [0; DocumentLimits::MAX_NESTING_DEPTH];
+    let mut level = 0;
+    let mut previous = None;
+    for line in &mut *lines {
+        let ClassifiedLine::ListItem { indent, .. } = line else {
+            continue;
+        };
+        let column = *indent;
+        if previous.is_none() || column < columns[0] {
+            level = 0;
+            columns[0] = column;
+        } else if previous.is_some_and(|last| column >= last + 2) && level + 1 < columns.len() {
+            level += 1;
+            columns[level] = column;
+        } else {
+            while level > 0 && column < columns[level] {
+                level -= 1;
+            }
+        }
+        *indent = level;
+        previous = Some(column);
     }
-    let min_indent = lines
-        .iter()
-        .filter_map(|line| match line {
-            ClassifiedLine::ListItem { indent, .. } => Some(*indent),
-            ClassifiedLine::Plain { .. } => None,
-        })
-        .min()
-        .unwrap_or(0);
+    format_list_slice(para, lines)
+}
 
+fn format_list_slice(para: &RawParagraph, lines: &[ClassifiedLine]) -> String {
     let mut groups: Vec<String> = Vec::new();
     let mut idx = 0usize;
 
     while idx < lines.len() {
-        let ClassifiedLine::ListItem { kind: group_kind, .. } = lines[idx] else {
+        let ClassifiedLine::ListItem {
+            indent: level,
+            kind: group_kind,
+            ..
+        } = lines[idx]
+        else {
             idx += 1;
             continue;
         };
 
         let mut bullet_items: Vec<String> = Vec::new();
         let mut ordered_items: Vec<String> = Vec::new();
+        let mut boundary_numbers = Vec::new();
         let mut task_items: Vec<(bool, String)> = Vec::new();
         let ordered_start = match group_kind {
             ListKind::Ordered(n) => n,
@@ -587,7 +623,7 @@ fn format_list_slice(para: &RawParagraph, lines: &[ClassifiedLine], depth: usize
             else {
                 break;
             };
-            if indent != min_indent || !same_list_family(group_kind, kind) {
+            if indent != level || !same_list_family(group_kind, kind) {
                 break;
             }
 
@@ -603,32 +639,43 @@ fn format_list_slice(para: &RawParagraph, lines: &[ClassifiedLine], depth: usize
                 else {
                     break;
                 };
-                if next_indent > min_indent {
+                if next_indent > level {
                     idx += 1;
                 } else {
                     break;
                 }
             }
 
-            if child_start < idx && depth + 1 < DocumentLimits::MAX_NESTING_DEPTH {
-                let child_md = format_list_slice(para, &lines[child_start..idx], depth + 1);
+            if child_start < idx {
+                let child_md = format_list_slice(para, &lines[child_start..idx]);
                 if !child_md.is_empty() {
                     if !item_md.is_empty() {
-                        item_md.push('\n');
+                        item_md.push_str("\n\n");
                     }
                     item_md.push_str(&child_md);
                 }
             }
 
-            match group_kind {
+            match kind {
                 ListKind::Bullet => bullet_items.push(item_md),
-                ListKind::Ordered(_) => ordered_items.push(item_md),
+                ListKind::Ordered(number) => {
+                    // Collapsed items can start separate numbered lists at one level.
+                    if level + 1 == DocumentLimits::MAX_NESTING_DEPTH {
+                        boundary_numbers.push(number);
+                    }
+                    ordered_items.push(item_md);
+                }
                 ListKind::Task => task_items.push((checked.unwrap_or(false), item_md)),
             }
         }
 
         let group_md = match group_kind {
             ListKind::Bullet => write::bullet_list(&bullet_items),
+            ListKind::Ordered(_) if !boundary_numbers.is_empty() => write::numbered_items(
+                boundary_numbers
+                    .into_iter()
+                    .zip(ordered_items.iter().map(String::as_str)),
+            ),
             ListKind::Ordered(_) => write::ordered_list(ordered_start, &ordered_items),
             ListKind::Task => write::task_list(&task_items),
         };
@@ -649,30 +696,28 @@ fn same_list_family(a: ListKind, b: ListKind) -> bool {
     )
 }
 
-fn classify_line(raw_line: &str, line_start: usize, line_end: usize) -> ClassifiedLine {
-    let indent = raw_line.bytes().take_while(|&b| b == b' ').count();
-    let trimmed = &raw_line[indent..];
-
-    for prefix in ["- ", "• ", "◦ "] {
-        if let Some(after_bullet) = trimmed.strip_prefix(prefix) {
-            let after_offset = line_start + indent + prefix.len();
-            if let Some((checked, task_prefix_len)) = strip_task_marker(after_bullet) {
-                return ClassifiedLine::ListItem {
-                    indent,
-                    kind: ListKind::Task,
-                    checked: Some(checked),
-                    body_start: after_offset + task_prefix_len,
-                    body_end: line_end,
-                };
-            }
-            return ClassifiedLine::ListItem {
-                indent,
-                kind: ListKind::Bullet,
-                checked: None,
-                body_start: after_offset,
-                body_end: line_end,
-            };
-        }
+fn classify_line(para: &RawParagraph, raw_line: &str, line_start: usize, line_end: usize) -> ClassifiedLine {
+    let padding = raw_line.bytes().take_while(|&b| b == b' ').count();
+    let trimmed = &raw_line[padding..];
+    let observed = para.list_indent(line_start);
+    let indent = padding + observed;
+    let after_marker = ["- ", "• ", "◦ "]
+        .into_iter()
+        .find_map(|prefix| trimmed.strip_prefix(prefix))
+        .or_else(|| (observed > 0 && trimmed.starts_with(['☑', '☐'])).then_some(trimmed));
+    if let Some(item) = after_marker {
+        let task = strip_task_marker(item);
+        return ClassifiedLine::ListItem {
+            indent,
+            kind: if task.is_some() {
+                ListKind::Task
+            } else {
+                ListKind::Bullet
+            },
+            checked: task.map(|(checked, _)| checked),
+            body_start: line_end - item.len() + task.map_or(0, |(_, width)| width),
+            body_end: line_end,
+        };
     }
 
     let digits_len = trimmed.bytes().take_while(u8::is_ascii_digit).count();
@@ -684,7 +729,7 @@ fn classify_line(raw_line: &str, line_start: usize, line_end: usize) -> Classifi
             indent,
             kind: ListKind::Ordered(number),
             checked: None,
-            body_start: line_start + indent + digits_len + 2,
+            body_start: line_start + padding + digits_len + 2,
             body_end: line_end,
         };
     }

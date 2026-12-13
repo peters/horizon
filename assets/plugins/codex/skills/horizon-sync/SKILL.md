@@ -53,10 +53,25 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   `conversation-v1` with **Terminal** one click away in the title bar. When
   either side disables the flag or runs an older build without
   `conversation-v1`, Device Sync falls back to the terminal mirror automatically.
+- **Lists inside a reply.** The home reads each list level in a reply
+  from Claude Code or Codex. The away panel shows the same levels.
+  To check a list, compare it with **Terminal** on the home. A separate
+  marker at least two spaces farther right starts an inner list.
+  A blank line can separate two items in the same list. A heading
+  or a separate line to the left of the item text ends that list
+  before the next indented group. A checked box under an item stays
+  checked. A wrapped row stays in its item.
 - **Conversation dividers.** A mirrored panel shows a centered divider after
   a clear. An older home, separate hub or client can leave the label as an
   italic agent paragraph. Update all three for the same divider and **Why**
   behavior on the home and the away device.
+- **An agent asks for approval.** When the home reports an open permission
+  prompt, the mirrored panel shows **Terminal**. Move the pointer to either
+  view tab for details. With **Full access**, read the prompt and answer in
+  the terminal. **View & approve** does not permit terminal input. The notice
+  has no approval controls. When the prompt closes, **Conversation** returns
+  unless you selected **Terminal**. An older home, hub or client can still
+  show **Starting…** during the prompt.
 - **Codex questions can wait.** On a local panel or an away desktop with
   **Full access**, a complete Codex question queue above the input box
   gives one card. You can still send a message. The countdown can go away

@@ -8,7 +8,17 @@
           {
             "Paragraph": [
               {
-                "text": "Reply concisely with: a sentence with bold, italic, inline tide_cm, and link tide guide (https://example.com/tides); a 2-item bullet list; a 12-item numbered list (1 to 12, 2-word tide pool items); a 2-column 2-row table of zones and depths; and a 4-line python code block with one 120-char line.",
+                "text": "Reply concisely with: a sentence with bold, italic, inline tide_cm, and link tide guide (",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "https://example.com/tides",
+                "style": 0,
+                "link": "https://example.com/tides"
+              },
+              {
+                "text": "); a 2-item bullet list; a 12-item numbered list (1 to 12, 2-word tide pool items); a 2-column 2-row table of zones and depths; and a 4-line python code block with one 120-char line.",
                 "style": 0,
                 "link": null
               }

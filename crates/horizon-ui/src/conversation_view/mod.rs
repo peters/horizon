@@ -68,6 +68,8 @@ mod image_cache_tests;
 #[cfg(test)]
 mod perf_tests;
 #[cfg(test)]
+mod person_link_selection_tests;
+#[cfg(test)]
 mod picture_placeholder_tests;
 #[cfg(test)]
 mod quiet_blocks_tests;

@@ -165,6 +165,21 @@ It has no dependency on the UI and does no I/O.
    task lists). A character from the terminal that has a meaning in Markdown
    is written with an escape. A property test proves that plain text in gives
    the same plain text out.
+
+   A submitted prompt can contain an OSC 8 link (`CONV-133`). The reader
+   applies the link after the Markdown step so the parser cannot change the
+   target. The full label must equal the target byte for byte, and the
+   target must pass the shared HTTPS check. A terminal style change inside
+   the label does not split the link. If the Markdown step changes the
+   text, the reader discards the link offsets for that paragraph. At the
+   inline limit, the rest of the text stays visible as plain text.
+
+   In a text-only person message, the selectable label includes the right
+   padding of the bubble. This lets a drag finish beyond the last glyph
+   without dropping a character. A link still requires a click on its
+   glyphs. The text keeps the same width for wrapping and Find. Run
+   `cargo nextest run -p horizon-ui -- person_link_selection_tests` to
+   check a drag, a click beside a link and a click on the last character.
 3. **One Markdown step makes typed blocks** with `pulldown-cmark`: paragraph,
    heading, list, quote, code, table and embed.
 4. **One step adds syntax token classes** to code, so each surface colors code
@@ -201,11 +216,14 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   `worked for` with an exact duration token (`<1s`, milliseconds, seconds,
   minutes and seconds, or hours). It also drops Agy heavy-rail blocks with
   `esc to dismiss` and Grok `╶╶ ` or `▾ ` lines. In Codex, submitted status is
-  decided once at the first row of the turn by the structure only a submitted
-  turn has (`› ` with `BOLD` and `DIM` and default foreground on a neutral or
-  default background across dark truecolor, light truecolor, 256-color, 16-color,
-  and `NO_COLOR=1`, never a `BOLD`-only live input box or a chromatic popup row),
-  including prompts whose first paragraph starts with a numbered list item. After
+  decided once at the first row of the turn, also for a numbered list.
+  The marker `› ` has `BOLD` and `DIM` on a neutral or default background.
+  Codex can set an explicit foreground instead of the terminal default.
+  Without this form, a submitted prompt can appear as code and lose its link.
+  Accept it only on a neutral RGB band. The marker and the start of the text
+  must have the same neutral RGB foreground. Both attributes must stop at
+  the start of the text. A live input box with only `BOLD` and a chromatic
+  popup row cannot start a turn. The link itself gives no evidence of submission. After
   that first row, the submitted turn runs in every color mode until the next row
   that starts something else (an agent marker row, a tool row, a chrome row, or
   the live input box); a blank row never ends a submitted person turn by itself,
@@ -519,6 +537,30 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   completely unstyled plain text across a terminal resize to a wider width with
   no padded prompt band, a narrow earlier turn uses the window maximum width
   (ordinary Horizon panels always carry ANSI styling and prompt bands).
+- **Lists inside a reply (`CONV-123`).** For Claude Code and Codex, first
+  apply the wrap rule above. Keep the column of each separate list marker
+  after the two spaces at the left of the reply. Count spaces only.
+  Store the column with the start of the row in the paragraph. This keeps
+  the text and the positions of links and styles unchanged.
+  The first marker sets the outer level. A move of at least two spaces
+  to the right opens one level, even when the marker changes from a
+  number to a bullet or a task. A blank row before an indented marker
+  keeps the list open if the last line was a list item.
+  A heading with one to six leading hashes or a hard prose row to
+  the left of the item text ends this relationship. The next indented
+  marker starts its own list. The reader keeps the existing prose
+  joining rule, so the heading can still appear as literal text in
+  the previous item. A continuation at the item text column can keep
+  the parent. A program can draw a task as `☑` or `☐` without a bullet.
+  Treat that box as a task only on an indented row after a list item.
+  A box alone stays text.
+  One space keeps the current level.
+  A move to the left returns to the nearest earlier column at or to the
+  left of the marker. A marker to the left of the first column sets a
+  new outer column. Each level keeps its column until the list leaves
+  that level. At `DocumentLimits::MAX_NESTING_DEPTH`, keep deeper items
+  in the last list. Preserve a new starting number there. A marker that
+  meets the wrap test stays text in the current item.
 - A syntax-colored code run can start at an indented line that has one code
   color and fewer than three uncolored words, for example `import math` with
   only `import` in color. Such a line is not code evidence by itself. When
@@ -1357,6 +1399,18 @@ the status line.
 - The limits of the terminal mirror apply: a bounded message size, a bounded
   rate and bounded text lengths. The sync contract gets a requirement for each
   new rule.
+- The conversation stream cannot show a permission card. When the home
+  reports an open prompt (`SYNC-165`), the panel shows the prompt in
+  **Terminal**. A notice explains why the panel changed views (`CONV-131`).
+  With **Full access**, it directs the person to answer in the terminal.
+  With **View & approve**, it explains the limit on terminal input.
+  If the full notice does not fit, use a shorter label when possible.
+  Both tab tooltips keep the explanation at every width.
+
+The notice does not change the chosen view. When the next document
+arrives, a panel in **Conversation** returns to the conversation.
+A person who chose **Terminal** stays in that view. An older home or hub
+that sends no approval flag gives the usual fallback.
 
 ### 6. The composer
 
@@ -2119,6 +2173,13 @@ A label at the byte limit wraps without truncation. The receiver tests
 in [Device Sync](device-sync.md#divider-on-a-mirrored-panel) check that the
 old request stays out of **Why** even if it is in the document.
 
+For `CONV-123`, run
+`cargo test -p horizon-conversation --test list_depth` and
+[CV-128](../testing/procedures/conversation-view.md). Check the same reply
+on the home and on the away device. The tests cover mixed marker types,
+links, wrapped text, a first marker farther to the right than the next,
+and the limits on depth and item count.
+
 For CONV-127, replay the Codex frames in
 [CV-132](../testing/procedures/conversation-view.md). Both desktops show
 one card. The last seconds can go away before the card goes away. A click
@@ -2130,6 +2191,15 @@ The incomplete group must keep its text and give no action.
 1. **Fixture tests.** The crate has recorded terminal text for each agent kind
    and the expected blocks for each file. The tests run in CI on Linux and
    macOS.
+   In `CV-138`, the submitted Codex prompt shows one link before and after
+   the reply. `explicit_rgb_prompt_keeps_the_link_only_after_submit` checks
+   the neutral RGB band and excludes the draft. A different label, a URL
+   without OSC 8 and a target that
+   fails the HTTPS check stay plain text
+   (`submitted_prompt_keeps_one_matching_https_link`,
+   `prompt_links_require_an_exact_visible_https_target`). The test
+   `the_inline_limit_leaves_the_rest_of_the_prompt_visible` checks the last
+   words of a prompt that has too many links.
    A code run keeps a first line that has one colored keyword before a blank
    line, in one pass and at each streamed update, and prose before a blank
    line stays outside the code block
@@ -2435,6 +2505,13 @@ In `sync_away_page_up_after_an_update_during_paint_loads_older_history`,
 a new revision arrives before the view finishes a frame. The next `PageUp`
 must continue toward older history without a restore. Use `CV-96` and
 `CV-116` for the checks in a real window.
+
+For `CONV-131`, run [CV-136](../testing/procedures/conversation-view.md#67-away-devices)
+on an isolated desktop. An open prompt selects **Terminal** until the
+answer. A fallback without the flag gives no approval notice
+(`mirrored_panel_names_an_open_approval_instead_of_a_start`).
+A narrow panel keeps the tools clear and both tooltips explain the
+prompt (`approval_notice_fits_the_space_between_tabs_and_tools`).
 
 A change to the crate, the renderer or the capability must keep each
 requirement that has the status Pass.

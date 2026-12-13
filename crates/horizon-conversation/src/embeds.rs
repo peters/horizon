@@ -494,7 +494,7 @@ pub fn split_sent_file_markers_in_line(line: &str, max_embeds: usize) -> Vec<Sen
         .collect()
 }
 
-fn split_sent_file_spans_in_line(line: &str, max_embeds: usize) -> Vec<SentFileSpan> {
+pub(crate) fn split_sent_file_spans_in_line(line: &str, max_embeds: usize) -> Vec<SentFileSpan> {
     if line.is_empty() {
         return Vec::new();
     }
