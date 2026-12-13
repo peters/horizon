@@ -141,6 +141,7 @@ pub(in crate::app) fn remote_fallback(snapshot: Option<&RemoteConversationSnapsh
         RemoteConversationStatus::Fallback(Reason::NoConversationForm) => {
             Some(ConversationFallback::NoConversationForm)
         }
+        RemoteConversationStatus::Fallback(Reason::AgentExited) => Some(ConversationFallback::AgentExited),
         RemoteConversationStatus::Fallback(Reason::NotAnAgent) => Some(ConversationFallback::NotAnAgent),
         RemoteConversationStatus::Fallback(Reason::Unavailable) if snapshot.approval_open => {
             Some(ConversationFallback::ApprovalOpen)
@@ -162,6 +163,7 @@ pub(in crate::app) const fn is_fallback_active(active_view: PanelView, fallback:
                 ConversationFallback::AlternateScreen
                     | ConversationFallback::NoConversationForm
                     | ConversationFallback::NotBuiltYet
+                    | ConversationFallback::AgentExited
                     | ConversationFallback::ApprovalOpen
             )
         )
@@ -367,8 +369,13 @@ pub(in crate::app) fn show_view_toggle(
     let term_hovered = term_response.hovered();
     let conv_clicked = interactive && conv_response.clicked();
     let term_clicked = interactive && term_response.clicked();
-    let fallback = fallback
-        .filter(|reason| active_view == PanelView::Conversation || *reason != ConversationFallback::ApprovalOpen);
+    let fallback = fallback.filter(|reason| {
+        active_view == PanelView::Conversation
+            || !matches!(
+                reason,
+                ConversationFallback::ApprovalOpen | ConversationFallback::AgentExited
+            )
+    });
     if conv_hovered {
         conv_response.on_hover_text(segment_tooltip(
             PanelView::Conversation,
@@ -407,6 +414,7 @@ pub(in crate::app) fn show_view_toggle(
 mod tests {
     use egui::{Pos2, Rect, Vec2};
     use horizon_core::PanelView;
+    use horizon_core::sync::{RemoteConversationSnapshot, RemoteConversationStatus, SyncConversationFallbackReason};
 
     use crate::app::panel_chrome::head::PanelHead;
     use crate::test_egui::DiscardTextures;
@@ -447,16 +455,8 @@ mod tests {
         assert!((GLOW_HEIGHT - 15.0).abs() <= f32::EPSILON);
     }
 
-    #[test]
-    fn mirrored_panel_names_an_open_approval_instead_of_a_start() {
-        use horizon_core::ConversationFallback;
-        use horizon_core::sync::{
-            RemoteConversationSnapshot, RemoteConversationStatus, SyncConversationFallbackReason,
-        };
-
-        use super::{fallback_inline_reason, remote_fallback};
-
-        let snapshot = |reason, approval_open| RemoteConversationSnapshot {
+    fn snapshot(reason: SyncConversationFallbackReason, approval_open: bool) -> RemoteConversationSnapshot {
+        RemoteConversationSnapshot {
             status: RemoteConversationStatus::Fallback(reason),
             stream_epoch: 1,
             needs_resync: false,
@@ -470,7 +470,14 @@ mod tests {
             full_generation: 0,
             approval_open,
             unobserved_since: None,
-        };
+        }
+    }
+
+    #[test]
+    fn mirrored_panel_names_an_open_approval_instead_of_a_start() {
+        use horizon_core::ConversationFallback;
+
+        use super::{fallback_inline_reason, remote_fallback};
 
         let approval = snapshot(SyncConversationFallbackReason::Unavailable, true);
         assert_eq!(
@@ -500,6 +507,52 @@ mod tests {
     }
 
     #[test]
+    fn mirrored_panel_names_only_confirmed_exits_as_ended() {
+        use super::{fallback_inline_reason, remote_fallback};
+
+        for approval_open in [false, true] {
+            let ended = snapshot(SyncConversationFallbackReason::AgentExited, approval_open);
+            let fallback = remote_fallback(Some(&ended));
+            for input_blocked in [false, true] {
+                assert_eq!(
+                    fallback_inline_reason(PanelView::Conversation, fallback, input_blocked),
+                    Some("· Ended")
+                );
+                assert_eq!(
+                    fallback_inline_reason(PanelView::Terminal, fallback, input_blocked),
+                    None
+                );
+                for tab in [PanelView::Conversation, PanelView::Terminal] {
+                    let tip = super::segment_tooltip(tab, fallback, None, input_blocked);
+                    assert!(tip.contains("agent ended"), "got {tip:?}");
+                    assert!(!tip.contains("starts"), "got {tip:?}");
+                }
+            }
+        }
+
+        for reason in [
+            SyncConversationFallbackReason::Unavailable,
+            SyncConversationFallbackReason::NotAnAgent,
+            SyncConversationFallbackReason::PanelClosed,
+            SyncConversationFallbackReason::NoConversationForm,
+            SyncConversationFallbackReason::AlternateScreen,
+        ] {
+            let other = snapshot(reason, false);
+            let fallback = remote_fallback(Some(&other));
+            assert_ne!(
+                fallback_inline_reason(PanelView::Conversation, fallback, false),
+                Some("· Ended")
+            );
+        }
+        let mut loading = snapshot(SyncConversationFallbackReason::AgentExited, false);
+        loading.status = RemoteConversationStatus::Loading;
+        assert_eq!(
+            fallback_inline_reason(PanelView::Conversation, remote_fallback(Some(&loading)), false),
+            Some("· Starting…")
+        );
+    }
+
+    #[test]
     fn fallback_highlights_terminal_tab_and_provides_visible_reason() {
         use horizon_core::ConversationFallback;
 
@@ -509,6 +562,7 @@ mod tests {
             (ConversationFallback::NoConversationForm, "No conversation yet"),
             (ConversationFallback::AlternateScreen, "Full-screen app"),
             (ConversationFallback::NotBuiltYet, "Starting"),
+            (ConversationFallback::AgentExited, "Ended"),
             (ConversationFallback::ApprovalOpen, "asks for an approval"),
         ] {
             assert!(is_fallback_active(PanelView::Conversation, Some(fb)));

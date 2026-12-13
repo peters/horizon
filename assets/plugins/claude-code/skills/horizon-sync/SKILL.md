@@ -93,6 +93,13 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   a `/clear`. An older home, separate hub or client can leave the label as an
   italic agent paragraph. Update all three for the same divider and **Why**
   behavior on the home and the away device.
+- **An agent ended.** When the home reports an exit, the mirrored panel
+  shows **Terminal · Ended** and keeps the transcript above
+  **This agent ended.** A draft stays editable, and Enter leaves it in the
+  field. Choose **Terminal** to hide the notice or **Conversation** to see
+  the draft again. A connection delay alone gives no exit notice. While the
+  panel waits for the conversation to return, type in the field to edit
+  the draft. Send it yourself once the conversation is live again.
 - **An agent asks for approval.** When the home reports an open permission
   prompt, the mirrored panel shows **Terminal**. Move the pointer to either
   view tab for details. With **Full access**, read the prompt and answer in

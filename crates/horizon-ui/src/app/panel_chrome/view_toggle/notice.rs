@@ -35,6 +35,7 @@ pub(super) const fn fallback_inline_reason(
         Some(ConversationFallback::AlternateScreen) => Some("· Full-screen app"),
         Some(ConversationFallback::NoConversationForm) => Some("· No conversation yet"),
         Some(ConversationFallback::NotBuiltYet) => Some("· Starting…"),
+        Some(ConversationFallback::AgentExited) => Some("· Ended"),
         Some(ConversationFallback::ApprovalOpen) => Some(approval_notice(input_blocked)),
         Some(ConversationFallback::NotAnAgent) | None => None,
     }
@@ -86,6 +87,9 @@ pub(in crate::app) fn segment_tooltip(
             Some(ConversationFallback::NotBuiltYet) => {
                 format!("Conversation view{key_suffix}. Showing terminal while conversation view starts.")
             }
+            Some(ConversationFallback::AgentExited) => {
+                format!("Conversation view{key_suffix}. Showing terminal because this agent ended.")
+            }
             _ => format!("Conversation view{key_suffix}"),
         },
         PanelView::Terminal => match fallback {
@@ -97,6 +101,9 @@ pub(in crate::app) fn segment_tooltip(
             }
             Some(ConversationFallback::NotBuiltYet) => {
                 format!("Terminal view{key_suffix}. Shown automatically while conversation view starts.")
+            }
+            Some(ConversationFallback::AgentExited) => {
+                format!("Terminal view{key_suffix}. Shown automatically because this agent ended.")
             }
             _ => format!("Terminal view{key_suffix}"),
         },

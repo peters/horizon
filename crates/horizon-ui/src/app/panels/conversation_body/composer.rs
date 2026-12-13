@@ -53,6 +53,7 @@ pub(super) struct ComposerShowInput<'a> {
     pub(super) agent_state: PanelAgentState,
     pub(super) composer_active: bool,
     pub(super) composer_enabled: bool,
+    pub(super) remote_fallback: Option<horizon_core::ConversationFallback>,
     pub(super) model_catalog: Option<&'a SyncAgentModelCatalog>,
     pub(super) model_in_use: Option<&'a AgentModelInUse>,
     pub(super) model_change: Option<&'a ModelChangeState>,
@@ -123,6 +124,7 @@ pub(super) fn show_conversation_composer(
         agent_state: input.agent_state.composer_agent_state(),
         slash_popup_allowed: input.agent_state.allows_slash_popup() && !model_change_pending,
         process_life: process_life_for_state(input.agent_state),
+        remote_fallback: input.remote_fallback,
         alternate_screen: input.agent_state == PanelAgentState::AlternateScreen,
         active: input.composer_active,
         placeholder: None,
@@ -181,7 +183,7 @@ pub(super) fn show_conversation_composer(
     }
 
     if (input.clicked_composer || input.preserve_composer_focus)
-        && input.composer_enabled
+        && (input.composer_enabled || composer_props.editing_local_draft())
         && !composer_output.has_focus
         && !composer_output.model_picker_active
     {

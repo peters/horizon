@@ -602,6 +602,8 @@ pub struct ComposerProps<'a> {
     pub slash_popup_allowed: bool,
     /// Observed lifecycle of the underlying agent program.
     pub process_life: horizon_core::AgentProcessLife,
+    /// Home fallback shown above the docked draft, if any.
+    pub remote_fallback: Option<horizon_core::ConversationFallback>,
     /// Whether a full-screen program is using the terminal's alternate screen buffer.
     pub alternate_screen: bool,
     /// Whether the conversation view is currently active and eligible for focus.
@@ -665,6 +667,7 @@ impl<'a> ComposerProps<'a> {
             agent_state: AgentState::Idle,
             slash_popup_allowed: true,
             process_life: horizon_core::AgentProcessLife::Alive,
+            remote_fallback: None,
             alternate_screen: false,
             active: true,
             placeholder: None,
@@ -685,6 +688,17 @@ impl<'a> ComposerProps<'a> {
             field_text: FieldText::DEFAULT,
             attachment_thumbs: &[],
         }
+    }
+
+    /// Only the kept field accepts text until the home supplies a new live conversation.
+    pub(crate) fn editing_local_draft(&self) -> bool {
+        use horizon_core::{AgentProcessLife, ConversationFallback};
+
+        matches!(
+            (self.process_life, self.remote_fallback),
+            (AgentProcessLife::Ended, Some(ConversationFallback::AgentExited))
+                | (AgentProcessLife::NotStarted, Some(ConversationFallback::NotBuiltYet))
+        )
     }
 
     /// Whether a permission card or a question card is open.
@@ -766,7 +780,8 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
     let frame_layout = resolve_show_frame_layout(ui, state, props, enabled);
     state.card_owned_body = frame_layout.card_owns_body;
 
-    if enabled && props.active && state.wants_initial_focus && !state.model_picker.is_open() {
+    let field_enabled = enabled || props.editing_local_draft();
+    if field_enabled && props.active && state.wants_initial_focus && !state.model_picker.is_open() {
         ui.memory_mut(|mem| mem.request_focus(text_edit_id));
         lock_composer_focus(ui, text_edit_id);
         state.wants_initial_focus = false;

@@ -31,7 +31,8 @@ pub(in crate::app) use super::conversation_attachment_stager::ComposerAttachment
 #[cfg(test)]
 pub(in crate::app) use super::conversation_attachment_stager::stage_ready_attachment;
 use super::panels::conversation_body::{
-    current_conversation_doc, live_panel_agent_state_from_board, queued_questions_are_current,
+    current_conversation_doc, current_conversation_input, live_panel_agent_state_from_board,
+    queued_questions_are_current,
 };
 
 const QUEUED: PanelAgentState = PanelAgentState::QuestionOpen(QuestionCardForm::Queued);
@@ -295,7 +296,7 @@ impl HorizonApp {
         agent_state: PanelAgentState,
         now: Instant,
     ) {
-        let Some((kind, bracketed_paste, current_doc, input_field)) = self.board.panel(panel_id).and_then(|panel| {
+        let Some((kind, bracketed_paste, input, input_field)) = self.board.panel(panel_id).and_then(|panel| {
             let kind = panel.kind.conversation_agent_kind()?;
             let bp = panel
                 .terminal()
@@ -303,13 +304,16 @@ impl HorizonApp {
             Some((
                 kind,
                 bp,
-                current_conversation_doc(panel, &self.sync, panel_id),
+                current_conversation_input(panel, &self.sync, panel_id),
                 panel.conversation().input_field().clone(),
             ))
         }) else {
             return;
         };
 
+        // The home can publish a fallback after paint but before the terminal grid refreshes.
+        let agent_state = input.inactive.unwrap_or(agent_state);
+        let current_doc = input.document;
         let clearing_stopped = self
             .stop_prompt_recoveries
             .get(&panel_id)
