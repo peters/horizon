@@ -1,0 +1,141 @@
+//! A fitting transcript needs an explicit upward gesture to load older messages.
+
+use egui::{Context, Event, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, RawInput, Rect, TouchPhase, Vec2};
+use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, ConversationDocumentBuilder, Node};
+
+use crate::test_egui::DiscardTextures as _;
+
+use super::anchor_tests::find_text_rect;
+use super::{ConversationView, ConversationViewOptions, ConversationViewOutput, HistoryExtentInput};
+
+struct FittingPanel {
+    ctx: Context,
+    view: ConversationView,
+    doc: ConversationDocument,
+    code: Rect,
+    options: ConversationViewOptions,
+}
+
+impl FittingPanel {
+    fn new() -> Self {
+        let ctx = Context::default();
+        ctx.global_style_mut(|style| style.always_scroll_the_only_direction = true);
+        let mut builder = ConversationDocumentBuilder::new(1).has_conversation_form(true);
+        builder
+            .push_block(Block {
+                id: BlockId::new(20),
+                body: BlockBody::Agent(vec![Node::Code {
+                    language: None,
+                    text: "wide column ".repeat(24),
+                    tokens: Vec::new(),
+                }]),
+            })
+            .expect("code block");
+        let mut panel = Self {
+            ctx,
+            view: ConversationView::new(117),
+            doc: builder.build(),
+            code: Rect::NOTHING,
+            options: ConversationViewOptions {
+                history_paging_supported: true,
+                history: HistoryExtentInput {
+                    loaded_rows: 10,
+                    unloaded_older_rows: 1,
+                    has_more_above: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        };
+        for _ in 0..4 {
+            let frame = panel.step(Vec::new());
+            assert!(frame.is_at_bottom && !frame.request_older_history);
+        }
+        let layout = panel.view.last_layout();
+        assert!(layout.loading_row_rect.is_some() && layout.actual_content_height < layout.scroll_rect.height());
+        panel
+    }
+
+    fn step(&mut self, events: Vec<Event>) -> ConversationViewOutput {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(620.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let mut frame = ConversationViewOutput::default();
+        let output = self
+            .ctx
+            .run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    frame = self.view.show(ui, &self.doc, self.options);
+                });
+            })
+            .discard_textures();
+        self.code = find_text_rect(&output.shapes, "wide column").expect("visible code");
+        frame
+    }
+
+    fn wheel(&mut self, point: Pos2, delta: Vec2) -> ConversationViewOutput {
+        self.step(vec![
+            Event::PointerMoved(point),
+            Event::MouseWheel {
+                source: MouseWheelSource::Trackpad,
+                unit: MouseWheelUnit::Point,
+                delta,
+                phase: TouchPhase::Move,
+                modifiers: Modifiers::NONE,
+            },
+        ])
+    }
+}
+
+#[test]
+fn nested_and_sideways_scroll_do_not_request_a_fitting_page() {
+    let mut panel = FittingPanel::new();
+    let code = panel.code.intersect(panel.view.last_scroll_rect()).center();
+    let outside = panel.view.last_scroll_rect().center();
+    for delta in [Vec2::new(-6.0, 2.0), Vec2::new(0.0, -4.0)] {
+        let frame = panel.wheel(outside, delta);
+        assert!(frame.is_at_bottom && !frame.request_older_history);
+    }
+    let initial = panel.code.left();
+    let across = panel.wheel(code, Vec2::new(-6.0, 0.0));
+    assert!(across.is_at_bottom && !across.request_older_history);
+    panel.step(Vec::new());
+    let shifted = panel.code.left();
+    assert!(shifted < initial);
+    let nested = panel.wheel(code, Vec2::new(0.0, 4.0));
+    assert!(nested.is_at_bottom && !nested.request_older_history);
+    panel.step(Vec::new());
+    assert!(panel.code.left() > shifted);
+    let frame = panel.wheel(outside, Vec2::new(0.0, 4.0));
+    assert!(!frame.is_at_bottom && frame.request_older_history);
+}
+
+#[test]
+fn one_upward_scroll_waits_for_the_page_but_an_explicit_jump_ends_the_wait() {
+    for instant in [false, true] {
+        let mut panel = FittingPanel::new();
+        let point = panel.view.last_scroll_rect().center();
+        let frame = panel.wheel(point, Vec2::new(0.0, 4.0));
+        assert!(!frame.is_at_bottom && frame.request_older_history);
+        panel.options.history.loading_older = true;
+        for _ in 0..5 {
+            let waiting = panel.step(Vec::new());
+            assert!(!waiting.is_at_bottom && !waiting.request_older_history);
+        }
+        if instant {
+            panel.view.jump_to_latest();
+        } else {
+            panel.view.animate_to_latest();
+        }
+        for _ in 0..20 {
+            let jumping = panel.step(Vec::new());
+            assert!(!jumping.request_older_history);
+        }
+        assert!(panel.view.is_following_tail());
+        panel.options.history.loading_older = false;
+        let idle = panel.step(Vec::new());
+        assert!(idle.is_at_bottom && !idle.request_older_history);
+    }
+}

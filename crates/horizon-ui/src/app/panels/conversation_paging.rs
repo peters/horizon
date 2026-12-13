@@ -239,7 +239,10 @@ fn drive_remote_conversation_paging(
         return;
     }
     if output.is_at_bottom {
-        if !hold_older_pages && sub.release_older_conversation_pages(node_id, remote_panel_id) {
+        if !hold_older_pages
+            && !keep_short_remote_history(&snap, render_doc, output)
+            && sub.release_older_conversation_pages(node_id, remote_panel_id)
+        {
             view.paging_state_mut().last_prefetch_attempt = None;
         }
         return;
@@ -248,6 +251,23 @@ fn drive_remote_conversation_paging(
         return;
     }
     request_older_remote_page(remote, &snap, view, render_doc);
+}
+
+/// A complete short transcript follows the live tail even when no one scrolled back down.
+/// Releasing its visible prefix here would remove it on the very frame that loaded it.
+fn keep_short_remote_history(
+    snap: &RemoteConversationSnapshot,
+    render_doc: &ConversationDocument,
+    output: &ConversationViewOutput,
+) -> bool {
+    let (Some(first), Some(current)) = (output.fitted_start_line, snap.history_document.as_deref()) else {
+        return false;
+    };
+    if snap.has_more_above || snap.loading_older || snap.history_hole_line().is_some() {
+        return false;
+    }
+    // A replacement that arrived during paint needs its own layout before we release it.
+    !std::ptr::eq(current, render_doc) || snap.tail_first_line().is_some_and(|live| first < live)
 }
 
 /// Ask the home for the next older page, one time for each loaded state.
