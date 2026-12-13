@@ -1420,9 +1420,10 @@ terminal output.
 
 - Counts above 200 in a single block.
 - Matches across a line break.
-- Matches in scrollback history that is not loaded (a local panel shows "Older
-  messages are not searched" when older history is unloaded or has gaps; a
-  remote panel does not show that statement).
+- Matches in history outside the loaded document. Local and mirror panels
+  show "Older messages are not searched" when the history has unloaded
+  older pages or a gap, subject to space in the bar. A mirror uses the
+  receiver's history state. An older peer can omit the history extent.
 
 ### Stated behaviour changes
 

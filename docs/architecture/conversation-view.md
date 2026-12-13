@@ -784,6 +784,15 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
   calls. It writes nothing to the source, the conversation worker or the
   paging state. At the live bottom, the view keeps older pages while the
   find bar is open with a non-empty query.
+  On a mirror panel, Find uses the history extent and gap state of the
+  same snapshot as the loaded pages. It reports unsearched messages if
+  the home reports more history above or a gap separates the pages from
+  the live tail. Reaching the oldest page resolves only the first condition.
+  Find and reading position recovery use the missing line that the receiver
+  records when it composes the pages. A home can send an ordinary divider
+  with the same text as the gap notice. That divider leaves the loaded
+  range intact. If the panel head has already selected the live tail,
+  Find uses its extent until the view selects a new document.
 - **Bounded memory and top reachability (I5).** `release_outside(keep_range)`
   and `enforce_history_window(keep_range, max_older_pages)` release far older
   pages through `PagedDocument::enforce_window`. The live tail is never
@@ -2718,6 +2727,16 @@ and
 `app::panels::conversation_find_tests::table_pan::find_does_not_pan_table_when_match_is_already_in_view`
 prove it for a pan to the right, a pan back to the left and no pan, and
 `CV-92` proves it in the real window.
+
+For Find on a mirror panel, `CV-92` and
+`sync_find_includes_loaded_older_pages_and_hides_the_notice_at_the_start`
+check that the first turn enters the count when its page arrives.
+`sync_find_reports_a_gap_even_after_the_oldest_page_arrives` checks that
+the notice stays when the page limit leaves a gap.
+`sync_find_uses_the_extent_of_the_prepared_live_tail` covers a new tail
+that arrives between panel head preparation and body paint.
+`sync_history_divider_from_home_with_the_gap_label_is_not_a_gap` checks
+that a divider with the same label leaves contiguous history intact.
 
 For divider labels, `divider_label_is_searchable_text_of_the_agent` and
 `app::panels::conversation_find_tests::divider` check the count and highlights.

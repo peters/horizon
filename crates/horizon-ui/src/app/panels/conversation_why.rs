@@ -30,6 +30,7 @@ pub(super) struct PreparedLocalView {
 /// Remote conversation snapshot fields reused between Goal-row preparation and body paint.
 pub(super) struct PreparedRemoteDoc {
     pub doc: Arc<ConversationDocument>,
+    pub tail_omits_older: bool,
     pub stream_epoch: u64,
     pub full_generation: u64,
     pub unobserved_since: Option<Instant>,
@@ -126,6 +127,7 @@ impl HorizonApp {
                 .and_then(|snap| match snap.status {
                     RemoteConversationStatus::Document(doc) => Some(PreparedRemoteDoc {
                         doc,
+                        tail_omits_older: snap.has_more_above || snap.history_document.is_some(),
                         stream_epoch: snap.stream_epoch,
                         full_generation: snap.full_generation,
                         unobserved_since: snap.unobserved_since,

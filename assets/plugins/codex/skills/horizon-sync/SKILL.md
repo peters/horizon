@@ -67,6 +67,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   panels keep the original messages and the time summary. The same
   words in a normal prompt or reply stay visible. An older home can
   still include the recap in a reply.
+- **Find on a mirror panel.** Find searches the loaded conversation.
+  Scroll up to load older messages. The bar can show **Older messages
+  are not searched** or **Older not searched**. The notice stays if
+  there is a gap between loaded pages and newer messages. A narrow
+  bar can hide the notice. Older devices can omit history information.
 - **Lists inside a reply.** The home reads each list level in a reply
   from Claude Code or Codex. The away panel shows the same levels.
   To check a list, compare it with **Terminal** on the home. A separate
