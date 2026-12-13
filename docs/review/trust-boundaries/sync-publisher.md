@@ -618,6 +618,13 @@ home`) only when `features.conversation_view` is enabled.
   `CONVERSATION_MAX_LOCK_CELLS` bounds as local conversation views), and runs
   all parsing on one lazily started `ConversationWorker` thread. Unsubscribing
   the last away device cancels the panel and shuts down the worker.
+- **Leading rows of a cut snapshot (`CONV-126`).** The home runs the same
+  reader as the local panel. Unproved leading rows produce no reply or
+  sent-file reference. A full update or delta removes any stale attribution
+  in the live document. Older homes can still send it. A status alone has
+  no block line for a history request. The away panel can show Terminal
+  and can request history once a block supplies a line. No row count or
+  status substitutes for a block line.
 - **Per-subscriber bounds, fairness, and rate limit.** Before allocating panel
   or subscriber state, `ConversationPublisher` enforces
   `MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER` (`64`) and

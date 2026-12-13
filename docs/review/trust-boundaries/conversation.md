@@ -54,6 +54,18 @@ workstation. The receiver examines the block again.
   starts at a non-continuation row.
   Input above a limit is cut. The reader does not panic, does not loop without
   an end and does not allocate in proportion to input above a limit.
+- **Clipped leading rows (`CONV-126`).** The physical row positions in a
+  bounded copy and the cut points of the parser and pages establish whether
+  earlier rows were omitted. A logical line number alone proves no such
+  cut. The worker marks the copies after it releases the lock and reads
+  zero extra cells. A changed start invalidates incremental reuse even when
+  all row hashes match. Before conversion, hold back only leading
+  `PreMarker` blocks at a known cut. Untrusted text cannot become a
+  continued reply merely because an earlier build displayed it as code.
+  The builder must have seen a reply marker and matching lines of the same
+  stream. Prompt bands, explicit later blocks and true starts retain their
+  usual rules. A gap, a clear or a limit can prevent recovery. The terminal
+  still owns its retained rows.
 - **No I/O.** The crate opens no file, starts no process and makes no network
   request. It has no dependency on the UI.
 - **Text stays text.** A character of the terminal that has a meaning in

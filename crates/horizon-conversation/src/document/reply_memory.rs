@@ -194,6 +194,7 @@ impl ReplyMemory {
         continued: Option<OpenReply>,
         window_base: u64,
         slice: &[TerminalLine],
+        reply_marker: Option<u64>,
     ) {
         let cut = continued.map(|open| {
             let end_line = doc.blocks.get(1).map(|block| block.id.line());
@@ -213,7 +214,7 @@ impl ReplyMemory {
             .last()
             .filter(|block| doc.has_conversation_form && matches!(block.body, BlockBody::Agent(_)))
             .map(|block| block.id.line())
-            .filter(|&line| line >= window_base)
+            .filter(|&line| line >= window_base && Some(line) == reply_marker)
             .map(|line| ReplyTrack::scan(line, None, window_base, slice, None));
     }
 }

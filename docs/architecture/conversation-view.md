@@ -117,6 +117,16 @@ It has no dependency on the UI and does no I/O.
    that has one marker at its start stays in Conversation view while it
    streams.
 
+   A bounded read can start in a tool result, a reply or a prompt
+   (`CONV-126`). The worker knows when the copied rows had earlier physical
+   rows. The reader also knows when its own limit or a page cut removed
+   lines. In these cases, keep unmarked leading rows in **Terminal** until
+   the start of their block is known. A later marker proves only its own
+   block. Keep its original line number. A prompt band (`CONV-121`) and a
+   continued reply (`CONV-100`) still identify their blocks. The reader
+   looks at zero extra cells. Without evidence of a cut, it keeps ordinary
+   text at the beginning even when a restart changed the line numbers.
+
    When one text reply of the agent has more than 2,000 lines, its marker
    leaves the input. The document builder of the panel keeps a memory of that
    reply: the line of its marker and the state of a fenced code block at each
@@ -125,7 +135,9 @@ It has no dependency on the UI and does no I/O.
    keeps the id of its marker, and an input that starts in a fenced code block
    stays code.
 
-   The builder never continues a reply on a guess. It uses the memory only
+   The builder remembers a reply only when the reader saw its marker.
+   Unmarked text and pictures from tools can also produce agent blocks,
+   so an agent block alone cannot establish that proof. Use the memory only
    when the first eight lines of the new input are equal to the same lines of
    the last input. An agent program can remove rows below its last output,
    for example a status row. The input then starts above the last input. The
@@ -236,8 +248,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   prompt, and the first row with text below the band is a reply marker, a
   tool row or the live status (`CONV-121`). A plan and a draft use a band
   too, but no marker of the agent follows them, so they do not become text of
-  the person. A prompt without a band cannot be told from the rest of a
-  reply; it stays text of the agent until older history loads the `› ` row.
+  the person. When a cut prompt has no band, use **Terminal** to read
+  the leading rows until older history loads the `› ` row.
   Codex also skips
   startup welcome commands before the first real marker. A Codex model change
   notice (`• Model changed to ...`, which Codex also prints when the mode
@@ -643,7 +655,8 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
 
 - **Invariant.** For each page size (`>= 1`) and each history within
   `ReaderLimits::MAX_PARSED_LINES`, the joined paged document equals a one-shot
-  `document::build` of the same lines. Each block appears one time, in order,
+  `document::build` of the same lines with the same evidence at the start.
+  Each block appears one time, in order,
   with the same `BlockId`. Block IDs never change, and `has_conversation_form`,
   `status`, `permission_prompt`, and `agent_sent_files` stay equal.
 - **Turn-boundary join and seam check.** Each older page aligns on a
@@ -708,7 +721,8 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
   change of the loaded page set bumps `history_generation`.
 - **One-shot parity and composite key (I1, I3).** For every contiguous loaded
   span within `ReaderLimits::MAX_PARSED_LINES`, `ConversationSource::history_view()`
-  matches one-shot `document::build` across live streaming tail slides, cap
+  matches one-shot `document::build` with the same evidence at the start
+  across live streaming tail slides, cap
   eviction, `/clear` boundaries, and page release and reload. The view key is
   `HistoryViewKey { tail_revision, history_generation }` so `history_view()`
   never invents a synthetic `ConversationDocument::revision`.
@@ -1387,6 +1401,15 @@ them: a revision number, the new and changed blocks by ID, the removed IDs and
 the status line.
 
 - An away device draws the blocks with its own renderer. It has no reader.
+- When a cut hides the start of a block, the home holds unproved leading
+  rows out of replies (`CONV-126`). The next full document or delta removes
+  a stale reply and any file references that belonged only to that reply.
+  An older home can still send the fragment as a reply.
+  With only a status and no blocks, an away device has no block line to
+  request older history. **Terminal** still shows the retained rows.
+  A new block provides a line for the next request (`SYNC-156`).
+  Loading the earlier rows can restore a whole reply or a tool with up to
+  64 preview lines, within the existing page and reader limits.
 - The receiver restores each divider from the home before the shared view
   draws it (`CONV-117`, `SYNC-163`). The view centers its label between two
   rules. The row grows to fit a long label, so Find can highlight every

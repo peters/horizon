@@ -53,6 +53,12 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   `conversation-v1` with **Terminal** one click away in the title bar. When
   either side disables the flag or runs an older build without
   `conversation-v1`, Device Sync falls back to the terminal mirror automatically.
+- **A reply or tool result starts above the visible history.** A home
+  that cannot tell who wrote the first rows leaves them in **Terminal**.
+  Scroll up in **Conversation** to load the earlier rows. A tool shows up
+  to 64 preview lines. If an away panel has only a status, read the rows
+  in **Terminal** until the next message lets you load older blocks.
+  An older home can still show the first rows as a reply.
 - **Lists inside a reply.** The home reads each list level in a reply
   from Claude Code or Codex. The away panel shows the same levels.
   To check a list, compare it with **Terminal** on the home. A separate

@@ -215,7 +215,7 @@ impl GridSnapshot {
             acc.push_row(&row.text, &row.runs, &shared_links, wrapped);
         }
 
-        let (lines, line_start_hrows) = acc.finish();
+        let (lines, line_start_hrows) = acc.finish(self.tail_hist_start_hrow);
         ExtractedTerminalLines {
             lines: TerminalLines {
                 base_line: self.base_line,
@@ -255,7 +255,7 @@ pub(super) fn convert_history_rows_to_lines(rows: &[CachedRow], start_hrow: u64)
         let shared_links = acc.convert_links(&row.links);
         acc.push_row(&row.text, &row.runs, &shared_links, wrapped);
     }
-    let (lines, hrows_opt) = acc.finish();
+    let (lines, hrows_opt) = acc.finish(start_hrow);
     let hrows = hrows_opt.into_iter().map(|h| h.unwrap_or(start_hrow)).collect();
     (lines, hrows)
 }
@@ -378,9 +378,14 @@ impl LogicalLineAccumulator {
         self.in_logical_line = false;
     }
 
-    fn finish(mut self) -> (Vec<TerminalLine>, Vec<Option<u64>>) {
+    fn finish(mut self, first_hrow: u64) -> (Vec<TerminalLine>, Vec<Option<u64>>) {
         if self.in_logical_line {
             self.flush_logical_line();
+        }
+        // Page joins, eviction and release can make any retained line the
+        // first of a new window. Never mutate the shared row cache.
+        for line in self.lines.iter_mut().skip(usize::from(first_hrow == 0)) {
+            line.mark_preceded();
         }
         (self.lines, self.line_start_hrows)
     }

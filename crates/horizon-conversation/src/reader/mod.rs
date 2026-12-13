@@ -72,7 +72,7 @@ pub(crate) fn read_with_stability_with_min_width(
     min_window_width: usize,
     open_reply: Option<OpenReply>,
 ) -> (RawDocument, ReaderStability) {
-    match kind {
+    let (mut doc, stability) = match kind {
         AgentKind::Claude => claude::read_with_stability_with_min_width(input, min_window_width, open_reply),
         AgentKind::Codex | AgentKind::Agy | AgentKind::Grok => line_format::read_with_stability_with_min_width(
             kind,
@@ -84,5 +84,18 @@ pub(crate) fn read_with_stability_with_min_width(
         AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi => {
             boxed::read_with_stability_with_min_width(kind, input, min_window_width, open_reply)
         }
+    };
+    if input.clipped_start() {
+        // Only PreMarker emits a monospace agent block. A later marker
+        // proves its own start and says nothing about the rows above it.
+        let held = doc
+            .blocks
+            .iter()
+            .take_while(|block| matches!(block.content, RawBlockContent::Agent { is_monospace: true, .. }))
+            .count();
+        if held > 0 {
+            doc.blocks.drain(..held);
+        }
     }
+    (doc, stability)
 }

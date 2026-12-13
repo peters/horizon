@@ -245,6 +245,11 @@ pub fn parse_older_history_page(
 
     let mut combined_lines = Vec::with_capacity(clamped_len + usize::from(trailing_sentinel.is_some()));
     combined_lines.extend(older_lines.lines[drop_prefix..].iter().cloned());
+    if drop_prefix > 0
+        && let Some(first) = combined_lines.first_mut()
+    {
+        first.mark_preceded();
+    }
     if let Some(sentinel) = trailing_sentinel {
         combined_lines.push(sentinel.clone());
     }
