@@ -1,8 +1,7 @@
-//! CONV-127. Only the complete group immediately above a live Codex input
-//! box can open a waiting card. Work backwards from the key hint. Leave a
-//! cut preview, a different queue and the opened form to the usual reader.
+//! CONV-127 and CONV-128. A waiting group owns a question card. An open
+//! group already has a read-only fallback, so it only ends the reply.
 
-use crate::model::DocumentLimits;
+use crate::model::{DocumentLimits, PermissionPrompt, PermissionPromptKind};
 use crate::reader::agent_common::TranscriptBuilder;
 use crate::reader::agent_common::codex::locate_codex_composer_span;
 use crate::reader::common::ActiveBlock;
@@ -26,14 +25,13 @@ pub(super) fn tail_margin(body: &[String]) -> usize {
     }
 }
 
-pub(super) struct WaitingGroup {
+pub(super) struct QuestionTail {
     pub start: usize,
-    questions: Vec<String>,
-    seconds_left: Option<u16>,
+    waiting: Option<RawQuestionState>,
 }
 
-impl WaitingGroup {
-    pub fn read(terminal: &[TerminalLine], lines: &[String], end: usize) -> Option<Self> {
+impl QuestionTail {
+    pub fn waiting(terminal: &[TerminalLine], lines: &[String], end: usize) -> Option<Self> {
         let [.., header, count, hint] = lines.get(..end)? else {
             return None;
         };
@@ -44,11 +42,76 @@ impl WaitingGroup {
             return None;
         }
         let (count, seconds_left) = parse_count(count)?;
-        let base = end.saturating_sub(TAIL_ROWS);
-        let mut rows = &lines[base..end - 3];
+        let (start, questions) = Self::previews(lines, end - 3, end, count, lines.get(end)?)?;
+        Some(Self {
+            start,
+            waiting: Some(RawQuestionState::Queued {
+                questions,
+                seconds_left,
+            }),
+        })
+    }
+
+    pub fn opened(lines: &[String], end: usize, trailing: Option<&(usize, PermissionPrompt)>) -> Option<Self> {
+        let &(header, ref prompt) = trailing?;
+        let code = prompt.code.as_ref()?;
+        if prompt.kind != PermissionPromptKind::Unknown || code.truncated {
+            return None;
+        }
+        let queue = header.checked_sub(2)?;
+        if queue >= end || lines[queue] != "• Queued follow-up inputs" || !lines[header - 1].is_empty() {
+            return None;
+        }
+        let (position, count) = lines.get(header)?.strip_prefix("  ")?.split_once(" of ")?;
+        let position = usize::from(decimal(position)?).checked_sub(1)?;
+        let count = usize::from(decimal(count)?);
+        if count > DocumentLimits::MAX_QUESTION_TABS || position >= count {
+            return None;
+        }
+
+        // Suppress only the form already preserved by the fallback card.
+        // Truncated or edited card text cannot account for the original rows.
+        let last = lines.iter().rposition(|line| !line.is_empty())?;
+        if !lines
+            .get(header..=last)?
+            .iter()
+            .map(String::as_str)
+            .eq(code.text.lines())
+        {
+            return None;
+        }
+        let menu = lines.get(header + 1..last)?;
+        let (question, options) = menu.split_at(menu.iter().position(String::is_empty)?);
+        if question.is_empty()
+            || question
+                .iter()
+                .any(|row| !row.starts_with("  ") || row.trim().is_empty())
+            || !is_submit_footer(&lines[last])
+            || !has_choices(options)
+        {
+            return None;
+        }
+
+        // An older, unrelated preview can sit above a genuine form. Only
+        // hide the preview when its active question matches the form.
+        let start = Self::previews(lines, queue, last + 1, count, "")
+            .filter(|(_, questions)| same_question(question, &questions[position]))
+            .map_or(queue, |(start, _)| start);
+        Some(Self { start, waiting: None })
+    }
+
+    fn previews(
+        lines: &[String],
+        queue: usize,
+        tail_end: usize,
+        count: usize,
+        input_rule: &str,
+    ) -> Option<(usize, Vec<String>)> {
+        let base = tail_end.saturating_sub(TAIL_ROWS);
+        let mut rows = lines.get(base..queue)?;
         let mut preview = take_paragraph(&mut rows)?;
         if let [status] = preview
-            && is_working(status, lines.get(end)?)
+            && is_working(status, input_rule)
         {
             preview = take_paragraph(&mut rows)?;
         }
@@ -77,11 +140,7 @@ impl WaitingGroup {
             return None;
         }
         questions.reverse();
-        Some(Self {
-            start,
-            questions,
-            seconds_left,
-        })
+        Some((start, questions))
     }
 
     /// The forward pass knows whether the preceding marker is a turn,
@@ -104,14 +163,50 @@ impl WaitingGroup {
     pub fn append(&self, builder: &mut TranscriptBuilder<'_, '_>, base: u64) {
         builder.flush();
         builder.latest_status = None;
-        builder.blocks.push(RawBlock {
-            id: base.saturating_add(self.start as u64),
-            content: RawBlockContent::Question(RawQuestionState::Queued {
-                questions: self.questions.clone(),
-                seconds_left: self.seconds_left,
-            }),
-        });
+        if let Some(waiting) = &self.waiting {
+            builder.blocks.push(RawBlock {
+                id: base.saturating_add(self.start as u64),
+                content: RawBlockContent::Question(waiting.clone()),
+            });
+        }
     }
+}
+
+fn same_question(rows: &[String], preview: &str) -> bool {
+    rows.iter().all(|row| row.starts_with("  "))
+        && rows
+            .iter()
+            .flat_map(|row| row.split_whitespace())
+            .eq(preview.split_whitespace())
+}
+
+fn is_submit_footer(row: &str) -> bool {
+    row == "  enter submit   ^] skip   shift+→ main prompt   shift+← next question"
+}
+
+fn has_choices(rows: &[String]) -> bool {
+    let [gap, choices @ .., blank] = rows else { return false };
+    if !gap.is_empty() || !blank.is_empty() || choices.len() < 2 {
+        return false;
+    }
+    let mut selected = 0;
+    for (index, line) in choices.iter().enumerate() {
+        let option = if let Some(option) = line.strip_prefix("  › ") {
+            selected += 1;
+            option
+        } else if let Some(option) = line.strip_prefix("    ") {
+            option
+        } else {
+            return false;
+        };
+        let Some((number, label)) = option.split_once(". ") else {
+            return false;
+        };
+        if decimal(number).map(usize::from) != Some(index + 1) || label.trim().is_empty() {
+            return false;
+        }
+    }
+    selected == 1
 }
 
 fn parse_count(row: &str) -> Option<(usize, Option<u16>)> {

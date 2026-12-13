@@ -870,6 +870,13 @@ until validated.
   nothing. A retry requires a fresh click and all the same checks.
   Terminal output can imitate the entire structure. This check cannot
   authenticate a question or prevent a change of screen in transit.
+- **Open Codex question form (CONV-128).** Terminal output can imitate
+  a complete form. Only deduplicate rows preserved verbatim in an
+  untruncated fallback with a valid counter, choices and final hints.
+  Check the adjacent queue marker and the existing turn and fence
+  rules. Keep unmatched previews. A convincing imitation can affect
+  presentation. This recognition gives no authority to send input or
+  approve an action. Inspect the original rows in **Terminal**.
 - **Permission prompt display and unknown-prompt safety net.** Terminal text
   inside a permission prompt (command, environment, agent description, diff,
   structured fields, plan Markdown, path, title, option labels) is untrusted

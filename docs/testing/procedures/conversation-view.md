@@ -1373,6 +1373,30 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      views, losing focus, scrolling, pressing again or waiting 250 ms
      sends no key. Typing `4` leaves `Draft 234` in the field and the
      terminal receives nothing. An ignored key needs a new click.
+- **CV-133** Check the open Codex form (CONV-128).
+  1. Follow steps 1 to 5 of CV-132 with the stand-in at 120 columns.
+     After **Answer**, read the end of the reply in **Conversation**.
+     The reply ends before the queue. The read-only card has `1 of 2`,
+     `Which color?`, `2. Gold` and the submit row. Scroll within the
+     card if necessary. There are no clickable choices.
+  2. Select **Open terminal view**. Check the position, choices and
+     selected row against the card. The draft stays in the composer
+     when you return to **Conversation**.
+  3. Repeat with the invented badge questions in step 9 of CV-132.
+     Answer the first in **Terminal**. Check that the submitted answer
+     survives and the next numbered form stays inside its card.
+     A final question without the count can still leave extra text.
+     Finish the questions. Check the next reply and unsent draft.
+  4. Run both regression checks.
+
+     ```sh
+     cargo test -p horizon-conversation --test codex_question_once
+     cargo nextest run -p horizon-core -- codex_queue
+     ```
+
+     A complete form keeps the same reply as the waiting frame. A cut
+     footer or quoted example cannot establish a live form. The reader
+     keeps a different preview. Full and incremental documents agree.
 - **CV-39g** In Claude Code, open `/model`, expand `More models`, open `/status`,
   and dismiss each overlay. In Codex, open `/model` (`Select Model and Effort`)
   and the effort picker (`Select Reasoning Level`), check that a fresh Codex

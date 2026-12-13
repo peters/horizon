@@ -121,6 +121,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   catching up with a redraw. Let it finish. Typing, switching views
   or a new screen cancels that check. If the same question still waits,
   click **Answer** again or open **Terminal**.
+- **An open Codex question.** A complete numbered form such as
+  `1 of 2` stays in the read-only card on an updated home. Select
+  **Open terminal view** or **Terminal** to choose an answer. The
+  numbered lines in the card are text. The last question can lose
+  its count and older homes can repeat the form in the reply.
 - **Read a hidden choice before answering.** With an empty draft in a
   question or permission card, press the option key once to reveal a
   partly hidden choice. Read it, scrolling as needed. Press the key again
