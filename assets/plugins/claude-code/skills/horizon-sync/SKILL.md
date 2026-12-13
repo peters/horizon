@@ -70,6 +70,9 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   to 64 preview lines. If an away panel has only a status, read the rows
   in **Terminal** until the next message lets you load older blocks.
   An older home can still show the first rows as a reply.
+- **Headings in answers.** An updated home can show a separate bold
+  line such as `### Next steps` as a heading. Plain examples and code
+  keep the hashes. Select **Terminal** to check the original line.
 - **A tip under a live timer.** On an updated home, the timer stays
   below the reply. Select **Terminal** to read the program tip. If a
   partial input box lacks matching counters, the panel can keep extra
