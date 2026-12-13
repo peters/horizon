@@ -681,19 +681,7 @@ impl ClaudeParserState {
         on_answer: &mut Option<&mut dyn FnMut(AnswerLine)>,
     ) {
         let plain = &ctx.plain_slice[idx];
-        if self.skip_compacted_saved_path {
-            self.skip_compacted_saved_path = false;
-            if is_proved_compacted_saved_path_line(plain, terminal_line) {
-                return;
-            }
-        }
         let in_fence = self.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
-        if self
-            .notice_span
-            .consume(plain, terminal_line, in_fence, ctx.colors.wrap.is_wrapped(idx))
-        {
-            return;
-        }
         if plain.is_empty() {
             if let Some(block) = self.active.as_mut() {
                 block.append_blank();
@@ -926,6 +914,17 @@ fn scan_claude_body_lines(
         if !in_fence && is_claude_background_notice_pending_at_tail(ctx.plain_slice, terminal_slice, idx, ctx.body_end)
         {
             pending_background_notice_idx = Some(pending_background_notice_idx.map_or(idx, |cur| cur.min(idx)));
+        }
+        let plain = &ctx.plain_slice[idx];
+        let skip_path = std::mem::take(&mut state.skip_compacted_saved_path);
+        if skip_path && is_proved_compacted_saved_path_line(plain, terminal_line) {
+            idx += 1;
+            continue;
+        }
+        let status = state.latest_status_idx;
+        if let Some(end) = state.notice_span.consume(terminal_slice, idx, ctx, in_fence, status) {
+            idx = end;
+            continue;
         }
         state.process_body_line(idx, line_no, terminal_line, blank_marker_idx, ctx, on_answer);
         idx += 1;

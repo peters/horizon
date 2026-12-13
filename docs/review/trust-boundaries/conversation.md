@@ -319,6 +319,12 @@ workstation. The receiver examines the block again.
     `OpenCode` or Kilo Code `▣` or `+ Thought` line, or a boxed startup banner.
     Chromatic Claude Code `●` or `⏺` background completion notices become tool
     events (`BlockBody::ToolRun`) rather than agent prose.
+  - A Claude Code recap between blank rows (`CONV-115`). The reader
+    needs a muted upright `✻` time summary two rows above the recap.
+    The symbol, lowercase label and body must have the program style. The
+    reader checks the indentation and style of each continuation before
+    it drops any row. A link or an incomplete span keeps the text visible.
+    A program can imitate the summary, the style and both blank rows.
   The Terminal view stays the source of truth.
 - It does not guarantee immediate emission on a half-drawn or ambiguous redraw
   frame, or on completely unstyled plain-text Codex recordings (`!has_ansi()`)
