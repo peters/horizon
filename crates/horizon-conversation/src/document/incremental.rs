@@ -15,10 +15,13 @@
 use crate::model::{
     AgentKind, Block, BlockBody, ConversationDocument, ConversationDocumentBuilder, DocumentLimits, Node,
 };
-use crate::reader::{OpenReply, ReaderLimits, ReaderStability, TerminalColor, TerminalLine, TerminalLines};
+use crate::reader::{
+    OpenReply, RawBlockContent, ReaderLimits, ReaderStability, TerminalColor, TerminalLine, TerminalLines,
+    read_with_stability_with_min_width,
+};
 
+use super::build_from_raw_with_kind;
 use super::reply_memory::{ReplyMemory, WindowStep};
-use super::{build_with_open_reply, build_with_stability, build_with_stability_min_width};
 
 /// Maximum number of lines re-parsed at the top when the trailing parse window
 /// slides forward; larger head shifts fall back to a full build.
@@ -32,6 +35,39 @@ struct ResolvedHead {
     middle_start_idx: usize,
 }
 
+// A rendered agent block alone cannot prove a reply marker. Unmarked
+// text at the real start and images from tools also render as agent blocks.
+#[derive(Clone, Debug)]
+struct CachedDocument {
+    doc: ConversationDocument,
+    reply_marker: Option<u64>,
+}
+
+fn read_window(
+    kind: AgentKind,
+    input: &TerminalLines,
+    previous: Option<&ConversationDocument>,
+    min_width: usize,
+    open: Option<OpenReply>,
+) -> (CachedDocument, ReaderStability) {
+    let (raw, stability) = read_with_stability_with_min_width(kind, input, false, min_width, open);
+    let reply_marker = raw
+        .blocks
+        .last()
+        .filter(|block| {
+            matches!(
+                block.content,
+                RawBlockContent::Agent {
+                    is_monospace: false,
+                    ..
+                }
+            )
+        })
+        .map(|block| block.id);
+    let (doc, _) = build_from_raw_with_kind(kind, &raw, previous);
+    (CachedDocument { doc, reply_marker }, stability)
+}
+
 /// Stateful per-panel incremental builder for [`ConversationDocument`].
 ///
 /// Produces a [`ConversationDocument`] identical to calling [`super::build`]
@@ -41,8 +77,9 @@ struct ResolvedHead {
 pub struct IncrementalDocumentBuilder {
     kind: AgentKind,
     prev_base_line: u64,
+    clipped_start: bool,
     prev_line_hashes: Vec<u64>,
-    prev_doc: Option<ConversationDocument>,
+    prev_doc: Option<CachedDocument>,
     prev_stability: Option<ReaderStability>,
     prev_block_embeds: Vec<usize>,
     last_was_incremental: bool,
@@ -57,6 +94,7 @@ impl IncrementalDocumentBuilder {
         Self {
             kind,
             prev_base_line: 0,
+            clipped_start: false,
             prev_line_hashes: Vec::new(),
             prev_doc: None,
             prev_stability: None,
@@ -88,7 +126,10 @@ impl IncrementalDocumentBuilder {
     /// Latest built document, if any.
     #[must_use]
     pub const fn current(&self) -> Option<&ConversationDocument> {
-        self.prev_doc.as_ref()
+        match &self.prev_doc {
+            Some(cached) => Some(&cached.doc),
+            None => None,
+        }
     }
 
     /// Whether the most recent [`Self::build`] call took the incremental path
@@ -106,6 +147,12 @@ impl IncrementalDocumentBuilder {
         let slice = &input.lines[slice_start..];
         let new_hashes: Vec<u64> = slice.iter().map(hash_terminal_line).collect();
 
+        // The text and line numbers can stay equal while the evidence for
+        // the first block changes. Keep the document for revision comparison.
+        if self.clipped_start != input.clipped_start() {
+            self.clipped_start = input.clipped_start();
+            self.prev_stability = None;
+        }
         let open_reply = self.reply_memory.open_reply(&WindowStep {
             prev_base: self.prev_base_line,
             prev_hashes: &self.prev_line_hashes,
@@ -114,13 +161,13 @@ impl IncrementalDocumentBuilder {
         });
         let continued = open_reply.and_then(|open| self.build_continued(input, open));
         let continued_reply = continued.as_ref().and(open_reply);
-        if let Some(doc) = continued {
+        if let Some(cached) = continued {
             // A document with a continued first block has no stateless
             // equal, so the next build cannot splice it.
             self.prev_base_line = window_base;
             self.prev_line_hashes = new_hashes;
-            self.prev_block_embeds = doc.blocks.iter().map(count_block_embeds).collect();
-            self.prev_doc = Some(doc);
+            self.prev_block_embeds = cached.doc.blocks.iter().map(count_block_embeds).collect();
+            self.prev_doc = Some(cached);
             self.prev_stability = None;
             self.last_was_incremental = false;
         } else if let Some((doc, stability, embeds)) = self.try_incremental(window_base, slice, &new_hashes) {
@@ -131,30 +178,32 @@ impl IncrementalDocumentBuilder {
             self.prev_block_embeds = embeds;
             self.last_was_incremental = true;
         } else {
-            let (doc, stability) = build_with_stability(self.kind, input, self.prev_doc.as_ref());
-            let embeds = doc.blocks.iter().map(count_block_embeds).collect();
+            let (cached, stability) = read_window(self.kind, input, self.current(), 0, None);
+            let embeds = cached.doc.blocks.iter().map(count_block_embeds).collect();
             self.prev_base_line = window_base;
             self.prev_line_hashes = new_hashes;
-            self.prev_doc = Some(doc);
+            self.prev_doc = Some(cached);
             self.prev_stability = Some(stability);
             self.prev_block_embeds = embeds;
             self.last_was_incremental = false;
         }
-        if let Some(doc) = self.prev_doc.as_ref() {
-            self.reply_memory.record(doc, continued_reply, window_base, slice);
+        if let Some(cached) = self.prev_doc.as_ref() {
+            self.reply_memory
+                .record(&cached.doc, continued_reply, window_base, slice, cached.reply_marker);
         }
 
         // SAFETY-free invariant: `prev_doc` was just set to `Some(...)` in both branches.
-        self.prev_doc.as_ref().unwrap_or_else(|| unreachable!())
+        self.current().unwrap_or_else(|| unreachable!())
     }
 
     /// Build `input` as the continuation of `open`. Returns `None` when the
     /// reader did not continue that reply, for example after a clear.
-    fn build_continued(&self, input: &TerminalLines, open: OpenReply) -> Option<ConversationDocument> {
-        let (doc, _) = build_with_open_reply(self.kind, input, self.prev_doc.as_ref(), open);
+    fn build_continued(&self, input: &TerminalLines, open: OpenReply) -> Option<CachedDocument> {
+        let (cached, _) = read_window(self.kind, input, self.current(), 0, Some(open));
+        let doc = &cached.doc;
         let first = doc.blocks.first()?;
         (doc.has_conversation_form && first.id.line() == open.marker_line && matches!(first.body, BlockBody::Agent(_)))
-            .then_some(doc)
+            .then_some(cached)
     }
 
     fn try_incremental(
@@ -162,8 +211,9 @@ impl IncrementalDocumentBuilder {
         window_base: u64,
         slice: &[TerminalLine],
         new_hashes: &[u64],
-    ) -> Option<(ConversationDocument, ReaderStability, Vec<usize>)> {
-        let prev_doc = self.prev_doc.as_ref()?;
+    ) -> Option<(CachedDocument, ReaderStability, Vec<usize>)> {
+        let cached = self.prev_doc.as_ref()?;
+        let prev_doc = &cached.doc;
         let prev_stability = self.prev_stability.as_ref()?;
         if !prev_doc.has_conversation_form
             || prev_doc.blocks.len() < 4
@@ -180,7 +230,7 @@ impl IncrementalDocumentBuilder {
         }
 
         if window_base == self.prev_base_line && new_hashes == self.prev_line_hashes.as_slice() {
-            return Some((prev_doc.clone(), prev_stability.clone(), self.prev_block_embeds.clone()));
+            return Some((cached.clone(), prev_stability.clone(), self.prev_block_embeds.clone()));
         }
 
         let stable_before = prev_stability.stable_before_line()?;
@@ -234,7 +284,8 @@ impl IncrementalDocumentBuilder {
             base_line: tail_abs_line,
             lines: slice[tail_rel..].to_vec(),
         };
-        let (tail_doc, tail_stability) = build_with_stability_min_width(self.kind, &tail_input, known_prefix_width);
+        let (tail, tail_stability) = read_window(self.kind, &tail_input, None, known_prefix_width, None);
+        let tail_doc = tail.doc;
         if !tail_doc.has_conversation_form
             || !tail_doc.agent_sent_files.is_empty()
             || !matches!(tail_doc.blocks.first().map(|b| &b.body), Some(BlockBody::Person(_)))
@@ -258,7 +309,14 @@ impl IncrementalDocumentBuilder {
             tail_abs_line,
             &tail_stability,
         );
-        Some((doc, merged_stability, embeds))
+        Some((
+            CachedDocument {
+                doc,
+                reply_marker: tail.reply_marker,
+            },
+            merged_stability,
+            embeds,
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -302,11 +360,15 @@ impl IncrementalDocumentBuilder {
             });
         }
         let head_end_excl = head_rel.saturating_add(1).min(slice.len());
-        let head_input = TerminalLines {
+        let mut head_input = TerminalLines {
             base_line: window_base,
             lines: slice[..head_end_excl].to_vec(),
         };
-        let (mut head_doc, head_stability) = build_with_stability_min_width(self.kind, &head_input, known_prefix_width);
+        if self.clipped_start {
+            head_input.lines.first_mut()?.mark_preceded();
+        }
+        let (head, head_stability) = read_window(self.kind, &head_input, None, known_prefix_width, None);
+        let mut head_doc = head.doc;
         if !head_doc.agent_sent_files.is_empty()
             || !matches!(head_doc.blocks.last().map(|b| &b.body), Some(BlockBody::Person(_)))
             || head_doc.blocks.last().map(|b| b.id.line()) != Some(head_end_abs)

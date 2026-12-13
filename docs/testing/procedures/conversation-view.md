@@ -362,6 +362,35 @@ that names the design.
      Result: the away device shows the prompt as text of the person and the
      reply `Done`. No reply holds a `sample-` line.
 
+- **CV-131** Check a tool result that starts above the reader input (`CONV-126`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test clipped_prefix`.
+     Run `cargo nextest run --locked -p horizon-core --test conversation_clipped_prefix`.
+     Check that both commands pass.
+  2. Open one local panel and the same panel on a paired device.
+     Set the terminal to 200 columns and 48 rows.
+     Use the synthetic `sample` in `crates/horizon-core/tests/conversation_clipped_prefix.rs` with 500 rows.
+     Print the rows in order. Then print the full sample in a new panel.
+     Check that each panel shows one reply, `Sorted.`.
+     No reply contains a shelf number.
+  3. Open Terminal. Check that the first and last shelf numbers are present.
+     Return to Conversation. Load the earlier rows.
+     Check that one tool shows at most 64 preview lines.
+     The reply stays below the tool.
+  4. Repeat with the other reader.
+     Repeat at 120 columns and 41 rows with 833 rows, then 2,100 rows.
+     A part of the result beyond the reader limit must stay out of replies.
+  5. Release the earlier pages. Load them again.
+     Clear the conversation and start a new one.
+     Check that no row from the old result returns.
+  6. Run the status case from
+     `the_next_proved_block_lets_the_peer_load_the_whole_earlier_reply`.
+     Use a new panel. Start a reply with 500 lines and a working status.
+     The local panel can load the earlier rows. A paired panel with only a
+     status has no block line for a request. Open **Terminal** there and
+     check that the shelf numbers remain. Return to **Conversation**.
+     Add the next prompt and reply, then scroll up. Check that the whole
+     earlier reply loads once, with its marker and its last line.
+
 - **CV-125** Check that rows of a restored Codex conversation are not shown
   as text of a reply (`CONV-120`):
   1. Run `cargo nextest run --locked -p horizon-conversation --test codex_restored_rows`

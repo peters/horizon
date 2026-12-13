@@ -29,8 +29,8 @@ use crate::model::{
 };
 use crate::reader::layout::CODE_MARK;
 use crate::reader::{
-    OpenReply, RawBlockContent, RawDocument, ReaderStability, TerminalLines, read, read_with_stability,
-    read_with_stability_for_older_page, read_with_stability_with_min_width,
+    RawBlockContent, RawDocument, ReaderStability, TerminalLines, read, read_with_stability,
+    read_with_stability_for_older_page,
 };
 
 pub(crate) type SentFilesByBlock = Vec<(BlockId, Vec<AssetRef>)>;
@@ -46,40 +46,6 @@ pub(crate) type SentFilesByBlock = Vec<(BlockId, Vec<AssetRef>)>;
 pub fn build(kind: AgentKind, input: &TerminalLines, previous: Option<&ConversationDocument>) -> ConversationDocument {
     let raw = read(kind, input);
     build_from_raw_with_kind(kind, &raw, previous).0
-}
-
-#[must_use]
-pub(crate) fn build_with_stability(
-    kind: AgentKind,
-    input: &TerminalLines,
-    previous: Option<&ConversationDocument>,
-) -> (ConversationDocument, ReaderStability) {
-    let (doc, stability, _) = build_with_stability_and_sent_files(kind, input, previous);
-    (doc, stability)
-}
-
-#[must_use]
-pub(crate) fn build_with_stability_min_width(
-    kind: AgentKind,
-    input: &TerminalLines,
-    min_window_width: usize,
-) -> (ConversationDocument, ReaderStability) {
-    let (raw, stability) = read_with_stability_with_min_width(kind, input, false, min_window_width, None);
-    let (doc, _) = build_from_raw_with_kind(kind, &raw, None);
-    (doc, stability)
-}
-
-/// Build with the reply that continues from above the parse window.
-#[must_use]
-pub(crate) fn build_with_open_reply(
-    kind: AgentKind,
-    input: &TerminalLines,
-    previous: Option<&ConversationDocument>,
-    open_reply: OpenReply,
-) -> (ConversationDocument, ReaderStability) {
-    let (raw, stability) = read_with_stability_with_min_width(kind, input, false, 0, Some(open_reply));
-    let (doc, _) = build_from_raw_with_kind(kind, &raw, previous);
-    (doc, stability)
 }
 
 #[must_use]

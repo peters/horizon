@@ -408,8 +408,14 @@ fn assemble_paged_document(mut stack: VecDeque<WorkingPage>, cross_edge_reparses
 fn slice_terminal_lines(full_history: &TerminalLines, start_rel: usize, end_rel: usize) -> TerminalLines {
     let clamped_start = start_rel.min(full_history.lines.len());
     let clamped_end = end_rel.min(full_history.lines.len()).max(clamped_start);
+    let mut lines = full_history.lines[clamped_start..clamped_end].to_vec();
+    if clamped_start > 0
+        && let Some(first) = lines.first_mut()
+    {
+        first.mark_preceded();
+    }
     TerminalLines {
         base_line: full_history.base_line.saturating_add(clamped_start as u64),
-        lines: full_history.lines[clamped_start..clamped_end].to_vec(),
+        lines,
     }
 }

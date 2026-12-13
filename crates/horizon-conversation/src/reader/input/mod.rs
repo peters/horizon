@@ -167,6 +167,8 @@ pub struct TerminalLine {
     has_ansi: bool,
     /// Whether any style run on this line carries an OSC 8 link target.
     has_links: bool,
+    /// The source saw rows before this one, even if they are no longer in the window.
+    preceded: bool,
 }
 
 impl TerminalLine {
@@ -193,6 +195,7 @@ impl TerminalLine {
                 raw: clamped.to_owned(),
                 has_ansi: false,
                 has_links: false,
+                preceded: false,
             };
         }
         let parsed = parse_sgr_runs(clamped, None);
@@ -202,6 +205,7 @@ impl TerminalLine {
             raw: clamped.to_owned(),
             has_ansi: true,
             has_links: parsed.has_links,
+            preceded: false,
         }
     }
 
@@ -220,6 +224,7 @@ impl TerminalLine {
             raw: clamped_raw,
             has_ansi,
             has_links: parsed.has_links,
+            preceded: false,
         }
     }
 
@@ -241,7 +246,14 @@ impl TerminalLine {
             raw: clamped_raw,
             has_ansi,
             has_links,
+            preceded: false,
         }
+    }
+
+    /// Record a known earlier row in the same terminal history. When this
+    /// line starts a later slice, unmarked text can belong to a missing block.
+    pub const fn mark_preceded(&mut self) {
+        self.preceded = true;
     }
 
     /// Borrow the raw escape-bearing representation of this line.
@@ -273,6 +285,7 @@ impl TerminalLine {
                 raw: String::new(),
                 has_ansi: false,
                 has_links: false,
+                preceded: self.preceded,
             };
         }
         let byte_end = byte_end_for_cols(&self.text, max_cols);
@@ -313,6 +326,7 @@ impl TerminalLine {
             raw,
             has_ansi,
             has_links,
+            preceded: self.preceded,
         }
     }
 }
@@ -385,6 +399,12 @@ pub struct TerminalLines {
 }
 
 impl TerminalLines {
+    /// A restart can assign a nonzero line number to the actual first row.
+    /// Only omitted input or evidence from the source proves a cut.
+    pub(crate) fn clipped_start(&self) -> bool {
+        self.lines.len() > ReaderLimits::MAX_PARSED_LINES || self.lines.first().is_some_and(|line| line.preceded)
+    }
+
     /// Build a [`TerminalLines`] input from raw escape-bearing lines.
     #[must_use]
     pub fn from_raw_lines<I, S>(base_line: u64, lines: I) -> Self
