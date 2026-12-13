@@ -58,15 +58,32 @@ pub fn bullet_list<S: AsRef<str>>(items: &[S]) -> String {
 /// Format an ordered list starting at `start`.
 #[must_use]
 pub fn ordered_list<S: AsRef<str>>(start: u64, items: &[S]) -> String {
+    numbered_items(items.iter().enumerate().map(|(index, item)| {
+        (
+            start.saturating_add(u64::try_from(index).unwrap_or(u64::MAX)),
+            item.as_ref(),
+        )
+    }))
+}
+
+/// A new delimiter starts a separate `CommonMark` list, so an explicit restart
+/// survives parsing even when the previous item is also numbered.
+pub(crate) fn numbered_items<'a>(items: impl IntoIterator<Item = (u64, &'a str)>) -> String {
     let mut out = String::new();
-    for (idx, item) in items.iter().enumerate() {
-        if idx > 0 {
+    let mut expected = None;
+    let mut delimiter = '.';
+    for (number, item) in items {
+        if let Some(next) = expected {
             out.push('\n');
+            if next != number {
+                out.push('\n');
+                delimiter = if delimiter == '.' { ')' } else { '.' };
+            }
         }
-        let number = start.saturating_add(u64::try_from(idx).unwrap_or(u64::MAX));
-        let marker = format!("{number}. ");
+        let marker = format!("{number}{delimiter} ");
         let indent = " ".repeat(marker.len());
-        write_list_item(&mut out, &marker, &indent, item.as_ref());
+        write_list_item(&mut out, &marker, &indent, item);
+        expected = Some(number.saturating_add(1));
     }
     out
 }

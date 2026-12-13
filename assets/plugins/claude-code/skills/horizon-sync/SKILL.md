@@ -53,6 +53,14 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   `conversation-v1` with **Terminal** one click away in the title bar. When
   either side disables the flag or runs an older build without
   `conversation-v1`, Device Sync falls back to the terminal mirror automatically.
+- **Lists inside a reply.** The home reads each list level in a reply
+  from Claude Code or Codex. The away panel shows the same levels.
+  To check a list, compare it with **Terminal** on the home. A separate
+  marker at least two spaces farther right starts an inner list.
+  A blank line can separate two items in the same list. A heading
+  or a separate line to the left of the item text ends that list
+  before the next indented group. A checked box under an item stays
+  checked. A wrapped row stays in its item.
 - **Conversation dividers.** A mirrored panel shows a centered divider after
   a clear. An older home, separate hub or client can leave the label as an
   italic agent paragraph. Update all three for the same divider and **Why**

@@ -404,10 +404,26 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
         {
             return;
         }
+        self.append_text_row(plain, terminal_line, line_no);
+    }
+
+    fn append_text_row(&mut self, plain: &str, terminal_line: &TerminalLine, line_no: u64) {
         if self.builder.saw_marker {
             let allow_ascii = !is_person_active(self.builder.active.as_ref());
+            let record = self.kind == AgentKind::Codex && !self.builder.is_dry_run();
+            let before = if record {
+                self.builder
+                    .active
+                    .as_mut()
+                    .and_then(|active| active.prepare_list_row(plain))
+            } else {
+                None
+            };
             self.builder
                 .append_agent(plain, terminal_line, line_no, allow_ascii, self.kind == AgentKind::Grok);
+            if record && let Some(active) = self.builder.active.as_mut() {
+                active.record_list_indent(plain, before);
+            }
         } else {
             self.builder.append_pre_marker(plain, terminal_line, line_no);
         }
