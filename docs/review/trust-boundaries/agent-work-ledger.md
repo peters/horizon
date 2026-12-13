@@ -227,15 +227,20 @@ untrusted input.
   working line disappear and the prompt return is not evidence that work ended:
   reconciliation clears `Working` only when `extract_interrupt_marker`
   positively observed a trailing structural `InterruptMarkerKind`
-  (`ToolInterrupted`, `StreamInterrupted`, or `QuestionDeclined`, matched
+  (`PromptInterrupted`, `ToolInterrupted`, `StreamInterrupted` or
+  `QuestionDeclined`, matched
   exhaustively with no wildcard arm) at a monotonic logical line strictly after
   the last ledger hook (`marker.line_id > turn_baseline_interrupt_line`), the
   reader is settled at `PanelAgentState::WaitingForInput` with no working
   indicator, and `title_working` is `false`. Each marker requires recorded
-  position, glyph, and muted ANSI style outside fenced code blocks (`  ⎿ `
-  under a tool row for `ToolInterrupted`, column-0 `∷ ` for
+  position, glyph and muted ANSI style outside fenced code blocks.
+  `PromptInterrupted` requires the full Claude Code stop notice directly
+  below the shaded rows of a submitted request (`CONV-116`). Its logical
+  line is the hook row. A restored draft or quiet prompt alone gives no
+  marker. The other markers require `  ⎿ ` under a tool row for
+  `ToolInterrupted`, column-0 `∷ ` for
   `StreamInterrupted`, and column-0 muted `● Declined to answer Claude's
-  questions:` followed by `  ⎿ ` for `QuestionDeclined`), so ordinary prose
+  questions:` followed by `  ⎿ ` for `QuestionDeclined`, so ordinary prose
   mentioning "Interrupted" never matches. Because the fallback only clears
   toward `Idle` (or `Background`), the worst case of a forged marker paired
   with a stopped title spinner is a cleared `Working` badge; it can never raise

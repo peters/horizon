@@ -904,6 +904,14 @@ fn scan_claude_body_lines(
             continue;
         }
         let in_fence = state.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
+        if !in_fence
+            && matches!(state.active, Some(ActiveBlock::Prose { is_person: true, .. }))
+            && super::interrupt::is_prompt_interrupt(terminal_slice, idx)
+        {
+            state.flush();
+            idx += 1;
+            continue;
+        }
         if let Some(notice) =
             parse_claude_background_notice(ctx.plain_slice, terminal_slice, idx, ctx.body_end, in_fence)
         {

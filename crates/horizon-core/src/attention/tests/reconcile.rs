@@ -788,3 +788,30 @@ fn reconcile_preserves_jump_ordering_when_stop_arrives_later() {
     ];
     assert_eq!(next_attention_target(&targets, None), Some(PanelId(1)));
 }
+
+#[test]
+fn prompt_interrupt_needs_fresh_idle_evidence() {
+    let mut board = AttentionBoard::default();
+    let working = ledger(TurnState::Working, 10);
+    board.observe_ledger("harbor", &working, 10);
+    let mut screen = interrupted_observation(InterruptMarkerKind::PromptInterrupted, 8);
+    screen.title_working = true;
+    assert!(!board.reconcile_terminal_state("harbor", screen, 20));
+    assert_eq!(board.begin_fresh_ledger_read(), None);
+    screen.title_working = false;
+    screen.settled = false;
+    assert!(!board.reconcile_terminal_state("harbor", screen, 30));
+    assert_eq!(board.begin_fresh_ledger_read(), None);
+    screen.settled = true;
+    assert!(reconcile_obs_after_fresh_read(
+        &mut board, "harbor", &working, screen, 40, 50
+    ));
+    assert_eq!(board.state("harbor"), Attention::Idle);
+
+    let mut later = ledger(TurnState::Working, 60);
+    later.prompt_id = Some("new-request".to_owned());
+    board.observe_ledger("harbor", &later, 60);
+    assert!(!board.reconcile_terminal_state("harbor", screen, 70));
+    assert_eq!(board.begin_fresh_ledger_read(), None);
+    assert_eq!(board.state("harbor"), Attention::Working);
+}

@@ -252,6 +252,15 @@ workstation. The receiver examines the block again.
   text on those indents, in a code fence, or in a person message stays visible
   and does not change the chip.
 
+  For `CONV-116`, a stop notice must be a complete muted upright hook
+  with the exact program wording and padding below a submitted prompt.
+  Require the shaded prompt band on every visible prompt row, a normal
+  prompt marker, no command, no links and no open code fence. Check at
+  most 24 prompt rows. Keep the submitted request. Keep tool results on
+  their existing path. An older notice cannot clear current work. A
+  terminal program can imitate the complete display. A match proves
+  neither who wrote the text nor permission to send input.
+
   For `CONV-114`, a result hook alone cannot identify a local control.
   The reader checks for a column-zero `❯ /rename <name>` or `❯ /remote-control`
   and an immediate result. Only this exact remote control command can also
