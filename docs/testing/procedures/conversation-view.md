@@ -141,6 +141,16 @@ that names the design.
 - **CV-12** Send: `Answer with a heading, a list of three items, a task list
   of two items, a quote, a table of three rows and a Rust code block of five
   lines.` Result: each of the six parts shows as its own block type.
+  For the heading check, run
+  `cargo nextest run -p horizon-conversation --test styled_headings --test list_depth`.
+  In an isolated local panel and a paired panel, have the test program
+  print a bold `### High tide` on its own between blank rows in a reply.
+  Follow it with a numbered list. Start a draft while the program works.
+  Add a second bold heading and a bullet list. Both headings keep their
+  words and lose the three hashes. Both lists keep their order. Switch to
+  **Terminal** and back. The terminal has both markers and the draft
+  remains in **Conversation**. Repeat with plain text and a fenced example.
+  Both examples keep their hashes. The program receives no input.
 
 - **CV-17** In the checkout, run
   `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial --test footer_chrome --test claude_history --test permission_prompts --test lane_reader --test program_notices`,

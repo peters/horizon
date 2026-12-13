@@ -168,7 +168,27 @@ fn assert_single_paragraph_eq(doc: &ConversationDocument, expected: &str, ctx: &
     assert_eq!(inlines_text(inlines), expected, "{ctx}: paragraph text mismatch");
 }
 
-fn assert_step0_turn2_real_blocks(nodes: &[Node], file: &str) {
+fn assert_tide_heading(kind: AgentKind, nodes: &[Node], context: &str) {
+    // One terminal draws the bold title alone. The other also draws two hashes.
+    let mut titles = nodes.iter().filter_map(|node| match (kind, node) {
+        (AgentKind::Claude, Node::Paragraph(text)) | (AgentKind::Codex, Node::Heading { level: 2, text })
+            if inlines_text(text) == "Tide Survey" =>
+        {
+            Some(text)
+        }
+        _ => None,
+    });
+    let title = titles
+        .next()
+        .unwrap_or_else(|| panic!("{context}: wrong heading for {kind:?} in {nodes:?}"));
+    assert!(
+        title.iter().all(|i| i.style.contains(InlineStyle::BOLD)),
+        "{context}: {title:?}"
+    );
+    assert!(titles.next().is_none(), "{context}: duplicate title");
+}
+
+fn assert_step0_turn2_real_blocks(kind: AgentKind, nodes: &[Node], file: &str) {
     assert!(
         nodes
             .iter()
@@ -191,14 +211,7 @@ fn assert_step0_turn2_real_blocks(nodes: &[Node], file: &str) {
             .any(|n| matches!(n, Node::Table { head, rows } if head.len() == 2 && rows.len() == 2)),
         "{file}: turn 2 missing 2x2 Table in {nodes:?}"
     );
-    assert!(
-        nodes.iter().any(|n| matches!(
-            n,
-            Node::Paragraph(inlines)
-                if inlines.iter().any(|i| i.style.contains(InlineStyle::BOLD) && i.text.contains("Tide Survey"))
-        )),
-        "{file}: turn 2 missing bold Tide Survey heading in {nodes:?}"
-    );
+    assert_tide_heading(kind, nodes, file);
 }
 
 fn assert_paged_and_incremental_parity(kind: AgentKind, input: &TerminalLines, doc: &ConversationDocument, file: &str) {
@@ -278,7 +291,7 @@ fn real_step0_claude_and_codex_fixtures_keep_wrapped_prose_and_real_blocks_acros
             let BlockBody::Agent(turn2_nodes) = &agents[2].body else {
                 unreachable!();
             };
-            assert_step0_turn2_real_blocks(turn2_nodes, &file);
+            assert_step0_turn2_real_blocks(kind, turn2_nodes, &file);
             assert_paged_and_incremental_parity(kind, &input, &doc, &file);
         }
     }
@@ -322,14 +335,7 @@ fn assert_sweep_real_blocks_preserved(width: usize) {
         let BlockBody::Agent(nodes) = &agents[0].body else {
             unreachable!();
         };
-        assert!(
-            nodes.iter().any(|n| matches!(
-                n,
-                Node::Paragraph(inlines)
-                    if inlines.iter().any(|i| i.style.contains(InlineStyle::BOLD) && i.text.contains("Tide Survey"))
-            )),
-            "{kind:?} W={width}: missing bold Tide Survey heading in {nodes:?}"
-        );
+        assert_tide_heading(kind, nodes, &format!("width {width}"));
         assert!(
             nodes
                 .iter()

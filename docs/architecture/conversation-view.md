@@ -640,6 +640,15 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   shape, a prompt from the person, tool output and a code fence keep their
   usual reading. A literal example with exactly this shape can look the
   same. Recognition changes presentation only.
+- **Headings in a reply (`CONV-11`).** After joining wrapped rows, the
+  document builder can recognize a heading in a separate prose paragraph.
+  It needs one to six bold hashes at the start, a space and a bold title.
+  A linked marker, a code marker, another hard line or a title made only
+  of spaces and hashes keeps the ordinary reading. The builder passes
+  the level and the existing inline runs to the heading writer. The same
+  text in a prompt, a quote or a fenced block keeps its hashes. A bold
+  example with exactly the same shape as a heading can look like one.
+  **Terminal** keeps the original text.
 - **Lists inside a reply (`CONV-123`).** For Claude Code and Codex, first
   apply the wrap rule above. Keep the column of each separate list marker
   after the two spaces at the left of the reply. Count spaces only.

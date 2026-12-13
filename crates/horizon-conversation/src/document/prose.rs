@@ -1,6 +1,7 @@
 //! Conversion of person and agent [`RawParagraph`] sequences into Horizon
 //! Markdown and bounded [`Node`]s.
 
+mod heading;
 mod prompt_links;
 
 use std::collections::HashSet;
@@ -336,7 +337,7 @@ fn append_table_or_fallback(para: &RawParagraph, md_blocks: &mut Vec<String>) {
 }
 
 fn push_formatted_prose(para: &RawParagraph, md_blocks: &mut Vec<String>) {
-    let prose_md = format_prose_range(para, 0);
+    let prose_md = heading::format(para).unwrap_or_else(|| format_prose_range(para, 0));
     if !prose_md.is_empty() {
         md_blocks.push(prose_md);
     }
