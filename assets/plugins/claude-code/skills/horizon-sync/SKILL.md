@@ -62,6 +62,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   to 64 preview lines. If an away panel has only a status, read the rows
   in **Terminal** until the next message lets you load older blocks.
   An older home can still show the first rows as a reply.
+- **A recap after a pause.** On an updated home, a complete program
+  recap after the time summary stays in **Terminal**. Local and away
+  panels keep the original messages and the time summary. The same
+  words in a normal prompt or reply stay visible. An older home can
+  still include the recap in a reply.
 - **Lists inside a reply.** The home reads each list level in a reply
   from Claude Code or Codex. The away panel shows the same levels.
   To check a list, compare it with **Terminal** on the home. A separate

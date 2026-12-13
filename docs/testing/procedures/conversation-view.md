@@ -2102,6 +2102,23 @@ board for the run before and the run after.
   second prompt only. Switch to the Terminal view. Result: the terminal
   shows the hook notices and the unknown command notice. Do the task again
   on a mirror panel of an away device. Result: the same blocks show.
+- **CV-120** Check the program recap on a local panel and an away panel.
+  1. In a Claude Code test panel, play the
+     [recap fixture](../../../crates/horizon-conversation/tests/fixtures/program-notices/claude-recap.txt).
+     Replace each literal `\x1b` with the escape byte and use a carriage
+     return and a line feed between rows.
+  2. Open **Terminal**. Check the time summary and the muted recap.
+     It has a bold lowercase label, italic text and a second line.
+     A blank line is on each side of the recap.
+  3. Open **Conversation**. Check that the reply says `Ready.` and the
+     next prompt and reply are present. The recap adds no reply or tool.
+  4. Repeat the fixture without the blank line after the recap. The
+     text must stay visible. Repeat without the time summary. Use the
+     same plain words in a prompt and a reply and check that both keep
+     the text.
+  5. In a fresh session ask for a short reply without tools. Check the
+     prompt and reply on both panels. A recap may never appear in a
+     fresh session, so use the fixture to check that case.
 - **CV-116** Use a home and an away device with a test conversation of
   1,500 turns or more. Give each turn a different number.
   The automated companion

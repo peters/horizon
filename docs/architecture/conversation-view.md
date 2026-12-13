@@ -356,7 +356,22 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   change a prompt, a reply, the outline or the why strip. A span does not
   start in a code fence or on a soft-wrapped row, and the compacted notice
   stays a divider. A row with the same words in the default text style stays
-  conversation text. Chromatic
+  conversation text.
+
+  A recap has a stricter rule (`CONV-115`). Check the complete notice
+  before dropping its first row. The reader must have recognized a
+  completed time summary with a muted upright `✻` two rows above it.
+  A blank terminal row must precede the recap and another must follow
+  it. The first row starts at column 0 with
+  `※ recap: ` and some text. The symbol is upright, the lowercase label
+  is bold and the text is italic. At least one continuation follows.
+  Each has two leading spaces and italic text. All visible cells have
+  a muted foreground and the default background. A link, a code fence,
+  a soft wrap at the start or any missing evidence leaves the text in
+  the conversation. The terminal keeps the complete notice. A trailing
+  recap leaves the time summary and the last real question in place.
+
+  Chromatic
   `●` or `⏺` background command, agent, monitor, and task completion notices
   (single-line or wrapped onto 2-space-indented continuation rows) become tool
   events (`ToolCall` with `name = "Background"`, quoted label as `argument`,
@@ -2280,6 +2295,12 @@ For `CONV-123`, run
 on the home and on the away device. The tests cover mixed marker types,
 links, wrapped text, a first marker farther to the right than the next,
 and the limits on depth and item count.
+
+For `CONV-115`, run
+`cargo test -p horizon-conversation --test claude_notice_spans` and
+[CV-120](../testing/procedures/conversation-view.md). The same notice
+must stay out of the reply on the home and on the away device. Check
+the prompt and the text after the notice as well.
 
 For CONV-127, replay the Codex frames in
 [CV-132](../testing/procedures/conversation-view.md). Both desktops show
