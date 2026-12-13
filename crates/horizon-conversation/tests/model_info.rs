@@ -1003,6 +1003,13 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     },
     FixtureCase {
         dir: FixtureDir::Smoke,
+        file: "terminal-activity.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::SyntheticUnitFixture,
+        expected: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Smoke,
         file: "grok.txt",
         kind: AgentKind::Grok,
         origin: FixtureOrigin::SyntheticUnitFixture,

@@ -218,3 +218,53 @@ fn has_code_sign(row: &str) -> bool {
 fn starts_with_letter(word: &str) -> bool {
     word.chars().next().is_some_and(char::is_alphabetic)
 }
+
+/// A result sentence can end with two short action links. The last visible
+/// character then has the link color, so the usual sentence test misses it.
+pub(super) fn has_action_links(line: &TerminalLine, offset: usize) -> bool {
+    if !line.has_ansi() || !line.text.contains(" · ") {
+        return false;
+    }
+    let Some(row) = line.text.get(offset..).map(str::trim) else {
+        return false;
+    };
+    let Some((sentence, actions)) = row.split_once(". ") else {
+        return false;
+    };
+    if !sentence.starts_with(char::is_uppercase)
+        || sentence.split_whitespace().count() < 2
+        || !sentence.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-'))
+    {
+        return false;
+    }
+    let Some((first, second)) = actions.split_once(" · ") else {
+        return false;
+    };
+    if ![first, second].iter().all(|label| {
+        label.starts_with(char::is_alphabetic)
+            && label
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '…'))
+    }) {
+        return false;
+    }
+
+    let end = line.text.trim_end().len();
+    let start = end - actions.len();
+    let second_start = end - second.len();
+    let action_style = |range: Range<usize>| line.runs.iter().find(|r| r.start <= range.start && r.end >= range.end);
+    let (Some(left), Some(right)) = (
+        action_style(start..start + first.len()),
+        action_style(second_start..end),
+    ) else {
+        return false;
+    };
+    (left.link_uri.is_some() && right.link_uri.is_some())
+        || (left.end <= second_start
+            && left.fg == right.fg
+            && left.fg != TerminalColor::DefaultForeground
+            && line
+                .runs
+                .iter()
+                .any(|r| r.start <= start + first.len() + 1 && r.end > start + first.len() + 1 && r.fg != left.fg))
+}

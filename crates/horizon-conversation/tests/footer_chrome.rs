@@ -1483,6 +1483,18 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     },
     FixtureCase {
         dir: FixtureDir::Smoke,
+        file: "terminal-activity.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::SyntheticUnitFixture,
+        forbidden_chrome: &[
+            "Making room to continue.",
+            "Messages to be submitted",
+            "Include the beach.",
+        ],
+        expected_status: Some("Compacting context (6s • esc to interrupt)"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Smoke,
         file: "grok.txt",
         kind: AgentKind::Grok,
         origin: FixtureOrigin::SyntheticUnitFixture,

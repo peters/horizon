@@ -1,0 +1,17 @@
+\x1b[1;2m› \x1b[0mCheck the tide chart for the cove.
+
+\x1b[2m• \x1b[0mThe tide is low at noon. You can walk to the reef.
+
+\x1b[2m    ▸ 10 tool calls · Called read_chart\x1b[0m
+
+\x1b[2m• \x1b[0m\x1b[32mChart ready.\x1b[0m \x1b]8;;https://example.org/chart\x1b\\x1b[34mOpen chart\x1b[0m\x1b]8;;\x1b\ · \x1b]8;;https://example.org/tides\x1b\\x1b[34mSee details\x1b[0m\x1b]8;;\x1b\
+
+• Compacting context (6s • esc to interrupt)
+\x1b[2m  └ Making room to continue.\x1b[0m
+
+\x1b[2m• \x1b[0mMessages to be submitted after next tool call\x1b[2m (press \x1b[0;1mesc\x1b[0;2m to interrupt and send immediately)\x1b[0m
+\x1b[2m  ↳ Include the beach.\x1b[0m
+
+────────────────────────────────────────────────────────────────────────────────────────────────
+\x1b[1m›\x1b[0m \x1b[2mAsk a question\x1b[0m
+────────────────────────────────────────────────────────────────────────────────────────────────

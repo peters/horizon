@@ -201,7 +201,7 @@ impl LineFormatState<'_, '_> {
 }
 
 /// End the open block and add a quiet divider for a boundary row.
-fn push_boundary_divider(builder: &mut TranscriptBuilder<'_, '_>, label: String, line_no: u64) {
+pub(super) fn push_boundary_divider(builder: &mut TranscriptBuilder<'_, '_>, label: String, line_no: u64) {
     builder.flush();
     builder.saw_marker = true;
     if builder.blocks.len() < ReaderLimits::MAX_BLOCKS {

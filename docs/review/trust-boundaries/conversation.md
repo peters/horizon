@@ -21,6 +21,14 @@ workstation. The receiver examines the block again.
 
 ## What the crate guarantees
 
+- **Terminal activity changes presentation only (`CONV-141`).** The reader
+  checks the layout, styles and position of a pending section or a status
+  near the input field. A folded tool count needs an indented dim program
+  row. No label authorizes a call. A count does not supply missing tool
+  data. Two colored labels can affect paragraph layout. They cannot create
+  a link target. Terminal keeps all the text. An exact copy of program
+  output with the same styles in the same position can look identical.
+
 - **Punctuation changes layout only.** A semicolon in untrusted terminal
   text can separate clauses of a colored sentence under `CONV-134`. The
   reader needs evidence on both sides and keeps statement and command

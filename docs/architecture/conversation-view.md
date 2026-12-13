@@ -2391,6 +2391,24 @@ A later search starts with the new indices. Nothing persists across updates.
 Verify with `CV-54` and the overlapping redraw tests in
 `incremental_differential` (`CONV-07`, `CONV-09`, `CONV-13`).
 
+### 12. Folded activity and pending messages
+
+Some terminals put the last tool label, the status and the pending input
+in the same buffer as the reply. A folded group gives only a count and
+one label. Use a divider for the count. Keep the full label in Terminal.
+Use the normal tool block for one visible command.
+
+Check the last 32 body rows before a recognized input field. A pending
+section needs its heading, dim marker and indented dim previews. A status
+needs the timer, the interrupt hint and the dim detail row. Keep the
+status separate from the reply. Keep incomplete evidence visible. Do not
+remove an example inside a code fence.
+
+A colored result sentence can end with two action labels. Use paragraph
+layout when the sentence starts with a capital letter, the labels have link
+or color evidence and a middle dot separates them. A literal command or
+a fenced example keeps its existing layout.
+
 ## Trust boundary
 
 The text of an agent is untrusted input. The rules are in
@@ -2422,6 +2440,11 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+Run [CV-146](../testing/procedures/conversation-view.md) and
+`cargo test -p horizon-conversation --test terminal_activity`.
+Check that the tool count and action links remain. A pending preview
+without the input field must stay visible. See `CONV-141`.
 
 Run [AAM-3](../testing/procedures/agent-auto-mode-start.md) for a saved
 session. `exact_resume_without_saved_options_uses_the_inline_screen_once`

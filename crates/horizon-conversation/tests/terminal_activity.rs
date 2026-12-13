@@ -1,0 +1,266 @@
+//! Live program controls stay separate from the reply (CONV-141).
+
+use horizon_conversation::document::build;
+use horizon_conversation::reader::TerminalLines;
+use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, IncrementalDocumentBuilder, Node};
+
+const PERSON: &str = "\x1b[1;2m› \x1b[0mCheck the tide chart";
+const ANSWER: &str = "• The chart is ready.";
+const COMPOSER: &str = "────────────────────────────────────────\n›\n────────────────────────────────────────";
+const STATUS: &str = "• Compacting context (6s • esc to interrupt)";
+const DETAIL: &str = "\x1b[2m  └ Making room to continue.\x1b[0m";
+const NEXT: &str = "\x1b[2m• \x1b[0mMessages to be submitted after next tool call\x1b[2m (press \x1b[0;1mesc\x1b[0;2m to interrupt and send immediately)\x1b[0m";
+const LATER: &str = "\x1b[2m• \x1b[0mMessages to be submitted at end of turn";
+const PENDING: &str = "\x1b[2m  ↳ Include the reef.\x1b[0m";
+const ACTIVITY: &str = "\x1b[2m    ▸ 10 tool calls · Called read_chart\x1b[0m";
+
+fn screen(tail: &str) -> String {
+    format!("{PERSON}\n\n{ANSWER}\n\n{tail}\n\n{COMPOSER}")
+}
+
+fn read(text: &str) -> ConversationDocument {
+    build(AgentKind::Codex, &TerminalLines::from_raw_lines(0, text.lines()), None)
+}
+
+fn replies(doc: &ConversationDocument) -> String {
+    doc.blocks
+        .iter()
+        .filter_map(|block| match &block.body {
+            BlockBody::Agent(nodes) => Some(format!("{nodes:?}")),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn live_compaction_and_pending_input_stay_out_of_replies() {
+    let baseline = read(&screen(""));
+    assert_eq!(baseline.blocks.len(), 2);
+    for status in [STATUS, "• Compacting context (6s • esc to i…"] {
+        for preview in [
+            String::new(),
+            format!("\n\n{NEXT}\n{PENDING}"),
+            format!("\n\n{LATER}\n{PENDING}"),
+            format!("\n\n{NEXT}\n{PENDING}\n\n{LATER}\n{PENDING}"),
+            format!(
+                "\n\n{}\n{PENDING}\n\x1b[2m    and the beach.\x1b[0m\n{PENDING}",
+                NEXT.replace("after next", "after\n  next")
+            ),
+        ] {
+            let doc = read(&screen(&format!("{status}\n{DETAIL}{preview}")));
+            assert_eq!(doc.blocks, baseline.blocks, "{doc:#?}");
+            assert!(
+                doc.status
+                    .as_ref()
+                    .is_some_and(|s| s.text.starts_with("Compacting context"))
+            );
+        }
+    }
+}
+
+#[test]
+fn hide_only_a_proved_pending_section_and_keep_the_normal_working_state() {
+    let waiting = format!("{NEXT}\n{PENDING}");
+    let baseline = read(&screen(""));
+    assert_eq!(read(&screen(&waiting)).blocks, baseline.blocks);
+    let work = "• Working (4s • esc to interrupt)";
+    assert_eq!(read(&screen(&format!("{work}\n\n{waiting}"))), read(&screen(work)));
+    for other in [
+        format!("{NEXT}\n  ↳ Include the reef."),
+        format!("{NEXT}\n{PENDING}\n  A printed example."),
+        format!("{waiting}\n\n• The next answer."),
+        format!("  {NEXT}\n{PENDING}"),
+        format!("•• Invalid\n\x1b[2m• \x1b[0mMessages to be submitted at end of turn soon\n{PENDING}"),
+        format!("  \x60\x60\x60text\n{waiting}"),
+    ] {
+        let doc = read(&screen(&other));
+        assert!(replies(&doc).contains("reef"), "{doc:#?}");
+    }
+    let no_composer = read(&format!("{PERSON}\n{ANSWER}\n\n{waiting}"));
+    assert!(replies(&no_composer).contains("reef"));
+    let other_details = read(&screen(&format!("{STATUS}\n  └ Keep this reply.")));
+    assert!(replies(&other_details).contains("Keep this reply."));
+}
+
+#[test]
+fn a_folded_group_is_one_summary_without_invented_calls() {
+    for (row, label) in [
+        (ACTIVITY, "10 tool calls"),
+        (
+            "\x1b[2m    ▸ 14 tool calls · Ran sea-chart --format json\x1b[0m",
+            "14 tool calls",
+        ),
+        ("\x1b[2m    ⌕ 3 tool calls · Searched for maps\x1b[0m", "3 tool calls"),
+        ("\x1b[2m    ▸ Ran 2 commands\x1b[0m", "Ran 2 commands"),
+        (
+            "\x1b[2m    ▸ Explored files · ran 1 command\x1b[0m",
+            "Explored files · ran 1 command",
+        ),
+    ] {
+        let doc = read(&screen(&format!("{row}\n\n• Take the morning boat.")));
+        assert_eq!(doc.blocks.len(), 4, "{doc:#?}");
+        assert_eq!(doc.blocks[2].body, BlockBody::Divider(label.into()));
+        assert!(matches!(doc.blocks[3].body, BlockBody::Agent(_)));
+        assert!(!replies(&doc).contains("tool calls"));
+    }
+    let single = read(&screen("\x1b[2m    ▸ Ran tides --today\x1b[0m"));
+    assert!(
+        matches!(&single.blocks[2].body, BlockBody::ToolRun(calls) if calls.len() == 1 && calls[0].argument == "tides --today")
+    );
+}
+
+#[test]
+fn keep_control_examples_in_text_code_and_tool_results() {
+    for example in [
+        "    ▸ 10 tool calls · Called read_chart".to_owned(),
+        ACTIVITY.replace("    ▸", "  ▸"),
+        ACTIVITY.replace("10 tool", "0 tool"),
+        ACTIVITY.replace("10 tool", "99999999999999999999999 tool"),
+        ACTIVITY.replace("10 tool", "1 tool"),
+        ACTIVITY.replace("10 tool calls ·", "10 tool calls or"),
+        format!("  \x60\x60\x60text\n{ACTIVITY}\n  \x60\x60\x60"),
+    ] {
+        let doc = read(&screen(&example));
+        assert!(replies(&doc).contains("read_chart"), "{doc:#?}");
+    }
+    let tool = read(&screen(&format!("• Ran chart\n  └ output\n{ACTIVITY}")));
+    assert!(!tool.blocks.iter().any(|b| matches!(b.body, BlockBody::Divider(_))));
+    assert!(format!("{:?}", tool.blocks).contains("read_chart"));
+}
+
+#[test]
+fn a_short_sentence_followed_by_two_links_is_text() {
+    let link = |id: &str| format!("\x1b]8;;https://example.org/{id}\x1b\\\x1b[34m{id}\x1b[0m\x1b]8;;\x1b\\");
+    for marker in ["• ", "  "] {
+        for lead in ["\x1b[32mKartet\x1b[0m er klart.", "\x1b[32mKartet er klart.\x1b[0m"] {
+            let row = format!("{marker}{lead} {} · {}", link("Åpne"), link("Detaljer"));
+            let doc = read(&screen(&row));
+            let text = replies(&doc);
+            assert!(!doc.blocks.iter().any(|block| matches!(&block.body, BlockBody::Agent(nodes) if nodes.iter().any(|n| matches!(n, Node::Code { .. })))), "{doc:#?}");
+            for expected in [
+                "Kartet",
+                "klart.",
+                "https://example.org/Åpne",
+                "https://example.org/Detaljer",
+            ] {
+                assert!(text.contains(expected), "{text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn live_widgets_use_the_same_blocks_after_an_incremental_redraw() {
+    let history = "› Show a chart\n\n• The sea is calm.\n\n".repeat(45);
+    let mut previous = None;
+    let mut builder = IncrementalDocumentBuilder::new(AgentKind::Codex);
+    for tail in [
+        ACTIVITY.to_owned(),
+        format!("{ACTIVITY}\n\n{STATUS}\n{DETAIL}"),
+        format!("{ACTIVITY}\n\n{STATUS}\n{DETAIL}\n\n{NEXT}\n{PENDING}"),
+        format!("{ACTIVITY}\n\n{STATUS}\n{DETAIL}\n\n{NEXT}\n{PENDING}\n{PENDING}"),
+        "• The next chart is ready.".to_owned(),
+    ] {
+        let text = format!("{history}{}", screen(&tail));
+        let input = TerminalLines::from_raw_lines(0, text.lines());
+        let full = build(AgentKind::Codex, &input, previous.as_ref());
+        assert_eq!(builder.build(&input), &full);
+        previous = Some(full);
+    }
+}
+
+#[test]
+fn action_colors_do_not_turn_commands_or_a_fence_into_links() {
+    let actions = "\x1b[34mOpen chart\x1b[0m · \x1b[34mSee details\x1b[0m";
+    let prose = format!("  \x1b[32mChart ready.\x1b[0m {actions}");
+    let doc = read(&screen(&prose));
+    assert!(!replies(&doc).contains("Code {"), "{doc:#?}");
+    for example in [
+        format!("  \x1b[32mlet ready = run();\x1b[0m {actions}"),
+        format!("  \x60\x60\x60text\n{prose}\n  \x60\x60\x60"),
+    ] {
+        let doc = read(&screen(&example));
+        assert!(replies(&doc).contains("Code {"), "{doc:#?}");
+    }
+}
+
+#[test]
+fn keep_every_letter_across_inline_style_updates_and_tail_changes() {
+    let source = "Du trenger ikke vente på svar fra havna nå. Båten er på vei til øya.";
+    let mut previous = None;
+    let mut builder = IncrementalDocumentBuilder::new(AgentKind::Codex);
+    for (offset, _) in source.char_indices() {
+        let (before, after) = source.split_at(offset);
+        let text = format!(
+            "{PERSON}\n\n• {before}\x1b[1m{after}\x1b[0m\n\n{ACTIVITY}\n\n{STATUS}\n{DETAIL}\n\n{NEXT}\n{PENDING}\n{COMPOSER}"
+        );
+        let input = TerminalLines::from_raw_lines(0, text.lines());
+        let full = build(AgentKind::Codex, &input, previous.as_ref());
+        assert_eq!(builder.build(&input), &full);
+        let BlockBody::Agent(nodes) = &full.blocks[1].body else {
+            panic!("expected a reply")
+        };
+        let [Node::Paragraph(runs)] = nodes.as_slice() else {
+            panic!("expected a paragraph")
+        };
+        assert_eq!(runs.iter().map(|run| run.text.as_str()).collect::<String>(), source);
+        previous = Some(full);
+    }
+}
+
+#[test]
+fn the_replay_keeps_the_count_and_two_links_in_order() {
+    let source = include_str!("../../../scripts/conversation-smoke/fixtures/terminal-activity.txt");
+    let doc = read(&source.replace("\\x1b", "\x1b"));
+    assert_eq!(doc.blocks.len(), 4, "{doc:#?}");
+    assert_eq!(doc.blocks[2].body, BlockBody::Divider("10 tool calls".into()));
+    assert!(
+        doc.status
+            .as_ref()
+            .is_some_and(|s| s.text.starts_with("Compacting context"))
+    );
+    let text = replies(&doc);
+    for expected in [
+        "walk to the reef.",
+        "Chart ready.",
+        "https://example.org/chart",
+        "https://example.org/tides",
+    ] {
+        assert!(text.contains(expected), "{text}");
+    }
+    for absent in [
+        "read_chart",
+        "Code {",
+        "Compacting",
+        "Making room",
+        "submitted",
+        "beach",
+    ] {
+        assert!(!text.contains(absent), "{text}");
+    }
+}
+
+// Synthetic input in the real 0.177.4 terminal at 120 and 37 columns.
+// The excerpts start at the status. Reset the style at each row boundary.
+#[test]
+fn recorded_compaction_with_pending_input_at_two_widths() {
+    let title = "\x1b[1m\x1b[38;2;128;128;128m•\x1b[0m \x1b[2mCompacting context\x1b[0m";
+    let hint = "\x1b[0;1mesc\x1b[0;2m to ";
+    let preview = "\x1b[2m  ↳ Look at the tides.\x1b[0m";
+    let prompt = "\x1b[1m›\x1b[0m \x1b[2mAsk a question\x1b[0m";
+    for (width, elapsed, suffix, heading) in [
+        (120, "3s", "interrupt)", LATER.to_owned()),
+        (37, "20s", "i…", LATER.replace("of turn", "of\n\x1b[2m  \x1b[0mturn")),
+    ] {
+        let rule = "─".repeat(width);
+        let status = format!("{title} \x1b[2m({elapsed} • {hint}{suffix}\x1b[0m");
+        let text =
+            format!("{PERSON}\n\n{ANSWER}\n\n{status}\n{DETAIL}\n\n{heading}\n{preview}\n{rule}\n{prompt}\n{rule}");
+        let doc = read(&text);
+        assert_eq!(doc.blocks, read(&screen("")).blocks, "{doc:#?}");
+        assert_eq!(
+            doc.status.map(|s| s.text),
+            Some(format!("Compacting context ({elapsed} • esc to {suffix}"))
+        );
+    }
+}

@@ -464,7 +464,8 @@ fn classify_marker_code_line(
         return None;
     }
     let summary = inspect_line_runs_from(terminal_line, marker_len, 260, prose_color);
-    if summary.is_full_row_band || !is_code_colored(&summary) {
+    if summary.is_full_row_band || !is_code_colored(&summary) || prose_row::has_action_links(terminal_line, marker_len)
+    {
         return None;
     }
     let prose_words = summary.prose_words.max(summary.default_words);
@@ -566,7 +567,11 @@ fn mark_code(
             None
         };
         let is_below_code = run.last_idx().is_some_and(|prev| prev + 1 == i);
-        if prose.is_prose_row(i, &out, terminal_lines, is_below_code, wrap, prose_color) {
+        if (!is_below_code
+            && answer_indices.contains(&i)
+            && prose_row::has_action_links(&terminal_lines[i], line_indent))
+            || prose.is_prose_row(i, &out, terminal_lines, is_below_code, wrap, prose_color)
+        {
             run.flush(&mut out, &mut in_code);
             continue;
         }
