@@ -1857,11 +1857,23 @@ board for the run before and the run after.
   moving the conversation vertically. The wide table pans to the right until
   the whole match in the last column is in view with a margin at the right
   edge, pans back to the left for the match in the first column, and does not
-  move for the match that is in view. When older history is unloaded on a local
-  panel, the bar shows "Older messages are not searched" when it fits after the
+  move for the match that is in view. On a local or mirror panel with unloaded
+  older history, the bar shows "Older messages are not searched" when it fits after the
   chips, "Older not searched" when only the short form fits (for example at
   540 pt with three-digit counts), and nothing when neither fits, without
   pushing out or cutting any chip.
+
+  Check the search on a mirror panel at 1,180 pt width.
+  Use a home and an away device that support older pages.
+  Use 600 numbered turns of seven terminal lines each.
+  Put a unique word in the first turn.
+
+  | Step | Result |
+  |---|---|
+  | At the live bottom, use **Find** to search for the unique word. | The count shows **No matches**. The older messages notice shows. |
+  | Scroll up to the first turn. | Find counts the word once. The notice goes away when all pages are present. |
+  | Repeat the check with 1,800 such turns. | The 16 older pages cannot cover the full history. Find counts the word once. The notice stays while a gap separates the pages from the live tail. |
+
 - **CV-93** Open a Conversation view panel with a working agent, an open
   permission card, and an empty draft. Press `Ctrl+F` and type `1`, `2`, `y`,
   `Enter`, `Enter`, `x`, and `Escape`. Focus the composer while the bar is open

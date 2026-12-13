@@ -43,6 +43,8 @@ pub struct RemoteConversationSnapshot {
     /// Worker-composed document combining loaded older pages with the live tail,
     /// or `None` when no older history pages are loaded.
     pub history_document: Option<Arc<ConversationDocument>>,
+    /// First missing line between the loaded older pages and the live tail, if any.
+    pub history_gap_start: Option<u64>,
     /// Monotonic generation bumped on older-page load, release, or epoch change.
     pub history_generation: u64,
     /// Whether older history remains unloaded above the oldest loaded block.
@@ -65,14 +67,8 @@ impl RemoteConversationSnapshot {
     /// Line where the loaded older pages end when they do not join the live tail. The lines
     /// from there to the first line of the live tail are in no loaded part.
     #[must_use]
-    pub fn history_hole_line(&self) -> Option<u64> {
-        let doc = self.history_document.as_ref()?;
-        let tail_first = self.tail_first_line()?;
-        // The hole divider is the block directly before the live tail.
-        let tail_index = doc.blocks.partition_point(|block| block.id.line() < tail_first);
-        let divider = doc.blocks.get(tail_index.checked_sub(1)?)?;
-        matches!(&divider.body, BlockBody::Divider(label) if label == CONVERSATION_HISTORY_HOLE_LABEL)
-            .then_some(divider.id.line())
+    pub const fn history_hole_line(&self) -> Option<u64> {
+        self.history_gap_start
     }
 
     /// First logical line of the live tail.
@@ -89,6 +85,11 @@ impl RemoteConversationSnapshot {
 struct RemoteOlderPage {
     blocks: Vec<Block>,
     rows: u32,
+}
+
+struct ComposedHistory {
+    document: Arc<ConversationDocument>,
+    gap_start: Option<u64>,
 }
 
 /// Outcome of applying an incremental [`ConversationDelta`] to [`RemoteConversationState`].
@@ -119,7 +120,7 @@ pub struct RemoteConversationState {
     /// Exclusive line where the unbroken coverage of `older_pages` ends. The live tail joins the
     /// older pages without a hole only while its first block starts at or before this line.
     older_end_line: Option<u64>,
-    composed_doc: Option<Arc<ConversationDocument>>,
+    composed_doc: Option<ComposedHistory>,
     history_generation: u64,
     tail_has_more_above: bool,
     tail_unloaded_older_rows: u32,
@@ -179,7 +180,8 @@ impl RemoteConversationState {
             status: self.status.clone(),
             stream_epoch: self.stream_epoch.unwrap_or(0),
             needs_resync: self.needs_resync,
-            history_document: self.composed_doc.clone(),
+            history_document: self.composed_doc.as_ref().map(|history| Arc::clone(&history.document)),
+            history_gap_start: self.composed_doc.as_ref().and_then(|history| history.gap_start),
             history_generation: self.history_generation,
             has_more_above: self.has_more_above,
             unloaded_older_rows: self.unloaded_older_rows as usize,
@@ -356,11 +358,11 @@ impl RemoteConversationState {
         }
         // A tail that starts after the end of the older pages leaves lines that are in no loaded
         // part. One divider marks that hole, so the join is never silent.
-        if let Some(hole_start) = self.older_end_line.map(BlockId::new)
-            && tail_first != u64::MAX
-            && hole_start.line() < tail_first
-            && prev_id.is_none_or(|p| hole_start > p)
-        {
+        let gap = self
+            .older_end_line
+            .map(BlockId::new)
+            .filter(|start| tail_first != u64::MAX && start.line() < tail_first && prev_id.is_none_or(|p| *start > p));
+        if let Some(hole_start) = gap {
             prev_id = Some(hole_start);
             combined.push(Block {
                 id: hole_start,
@@ -373,13 +375,17 @@ impl RemoteConversationState {
                 combined.push(block.clone());
             }
         }
-        self.composed_doc = Some(Arc::new(ConversationDocument::from_parts(
+        let document = ConversationDocument::from_parts(
             tail_doc.has_conversation_form,
             combined,
             tail_doc.status.clone(),
             tail_doc.revision,
             tail_doc.agent_sent_files.clone(),
-        )));
+        );
+        self.composed_doc = Some(ComposedHistory {
+            document: Arc::new(document),
+            gap_start: gap.map(BlockId::line),
+        });
     }
 
     /// Latest applied conversation document, if active.
@@ -1690,11 +1696,45 @@ mod tests {
     }
 
     #[test]
+    fn sync_history_divider_from_home_with_the_gap_label_is_not_a_gap() {
+        let mut rx = RemoteConversationState::new();
+        apply_history_full(&mut rx, &history_tail(1, &[100, 110]));
+        let divider = Block {
+            id: BlockId::new(99),
+            body: BlockBody::Divider(CONVERSATION_HISTORY_HOLE_LABEL.to_owned()),
+        };
+        let page = horizon_sync_protocol::conversation_history_page_chunks_from_blocks(
+            "n1",
+            "p1",
+            0,
+            1,
+            10,
+            100,
+            &[divider],
+            false,
+            0,
+            1,
+        )
+        .expect("divider page")
+        .pop()
+        .expect("single chunk");
+        assert_eq!(
+            rx.apply_history_page(page).expect("apply page"),
+            Some(ConversationHistoryOutcome::Ok)
+        );
+        assert_eq!(composed_shape(&rx), [(99, true), (100, false), (110, false)]);
+        let snapshot = rx.snapshot();
+        assert!(!snapshot.has_more_above);
+        assert_eq!(snapshot.history_hole_line(), None);
+    }
+
+    #[test]
     fn composed_document_marks_the_hole_when_the_tail_slides_past_the_older_pages() {
         let mut rx = RemoteConversationState::new();
         let doc1 = history_tail(1, &[50_000, 50_100, 50_200]);
         apply_history_full(&mut rx, &doc1);
         apply_older_page(&mut rx, 1, 50_000, &[49_800, 49_900]);
+        assert_eq!(rx.snapshot().history_hole_line(), None);
         assert_eq!(
             composed_shape(&rx),
             [
@@ -1717,6 +1757,7 @@ mod tests {
         delta.unloaded_older_rows = 40_200;
         delta.loaded_history_rows = 200;
         assert_eq!(rx.apply_delta(delta), Ok(DeltaApplyOutcome::Applied));
+        assert_eq!(rx.snapshot().history_hole_line(), Some(50_000));
         assert_eq!(
             composed_shape(&rx),
             [
@@ -1732,6 +1773,7 @@ mod tests {
         // A full document of the same epoch with a later first line keeps the mark.
         let doc3 = history_tail(3, &[50_300, 50_400]);
         apply_history_full(&mut rx, &doc3);
+        assert_eq!(rx.snapshot().history_hole_line(), Some(50_000));
         assert_eq!(
             composed_shape(&rx),
             [
@@ -1746,6 +1788,7 @@ mod tests {
         // The release of the older pages removes the mark with them.
         assert!(rx.release_older_pages());
         assert!(rx.snapshot().history_document.is_none());
+        assert_eq!(rx.snapshot().history_hole_line(), None);
     }
 
     #[test]
@@ -1762,6 +1805,7 @@ mod tests {
 
         // One page above the limit: the page next to the tail (line 49900) is dropped.
         apply_older_page(&mut rx, 99, before_line, &[before_line - 100]);
+        assert_eq!(rx.snapshot().history_hole_line(), Some(49_900));
         let shape = composed_shape(&rx);
         assert_eq!(shape.len(), MAX_LOADED_HISTORY_PAGES + 2);
         assert_eq!(shape.first(), Some(&(before_line - 100, false)));

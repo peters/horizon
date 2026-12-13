@@ -1291,7 +1291,12 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   the tail released, so memory stays bounded. A restore releases pages
   if the gap contains lines that it did not search or a message that
   it found in an earlier live tail. A gap that it searched without a
-  match does not restart the search.
+  match does not restart the search. The receiver records the
+  first missing line with the composed document. Find uses that line and
+  `has_more_above` to report incomplete coverage. The reader also uses
+  this line to resume a search for the saved position after a restart.
+  A divider from the home cannot mark a gap, even with the same label.
+  Find requests no history.
 - **`/clear` rule.** A home can mark a divider on the wire (`SYNC-163`), but
   an older home sends the divider of a `/clear` as a block of agent text that
   the away device cannot identify. Thus the away device does not look for the

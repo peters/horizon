@@ -461,6 +461,7 @@ mod tests {
             stream_epoch: 1,
             needs_resync: false,
             history_document: None,
+            history_gap_start: None,
             history_generation: 0,
             has_more_above: false,
             unloaded_older_rows: 0,

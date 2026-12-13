@@ -20,7 +20,7 @@ use horizon_conversation::{
 };
 use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::conversation_assets::ConversationImageWorker;
-use horizon_core::sync::{RemoteConversationStatus, SyncAgentModelCatalog, SyncSubscriber};
+use horizon_core::sync::{RemoteConversationSnapshot, RemoteConversationStatus, SyncAgentModelCatalog, SyncSubscriber};
 use horizon_core::{
     AgentProcessLife, ConversationFindWorker, ConversationWorker, ModelChangeState, ModelSwitchComposerGate, Panel,
     PanelAgentState, PanelId, RepaintHook, active_permission, active_question, active_status_text,
@@ -220,6 +220,20 @@ pub(super) enum ConversationBodyOutcome {
     },
 }
 
+/// A composed document replaces the prepared tail. Otherwise Find still searches the
+/// prepared tail, even if a newer revision arrived after the panel head was drawn.
+pub(super) fn remote_find_skips_history(
+    prepared: &PreparedConversationDoc,
+    latest: Option<&RemoteConversationSnapshot>,
+) -> bool {
+    if let PreparedConversationDoc::RemoteSnapshot(Some(tail)) = prepared
+        && latest.is_none_or(|snap| snap.history_document.is_none())
+    {
+        return tail.tail_omits_older;
+    }
+    latest.is_some_and(|snap| snap.has_more_above || snap.history_hole_line().is_some())
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "panel body integration receives explicit terminal, worker, composer, image cache, and keyboard context without borrowing HorizonApp"
@@ -263,6 +277,8 @@ pub(super) fn show_conversation_body(
     let remote_snap = remote_sync
         .filter(|(sub, _, _)| sub.hub_supports_conversation())
         .and_then(|(sub, node_id, remote_panel_id)| sub.remote_conversation(node_id, remote_panel_id));
+    let remote_history_unsearched =
+        remote_sync.map(|_| remote_find_skips_history(&why_goal.prepared_doc, remote_snap.as_ref()));
     let selected_docs = match why_goal.prepared_doc {
         PreparedConversationDoc::RemoteSnapshot(snap) => snap.map(|prepared| {
             let (render_doc, history_generation) = remote_snap.as_ref().map_or_else(
@@ -532,7 +548,7 @@ pub(super) fn show_conversation_body(
         why_frame.strip_bottom_y(),
         panel_active,
         pointer_interactive,
-        is_remote,
+        remote_history_unsearched,
         conv_options,
         find_worker,
         repaint_hook,

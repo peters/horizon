@@ -337,7 +337,8 @@ pub(super) struct FindPreShowInput<'a> {
     pub(super) why_strip_bottom_y: Option<f32>,
     pub(super) panel_active: bool,
     pub(super) interactive: bool,
-    pub(super) is_remote: bool,
+    /// Only local panels use the history ranges of the local terminal.
+    remote_history_unsearched: Option<bool>,
     pub(super) lane_rows: bool,
     pub(super) text_factor: f32,
     pub(super) find_worker: &'a ConversationFindWorker,
@@ -359,7 +360,7 @@ impl<'a> FindPreShowInput<'a> {
         why_strip_bottom_y: Option<f32>,
         panel_active: bool,
         interactive: bool,
-        is_remote: bool,
+        remote_history_unsearched: Option<bool>,
         conv_options: crate::conversation_view::ConversationViewOptions,
         find_worker: &'a ConversationFindWorker,
         repaint_hook: &'a RepaintHook,
@@ -373,7 +374,7 @@ impl<'a> FindPreShowInput<'a> {
             why_strip_bottom_y,
             panel_active,
             interactive,
-            is_remote,
+            remote_history_unsearched,
             lane_rows: conv_options.lane_rows,
             text_factor: conv_options.zoom,
             find_worker,
@@ -623,7 +624,9 @@ pub(super) fn run_find_pre_show(
     let focus_field = std::mem::take(&mut state.focus_field_next_frame);
     let select_all = std::mem::take(&mut state.select_all_on_focus);
     let counter = compute_counter_text(state);
-    let older_unsearched = older_history_unsearched(input.panel, input.is_remote);
+    let older_unsearched = input
+        .remote_history_unsearched
+        .unwrap_or_else(|| local_history_unsearched(input.panel));
     let clicked_bar = input.interactive && super::conversation_body::primary_press_inside_rect(ui, bar_rect);
 
     let bar_input = FindBarInput {
@@ -854,10 +857,7 @@ pub(super) fn finish_find_post_show(
 
 /// Whether a local panel's loaded document is missing older history (B3).
 #[must_use]
-pub(super) fn older_history_unsearched(panel: &Panel, is_remote: bool) -> bool {
-    if is_remote {
-        return false;
-    }
+fn local_history_unsearched(panel: &Panel) -> bool {
     let source = panel.conversation();
     if source.has_more_history_above() {
         return true;

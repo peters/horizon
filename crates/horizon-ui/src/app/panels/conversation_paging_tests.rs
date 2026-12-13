@@ -563,6 +563,7 @@ fn remote_sync_away_panel_without_history_capability_ignores_paging_and_top_rese
         stream_epoch: 1,
         needs_resync: false,
         history_document: None,
+        history_gap_start: None,
         history_generation: 0,
         has_more_above: false,
         unloaded_older_rows: 0,
