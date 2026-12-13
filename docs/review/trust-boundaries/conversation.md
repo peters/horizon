@@ -1082,7 +1082,12 @@ or from tool output.
   scrollback rows through the same single `GridRowReader` budget
   (`conversation_lock_row_budget(cols)`, capped by
   `CONVERSATION_MAX_SNAPSHOT_ROWS` and `CONVERSATION_MAX_LOCK_CELLS`) as tail
-  snapshots. The calling thread drops the terminal lock before unpacking rows,
+  snapshots. A generation sampled before locking cannot prove a stable row
+  position. For nonempty history the copy checks the row token and content
+  hash under this lock, counting each probe against the same budget. A missing
+  or evicted anchor defers the copy until the next snapshot. An unchanged
+  empty history has no row to verify. The calling thread drops the terminal
+  lock before unpacking rows,
   and never runs parsing, `check_page_join`, `PagedDocument` mutations, window
   release, or `to_document` composition.
 - **Worker-only composition and idle accounting.** All older-page parsing,
@@ -1186,6 +1191,9 @@ for the request limits.
   requests. A mirror uses the history extent from the home. A restore
   requests one page at a time while the home reports more history. The view
   keeps the loaded pages if it searched the gap without a match.
+  A changed history generation refreshes the two bounded fingerprints of
+  the visible message and its predecessor even when the tail revision
+  stays the same. Recording that position requests no page.
   It loads a gap that contains the message or lines it did not search. Local panels
   keep `ConversationSource::current()` isolated for composer cards, working
   state, `StopGuard`, and `ConversationPublisher`.

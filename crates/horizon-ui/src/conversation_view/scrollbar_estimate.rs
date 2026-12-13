@@ -8,7 +8,7 @@
 //! independent width or zoom fields.
 
 use horizon_conversation::BlockId;
-use horizon_core::ReadingPosition;
+use horizon_core::{HistoryViewKey, ReadingPosition};
 
 use super::cache::LayoutInputs;
 
@@ -109,8 +109,8 @@ pub(crate) struct ReflowRestoreState {
 /// Reading position of a mirrored panel, recorded while the view is off the live bottom.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RemoteReading {
-    /// Document revision and top-visible block of the capture.
-    pub(crate) key: (u64, BlockId),
+    /// Live revision, history generation and top-visible block of the capture.
+    pub(crate) key: (HistoryViewKey, BlockId),
     /// Message at the top of the view, by content.
     pub(crate) position: ReadingPosition,
 }

@@ -190,7 +190,11 @@ that names the design.
   `cargo nextest run -p horizon-core -E 'test(paging) | test(i4_publisher_wire_bytes)'`.
   Result: all tests pass. Bounded lock reads (`<= conversation_lock_row_budget(cols)`)
   and worker-thread-only parse, join, release, and compose hold across widths up
-  to 200 columns with 24,000 wrapped rows. `ConversationWorker::wait_until_idle`
+  to 200 columns with 24,000 wrapped rows. If output arrives between sampling
+  the generation and locking the grid, a page still has the requested line
+  numbers and text, both while history grows and at the scrollback limit.
+  Empty history reports the top. A missing or evicted anchor defers the copy
+  within the same row budget. `ConversationWorker::wait_until_idle`
   stays not idle while a page job or its trailing repaint hook is in flight, and
   shutdown exits cleanly with a job in flight. Stale page jobs arriving after
   `/clear`, `release_outside`, width reflow, or `reset` are dropped. Row-only
@@ -1902,6 +1906,10 @@ board for the run before and the run after.
   on a mirror panel of an away device. Result: the same blocks show.
 - **CV-116** Use a home and an away device with a test conversation of
   1,500 turns or more. Give each turn a different number.
+  The automated companion
+  `sync_away_view_uses_a_prefetched_predecessor_after_two_restarts`
+  repeats a message after a different predecessor and checks that the
+  original returns to the top on the second restart.
   1. Open the mirror panel in Conversation view. Scroll up through at least
      two older pages. Put part of an older message above the top of the view.
      Record the number and the part that shows.
@@ -1946,6 +1954,11 @@ board for the run before and the run after.
 
      Result: The view stays at the new live tail. The view requests no page
      when the home reports no more history. After 90 seconds the restore stops.
+
+  Run `cargo nextest run -p horizon-core -- sync_history_` for two cases
+  that depend on the order of the messages. An empty reply to a request
+  made before the tail moved must leave the new history available. A
+  reply for a line the view did not request must leave the request open.
 - **CV-127** Start an agent program in a Conversation view panel. Send
   `In three sentences of two lines each, say what the files notes.txt and todo.txt are for. Write each file name as inline code. Then show a shell example of three lines in a fenced block, and one sentence below it.`
   Result: the sentences show as normal text with the file names as inline

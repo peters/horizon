@@ -12,7 +12,6 @@ use horizon_core::sync::{
 };
 use horizon_core::{
     CanvasViewState, ConversationPtyWidthMode, PanelId, PanelKind, RuntimeState, StartupDecision, Terminal,
-    TerminalSpawnOptions,
 };
 
 use super::super::HorizonApp;
@@ -413,21 +412,7 @@ fn start_home_service_with_claude_panel(
     (home_cfg.poll_interval, home_cfg.reconnect_min) = (Duration::from_millis(15), Duration::from_millis(40));
     let home = start_paging_home(&home_cfg);
 
-    let src_term = Terminal::spawn(TerminalSpawnOptions {
-        program: "/bin/sh".into(),
-        args: vec!["-c".into(), "stty -echo raw; exec cat".into()],
-        cwd: Some(temp.path().to_path_buf()),
-        rows: 40,
-        cols: 120,
-        cell_width: 8,
-        cell_height: 16,
-        scrollback_limit: 20_000,
-        window_id: 1,
-        replay_bytes,
-        env: std::collections::HashMap::new(),
-        kitty_keyboard: false,
-    })
-    .expect("spawn home term");
+    let src_term = restart::spawn_paging_terminal(temp, replay_bytes);
     let ws = SyncWorkspaceSummary {
         workspace_id: "ws-1".into(),
         name: "tide-pool".into(),

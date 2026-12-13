@@ -1249,8 +1249,9 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   sends zero history requests and keeps the live tail. When active,
   `SyncSubscriber` keeps at most one in-flight history request per
   `(node_id, panel_id)` with a 15-second timeout (`CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS`),
-  matches `(request_id, stream_epoch)` strictly so late pages from superseded,
-  ended, or stale-epoch requests are dropped with zero state change, validates
+  matches `(request_id, stream_epoch, before_line)` against the request so
+  replies for another line and late pages from superseded, ended, or
+  stale-epoch requests are dropped with zero state change, validates
   and reassembles chunked pages with bounded memory, prepends only blocks
   strictly below the oldest loaded line, caps resident older pages at
   `MAX_LOADED_HISTORY_PAGES`, releases older pages on return to live bottom, and
@@ -1271,8 +1272,11 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   for its message for at most 90 seconds (`remote_restore`). A disconnect
   in the same epoch does not extend that time. The home can add output
   before the view connects again. The view uses `has_more_above` to
-  decide if it can request another page. The limit of one open request
-  per panel still applies. The view keeps the fingerprints of the message
+  decide if it can request another page. An empty answer to a request
+  for an earlier start of the tail preserves the newer extent. A reply
+  for a line that the view did not request leaves the original timeout
+  in force and cannot trigger an immediate retry. The limit of one open
+  request per panel still applies. The view keeps the fingerprints of the message
   and its predecessor in memory, including on the frame that completes a
   restore. It never sends them to the home or writes them to a file.
   If the message never arrives, the view stays at the live tail.

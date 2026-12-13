@@ -349,7 +349,11 @@ reading position after a home restart. See [`CONV-111`](conversation-contract.md
 and [`CV-116`](../testing/procedures/conversation-view.md). If the home adds
 more than one page of output, the view must still find the recorded message.
 If the message leaves the live tail during the restore, the view must load
-it again from the history of the home.
+it again from the history of the home. Each reply must name the requested
+`before_line`. If the tail moved forward, an empty reply for the previous
+line must leave the new history available. Check
+`sync_history_end_for_an_earlier_tail_does_not_hide_newly_available_lines`
+and `sync_history_reply_for_another_line_cannot_end_or_repeat_the_request`.
 
 ### Conversation pictures
 

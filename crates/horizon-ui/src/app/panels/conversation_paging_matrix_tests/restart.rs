@@ -6,6 +6,7 @@ use egui::{Event, Modifiers, MouseWheelUnit, TouchPhase, Vec2};
 
 use horizon_conversation::{BlockId, CONVERSATION_HISTORY_PAGE_LINES, MAX_LOADED_HISTORY_PAGES};
 use horizon_core::sync::RemoteConversationSnapshot;
+use horizon_core::{Terminal, TerminalSpawnOptions};
 
 use crate::conversation_view::{ConversationView, RemoteReading};
 
@@ -72,8 +73,49 @@ fn wheel(fx: &mut AwayMirrorFixture, delta_y: f32, frames: usize) {
     }
 }
 
+/// A fresh paging terminal must finish configuring its input before the first replay batch.
+pub(super) fn spawn_paging_terminal(temp: &tempfile::TempDir, replay_bytes: Vec<u8>) -> Terminal {
+    // Before stty runs the PTY can echo the first batch and change the replay's line numbers.
+    // Each restart uses the same working directory, so give each child its own ready file.
+    let startup = tempfile::tempdir_in(temp.path()).expect("paging terminal startup directory");
+    let ready = startup.path().join("ready");
+    let src_term = Terminal::spawn(TerminalSpawnOptions {
+        program: "/bin/sh".into(),
+        args: vec![
+            "-c".into(),
+            "stty -echo raw && : > \"$1\" && exec cat".into(),
+            "paging".into(),
+            ready.to_str().expect("paging terminal path").into(),
+        ],
+        cwd: Some(temp.path().to_path_buf()),
+        rows: 40,
+        cols: 120,
+        cell_width: 8,
+        cell_height: 16,
+        scrollback_limit: 20_000,
+        window_id: 1,
+        replay_bytes,
+        env: std::collections::HashMap::new(),
+        kitty_keyboard: false,
+    })
+    .expect("spawn home term");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ready.is_file() {
+        assert!(
+            Instant::now() < deadline,
+            "paging terminal did not disable echo and enter raw mode before the first write"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    src_term
+}
+
 /// Restart with the specified transcript already in the terminal before the next subscription.
 fn restart_home_on_the_same_address(fx: &mut AwayMirrorFixture, turns: usize) {
+    restart_with_transcript(fx, build_synthetic_claude_history("harbour", 1, turns));
+}
+
+fn restart_with_transcript(fx: &mut AwayMirrorFixture, replay_bytes: Vec<u8>) {
     let url = fx.home.loopback_ws_url();
     let port: u16 = url
         .trim_end_matches("/sync")
@@ -99,7 +141,6 @@ fn restart_home_on_the_same_address(fx: &mut AwayMirrorFixture, turns: usize) {
     for _ in 0..5 {
         let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
     }
-    let replay_bytes = build_synthetic_claude_history("harbour", 1, turns);
     let (home, src_term) = start_home_service_with_claude_panel(&fx.temp, port, replay_bytes);
     fx.home = home;
     fx.src_term = src_term;
@@ -108,6 +149,8 @@ fn restart_home_on_the_same_address(fx: &mut AwayMirrorFixture, turns: usize) {
 /// Print the turns after `FIRST_TURNS` in the restarted panel, some turns for each frame.
 fn print_the_other_turns(fx: &mut AwayMirrorFixture) {
     let mut turn = FIRST_TURNS + 1;
+    let mut published = FIRST_TURNS;
+    let deadline = Instant::now() + Duration::from_secs(10);
     while turn <= TURNS {
         let count = TURNS_PER_FRAME.min(TURNS + 1 - turn);
         fx.src_term
@@ -115,6 +158,12 @@ fn print_the_other_turns(fx: &mut AwayMirrorFixture) {
         turn += count;
         let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
         std::thread::sleep(Duration::from_millis(15));
+        // Four batches (560 rows) can arrive together. Six exceed the 833-row snapshot
+        // budget at 120 columns and can start a new line space during the replay.
+        if turn - 1 - published >= 4 * TURNS_PER_FRAME || turn > TURNS {
+            published = turn - 1;
+            wait_for_reply(fx, published, deadline);
+        }
     }
 }
 
@@ -177,7 +226,9 @@ fn read_older_message(fx: &mut AwayMirrorFixture, pages: usize) -> RemoteReading
 #[test]
 fn sync_away_view_loads_older_history_again_after_a_home_restart() {
     let mut fx = setup_away_mirrored_app();
-    let before = read_older_message(&mut fx, 3);
+    // The replay keeps a longer live tail than the first subscription. The message on
+    // the fourth page stays above both tails even if the wheel settles farther down.
+    let before = read_older_message(&mut fx, 4);
     restart_with_short_tail(&mut fx);
     print_the_other_turns(&mut fx);
     assert_restored(&mut fx, before);
@@ -358,22 +409,27 @@ fn print_until_the_tail_moves(fx: &mut AwayMirrorFixture, turn: &mut usize) {
         fx.src_term
             .write_input(&build_synthetic_claude_history("harbour", *turn, TURNS_PER_FRAME));
         *turn += TURNS_PER_FRAME;
-        // Each turn has seven lines. Its reply starts two lines after the prompt.
-        // Wait for this batch before printing another, or a busy subscriber can miss a whole tail.
-        let reply = ((*turn - 2) * 7 + 2) as u64;
-        loop {
-            let snap = snapshot(fx);
-            assert!(Instant::now() < deadline, "the live tail must move after new turns");
-            if let horizon_core::sync::RemoteConversationStatus::Document(ref doc) = snap.status
-                && doc.blocks.last().is_some_and(|block| block.id.line() >= reply)
-            {
-                if snap.tail_first_line() != tail {
-                    return;
-                }
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
+        if wait_for_reply(fx, *turn - 1, deadline).tail_first_line() != tail {
+            return;
         }
+    }
+}
+
+/// Each turn has seven lines. Its reply starts two lines after the prompt.
+fn wait_for_reply(fx: &AwayMirrorFixture, turn: usize, deadline: Instant) -> RemoteConversationSnapshot {
+    let reply = ((turn - 1) * 7 + 2) as u64;
+    loop {
+        let snap = snapshot(fx);
+        assert!(
+            Instant::now() < deadline,
+            "the home must publish the reply to turn {turn}"
+        );
+        if let horizon_core::sync::RemoteConversationStatus::Document(ref doc) = snap.status
+            && doc.blocks.last().is_some_and(|block| block.id.line() >= reply)
+        {
+            return snap;
+        }
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -410,6 +466,63 @@ fn interrupt_frames(fx: &mut AwayMirrorFixture) {
         input.time = Some(fx.clock);
         let _ = fx.ctx.run_ui(input, |_| {});
     }
+}
+
+#[test]
+fn sync_away_view_uses_a_prefetched_predecessor_after_two_restarts() {
+    let mut fx = setup_away_mirrored_app();
+    read_older_message(&mut fx, 1);
+    let block = snapshot(&fx).history_document.as_ref().expect("older page").blocks[0].id;
+    read_older_message(&mut fx, 1);
+    let before = read_middle_of_message(&mut fx, block);
+    assert_ne!(before.position.before, 0);
+
+    // In the first replay the target starts a page. Its predecessor arrives one page later
+    // without changing the live tail revision.
+    let epoch = snapshot(&fx).stream_epoch;
+    restart_home_on_the_same_address(&mut fx, TURNS);
+    assert!(step_until(&mut fx, Duration::from_secs(10), |fx| {
+        let snap = snapshot(fx);
+        snap.stream_epoch != 0
+            && snap.stream_epoch != epoch
+            && older_history_is_loaded(&snap)
+            && reading(fx).is_some_and(|r| r.key.1 == block)
+    }));
+    let page = snapshot(&fx);
+    let first_page = page.history_document.as_ref().expect("first page");
+    assert_eq!(first_page.blocks[0].id, block);
+    assert!(step_until(&mut fx, Duration::from_secs(5), |fx| {
+        let snap = snapshot(fx);
+        snap.history_generation > page.history_generation
+            && snap
+                .history_document
+                .as_ref()
+                .is_some_and(|doc| doc.blocks[0].id < block && doc.revision == first_page.revision)
+    }));
+    let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+    let saved = reading(&fx).expect("reading after prefetch");
+
+    // The second replay puts the original and a later copy on the same page. Only the
+    // original has the predecessor that the previous page supplied.
+    let turn = usize::try_from(block.line() / 7).expect("turn") + 1;
+    let other = turn + 10;
+    let mut replay = build_synthetic_claude_history("harbour", 1, other - 1);
+    let mut duplicate = String::from_utf8(build_synthetic_claude_history("harbour", turn, 1)).expect("turn");
+    // Each turn has seven lines. Its reply begins two lines after its prompt.
+    if block.line() % 7 == 2 {
+        duplicate = duplicate.replacen("inspect tide-pool", "inspect a second", 1);
+    }
+    replay.extend(duplicate.into_bytes());
+    replay.extend(build_synthetic_claude_history("harbour", other + 1, TURNS - 20 - other));
+    restart_with_transcript(&mut fx, replay);
+    assert!(step_until(&mut fx, Duration::from_secs(10), |fx| {
+        let snap = snapshot(fx);
+        snap.stream_epoch != page.stream_epoch && older_history_is_loaded(&snap) && reading(fx).is_some()
+    }));
+    let restored = reading(&fx).expect("restored");
+    assert_eq!(restored.key.1, block);
+    assert_eq!(saved.position, before.position);
+    assert_eq!(restored.position, before.position);
 }
 
 /// Reconnect can show the cached document just long enough to finish the

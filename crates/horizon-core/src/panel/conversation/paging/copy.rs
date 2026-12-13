@@ -202,7 +202,9 @@ fn resolve_live_hist_pushed(
     grid_cols: usize,
     params: OlderPageCopyParams,
 ) -> Option<u64> {
-    if params.terminal_unchanged {
+    // The generation check precedes the grid lock. Verify the tracked row even when
+    // history size is unchanged: at the scrollback limit, new rows evict old ones.
+    if params.terminal_unchanged && hist == 0 && params.tracker_prev_hist == 0 {
         return Some(params.tracker_total_hist_pushed);
     }
     if hist < params.tracker_prev_hist {

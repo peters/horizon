@@ -36,6 +36,7 @@ fn retry_backoff_for_attempt(attempt: u32) -> Duration {
 struct HistoryWait {
     request_id: u64,
     stream_epoch: u64,
+    before_line: u64,
     /// Requests sent in this episode.
     attempts: u32,
     /// `true` while the newest request can still be answered; `false` during a retry backoff.
@@ -159,6 +160,7 @@ impl ConversationHistorySubState {
             HistoryWait {
                 request_id,
                 stream_epoch,
+                before_line,
                 attempts: earlier_attempts.saturating_add(1),
                 awaiting_answer: true,
                 due_at: now + REQUEST_TIMEOUT,
@@ -212,7 +214,11 @@ impl ConversationHistorySubState {
         let Some(wait) = self.waits.get_mut(&key) else {
             return;
         };
-        if !wait.awaiting_answer || msg.request_id != wait.request_id || msg.stream_epoch != wait.stream_epoch {
+        if !wait.awaiting_answer
+            || msg.request_id != wait.request_id
+            || msg.stream_epoch != wait.stream_epoch
+            || msg.before_line != wait.before_line
+        {
             return;
         }
         let Some(state) = states.get_mut(&key) else {
@@ -230,5 +236,60 @@ impl ConversationHistorySubState {
                 wait.due_at = now + retry_backoff_for_attempt(wait.attempts);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument};
+    use horizon_sync_protocol::{conversation_full_chunks_from_document, conversation_history_error_page};
+
+    use super::*;
+
+    #[test]
+    fn sync_history_reply_for_another_line_cannot_end_or_repeat_the_request() {
+        let now = Instant::now();
+        let key = ("home".to_owned(), "panel".to_owned());
+        let block = Block {
+            id: BlockId::new(2_200),
+            body: BlockBody::Divider("Earlier session".to_owned()),
+        };
+        let doc = ConversationDocument::from_parts(true, vec![block], None, 1, Vec::new());
+        let mut full = conversation_full_chunks_from_document(&key.0, &key.1, 0, 10, &doc)
+            .expect("full")
+            .pop()
+            .expect("one chunk");
+        full.has_more_above = true;
+        full.unloaded_older_rows = 2_200;
+        let mut state = RemoteConversationState::new();
+        assert!(state.apply_full(full).expect("apply full"));
+        let before = state.snapshot();
+        let mut states = HashMap::from([(key.clone(), state)]);
+        let mut history = ConversationHistorySubState::default();
+        history.reset(true, &mut states);
+        assert!(history.request(&key, &mut states, now));
+        let req = history.pending.pop_front().expect("one request");
+        let answer = |line| {
+            conversation_history_error_page(
+                &key.0,
+                &key.1,
+                0,
+                req.request_id,
+                req.stream_epoch,
+                line,
+                ConversationHistoryOutcome::NoMoreHistory,
+            )
+        };
+        for wrong in [0, req.before_line + 1] {
+            history.apply_page(answer(wrong), &mut states, now);
+            assert!(history.is_loading(&key));
+            assert_eq!(states[&key].snapshot(), before);
+            assert!(!history.request(&key, &mut states, now));
+            assert!(!history.has_pending_outbound(now));
+        }
+        history.apply_page(answer(req.before_line), &mut states, now);
+        assert!(!history.is_loading(&key));
+        assert!(!states[&key].has_more_above());
+        assert!(!history.request(&key, &mut states, now));
     }
 }

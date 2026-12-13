@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use egui::Ui;
 use horizon_conversation::{BlockId, ConversationDocument};
-use horizon_core::ReadingPosition;
 use horizon_core::sync::{RemoteConversationSnapshot, RemoteConversationStatus, SyncSubscriber};
+use horizon_core::{HistoryViewKey, ReadingPosition};
 
 use super::request_older_remote_page;
 use crate::conversation_view::{ConversationView, ConversationViewOutput, RemoteReading, RemoteRestoreState};
@@ -82,7 +82,7 @@ pub(super) fn drive(
         // Only a frame of a live connection with a stream epoch can move the reading
         // position.
         if epoch != 0 && remote.0.is_online() {
-            state.remote_reading = record(state.remote_reading, render_doc, output);
+            state.remote_reading = record(state.remote_reading, render_doc, snap.history_generation, output);
         }
         return false;
     };
@@ -121,7 +121,7 @@ pub(super) fn drive(
         Some(block_id) if !restore.new_epoch || in_kept_older_page(snap, block_id) => {
             // The cached document can finish a restore one frame before the new epoch arrives.
             let state = view.paging_state_mut();
-            state.remote_reading = record(None, render_doc, output);
+            state.remote_reading = record(None, render_doc, snap.history_generation, output);
             state.remote_restore = None;
         }
         // Keep paging toward older messages across a gap that the restore already ruled out.
@@ -233,18 +233,23 @@ fn in_kept_older_page(snap: &RemoteConversationSnapshot, block_id: BlockId) -> b
             .is_some_and(|tail_first| block_id.line() < tail_first)
 }
 
-/// Reading position of this frame, `None` at the live bottom. The content anchor is made
-/// again only when the document or the top-visible block changed.
+/// Reading position of this frame, `None` at the live bottom. An older page can supply
+/// the predecessor of the first visible block without changing the live tail revision.
 fn record(
     last: Option<RemoteReading>,
     render_doc: &ConversationDocument,
+    history_generation: u64,
     output: &ConversationViewOutput,
 ) -> Option<RemoteReading> {
     if output.is_at_bottom {
         return None;
     }
     let block_id = output.first_visible_block?;
-    let key = (render_doc.revision, block_id);
+    let view_key = HistoryViewKey {
+        tail_revision: render_doc.revision,
+        history_generation,
+    };
+    let key = (view_key, block_id);
     if let Some(mut reading) = last.filter(|reading| reading.key == key) {
         reading.position = reading.position.with_fraction(output.first_visible_fraction);
         return Some(reading);

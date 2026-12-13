@@ -1268,6 +1268,15 @@ a refused or in-flight paste, Escape, arrow keys, and typed characters in the
 terminal mirror) and explicit `prompt_id`-bound `PromptAction::Approve` and
 `PromptAction::Reject` pass unchanged.
 
+**Older messages (`SYNC-156`).** The away device records the line named in each
+history request. A reply must match that line, the request ID and the stream
+epoch. This keeps a reply for another line from ending the request or starting
+a new one. The live tail can move while the request is open. An empty reply
+for an earlier line gives no information about the intervening lines. The
+receiver keeps the extent of the current tail so the view can ask for them.
+The home still decides whether it has older history, including after a
+`/clear`.
+
 ### 19. Conversation sent-file transfer (`conversation-files-v1`)
 
 `horizon-sync-protocol` defines `CAPABILITY_CONVERSATION_FILES_V1`
@@ -1493,6 +1502,14 @@ for the automated checks and
 | Check the label size (`SYNC-163`) | A label at the byte limit survives a page. One more byte fails on full, delta and page input. A bad delta leaves the prior document intact and sets the resync flag. | `sync_conversation_divider_checks_label_bytes_in_full_delta_and_history`, `sync_conversation_divider_oversized_delta_leaves_the_last_good_document_in_place` |
 | Keep the history rule (`SYNC-163`) | The home can end paging even if the flag is absent. A divider alone cannot end paging. | `sync_conversation_divider_flag_is_independent_of_history_extent` |
 | Draw the row (`SYNC-163`) | The mirror centers the marked label and shows an unmarked answer at the left of the reading column. The row grows to fit a long label without truncation. | `sync_conversation_divider_renders_on_a_mirrored_panel`, `sync_conversation_divider_wraps_the_whole_label_at_the_byte_limit` |
+
+### Older messages after a restart
+
+Run `cargo nextest run -p horizon-core -- sync_history_` and
+[CV-116](../testing/procedures/conversation-view.md). The receiver loads a
+message above the new tail even if the answer for the previous tail arrived
+late. A reply that names a different line from the request changes neither
+the document nor the pending request.
 
 ### Mandatory verification for changes
 

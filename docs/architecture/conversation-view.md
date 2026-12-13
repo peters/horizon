@@ -642,7 +642,12 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
 - **Bounded lock reads and worker-only composition (I2).**
   `ConversationSource::request_older_page` and `request_page_containing` copy
   raw scrollback rows under the terminal lock through one `GridRowReader`
-  bounded by `conversation_lock_row_budget(cols)`. Unpacking, parsing,
+  bounded by `conversation_lock_row_budget(cols)`. A generation sampled before
+  the lock can miss a scroll, even when history remains at its limit. For
+  nonempty history the reader checks the tracked row's identity and content
+  under the same lock and counts the probe against the same budget. It uses
+  the row's current position to locate the requested page. If the row cannot
+  be verified, the copy waits for a new snapshot. Unpacking, parsing,
   `check_page_join`, sliding-tail bridging, scrollback-cap eviction, window
   release, and `to_document` composition run only on the `horizon-conversation`
   worker thread in a per-panel page queue beside the tail queue. The calling
@@ -1042,7 +1047,12 @@ the single S3 scroll-anchor path (`CONV-69`):
   Above the live bottom, a connected mirror keeps the reading position
   (`ReadingPosition`) of the message at the top. It keeps fingerprints of
   that message and its predecessor, and the fraction of the message above
-  the top. At the live bottom there is no position to restore.
+  the top. A page can bring the predecessor of the first loaded message
+  without changing the live tail. The mirror records the pair again when
+  the history generation changes, even if the same message stays at the
+  top. While the block, live revision and history generation stay the
+  same, only the offset changes. At the live bottom there is no position
+  to restore.
 
   At a new epoch, the view searches each new document once for the saved
   message. Output during a disconnect can add many pages after that
@@ -1050,6 +1060,11 @@ the single S3 scroll-anchor path (`CONV-69`):
   The view requests one older page at a time while the home reports
   `has_more_above`. When there is no more history, requests stop. The
   agent can still print the message later.
+
+  The end of history applies to the line that the view asked about.
+  If the live tail has moved forward since then, the empty answer
+  leaves the extent of the new tail in force. This lets the view load
+  messages between the old and new lines.
 
   New output or the 16-page limit can leave a gap between the loaded
   pages and the live tail. The view records the lines it searched without
@@ -2384,7 +2399,18 @@ restart tests reconnect to the same address. The same part of the
 recorded message must return to the top without input in these cases.
 
 - `sync_away_view_loads_older_history_again_after_a_home_restart` starts
-  with a short transcript. The agent prints the remaining turns later.
+  with a short transcript. The test waits for the terminal to turn off
+  echo before it sends input. The agent prints up to 560 rows between
+  confirmed updates. This keeps the line numbers stable for an additional
+  check of the restored line number. A larger burst can change the line
+  numbers even when the message and its position remain the same.
+- `sync_history_end_for_an_earlier_tail_does_not_hide_newly_available_lines`
+  delivers an empty reply after the tail advances. The next page contains
+  the missing message. A reply at the current start ends paging.
+- `sync_away_view_uses_a_prefetched_predecessor_after_two_restarts` starts
+  an older page at the saved message. The next page brings its predecessor.
+  On the second restart a later message has the same text. The view picks
+  the original by its predecessor.
 - `sync_away_view_reloads_a_match_that_leaves_the_live_tail` puts the
   recorded message in the live tail. More output moves the message
   into a gap above the new tail. The view loads the message again.
