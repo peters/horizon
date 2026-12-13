@@ -24,7 +24,11 @@ workstation. The receiver examines the block again.
 - **Terminal activity changes presentation only (`CONV-141`).** The reader
   checks the layout, styles and position of a pending section or a status
   near the input field. A folded tool count needs an indented dim program
-  row. No label authorizes a call. A count does not supply missing tool
+  row. A program tip needs a timed status and the live input position.
+  A partial footer also needs the placeholder, layout and complementary
+  colored percentages. The reader keeps links and tool results. The
+  counters alone cannot prove activity or give access to a file.
+  No label authorizes a call. A count does not supply missing tool
   data. Two colored labels can affect paragraph layout. They cannot create
   a link target. Terminal keeps all the text. An exact copy of program
   output with the same styles in the same position can look identical.

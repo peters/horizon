@@ -3,7 +3,7 @@
 
 use super::{LineFormatState, is_all_dim};
 use crate::model::AgentKind;
-use crate::reader::agent_common::codex::locate_codex_composer_span;
+use crate::reader::agent_common::codex::{is_chromatic_color, locate_codex_composer_span};
 use crate::reader::agent_common::{AGENT_TOOL_VERBS, full_row_band_bg, split_verb_arg};
 use crate::reader::common::ActiveBlock;
 use crate::reader::input::{CellAttributes, TerminalLine};
@@ -23,7 +23,13 @@ pub(super) struct LiveTail {
 
 impl LiveTail {
     pub fn read(kind: AgentKind, terminal: &[TerminalLine], lines: &[String], end: usize) -> Option<Self> {
-        if kind != AgentKind::Codex || end == 0 || !terminal[end - 1].text.starts_with("  ") {
+        if kind != AgentKind::Codex || end == 0 {
+            return None;
+        }
+        if let Some(start) = partial_status_bar(terminal, lines, end) {
+            return Some(Self { start, status: None });
+        }
+        if !terminal[end - 1].text.starts_with("  ") {
             return None;
         }
         let composer = locate_codex_composer_span(terminal, lines)?;
@@ -41,6 +47,9 @@ impl LiveTail {
                     cut -= 1;
                 }
             }
+        }
+        if let Some(start) = tip_start(terminal, lines, first + cut) {
+            return Some(Self { start, status: None });
         }
         let status = compaction(&rows[..cut]);
         if status.is_some() {
@@ -62,6 +71,102 @@ impl LiveTail {
         }
         true
     }
+}
+
+/// A tip is part of the activity row only at the proved end of a live
+/// panel. Plain examples elsewhere must keep both lines.
+fn tip_start(terminal: &[TerminalLine], lines: &[String], end: usize) -> Option<usize> {
+    let mut start = end.checked_sub(1)?;
+    for _ in 0..3 {
+        let row = &terminal[start];
+        // A dim tool summary or a quotation can follow an example.
+        let continuation = lines[start]
+            .strip_prefix("    ")
+            .is_some_and(|text| text.starts_with(char::is_alphanumeric) || text.starts_with('/'));
+        if !continuation || row.has_links() || !is_all_dim(row) {
+            break;
+        }
+        start = start.checked_sub(1)?;
+    }
+    let body = lines[start].strip_prefix("  └ Tip: ")?;
+    if body.trim().is_empty() || terminal[start].has_links() {
+        return None;
+    }
+    let status = start.checked_sub(1)?;
+    super::codex_queue::is_working(terminal, lines, status, end, "").then_some(start)
+}
+
+/// During a redraw the prompt and the two colored counters can be all
+/// that remains of the input box. This is display evidence only.
+fn partial_status_bar(terminal: &[TerminalLine], lines: &[String], end: usize) -> Option<usize> {
+    // A redraw can leave a few blank rows below the tail. Never search
+    // through earlier answers for percentages or a placeholder.
+    let first = end.saturating_sub(3);
+    let tail = lines.get(first..)?;
+    if tail.len() > MAX_ROWS {
+        return None;
+    }
+    let mut last = first + tail.iter().rposition(|line| !line.is_empty())?;
+    if lines[last] == "  ← for agents · ? for shortcuts" {
+        if terminal[last].has_links() {
+            return None;
+        }
+        last = last.checked_sub(1)?;
+    }
+    let left = last.checked_sub(1)?;
+    if left >= end || last.abs_diff(end) > 2 {
+        return None;
+    }
+    let remaining = terminal[left].text.trim_end_matches(' ').strip_suffix("% left ·")?;
+    let digits = remaining.trim_start_matches(' ');
+    let indent = remaining.len() - digits.len();
+    if indent < 8 {
+        return None;
+    }
+    let used = 100_u8.checked_sub(percentage(digits)?)?;
+    let value = terminal[last].text.trim_end_matches(' ').strip_prefix("  ")?;
+    let n = value.find('%').unwrap_or(value.len());
+    if !matches!(&value[n..], "" | "% used · Fast · No changes") || percentage(&value[..n])? != used {
+        return None;
+    }
+    let color = |idx: usize, pos: usize, len: usize| {
+        terminal[idx]
+            .runs
+            .iter()
+            .find(|r| r.start <= pos && r.end >= pos + len && is_chromatic_color(r.fg))
+            .map(|r| r.fg)
+    };
+    if color(left, indent, digits.len())? != color(last, 2, n)? {
+        return None;
+    }
+    let mut prompt = left.checked_sub(1)?;
+    if lines[prompt].is_empty() {
+        if terminal[prompt].has_links() {
+            return None;
+        }
+        prompt = prompt.checked_sub(1)?;
+    }
+    let row = terminal[prompt].text.trim_end_matches(' ');
+    let text = row.strip_prefix("› ").or_else(|| row.strip_prefix("  "))?;
+    if !matches!(text, "Ask Codex anything" | "Ask Codex to do anything")
+        || terminal[prompt..=last].iter().any(TerminalLine::has_links)
+        || !lines[prompt.checked_sub(1)?].is_empty()
+    {
+        return None;
+    }
+    let above = prompt - 1;
+    if terminal[above].has_links() {
+        return None;
+    }
+    tip_start(terminal, lines, above)
+        .or_else(|| super::codex_queue::is_working(terminal, lines, above.checked_sub(1)?, above, "").then_some(prompt))
+}
+
+fn percentage(text: &str) -> Option<u8> {
+    if text.len() > 3 || (text.len() > 1 && text.starts_with('0')) || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
 }
 
 fn pending_section(rows: &[TerminalLine], header: &str) -> Option<usize> {
