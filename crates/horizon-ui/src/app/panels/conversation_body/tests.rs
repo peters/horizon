@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use horizon_core::sync::{SyncDeviceRole, SyncPanelKind};
 use horizon_core::{Panel, PanelContent, PanelId, PanelKind, RuntimeState, StartupDecision, Terminal};
 use tempfile::TempDir;
 
@@ -8,6 +9,8 @@ use crate::app::test_support::{
     drawn_texts, fixture_config, isolate_startup_background_workers, raw_input, run_app_frame_with_input,
     settle_startup_background_work, test_app_with_config_and_startup,
 };
+
+mod single_reply;
 
 fn add_static_agent_panel(app: &mut HorizonApp, replay: &[u8], cwd: std::path::PathBuf, pos: [f32; 2]) -> PanelId {
     let ws = app
@@ -122,15 +125,16 @@ fn desktop_conversation_image_cache_tracks_local_node_id_upload_scope() {
 fn publish_panel_lifecycle(
     home: &horizon_core::sync::SyncHomeService,
     home_term: &Terminal,
+    kind: SyncPanelKind,
     attention: horizon_core::sync::SyncAttention,
 ) {
-    use horizon_core::sync::{SyncNodeCatalog, SyncPanelKind, SyncPanelRegistration, SyncWorkspaceSummary};
+    use horizon_core::sync::{SyncNodeCatalog, SyncPanelRegistration, SyncWorkspaceSummary};
 
     let mut reg = SyncPanelRegistration::new(
         "remote-claude-1",
         "ws-1",
         "Agent 1",
-        SyncPanelKind::Claude,
+        kind,
         Some(home_term.sync_handle()),
     );
     reg.summary.attention = attention as i32;
@@ -153,17 +157,18 @@ fn publish_panel_lifecycle(
     home.notify_output();
 }
 
-fn start_home_with_live_claude(
+fn start_home_with_live_agent(
     tmp: &TempDir,
     replay: &[u8],
+    kind: SyncPanelKind,
+    role: SyncDeviceRole,
 ) -> (
     horizon_core::sync::SyncHomeService,
     horizon_core::sync::SyncSubscriber,
     Terminal,
 ) {
     use horizon_core::sync::{
-        SyncAttention, SyncDeviceRole, SyncHomeConfig, SyncHomeService, SyncSubscriber, SyncSubscriberAuth,
-        SyncSubscriberConfig,
+        SyncAttention, SyncHomeConfig, SyncHomeService, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
     };
 
     let mut home_cfg = SyncHomeConfig::new(tmp.path().join("home"), "home-node", "Home")
@@ -188,16 +193,16 @@ fn start_home_with_live_claude(
         kitty_keyboard: false,
     })
     .expect("spawn home terminal");
-    publish_panel_lifecycle(&home, &home_term, SyncAttention::Unspecified);
+    publish_panel_lifecycle(&home, &home_term, kind, SyncAttention::Unspecified);
 
-    let code = home.create_code(SyncDeviceRole::Full).expect("code");
+    let code = home.create_code(role).expect("code");
     let mut s_cfg = SyncSubscriberConfig::new(
         &home.loopback_ws_url(),
         SyncSubscriberAuth::pairing_code(code.code()),
         tmp.path().join("away.db"),
         "dev-away",
         "Away",
-        SyncDeviceRole::Full,
+        role,
     );
     (s_cfg.poll_interval, s_cfg.reconnect_min) = (Duration::from_millis(15), Duration::from_millis(40));
     s_cfg.enable_conversation_sync = true;
@@ -228,11 +233,12 @@ fn start_home_with_live_claude(
 fn render_away_conversation_frame(
     replay: &[u8],
     why_strip_enabled: bool,
+    reply_in_bar: bool,
 ) -> (super::ConversationBodyOutcome, egui::FullOutput) {
     use horizon_core::AgentProcessLife;
 
     let tmp = TempDir::new().expect("tmp");
-    let (home, sub, _home_term) = start_home_with_live_claude(&tmp, replay);
+    let (home, sub, _home_term) = start_home_with_live_agent(&tmp, replay, SyncPanelKind::Claude, SyncDeviceRole::Full);
 
     // Build an away mirror panel whose local ConversationSource has never been updated
     // (its local process_life is NotStarted, which previously defaulted to process_alive=false).
@@ -279,6 +285,7 @@ fn render_away_conversation_frame(
             None,
             None,
             false,
+            reply_in_bar,
             &worker,
             &find_worker,
             &mut image_caches,
@@ -380,7 +387,8 @@ fn sync_mirrored_exit_cancels_pending_enter_before_terminal_refresh() {
 
     let tmp = TempDir::new().expect("tmp");
     let replay = "❯ Check tide\r\n\r\n⏺ The tide is in.\r\n";
-    let (home, sub, term) = start_home_with_live_claude(&tmp, replay.as_bytes());
+    let (home, sub, term) =
+        start_home_with_live_agent(&tmp, replay.as_bytes(), SyncPanelKind::Claude, SyncDeviceRole::Full);
     let mut config = fixture_config();
     config.features.conversation_view = true;
     let (_temp, ctx, mut app) = test_app_with_config_and_startup(
@@ -402,7 +410,7 @@ fn sync_mirrored_exit_cancels_pending_enter_before_terminal_refresh() {
     schedule_mirror_enter(&mut app, id, now);
 
     // A home can publish the exit before the terminal grid or the next UI frame arrives.
-    publish_panel_lifecycle(&home, &term, SyncAttention::Exited);
+    publish_panel_lifecycle(&home, &term, SyncPanelKind::Claude, SyncAttention::Exited);
     wait_for_mirror_status(&app, |status| {
         matches!(
             status,
@@ -450,7 +458,7 @@ fn sync_mirrored_exit_cancels_pending_enter_before_terminal_refresh() {
     );
 
     // A replacement document permits a new action without replaying either cancelled write.
-    publish_panel_lifecycle(&home, &term, SyncAttention::Idle);
+    publish_panel_lifecycle(&home, &term, SyncPanelKind::Claude, SyncAttention::Idle);
     wait_for_mirror_status(&app, |status| matches!(status, RemoteConversationStatus::Document(_)));
     assert_eq!(
         app.live_panel_agent_state(id, now),
@@ -582,11 +590,26 @@ fn away_ended_draft_keeps_text_focus_without_enabling_agent_actions() {
 }
 
 #[test]
+fn single_reply_if_a_document_arrives_after_the_fallback_bar_rendered() {
+    let replay = "❯ What colour?\r\n\r\n⏺ Pick a colour.\r\n";
+    let (outcome, output) = render_away_conversation_frame(replay.as_bytes(), false, true);
+    let super::ConversationBodyOutcome::Rendered { composer_actions, .. } = outcome else {
+        panic!("the document should already be visible");
+    };
+    assert_eq!(composer_actions.len(), 0);
+    assert!(!drawn_texts(&output).iter().any(|t| t.text == "Message the agent"));
+    assert_eq!(
+        output.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        Duration::ZERO
+    );
+}
+
+#[test]
 fn away_panel_with_remote_conversation_document_is_live_not_ended() {
     use horizon_core::PanelAgentState;
 
     let replay = b"\x1b[?2004h\xe2\x9d\xaf Check tide-pool\r\n\r\n\xe2\x8f\xba All checks pass.\r\n";
-    let (outcome, _full) = render_away_conversation_frame(replay, true);
+    let (outcome, _full) = render_away_conversation_frame(replay, true, false);
 
     match outcome {
         super::ConversationBodyOutcome::Rendered { agent_state, .. } => {
@@ -613,7 +636,7 @@ fn away_panel_with_remote_conversation_renders_live_and_lane_row_together() {
         \u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\r\n\
         \u{276f} \r\n\
         \u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\r\n";
-    let (outcome, full) = render_away_conversation_frame(replay.as_bytes(), true);
+    let (outcome, full) = render_away_conversation_frame(replay.as_bytes(), true, false);
 
     match outcome {
         super::ConversationBodyOutcome::Rendered { agent_state, .. } => {

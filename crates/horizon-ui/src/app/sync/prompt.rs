@@ -358,6 +358,8 @@ impl SyncController {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::app) struct SyncPromptBarOutcome {
+    /// The prompt bar drew its own text editor this frame.
+    pub(in crate::app) reply_in_bar: bool,
     /// True when the user interacted with a prompt bar control.
     pub(in crate::app) interacted: bool,
     /// True when the prompt bar owned or consumed keyboard events this frame.

@@ -13,6 +13,7 @@ pub(super) use super::panel_chrome::{
     show_text_size_tool, show_view_toggle,
 };
 use super::shortcut_inventory::global_shortcut_bindings;
+use super::sync::prompt::SyncPromptBarOutcome;
 use super::view::canvas_scene_transform;
 use super::{HorizonApp, PANEL_PADDING, RenameEditAction};
 use crate::conversation_view::ConversationView;
@@ -671,10 +672,11 @@ impl HorizonApp {
                     chrome_boost,
                     local_view,
                 );
+                let mut prompt_bar = SyncPromptBarOutcome::default();
                 if let Some(prompt_rect) = rects.prompt_bar {
                     let right_clearance =
                         resize::grip_canvas_span(rects.panel, self.canvas_view.zoom, rects.head.height) + 4.0;
-                    let prompt_bar = self.render_panel_prompt_bar(
+                    prompt_bar = self.render_panel_prompt_bar(
                         ui,
                         panel_id,
                         prompt_rect,
@@ -791,6 +793,7 @@ impl HorizonApp {
                                             .map(|brief| brief.goal.as_str())
                                             .filter(|goal| !goal.is_empty());
                                     ConversationBodyContext {
+                                        prompt_bar,
                                         view: conversation_views
                                             .entry(panel_id)
                                             .or_insert_with(|| ConversationView::new(panel_id.0)),

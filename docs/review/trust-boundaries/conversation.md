@@ -28,6 +28,13 @@ workstation. The receiver examines the block again.
   a command printed exactly like a sentence. It grants no permission to
   execute text, open a link or load a file.
 
+- **One reply field on a mirrored panel (`CONV-135`).** The question
+  text and the prompt details come from the home. They cannot change
+  the device role. The view selects a field without copying its draft,
+  pressing a key or converting ordinary text into a prompt action.
+  A **View & approve** device keeps the existing prompt action with
+  the home’s prompt ID. The home still decides whether it applies.
+
 - **Fixed limits.** The crate has one place for its limits: the lines of one
   reader pass, the blocks of one document, the bytes of one text node, the
   rows and columns of one table, the items of one list and the nesting depth.

@@ -1818,6 +1818,32 @@ board for the run before and the run after.
   blocks.
 - **CV-62** Connect an away device of the last release. Result: it shows the
   terminal mirror as before.
+- **CV-140** Use an isolated home and a mirrored panel with a stand-in
+  that records its input. Use a second window on the same desktop. Give
+  the stand-in an active question prompt and an ordinary conversation
+  document. Repeat with a request for text and with the three waiting
+  questions from `CV-132`.
+  1. With **Full access**, open **Conversation** on the board and in full
+     screen. Check for one message field. The waiting questions still
+     have **Answer**. If the prompt has details, hover over the summary
+     and check that all the lines are available.
+  2. Type a draft. Select **Terminal**, type a different draft in
+     **Reply** and return to **Conversation**. Each field keeps its own
+     text. Changing views sends no input. Send a message to the recorder
+     once and check that it receives the text and one Enter.
+  3. Repeat with **View & approve**. **Reply** and **Send** stay available
+     for the prompt in both views. The ordinary composer stays out of
+     view during the prompt. The question card remains visible and
+     **Answer** stays disabled. Submit a synthetic reply once. Check that
+     raw terminal typing stays blocked.
+  4. Remove the document with no draft. Check that **Reply** stays
+     available in the terminal fallback. End the prompt and restore the
+     document. Check that the ordinary composer returns with its draft.
+     Replace the prompt with a synthetic permission request. Verify the
+     existing **Deny** and **Allow** controls without activating either.
+  5. Confirm the exit in the mirrored conversation before refreshing
+     the board summary with its pending question. Check that the exit
+     notice replaces **Reply** and **Send** and that no input arrives.
 - **CV-145** Check a confirmed exit on the away desktop (`CONV-140`).
   Use the same candidate for a headless home and an isolated away desktop.
   Pair the desktop with a home running two synthetic agent programs.

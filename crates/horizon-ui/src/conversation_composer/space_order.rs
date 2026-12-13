@@ -207,7 +207,7 @@ fn shrink_card(card_body: Flex, choices: Flex, deficit: f32) -> (f32, f32, f32) 
 
 /// The plan of a card that has the body alone. The composer has no height:
 /// no tray, no draft field and no action row.
-fn plan_card_alone(body: f32, fixed: f32, card_body: Flex, choices: Flex) -> SpacePlan {
+pub(super) fn plan_card_alone(body: f32, fixed: f32, card_body: Flex, choices: Flex) -> SpacePlan {
     let wanted = fixed + card_body.want + choices.want;
     let (body_height, list, _) = shrink_card(card_body, choices, wanted - body);
     SpacePlan {

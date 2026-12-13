@@ -67,6 +67,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   panels keep the original messages and the time summary. The same
   words in a normal prompt or reply stay visible. An older home can
   still include the recap in a reply.
+- **Answer a mirrored prompt.** Use the composer in **Conversation**
+  with **Full access**. Select **Terminal** to use **Reply** for the
+  active prompt. Each field keeps its own draft. With **View & approve**,
+  use **Reply** in either view. This role cannot type into the terminal
+  or open waiting questions with **Answer**.
 - **Find on a mirror panel.** Find searches the loaded conversation.
   Scroll up to load older messages. The bar can show **Older messages
   are not searched** or **Older not searched**. The notice stays if

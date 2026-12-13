@@ -215,6 +215,17 @@ fn enter_answers_with_the_marked_choice() {
 }
 
 #[test]
+fn single_reply_taking_focus_clears_the_mark() {
+    let mut panel = question_panel(SMALLEST_BODY);
+    assert_eq!(press(&mut panel, SMALLEST_BODY, digit(6)), Vec::new());
+    assert_eq!(panel.composer.marked_choice_index(), Some(5));
+    panel.composer.yield_to_prompt(&panel.ctx);
+    assert_eq!(panel.composer.marked_choice_index(), None);
+    assert!(!panel.composer.has_focus(&panel.ctx));
+    assert!(panel.composer.last_drop_rect().is_none());
+}
+
+#[test]
 fn escape_only_clears_the_mark() {
     let mut panel = question_panel(SMALLEST_BODY);
     assert_eq!(press(&mut panel, SMALLEST_BODY, digit(6)), Vec::new());
