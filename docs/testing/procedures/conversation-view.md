@@ -759,6 +759,23 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: all tests pass, including all five state words, drop order at 476,
      380, and 300 points, contrast ratios in both themes, keyboard order, ten
      steps scroll, and zero idle layout rebuilds or repaint requests.
+- **CV-134** Compare a Codex reply in **Terminal** and **Conversation**
+  on a local panel and on a paired away desktop (`CONV-129`).
+  1. Use a sample with three questions, a list of choices after each
+     `?` title, and an answer after each `↪ Re:` title. Include one long
+     title that continues on a second row. Confirm the marks start in
+     the first column. Both titles use one accent color. Include a
+     `↪` and space at normal intensity with dim text from `Re:` through
+     the last word on the second row. Check again with the arrow dim too.
+  2. In **Conversation**, read each printed title once, in order, as
+     ordinary text with its mark. There are no code boxes or buttons on
+     these lines. The choices, answers and final reply remain. Check a
+     narrow panel too. A repeated title in **Terminal** appears again
+     with its second mark.
+  3. Check that the live queue still shows a single waiting card.
+     An open form keeps its existing controls. A fenced example stays
+     code. Run `cargo nextest run --locked -p horizon-conversation --test
+     codex_question_history` for the cut, mixed style and update cases.
 - **CV-128** Open a Conversation panel on the home. Ask the agent to
   `Make a list. Put Fruit and Bread at the top level. Put Apples under
   Fruit and Pears under Apples. After a blank line put Lemons at the

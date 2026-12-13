@@ -549,6 +549,24 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   completely unstyled plain text across a terminal resize to a wider width with
   no padded prompt band, a narrow earlier turn uses the window maximum width
   (ordinary Horizon panels always carry ANSI styling and prompt bands).
+- **Question titles in a Codex reply (`CONV-129`).** The program prints a
+  question above the choices. It can repeat the title above the submitted
+  answer. Keep each occurrence in place as a paragraph with its own quiet
+  `?` or `↪ Re:` mark. The accent belongs to the whole title. It gives
+  no evidence of code. The choices and answer keep their usual layout.
+  The live question card takes precedence.
+  The reader checks the first column after a blank within a turn.
+  The title uses one accent color. A submitted title may be uniformly
+  dim from `Re:` through the last word on the last row. The `↪` and
+  its space can stay at normal intensity. Reject other style changes
+  and links.
+  Each continuation starts with two spaces. A blank ends the title. For `?`,
+  a choice bullet follows. For `↪ Re:`, an indented answer follows in
+  the same background band, at least 20 columns across on the answer
+  row. Look ahead at most 40 rows including the title. A cut or different
+  shape, a prompt from the person, tool output and a code fence keep their
+  usual reading. A literal example with exactly this shape can look the
+  same. Recognition changes presentation only.
 - **Lists inside a reply (`CONV-123`).** For Claude Code and Codex, first
   apply the wrap rule above. Keep the column of each separate list marker
   after the two spaces at the left of the reply. Count spaces only.

@@ -281,6 +281,11 @@ run on the home with the home's own Git credentials, continue if the picker
 closes or the away device disconnects, and open the new workspace on the home
 when done.
 
+In a mirrored Codex reply, `? ` before a list of choices and `↪ Re: `
+above the answer can mark questions the program already printed. Each
+line stays in the reply as text. Use **Answer** on a waiting card to
+open a live question.
+
 The home reads the text of an agent reply before it sends the conversation
 to a paired device. A sentence that starts with a plain capital letter
 can keep one inline color and a semicolon between two clauses. To check

@@ -208,6 +208,18 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
         });
     }
 
+    /// Append a recognized title without interpreting its accent as inline code.
+    pub fn append_plain_title(&mut self, title: &str, line_no: u64) {
+        if self.active.is_none() {
+            self.latest_status = None;
+            self.active_start = line_no;
+            self.active = Some(ActiveBlock::continued_reply(None));
+        }
+        if let Some(active) = self.active.as_mut() {
+            active.append_prose(title, None, false, false, None, None);
+        }
+    }
+
     pub fn start_tool(&mut self, name: String, arg: String, closed: bool, line_no: u64) {
         self.flush();
         self.latest_status = None;
