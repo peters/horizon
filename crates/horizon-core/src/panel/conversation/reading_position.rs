@@ -59,6 +59,19 @@ impl ReadingPosition {
         })
     }
 
+    /// The same message with the part `fraction` of its height above the top.
+    #[must_use]
+    pub fn with_fraction(mut self, fraction: f32) -> Self {
+        self.offset = offset_thousandths(fraction);
+        self
+    }
+
+    /// Part of the height of the message above the top of the view, `0.0..=1.0`.
+    #[must_use]
+    pub fn fraction(&self) -> f32 {
+        (f32::from(self.offset) / OFFSET_SCALE).clamp(0.0, 1.0)
+    }
+
     /// Find the message of this position in `doc`.
     ///
     /// When more than one message has the content, the newest message whose
@@ -79,7 +92,7 @@ impl ReadingPosition {
         }
         newest.map(|block_id| ReadingTarget {
             block_id,
-            fraction: (f32::from(self.offset) / OFFSET_SCALE).clamp(0.0, 1.0),
+            fraction: self.fraction(),
         })
     }
 }
@@ -207,7 +220,7 @@ impl Panel {
         if self.conversation.reading.current_key == Some(key)
             && let Some(current) = self.conversation.reading.current.as_mut()
         {
-            current.offset = offset_thousandths(fraction);
+            *current = current.with_fraction(fraction);
             return;
         }
         self.conversation.reading.current = ReadingPosition::capture(doc, block_id, fraction);

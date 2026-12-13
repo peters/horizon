@@ -88,6 +88,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   second. Check the panel and connection before trying again. A new
   click checks access and pending input again. Neither desktop repeats
   the key automatically.
+- **Read a hidden choice before answering.** With an empty draft in a
+  question or permission card, press the option key once to reveal a
+  partly hidden choice. Read it, scrolling as needed. Press the key again
+  or press **Enter** to confirm. Holding the key does not confirm.
+  **Escape** clears the mark. A fully visible choice takes one key press.
 - **A file that the agent sent downloads from a mirrored panel.** On an away
   desktop, the Conversation view of a mirrored panel shows **Download** on the
   row of a file that the agent sent. A click saves the file to

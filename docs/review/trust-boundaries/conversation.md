@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-core/src/sync/agent_model_switch.rs,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/conversation_body/**,crates/horizon-ui/src/app/panels/conversation_paging.rs,crates/horizon-ui/src/app/panels/conversation_paging_tests.rs,crates/horizon-ui/src/app/panels/conversation_why.rs,crates/horizon-ui/src/app/panels/conversation_why/**,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/sync/actions/model_switch.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-ui/src/terminal_widget/input/keyboard.rs,crates/horizon-core/src/sync/conversation/**"
+applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-core/src/sync/agent_model_switch.rs,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/conversation_body/**,crates/horizon-ui/src/app/panels/conversation_paging.rs,crates/horizon-ui/src/app/panels/conversation_paging/**,crates/horizon-ui/src/app/panels/conversation_paging_tests.rs,crates/horizon-ui/src/app/panels/conversation_why.rs,crates/horizon-ui/src/app/panels/conversation_why/**,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/sync/actions/model_switch.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-ui/src/terminal_widget/input/keyboard.rs,crates/horizon-core/src/sync/conversation/**"
 ---
 
 # Trust boundary of the conversation reader and renderer
@@ -893,7 +893,20 @@ until validated.
   `Right` bytes from the proved active tab, and unproved tab bars stay static.
   A multi-select tab never gets option buttons: it shows the read-only agent
   menu card, and every other form maps to `QuestionCardForm::Fallback`; both
-  offer **Open terminal view**. Interactive
+  offer **Open terminal view**.
+- **Option keys in a short panel (CONV-112).** Treat labels, descriptions,
+  prompt fields and option bytes as untrusted. A keyboard mark is a local
+  request to show a choice. It does not set the terminal cursor, establish
+  a default, grant a role or store a command for later execution. Its
+  content hash only invalidates a layout measurement and the mark. It
+  cannot authenticate a prompt or distinguish two identical permission
+  screens. A partial or unmeasured choice requires a new key press after
+  the choice comes into view. A choice taller than the viewport must
+  show its start first. A key repeat or a simultaneous pointer press
+  cannot confirm a mark. A confirmed choice goes through the current
+  form and composer rules and the existing write checks. A direct click
+  on a visible option remains a single action.
+- Interactive
   agent overlays and pickers
   (such as Claude Code `/model`, expanded `More models`, `/status`, and
   bordered navigation overlays like `Rewind` with `to navigate`,
@@ -1111,7 +1124,12 @@ or from tool output.
   scrollback rows through the same single `GridRowReader` budget
   (`conversation_lock_row_budget(cols)`, capped by
   `CONVERSATION_MAX_SNAPSHOT_ROWS` and `CONVERSATION_MAX_LOCK_CELLS`) as tail
-  snapshots. The calling thread drops the terminal lock before unpacking rows,
+  snapshots. A generation sampled before locking cannot prove a stable row
+  position. For nonempty history the copy checks the row token and content
+  hash under this lock, counting each probe against the same budget. A missing
+  or evicted anchor defers the copy until the next snapshot. An unchanged
+  empty history has no row to verify. The calling thread drops the terminal
+  lock before unpacking rows,
   and never runs parsing, `check_page_join`, `PagedDocument` mutations, window
   release, or `to_document` composition.
 - **Worker-only composition and idle accounting.** All older-page parsing,
@@ -1189,6 +1207,10 @@ or from tool output.
 `HistorySnapshot` row counts and `ConversationDocument` values produced from
 untrusted terminal scrollback and drive on-demand page loading, top-reserve
 sizing, and width-reflow scroll restore on local panels.
+`crates/horizon-ui/src/app/panels/conversation_paging/remote_restore.rs`
+also reads untrusted blocks and history counts from the home. See the
+[older history receiver](sync-subscriber.md#conversation-older-history-receiver-conversation-history-v1)
+for the request limits.
 
 ## What desktop UI paged history guarantees
 
@@ -1207,8 +1229,14 @@ sizing, and width-reflow scroll restore on local panels.
 - **No animation or idle repaint loop.** The static `"Loading earlier messages…"`
   row reuses one `LayoutInputs`-keyed cached galley without calling the content
   hasher on steady frames and requests zero repaints.
-- **Away-device and live-tail isolation.** Away panels pass `is_remote = true`,
-  receive zero top reserve, and issue zero local page requests. Local panels
+- **Away-device and live-tail isolation.** Away panels issue no local page
+  requests. A mirror uses the history extent from the home. A restore
+  requests one page at a time while the home reports more history. The view
+  keeps the loaded pages if it searched the gap without a match.
+  A changed history generation refreshes the two bounded fingerprints of
+  the visible message and its predecessor even when the tail revision
+  stays the same. Recording that position requests no page.
+  It loads a gap that contains the message or lines it did not search. Local panels
   keep `ConversationSource::current()` isolated for composer cards, working
   state, `StopGuard`, and `ConversationPublisher`.
 
@@ -1218,8 +1246,9 @@ sizing, and width-reflow scroll restore on local panels.
   and can differ from exact rendered height when unloaded turns have a very
   different line density from loaded turns (smoothed to keep single-page thumb
   shifts bounded).
-- Older history paging on away devices is not supported; away devices scroll the
-  live tail published by the home workstation.
+- A home without `conversation-history-v1` supplies only the live tail.
+  A mirror cannot restore a message that the home no longer has. The view
+  stops the search after 90 seconds.
 - Rich loading skeleton states and animation pacing belong to a later change;
   this layer draws only a plain static loading row.
 

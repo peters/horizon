@@ -139,6 +139,15 @@ fn key_input(key: Key, modifiers: Modifiers, text: Option<&str>) -> RawInput {
     if let Some(s) = text {
         events.push(Event::Text(s.to_owned()));
     }
+    // Each call represents a distinct tap. A missing release turns the next
+    // press of the same key into an auto-repeat, even after editing the draft.
+    events.push(Event::Key {
+        key,
+        physical_key: None,
+        pressed: false,
+        repeat: false,
+        modifiers,
+    });
     RawInput {
         events,
         ..Default::default()

@@ -78,15 +78,76 @@ pub(super) fn handle_keyboard_events(
     for event in collect_composer_frame_events(ui.ctx()) {
         match event {
             ComposerFrameEvent::PlainCtrlCCopy { modifiers } => {
+                state.clear_marked_choice();
                 handle_plain_ctrl_c_copy(ui.ctx(), state, props, frame_ctx, modifiers, &mut output.actions);
             }
-            ComposerFrameEvent::Key { key, modifiers } => {
-                if handle_single_key_event(ui.ctx(), state, props, frame_ctx, key, modifiers, output) {
+            ComposerFrameEvent::Key { key, modifiers, repeat } => {
+                if frame_ctx.draft_empty_for_shortcuts
+                    && !state.ime_composing
+                    && consume_premature_choice_key(ui.ctx(), state, props, frame_ctx, key, modifiers, repeat)
+                {
+                    continue;
+                }
+                let mark = state.marked_choice().cloned();
+                if state.marked_choice_key(ui.ctx(), props, panel_state, key, modifiers, &mut output.actions) {
+                    continue;
+                }
+                let released = handle_single_key_event(ui.ctx(), state, props, frame_ctx, key, modifiers, output);
+                state.clear_mark_after_key(mark.as_ref());
+                if released {
                     return;
                 }
             }
         }
     }
+}
+
+/// A held option key can repeat after the mark has scrolled into view. Two
+/// fresh presses can also land in the same frame, before the first paint.
+/// A pointer press cancels the mark. It must win over a simultaneous
+/// confirmation even before the painter observes the press.
+fn consume_premature_choice_key(
+    ctx: &egui::Context,
+    state: &ComposerWidgetState,
+    props: &ComposerProps<'_>,
+    frame: FrameKeyCtx,
+    key: Key,
+    modifiers: Modifiers,
+    repeat: bool,
+) -> bool {
+    let unconfirmed = state
+        .marked_choice()
+        .filter(|mark| mark.settles() || ctx.input(|input| input.pointer.any_pressed()));
+    if (!repeat && unconfirmed.is_none()) || !frame.panel_state.has_option_keys() {
+        return false;
+    }
+    if key == Key::Enter && modifiers.is_none() {
+        consume_key_event(ctx, key);
+        return true;
+    }
+    let option = if let Some(prompt) = props.permission_prompt {
+        permission_option_for_key(prompt, key, modifiers)
+    } else if frame.key_state == AgentState::Asking
+        && modifiers.is_none()
+        && let Some(ComposerKey::Char(ch @ '1'..='9')) = map_egui_key(key)
+    {
+        let Ok(digit) = u8::try_from(ch) else {
+            return false;
+        };
+        let index = usize::from(digit - b'1');
+        props.question.filter(|q| index < q.options.len()).map(|_| (index, ch))
+    } else {
+        None
+    };
+    let Some((index, ch)) = option else {
+        return false;
+    };
+    if repeat || unconfirmed.is_some_and(|mark| mark.index == index) {
+        consume_key_event(ctx, key);
+        consume_text_event(ctx, ch);
+        return true;
+    }
+    false
 }
 
 /// Handle one pressed key event; returns `true` if focus was released and the
@@ -118,7 +179,7 @@ fn handle_single_key_event(
             consume_key_event(ctx, key);
             consume_text_event(ctx, ch);
         }
-        if rule.terminal_write == ComposerKeyWrite::Write {
+        if rule.terminal_write == ComposerKeyWrite::Write && state.option_key_answers(props, option, ch) {
             if state.draft.text.trim().is_empty() {
                 state.draft.text.clear();
             }
@@ -325,23 +386,8 @@ fn apply_resolved_key_action(
             }
         }
         ComposerAction::AnswerQuestion { option } => {
-            if !props.model_change_pending
-                && props.permission_prompt.is_none()
-                && props.question.is_some_and(|question| option < question.options.len())
-            {
-                let rule = plan_composer_key_rule(ComposerKeyClass::OptionKey, panel_state);
-                if rule.consume {
-                    consume_key_event(ctx, key);
-                    if let ComposerKey::Char(ch) = composer_key {
-                        consume_text_event(ctx, ch);
-                    }
-                }
-                if rule.terminal_write == ComposerKeyWrite::Write {
-                    if state.draft.text.trim().is_empty() {
-                        state.draft.text.clear();
-                    }
-                    actions.push(ComposerAction::AnswerQuestion { option });
-                }
+            if let ComposerKey::Char(ch) = composer_key {
+                answer_question_key(ctx, state, props, key, ch, option, actions);
             }
         }
         ComposerAction::Interrupt => {
@@ -355,5 +401,34 @@ fn apply_resolved_key_action(
             }
         }
         other => actions.push(other),
+    }
+}
+
+/// The option key `ch` of an open question card.
+fn answer_question_key(
+    ctx: &egui::Context,
+    state: &mut ComposerWidgetState,
+    props: &ComposerProps<'_>,
+    key: Key,
+    ch: char,
+    option: usize,
+    actions: &mut Vec<ComposerAction>,
+) {
+    if props.model_change_pending
+        || props.permission_prompt.is_some()
+        || props.question.is_none_or(|question| option >= question.options.len())
+    {
+        return;
+    }
+    let rule = plan_composer_key_rule(ComposerKeyClass::OptionKey, panel_agent_state(props));
+    if rule.consume {
+        consume_key_event(ctx, key);
+        consume_text_event(ctx, ch);
+    }
+    if rule.terminal_write == ComposerKeyWrite::Write && state.option_key_answers(props, option, ch) {
+        if state.draft.text.trim().is_empty() {
+            state.draft.text.clear();
+        }
+        actions.push(ComposerAction::AnswerQuestion { option });
     }
 }

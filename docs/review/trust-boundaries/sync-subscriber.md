@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-ui/src/browser_widget/chrome.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-core/src/terminal/mirror/**,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-terminal/src/lib.rs,crates/horizon-terminal/src/links.rs,crates/horizon-terminal/src/logical_line.rs,crates/horizon-core/src/picture.rs,crates/horizon-core/src/pasted_paths.rs,crates/horizon-ui/src/pasted_path_check.rs"
+applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-ui/src/browser_widget/chrome.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-core/src/terminal/mirror/**,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/app/panels/conversation_paging/remote_restore.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-terminal/src/lib.rs,crates/horizon-terminal/src/links.rs,crates/horizon-terminal/src/logical_line.rs,crates/horizon-core/src/picture.rs,crates/horizon-core/src/pasted_paths.rs,crates/horizon-ui/src/pasted_path_check.rs"
 ---
 
 # Trust boundary of the sync subscriber, cache, mirror terminals, and sync UI
@@ -1250,8 +1250,9 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   sends zero history requests and keeps the live tail. When active,
   `SyncSubscriber` keeps at most one in-flight history request per
   `(node_id, panel_id)` with a 15-second timeout (`CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS`),
-  matches `(request_id, stream_epoch)` strictly so late pages from superseded,
-  ended, or stale-epoch requests are dropped with zero state change, validates
+  matches `(request_id, stream_epoch, before_line)` against the request so
+  replies for another line and late pages from superseded, ended, or
+  stale-epoch requests are dropped with zero state change, validates
   and reassembles chunked pages with bounded memory, prepends only blocks
   strictly below the oldest loaded line, caps resident older pages at
   `MAX_LOADED_HISTORY_PAGES`, releases older pages on return to live bottom, and
@@ -1267,7 +1268,19 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   fallback, a release of the older pages and a panel close end the retry. A
   connection end, and a release of the older pages that ends a request, give
   the panel a new history generation, so the view asks again for the same
-  position later.
+  position later. A new stream epoch drops the older pages.
+- **Restore rule.** When the view was above the live bottom, it searches
+  for its message for at most 90 seconds (`remote_restore`). A disconnect
+  in the same epoch does not extend that time. The home can add output
+  before the view connects again. The view uses `has_more_above` to
+  decide if it can request another page. An empty answer to a request
+  for an earlier start of the tail preserves the newer extent. A reply
+  for a line that the view did not request leaves the original timeout
+  in force and cannot trigger an immediate retry. The limit of one open
+  request per panel still applies. The view keeps the fingerprints of the message
+  and its predecessor in memory, including on the frame that completes a
+  restore. It never sends them to the home or writes them to a file.
+  If the message never arrives, the view stays at the live tail.
 - **Hole rule.** The receiver records the line where the loaded older pages
   end. This line is the `before_line` of the first page, limited to the first
   line of the tail at that time, or the first line of a page that the page
@@ -1275,7 +1288,10 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   one divider with the label `"Some messages are not loaded here"` between the
   older pages and the tail. The receiver makes this divider itself, with the
   end line as its block id. It keeps the older pages and holds no rows that
-  the tail released, so memory stays bounded.
+  the tail released, so memory stays bounded. A restore releases pages
+  if the gap contains lines that it did not search or a message that
+  it found in an earlier live tail. A gap that it searched without a
+  match does not restart the search.
 - **`/clear` rule.** A home can mark a divider on the wire (`SYNC-163`), but
   an older home sends the divider of a `/clear` as a block of agent text that
   the away device cannot identify. Thus the away device does not look for the

@@ -31,12 +31,11 @@ pub(super) enum ComposerFrameEvent {
     Key {
         key: Key,
         modifiers: Modifiers,
+        repeat: bool,
     },
     /// `Event::Copy` produced by `egui-winit` when `Ctrl+C` (Linux/Windows)
     /// matches `is_copy_command`, carrying the modifiers active when it fired.
-    PlainCtrlCCopy {
-        modifiers: Modifiers,
-    },
+    PlainCtrlCCopy { modifiers: Modifiers },
 }
 
 /// [`TextBuffer`] wrapper around a [`String`] that enforces a strict UTF-8 byte
@@ -147,11 +146,13 @@ pub(super) fn collect_composer_frame_events(ctx: &egui::Context) -> Vec<Composer
                     key,
                     pressed: true,
                     modifiers,
+                    repeat,
                     ..
                 } => {
                     out.push(ComposerFrameEvent::Key {
                         key: *key,
                         modifiers: *modifiers,
+                        repeat: *repeat,
                     });
                 }
                 Event::Copy if allow_copy_as_ctrl_c => {

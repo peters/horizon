@@ -10,13 +10,79 @@ use std::time::{Duration, Instant};
 
 use horizon_conversation::{AgentKind, BlockBody, LineRange, MAX_LOADED_HISTORY_PAGES};
 
+use super::super::paging::copy::{OlderPageCopyParams, OlderPageCopyResult, extract_older_history_page_raw};
 use super::super::{
-    CONVERSATION_MIN_BUILD_INTERVAL, CONVERSATION_WORKER_QUEUE_LIMIT, ConversationSource, ConversationWorker,
-    PageRequestStatus,
+    CONVERSATION_MIN_BUILD_INTERVAL, CONVERSATION_WORKER_QUEUE_LIMIT, ConversationScrollTracker, ConversationSource,
+    ConversationWorker, PageRequestStatus, conversation_lock_row_budget, extract_grid_snapshot,
 };
 use super::paging::{assert_contiguous_matches_one_shot, feed_synthetic_claude_turns, settle, step_update_and_settle};
 use super::{feed_lines, make_mirror_terminal};
 use crate::panel::{PanelId, PanelKind};
+
+fn page_before_output(terminal: &crate::terminal::Terminal, target_end_hrow: u64) -> OlderPageCopyParams {
+    let mut tracker = ConversationScrollTracker::default();
+    let _ = extract_grid_snapshot(terminal, &mut tracker);
+    OlderPageCopyParams {
+        expected_cols: tracker.prev_cols(),
+        tracker_prev_hist: tracker.prev_history_size(),
+        tracker_total_hist_pushed: tracker.total_hist_rows_pushed(),
+        tracker_row_anchor: tracker.row_anchor(),
+        terminal_unchanged: true,
+        target_end_hrow,
+        stop_at_hrow: None,
+        max_logical_lines: 2,
+    }
+}
+
+#[test]
+fn sync_page_copy_keeps_the_requested_rows_when_output_arrives_before_the_lock() {
+    // The generation check happens before the copy takes the terminal lock. Both a growing
+    // history and one at its limit can move in that interval.
+    for limit in [128, 64] {
+        let terminal = make_mirror_terminal(4, 80, limit);
+        let rows: Vec<_> = (0..68).map(|row| row.to_string()).collect();
+        feed_lines(&terminal, &rows.iter().map(String::as_str).collect::<Vec<_>>());
+        let params = page_before_output(&terminal, 40);
+        assert_eq!(params.tracker_prev_hist, 64);
+        terminal.feed_test_bytes(b"\r\n68\r\n69\r\n70\r\n71");
+        let OlderPageCopyResult::Copied(page) = extract_older_history_page_raw(&terminal, params) else {
+            panic!("the tracked row is still in the grid");
+        };
+        assert!(page.rows_read <= conversation_lock_row_budget(80));
+        let (lines, hrows, end) = page.into_lines_and_hrows();
+        assert_eq!(end, 40);
+        assert_eq!(hrows, [38, 39]);
+        assert_eq!(lines[0].text, "38", "scrollback limit {limit}");
+        assert_eq!(lines[1].text, "39");
+    }
+}
+
+#[test]
+fn sync_page_copy_distinguishes_empty_history_from_a_missing_or_evicted_anchor() {
+    let terminal = make_mirror_terminal(4, 80, 64);
+    let empty = page_before_output(&terminal, 0);
+    assert!(matches!(
+        extract_older_history_page_raw(&terminal, empty),
+        OlderPageCopyResult::AtGridTop { rows_read: 0 }
+    ));
+
+    terminal.feed_test_bytes(&b"initial\r\n".repeat(68));
+    let params = page_before_output(&terminal, 40);
+    assert!(params.tracker_row_anchor.is_some());
+    let missing = OlderPageCopyParams {
+        tracker_row_anchor: None,
+        ..params
+    };
+    assert!(matches!(
+        extract_older_history_page_raw(&terminal, missing),
+        OlderPageCopyResult::NeedsSync { rows_read: 0 }
+    ));
+
+    terminal.feed_test_bytes(&b"replacement\r\n".repeat(68));
+    let result = extract_older_history_page_raw(&terminal, params);
+    assert!(matches!(result, OlderPageCopyResult::NeedsSync { .. }));
+    assert!(result.rows_read() <= conversation_lock_row_budget(80));
+}
 
 #[derive(Clone, Copy, Debug)]
 enum KeepReleaseKind {
