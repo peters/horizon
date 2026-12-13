@@ -11,7 +11,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use horizon_core::{Panel, PanelId, PanelKind, PanelOptions, WorkspaceId};
+use horizon_core::{Panel, PanelId, PanelKind, PanelOptions, PanelResume, WorkspaceId};
 
 const CHILD_ENV: &str = "HORIZON_TEST_AUTO_MODE_LAUNCH_CHILD";
 /// The stand-in for Codex knows `--approve-for-me` while this file is in `HOME`.
@@ -77,7 +77,7 @@ fn a_real_launch_and_restart_start_the_agent_in_its_automatic_mode() {
         String::from_utf8_lossy(&output.stderr)
     );
     let launches = std::fs::read_to_string(home.path().join("launches")).expect("the second process ran");
-    assert_eq!(launches.lines().count(), 4, "{launches}");
+    assert_eq!(launches.lines().count(), 6, "{launches}");
 }
 
 fn launch_and_restart_agents() {
@@ -115,6 +115,37 @@ fn launch_and_restart_agents() {
         "{args:?}"
     );
     stop(claude);
+    check_exact_resume(&home);
+}
+
+fn check_exact_resume(home: &Path) {
+    const ID: &str = "00000000-0000-0000-0000-000000000103";
+    std::fs::write(home.join(KNOWS_MODE), "").expect("the stand-in knows the mode");
+    let mut panel = Panel::spawn(
+        PanelId(2),
+        WorkspaceId(1),
+        PanelOptions {
+            kind: PanelKind::Codex,
+            resume: PanelResume::Session { session_id: ID.into() },
+            cwd: Some(home.to_path_buf()),
+            ..PanelOptions::default()
+        },
+    )
+    .expect("exact session");
+    for attempt in 5..=6 {
+        if attempt == 6 {
+            panel.restart().expect("restart of an exact session");
+        }
+        let args = launch(home, "codex", attempt);
+        assert!(
+            args.ends_with(&["--no-alt-screen".into(), "resume".into(), ID.into()]),
+            "{args:?}"
+        );
+        assert_eq!(count(&args, "--no-alt-screen"), 1);
+        assert_eq!(count(&args, "--approve-for-me"), 0);
+        assert_eq!(count(&args, "--last"), 0);
+    }
+    stop(panel);
 }
 
 fn spawn(home: &Path, kind: PanelKind, args: &[&str]) -> Panel {

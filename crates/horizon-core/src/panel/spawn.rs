@@ -20,7 +20,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 use crate::agent_auto_mode::{AutoModeStart, CheckedModeArgs};
-use crate::agents::AgentStatus;
+use crate::agents::{AgentStatus, CODEX_INLINE_SCREEN_ARG};
 use crate::error::Result;
 use crate::horizon_home::HorizonHome;
 use crate::runtime_state::{AgentSessionBinding, PanelTemplateRef, claude_session_transcript_exists, new_local_id};
@@ -541,13 +541,21 @@ fn resolve_agent_launch_command(
     };
     match definition.resume_mode {
         AgentResumeMode::ExactSubcommand { subcommand } => {
-            launch_args.extend(args);
-            if launch.should_resume_binding {
-                if let Some(binding) = launch.session_binding {
-                    launch_args.extend([subcommand.to_string(), binding.session_id.clone()]);
-                }
+            let session_id = if launch.should_resume_binding {
+                launch.session_binding.map(|binding| &binding.session_id)
             } else if let PanelResume::Session { session_id } = launch.resume {
-                launch_args.extend([subcommand.to_string(), session_id.clone()]);
+                Some(session_id)
+            } else {
+                None
+            };
+            // A saved panel can predate the preset's inline screen option. Keep the
+            // stored arguments intact because work continuation checks their identity.
+            if kind == PanelKind::Codex && uses_default_command && args.is_empty() && session_id.is_some() {
+                launch_args.push(CODEX_INLINE_SCREEN_ARG.to_owned());
+            }
+            launch_args.extend(args);
+            if let Some(id) = session_id {
+                launch_args.extend([subcommand.to_string(), id.clone()]);
             }
         }
         AgentResumeMode::ExactFlag {
@@ -891,6 +899,8 @@ pub(crate) fn launch_command_for_test(opts: &PanelOptions) -> (String, Vec<Strin
 
 #[cfg(test)]
 mod tests {
+    mod exact_resume;
+
     use super::*;
 
     #[test]

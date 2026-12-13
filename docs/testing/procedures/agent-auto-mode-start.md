@@ -119,10 +119,21 @@ that Horizon changes only the presets that are equal to an earlier default.
    cargo nextest run -p horizon-core -E 'binary(agent_auto_mode_launch)'
    ```
 
-   Result: The test passes. It starts a stand-in Codex in a real panel three
-   times: at the start, after a restart, and after a restart with an earlier
-   stand-in. It then starts a stand-in Claude Code from a panel with no
-   arguments.
+   The stand-in starts in a real panel and restarts with each of the two
+   program versions. The next panel starts a stand-in Claude Code without
+   arguments. The last panel resumes a saved Codex session with no saved
+   options and restarts it. Both launches use `--no-alt-screen` once before
+   `resume` and the same session ID. Neither launch adds an approval mode.
+
+3. Check custom arguments, a named program and a panel without a binding.
+
+   ```sh
+   cargo nextest run -p horizon-core -- exact_resume a_codex_row_resumes_with_the_subcommand
+   ```
+
+   The default program without saved options uses the inline screen for
+   an exact resume. A command or options that the person supplied stay in
+   place. A fresh start without a binding gets no resume command.
 
 ### 6.4 AAM-4: The migration changes only untouched presets
 

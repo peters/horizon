@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     agent_auto_mode::auto_mode_args,
+    agents::CODEX_INLINE_SCREEN_ARG,
     panel::{PanelKind, PanelOptions, PanelResume},
     ssh::SshConnection,
 };
@@ -301,7 +302,7 @@ pub(crate) fn default_codex_preset() -> PresetConfig {
         command: None,
         args: auto_mode_args(PanelKind::Codex)
             .into_iter()
-            .chain(["--no-alt-screen".to_string()])
+            .chain([CODEX_INLINE_SCREEN_ARG.to_string()])
             .collect(),
         resume: PanelResume::Fresh,
         ssh_connection: None,

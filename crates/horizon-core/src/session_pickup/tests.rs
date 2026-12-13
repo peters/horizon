@@ -713,7 +713,7 @@ fn a_codex_row_resumes_with_the_subcommand_of_its_program() {
     let options = row.panel_options(&folder_row.path, &preset, &crate::browser::BrowserConfig::default());
     let (_, args) = launch_command_for_test(&options);
     assert!(
-        args[1].starts_with("codex ") && args[1].ends_with(&format!("resume {}", uuid(2))),
+        args[1].starts_with("codex ") && args[1].ends_with(&format!(" --no-alt-screen resume {}", uuid(2))),
         "the command string resumes the one session: {:?}",
         args[1]
     );
