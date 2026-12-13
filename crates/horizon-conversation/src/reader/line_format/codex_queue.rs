@@ -8,6 +8,7 @@ use crate::reader::common::ActiveBlock;
 use crate::reader::input::{ReaderLimits, TerminalLine};
 use crate::reader::raw::{RawBlock, RawBlockContent, RawQuestionState};
 use crate::reader::timing::is_duration_token;
+use crate::reader::wrap::str_display_width;
 
 /// The whole group must fit in the mutable part of the Codex tail.
 const TAIL_ROWS: usize = 80;
@@ -42,7 +43,7 @@ impl QuestionTail {
             return None;
         }
         let (count, seconds_left) = parse_count(count)?;
-        let (start, questions) = Self::previews(lines, end - 3, end, count, lines.get(end)?)?;
+        let (start, questions) = Self::previews(terminal, lines, end - 3, end, count, lines.get(end)?)?;
         Some(Self {
             start,
             waiting: Some(RawQuestionState::Queued {
@@ -52,7 +53,12 @@ impl QuestionTail {
         })
     }
 
-    pub fn opened(lines: &[String], end: usize, trailing: Option<&(usize, PermissionPrompt)>) -> Option<Self> {
+    pub fn opened(
+        terminal: &[TerminalLine],
+        lines: &[String],
+        end: usize,
+        trailing: Option<&(usize, PermissionPrompt)>,
+    ) -> Option<Self> {
         let &(header, ref prompt) = trailing?;
         let code = prompt.code.as_ref()?;
         if prompt.kind != PermissionPromptKind::Unknown || code.truncated {
@@ -94,13 +100,14 @@ impl QuestionTail {
 
         // An older, unrelated preview can sit above a genuine form. Only
         // hide the preview when its active question matches the form.
-        let start = Self::previews(lines, queue, last + 1, count, "")
+        let start = Self::previews(terminal, lines, queue, last + 1, count, "")
             .filter(|(_, questions)| same_question(question, &questions[position]))
             .map_or(queue, |(start, _)| start);
         Some(Self { start, waiting: None })
     }
 
     fn previews(
+        terminal: &[TerminalLine],
         lines: &[String],
         queue: usize,
         tail_end: usize,
@@ -110,9 +117,7 @@ impl QuestionTail {
         let base = tail_end.saturating_sub(TAIL_ROWS);
         let mut rows = lines.get(base..queue)?;
         let mut preview = take_paragraph(&mut rows)?;
-        if let [status] = preview
-            && is_working(status, input_rule)
-        {
+        if preview.len() == 1 && is_working(terminal, lines, base + rows.len(), input_rule) {
             preview = take_paragraph(&mut rows)?;
         }
 
@@ -229,16 +234,26 @@ fn decimal(value: &str) -> Option<u16> {
     value.parse().ok()
 }
 
-fn is_working(row: &str, input_rule: &str) -> bool {
+fn is_working(terminal: &[TerminalLine], lines: &[String], index: usize, input_rule: &str) -> bool {
     const HINT: &str = "esc to interrupt)";
-    let Some((duration, hint)) = row
-        .strip_prefix(['•', '◦'])
-        .and_then(|text| text.strip_prefix(" Working ("))
-        .and_then(|text| text.split_once(" • "))
-    else {
+    let row = &lines[index];
+    let Some(text) = row.strip_prefix(['•', '◦']).and_then(|s| s.strip_prefix(' ')) else {
         return false;
     };
-    if !is_duration_token(duration) {
+    // A redraw can change or pad the activity label. Match the final clock,
+    // even when the label itself contains parentheses.
+    let Some((label, clock)) = text.rsplit_once(" (") else {
+        return false;
+    };
+    let Some((duration, hint)) = clock.split_once(" • ") else {
+        return false;
+    };
+    if !is_duration_token(duration)
+        || !label.starts_with(char::is_alphabetic)
+        || label.contains(char::is_control)
+        || terminal[index].has_links()
+        || super::codex_tool_header(text, &terminal[index], lines, index, index + 1).is_some()
+    {
         return false;
     }
     // Narrow terminals shorten the status to the width of the box.
@@ -248,7 +263,7 @@ fn is_working(row: &str, input_rule: &str) -> bool {
                 && visible.len() < HINT.len()
                 && HINT.starts_with(visible)
                 && input_rule.chars().all(|ch| ch == '─')
-                && row.chars().count() == input_rule.chars().count()
+                && str_display_width(row) == input_rule.chars().count()
         })
 }
 

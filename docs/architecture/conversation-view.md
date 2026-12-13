@@ -1956,10 +1956,12 @@ open. A blocking choice card would take keys that belong to a new message.
 - In the 80 rows before the box, require the same number of consecutive
   question previews below the last person or agent marker. Each preview
   starts with `? ` in the first column. Join its indented continuations.
-  Skip its list of choices. A live `Working` row can separate the
-  previews from the queue. The spinner alternates between `•` and `◦`.
-  Accept a cut interrupt hint only when its ellipsis reaches the end
-  of the input rule. Keep the earlier reply.
+  Skip its list of choices. One activity row can separate the previews
+  from the queue. The spinner alternates between `•` and `◦`.
+  The label starts with a letter. It can change or end in spaces.
+  Check the final duration and the exact interrupt hint. For a cut
+  hint, its ellipsis must reach the end of the input rule. Count
+  display columns. Keep the earlier reply.
   Without this proof, keep the previous result. This includes a cut
   group, a later turn, a tool result, a fence, an ordinary queued message
   and the open form.

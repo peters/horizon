@@ -877,7 +877,11 @@ until validated.
 - **Queued Codex questions (CONV-127).** The preview text and the question
   fields from a home are untrusted. Only a complete queue immediately
   above a live input box, with matching previews in the last 80 rows,
-  gives the reader a waiting card. This card leaves the main input box
+  gives the reader a waiting card. A change to the activity label
+  does not prove a question. Check the duration and interrupt hint.
+  Reject a link or a tool header in place of that status. An exact
+  copy of the complete group at this position can look the same.
+  This card leaves the main input box
   available for ordinary messages. The terminal input guard and the
   delayed Enter check still apply. Reject a submit or its delayed Enter
   if the original group is no longer current or the local reader has
