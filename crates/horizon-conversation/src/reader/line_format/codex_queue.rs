@@ -158,7 +158,8 @@ impl QuestionTail {
         let base = tail_end.saturating_sub(TAIL_ROWS);
         let mut rows = lines.get(base..queue)?;
         let mut preview = take_paragraph(&mut rows)?;
-        if preview.len() == 1 && is_working(terminal, lines, base + rows.len(), input_rule) {
+        let preview_start = base + rows.len();
+        if preview.len() == 1 && is_working(terminal, lines, preview_start, preview_start + 1, input_rule) {
             preview = take_paragraph(&mut rows)?;
         }
 
@@ -246,7 +247,7 @@ fn standalone_activity(terminal: &[TerminalLine], lines: &[String], queue: usize
         || before
             .iter()
             .any(|line| line.starts_with("? ") || line.starts_with("  • "))
-        || !is_working(terminal, lines, start, "")
+        || !is_working(terminal, lines, start, start + 1, "")
         || !is_program_bold(status, esc, esc + "esc".len())
     {
         return None;
@@ -311,7 +312,13 @@ fn decimal(value: &str) -> Option<u16> {
     value.parse().ok()
 }
 
-fn is_working(terminal: &[TerminalLine], lines: &[String], index: usize, input_rule: &str) -> bool {
+pub(super) fn is_working(
+    terminal: &[TerminalLine],
+    lines: &[String],
+    index: usize,
+    end: usize,
+    input_rule: &str,
+) -> bool {
     const HINT: &str = "esc to interrupt)";
     let row = &lines[index];
     let Some(text) = row.strip_prefix(['•', '◦']).and_then(|s| s.strip_prefix(' ')) else {
@@ -329,7 +336,7 @@ fn is_working(terminal: &[TerminalLine], lines: &[String], index: usize, input_r
         || !label.starts_with(char::is_alphabetic)
         || label.contains(char::is_control)
         || terminal[index].has_links()
-        || super::codex_tool_header(text, &terminal[index], lines, index, index + 1).is_some()
+        || super::codex_tool_header(text, &terminal[index], lines, index, end).is_some()
     {
         return false;
     }

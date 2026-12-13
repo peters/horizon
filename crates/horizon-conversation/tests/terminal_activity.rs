@@ -32,6 +32,130 @@ fn replies(doc: &ConversationDocument) -> String {
         .collect()
 }
 
+const LIVE: &str = "• Checking labels (4s • esc to interrupt)";
+const TIP: &str = "  └ Tip: Start a message with / to autocomplete slash commands.";
+
+#[test]
+fn keep_a_live_tip_with_the_status_outside_the_reply() {
+    for status in [
+        LIVE,
+        "◦ Working   (1m 03s • esc to interrupt)",
+        "• Working (40m 10s • esc to interrupt)",
+    ] {
+        let baseline = read(&screen(status));
+        assert_eq!(baseline.blocks.len(), 2);
+        for tip in [
+            TIP.to_owned(),
+            format!("\x1b[2m{TIP}\x1b[0m"),
+            "\x1b[2m  └ Tip: Start a message with / to\x1b[0m\n\x1b[2m    autocomplete slash commands.\x1b[0m"
+                .to_owned(),
+        ] {
+            let doc = read(&screen(&format!("{status}\n{tip}")));
+            assert_eq!(doc, baseline);
+        }
+    }
+}
+
+#[test]
+fn keep_tips_in_output_examples_and_ordinary_messages() {
+    for body in [
+        TIP.to_owned(),
+        format!("• A label (4s)\n{TIP}"),
+        format!("• An example (soon • esc to interrupt)\n{TIP}"),
+        format!("{LIVE}\n\n{TIP}"),
+        format!("{LIVE}\n{TIP}\n  Keep this line."),
+        format!("{LIVE}\n{TIP}\n{ACTIVITY}"),
+        format!("{LIVE}\n{TIP}\n\x1b[2m    > A quotation\x1b[0m"),
+        format!("{LIVE}\n{TIP}\n\x1b[2m    ### Heading\x1b[0m"),
+        format!("{LIVE}\n{TIP}\n\n• The next answer."),
+        format!("{LIVE}\n\x1b]8;;https://example.org\x07{TIP}\x1b]8;;\x07"),
+        format!("  ~~~text\n{LIVE}\n{TIP}"),
+    ] {
+        let doc = read(&screen(&body));
+        assert!(replies(&doc).contains("Tip:"), "{body}: {doc:?}");
+    }
+    for output in [
+        format!("• Ran chart\n  └ output\n  {LIVE}\n{TIP}"),
+        format!("• Ran chart (4s • esc to interrupt)\n{TIP}"),
+        format!("  > {LIVE}\n  > {TIP}"),
+        "• Ran chart\n  └ Tip: read this before using the chart.".to_owned(),
+    ] {
+        let doc = read(&screen(&output));
+        assert!(format!("{:?}", doc.blocks).contains("Tip:"), "{output}: {doc:?}");
+    }
+    let no_composer = read(&format!("{PERSON}\n{ANSWER}\n\n{LIVE}\n{TIP}"));
+    assert!(replies(&no_composer).contains("Tip:"));
+}
+
+const LEFT: &str = "                                    \x1b[32m65% left\x1b[0m ·";
+const USED: &str = "  \x1b[32m35\x1b[0m";
+const GHOST: &str = "› \x1b[38;2;156;155;153mAsk Codex anything\x1b[0m";
+
+fn partial_footer() -> String {
+    format!("{PERSON}\n\n{ANSWER}\n\n{LIVE}\n{TIP}\n\n{GHOST}\n{LEFT}\n{USED}")
+}
+
+#[test]
+fn a_redraw_with_a_partial_status_bar_keeps_the_same_reply() {
+    let baseline = read(&screen(LIVE));
+    let mut builder = IncrementalDocumentBuilder::new(AgentKind::Codex);
+    let mut previous = None;
+    for frame in [
+        screen(LIVE),
+        partial_footer(),
+        partial_footer().replace(GHOST, "  Ask Codex to do anything\n"),
+        partial_footer().replace(TIP, "").replace("\n\n\n", "\n\n"),
+        partial_footer().replace(
+            USED,
+            "  \x1b[32m35% used\x1b[0m · Fast · No changes\n  ← for agents · ? for shortcuts",
+        ),
+        partial_footer()
+            .replace("65% left", "81% left")
+            .replace("35", "19")
+            .replace(TIP, "  └ Tip: Use /archive to archive the current session.")
+            .replace(GHOST, "  Ask Codex to do anything\n"),
+        screen(&format!("{LIVE}\n{TIP}")),
+    ] {
+        let input = TerminalLines::from_raw_lines(0, frame.lines());
+        let doc = build(AgentKind::Codex, &input, previous.as_ref());
+        assert_eq!(doc.validate(), Ok(()));
+        assert_eq!(builder.build(&input), &doc);
+        assert_eq!(doc.blocks, baseline.blocks, "{frame:?}");
+        assert_eq!(doc.status, baseline.status);
+        previous = Some(doc);
+    }
+}
+
+#[test]
+fn fragments_alone_cannot_hide_a_message() {
+    for frame in [
+        partial_footer().replace(ANSWER, "• ~~~"),
+        partial_footer().replace(LIVE, "• An ordinary answer."),
+        partial_footer().replace("65% left", "12% left"),
+        partial_footer().replace(LEFT, "  65% left ·"),
+        partial_footer().replace(USED, "  35"),
+        partial_footer().replace(USED, "  \x1b[32m35 stars\x1b[0m"),
+        partial_footer().replace(USED, "  \x1b[32m35\x1b[0m\n  Another row."),
+        partial_footer().replace(GHOST, "  A user message"),
+        partial_footer().replace(USED, "  \x1b[32m035\x1b[0m"),
+        partial_footer().replace(USED, "  \x1b[33m35\x1b[0m"),
+        partial_footer().replace(USED, "  \x1b[32m+35\x1b[0m"),
+        partial_footer().replace(GHOST, "  Ask Codex anything else"),
+        partial_footer().replace(LEFT, "                   \x1b[32m165% left\x1b[0m ·"),
+        partial_footer().replace(GHOST, "  Ask Codex anything\n\n\n"),
+        partial_footer().replace("65% left", "65% left\n  └ Tip: more"),
+        partial_footer().replace(TIP, &format!("{TIP}\n  Here is the rest.")),
+        partial_footer().replace("35", "\x1b]8;;https://example.org\x0735\x1b]8;;\x07"),
+    ] {
+        let doc = read(&frame);
+        let counter = ["165% left", "12% left", "65% left"]
+            .into_iter()
+            .find(|&part| frame.contains(part))
+            .expect("fixture contains a percentage");
+        assert!(format!("{:?}", doc.blocks).contains(counter), "{doc:?}");
+    }
+}
+
 #[test]
 fn live_compaction_and_pending_input_stay_out_of_replies() {
     let baseline = read(&screen(""));

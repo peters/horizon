@@ -587,6 +587,14 @@ that names the design.
   5. Run `cargo test -p horizon-conversation --test terminal_activity`.
      Check that the examples in text and code stay visible. A pending
      section without the input field must stay visible.
+  6. In an isolated panel, replay a working row with a timer and a
+     program tip immediately above the input field. Test a wrapped tip
+     and a partial prompt with 81 percent left and 19 used. Check that
+     the reply ends at the original text. The status stays below it.
+     Switch to **Terminal** to see the tip. Return to **Conversation**.
+     Keep an ordinary tip, a tool result with the same prefix and both
+     counters in a code sample. Check the draft after the switch.
+     The `terminal_activity` tests include the exact rows and styles.
 
 ### 6.3 Drawing
 

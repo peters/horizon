@@ -70,6 +70,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   to 64 preview lines. If an away panel has only a status, read the rows
   in **Terminal** until the next message lets you load older blocks.
   An older home can still show the first rows as a reply.
+- **A tip under a live timer.** On an updated home, the timer stays
+  below the reply. Select **Terminal** to read the program tip. If a
+  partial input box lacks matching counters, the panel can keep extra
+  rows until the next update. Ordinary tips in answers stay visible.
 - **A recap after a pause.** On an updated home, a complete program
   recap after the time summary stays in **Terminal**. Local and away
   panels keep the original messages and the time summary. The same
