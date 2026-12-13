@@ -64,7 +64,7 @@ impl ConversationPublisher {
             )))
         };
 
-        let Some(state) = self.panels.get(&req.panel_id) else {
+        let Some(state) = self.panels.get_mut(&req.panel_id) else {
             return err(ConversationFileOutcome::NotAllowed);
         };
         if !state.subscribers.contains_key(&req.subscriber_id) {
@@ -73,12 +73,7 @@ impl ConversationPublisher {
         if state.stream_epoch != req.stream_epoch {
             return err(ConversationFileOutcome::NotFound);
         }
-        let doc = state
-            .current_doc
-            .as_ref()
-            .filter(|d| d.revision == req.revision)
-            .or_else(|| state.find_history(req.revision));
-        let Some(doc) = doc else {
+        let Some(doc) = state.document_for_embed(req.subscriber_id, req.revision, req.block_id, req.embed_index) else {
             return err(ConversationFileOutcome::NotFound);
         };
         let Some(block) = doc.blocks.iter().find(|b| b.id.line() == req.block_id) else {
@@ -95,7 +90,7 @@ impl ConversationPublisher {
         };
 
         let source = effective_asset_source(self.upload_policy.as_ref(), node_id, reg);
-        let roots = source.roots_for_document(doc);
+        let roots = source.roots_for_document(&doc);
         let submit = ConversationFileSubmit {
             node_id: req.node_id.clone(),
             panel_id: req.panel_id.clone(),

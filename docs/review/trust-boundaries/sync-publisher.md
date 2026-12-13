@@ -720,7 +720,8 @@ picture into the published conversation document.
   a file path from an away device. It looks up `(panel_id, stream_epoch,
   revision, block_id, embed_index)` inside the panel's active conversation
   document or bounded revision history (`MAX_CONVERSATION_REVISION_HISTORY =
-  16`) for an actively subscribed `subscriber_id`. It checks that the target
+  16`) for an actively subscribed `subscriber_id`. A block before the live
+  tail must pass the older page checks below. It checks that the target
   embed has `EmbedKind::Image`, builds `ConversationAssetRoots` through the
   single shared `PanelConversationAssetSource::roots_for_document` function
   used by desktop `panel_conversation_asset_roots_for_node` (`launch_cwd` with
@@ -950,7 +951,8 @@ stop-and-wait chunking. `horizon-hub` relays these messages between capable
   `subscriber_id`. It verifies that the target embed's exact `AssetRef` text is
   present in `doc.agent_sent_files` of that revision (returning
   `NotASentFile` otherwise, regardless of `EmbedKind`: a picture sent as a file
-  is served).
+  is served). A block before the live tail must pass the older page checks
+  below, including membership in the loaded document.
 - **Shared resolver, refuse list, and handle-based `fstat` checks.** The home
   builds `ConversationAssetRoots` through `effective_asset_source` and
   `roots_for_document` and opens the file through `open_resolved_asset` on a
@@ -1043,6 +1045,22 @@ loop.
   build of the old space. A request that waits at that time gets `StaleEpoch`.
   The history source is reset in place before it gets the next snapshot. The
   same reset applies when the worker did not accept a snapshot for it.
+- **Sent files on a page.** A block number, marker or name from an away
+  device cannot authorize a read. Only after a page passes wire validation
+  does the publisher record its subscriber, block line, embed index, asset
+  and kind for embeds in agent blocks listed as sent by the home. This
+  records a page prepared for that subscription. The wire has no receipt
+  proving that the device displayed the page. A replacement page revokes
+  the old positions in its range. A panel keeps the last 512 positions
+  across all subscribers. Neither a whole page nor file bytes are pinned.
+  A file or picture lookup below the first live line requires the current
+  epoch, the latest published revision sent to that subscriber, a live
+  history source and a tail that permits more history. The loaded document
+  must still have the same agent embed, kind and exact sent-file reference.
+  An invalid or expired position returns `NotFound`. A fallback, clear,
+  stream reset or subscription replacement invalidates the corresponding
+  positions. The ordinary file and picture checks still apply. The bytes
+  of a file can change after the page was sent.
 - **Bounds on `before_line`.** A `before_line` above the first block line of
   the published live tail, or above the end of the line space, gets
   `Unavailable`. A page holds only blocks that start below `before_line`. The

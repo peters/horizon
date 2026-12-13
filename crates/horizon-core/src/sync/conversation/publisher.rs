@@ -221,6 +221,9 @@ impl PanelConversationState {
         }
         debug_assert!(next_revision > self.published_revision);
         self.published_revision = next_revision;
+        if !self.tail_extent.effective_for_doc(&doc).has_more_above {
+            self.older_history.clear_sent_files();
+        }
         if self.history.len() >= MAX_CONVERSATION_REVISION_HISTORY {
             self.history.pop_front();
         }
@@ -489,6 +492,9 @@ impl ConversationPublisher {
             self.record_sub(sub.subscriber_id);
         }
         if let Some(state) = self.panels.get_mut(&sub.panel_id) {
+            if is_existing {
+                state.older_history.remove_subscriber(sub.subscriber_id);
+            }
             let prev_sent_at = state.subscribers.get(&sub.subscriber_id).and_then(|s| s.last_sent_at);
             let resume_base =
                 (sub.stream_epoch > 0 && sub.last_revision > 0).then_some((sub.stream_epoch, sub.last_revision));
@@ -843,6 +849,7 @@ fn emit_fallback_to_all(
     next_wake: &mut Option<Instant>,
 ) {
     let fallback = fallback.into();
+    state.older_history.clear_sent_files();
     let stream_epoch = state.stream_epoch;
     for (&subscriber_id, sub) in &mut state.subscribers {
         let state_changed = sub.last_sent_fallback != Some(fallback);
@@ -940,6 +947,7 @@ fn emit_document_updates(
                 state.stream_epoch,
                 ConversationFallbackReason::Unavailable,
             ));
+            state.older_history.forget_sent_files(subscriber_id);
             sub_mut.last_sent_fallback = Some(ConversationFallbackReason::Unavailable.into());
             sub_mut.last_sent_revision = 0;
             sub_mut.needs_full = true;

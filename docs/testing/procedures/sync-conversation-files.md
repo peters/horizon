@@ -92,6 +92,19 @@ transfer of such a file from a home to an away device.
    that sends no chunk without a request, and a request on a hub connection
    with and without the capability.
 
+3. Check a subscriber that joins after the file left the live tail.
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- sync_history_sent
+   ```
+
+   The first subscriber loads the older page and receives the original
+   document bytes and a picture. The second subscriber has the same live
+   document. A request from it for that page position returns `NotFound`.
+   Confirm the same refusal for a stale revision, a wrong index and a new
+   subscription with the old ID. Check line zero, changed membership,
+   overlapping pages and eviction at the shared position limit.
+
 ### 5.4 CONVO-FILE-04: Capability of the home and of the away desktop
 
 1. Run the capability tests:

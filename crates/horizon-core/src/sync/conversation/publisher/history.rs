@@ -1,5 +1,7 @@
 //! Worker-backed older conversation history serving for `ConversationPublisher`.
 
+mod sent;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -118,6 +120,7 @@ enum SourceFeed {
 #[derive(Default)]
 pub(super) struct PanelHistoryState {
     source: Option<ConversationSource>,
+    sent: sent::SentHistory,
     feed: SourceFeed,
     /// Requests of the current stream epoch, one per subscriber.
     pending: HashMap<u64, PendingHistoryRequest>,
@@ -188,14 +191,24 @@ impl PanelHistoryState {
     }
 
     pub(super) fn remove_subscriber(&mut self, subscriber_id: u64) {
+        self.sent.forget(subscriber_id);
         self.pending.remove(&subscriber_id);
         self.stale.retain(|req| req.subscriber_id != subscriber_id);
-        if self.pending.is_empty() {
+        if self.pending.is_empty() && self.sent.is_empty() {
             self.retire_source();
         }
     }
 
+    pub(super) fn clear_sent_files(&mut self) {
+        self.sent.clear();
+    }
+
+    pub(super) fn forget_sent_files(&mut self, subscriber: u64) {
+        self.sent.forget(subscriber);
+    }
+
     fn retire_source(&mut self) {
+        self.sent.clear();
         if self.feed == SourceFeed::Live {
             self.feed = SourceFeed::Retired;
         }
@@ -275,11 +288,13 @@ impl PanelHistoryState {
     ) {
         let Some(worker) = worker else {
             // The worker is gone, and its state for this source went with it.
+            self.sent.clear();
             self.source = None;
             self.feed = SourceFeed::Idle;
             return;
         };
         if self.feed == SourceFeed::Retired {
+            self.sent.clear();
             if let Some(source) = self.source.as_mut() {
                 source.reset(Some(worker));
             }
@@ -296,6 +311,7 @@ impl PanelHistoryState {
         self.feed = if source.submit_tracked_snapshot(snapshot.clone(), process_life, worker, now) {
             SourceFeed::Live
         } else {
+            self.sent.clear();
             SourceFeed::Retired
         };
     }
@@ -350,7 +366,7 @@ impl PanelHistoryState {
             let outcome = if req.before_line > line_limit {
                 ConversationHistoryOutcome::Unavailable
             } else {
-                match slice_loaded_page(source, node_id, panel_id, *req) {
+                match slice_loaded_page(source, node_id, panel_id, *req, &mut self.sent) {
                     LoadedPage::Ready(payloads) => {
                         data_out.extend(payloads);
                         return false;
@@ -445,6 +461,7 @@ fn slice_loaded_page(
     node_id: &str,
     panel_id: &str,
     req: PendingHistoryRequest,
+    sent: &mut sent::SentHistory,
 ) -> LoadedPage {
     let Some(newest_line) = req.before_line.checked_sub(1) else {
         return LoadedPage::StartOfHistory;
@@ -458,7 +475,7 @@ fn slice_loaded_page(
             LoadedPage::Missing { line: newest_line }
         };
     };
-    let Some(doc) = source.history_view().map(|hv| hv.document).or_else(|| source.current()) else {
+    let Some(doc) = sent::loaded_document(source) else {
         return LoadedPage::Missing { line: newest_line };
     };
     let cut_idx = doc.blocks.partition_point(|b| b.id.line() < req.before_line);
@@ -516,12 +533,15 @@ fn slice_loaded_page(
         unloaded_above,
         page_rows,
     ) {
-        Ok(chunks) => LoadedPage::Ready(
-            chunks
-                .into_iter()
-                .map(EnvelopePayload::ConversationHistoryPage)
-                .collect(),
-        ),
+        Ok(chunks) => {
+            sent.record(req.subscriber_id, req.before_line, slice, &doc);
+            LoadedPage::Ready(
+                chunks
+                    .into_iter()
+                    .map(EnvelopePayload::ConversationHistoryPage)
+                    .collect(),
+            )
+        }
         Err(_) => LoadedPage::Unsendable,
     }
 }
