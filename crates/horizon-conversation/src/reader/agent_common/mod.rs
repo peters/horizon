@@ -3,6 +3,7 @@
 
 pub(crate) mod codex;
 pub(crate) mod tail;
+mod uploads;
 
 use std::collections::BTreeMap;
 
@@ -73,6 +74,7 @@ pub(crate) struct TranscriptBuilder<'a, 'b> {
     pub blocks: Vec<RawBlock>,
     pub active: Option<ActiveBlock>,
     active_start: u64,
+    upload_rows: uploads::UploadRows,
     pub latest_status: Option<RawStatus>,
     pub saw_marker: bool,
 }
@@ -87,6 +89,7 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
             blocks: Vec::new(),
             active: None,
             active_start: 0,
+            upload_rows: uploads::UploadRows::default(),
             latest_status: None,
             saw_marker: false,
         }
@@ -124,10 +127,12 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
     }
 
     pub fn flush(&mut self) {
+        let uploads = std::mem::take(&mut self.upload_rows);
         if let Some(active) = self.active.take()
-            && let Some(content) = active.finish()
+            && let Some(mut content) = active.finish()
             && self.blocks.len() < ReaderLimits::MAX_BLOCKS
         {
+            uploads.finish(&mut content);
             self.blocks.push(RawBlock {
                 id: self.active_start,
                 content,
@@ -304,6 +309,9 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
         };
         let table = self.colors.linked_tables.get(&index);
         if let Some(active) = self.active.as_mut() {
+            if line_for_para.is_some() {
+                self.upload_rows.record(active);
+            }
             active.append_prose(text, line_for_para, false, is_wrapped, None, table);
         }
     }

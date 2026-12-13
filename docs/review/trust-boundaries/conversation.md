@@ -514,6 +514,17 @@ local files named by `Embed::asset`. Because an agent can print arbitrary paths
 or write malformed image files, every asset reference and every file byte is
 untrusted input.
 
+Row breaks in the first paragraph of a submitted person turn are
+untrusted too. The reader can remove its own inserted separators in a
+leading image or PDF path only if the result matches the current upload
+layout, both complete folder digests, the exact file name shape and
+the usual local asset syntax. Keep literal spaces, other paths, links
+and reply examples unchanged. A root may break inside a known
+cache suffix (`/.cache` or `/Library/Caches`). Otherwise a break in the root
+needs a match with the root established by the first path. A perfect textual copy can
+produce an embed. This never grants access or marks the file as sent
+by the agent. The same panel and file checks apply to every request.
+
 ## What the asset resolver and image loader guarantee
 
 - **No network access.** `horizon_conversation::embeds::is_network_or_url_ref`

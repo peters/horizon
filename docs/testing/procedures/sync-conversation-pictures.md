@@ -253,7 +253,19 @@ work as specified.
    folder, stamps its original dimensions, and shows the picture in Conversation
    view on both the away device and the home desktop.
 
-3. Reference the saved path of the first panel's upload inside a person message
+3. Upload three different synthetic pictures to the first panel and send
+   them together. Have the program echo them as a submitted person turn,
+   wrapping the quoted paths every 88 characters. Repeat at 62 characters
+   and with bare paths. Scroll up and down on the away desktop.
+
+   Result: Each picture appears once. The paths in the person turn match
+   the saved paths exactly. No extra spaces or line breaks enter the names.
+   Each picture keeps its aspect ratio. On a mirror the **Open** button
+   stays disabled for these uploads. The reader tests in
+   `crates/horizon-conversation/tests/wrapped_uploads.rs` also cover a PDF,
+   a change of width, partial output, literal spaces and links.
+
+4. Reference the saved path of the first panel's upload inside a person message
    in the second panel.
 
    Result: The home refuses the request with `NotAllowed`, and both Conversation

@@ -2255,6 +2255,16 @@ sizes a picture from its original pixel dimensions (`original_width` x
   after `120 ms` and hold it for at least `250 ms`. Shimmer repaints (`32 ms`)
   run only while loading or queued and painted on screen and stop under reduced
   motion (`style.animation_time <= 0.0`).
+- **Wrapped uploads in a person turn (CONV-32).** The terminal may
+  split one or more uploaded picture and PDF paths across rows. The
+  reader records the position of each separator it adds to the first
+  paragraph. For a leading group of complete current upload names,
+  remove only those separators that fall inside a path. This keeps the
+  literal paragraph and the embedded assets in agreement. Keep spaces
+  within a row and links intact. A break inside the fixed `/.cache` or
+  `/Library/Caches` suffix is allowed. Other breaks in the root need
+  a matching root already read in this group. The path alone
+  never establishes permission to open a file.
 - **Standalone picture preview window (from #2382):** size the window body to
   the picture's own pixels at a scale of at most `2` screen pixels per file
   pixel (`max_fit = max(2.0 / pixels_per_point, 1.0)`), cap the window at `90 %`
