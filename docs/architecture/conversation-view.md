@@ -1912,6 +1912,24 @@ sending anything. After a successful write, the one-second opening
 guard in CONV-127 takes over. The away desktop keeps its own delivery
 checks.
 
+#### The open Codex form (CONV-128)
+
+The open form already has a read-only card with **Open terminal view**.
+Copying its choices into the preceding reply changes who appears to have
+said them. Keep that card and stop the reply at the queue marker.
+
+Read the original rows before menu cleanup removes a selected option.
+Require an exact, uncut match to the trailing fallback text, a valid
+position and count, an indented question, consecutive choices with one
+selection and the complete submit, skip and navigation hints. Check the
+turn and fence state in the normal forward pass. Omit the previews with
+the queue only when the group is complete and the current question
+matches its preview across line breaks. Keep earlier answers.
+
+A final question without a position, a cut menu or different shortcuts
+can still leave extra text in the reply. The terminal stays available
+for answering. The reader adds no buttons, input bytes or wire fields.
+
 #### Composer PTY write table
 
 One total function (`plan_composer_action_with_prompt`, with
@@ -2346,6 +2364,11 @@ Try the button while the status symbol moves. The two local redraw tests
 limit the number of layout passes to one to exercise the case where
 the reader finishes in a later frame. They check the exact bytes and
 the draft, including a digit typed during the check.
+
+For CONV-128, follow [CV-133](../testing/procedures/conversation-view.md).
+Compare the reply before and after the form opens. Check the fallback
+card, a changed selection, a mismatched preview and the next reply.
+Compare incremental reads with a full read after each change.
 
 1. **Fixture tests.** The crate has recorded terminal text for each agent kind
    and the expected blocks for each file. The tests run in CI on Linux and

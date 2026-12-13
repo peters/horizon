@@ -53,6 +53,15 @@ fn codex_queue_replays_the_recorded_wait_tick_expiry_and_open_form() {
     let lines = extract_terminal_lines(&terminal, &mut tracker);
     let opened = document::build(AgentKind::Codex, &lines, previous.as_ref());
     assert!(!opened.blocks.iter().any(|b| matches!(b.body, BlockBody::Question(_))));
+    let prompt = opened.permission_prompt.as_ref().expect("open form");
+    assert_eq!(prompt.kind, horizon_conversation::PermissionPromptKind::Unknown);
+    assert_eq!(prompt.options, []);
+    let card = &prompt.code.as_ref().expect("form text").text;
+    for part in ["1 of 2", "Which color?", "2. Gold", "enter submit"] {
+        assert!(card.contains(part), "{card}");
+    }
+    let previous = previous.expect("waiting group");
+    assert_eq!(opened.blocks, previous.blocks[..1], "{opened:?}");
     assert!(frames.next().is_none());
 }
 

@@ -109,6 +109,11 @@ pub(crate) fn read_with_stability_with_min_width(
         None
     };
     let allow_col0_prose = kind != AgentKind::Codex;
+    // Menu cleanup can erase the selected option from an open form.
+    let opened = (kind == AgentKind::Codex)
+        .then(|| codex_queue::QuestionTail::opened(&plain_slice, body_end, trailing_permission.as_ref()))
+        .flatten();
+
     let pre_wrap = compute_wrap_info_with_min_width(
         &plain_slice,
         terminal_slice,
@@ -124,11 +129,13 @@ pub(crate) fn read_with_stability_with_min_width(
     let banner_open_fence = strip_embedded_banners(&mut plain_slice, body_end, &pre_wrap);
     let unstripped_menu_start = strip_embedded_prompt_menus_for_kind(kind, terminal_slice, &mut plain_slice, body_end);
 
-    // Check the original rows once. Layout can mark the two colored,
-    // indented rows of a live queue as a code block between passes.
-    let queued = (kind == AgentKind::Codex && trailing_permission.is_none())
-        .then(|| codex_queue::WaitingGroup::read(terminal_slice, &plain_slice, body_end))
-        .flatten();
+    // As before, read waiting previews after menu cleanup and before
+    // layout can mistake the indented queue rows for a code block.
+    let queued = if kind == AgentKind::Codex && trailing_permission.is_none() {
+        codex_queue::QuestionTail::waiting(terminal_slice, &plain_slice, body_end)
+    } else {
+        opened
+    };
     let tail_margin = if kind == AgentKind::Codex {
         codex_queue::tail_margin(&plain_slice[..body_end])
     } else {
@@ -605,7 +612,7 @@ fn parse_line_format(
     body_end: usize,
     window: ParseWindow,
     mut state: LineFormatState<'_, '_>,
-    queued: Option<&codex_queue::WaitingGroup>,
+    queued: Option<&codex_queue::QuestionTail>,
 ) -> LineFormatBodyOutput {
     let kind = state.kind;
     let ended_with_completed_marker =
@@ -676,7 +683,7 @@ fn parse_line_format(
     });
     for idx in first_row..body_end {
         if let Some(group) = queued.filter(|group| group.start == idx)
-            && codex_queue::WaitingGroup::follows_turn(&state.builder, window.base)
+            && codex_queue::QuestionTail::follows_turn(&state.builder, window.base)
         {
             group.append(&mut state.builder, window.base);
             break;
