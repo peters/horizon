@@ -83,11 +83,14 @@ fn codex_queue_keeps_the_message_and_open_key_separate_across_redraws() {
         .terminal()
         .expect("terminal")
         .feed_static_bytes(opened.as_bytes());
-    let _ = wait_for_conversation(&ctx, &mut app, id, "open form", |source| {
+    let output = wait_for_conversation(&ctx, &mut app, id, "open form", |source| {
         source
             .current()
             .is_some_and(|doc| active_question(Some(&doc)).is_none())
     });
+    let labels = collect_texts(&output);
+    assert_eq!(labels.iter().filter(|(s, _)| s == "Question in Terminal").count(), 1);
+    assert!(!labels.iter().any(|(s, _)| s == "Unrecognized prompt"));
     app.execute_composer_actions(&ctx, id, vec![ComposerAction::OpenQueuedQuestions], QUEUED);
     assert!(take_writes(&writes).is_empty(), "a stale click must send nothing");
     assert_eq!(

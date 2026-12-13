@@ -283,6 +283,9 @@ fn show_prompt_header(ui: &mut Ui, prompt: &PermissionPrompt, yellow: Color32) {
         PermissionPromptKind::TrustFolder => "Trust folder",
         PermissionPromptKind::Tool => "Confirmation",
         PermissionPromptKind::AgentOverlay => "Agent menu",
+        PermissionPromptKind::Unknown if prompt.title == PermissionPrompt::TERMINAL_QUESTION_TITLE => {
+            PermissionPrompt::TERMINAL_QUESTION_TITLE
+        }
         PermissionPromptKind::Unknown => "Unrecognized prompt",
     };
 

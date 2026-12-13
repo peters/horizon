@@ -205,7 +205,7 @@ fn is_styled_file_change(line: &TerminalLine, verb: &str) -> bool {
 
 /// Return `true` when each run in the byte range is bold in the default
 /// color, the form of a label that the program writes.
-fn is_program_bold(line: &TerminalLine, start: usize, end: usize) -> bool {
+pub(super) fn is_program_bold(line: &TerminalLine, start: usize, end: usize) -> bool {
     let mut runs = line.runs.iter().filter(|run| run.end > start && run.start < end);
     let is_label = |attributes: CellAttributes, fg: TerminalColor| {
         attributes.contains(CellAttributes::BOLD)

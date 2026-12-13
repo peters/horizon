@@ -100,6 +100,11 @@ pub struct PermissionPrompt {
     pub default_option: Option<usize>,
 }
 
+impl PermissionPrompt {
+    /// Display label for a complete open form. It confers no input permission.
+    pub const TERMINAL_QUESTION_TITLE: &str = "Question in Terminal";
+}
+
 /// Whether `ch` is a control, bidi override, or invisible formatting character
 /// that could disguise command text in a permission prompt.
 #[must_use]

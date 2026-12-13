@@ -1414,6 +1414,13 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       terminal. Later input stays in order. If an earlier input is still
       pending, the card asks the person to check the connection and sends
       no key. A change of group or loss of access prevents a stale retry.
+  16. Repeat the first two steps with `--activity --no-preview`. Wait
+      for the timer to disappear. Check that the summary stays in view.
+      One card shows the count and **Open terminal view**. There is no
+      **Answer** button or copy of the controls in the reply.
+      Select **Open terminal view**. The group must still be waiting.
+      Press Shift+Left in Terminal. Return to **Conversation** and check
+      that the draft is intact and the form appears once.
 - **CV-142** Open a waiting group during a local redraw (CONV-137).
   1. Follow CV-132 steps 9 and 10 on a local desktop with a fresh test
      panel. Type `Draft 23` while the questions wait. Click **Answer**
@@ -1437,7 +1444,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-133** Check the open Codex form (CONV-128).
   1. Follow steps 1 to 5 of CV-132 with the stand-in at 120 columns.
      After **Answer**, read the end of the reply in **Conversation**.
-     The reply ends before the queue. The read-only card has `1 of 2`,
+     The reply ends before the queue. **Question in Terminal** has `1 of 2`,
      `Which color?`, `2. Gold` and the submit row. Scroll within the
      card if necessary. There are no clickable choices.
   2. Select **Open terminal view**. Check the position, choices and

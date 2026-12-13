@@ -279,6 +279,7 @@ fn opened_queue_stays_in_the_fallback_card_at_each_position() {
     ] {
         let doc = build_from_screen(AgentKind::Codex, &screen);
         let prompt = doc.permission_prompt.as_ref().expect("fallback");
+        assert_eq!(prompt.title, "Question in Terminal");
         assert_eq!(prompt.options, []);
         assert_eq!(prompt.default_option, None);
         for part in [position, choice, "enter submit"] {
@@ -287,6 +288,18 @@ fn opened_queue_stays_in_the_fallback_card_at_each_position() {
         let expected = build_from_screen(AgentKind::Codex, OPEN_QUEUE.split("\n\n? ").next().expect("reply"));
         assert_eq!(doc.blocks, expected.blocks, "{doc:?}");
     }
+}
+
+#[test]
+fn opened_queue_after_a_tool_summary_keeps_the_summary_without_the_activity() {
+    let before = "• I have two questions.\n\n\x1b[2m    ▸ 3 tool calls · Ran ls\x1b[0m";
+    let rest = OPEN_QUEUE.split_once("• Working").expect("waiting activity").1;
+    let screen = format!("{before}\n\n• Checking labels{rest}").replace("esc to", "\x1b[1mesc\x1b[0m to");
+    let doc = build_from_screen(AgentKind::Codex, &screen);
+    assert_eq!(doc.blocks, build_from_screen(AgentKind::Codex, before).blocks);
+    assert!(card_text(&doc).contains("Which color?"));
+    let plain = build_from_screen(AgentKind::Codex, &screen.replace("\x1b[1mesc", "esc"));
+    assert!(agent_text(&plain).contains("Checking labels"));
 }
 
 #[test]
@@ -308,6 +321,9 @@ fn an_incomplete_or_quoted_queue_is_not_proof_of_a_live_form() {
         let doc = build_from_screen(AgentKind::Codex, &OPEN_QUEUE.replace(from, to));
         assert!(agent_text(&doc).contains("Which shape?"), "{from:?} → {to:?}: {doc:?}");
         assert!(agent_text(&doc).contains("Queued"), "{from:?} → {to:?}: {doc:?}");
+        if let Some(prompt) = &doc.permission_prompt {
+            assert_ne!(prompt.title, "Question in Terminal");
+        }
     }
 }
 

@@ -19,12 +19,21 @@ def emit(frame: bytes) -> None:
     sys.stdout.buffer.flush()
 
 
-def replay(fd: int, ignore_first: bool, activity: bool) -> None:
+def hide_previews(expired: bytes) -> bytes:
+    """Replace the previews with a tool summary in the 120 by 30 frame."""
+    clear = b"".join(f"\x1b[{row};1H\x1b[2K".encode() for row in range(11, 20))
+    summary = "\x1b[19;1H\x1b[2m    ▸ 3 tool calls · Ran ls\x1b[0m\x1b[27;3H".encode()
+    return expired + clear + summary
+
+
+def replay(fd: int, ignore_first: bool, activity: bool, no_preview: bool) -> None:
     waiting, tick, expired, opened = RECORDING.read_bytes().removesuffix(FRAME_END).split(FRAME_END)
     if activity:
         waiting = waiting.replace(b"Working", b"Checking colors    ", 1)
         expired = expired.replace(b"Working", "Checking the sha…".encode(), 1)
         opened = opened.replace(b"Working", b"Checking the shape", 1)
+    if no_preview:
+        expired = hide_previews(expired)
     emit(waiting)
     for frame in (tick, expired):
         if select.select([fd], [], [], 3.0)[0]:
@@ -54,12 +63,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ignore-first", action="store_true", help="ignore the first opener and wait for a retry")
     parser.add_argument("--activity", action="store_true", help="change the activity label between frames")
+    parser.add_argument("--no-preview", action="store_true", help="replace the previews when the timer expires")
     args = parser.parse_args()
     fd = sys.stdin.fileno()
     saved = termios.tcgetattr(fd)
     try:
         tty.setraw(fd)
-        replay(fd, args.ignore_first, args.activity)
+        replay(fd, args.ignore_first, args.activity, args.no_preview)
     finally:
         termios.tcsetattr(fd, termios.TCSANOW, saved)
 

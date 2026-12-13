@@ -40,6 +40,7 @@ mod codex_rows;
 mod codex_tool_header;
 mod codex_tool_rows;
 
+use codex_queue::QuestionTail;
 use codex_tool_rows::codex_tool_header;
 
 const LINE_RESULT_CONTINUATION_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
@@ -81,8 +82,8 @@ pub(crate) fn read_with_stability_with_min_width(
     let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
 
     let trailing_permission = extract_trailing_permission(kind, terminal_slice, &plain_slice);
-    let recognized_permission_start = trailing_permission
-        .as_ref()
+    let trailing = trailing_permission.as_ref();
+    let recognized_permission_start = trailing
         .filter(|(_, prompt)| prompt.kind != PermissionPromptKind::Unknown)
         .map(|(start_idx, _)| *start_idx);
     let (body_end, unproved_plain_tail_cut) = resolve_line_format_body_end(
@@ -92,7 +93,7 @@ pub(crate) fn read_with_stability_with_min_width(
         recognized_permission_start,
         has_trailing_sentinel,
     );
-    let body_end = unknown_prompt::body_end_above_question_form(&plain_slice, body_end, trailing_permission.as_ref());
+    let body_end = unknown_prompt::body_end_above_question_form(&plain_slice, body_end, trailing);
     if body_end == 0 && trailing_permission.is_none() {
         let mut stability = ReaderStability::default();
         if let Some(idx) = unproved_plain_tail_cut {
@@ -112,11 +113,7 @@ pub(crate) fn read_with_stability_with_min_width(
     };
     let allow_col0_prose = kind != AgentKind::Codex;
     // Menu cleanup can erase the selected option from an open form.
-    let opened = (kind == AgentKind::Codex)
-        .then(|| {
-            codex_queue::QuestionTail::opened(terminal_slice, &plain_slice, body_end, trailing_permission.as_ref())
-        })
-        .flatten();
+    let opened = QuestionTail::opened(kind, terminal_slice, &plain_slice, body_end, trailing);
 
     let pre_wrap = compute_wrap_info_with_min_width(
         &plain_slice,
@@ -136,14 +133,13 @@ pub(crate) fn read_with_stability_with_min_width(
     // As before, read waiting previews after menu cleanup and before
     // layout can mistake the indented queue rows for a code block.
     let queued = if kind == AgentKind::Codex && trailing_permission.is_none() {
-        codex_queue::QuestionTail::waiting(terminal_slice, &plain_slice, body_end)
+        QuestionTail::waiting(terminal_slice, &plain_slice, body_end)
     } else {
         opened
     };
-    let tail_margin = if kind == AgentKind::Codex {
-        codex_queue::tail_margin(&plain_slice[..body_end])
-    } else {
-        26
+    let tail_margin = match kind {
+        AgentKind::Codex => codex_queue::tail_margin(&plain_slice[..body_end]),
+        _ => 26,
     };
     let (mut body_out, layout) = mark_layout(
         plain_slice,
@@ -198,11 +194,13 @@ fn apply_line_format_tail_state(
         });
     }
     let perm_start = trailing_permission.as_ref().map(|(s, _)| *s);
-    if let Some((_, prompt)) = trailing_permission {
+    if let Some((_, mut prompt)) = trailing_permission {
         let recognized = prompt.kind != PermissionPromptKind::Unknown;
         if recognized || body_out.doc.has_conversation_form {
             if recognized {
                 body_out.doc.has_conversation_form = true;
+            } else if let Some(title) = body_out.prompt_title {
+                title.clone_into(&mut prompt.title);
             }
             body_out.doc.permission_prompt = Some(prompt);
         }
@@ -544,6 +542,7 @@ struct LineFormatBodyOutput {
     has_open_fence: bool,
     has_early_option_lookback: bool,
     ended_with_completed_marker: bool,
+    prompt_title: Option<&'static str>,
 }
 
 fn ends_with_line_format_completed_marker(
@@ -621,7 +620,7 @@ fn parse_line_format(
     body_end: usize,
     window: ParseWindow,
     mut state: LineFormatState<'_, '_>,
-    queued: Option<&codex_queue::QuestionTail>,
+    queued: Option<&QuestionTail>,
 ) -> LineFormatBodyOutput {
     let kind = state.kind;
     let widgets = codex_activity::LiveTail::read(kind, terminal_slice, plain_slice, body_end);
@@ -660,6 +659,7 @@ fn parse_line_format(
             has_open_fence: false,
             has_early_option_lookback: false,
             ended_with_completed_marker,
+            prompt_title: None,
         };
     }
 
@@ -692,14 +692,13 @@ fn parse_line_format(
     let first_row = cut_prompt.map_or(body_start, |cut| {
         state.start_cut_prompt(cut, terminal_slice, plain_slice)
     });
+    let mut prompt_title = None;
     for idx in first_row..body_end {
         if widgets.as_ref().is_some_and(|tail| tail.finish_at(idx, &mut state)) {
             break;
         }
-        if let Some(group) = queued.filter(|group| group.start == idx)
-            && codex_queue::QuestionTail::follows_turn(&state.builder, window.base)
-        {
-            group.append(&mut state.builder, window.base);
+        if let Some(group) = queued.filter(|group| group.matches(idx, &state.builder, window.base)) {
+            prompt_title = group.append(&mut state.builder, window.base);
             break;
         }
         if live_status_idx == Some(idx)
@@ -722,6 +721,7 @@ fn parse_line_format(
         has_open_fence,
         has_early_option_lookback,
         ended_with_completed_marker,
+        prompt_title,
     }
 }
 

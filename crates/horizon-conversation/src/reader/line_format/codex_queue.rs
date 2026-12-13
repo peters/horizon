@@ -1,9 +1,10 @@
 //! CONV-127 and CONV-128. A waiting group owns a question card. An open
 //! group already has a read-only fallback, so it only ends the reply.
 
-use crate::model::{DocumentLimits, PermissionPrompt, PermissionPromptKind};
+use super::codex_tool_rows::is_program_bold;
+use crate::model::{AgentKind, DocumentLimits, PermissionPrompt, PermissionPromptKind};
 use crate::reader::agent_common::TranscriptBuilder;
-use crate::reader::agent_common::codex::locate_codex_composer_span;
+use crate::reader::agent_common::codex::{is_chromatic_color, locate_codex_composer_span};
 use crate::reader::common::ActiveBlock;
 use crate::reader::input::{ReaderLimits, TerminalLine};
 use crate::reader::raw::{RawBlock, RawBlockContent, RawQuestionState};
@@ -27,7 +28,8 @@ pub(super) fn tail_margin(body: &[String]) -> usize {
 }
 
 pub(super) struct QuestionTail {
-    pub start: usize,
+    start: usize,
+    after_activity: bool,
     waiting: Option<RawQuestionState>,
 }
 
@@ -43,9 +45,12 @@ impl QuestionTail {
             return None;
         }
         let (count, seconds_left) = parse_count(count)?;
-        let (start, questions) = Self::previews(terminal, lines, end - 3, end, count, lines.get(end)?)?;
+        let Some((start, questions)) = Self::previews(terminal, lines, end - 3, end, count, lines.get(end)?) else {
+            return Self::terminal_only(terminal, lines, end);
+        };
         Some(Self {
             start,
+            after_activity: false,
             waiting: Some(RawQuestionState::Queued {
                 questions,
                 seconds_left,
@@ -53,7 +58,37 @@ impl QuestionTail {
         })
     }
 
+    // An activity update can displace the preview. Require the program's
+    // styled keys as well as a colored counter. The only route from this
+    // card opens the terminal. It never writes an opener or an answer.
+    fn terminal_only(terminal: &[TerminalLine], lines: &[String], end: usize) -> Option<Self> {
+        let queue = end.checked_sub(3)?;
+        let [header, counter, hint] = terminal.get(queue..end)? else {
+            return None;
+        };
+        let start = standalone_activity(terminal, lines, queue, end)?;
+        let label = lines[end - 2].strip_prefix("  ? ")?.split(" · ").next()?;
+        let offset = "  ? ".len();
+        if [header, counter, hint].iter().any(|line| line.has_links())
+            || !is_program_bold(hint, 4, "    shift+←".len())
+            || !counter
+                .runs
+                .iter()
+                .any(|run| run.start <= offset && run.end >= offset + label.len() && is_chromatic_color(run.fg))
+        {
+            return None;
+        }
+        Some(Self {
+            start,
+            after_activity: true,
+            waiting: Some(RawQuestionState::Fallback {
+                raw_lines: vec![format!("{label} waiting. Use Shift+Left in Terminal.")],
+            }),
+        })
+    }
+
     pub fn opened(
+        kind: AgentKind,
         terminal: &[TerminalLine],
         lines: &[String],
         end: usize,
@@ -61,7 +96,7 @@ impl QuestionTail {
     ) -> Option<Self> {
         let &(header, ref prompt) = trailing?;
         let code = prompt.code.as_ref()?;
-        if prompt.kind != PermissionPromptKind::Unknown || code.truncated {
+        if kind != AgentKind::Codex || prompt.kind != PermissionPromptKind::Unknown || code.truncated {
             return None;
         }
         let queue = header.checked_sub(2)?;
@@ -100,10 +135,16 @@ impl QuestionTail {
 
         // An older, unrelated preview can sit above a genuine form. Only
         // hide the preview when its active question matches the form.
-        let start = Self::previews(terminal, lines, queue, last + 1, count, "")
-            .filter(|(_, questions)| same_question(question, &questions[position]))
-            .map_or(queue, |(start, _)| start);
-        Some(Self { start, waiting: None })
+        let (start, after_activity) = match Self::previews(terminal, lines, queue, last + 1, count, "") {
+            Some((start, questions)) if same_question(question, &questions[position]) => (start, false),
+            Some(_) => (queue, false),
+            None => standalone_activity(terminal, lines, queue, last + 1).map_or((queue, false), |idx| (idx, true)),
+        };
+        Some(Self {
+            start,
+            after_activity,
+            waiting: None,
+        })
     }
 
     fn previews(
@@ -150,22 +191,26 @@ impl QuestionTail {
 
     /// The forward pass knows whether the preceding marker is a turn,
     /// including a submitted person band, or part of a tool or code fence.
-    pub fn follows_turn(builder: &TranscriptBuilder<'_, '_>, base: u64) -> bool {
-        builder.saw_marker
+    pub fn matches(&self, idx: usize, builder: &TranscriptBuilder<'_, '_>, base: u64) -> bool {
+        idx == self.start
+            && builder.saw_marker
             && builder.blocks.len() + usize::from(builder.active.is_some()) < ReaderLimits::MAX_BLOCKS
             && match &builder.active {
                 Some(ActiveBlock::Prose { in_fence: None, .. }) => {
                     builder.active_start_line().is_some_and(|line| line >= base)
                 }
-                None => matches!(
-                    builder.blocks.last().map(|b| &b.content),
-                    Some(RawBlockContent::Person { .. })
-                ),
+                Some(ActiveBlock::Tool { closed: true, .. }) => self.after_activity,
+                None => match builder.blocks.last().map(|b| &b.content) {
+                    Some(RawBlockContent::Person { .. }) => true,
+                    Some(RawBlockContent::Tool { .. } | RawBlockContent::Divider(_)) => self.after_activity,
+                    _ => false,
+                },
                 _ => false,
             }
     }
 
-    pub fn append(&self, builder: &mut TranscriptBuilder<'_, '_>, base: u64) {
+    /// Only a complete form outside a fence can name the existing read-only prompt.
+    pub fn append(&self, builder: &mut TranscriptBuilder<'_, '_>, base: u64) -> Option<&'static str> {
         builder.flush();
         builder.latest_status = None;
         if let Some(waiting) = &self.waiting {
@@ -173,8 +218,36 @@ impl QuestionTail {
                 id: base.saturating_add(self.start as u64),
                 content: RawBlockContent::Question(waiting.clone()),
             });
+            None
+        } else {
+            Some(PermissionPrompt::TERMINAL_QUESTION_TITLE)
         }
     }
+}
+
+// No preview to match. Keep the entire earlier paragraph, including
+// tool summaries, and remove only a single proved status and its gap.
+fn standalone_activity(terminal: &[TerminalLine], lines: &[String], queue: usize, end: usize) -> Option<usize> {
+    let start = queue.checked_sub(2)?;
+    let [status, gap] = terminal.get(start..queue)? else {
+        return None;
+    };
+    let esc = status.text.trim_end().strip_suffix("esc to interrupt)")?.len();
+    let base = end.saturating_sub(TAIL_ROWS);
+    let mut earlier = lines.get(base..start)?;
+    let before = take_paragraph(&mut earlier)?;
+    if (base > 0 && earlier.is_empty())
+        || !gap.text.trim_end().is_empty()
+        || gap.has_links()
+        || before
+            .iter()
+            .any(|line| line.starts_with("? ") || line.starts_with("  • "))
+        || !is_working(terminal, lines, start, "")
+        || !is_program_bold(status, esc, esc + "esc".len())
+    {
+        return None;
+    }
+    Some(start)
 }
 
 fn same_question(rows: &[String], preview: &str) -> bool {

@@ -200,6 +200,109 @@ fn codex_queue_does_not_cross_a_turn_fence_tool_or_limit() {
     assert_no_card(&boundary);
 }
 
+// The counter and shortcut can outlive the preview after live activity.
+// In that case the terminal owns the question, choices and all input.
+const STATUS: &str = "◦ Checking colors    (9s • \x1b[1mesc\x1b[0m to interrupt)";
+const STYLED: &str =
+    "• Queued follow-up inputs\n  ? \x1b[38;2;99;168;248m1 question\x1b[0m\n    \x1b[1mshift+←\x1b[0m to answer";
+const SUMMARY: &str = "\x1b[2m    ▸ 3 tool calls · Ran ls\x1b[0m";
+
+fn no_preview(before: &str) -> String {
+    format!("{before}\n\n{STATUS}\n\n{STYLED}\n{COMPOSER}")
+}
+
+#[test]
+fn codex_queue_points_to_terminal_when_only_the_live_controls_remain() {
+    use horizon_conversation::QuestionCardForm;
+    for prior in [
+        REPLY.to_owned(),
+        format!("{REPLY}\n{SUMMARY}"),
+        format!("{REPLY}\n\n{QUESTION}\n\n{SUMMARY}"),
+        format!("{REPLY}\n\n\x1b[2m    ▸ Ran ls\x1b[0m"),
+    ] {
+        let baseline = read(&format!("{prior}\n{COMPOSER}"));
+        for screen in [
+            no_preview(&prior),
+            no_preview(&prior).replace("1 question", "2 questions · 20s"),
+        ] {
+            let doc = read(&screen);
+            assert_eq!(doc.validate(), Ok(()));
+            assert!(doc.permission_prompt.is_none());
+            let (last, earlier) = doc.blocks.split_last().expect("card");
+            assert_eq!(earlier, baseline.blocks, "{doc:?}");
+            let BlockBody::Question(card) = &last.body else {
+                panic!("expected a terminal link and the earlier reply, got {doc:?}");
+            };
+            assert_eq!(QuestionCardForm::from_question(card), QuestionCardForm::Fallback);
+            assert!(!card.allow_free_text && card.options.is_empty() && card.tabs.is_empty());
+            assert!(
+                card.prompt
+                    .as_deref()
+                    .is_some_and(|s| s.contains("Shift+Left") && s.contains("Terminal"))
+            );
+        }
+    }
+}
+
+#[test]
+fn codex_queue_keeps_partial_or_quoted_controls_as_text() {
+    let source = no_preview(REPLY);
+    for changed in [
+        source.replace(STATUS, WORK),
+        source.replace(STYLED, QUEUE),
+        source.replace("\x1b[1mshift", "shift"),
+        source.replace("\x1b[1mesc", "esc"),
+        source.replace("\x1b[38;2;99;168;248m", ""),
+        source.replace("1 question", "0 questions"),
+        source.replace("1 question", "1 questions"),
+        source.replace("shift+←", "shift+→"),
+        source.replace("shift+←", "\x1b]8;;https://example.org\x07shift+←\x1b]8;;\x07"),
+        source.replace("inputs", "inputs and messages"),
+        source.replace("to interrupt", "to pause"),
+        source.replace(COMPOSER, ""),
+        source.replace(REPLY, "• ~~~"),
+        source.replace(REPLY, "• Called list()\n  └ These are the last lines."),
+        source.replace(REPLY, "• Old reply\n\n? First?\n\n? Second?"),
+        source
+            .replace(REPLY, "• Old reply\n\n? First?\n\n  • Red")
+            .replace("1 question", "2 questions"),
+    ] {
+        assert_no_card(&changed);
+    }
+    let quoted = read(&source.replace(REPLY, "• ~~~"));
+    assert!(format!("{:?}", quoted.blocks).contains("Queued follow-up inputs"));
+}
+
+#[test]
+fn codex_queue_rechecks_the_preview_after_a_live_redraw() {
+    use horizon_conversation::QuestionCardForm;
+    let history = "› Hello\n\n• Welcome.\n\n".repeat(36);
+    let mut builder = IncrementalDocumentBuilder::new(AgentKind::Codex);
+    let mut prev = None;
+    let complete = no_preview(&format!("{REPLY}\n\n{QUESTION}"));
+    for (suffix, expected) in [
+        (complete.clone(), Some(QuestionCardForm::Queued)),
+        (no_preview(REPLY), Some(QuestionCardForm::Fallback)),
+        (no_preview(REPLY).replace(STYLED, QUEUE), None),
+        (
+            no_preview(&format!("{REPLY}\n{SUMMARY}")),
+            Some(QuestionCardForm::Fallback),
+        ),
+        (complete, Some(QuestionCardForm::Queued)),
+        (format!("{REPLY}\n{COMPOSER}"), None),
+    ] {
+        let input = lines(&format!("{history}{suffix}"));
+        let doc = build(AgentKind::Codex, &input, prev.as_ref());
+        assert_eq!(builder.build(&input), &doc);
+        let form = doc.blocks.last().and_then(|b| match &b.body {
+            BlockBody::Question(card) => Some(QuestionCardForm::from_question(card)),
+            _ => None,
+        });
+        assert_eq!(form, expected);
+        prev = Some(doc);
+    }
+}
+
 #[test]
 fn codex_queue_updates_match_a_full_read() {
     let history = "› Hello\n\n• Welcome.\n\n".repeat(42);
