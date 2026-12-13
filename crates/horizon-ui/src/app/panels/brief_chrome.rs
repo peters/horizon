@@ -45,6 +45,8 @@ const PROMPT_SEND_BUTTON_WIDTH: f32 = 52.0;
 pub(in crate::app) enum PromptBarControls {
     /// Permission prompt with Deny and Allow buttons.
     PermissionButtons,
+    /// The composer is visible. Keep the detail and its full tooltip.
+    ReplyDetail,
     /// Question or free-text prompt with the Reply input and Send button.
     ReplyField,
 }
@@ -70,6 +72,7 @@ pub(in crate::app) const fn prompt_bar_height(controls: PromptBarControls) -> f3
     match controls {
         PromptBarControls::PermissionButtons => PERMISSION_PROMPT_BAR_HEIGHT,
         PromptBarControls::ReplyField => REPLY_PROMPT_BAR_HEIGHT,
+        PromptBarControls::ReplyDetail => 32.0,
     }
 }
 
@@ -250,6 +253,10 @@ fn quantize_width_px(width: f32) -> u32 {
     }
 }
 
+pub(super) fn prompt_reply_id(panel_id: PanelId) -> Id {
+    Id::unique(("sync_prompt_reply", panel_id.0))
+}
+
 /// Active prompt state for either a local agent panel or an away mirror panel.
 pub(in crate::app) struct PanelPromptState {
     pub(in crate::app) prompt_id: String,
@@ -297,6 +304,34 @@ impl HorizonApp {
             && !self.pending_prompt_submits.iter().any(|(panel, _, _)| *panel == id)
     }
 
+    fn mirror_conversation_panel(&self, panel_id: PanelId) -> Option<&horizon_core::Panel> {
+        self.board.panel(panel_id).filter(|panel| {
+            self.template_config.features.conversation_view
+                && panel.sync_placeholder().is_none()
+                && panel.effective_view(true) == horizon_core::PanelView::Conversation
+        })
+    }
+
+    fn mirror_reply_controls(&self, panel_id: PanelId, view_only: bool, detail: &str) -> Option<PromptBarControls> {
+        let Some(panel) = self.mirror_conversation_panel(panel_id) else {
+            return Some(PromptBarControls::ReplyField);
+        };
+        let input = super::conversation_body::current_conversation_input(panel, &self.sync, panel_id);
+        if input.inactive == Some(horizon_core::PanelAgentState::Exited) {
+            return None;
+        }
+        let composer_visible = input.document.is_some()
+            || self
+                .panel_render_caches
+                .conversation_composers
+                .get(&panel_id)
+                .is_some_and(|composer| composer.stays_docked_in_fallback(true, false));
+        if view_only || !composer_visible {
+            return Some(PromptBarControls::ReplyField);
+        }
+        (!detail.trim().is_empty()).then_some(PromptBarControls::ReplyDetail)
+    }
+
     /// Resolves the active prompt state for a local agent panel or away mirror
     /// panel, if it is currently waiting for user action.
     pub(in crate::app) fn panel_prompt_state(&self, panel_id: PanelId) -> Option<PanelPromptState> {
@@ -317,7 +352,11 @@ impl HorizonApp {
                 None
             };
             let cause = remote.blocked_cause();
-            let controls = prompt_bar_controls(cause, cause == Some(BlockedCause::Permission));
+            let view_only = self.sync.is_mirror_input_blocked(panel_id);
+            let mut controls = prompt_bar_controls(cause, cause == Some(BlockedCause::Permission));
+            if controls == PromptBarControls::ReplyField {
+                controls = self.mirror_reply_controls(panel_id, view_only, &remote.prompt_detail)?;
+            }
             let label = if remote.active_prompt_label.trim().is_empty() {
                 SYNC_PROMPT_LABEL_INPUT.to_owned()
             } else {
@@ -329,7 +368,7 @@ impl HorizonApp {
                 detail: remote.prompt_detail.clone(),
                 tool: remote.prompt_tool.clone(),
                 controls,
-                view_only: self.sync.is_mirror_input_blocked(panel_id),
+                view_only,
                 target: PromptDispatchTarget::Remote {
                     node_id: remote.node_id.clone(),
                     remote_panel_id: remote.remote_panel_id.clone(),
@@ -495,6 +534,21 @@ impl HorizonApp {
             rows.remove(&panel_id);
         }
 
+        // The first key on the fallback frame belongs to the previously
+        // focused composer. It may keep the field docked (CONV-102).
+        if state.controls == PromptBarControls::ReplyField
+            && !state.view_only
+            && matches!(state.target, PromptDispatchTarget::Remote { .. })
+            && self.mirror_conversation_panel(panel_id).is_some()
+            && self
+                .panel_render_caches
+                .conversation_composers
+                .get(&panel_id)
+                .is_some_and(|composer| composer.has_focus(ui.ctx()))
+        {
+            ui.ctx().request_repaint();
+            return SyncPromptBarOutcome::default();
+        }
         let boost = horizon_core::sanitize_chrome_boost(boost);
         let fill = theme::blend(theme::BG_ELEVATED(), theme::PALETTE_YELLOW(), 0.08);
         let corner = if fullscreen {
@@ -529,7 +583,7 @@ impl HorizonApp {
             PromptBarControls::PermissionButtons => {
                 self.render_permission_prompt_row(ui, panel_id, inner, &state, boost, interactive)
             }
-            PromptBarControls::ReplyField => {
+            PromptBarControls::ReplyField | PromptBarControls::ReplyDetail => {
                 self.render_reply_prompt_rows(ui, panel_id, inner, &state, boost, interactive)
             }
         };
@@ -645,21 +699,17 @@ impl HorizonApp {
         (pending_action, outcome)
     }
 
-    fn render_reply_prompt_rows(
+    fn render_reply_prompt_header(
         &mut self,
         ui: &mut Ui,
         panel_id: PanelId,
         inner: Rect,
         state: &PanelPromptState,
         boost: f32,
-        interactive: bool,
-    ) -> (Option<SyncPromptAction>, SyncPromptBarOutcome) {
-        let mut pending_action = None;
-        let mut outcome = SyncPromptBarOutcome::default();
+    ) -> Rect {
         let display_text = prompt_display_text(&state.detail, &state.label);
         let header_height = 20.0 * boost;
         let header_rect = Rect::from_min_max(inner.min, Pos2::new(inner.max.x, inner.min.y + header_height));
-        let controls_rect = Rect::from_min_max(Pos2::new(inner.min.x, header_rect.max.y + 4.0 * boost), inner.max);
 
         let dot_center = Pos2::new(header_rect.min.x + 4.0 * boost, header_rect.center().y);
         ui.painter_at(header_rect)
@@ -713,6 +763,28 @@ impl HorizonApp {
             );
         }
 
+        header_rect
+    }
+
+    fn render_reply_prompt_rows(
+        &mut self,
+        ui: &mut Ui,
+        panel_id: PanelId,
+        inner: Rect,
+        state: &PanelPromptState,
+        boost: f32,
+        interactive: bool,
+    ) -> (Option<SyncPromptAction>, SyncPromptBarOutcome) {
+        let header_rect = self.render_reply_prompt_header(ui, panel_id, inner, state, boost);
+        if state.controls == PromptBarControls::ReplyDetail {
+            return (None, SyncPromptBarOutcome::default());
+        }
+        let controls_rect = Rect::from_min_max(Pos2::new(inner.min.x, header_rect.max.y + 4.0 * boost), inner.max);
+        let mut pending_action = None;
+        let mut outcome = SyncPromptBarOutcome {
+            reply_in_bar: true,
+            ..SyncPromptBarOutcome::default()
+        };
         let reply_draft = self.sync.prompt_reply_draft_mut(panel_id);
         ui.scope_builder(
             UiBuilder::new()
@@ -722,7 +794,7 @@ impl HorizonApp {
                 ui.spacing_mut().item_spacing = Vec2::new(6.0 * boost, 0.0);
                 let send_btn_w = PROMPT_SEND_BUTTON_WIDTH * boost;
                 let edit_width = (ui.available_width() - send_btn_w - 8.0 * boost).max(72.0);
-                let reply_id = Id::unique(("sync_prompt_reply", panel_id.0));
+                let reply_id = prompt_reply_id(panel_id);
                 let had_reply_focus = ui.memory(|memory| memory.has_focus(reply_id));
                 let edit = TextEdit::singleline(reply_draft)
                     .id(reply_id)

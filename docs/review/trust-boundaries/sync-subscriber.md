@@ -990,6 +990,14 @@ redraws once a second only while a value is present.
 remote conversation documents in RAM only when `features.conversation_view` is
 enabled.
 
+- **Mirrored prompt controls (`CONV-135`, `SYNC-28`).** A question
+  block never grants terminal input. With **View & approve**, the
+  existing **Reply** control remains bound to the active prompt.
+  **Full access** keeps the ordinary composer for a conversation
+  document and can use **Reply** in **Terminal**. The UI change
+  grants no permission, adds no message type and does not guarantee
+  that a prompt remains open after the person responds.
+
 - **Bounded assembly, zero-growth refusal, and re-validation.**
   `RemoteConversationState` delegates multi-chunk `ConversationFull` reassembly
   to `ConversationFullReassembler` (`MAX_CONVERSATION_FULL_CHUNKS = 16`,

@@ -231,6 +231,8 @@ pub struct ComposerFrameLayout {
     pub card: CardSpace,
     /// The open card has the panel body alone: the composer is not shown.
     pub card_owns_body: bool,
+    /// Reply is a separate, prompt-bound editor. The card stays in the body.
+    pub(super) reply_in_bar: bool,
 }
 
 /// Whether this frame contains a primary pointer press inside `rect`.
@@ -644,6 +646,26 @@ impl ComposerWidgetState {
             predicted_composer_height,
             card,
             card_owns_body: plan.card_owns_body,
+            reply_in_bar: false,
+        }
+    }
+
+    /// The prompt bar owns the only editor on this mirror. Fit the
+    /// question without the draft, its attachments or a height warning.
+    pub(crate) fn reserve_only_question(&self, layout: &mut ComposerFrameLayout, margin: f32) {
+        layout.reply_in_bar = true;
+        layout.card_owns_body = false;
+        layout.predicted_composer_height = 0.0;
+        if let Some(card) = &self.card_measure {
+            let fixed = (card.height - card.shown() - card.note).max(0.0);
+            let plan = super::space_order::plan_card_alone(
+                layout.panel_height,
+                fixed + margin,
+                card.body_flex(),
+                card.choices_flex(),
+            );
+            layout.card = planned_card_space(Some(card), &plan);
+            layout.predicted_composer_height = fixed + plan.card_body + plan.choices;
         }
     }
 

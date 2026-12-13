@@ -1521,6 +1521,16 @@ the status line.
   agent text. This preserves replies and lets older peers show the label.
 - An away device without the capability, or a home workstation without it,
   uses the terminal mirror as before.
+- On a mirrored desktop a question or a request for text has one field
+  (`CONV-135`). With **Full access**, a conversation document uses the
+  composer. **Terminal** keeps the prompt’s **Reply** field. With
+  **View & approve**, only **Reply** can answer the active prompt
+  (`SYNC-28`). The question card remains visible. The two drafts stay
+  separate across view changes. During a fallback with **Full access**,
+  a kept draft stays docked (`CONV-102`). The **Reply** field returns
+  when the composer hides. With **View & approve**, the ordinary draft
+  stays stored while **Reply** is available. The next prompt starts
+  with an empty **Reply** field.
 - The limits of the terminal mirror apply: a bounded message size, a bounded
   rate and bounded text lengths. The sync contract gets a requirement for each
   new rule.

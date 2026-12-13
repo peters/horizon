@@ -554,6 +554,16 @@ impl ComposerWidgetState {
             ctx.memory_mut(|mem| mem.surrender_focus(id));
         }
     }
+
+    /// Keep a private draft while the prompt bar owns the keyboard.
+    pub(crate) fn yield_to_prompt(&mut self, ctx: &egui::Context) {
+        self.release_focus(ctx);
+        self.clear_marked_choice();
+        self.close_model_picker();
+        self.accepts_input = false;
+        self.last_drop_rect = None;
+    }
+
     /// Whether the anchored model picker popup is currently open.
     #[must_use]
     pub const fn model_picker_open(&self) -> bool {
@@ -771,15 +781,37 @@ fn slash_popup_blocked(state: &ComposerWidgetState, props: &ComposerProps<'_>, p
 
 /// Render the conversation composer and collect [`ComposerAction`]s.
 pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<'_>) -> ComposerOutput {
-    let mut output = ComposerOutput::default();
     let enabled = props.process_life == horizon_core::AgentProcessLife::Alive && !state.opening_questions();
     state.accepts_input = enabled;
     let text_edit_id = composer_text_edit_id(props.id_salt);
     state.last_text_edit_id = Some(text_edit_id);
 
     let frame_layout = resolve_show_frame_layout(ui, state, props, enabled);
-    state.card_owned_body = frame_layout.card_owns_body;
+    state.card_owned_body = frame_layout.card_owns_body || frame_layout.reply_in_bar;
+    if frame_layout.reply_in_bar {
+        let mut output = ComposerOutput::default();
+        state.yield_to_prompt(ui.ctx());
+        hide_composer_frame(ui, state, text_edit_id);
+        let card = CardInput {
+            enabled: false,
+            option_keys_disabled: false,
+            notice: None,
+        };
+        show_active_card(ui, state, props, card, &frame_layout, &mut output.actions);
+        return output;
+    }
+    show_with_editor(ui, state, props, text_edit_id, &frame_layout, enabled)
+}
 
+fn show_with_editor(
+    ui: &mut Ui,
+    state: &mut ComposerWidgetState,
+    props: &ComposerProps<'_>,
+    text_edit_id: Id,
+    frame_layout: &ComposerFrameLayout,
+    enabled: bool,
+) -> ComposerOutput {
+    let mut output = ComposerOutput::default();
     let field_enabled = enabled || props.editing_local_draft();
     if field_enabled && props.active && state.wants_initial_focus && !state.model_picker.is_open() {
         ui.memory_mut(|mem| mem.request_focus(text_edit_id));
@@ -835,7 +867,7 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
             option_keys_disabled,
             notice: messages.card_notice,
         };
-        show_active_card(ui, state, props, card, &frame_layout, &mut output.actions);
+        show_active_card(ui, state, props, card, frame_layout, &mut output.actions);
         if frame_layout.card_owns_body {
             return hide_composer_frame(ui, state, text_edit_id);
         }
@@ -847,7 +879,7 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
             placeholder,
             enabled,
             was_focused,
-            &frame_layout,
+            frame_layout,
             &mut output,
         )
     });
@@ -869,7 +901,7 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
     tray_popup::show_tray_popup(ui, state, props, text_edit_id, enabled, &mut output);
     let input_mutated =
         output.user_edited_text || output.focus_released || slash_accepted || !output.actions.is_empty();
-    settle_composer_height_after_frame(ui, state, &frame_layout, input_mutated);
+    settle_composer_height_after_frame(ui, state, frame_layout, input_mutated);
     state.last_drop_rect = Some(composer_rect);
     output.drop_rect = Some(composer_rect);
     output.model_picker_active = picker_was_open || state.model_picker.is_open();

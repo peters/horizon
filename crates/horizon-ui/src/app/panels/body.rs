@@ -24,6 +24,7 @@ use crate::theme;
 use super::super::HorizonApp;
 use super::super::shortcut_inventory::{global_shortcut_bindings, ssh_reconnect_shortcut_conflicts};
 use super::super::sync::file_download::{AutoSaveCandidate, ConversationFileDownloads, PendingSentFileAction};
+use super::SyncPromptBarOutcome;
 use super::conversation_body::{
     ConversationBodyOutcome, ConversationEmbedOpener, DockedComposerFrame, FallbackComposer, FallbackComposerInput,
     PanelComposerAttachmentImageCache, PanelConversationImageCache, show_conversation_body, show_fallback_composer,
@@ -74,7 +75,20 @@ pub(super) struct PendingComposerFrameActions {
     pub(super) agent_state: PanelAgentState,
 }
 
+impl PendingComposerFrameActions {
+    fn store_if_needed(self, pending: &mut Option<Self>) {
+        if !self.actions.is_empty()
+            || !self.sent_file_actions.is_empty()
+            || !self.auto_save_candidates.is_empty()
+            || self.preview_attachment.is_some()
+        {
+            *pending = Some(self);
+        }
+    }
+}
+
 pub(super) struct ConversationBodyContext<'a> {
+    pub(super) prompt_bar: SyncPromptBarOutcome,
     pub(super) view: &'a mut ConversationView,
     pub(super) find_state: &'a mut ConversationFindState,
     pub(super) composer: &'a mut ComposerWidgetState,
@@ -172,15 +186,37 @@ pub(super) fn show_panel_body_contents(
     }
 }
 
+impl ConversationBodyContext<'_> {
+    fn prepare_reply_bar(&mut self, ui: &egui::Ui, panel_id: PanelId, body: &mut PanelBodyContext<'_>) -> bool {
+        if self.remote_sync.is_none() {
+            return false;
+        }
+        if self.prompt_bar.reply_in_bar {
+            return true;
+        }
+
+        let reply_id = super::brief_chrome::prompt_reply_id(panel_id);
+        if ui.memory(|mem| mem.has_focus(reply_id)) {
+            // A document can arrive while a person types in the terminal fallback.
+            // No other field or terminal should receive the key meant for Reply.
+            ui.memory_mut(|mem| mem.surrender_focus(reply_id));
+            self.composer.release_focus(ui.ctx());
+            body.keyboard_events = &[];
+        }
+        false
+    }
+}
+
 fn show_conversation_or_fallback_body(
     ui: &mut egui::Ui,
     panel: &mut Panel,
     is_focused: bool,
     interactive: bool,
-    conv: ConversationBodyContext<'_>,
+    mut conv: ConversationBodyContext<'_>,
     mut body_context: PanelBodyContext<'_>,
 ) -> bool {
     let pointer_interactive = interactive && !body_context.pointer_blocked;
+    let reply_in_bar = conv.prepare_reply_bar(ui, panel.id, &mut body_context);
     let outcome = show_conversation_body(
         ui,
         panel,
@@ -196,6 +232,7 @@ fn show_conversation_or_fallback_body(
         conv.model_in_use.as_ref(),
         conv.model_change.as_ref(),
         conv.model_read_only,
+        reply_in_bar,
         conv.worker,
         conv.find_worker,
         conv.image_caches,
@@ -242,19 +279,14 @@ fn show_conversation_or_fallback_body(
                 reader,
                 &mut composer_actions,
             );
-            if !composer_actions.is_empty()
-                || !sent_file_actions.is_empty()
-                || !auto_save_candidates.is_empty()
-                || preview_attachment.is_some()
-            {
-                *conv.pending_actions = Some(PendingComposerFrameActions {
-                    actions: composer_actions,
-                    sent_file_actions,
-                    auto_save_candidates,
-                    preview_attachment,
-                    agent_state,
-                });
+            PendingComposerFrameActions {
+                actions: composer_actions,
+                sent_file_actions,
+                auto_save_candidates,
+                preview_attachment,
+                agent_state,
             }
+            .store_if_needed(conv.pending_actions);
             return clicked;
         }
     };
@@ -262,6 +294,7 @@ fn show_conversation_or_fallback_body(
         ui,
         panel,
         conv.composer,
+        reply_in_bar,
         FallbackComposerInput {
             is_focused,
             interactive,
@@ -288,12 +321,25 @@ fn show_fallback_body(
     ui: &mut egui::Ui,
     panel: &mut Panel,
     composer: &mut ComposerWidgetState,
+    reply_in_bar: bool,
     mut input: FallbackComposerInput<'_>,
     pending_actions: &mut Option<PendingComposerFrameActions>,
     mut body_context: PanelBodyContext<'_>,
 ) -> bool {
     let (is_focused, interactive) = (input.is_focused, input.interactive);
+    if reply_in_bar && body_context.input_blocked {
+        // The restricted prompt remains the sole editor during fallback. Keep
+        // a draft in its own composer until that prompt closes.
+        composer.yield_to_prompt(ui.ctx());
+        composer.set_docked_in_fallback(false);
+        return show_terminal_body(ui, panel, is_focused, interactive, false, body_context);
+    }
+    let was_docked = input.remote_fallback.is_some() && composer.stays_docked_in_fallback(true, false);
     let fallback = show_fallback_composer(ui, panel, composer, &mut input);
+    if was_docked && !matches!(fallback, FallbackComposer::Docked(_)) {
+        // Lay out Reply again after the empty dock lost focus.
+        ui.ctx().request_repaint();
+    }
     let (terminal_rect, composer_holds_keys, clicked) = match fallback {
         FallbackComposer::Plain | FallbackComposer::Released => {
             if matches!(fallback, FallbackComposer::Released) {
@@ -315,15 +361,14 @@ fn show_fallback_body(
             preview_attachment,
             agent_state,
         }) => {
-            if !composer_actions.is_empty() || preview_attachment.is_some() {
-                *pending_actions = Some(PendingComposerFrameActions {
-                    actions: composer_actions,
-                    sent_file_actions: Vec::new(),
-                    auto_save_candidates: Vec::new(),
-                    preview_attachment,
-                    agent_state,
-                });
+            PendingComposerFrameActions {
+                actions: composer_actions,
+                sent_file_actions: Vec::new(),
+                auto_save_candidates: Vec::new(),
+                preview_attachment,
+                agent_state,
             }
+            .store_if_needed(pending_actions);
             (terminal_rect, composer_holds_keys, clicked)
         }
     };
@@ -484,9 +529,9 @@ impl HorizonApp {
                     1.0,
                     None,
                 );
+                let mut prompt_bar = SyncPromptBarOutcome::default();
                 if let Some(prompt_rect) = layout.prompt_bar {
-                    let prompt_bar =
-                        self.render_panel_prompt_bar(ui, panel_id, prompt_rect, interactive, 0.0, 1.0, true);
+                    prompt_bar = self.render_panel_prompt_bar(ui, panel_id, prompt_rect, interactive, 0.0, 1.0, true);
                     if prompt_bar.consumed_keyboard {
                         self.terminal_keyboard_events.clear();
                     }
@@ -586,6 +631,7 @@ impl HorizonApp {
                                             .map(|brief| brief.goal.as_str())
                                             .filter(|goal| !goal.is_empty());
                                     ConversationBodyContext {
+                                        prompt_bar,
                                         view: self
                                             .panel_render_caches
                                             .conversation_views

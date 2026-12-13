@@ -285,6 +285,7 @@ pub(super) fn show_conversation_body(
     model_in_use: Option<&AgentModelInUse>,
     model_change: Option<&ModelChangeState>,
     model_read_only: bool,
+    reply_in_bar: bool,
     worker: &ConversationWorker,
     find_worker: &ConversationFindWorker,
     image_caches: &mut HashMap<PanelId, PanelConversationImageCache>,
@@ -445,8 +446,8 @@ pub(super) fn show_conversation_body(
         .then(|| active_permission(Some(&doc)).cloned())
         .flatten();
 
-    let composer_active = is_focused && interactive;
-    let composer_enabled = agent_state.is_live();
+    let composer_active = is_focused && interactive && !reply_in_bar;
+    let composer_enabled = agent_state.is_live() && !reply_in_bar;
 
     if !composer_active {
         if composer.has_focus(ui.ctx()) {
@@ -510,7 +511,7 @@ pub(super) fn show_conversation_body(
     let (composer_inner_x_min, composer_inner_x_max) = composer_inner_horizontal_bounds(body_rect, &conv_columns);
     let question_open = matches!(agent_state, PanelAgentState::QuestionOpen(_)) && question.is_some();
     let card_open = permission_prompt.is_some() || question_open;
-    let planned_layout = composer.plan_frame_layout(
+    let mut planned_layout = composer.plan_frame_layout(
         ui,
         ComposerLayoutInput {
             id_salt: &id_salt,
@@ -524,10 +525,22 @@ pub(super) fn show_conversation_body(
             card_open,
         },
     );
-    let reserved_h = clamp_reserved_composer_height(
-        planned_layout.predicted_composer_height + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN,
-        body_rect.height(),
-    );
+    if reply_in_bar {
+        // A document can arrive after the fallback bar was drawn. Keep one
+        // editor this frame and lay out the Full access composer next frame.
+        if !keyboard.input_blocked {
+            ui.ctx().request_repaint();
+        }
+        composer.reserve_only_question(&mut planned_layout, COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN);
+    }
+    let reserved_h = if reply_in_bar && !card_open {
+        0.0
+    } else {
+        clamp_reserved_composer_height(
+            planned_layout.predicted_composer_height + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN,
+            body_rect.height(),
+        )
+    };
     let split_y = (body_rect.max.y - reserved_h).max(body_rect.min.y);
 
     let conv_rect = Rect::from_min_max(body_rect.min, pos2(body_rect.max.x, split_y));
@@ -745,7 +758,7 @@ pub(super) fn show_conversation_body(
         || clicked_composer
         || preserve_composer_focus
         || restore_composer_focus
-        || (is_focused && interactive && agent_state.is_live() && composer_wanted_focus);
+        || (composer_active && agent_state.is_live() && composer_wanted_focus);
     let composer_has_panel_focus = is_focused && (composer_output.has_focus || composer_claims_focus);
     let panel_input_has_focus = composer_has_panel_focus || (is_focused && find_pre.bar_has_focus);
     let terminal_active = is_focused
