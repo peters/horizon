@@ -101,6 +101,16 @@ workstation. The receiver examines the block again.
   right after a full-width prose row renders as prose; (2) in unstyled plain
   text across a resize to a wider column width with no padded prompt band,
   earlier narrow turns use the wider window maximum.
+- **Question titles in a reply (`CONV-129`).** Terminal text, style and
+  background bands are untrusted. A Codex title with a choice list or an
+  answer can become plain text within the current turn. Keep the mark and
+  words. Only a submitted title in the answer band may use dim text.
+  The arrow and its space can stay at normal intensity in the same color.
+  Require one style from `Re:` through the final word across all rows.
+  Bound the lookahead to 40 rows and the text to the paragraph
+  limit. A matching example can lose its color. This gives no input
+  rights and creates no card, action or link. Fences and linked titles
+  keep their existing treatment.
 - **List columns have a limit (`CONV-123`).** In a reply from Claude Code
   or Codex, only a separate list row can add a level. The reader keeps
   at most one column per row within the paragraph limit. The document

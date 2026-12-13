@@ -33,6 +33,7 @@ use crate::reader::wrap::compute_wrap_info_with_min_width;
 use crate::reader::{OpenReply, ParseWindow};
 
 mod codex_cut_prompt;
+mod codex_question_history;
 mod codex_queue;
 mod codex_rows;
 mod codex_tool_header;
@@ -265,7 +266,7 @@ struct LineFormatState<'a, 'b> {
     person_is_bold: bool,
     person_ended_sentence: bool,
     tool_has_rail: bool,
-    /// First row after the Codex boundary row that the reader took last.
+    /// First row after the last Codex boundary or question title.
     boundary_rows_end: usize,
 }
 
@@ -411,7 +412,9 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
         {
             return;
         }
-        self.append_text_row(plain, terminal_line, line_no);
+        if !self.take_question_title(terminal_slice, &plain_slice[..body_end], idx, line_no) {
+            self.append_text_row(plain, terminal_line, line_no);
+        }
     }
 
     fn append_text_row(&mut self, plain: &str, terminal_line: &TerminalLine, line_no: u64) {
