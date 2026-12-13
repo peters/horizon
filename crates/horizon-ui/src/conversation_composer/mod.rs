@@ -43,6 +43,7 @@ pub(crate) mod popup_place;
 mod prompt_card;
 mod prompt_plan;
 mod question_option;
+mod queued_open;
 mod recovery;
 mod short_panel;
 mod slash_popup;

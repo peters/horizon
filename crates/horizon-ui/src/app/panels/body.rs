@@ -84,6 +84,7 @@ pub(super) struct ConversationBodyContext<'a> {
     pub(super) model_in_use: Option<AgentModelInUse>,
     pub(super) model_change: Option<ModelChangeState>,
     pub(super) model_read_only: bool,
+    pub(super) local_question_reader: Option<&'a ConversationWorker>,
     pub(super) worker: &'a ConversationWorker,
     pub(super) find_worker: &'a ConversationFindWorker,
     pub(super) image_caches: &'a mut HashMap<PanelId, PanelConversationImageCache>,
@@ -215,7 +216,7 @@ fn show_conversation_or_fallback_body(
     );
     if let ConversationBodyOutcome::Rendered {
         clicked,
-        composer_actions,
+        mut composer_actions,
         sent_file_actions,
         auto_save_candidates,
         preview_attachment,
@@ -225,6 +226,21 @@ fn show_conversation_or_fallback_body(
         if let Some(scroll_state) = body_context.terminal_scroll_state {
             scroll_state.note_non_terminal_view();
         }
+        let reader = conv.local_question_reader.filter(|_| {
+            is_focused
+                && pointer_interactive
+                && !conv.model_read_only
+                && !conv.model_change.as_ref().is_some_and(ModelChangeState::is_pending)
+                && agent_state == PanelAgentState::QuestionOpen(horizon_conversation::QuestionCardForm::Queued)
+        });
+        conv.composer.check_local_question_click(
+            ui.ctx(),
+            panel,
+            conv.frame_index,
+            crate::terminal_widget::stop_guard_now(ui.ctx()),
+            reader,
+            &mut composer_actions,
+        );
         if !composer_actions.is_empty()
             || !sent_file_actions.is_empty()
             || !auto_save_candidates.is_empty()
@@ -581,6 +597,9 @@ impl HorizonApp {
                                         model_in_use,
                                         model_change,
                                         model_read_only,
+                                        local_question_reader: (is_local
+                                            && !self.delayed_composer_writes.has_pending_for_panel(panel_id))
+                                        .then_some(&self.conversation_worker),
                                         worker: &self.conversation_worker,
                                         find_worker: &self.conversation_find_worker,
                                         image_caches: conversation_image_caches,

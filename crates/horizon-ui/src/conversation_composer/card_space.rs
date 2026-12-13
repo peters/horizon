@@ -368,6 +368,8 @@ pub(super) struct QuestionBlock {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum QueuedWrite {
+    /// A local click is waiting for the worker to finish reading this screen.
+    Checking(super::queued_open::QuestionCheck),
     /// A second click must not advance the form before its first redraw.
     Opening(Instant),
     /// The program has not opened the form. Only a fresh click may retry.
@@ -540,6 +542,7 @@ impl super::ComposerWidgetState {
 
     pub(super) fn question_open_hint(&self) -> Option<&'static str> {
         match self.last_queued_write {
+            Some(QueuedWrite::Checking(_)) => Some("Checking question…"),
             Some(QueuedWrite::Retry) => Some("Still waiting. Try again."),
             Some(QueuedWrite::Blocked) => Some("Check the connection and pending input."),
             _ => None,

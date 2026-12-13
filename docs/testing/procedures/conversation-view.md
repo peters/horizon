@@ -1241,6 +1241,26 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       terminal. Later input stays in order. If an earlier input is still
       pending, the card asks the person to check the connection and sends
       no key. A change of group or loss of access prevents a stale retry.
+- **CV-142** Open a waiting group during a local redraw (CONV-137).
+  1. Follow CV-132 steps 9 and 10 on a local desktop with a fresh test
+     panel. Type `Draft 23` while the questions wait. Click **Answer**
+     once while the working symbol changes. Repeat with a second group
+     after the countdown disappears.
+     Result: a verified group opens once. The draft stays intact. The
+     person must still choose and confirm each answer in **Terminal**.
+  2. Run the focused checks for the same recording with a worker read
+     pending on the last layout pass.
+
+     ```sh
+     cargo nextest run -p horizon-ui -- codex_queue
+     ```
+
+     Result: a countdown tick before release sends only
+     `1b 5b 31 3b 32 44` after the reader catches up. Changing the
+     questions, opening the form elsewhere, further output, switching
+     views, losing focus, scrolling, pressing again or waiting 250 ms
+     sends no key. Typing `4` leaves `Draft 234` in the field and the
+     terminal receives nothing. An ignored key needs a new click.
 - **CV-39g** In Claude Code, open `/model`, expand `More models`, open `/status`,
   and dismiss each overlay. In Codex, open `/model` (`Select Model and Effort`)
   and the effort picker (`Select Reasoning Level`), check that a fresh Codex

@@ -82,6 +82,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   second. Check the panel and connection before trying again. A new
   click checks access and pending input again. Neither desktop repeats
   the key automatically.
+  On a local desktop, **Checking question…** means the reader is
+  catching up with a redraw. Let it finish. Typing, switching views
+  or a new screen cancels that check. If the same question still waits,
+  click **Answer** again or open **Terminal**.
 - **Read a hidden choice before answering.** With an empty draft in a
   question or permission card, press the option key once to reveal a
   partly hidden choice. Read it, scrolling as needed. Press the key again

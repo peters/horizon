@@ -818,6 +818,15 @@ impl ConversationSource {
         self.pending_generation = None;
     }
 
+    /// Let the next visible update submit an outstanding redraw without
+    /// waiting for the normal streaming interval. This does not mark the
+    /// screen as read. Input still requires a settled worker result.
+    pub fn prioritize_pending_read(&mut self) {
+        if self.pending_generation.is_some() {
+            self.last_submitted_at = None;
+        }
+    }
+
     /// Remaining delay before a throttled terminal change should trigger the
     /// next [`Self::update`] call, or `None` when nothing is throttled.
     #[must_use]
