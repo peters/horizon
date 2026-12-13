@@ -706,6 +706,7 @@ pub(super) fn evaluate_panel_input(
     panel: Option<&SyncPanelRegistration>,
     now_ms: u64,
     held_inputs: &mut HeldPanelInputs,
+    pending_submit: bool,
     now: Instant,
 ) -> PanelInputEvaluation {
     if let Some(ClientInputPayload::BrowserAction(action)) = &inp.payload {
@@ -738,10 +739,23 @@ pub(super) fn evaluate_panel_input(
         };
     }
     let term = panel.and_then(|p| p.terminal.as_ref());
-    let prompt = panel.and_then(|p| p.active_prompt.as_ref());
+    let prompt = panel.and_then(SyncPanelRegistration::current_prompt);
     let pid = prompt.map(|p| p.prompt_id.as_str());
     let live = term.is_some_and(crate::SyncTerminalHandle::is_live);
     let mut oc = evaluate_node_input(DeviceRole::Full, inp, now_ms, live, pid);
+    if oc == InputOutcome::Delivered
+        && let (Some(ClientInputPayload::PromptAction(action)), Some(permission), Some(terminal)) =
+            (&inp.payload, panel.and_then(|p| p.title_permission.as_ref()), term)
+    {
+        held_inputs.purge_expired_pastes(now);
+        let busy = pending_submit || held_inputs.active_pastes.contains_key(&inp.target_panel_id);
+        let outcome = screen_decision(inp, now_ms, busy, action, permission, terminal);
+        return PanelInputEvaluation {
+            outcome,
+            detail: None,
+            delayed_submit: None,
+        };
+    }
     if oc == InputOutcome::Delivered
         && let Some(detail) = check_remote_permission_guard(inp, panel, term, held_inputs, now)
     {
@@ -777,6 +791,42 @@ pub(super) fn evaluate_panel_input(
         outcome: oc,
         detail: None,
         delayed_submit,
+    }
+}
+
+fn screen_decision(
+    input: &ClientInput,
+    now_ms: u64,
+    busy: bool,
+    action: &crate::sync::SyncPromptAction,
+    permission: &crate::TitlePermission,
+    terminal: &crate::SyncTerminalHandle,
+) -> InputOutcome {
+    // The hub normalizes future timestamps. A client with a longer TTL
+    // still gets only this window, including time spent in a model hold.
+    if input.created_at_ms == 0
+        || !matches!(now_ms.checked_sub(input.created_at_ms), Some(age) if age <= u64::from(crate::TitlePermission::MAX_AGE_MS))
+    {
+        return InputOutcome::Expired;
+    }
+    if busy {
+        return InputOutcome::Refused;
+    }
+    let choice = match action.decision() {
+        PromptDecision::Approve => b'1',
+        PromptDecision::Reject => permission.refusal,
+        _ => return InputOutcome::Refused,
+    };
+    if !permission.take(
+        &action.prompt_id,
+        (terminal.output_wake.instance_id(), terminal.output_wake.generation()),
+    ) {
+        return InputOutcome::PromptStale;
+    }
+    if terminal.write_input(&[choice]) {
+        InputOutcome::Delivered
+    } else {
+        InputOutcome::TargetMissing
     }
 }
 
@@ -843,7 +893,13 @@ pub(super) fn deliver_panel_input(ctx: &mut SessionCtx<'_>, inp: ClientInput, at
         .as_ref()
         .and_then(|c| c.panels.iter().find(|p| p.summary.panel_id == inp.target_panel_id));
     let now = Instant::now();
-    let eval = evaluate_panel_input(&inp, panel, at_ms, &mut ctx.rt.held_inputs, now);
+    let pending_submit = matches!(inp.payload, Some(ClientInputPayload::PromptAction(_)))
+        && ctx
+            .rt
+            .pending_prompt_submits
+            .iter()
+            .any(|entry| entry.panel_id == inp.target_panel_id);
+    let eval = evaluate_panel_input(&inp, panel, at_ms, &mut ctx.rt.held_inputs, pending_submit, now);
     if eval.outcome == InputOutcome::Delivered {
         for ready in ctx.rt.held_inputs.note_delivered(&inp, Instant::now()) {
             ctx.slot.board_actions_lock().push_back(ready);

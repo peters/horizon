@@ -53,15 +53,25 @@ pub(super) fn observe(
 }
 
 // The worker owns one connection from flush through send. Check the
-// generation again in case an old click was still queued before a gap.
+// group or connection again in case the click was staged before a gap.
 pub(super) fn check_dispatch(sh: &SharedSub, fresh: &mut Vec<StagedInput>) {
-    fresh.retain(|item| item.waiting_group.is_some());
+    fresh.retain(|item| item.live_generation.is_some());
     if !fresh.is_empty() {
         let mem = sh.lock();
         fresh.retain(|item| {
             let input = &item.input;
-            mem.granted_role == Some(DeviceRole::Full)
-                && current_group(&mem, &input.target_node_id, &input.target_panel_id, None) == item.waiting_group
+            let node = &input.target_node_id;
+            let panel = &input.target_panel_id;
+            match &input.payload {
+                Some(ClientInputPayload::PromptAction(action)) => {
+                    mem.screen_prompt_connection(node, panel, &action.prompt_id) == item.live_generation
+                }
+                Some(ClientInputPayload::RawBytes(_)) => {
+                    mem.granted_role == Some(DeviceRole::Full)
+                        && current_group(&mem, node, panel, None) == item.live_generation
+                }
+                _ => false,
+            }
         });
     }
 }
@@ -108,11 +118,7 @@ impl SyncSubscriber {
         expire_records(&mut mem.outbox.2, now_ms());
         if mem.granted_role != Some(DeviceRole::Full)
             || current_group(&mem, node, panel, Some(doc)) != Some(generation)
-            || mem
-                .outbox
-                .2
-                .iter()
-                .any(|r| r.target_node_id == node && r.target_panel_id == panel && r.outcome.is_none())
+            || mem.input_pending(node, panel)
         {
             return false;
         }
@@ -367,5 +373,86 @@ mod tests {
         let _ = publish_text(&sub, 7, 2, "Which shape?");
         check_dispatch(&sub.0, &mut batch);
         assert_eq!(batch.len(), 0);
+    }
+
+    #[test]
+    fn sync_screen_decisions_require_a_live_role_panel_and_connection() {
+        use crate::SYNC_PROMPT_LABEL_PERMISSION;
+        use horizon_sync_protocol::PromptAction;
+
+        let (sub, doc, group) = waiting();
+        let id = "screen:badge";
+        let approve = || PromptAction::approve(id);
+        let key = || sub.screen_prompt_connection(NODE, PANEL, id);
+        {
+            let mut mem = sub.0.lock();
+            let panel = &mut mem.core.3.as_mut().expect("board").panels[0];
+            panel.active_prompt_label = SYNC_PROMPT_LABEL_PERMISSION.into();
+            panel.active_prompt_id = id.into();
+            panel.attention = Attention::NeedsYou as i32;
+        }
+        assert_eq!(key(), None, "cached board");
+        assert!(sub.send_prompt_action(NODE, PANEL, approve()).is_err());
+        assert!(
+            sub.enqueue_input(
+                NODE,
+                PANEL,
+                ClientInputPayload::PromptAction(approve()),
+                DEFAULT_INPUT_TTL_MS
+            )
+            .is_err()
+        );
+        sub.0.lock().note_live_board();
+        let conn = key().expect("fresh online board");
+        assert_eq!(sub.screen_prompt_connection(NODE, PANEL, "screen:other"), None);
+        sub.0.lock().granted_role = None;
+        assert!(sub.send_screen_decision(NODE, PANEL, approve(), conn).is_err());
+        sub.0.lock().granted_role = Some(DeviceRole::ViewAndApprove);
+        assert_eq!(key(), Some(conn));
+        assert!(!sub.open_queued_questions(NODE, PANEL, &doc, group));
+        assert!(
+            sub.send_screen_decision(NODE, PANEL, PromptAction::reply_text(id, "1"), conn)
+                .is_err()
+        );
+        assert!(sub.send_screen_decision(NODE, "other", approve(), conn).is_err());
+        assert_eq!(
+            sub.send_screen_decision(NODE, PANEL, approve(), conn)
+                .expect("decision"),
+            1
+        );
+        assert!(sub.send_screen_decision(NODE, PANEL, approve(), conn).is_err());
+        let mut batch: Vec<_> = sub.0.lock().outbox.1.drain(..).collect();
+        let first = batch[0].input.clone();
+        assert_eq!(first.ttl_ms, 500);
+        assert_eq!(first.payload, Some(ClientInputPayload::PromptAction(approve())));
+        let start = first.created_at_ms;
+        let dir = tempfile::tempdir().expect("cache directory");
+        let mut cache = SyncSubscriberCache::open(&dir.path().join("away.sqlite"), DEVICE, RetentionPolicy::default())
+            .expect("cache");
+        cache.persist_inputs(&batch, start).expect("persist");
+        check_dispatch(&sub.0, &mut batch);
+        assert_eq!(
+            cache.collect_unacked_replay(start + 1, &batch).expect("first dispatch"),
+            [first]
+        );
+        {
+            let mut mem = sub.0.lock();
+            mem.live_board_session = None;
+            mem.note_live_board();
+        }
+        assert_ne!(key(), Some(conn));
+        check_dispatch(&sub.0, &mut batch);
+        assert_eq!(batch.len(), 0, "old click survived a reconnect");
+        let replay = cache.collect_unacked_replay(start + 2, &batch).expect("replay");
+        assert_eq!(replay.len(), 0);
+        sub.0.lock().outbox.2.clear();
+        assert!(sub.send_screen_decision(NODE, PANEL, approve(), conn).is_err());
+        assert!(enqueue_mem_raw_chunks(&sub.0, (NODE, PANEL), b"prior", DEFAULT_INPUT_TTL_MS).is_err());
+        sub.0.lock().granted_role = Some(DeviceRole::Full);
+        enqueue_mem_raw_chunks(&sub.0, (NODE, PANEL), b"prior", DEFAULT_INPUT_TTL_MS).expect("earlier input");
+        assert!(
+            sub.send_screen_decision(NODE, PANEL, approve(), key().expect("online"))
+                .is_err()
+        );
     }
 }

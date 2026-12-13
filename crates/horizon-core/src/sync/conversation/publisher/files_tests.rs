@@ -46,6 +46,7 @@ fn make_reg(launch_cwd: Option<PathBuf>) -> SyncPanelRegistration {
         browser: None,
         device: None,
         active_prompt: None,
+        title_permission: None,
         file_working_dir: launch_cwd.clone(),
         conversation_assets: PanelConversationAssetSource::local(launch_cwd, Vec::new()),
     }

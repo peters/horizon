@@ -319,6 +319,45 @@ that names the design.
   6. Open the same panel on an away device.
      Result: the away device shows the same dividers and replies.
 
+- **CV-135** Check when a waiting panel can accept a decision (`CONV-130`).
+  1. Use a disposable panel with no hooks and a passive input recorder
+     that cannot run commands. Repeat locally and on a desktop paired
+     with a headless home. Replay `codex-queued.pty` from
+     `crates/horizon-conversation/tests/fixtures`. Alternate the terminal
+     title between `[ ! ] Action Required` and `[ . ] Action Required`.
+     Expect **Needs you**, one card and the ordinary composer. **Answer**
+     sends only Shift+Left. The open form and Terminal view have no
+     extra reply field, **Deny** or **Allow**. Repeat with three long
+     questions. A **View & approve** device cannot send the opening key.
+  2. Keep the title. In the recorder only, replay the colored menu from
+     `terminal/codex-perm-command-open.txt` in the same fixture folder.
+     Read the command in Terminal view. **Deny** sends `3` once. Wait
+     past 250 ms and redraw the same command. Expect no Enter or further
+     decision. Leave the menu visible. Show a working title and then
+     a plain title for more than 400 ms. Neither change may rearm it.
+     End the wait and clear the screen. Reopen that menu. Its ID must
+     differ. **Allow** in the recorder sends only `1`. A menu with two
+     supported choices instead refuses with `2`. Test both roles. Alternate
+     the two title prefixes twice a second. The ID stays stable during
+     the blink only while the same unconsumed screen remains visible.
+     Add an unrelated line after the footer or change the advertised
+     shortcut on the persistent option. Expect no buttons.
+  3. Replace the menu with a question or change a choice before a click
+     arrives. Check for zero bytes. Repeat after a reconnect, during
+     pending input, with an old ID, and after the 500 ms decision
+     deadline during a model change. For earlier clients check both a
+     fresh decision with a longer TTL and a late one. Repeat with a
+     permission or question hook and check the existing controls.
+     Hold **Deny** through a title blink and change the menu before
+     releasing. Check for zero bytes including terminal mouse reports.
+     If the controls disappear during a recheck, the empty row keeps
+     the terminal still. With no replacement prompt the row clears
+     after 500 ms or a longer press. Repeat after losing window focus
+     without a release. The idle panel must repaint at expiry and stop.
+  4. Run `cargo nextest run -p horizon-core -p horizon-ui -E 'test(sync_title_permission) | test(sync_screen_decisions) | test(attention::tests)'`.
+     The tests use a captured terminal input sink or a sleeping process.
+     Never exercise decision keys on a live command.
+
 - **CV-112** Check that the rows of one Codex tool call stay in that tool
   call (`CONV-107`):
   1. Run `cargo nextest run --locked -p horizon-conversation --test codex_tool_rows`

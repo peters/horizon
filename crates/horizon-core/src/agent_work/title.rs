@@ -1,7 +1,8 @@
 //! The state that an agent writes into the title of its own terminal.
 //!
 //! Codex writes a braille spinner frame while it works, an `Action Required`
-//! prefix while an approval waits for the person, and a plain title at rest.
+//! prefix while it waits for the person (an approval or a question form), and
+//! a plain title at rest. The prefix leaves the cause unknown.
 //! Those states enter a per-launch [`TurnLedger`] through [`TitleClaim`], using
 //! the same turn lifecycle as hook events without storing any text from the
 //! title.
@@ -162,6 +163,12 @@ impl TitleClaim {
     #[must_use]
     pub const fn ledger(&self) -> &TurnLedger {
         &self.ledger
+    }
+
+    // A verified menu may be the first frame of a launch. The next plain
+    // title must settle this wait instead of resetting it as startup.
+    pub(crate) const fn confirm_visible_permission(&mut self) {
+        self.ready = true;
     }
 
     /// Records one title state of this launch. Repeated frames of the same

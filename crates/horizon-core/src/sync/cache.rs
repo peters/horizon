@@ -52,16 +52,16 @@ pub(super) enum DismissedOp {
 type PanelMap = HashMap<(String, String), PanelMirrorState>;
 pub(super) type PersistedPanelStamp = (u64, u64, u64, u64);
 type PersistedPanelMap = HashMap<(String, String), PersistedPanelStamp>;
-/// Keep an ordered record for every input. An opener is only available to
+/// Keep an ordered record for every input. A single-use action is only available to
 /// the live flush that staged it. Neither a retry nor a restart can load it.
 pub(super) struct StagedInput {
     pub input: ClientInput,
-    pub waiting_group: Option<u64>,
+    pub live_generation: Option<u64>,
 }
 
 impl StagedInput {
-    pub fn new(input: ClientInput, waiting_group: Option<u64>) -> Self {
-        Self { input, waiting_group }
+    pub fn new(input: ClientInput, live_generation: Option<u64>) -> Self {
+        Self { input, live_generation }
     }
 }
 
@@ -432,10 +432,10 @@ impl SyncSubscriberCache {
         tx.execute(SQL_EXP, params![InputOutcome::Expired as i32, sql_i64(now_ms)?])?;
         for StagedInput {
             input: clean,
-            waiting_group,
+            live_generation,
         } in inputs
         {
-            let blob = waiting_group
+            let blob = live_generation
                 .is_none()
                 .then(|| encode_env(EnvelopePayload::ClientInput(clean.clone())))
                 .transpose()?;
@@ -467,7 +467,7 @@ impl SyncSubscriberCache {
                 let seq = from_i64(row.get(0)?);
                 let Some(item) = fresh
                     .iter()
-                    .find(|i| i.waiting_group.is_some() && i.input.input_seq == seq)
+                    .find(|i| i.live_generation.is_some() && i.input.input_seq == seq)
                 else {
                     continue;
                 };

@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use egui::{
     Align, Color32, CornerRadius, FontId, Id, Key, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit,
@@ -12,7 +12,7 @@ use egui::{
 };
 use horizon_core::agent_work::BlockedCause;
 use horizon_core::sync::{PROMPT_SUBMIT_ENTER_DELAY, SyncActivePrompt, SyncPromptAction, split_prompt_submit_bytes};
-use horizon_core::{Attention, Config, PanelId, SYNC_PROMPT_LABEL_INPUT};
+use horizon_core::{Attention, Config, PanelId, SYNC_PROMPT_LABEL_INPUT, TitlePermission};
 
 use crate::app::HorizonApp;
 use crate::app::sync::prompt::{SyncPromptBarOutcome, format_prompt_detail_tooltip};
@@ -31,6 +31,7 @@ const GOAL_FONT_SIZE: f32 = 12.0;
 const GOAL_HORIZONTAL_PAD: f32 = 12.0;
 const GOAL_LABEL_GAP: f32 = 8.0;
 
+const SCREEN_ROW_GRACE: Duration = Duration::from_millis(500);
 const PROMPT_FONT_SIZE: f32 = 12.5;
 const PROMPT_HORIZONTAL_PAD: f32 = 12.0;
 const PROMPT_BUTTON_HEIGHT: f32 = 28.0;
@@ -131,6 +132,7 @@ struct CachedLineGalley {
 #[derive(Default)]
 pub(in crate::app) struct PanelBriefGalleyCache {
     atlas_epoch: u64,
+    screen_rows: HashMap<PanelId, Option<Instant>>,
     entries: HashMap<(PanelId, BriefLineSlot), CachedLineGalley>,
     goal_label: Option<((u32, u32, Color32), Arc<egui::Galley>)>,
 }
@@ -159,6 +161,34 @@ impl PanelBriefGalleyCache {
     pub(in crate::app) fn remove_panel(&mut self, panel_id: PanelId) {
         self.entries.remove(&(panel_id, BriefLineSlot::Goal));
         self.entries.remove(&(panel_id, BriefLineSlot::PromptText));
+        self.screen_rows.remove(&panel_id);
+    }
+
+    // A recheck withdraws the buttons immediately. Keep only the space,
+    // so the terminal cannot receive a release meant for those buttons.
+    fn keep_empty_screen_row(&mut self, ui: &Ui, panel: PanelId, rect: Rect) {
+        let Some(until) = self.screen_rows.get_mut(&panel) else {
+            return;
+        };
+        let now = Instant::now();
+        let deadline = *until.get_or_insert(now + SCREEN_ROW_GRACE);
+        if deadline > now {
+            ui.ctx().request_repaint_after(deadline - now);
+            return;
+        }
+        let from_global = ui.ctx().layer_transform_from_global(ui.layer_id());
+        let held = ui.input(|i| {
+            i.focused
+                && i.pointer.any_down()
+                && i.pointer.latest_pos().is_some()
+                && i.pointer
+                    .press_origin()
+                    .is_some_and(|p| rect.contains(from_global.map_or(p, |t| t * p)))
+        });
+        if !held {
+            self.screen_rows.remove(&panel);
+            ui.ctx().request_repaint();
+        }
     }
 
     fn goal_label_galley(&mut self, ui: &Ui, color: Color32, boost: f32) -> Arc<egui::Galley> {
@@ -233,7 +263,11 @@ pub(in crate::app) struct PanelPromptState {
 
 pub(in crate::app) enum PromptDispatchTarget {
     Local(SyncActivePrompt),
-    Remote { node_id: String, remote_panel_id: String },
+    Remote {
+        node_id: String,
+        remote_panel_id: String,
+        connection: Option<u64>,
+    },
 }
 
 /// Paints the yellow outline around a local panel waiting for user input.
@@ -257,6 +291,12 @@ impl HorizonApp {
         }
     }
 
+    pub(in crate::app) fn prompt_input_clear(&self, id: PanelId) -> bool {
+        !self.has_pending_model_switch(id)
+            && !self.delayed_composer_writes.has_pending_for_panel(id)
+            && !self.pending_prompt_submits.iter().any(|(panel, _, _)| *panel == id)
+    }
+
     /// Resolves the active prompt state for a local agent panel or away mirror
     /// panel, if it is currently waiting for user action.
     pub(in crate::app) fn panel_prompt_state(&self, panel_id: PanelId) -> Option<PanelPromptState> {
@@ -264,6 +304,18 @@ impl HorizonApp {
             if remote.exited || remote.active_prompt_id.is_empty() {
                 return None;
             }
+            let connection = if TitlePermission::recognizes_id(&remote.active_prompt_id) {
+                if !self.prompt_input_clear(panel_id) {
+                    return None;
+                }
+                Some(self.sync.subscriber()?.screen_prompt_connection(
+                    &remote.node_id,
+                    &remote.remote_panel_id,
+                    &remote.active_prompt_id,
+                )?)
+            } else {
+                None
+            };
             let cause = remote.blocked_cause();
             let controls = prompt_bar_controls(cause, cause == Some(BlockedCause::Permission));
             let label = if remote.active_prompt_label.trim().is_empty() {
@@ -281,6 +333,7 @@ impl HorizonApp {
                 target: PromptDispatchTarget::Remote {
                     node_id: remote.node_id.clone(),
                     remote_panel_id: remote.remote_panel_id.clone(),
+                    connection,
                 },
             });
         }
@@ -299,14 +352,25 @@ impl HorizonApp {
         if attention != Attention::NeedsYou {
             return None;
         }
-        let cause = self.attention.board().needs_you_cause(&panel.local_id);
-        let since_u64 = u64::try_from(since_ms.max(0)).unwrap_or(0);
-        let active_prompt = Config::sync_active_prompt_for_attention(&panel.local_id, since_u64, cause);
+        let source = self.attention.board();
+        let cause = source.needs_you_cause(&panel.local_id);
+        let title_wait = source.waits_on_title(&panel.local_id);
+        let active_prompt = if title_wait {
+            let approval = source.title_permission(&panel.local_id)?;
+            if !self.prompt_input_clear(panel_id) || !approval.is_current(panel.terminal()?) {
+                return None;
+            }
+            approval.prompt()
+        } else {
+            let since_u64 = u64::try_from(since_ms.max(0)).unwrap_or(0);
+            Config::sync_active_prompt_for_attention(&panel.local_id, since_u64, cause)
+        };
         let has_bytes = !active_prompt.approve_bytes.is_empty() && !active_prompt.reject_bytes.is_empty();
         let controls = prompt_bar_controls(cause, has_bytes);
         let (detail, tool) = self
             .attention
             .prompt_detail(&panel.local_id)
+            .filter(|_| !title_wait)
             .map_or((String::new(), String::new()), |d| (d.detail.clone(), d.tool.clone()));
         Some(PanelPromptState {
             prompt_id: active_prompt.prompt_id.clone(),
@@ -319,10 +383,20 @@ impl HorizonApp {
         })
     }
 
-    /// Returns the bottom prompt bar height for `panel_id` (`0.0` when not waiting).
+    /// Includes the empty space of a just-withdrawn screen decision.
     pub(in crate::app) fn panel_prompt_bar_height(&self, panel_id: PanelId) -> f32 {
-        self.panel_prompt_state(panel_id)
-            .map_or(0.0, |state| prompt_bar_height(state.controls))
+        if let Some(state) = self.panel_prompt_state(panel_id) {
+            prompt_bar_height(state.controls)
+        } else if self
+            .panel_render_caches
+            .brief_galleys
+            .screen_rows
+            .contains_key(&panel_id)
+        {
+            PERMISSION_PROMPT_BAR_HEIGHT
+        } else {
+            0.0
+        }
     }
 
     /// Paints the single-line `Goal` strip directly under the title bar.
@@ -409,8 +483,17 @@ impl HorizonApp {
         fullscreen: bool,
     ) -> SyncPromptBarOutcome {
         let Some(state) = self.panel_prompt_state(panel_id) else {
+            self.panel_render_caches
+                .brief_galleys
+                .keep_empty_screen_row(ui, panel_id, bar_rect);
             return SyncPromptBarOutcome::default();
         };
+        let rows = &mut self.panel_render_caches.brief_galleys.screen_rows;
+        if TitlePermission::recognizes_id(&state.prompt_id) {
+            rows.insert(panel_id, None);
+        } else {
+            rows.remove(&panel_id);
+        }
 
         let boost = horizon_core::sanitize_chrome_boost(boost);
         let fill = theme::blend(theme::BG_ELEVATED(), theme::PALETTE_YELLOW(), 0.08);
@@ -516,11 +599,20 @@ impl HorizonApp {
             .fill(theme::PANEL_BG_ALT())
             .stroke(Stroke::new(1.0, theme::BORDER_STRONG()))
             .corner_radius(CornerRadius::same(8));
+        let connection = match &state.target {
+            PromptDispatchTarget::Remote { connection, .. } => *connection,
+            PromptDispatchTarget::Local(_) => None,
+        };
         let deny_resp = ui
-            .scope_builder(UiBuilder::new().max_rect(deny_rect), |ui| {
-                ui.add_enabled_ui(interactive, |ui| ui.add_sized(deny_rect.size(), deny_btn))
-                    .inner
-            })
+            .scope_builder(
+                UiBuilder::new()
+                    .id_salt(("deny", &state.prompt_id, connection))
+                    .max_rect(deny_rect),
+                |ui| {
+                    ui.add_enabled_ui(interactive, |ui| ui.add_sized(deny_rect.size(), deny_btn))
+                        .inner
+                },
+            )
             .inner;
         if deny_resp.clicked() {
             deny_resp.surrender_focus();
@@ -533,10 +625,15 @@ impl HorizonApp {
             .fill(theme::PALETTE_YELLOW())
             .corner_radius(CornerRadius::same(8));
         let allow_resp = ui
-            .scope_builder(UiBuilder::new().max_rect(allow_rect), |ui| {
-                ui.add_enabled_ui(interactive, |ui| ui.add_sized(allow_rect.size(), allow_btn))
-                    .inner
-            })
+            .scope_builder(
+                UiBuilder::new()
+                    .id_salt(("allow", &state.prompt_id, connection))
+                    .max_rect(allow_rect),
+                |ui| {
+                    ui.add_enabled_ui(interactive, |ui| ui.add_sized(allow_rect.size(), allow_btn))
+                        .inner
+                },
+            )
             .inner;
         if allow_resp.clicked() {
             allow_resp.surrender_focus();
@@ -671,11 +768,34 @@ impl HorizonApp {
             PromptDispatchTarget::Remote {
                 node_id,
                 remote_panel_id,
+                connection,
             } => {
-                self.dispatch_sync_prompt_action(&node_id, &remote_panel_id, action, ctx);
+                if let Some(connection) = connection {
+                    let sent = self.prompt_input_clear(panel_id)
+                        && self
+                            .sync
+                            .remote_panel_key(panel_id)
+                            .is_some_and(|(node, panel)| node == node_id && panel == remote_panel_id)
+                        && self.sync.subscriber().is_some_and(|sub| {
+                            sub.send_screen_decision(&node_id, &remote_panel_id, action, connection)
+                                .is_ok()
+                        });
+                    if !sent {
+                        self.sync.set_notice(
+                            "Check the live prompt and any earlier input before trying again.".into(),
+                            Instant::now(),
+                        );
+                    }
+                    ctx.request_repaint();
+                } else {
+                    self.dispatch_sync_prompt_action(&node_id, &remote_panel_id, action, ctx);
+                }
             }
             PromptDispatchTarget::Local(active_prompt) => {
                 if let Some(bytes) = active_prompt.resolve_action_bytes(&action)
+                    && (!TitlePermission::recognizes_id(&active_prompt.prompt_id)
+                        || (active_prompt.prompt_id == action.prompt_id
+                            && self.claim_local_decision(panel_id, &action.prompt_id)))
                     && let Some(panel) = self.board.panel_mut(panel_id)
                 {
                     let (head, tail) = split_prompt_submit_bytes(&bytes);
@@ -692,6 +812,22 @@ impl HorizonApp {
                 }
             }
         }
+    }
+
+    fn claim_local_decision(&self, id: PanelId, prompt_id: &str) -> bool {
+        self.board.panel(id).is_some_and(|panel| {
+            self.prompt_input_clear(id)
+                && !panel.child_exited()
+                && self
+                    .attention
+                    .board()
+                    .title_permission(&panel.local_id)
+                    .is_some_and(|approval| {
+                        panel
+                            .terminal()
+                            .is_some_and(|term| approval.take_local(prompt_id, term))
+                    })
+        })
     }
 
     pub(in crate::app) fn poll_pending_prompt_submits(&mut self, ctx: &egui::Context) {
@@ -725,6 +861,9 @@ fn prompt_hover_tooltip(tool: &str, detail: &str, display_text: &str, elided: bo
         (None, false) => None,
     }
 }
+
+#[cfg(test)]
+mod title_tests;
 
 #[cfg(test)]
 mod tests {

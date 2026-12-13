@@ -15,7 +15,7 @@ use horizon_core::sync::{
     validate_sync_id,
 };
 use horizon_core::{
-    Board, Config, Panel, PanelId, PanelKind, WORKSPACE_COLORS, Workspace, WorkspaceId, browser_actor,
+    Board, Config, Panel, PanelId, PanelKind, TitlePermission, WORKSPACE_COLORS, Workspace, WorkspaceId, browser_actor,
     published_panel_activity_ms, workspace_panel_activity_millis,
 };
 
@@ -36,7 +36,55 @@ pub(super) const BRIEF_REPUBLISH_INTERVAL: Duration = Duration::from_secs(2);
 /// Minimum interval between detail-only prompt republishes for a single panel.
 pub(super) const PROMPT_DETAIL_REPUBLISH_INTERVAL: Duration = Duration::from_secs(2);
 
-type PanelAttentionInfo = (horizon_core::Attention, i64, Option<BlockedCause>);
+#[derive(Clone, Default)]
+struct PanelAttentionInfo {
+    att: horizon_core::Attention,
+    since_ms: i64,
+    cause: Option<BlockedCause>,
+    title_wait: bool,
+    screen: Option<TitlePermission>,
+}
+
+impl PanelAttentionInfo {
+    fn hash_for_publish(&self, h: &mut DefaultHasher) {
+        (self.att, self.since_ms, self.cause, self.title_wait).hash(h);
+        self.screen.as_ref().map(TitlePermission::id).hash(h);
+    }
+}
+
+impl HorizonApp {
+    fn catalog_prompt_detail(&self, panel: &Panel, info: &PanelAttentionInfo, now: Instant) -> Option<PromptDetail> {
+        let prompt_active = !info.title_wait
+            && !panel.child_exited()
+            && info.att == horizon_core::Attention::NeedsYou
+            && panel.terminal().is_some();
+        effective_prompt_detail_for_publish(
+            prompt_active,
+            self.attention.prompt_detail(&panel.local_id),
+            info.cause,
+            self.sync.published_prompt_details.get(&panel.local_id),
+            now,
+        )
+    }
+
+    fn catalog_attention(&self, panel: &Panel) -> PanelAttentionInfo {
+        let (att, since_ms) = self.panel_attention_and_since(panel);
+        let source = self.attention.board();
+        let title_wait = source.waits_on_title(&panel.local_id);
+        let screen = source
+            .title_permission(&panel.local_id)
+            .filter(|_| self.prompt_input_clear(panel.id))
+            .cloned();
+        PanelAttentionInfo {
+            att,
+            since_ms,
+            cause: source.needs_you_cause(&panel.local_id),
+            title_wait,
+            screen,
+        }
+    }
+}
+
 type SyncAttentionMap = HashMap<PanelId, PanelAttentionInfo>;
 
 struct PlannedWorkspace {
@@ -330,10 +378,9 @@ impl HorizonApp {
                 p.launch_cwd.hash(&mut h);
                 p.attached_files_version().hash(&mut h);
                 (p.is_starting(), p.launched_at_millis).hash(&mut h);
-                let (att, since_ms) = self.panel_attention_and_since(p);
-                let cause = self.attention.board().needs_you_cause(&p.local_id);
-                (std::mem::discriminant(&att), since_ms, cause).hash(&mut h);
-                published_panel_activity_ms(workspace_panel_activity_millis(p, since_ms)).hash(&mut h);
+                let info = self.catalog_attention(p);
+                info.hash_for_publish(&mut h);
+                published_panel_activity_ms(workspace_panel_activity_millis(p, info.since_ms)).hash(&mut h);
                 (self
                     .agent_updates
                     .wait_for(p.id)
@@ -343,7 +390,7 @@ impl HorizonApp {
                     .as_ref()
                     .map(|m| (m.model.as_str(), m.effort.as_str()))
                     .hash(&mut h);
-                self.context_for_publish(&p.local_id, att, now).hash(&mut h);
+                self.context_for_publish(&p.local_id, info.att, now).hash(&mut h);
                 hash_browser_panel_meta(p, available_browser_engines, &mut h);
                 self.hash_device_panel_meta(p, &mut h);
                 let owner = self.resolve_sync_owner_panel(p, &panel_by_id, &live_ws_ids);
@@ -354,16 +401,7 @@ impl HorizonApp {
                     now,
                 );
                 brief.hash(&mut h);
-                let prompt_active =
-                    !p.child_exited() && att == horizon_core::Attention::NeedsYou && p.terminal().is_some();
-                let prompt_detail = effective_prompt_detail_for_publish(
-                    prompt_active,
-                    self.attention.prompt_detail(&p.local_id),
-                    cause,
-                    self.sync.published_prompt_details.get(&p.local_id),
-                    now,
-                );
-                prompt_detail.hash(&mut h);
+                self.catalog_prompt_detail(p, &info, now).hash(&mut h);
                 panel_slots.push((p.id, p_sort, owner.map(|(oid, _)| oid)));
             }
             planned.push(PlannedWorkspace {
@@ -456,9 +494,7 @@ impl HorizonApp {
             }
             for &(pid, _, _) in &plan.panels {
                 if let Some(panel) = self.board.panel(pid) {
-                    let (att, since_ms) = self.panel_attention_and_since(panel);
-                    let cause = self.attention.board().needs_you_cause(&panel.local_id);
-                    att_by_id.insert(pid, (att, since_ms, cause));
+                    att_by_id.insert(pid, self.catalog_attention(panel));
                 }
             }
         }
@@ -522,10 +558,7 @@ impl HorizonApp {
             let ws_id = ws_local_ids.get(&plan.id).map_or("default", String::as_str);
             for (pid, sort_order, owner_pid) in plan.panels {
                 let Some(&idx) = panel_idx_map.get(&pid) else { continue };
-                let att_info = att_by_id
-                    .get(&pid)
-                    .copied()
-                    .unwrap_or((horizon_core::Attention::Idle, 0, None));
+                let att_info = att_by_id.get(&pid).cloned().unwrap_or_default();
                 let owner = owner_pid.and_then(|oid| owner_local_ids.get(&oid)).map(|owner_id| {
                     let updated_at_ms = match self.sync.published_owners.get(&pid) {
                         Some((prev_owner, prev_ts)) if prev_owner == owner_id => *prev_ts,
@@ -538,22 +571,14 @@ impl HorizonApp {
                 let local_id = self.board.panels[idx].local_id.clone();
                 let model_in_use = self.effective_panel_model_for_publish(&self.board.panels[idx]);
                 let prev_context = self.sync.published_contexts.get(&local_id);
-                let context = self.context_for_publish(&local_id, att_info.0, now);
+                let context = self.context_for_publish(&local_id, att_info.att, now);
                 record_throttled_publish(&local_id, context.as_ref(), prev_context, now, &mut next_contexts);
                 let prev_brief = self.sync.published_briefs.get(&local_id);
                 let brief = effective_brief_for_publish(self.attention.brief(&local_id), prev_brief, now);
                 record_throttled_publish(&local_id, brief.as_ref(), prev_brief, now, &mut next_published_briefs);
-                let p = &mut self.board.panels[idx];
-                let prompt_active =
-                    !p.child_exited() && att_info.0 == horizon_core::Attention::NeedsYou && p.terminal().is_some();
                 let prev_prompt_detail = self.sync.published_prompt_details.get(&local_id);
-                let prompt_detail = effective_prompt_detail_for_publish(
-                    prompt_active,
-                    self.attention.prompt_detail(&local_id),
-                    att_info.2,
-                    prev_prompt_detail,
-                    now,
-                );
+                let prompt_detail = self.catalog_prompt_detail(&self.board.panels[idx], &att_info, now);
+                let p = &mut self.board.panels[idx];
                 record_throttled_publish(
                     &local_id,
                     prompt_detail.as_ref(),
@@ -657,7 +682,13 @@ fn build_sync_panel_registration(
     p: &mut Panel,
     ws_id: &str,
     sort_order: u32,
-    (att, since_ms, cause): PanelAttentionInfo,
+    PanelAttentionInfo {
+        att,
+        since_ms,
+        cause,
+        title_wait,
+        screen,
+    }: PanelAttentionInfo,
     inputs: SyncPanelMetaInputs<'_>,
 ) -> SyncPanelRegistration {
     let title = p.display_title().into_owned();
@@ -713,7 +744,12 @@ fn build_sync_panel_registration(
         .agent_update_wait
         .map_or(SyncAgentUpdateWait::None, UpdateWait::to_sync) as i32;
     if !exited && att == horizon_core::Attention::NeedsYou && p.terminal().is_some() {
-        reg.active_prompt = Some(Config::sync_active_prompt_for_attention(&p.local_id, att_ms, cause));
+        if title_wait {
+            reg.active_prompt = screen.as_ref().map(TitlePermission::prompt);
+            reg.title_permission = screen;
+        } else {
+            reg.active_prompt = Some(Config::sync_active_prompt_for_attention(&p.local_id, att_ms, cause));
+        }
         if let Some(detail) = inputs.prompt_detail {
             detail.detail.clone_into(&mut reg.summary.prompt_detail);
             detail.tool.clone_into(&mut reg.summary.prompt_tool);

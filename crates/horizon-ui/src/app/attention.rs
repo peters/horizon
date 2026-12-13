@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use horizon_core::agent_work::{
     AgentBrief, PanelGitFacts, PromptDetail, ReconciledPanelSession, TITLE_SETTLE_MILLIS, TurnLedger, TurnState,
-    WatchedAgentPanel, WatchedPanelGitTarget, title_reports_state, title_shows_working_spinner, title_state,
+    WatchedAgentPanel, WatchedPanelGitTarget, title_reports_state, title_shows_working_spinner,
     watched_panel_git_targets,
 };
 use horizon_core::{
@@ -33,7 +33,7 @@ use super::panel_chrome::{ContextReadout, context_readouts};
 /// How often the work ledgers of the agent panels are read at most.
 pub(super) const INTERVAL: Duration = Duration::from_millis(500);
 
-/// Maximum number of off-screen hooked `Working`/`Blocked` panels whose
+/// Maximum number of panels with a live hook or waiting title whose
 /// conversation snapshots may be submitted to the background conversation
 /// worker during one [`INTERVAL`] reconciliation poll.
 const MAX_BACKGROUND_RECONCILE_PARSES_PER_POLL: usize = 8;
@@ -72,6 +72,7 @@ pub(in crate::app) struct AttentionState {
     rebound_restarts: HashSet<PanelId>,
     indicator_checked_at: Option<Instant>,
     background_reconcile_checked_at: Option<Instant>,
+    background_parses_remaining: usize,
     in_flight: bool,
     focused: Option<PanelId>,
     window_in_front: bool,
@@ -97,6 +98,7 @@ impl AttentionState {
     /// discarding any in-flight read from the previous board without deleting
     /// persistent work records on disk.
     pub(in crate::app) fn reset_board(&mut self) {
+        self.states.retain(|_| false);
         self.states = AttentionBoard::default();
         self.generation = self.generation.wrapping_add(1);
         self.watched_panels.clear();
@@ -603,11 +605,7 @@ impl HorizonApp {
                 }
                 continue;
             }
-            let claimed = title_state(panel.kind, &panel.terminal_title);
-            let mut panel_changed =
-                self.attention
-                    .states
-                    .observe_title(&panel.local_id, panel.launched_at_millis, claimed, now_millis);
+            let mut panel_changed = self.attention.states.observe_panel_title(panel, now_millis);
             if is_focused {
                 panel_changed |= self.attention.states.note_focused(&panel.local_id, now_millis);
             }
@@ -653,6 +651,13 @@ impl HorizonApp {
             .attention
             .background_reconcile_checked_at
             .is_none_or(|checked| now.duration_since(checked) >= INTERVAL);
+        // A title blink is terminal output. Spend unused slots promptly so
+        // repeated title-only redraws cannot outrun the background reader.
+        let available = if background_due {
+            MAX_BACKGROUND_RECONCILE_PARSES_PER_POLL
+        } else {
+            self.attention.background_parses_remaining
+        };
         let mut background_parses = 0usize;
         let mut needs_background_wake = false;
         let mut repaint_hook = self.conversation_repaint_hook.clone();
@@ -661,7 +666,8 @@ impl HorizonApp {
             if !panel.kind.is_agent() || self.sync.is_mirror_panel(panel.id) || panel.child_exited() {
                 continue;
             }
-            if !self.attention.states.from_ledger(&panel.local_id)
+            let title_wait = self.attention.states.waits_on_title(&panel.local_id);
+            if !(title_wait || self.attention.states.from_ledger(&panel.local_id))
                 || !matches!(
                     self.attention.states.turn_state(&panel.local_id),
                     TurnState::Working | TurnState::Blocked
@@ -672,7 +678,7 @@ impl HorizonApp {
             let _ = panel.conversation_mut().poll();
             let title_working = title_shows_working_spinner(panel.kind, &panel.terminal_title);
             if panel.kind.conversation_agent_kind().is_some() && !panel.conversation_is_settled() && !title_working {
-                if background_due && background_parses < MAX_BACKGROUND_RECONCILE_PARSES_PER_POLL {
+                if (background_due || title_wait) && background_parses < available {
                     if !panel.conversation().has_repaint_hook() {
                         let hook = repaint_hook.get_or_insert_with(|| {
                             let repaint_ctx = ctx.clone();
@@ -688,25 +694,7 @@ impl HorizonApp {
                     needs_background_wake = true;
                 }
             }
-            let Some(doc) = panel.conversation().current() else {
-                continue;
-            };
-            let observation = TerminalStateObservation {
-                panel_state: derive_agent_state(
-                    Some(&doc),
-                    horizon_core::AgentProcessLife::Alive,
-                    panel.conversation().is_alternate_screen(),
-                ),
-                settled: panel.conversation_is_settled(),
-                terminal_working: panel.agent_status() == horizon_core::AgentStatus::Working,
-                title_working,
-                interrupt_marker: panel.conversation().interrupt_marker(),
-            };
-            if self
-                .attention
-                .states
-                .reconcile_terminal_state(&panel.local_id, observation, now_millis)
-            {
+            if reconcile_panel_screen(&mut self.attention.states, panel, title_wait, title_working, now_millis) {
                 changed = true;
                 moved.push(panel.local_id.clone());
             }
@@ -717,7 +705,10 @@ impl HorizonApp {
             self.conversation_repaint_hook = Some(hook);
         }
         if background_parses > 0 {
-            self.attention.background_reconcile_checked_at = Some(now);
+            if background_due {
+                self.attention.background_reconcile_checked_at = Some(now);
+            }
+            self.attention.background_parses_remaining = available - background_parses;
         }
         if needs_background_wake {
             let remaining =
@@ -958,6 +949,33 @@ impl HorizonApp {
                     });
             });
     }
+}
+
+fn reconcile_panel_screen(
+    states: &mut AttentionBoard,
+    panel: &horizon_core::Panel,
+    title_wait: bool,
+    title_working: bool,
+    now_millis: i64,
+) -> bool {
+    if title_wait {
+        return states.reconcile_title_screen(panel);
+    }
+    let Some(doc) = panel.conversation().current() else {
+        return false;
+    };
+    let observation = TerminalStateObservation {
+        panel_state: derive_agent_state(
+            Some(&doc),
+            horizon_core::AgentProcessLife::Alive,
+            panel.conversation().is_alternate_screen(),
+        ),
+        settled: panel.conversation_is_settled(),
+        terminal_working: panel.agent_status() == horizon_core::AgentStatus::Working,
+        title_working,
+        interrupt_marker: panel.conversation().interrupt_marker(),
+    };
+    states.reconcile_terminal_state(&panel.local_id, observation, now_millis)
 }
 
 #[cfg(test)]

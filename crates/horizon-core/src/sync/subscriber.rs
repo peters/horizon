@@ -12,6 +12,7 @@ pub use self::home_settings::{HomeSettingsError, HomeSettingsPending};
 mod panel_files;
 mod queued_questions;
 mod repo_clone;
+mod screen_decision;
 mod simulated_link;
 
 use self::connection::{expire_records, sync_view};
@@ -61,9 +62,9 @@ use super::device::{
 };
 use super::ws_poll::WsWakeSlot;
 use super::{
-    PubResult, SyncConnectionFailure, SyncError, SyncInputRecord, SyncMirrorHandle, SyncPromptAction,
-    SyncSubscriberAuth, SyncSubscriberCache, SyncSubscriberConfig, classify_protocol_error,
-    classify_subscriber_failure, connect_sub_ws, next_backoff_delay, send_payload,
+    PubResult, SyncConnectionFailure, SyncError, SyncInputRecord, SyncMirrorHandle, SyncSubscriberAuth,
+    SyncSubscriberCache, SyncSubscriberConfig, classify_protocol_error, classify_subscriber_failure, connect_sub_ws,
+    next_backoff_delay, send_payload,
 };
 use crate::current_unix_millis;
 use crate::device::{SyncDeviceMirrorHandle, WeakDeviceMirrorHandle};
@@ -97,6 +98,7 @@ struct SubscriberMem {
     input_latency: super::latency::InputLatencyTracker,
     core: (bool, Option<String>, Option<Zeroizing<String>>, Option<BoardSummary>),
     granted_role: Option<DeviceRole>,
+    live_board_session: Option<u64>,
     last_error: Option<String>,
     last_failure: Option<SyncConnectionFailure>,
     retry_requested: bool,
@@ -454,17 +456,6 @@ impl SyncSubscriber {
         )
     }
 
-    /// # Errors
-    /// Returns [`SyncError`] when validation, role authorization, or outbox capacity fails.
-    pub fn send_prompt_action(&self, node_id: &str, panel_id: &str, action: SyncPromptAction) -> PubResult<u64> {
-        enqueue_mem(
-            &self.0,
-            (node_id, panel_id),
-            ClientInputPayload::PromptAction(action),
-            DEFAULT_INPUT_TTL_MS,
-        )
-    }
-
     #[must_use]
     pub fn input_records(&self) -> Vec<SyncInputRecord> {
         let mut st = self.0.lock();
@@ -562,6 +553,9 @@ fn record_from_input(c: &ClientInput) -> SyncInputRecord {
 }
 
 fn enqueue_mem(sh: &SharedSub, dst: (&str, &str), payload: ClientInputPayload, ttl_ms: u32) -> PubResult<u64> {
+    if matches!(&payload, ClientInputPayload::PromptAction(a) if crate::TitlePermission::recognizes_id(&a.prompt_id)) {
+        return Err(SyncError::PromptUnavailable);
+    }
     let mut m = sh.lock();
     expire_records(&mut m.outbox.2, now_ms());
     enqueue_locked(sh, m, dst, payload, ttl_ms, None)
@@ -573,7 +567,7 @@ fn enqueue_locked(
     dst: (&str, &str),
     payload: ClientInputPayload,
     ttl_ms: u32,
-    waiting_group: Option<u64>,
+    live_generation: Option<u64>,
 ) -> PubResult<u64> {
     if m.outbox.2.iter().filter(|r| r.outcome.is_none()).count() >= MAX_PENDING_INPUTS_PER_DEVICE {
         m.outbox.3 = Some(SyncError::OutboxFull.to_string());
@@ -586,7 +580,7 @@ fn enqueue_locked(
     (m.outbox.0, m.outbox.3, m.dirty.1) = (seq + 1, None, true);
     connection::record_queued_input(&mut m.input_latency, &clean, seq);
     m.outbox.2.push(record_from_input(&clean));
-    m.outbox.1.push_back(StagedInput::new(clean, waiting_group));
+    m.outbox.1.push_back(StagedInput::new(clean, live_generation));
     sh.mark_input_pending();
     sh.wake(m);
     Ok(seq)
@@ -975,6 +969,7 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
         }
         st.browser_mirrors.retain(|_, hs| !hs.is_empty());
         let dev_updates = collect_device_meta_updates(&mut st.device_mirrors, summary);
+        st.note_live_board();
         st.core.3 = Some(summary.clone());
         dev_updates
     };

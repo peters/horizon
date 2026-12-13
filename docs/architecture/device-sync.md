@@ -1275,8 +1275,38 @@ is treated as a normal bare Enter), and `PromptDecision::ReplyText` (refused by
 the total rule for `PermissionOpen`), returning `InputOutcome::Refused` with
 zero PTY bytes. All other raw input (option digits, bare Enter not paired with
 a refused or in-flight paste, Escape, arrow keys, and typed characters in the
-terminal mirror) and explicit `prompt_id`-bound `PromptAction::Approve` and
-`PromptAction::Reject` pass unchanged.
+terminal mirror) and explicit hook-based `PromptAction::Approve` and
+`PromptAction::Reject` retain their existing keys.
+
+#### Decisions on a live screen (`SYNC-28`, `CONV-130`)
+
+A waiting terminal title sets **Needs you**. Without hooks, the home
+publishes no prompt ID until its own reader recognizes the one-time
+confirmation and final refusal in the current command or edit menu.
+The existing permission label and an opaque `screen:` ID use the same
+`PanelSummary` fields as other prompts. No request text or keys travel
+in this ID. Full and View & approve may answer it with `PromptAction`.
+Only Full may send direct terminal input, including a question opener.
+
+The desktop binds the click to the live board, connection, panel and
+prompt. It refuses to pass earlier pending input for that panel and uses
+the ordered, single-dispatch outbox with a 500 ms lifetime. Losing the
+connection before dispatch discards the decision. The home checks the
+current prompt ID, live terminal generation and a shared single-use
+claim immediately before writing one digit. Neither a reply nor a
+persistent choice can use this path. No delayed Enter follows.
+
+Older clients can still send a decision with their normal 30 s lifetime.
+The home independently limits its age to 500 ms, including any
+`SYNC-123` hold. A shorter sender deadline still applies. The hub's
+existing timestamp rules replace a missing or future time with the hub
+time. The home rejects a missing timestamp or one still in its future.
+Clock differences can therefore cause a refusal. A timestamp never
+identifies or authorizes a prompt. A first, undelivered legacy action
+could cross a sub-500 ms interruption while the same ID remains current
+and unused. The wire message has no connection ID. An older home keeps
+its former prompt rules. Upgrade the home to distinguish title-only
+waits and use Terminal on a Full device if the screen is ambiguous.
 
 **Older messages (`SYNC-156`).** The away device records the line named in each
 history request. A reply must match that line, the request ID and the stream

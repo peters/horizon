@@ -477,6 +477,33 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   blocking state and returns to `WaitingForInput`, any state-blocking composer
   refusal clears automatically. While the Conversation view is active, Horizon
   hides the legacy terminal bottom prompt bar so no second reply bar shows.
+- **A title can ask for attention (`CONV-130`).** Both a question and an
+  approval can set the terminal title to `Action Required`. That title alone
+  keeps **Needs you** without a second reply or approval bar. Conversation
+  still handles ordinary drafts and opens queued questions. A permission
+  hook for the current launch takes precedence. Without hooks the desktop
+  and headless home use the same bounded background reader. Only a settled
+  command or edit approval with the known one-time confirmation and
+  cancellation choices on the live screen gives **Deny** and **Allow**.
+  The home checks the command or edit marker, complete numbered choices
+  and confirmation footer at the bottom of the live screen. A pending
+  read cannot enable them. An alternating title blink keeps an existing
+  decision only on the same terminal with unchanged title suffix,
+  dimensions and visible text. The check stops at 32,768 cells.
+  The controls can disappear briefly while a new frame is checked.
+  Their row stays empty for 500 ms or until a longer press inside it
+  ends or loses focus. This keeps the terminal from sliding under a
+  press. The space holds no prompt text, decision or authority.
+  **Allow** sends the first numbered choice, `1`. **Deny** sends the
+  last one, `2` or `3`. Each choice takes effect immediately, so no Enter
+  follows. The middle choice in a three-item menu grants persistent
+  access and is never sent. A screen change ends the proof, even under
+  the same title. A redraw of an answered command cannot grant a second
+  answer. A working title or 400 ms of plain title must end the wait
+  and a live screen read must show that the menu has gone before the
+  same command can be offered again. Use **Terminal** to inspect the
+  request and handle other forms or custom key bindings.
+  [Device Sync](device-sync.md) describes the home and client checks.
 - **Local actions in Claude Code (`CONV-114`).** A local action does not
   ask the agent a question. A person block for that action would add a
   false turn to the outline. The reader hides `❯ /rename <name>` and
@@ -2211,6 +2238,10 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+For `CONV-130`, run [CV-135](../testing/procedures/conversation-view.md).
+Check the absence of approval bytes during questions and the return of
+the controls for a genuine permission prompt on a headless home.
 
 The feature has three levels of checks. Each requirement in
 [the conversation contract](conversation-contract.md) names its check.

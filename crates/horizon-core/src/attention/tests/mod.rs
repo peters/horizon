@@ -326,16 +326,13 @@ fn needs_you_cause_and_since_millis_track_hooks_title_claims_and_screen_fallback
     board.observe_ledger("claude", &failed, 900);
     assert_eq!(snap(&board, "claude"), (Attention::NeedsYou, None, 900));
 
-    // Codex title claims record timestamps and Permission cause.
+    // Codex title claims record timestamps with no cause.
     board.observe_title("codex", LAUNCH, TitleState::Plain, LAUNCH);
     board.observe_title("codex", LAUNCH, TitleState::Working, LAUNCH + 10);
     assert_eq!(board.since_millis("codex"), LAUNCH + 10);
     board.observe_title("codex", LAUNCH, TitleState::NeedsYou, LAUNCH + 25);
     board.observe_ledger("codex", &TurnLedger::default(), LAUNCH + 30);
-    assert_eq!(
-        snap(&board, "codex"),
-        (Attention::NeedsYou, Some(BlockedCause::Permission), LAUNCH + 25)
-    );
+    assert_eq!(snap(&board, "codex"), (Attention::NeedsYou, None, LAUNCH + 25));
     board.observe_title("codex", LAUNCH, TitleState::Plain, LAUNCH + 40);
     board.observe_title("codex", LAUNCH, TitleState::Plain, LAUNCH + 40 + TITLE_SETTLE_MILLIS);
     assert_eq!(
@@ -353,3 +350,87 @@ fn needs_you_cause_and_since_millis_track_hooks_title_claims_and_screen_fallback
 mod parallel_calls;
 mod real_recordings;
 mod reconcile;
+
+#[test]
+fn a_waiting_title_alone_names_no_cause() {
+    let mut board = AttentionBoard::default();
+    board.observe_title("panel", LAUNCH, TitleState::Plain, LAUNCH);
+    board.observe_title("panel", LAUNCH, TitleState::Working, LAUNCH + 10);
+    board.observe_title("panel", LAUNCH, TitleState::NeedsYou, LAUNCH + 20);
+
+    assert_eq!(board.state("panel"), Attention::NeedsYou);
+    assert_eq!(board.needs_you_cause("panel"), None);
+}
+
+#[test]
+fn a_permission_prompt_on_the_screen_gives_a_waiting_title_its_cause() {
+    let mut board = AttentionBoard::default();
+    let panel = "panel";
+    board.observe_title(panel, LAUNCH, TitleState::Plain, LAUNCH);
+    assert!(!board.waits_on_title(panel));
+    board.observe_title(panel, LAUNCH, TitleState::NeedsYou, LAUNCH + 20);
+    assert!(board.waits_on_title(panel));
+    let proof = Some((b'3', [1; 32]));
+    board.panels.get_mut(panel).expect("panel").title.observe((1, 7), proof);
+    let first = board.title_permission(panel).expect("fresh decision").clone();
+    assert_eq!(board.needs_you_cause(panel), Some(BlockedCause::Permission));
+    assert!(!first.take("a different prompt", (1, 7)));
+    assert!(!first.take(first.id(), (1, 8)));
+    assert!(!first.take(first.id(), (2, 7)), "new terminal, same generation number");
+    assert!(first.take(first.id(), (1, 7)));
+    assert!(!first.take(first.id(), (1, 7)));
+    assert_eq!(board.needs_you_cause(panel), None);
+
+    let title = &mut board.panels.get_mut(panel).expect("panel").title;
+    title.withdraw();
+    assert!(!title.observe((1, 8), proof), "a redraw cannot grant another decision");
+    assert!(title.observe((1, 9), Some((b'3', [2; 32]))), "a different command");
+    let second = board.title_permission(panel).expect("next decision").clone();
+    board.observe_title(panel, LAUNCH, TitleState::Plain, LAUNCH + 21);
+    assert_eq!(board.state(panel), Attention::NeedsYou);
+    assert!(!second.take(second.id(), (1, 9)), "an earlier catalog has expired");
+    assert_eq!(board.needs_you_cause(panel), None);
+    board.observe_title(panel, LAUNCH, TitleState::Working, LAUNCH + 22);
+    board.observe_title(panel, LAUNCH, TitleState::NeedsYou, LAUNCH + 23);
+    let title = &mut board.panels.get_mut(panel).expect("panel").title;
+    assert!(!title.observe((1, 10), proof), "a spinner alone cannot rearm");
+    assert!(title.observe((1, 11), Some((b'3', [2; 32]))), "still unanswered");
+    board.observe_title(panel, LAUNCH + 25, TitleState::NeedsYou, LAUNCH + 25);
+    assert!(board.title_permission(panel).is_none());
+    board
+        .panels
+        .get_mut(panel)
+        .expect("panel")
+        .title
+        .observe((1, 12), proof);
+    board.note_title_exit(panel, false, LAUNCH + 26);
+    assert!(board.title_permission(panel).is_none());
+}
+
+#[test]
+fn pruning_a_panel_withdraws_its_old_catalog_decision() {
+    let mut board = AttentionBoard::default();
+    for forget in [true, false] {
+        board.observe_title("panel", LAUNCH, TitleState::NeedsYou, LAUNCH);
+        let source = &mut board.panels.get_mut("panel").expect("panel").title;
+        source.observe((1, 7), Some((b'3', [1; 32])));
+        let copy = board.title_permission("panel").expect("registered prompt").clone();
+        if forget {
+            board.forget("panel");
+        } else {
+            board.retain(|_| false);
+        }
+        assert!(!copy.take(copy.id(), (1, 7)));
+    }
+}
+
+#[test]
+fn a_permission_hook_keeps_its_cause_without_a_screen_proof() {
+    let mut board = AttentionBoard::default();
+    let mut blocked = ledger(TurnState::Blocked, LAUNCH + 10);
+    blocked.blocked_cause = Some(BlockedCause::Permission);
+    board.observe_ledger("panel", &blocked, LAUNCH + 10);
+    assert_eq!(board.needs_you_cause("panel"), Some(BlockedCause::Permission));
+    assert!(!board.waits_on_title("panel"));
+    assert!(board.title_permission("panel").is_none());
+}
