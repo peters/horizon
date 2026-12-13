@@ -699,8 +699,12 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `CreatePanel` matches a home preset only by exact `(name, kind)`, clears
   preset `args` when a different custom `command` is supplied, and returns
   `TargetMissing` for unmatched `Ssh` presets without borrowing another
-  preset's `args` or `ssh_connection`; an agent panel that `CreatePanel` or
-  `OpenMachinePanel` starts with the default program of its kind starts in the
+  preset's `args` or `ssh_connection`. For a Codex panel with no preset match
+  and no command, the home adds only `--no-alt-screen` at this step. The
+  home does not use text from the name as a command argument. An explicit
+  command or a preset match gets no additional screen option.
+  An agent panel that `CreatePanel` or `OpenMachinePanel` starts with
+  the default program of its kind starts in the
   automatic approval mode of that program (`agent_auto_mode`:
   `codex --approve-for-me`, `claude --permission-mode auto`, `agy --mode auto`,
   `grok --permission-mode auto`), in which the reviewer and the sandbox of the

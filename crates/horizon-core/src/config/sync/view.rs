@@ -7,6 +7,7 @@ use horizon_sync_protocol::{
 
 use super::identity::slug_id;
 use crate::agent_work::BlockedCause;
+use crate::agents::CODEX_INLINE_SCREEN_ARG;
 use crate::attention::Attention;
 use crate::board::WorkspaceLayout;
 use crate::config::Config;
@@ -129,6 +130,17 @@ impl Config {
         let sk = SyncPanelKind::try_from(raw).unwrap_or(SyncPanelKind::Unspecified);
         let hit = KINDS.iter().find(|(_, c)| *c == sk);
         hit.map_or(PanelKind::Shell, |(k, _)| *k)
+    }
+
+    /// A unique panel name need not match a home preset. Keep the default
+    /// program on the main screen without borrowing arguments from a preset.
+    #[must_use]
+    pub fn sync_panel_args_without_preset(kind: PanelKind, command: &str) -> Vec<String> {
+        if kind == PanelKind::Codex && command.trim().is_empty() {
+            vec![CODEX_INLINE_SCREEN_ARG.to_owned()]
+        } else {
+            Vec::new()
+        }
     }
 
     #[must_use]

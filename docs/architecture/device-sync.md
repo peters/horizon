@@ -259,6 +259,12 @@ view starts at 120x30 or larger. A headless home can
 calculate this size without a window. A fit lease starts only with **Fit to
 this device**.
 
+For `CreatePanel`, the home looks for a preset with the same name and
+panel kind. A new Codex panel can have a unique name. If no preset
+matches and the request has no command, the home adds `--no-alt-screen`
+like the default preset. This keeps the program on the main screen for
+Conversation view. The [approval rule](agent-auto-mode.md) stays the same.
+
 ### 5. Progressive, cancellable Tailscale discovery
 
 `SyncHomeDiscovery` (`crates/horizon-core/src/sync/discover.rs`) invokes
@@ -1511,6 +1517,14 @@ opens after the window applies the reply, so it uses the new name list.
   cross-machine checks below are mandatory.
 
 ## Verification
+
+### A new agent panel from an away device
+
+Run step 8 of the [board action procedure](../testing/procedures/sync-board-actions.md)
+on Linux and macOS. In `fresh_panel_starts_on_the_main_screen`, the stand-in
+gets the screen option once and the terminal stays on the main screen.
+A command in the request gets no additional screen option. A preset with
+an empty list of arguments keeps that list.
 
 ### Pairing links and the selected board
 

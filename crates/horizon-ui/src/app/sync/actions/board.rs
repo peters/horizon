@@ -86,7 +86,7 @@ impl HorizonApp {
         } else {
             let mut opts = PanelOptions {
                 kind,
-                args: Vec::new(),
+                args: Config::sync_panel_args_without_preset(kind, req_cmd),
                 ssh_connection: None,
                 browser_config: (kind == PanelKind::Browser).then(|| self.template_config.browser.clone()),
                 ..PanelOptions::default()
