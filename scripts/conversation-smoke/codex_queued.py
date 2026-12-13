@@ -26,7 +26,7 @@ def hide_previews(expired: bytes) -> bytes:
     return expired + clear + summary
 
 
-def replay(fd: int, ignore_first: bool, activity: bool, no_preview: bool) -> None:
+def replay(fd: int, ignore_first: bool, activity: bool, no_preview: bool, busy: bool = False) -> None:
     waiting, tick, expired, opened = RECORDING.read_bytes().removesuffix(FRAME_END).split(FRAME_END)
     if activity:
         waiting = waiting.replace(b"Working", b"Checking colors    ", 1)
@@ -34,6 +34,8 @@ def replay(fd: int, ignore_first: bool, activity: bool, no_preview: bool) -> Non
         opened = opened.replace(b"Working", b"Checking the shape", 1)
     if no_preview:
         expired = hide_previews(expired)
+        if busy:
+            expired += b"\x1b[29;1H\x1b[2K  esc to interrupt\x1b[30;1H\x1b[2K\x1b[27;3H"
     emit(waiting)
     for frame in (tick, expired):
         if select.select([fd], [], [], 3.0)[0]:
@@ -72,12 +74,15 @@ def main() -> None:
     parser.add_argument("--ignore-first", action="store_true", help="ignore the first opener and wait for a retry")
     parser.add_argument("--activity", action="store_true", help="change the activity label between frames")
     parser.add_argument("--no-preview", action="store_true", help="replace the previews when the timer expires")
+    parser.add_argument("--busy", action="store_true", help="show the interrupt footer with --no-preview")
     args = parser.parse_args()
+    if args.busy and not args.no_preview:
+        parser.error("--busy requires --no-preview")
     fd = sys.stdin.fileno()
     saved = termios.tcgetattr(fd)
     try:
         tty.setraw(fd)
-        replay(fd, args.ignore_first, args.activity, args.no_preview)
+        replay(fd, args.ignore_first, args.activity, args.no_preview, args.busy)
     finally:
         termios.tcsetattr(fd, termios.TCSANOW, saved)
 

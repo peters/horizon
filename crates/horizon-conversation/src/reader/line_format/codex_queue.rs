@@ -212,7 +212,11 @@ impl QuestionTail {
     /// Only a complete form outside a fence can name the existing read-only prompt.
     pub fn append(&self, builder: &mut TranscriptBuilder<'_, '_>, base: u64) -> Option<&'static str> {
         builder.flush();
-        builder.latest_status = None;
+        // A divider leaves the ordinary activity rules in effect. In
+        // particular the footer below the field can still enable Stop.
+        if !matches!(self.waiting, Some(RawBlockContent::Divider(_))) {
+            builder.latest_status = None;
+        }
         if let Some(waiting) = &self.waiting {
             builder.blocks.push(RawBlock {
                 id: base.saturating_add(self.start as u64),

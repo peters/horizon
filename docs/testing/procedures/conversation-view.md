@@ -1424,6 +1424,13 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       **Conversation**, enter a new draft and select **Terminal**.
       Press Shift+Left in Terminal. Return to **Conversation** and check
       that the draft is intact and the form appears once.
+      Repeat with `--activity --no-preview --busy` on a fresh stand-in
+      with a draft and with an empty field. The interrupt footer keeps
+      **Stop** available. Enter must leave the draft unsent.
+      Press Esc twice within 300 ms. Check that the stand-in shows no
+      unexpected input and a draft stays intact. The captured terminal test
+      `codex_queue_without_previews_keeps_escape_and_the_stop_window`
+      checks the exact bytes for both cases.
 - **CV-142** Open a waiting group during a local redraw (CONV-137).
   1. Follow CV-132 steps 9 and 10 on a local desktop with a fresh test
      panel. Type `Draft 23` while the questions wait. Click **Answer**

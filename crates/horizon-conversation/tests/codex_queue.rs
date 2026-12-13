@@ -239,6 +239,12 @@ fn codex_queue_points_to_terminal_when_only_the_live_controls_remain() {
             };
             assert_eq!(notice, &format!("{count} waiting. Use Shift+Left in Terminal."));
             assert!(doc.status.is_none());
+            let busy = read(&format!("{screen}\n  ← for agents · esc to interrupt"));
+            assert_eq!(busy.blocks, doc.blocks);
+            assert!(busy.status.is_some_and(|s| s.is_active_work()));
+            let idle = read(&format!("{screen}\n  ← for agents · ? for shortcuts"));
+            assert_eq!(idle.blocks, doc.blocks);
+            assert!(idle.status.is_none());
         }
     }
 }
