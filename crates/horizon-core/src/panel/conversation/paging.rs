@@ -352,6 +352,20 @@ impl SourcePagingState {
     }
 
     #[must_use]
+    pub(super) fn loaded_grid_top_line(&self) -> Option<u64> {
+        let status = self.current_status()?;
+        if status.oldest_loaded_hrow != Some(0)
+            || status.min_surviving_hrow != 0
+            || status.clear_floor_line.is_some()
+            || status.clear_divider_loaded
+            || status.reply_cut
+        {
+            return None;
+        }
+        status.oldest_loaded_line
+    }
+
+    #[must_use]
     pub(super) fn loaded_page_ranges(&self) -> &[LineRange] {
         self.current_status().map_or(&[], |s| s.loaded_ranges.as_slice())
     }

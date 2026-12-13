@@ -18,6 +18,7 @@ use super::extract::{
     CONVERSATION_MAX_CELLS_PER_LINE, CONVERSATION_MAX_COMBINING_SCALARS, CONVERSATION_MAX_LINK_BYTES,
     CONVERSATION_MAX_LINKS_PER_SNAPSHOT, SnapshotRun, conversation_lock_row_budget,
 };
+use super::retention::Screen;
 use super::scroll_tracker::{CachedRow, ConversationScrollTracker, row_content_hash};
 use crate::terminal::{is_trailing_blank_cell, row_ptr_token};
 
@@ -213,6 +214,7 @@ pub(super) struct GridRowReader<'a> {
     hist: usize,
     rows_read: usize,
     budget: usize,
+    screen: Option<&'a mut Screen>,
 }
 
 impl<'a> GridRowReader<'a> {
@@ -222,6 +224,7 @@ impl<'a> GridRowReader<'a> {
             hist,
             rows_read: 0,
             budget,
+            screen: None,
         }
     }
 
@@ -233,12 +236,31 @@ impl<'a> GridRowReader<'a> {
         self.rows_read
     }
 
-    fn read_screen_row(&mut self, screen_row: usize) -> Option<&'a Row<Cell>> {
+    /// Retention probes share this reader with the tail. Leave the entire
+    /// active screen, the newest history row and one lookbehind available.
+    pub(super) fn before_tail_copy(&mut self, probe: impl FnOnce(&mut Self)) {
+        let limit = self.budget;
+        self.budget = limit.saturating_sub(self.grid.screen_lines().saturating_add(2));
+        probe(self);
+        self.budget = limit;
+    }
+
+    pub(super) fn track_screen(&mut self, screen: &'a mut Screen) {
+        self.screen = Some(screen);
+    }
+
+    pub(super) fn read_screen_row(&mut self, screen_row: usize) -> Option<&'a Row<Cell>> {
         if self.rows_read >= self.budget {
             return None;
         }
         self.rows_read += 1;
         Some(&self.grid[Line(i32::try_from(screen_row).unwrap_or(i32::MAX))])
+    }
+
+    fn note_screen_row(&mut self, row: &Row<Cell>, end: usize, wrapped: bool) {
+        if let Some(screen) = self.screen.as_deref_mut() {
+            screen.push_reversed(row, self.grid.columns(), end, wrapped);
+        }
     }
 
     pub(super) fn read_history_row(&mut self, dist: usize) -> Option<&'a Row<Cell>> {
@@ -250,6 +272,21 @@ impl<'a> GridRowReader<'a> {
     }
 }
 
+pub(super) fn capture_screen_only(mut reader: GridRowReader<'_>) {
+    if reader.screen.is_none() {
+        return;
+    }
+    let cols = reader.grid.columns();
+    for index in (0..reader.grid.screen_lines()).rev() {
+        let Some(row) = reader.read_screen_row(index) else {
+            break;
+        };
+        let wrapped = row_is_wrapped(row, cols);
+        let end = if wrapped { cols } else { trimmed_row_end(row, cols) };
+        reader.note_screen_row(row, end, wrapped);
+    }
+}
+
 /// Copy at most [`conversation_lock_row_budget`] grid rows under the terminal
 /// lock without performing any logical-line hashing or reflow matching.
 pub(super) fn copy_bounded_grid_from_term<T>(term: &Term<T>, tracker: &ConversationScrollTracker) -> RawGridCopy {
@@ -258,6 +295,13 @@ pub(super) fn copy_bounded_grid_from_term<T>(term: &Term<T>, tracker: &Conversat
     }
 
     let grid = term.grid();
+    let cols = grid.columns().min(CONVERSATION_MAX_CELLS_PER_LINE);
+    let reader = GridRowReader::new(grid, grid.history_size(), conversation_lock_row_budget(cols));
+    copy_bounded_grid(reader, tracker)
+}
+
+pub(super) fn copy_bounded_grid(reader: GridRowReader<'_>, tracker: &ConversationScrollTracker) -> RawGridCopy {
+    let grid = reader.grid;
     let hist = grid.history_size();
     let screen = grid.screen_lines();
     let grid_cols = grid.columns();
@@ -271,7 +315,7 @@ pub(super) fn copy_bounded_grid_from_term<T>(term: &Term<T>, tracker: &Conversat
 
     if !tracker.is_initialized() {
         return copy_full_window(
-            grid,
+            reader,
             screen,
             cols,
             grid_cols,
@@ -283,7 +327,7 @@ pub(super) fn copy_bounded_grid_from_term<T>(term: &Term<T>, tracker: &Conversat
 
     if grid_cols != tracker.prev_cols() {
         return copy_full_window(
-            grid,
+            reader,
             screen,
             cols,
             grid_cols,
@@ -298,10 +342,10 @@ pub(super) fn copy_bounded_grid_from_term<T>(term: &Term<T>, tracker: &Conversat
         let rows_added = screen.saturating_sub(tracker.prev_rows());
         if rows_added > 0 && pulled <= rows_added {
             if pulled <= tracker.cached_history_len() {
-                return copy_pulled_to_screen(grid, screen, cols, grid_cols, hist, pulled);
+                return copy_pulled_to_screen(reader, screen, cols, grid_cols, hist, pulled);
             }
             return copy_full_window(
-                grid,
+                reader,
                 screen,
                 cols,
                 grid_cols,
@@ -311,7 +355,7 @@ pub(super) fn copy_bounded_grid_from_term<T>(term: &Term<T>, tracker: &Conversat
             );
         }
         return copy_full_window(
-            grid,
+            reader,
             screen,
             cols,
             grid_cols,
@@ -323,7 +367,7 @@ pub(super) fn copy_bounded_grid_from_term<T>(term: &Term<T>, tracker: &Conversat
 
     if hist == 0 && screen < tracker.prev_rows() {
         return copy_full_window(
-            grid,
+            reader,
             screen,
             cols,
             grid_cols,
@@ -333,7 +377,7 @@ pub(super) fn copy_bounded_grid_from_term<T>(term: &Term<T>, tracker: &Conversat
         );
     }
 
-    copy_steady_state(grid, screen, cols, grid_cols, hist, tracker)
+    copy_steady_state(reader, screen, cols, grid_cols, hist, tracker)
 }
 
 fn copy_screen_rows_rev(
@@ -360,6 +404,7 @@ fn copy_screen_rows_rev(
                 }
             }
             let end = if wrapped { cols } else { trimmed_row_end(row, cols) };
+            reader.note_screen_row(row, end, wrapped);
             buf.push_row(row, end, wrapped);
         } else {
             let end = trimmed_row_end(row, cols);
@@ -368,6 +413,7 @@ fn copy_screen_rows_rev(
             }
             have_nonblank = true;
             logical_lines = 1;
+            reader.note_screen_row(row, end, wrapped);
             buf.push_row(row, end, false);
         }
     }
@@ -376,14 +422,13 @@ fn copy_screen_rows_rev(
 }
 
 fn copy_pulled_to_screen(
-    grid: &Grid<Cell>,
+    mut reader: GridRowReader<'_>,
     screen: usize,
     cols: usize,
     grid_cols: usize,
     hist: usize,
     pulled: usize,
 ) -> RawGridCopy {
-    let mut reader = GridRowReader::new(grid, hist, conversation_lock_row_budget(cols));
     let (screen_rows_rev, _) = copy_screen_rows_rev(&mut reader, screen, cols, grid_cols, None);
     let new_row_anchor = if hist > 0 {
         reader
@@ -406,14 +451,13 @@ fn copy_pulled_to_screen(
 }
 
 fn copy_steady_state(
-    grid: &Grid<Cell>,
+    mut reader: GridRowReader<'_>,
     screen: usize,
     cols: usize,
     grid_cols: usize,
     hist: usize,
     tracker: &ConversationScrollTracker,
 ) -> RawGridCopy {
-    let mut reader = GridRowReader::new(grid, hist, conversation_lock_row_budget(cols));
     let (screen_rows_rev, _) = copy_screen_rows_rev(&mut reader, screen, cols, grid_cols, None);
 
     if hist == 0 {
@@ -508,7 +552,7 @@ fn copy_steady_state(
 }
 
 fn copy_full_window(
-    grid: &Grid<Cell>,
+    mut reader: GridRowReader<'_>,
     screen: usize,
     cols: usize,
     grid_cols: usize,
@@ -516,7 +560,6 @@ fn copy_full_window(
     parse_window: usize,
     reason: FullWindowReason,
 ) -> RawGridCopy {
-    let mut reader = GridRowReader::new(grid, hist, conversation_lock_row_budget(cols));
     let (screen_rows_rev, mut logical_lines) = copy_screen_rows_rev(&mut reader, screen, cols, grid_cols, None);
 
     let hist_hint = hist.min(reader.remaining());

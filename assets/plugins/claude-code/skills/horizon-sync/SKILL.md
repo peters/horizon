@@ -79,8 +79,13 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   messages. If the full conversation fits, the first message stays visible.
   With focus on the messages, press **Ctrl+End** to go back to live.
   If **Jump to live** appears, you can also select it or scroll down.
+- **Retained local rows.** On a local panel, **Earlier messages are no
+  longer kept** can appear below the scrollback limit. Clearing scrollback
+  can leave the last screen intact. Scroll up past **Screen cleared** to
+  read the surviving messages. This mark belongs to the local view. A
+  mirrored panel still says **No earlier messages** at the oldest page.
 - **Conversation dividers.** A mirrored panel shows a centered divider after
-  a clear. An older home, separate hub or client can leave the label as an
+  a `/clear`. An older home, separate hub or client can leave the label as an
   italic agent paragraph. Update all three for the same divider and **Why**
   behavior on the home and the away device.
 - **An agent asks for approval.** When the home reports an open permission

@@ -5,7 +5,7 @@ use horizon_conversation::{BlockId, ConversationDocument};
 use crate::theme;
 use crate::typeface::Weight;
 
-use super::blocks::{BlockRenderCtx, render_block};
+use super::blocks::{BlockRenderCtx, paint_screen_break, render_block};
 use super::cache::{
     CachedBlockLayout, LayoutCacheKey, LayoutInputs, LayoutKeyParams, STYLE_FLAG_EXPANDED, STYLE_FLAG_LANE_ROWS,
     STYLE_FLAG_SINGLE_LINE_ELIDE, TAG_BLOCK_LAYOUT, TAG_LOADING_ROW, hash_tagged_str, weight_style_bits,
@@ -301,11 +301,9 @@ impl ConversationView {
             }
             if rendered_any {
                 let target_slot_y = loaded_origin_screen_y + f64::from(slot.y_start) + rendered_height_delta;
-                #[allow(clippy::cast_possible_truncation)]
-                let gap = (target_slot_y - f64::from(ui.cursor().top())).max(0.0) as f32;
-                if gap > 0.0 {
-                    ui.allocate_exact_size(Vec2::new(full_w, gap), Sense::hover());
-                }
+                let mark =
+                    options.history_paging_supported && options.history_start.screen_break_before(&doc.blocks, idx);
+                allocate_block_gap(ui, full_w, target_slot_y, loading_layout, metrics, mark);
             }
             let (col_rect, measured_h) = self.render_visible_block_slot(
                 ui,
@@ -569,6 +567,29 @@ fn paint_static_loading_row_if_visible(
         .with_clip_rect(ui.clip_rect().intersect(vis_reserve_rect))
         .galley(text_pos, galley, color);
     (layout.top_reserve > 0.0).then_some(text_rect)
+}
+
+fn allocate_block_gap(
+    ui: &mut Ui,
+    full_width: f32,
+    target_y: f64,
+    layout: LoadingRowLayout,
+    metrics: &ConversationMetrics,
+    screen_break: bool,
+) {
+    #[allow(clippy::cast_possible_truncation)]
+    let gap = (target_y - f64::from(ui.cursor().top())).max(0.0) as f32;
+    if gap > 0.0 {
+        let (space, _) = ui.allocate_exact_size(Vec2::new(full_width, gap), Sense::hover());
+        if screen_break {
+            let corner = pos2(layout.column_min_x, space.top());
+            paint_screen_break(
+                ui,
+                Rect::from_min_size(corner, Vec2::new(layout.column_width, gap)),
+                metrics,
+            );
+        }
+    }
 }
 
 fn viewport_subpixel_residual(
