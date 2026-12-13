@@ -1353,6 +1353,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      The card goes away. The draft stays in the field.
   6. Select **Terminal**.
      Result: the form shows `1 of 2` and `Which color?`.
+     Repeat steps 1 through 6 with `--activity` to change the activity
+     label and its padding. The same card stays in view until you click
+     **Answer**. The reply contains no status, count or shortcut.
   7. Repeat the test on an away desktop with **Full access** to a fresh
      stand-in panel on the home.
      Result: the home gets the same bytes. Both panels show the same form

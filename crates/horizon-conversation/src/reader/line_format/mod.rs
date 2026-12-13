@@ -113,7 +113,9 @@ pub(crate) fn read_with_stability_with_min_width(
     let allow_col0_prose = kind != AgentKind::Codex;
     // Menu cleanup can erase the selected option from an open form.
     let opened = (kind == AgentKind::Codex)
-        .then(|| codex_queue::QuestionTail::opened(&plain_slice, body_end, trailing_permission.as_ref()))
+        .then(|| {
+            codex_queue::QuestionTail::opened(terminal_slice, &plain_slice, body_end, trailing_permission.as_ref())
+        })
         .flatten();
 
     let pre_wrap = compute_wrap_info_with_min_width(

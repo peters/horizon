@@ -61,6 +61,81 @@ fn codex_queue_accepts_one_wrapped_question_and_keeps_the_reply() {
 }
 
 #[test]
+fn codex_queue_keeps_the_same_card_across_activity_updates() {
+    let queue = QUEUE
+        .replace(
+            "  ? 1 question",
+            "  \x1b[2m? \x1b[0m\x1b[38;2;80;160;255m1 question\x1b[0m",
+        )
+        .replace(HINT, "    \x1b[1mshift+←\x1b[0m\x1b[2m to answer\x1b[0m");
+    let screen = waiting()
+        .replace(QUESTION, &format!("{QUESTION}\n\n  • Green\n  • Blue"))
+        .replace(QUEUE, &queue);
+    let mut builder = IncrementalDocumentBuilder::new(AgentKind::Codex);
+    let mut previous = None;
+    let expected = read(&waiting());
+    for status in [
+        WORK,
+        "◦ Working      (2m 23s • esc to interrupt)",
+        "• Checking the label (10h 13m 56s • esc to interrupt)",
+        "◦ Checking the la…    (10h 13m 57s • esc to interrupt)",
+        "• Checking color (RGB) (13s • esc to interrupt)",
+        "◦ Prøver farger (4s • esc to interrupt)",
+        WORK,
+    ] {
+        let input = lines(&screen.replace(WORK, status));
+        let full = build(AgentKind::Codex, &input, previous.as_ref());
+        assert_eq!(builder.build(&input), &full);
+        assert_eq!(full.blocks, expected.blocks, "{status}");
+        assert!(full.status.is_none() && full.permission_prompt.is_none());
+        previous = Some(full);
+    }
+}
+
+#[test]
+fn codex_queue_matches_a_cut_hint_in_display_columns() {
+    let status = "◦ Checking 表格 (3s • esc to int…";
+    let screen = waiting().replace(WORK, status);
+    // Each of the two ideographs occupies two columns.
+    let width = status.chars().count() + 2;
+    let with_rule = |cols| {
+        let rule = "─".repeat(cols);
+        screen.replace(COMPOSER, &format!("{rule}\n›\n{rule}"))
+    };
+    assert_eq!(read(&with_rule(width)).blocks, read(&waiting()).blocks);
+    assert_no_card(&with_rule(width - 2));
+    assert_no_card(&with_rule(width + 1));
+}
+
+#[test]
+fn codex_queue_requires_a_complete_status_and_preview() {
+    for row in [
+        "•  (2s • esc to interrupt)",
+        "• ... (2s • esc to interrupt)",
+        "• Another reply",
+        "• Checking names (2s)",
+        "• Checking names (1m 70s • esc to interrupt)",
+        "• Checking names (2s • esc to interrupt) twice",
+        "• Checking names (2s • esc to in…",
+        "  ◦ Checking names (2s • esc to interrupt)",
+        "• Checking names\t(2s • esc to interrupt)",
+        "• \x1b]8;;https://example.com\x1b\\Checking names\x1b]8;;\x1b\\ (2s • esc to interrupt)",
+        "\x1b[32m•\x1b[0m \x1b[1mRan\x1b[0m \x1b[36mexample\x1b[0m (2s • esc to interrupt)",
+        "› Checking names (2s • esc to interrupt)",
+    ] {
+        assert_no_card(&waiting().replace(WORK, row));
+    }
+    // An indented solid bullet can be the last choice in the preview.
+    let choice = waiting().replace(WORK, "  • Checking names (2s • esc to interrupt)");
+    assert_eq!(read(&choice).blocks, read(&waiting()).blocks);
+    let status = "• Checking names (2s • esc to interrupt)";
+    let screen = waiting().replace(WORK, status);
+    assert_no_card(&screen.replace(QUESTION, "• An earlier reply"));
+    assert_no_card(&screen.replace(HINT, "    shift+← to edit"));
+    assert_no_card(&screen.replace(REPLY, "• ~~~text"));
+}
+
+#[test]
 fn codex_queue_requires_the_complete_live_group() {
     for (before, after) in [
         (COMPOSER, ""),

@@ -19,8 +19,12 @@ def emit(frame: bytes) -> None:
     sys.stdout.buffer.flush()
 
 
-def replay(fd: int, ignore_first: bool) -> None:
+def replay(fd: int, ignore_first: bool, activity: bool) -> None:
     waiting, tick, expired, opened = RECORDING.read_bytes().removesuffix(FRAME_END).split(FRAME_END)
+    if activity:
+        waiting = waiting.replace(b"Working", b"Checking colors    ", 1)
+        expired = expired.replace(b"Working", "Checking the sha…".encode(), 1)
+        opened = opened.replace(b"Working", b"Checking the shape", 1)
     emit(waiting)
     for frame in (tick, expired):
         if select.select([fd], [], [], 3.0)[0]:
@@ -49,12 +53,13 @@ def replay(fd: int, ignore_first: bool) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ignore-first", action="store_true", help="ignore the first opener and wait for a retry")
+    parser.add_argument("--activity", action="store_true", help="change the activity label between frames")
     args = parser.parse_args()
     fd = sys.stdin.fileno()
     saved = termios.tcgetattr(fd)
     try:
         tty.setraw(fd)
-        replay(fd, args.ignore_first)
+        replay(fd, args.ignore_first, args.activity)
     finally:
         termios.tcsetattr(fd, termios.TCSANOW, saved)
 

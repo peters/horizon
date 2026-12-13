@@ -270,6 +270,11 @@ fn opened_queue_stays_in_the_fallback_card_at_each_position() {
         .replace("  › 1. Blue\n    2. Gold", "    1. Moon\n  › 2. Sun");
     for (screen, position, choice) in [
         (OPEN_QUEUE.to_owned(), "1 of 2", "2. Gold"),
+        (
+            OPEN_QUEUE.replace("• Working", "◦ Checking names   "),
+            "1 of 2",
+            "2. Gold",
+        ),
         (second, "2 of 2", "2. Sun"),
     ] {
         let doc = build_from_screen(AgentKind::Codex, &screen);
