@@ -1,14 +1,16 @@
+use std::collections::HashMap;
 use std::fs;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use horizon_conversation::AssetRef;
+use horizon_conversation::{AssetRef, ConversationDocument, StatusLine};
 use horizon_sync_protocol::{
     ConversationFileChunk, ConversationFileOutcome, ConversationFileRequest, ConversationHistoryOutcome,
     ConversationPictureOutcome, ConversationPictureRequest, ConversationUnsubscribe, EnvelopePayload,
     find_embed_index_in_block,
 };
 
+use super::super::{CONVERSATION_MIN_UPDATE_INTERVAL, SyntheticPanelState};
 use super::{
     NODE_ID, claude_turns, request_page, spawn_transcript, subscribe, wait_for_assembled_page, wait_for_full_document,
 };
@@ -86,14 +88,14 @@ fn request_older_pdf(
     reg: &SyncPanelRegistration,
     wake: &crate::RepaintHook,
     now: &mut Instant,
+    tail: &ConversationDocument,
+    epoch: u64,
 ) -> ConversationFileRequest {
-    let (tail, header) = wait_for_full_document(publisher, reg, wake, now, READER);
     assert_eq!(tail.agent_sent_files, Vec::<AssetRef>::new());
-    assert!(header.has_more_above);
     let mut before = tail.blocks[0].id.line();
     let mut found = None;
     for id in 1..=8 {
-        let immediate = request_page(publisher, PANEL, id, header.stream_epoch, before);
+        let immediate = request_page(publisher, PANEL, id, epoch, before);
         assert_eq!(immediate, Vec::<EnvelopePayload>::new());
         let page = wait_for_assembled_page(publisher, reg, wake, now);
         assert_eq!(page.outcome, ConversationHistoryOutcome::Ok);
@@ -112,7 +114,7 @@ fn request_older_pdf(
     ConversationFileRequest {
         node_id: NODE_ID.into(),
         panel_id: PANEL.into(),
-        stream_epoch: header.stream_epoch,
+        stream_epoch: epoch,
         revision: tail.revision,
         block_id: line,
         embed_index: index,
@@ -150,7 +152,9 @@ fn sync_history_sent_files_require_a_matching_page_for_this_subscriber() {
     let wake: crate::RepaintHook = Arc::new(|| {});
     let mut now = Instant::now();
     subscribe(&mut publisher, &reg, PANEL, READER);
-    let request = request_older_pdf(&mut publisher, &reg, &wake, &mut now);
+    let (tail, header) = wait_for_full_document(&mut publisher, &reg, &wake, &mut now, READER);
+    assert!(header.has_more_above);
+    let request = request_older_pdf(&mut publisher, &reg, &wake, &mut now, &tail, header.stream_epoch);
     let chunk = fetch(&mut publisher, &reg, &request, now);
     assert_eq!(chunk.outcome, ConversationFileOutcome::Ok as i32);
     assert_eq!(chunk.data, pdf);
@@ -194,6 +198,8 @@ fn sync_history_sent_files_require_a_matching_page_for_this_subscriber() {
         ConversationFileOutcome::NotFound as i32
     );
 
+    check_streaming_reader(&mut publisher, &reg, &mut now, tail, &request, pdf);
+
     publisher.handle_unsubscribe(
         NODE_ID,
         &ConversationUnsubscribe {
@@ -213,4 +219,58 @@ fn sync_history_sent_files_require_a_matching_page_for_this_subscriber() {
         ConversationFileOutcome::NotFound as i32
     );
     assert!(term.shutdown_with_timeout(Duration::from_secs(2)));
+}
+
+fn check_streaming_reader(
+    publisher: &mut ConversationPublisher,
+    reg: &SyncPanelRegistration,
+    now: &mut Instant,
+    mut tail: ConversationDocument,
+    request: &ConversationFileRequest,
+    pdf: &[u8],
+) {
+    let mut advance = |publisher: &mut ConversationPublisher, when| {
+        tail.revision += 1;
+        tail.status = Some(StatusLine {
+            text: format!("Working {}", tail.revision),
+        });
+        let live = HashMap::from([(PANEL.to_owned(), SyntheticPanelState::Doc(Arc::new(tail.clone())))]);
+        publisher.step_synthetic(NODE_ID, &live, when).0
+    };
+
+    // The request left the reader before the next update arrived.
+    *now += CONVERSATION_MIN_UPDATE_INTERVAL;
+    let sent = advance(publisher, *now);
+    assert!(
+        sent.iter()
+            .any(|frame| matches!(frame, EnvelopePayload::ConversationDelta(d)
+        if d.subscriber_id == READER && d.revision == request.revision + 1 && d.has_more_above))
+    );
+    let mut in_transit = request.clone();
+    in_transit.request_id = 35;
+    assert_eq!(fetch(publisher, reg, &in_transit, *now).data, pdf);
+    assert_eq!(
+        read_picture(publisher, reg, &in_transit),
+        ConversationPictureOutcome::Ok as i32
+    );
+
+    // One build was coalesced before the next send. The reader still holds the previous revision.
+    assert_eq!(advance(publisher, *now), Vec::<EnvelopePayload>::new());
+    in_transit.request_id += 1;
+    in_transit.revision += 1;
+    assert_eq!(fetch(publisher, reg, &in_transit, *now).data, pdf);
+
+    *now += CONVERSATION_MIN_UPDATE_INTERVAL;
+    let sent = advance(publisher, *now);
+    assert!(
+        sent.iter()
+            .any(|frame| matches!(frame, EnvelopePayload::ConversationDelta(d)
+        if d.subscriber_id == READER && d.revision == request.revision + 3))
+    );
+    in_transit.request_id += 1;
+    in_transit.revision += 1;
+    assert_eq!(
+        fetch(publisher, reg, &in_transit, *now).outcome,
+        ConversationFileOutcome::NotFound as i32
+    );
 }

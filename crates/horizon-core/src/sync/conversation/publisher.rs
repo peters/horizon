@@ -91,6 +91,7 @@ fn generate_stream_epoch(previous: Option<u64>) -> u64 {
 #[derive(Default)]
 struct SubscriberSendState {
     last_sent_revision: u64,
+    history_bases: VecDeque<u64>,
     last_sent_fallback: Option<SentFallback>,
     needs_full: bool,
     force_reply: bool,
@@ -178,6 +179,7 @@ impl PanelConversationState {
         self.older_history.end_epoch();
         for sub in self.subscribers.values_mut() {
             sub.last_sent_revision = 0;
+            sub.history_bases.clear();
             sub.needs_full = true;
             sub.force_reply = false;
             sub.resume_base = None;
@@ -222,7 +224,7 @@ impl PanelConversationState {
         debug_assert!(next_revision > self.published_revision);
         self.published_revision = next_revision;
         if !self.tail_extent.effective_for_doc(&doc).has_more_above {
-            self.older_history.clear_sent_files();
+            self.clear_history_access();
         }
         if self.history.len() >= MAX_CONVERSATION_REVISION_HISTORY {
             self.history.pop_front();
@@ -501,12 +503,10 @@ impl ConversationPublisher {
             state.subscribers.insert(
                 sub.subscriber_id,
                 SubscriberSendState {
-                    last_sent_revision: 0,
-                    last_sent_fallback: None,
                     needs_full: resume_base.is_none(),
-                    force_reply: false,
                     resume_base,
                     last_sent_at: prev_sent_at,
+                    ..SubscriberSendState::default()
                 },
             );
         }
@@ -849,7 +849,7 @@ fn emit_fallback_to_all(
     next_wake: &mut Option<Instant>,
 ) {
     let fallback = fallback.into();
-    state.older_history.clear_sent_files();
+    state.clear_history_access();
     let stream_epoch = state.stream_epoch;
     for (&subscriber_id, sub) in &mut state.subscribers {
         let state_changed = sub.last_sent_fallback != Some(fallback);
@@ -933,6 +933,9 @@ fn emit_document_updates(
                 sub_mut.force_reply = false;
                 sub_mut.resume_base = None;
                 if emitted {
+                    if state.tail_extent.effective_for_doc(doc).has_more_above {
+                        sub_mut.record_history_base(doc.revision);
+                    }
                     sub_mut.last_sent_at = Some(now);
                 }
             }
@@ -948,6 +951,7 @@ fn emit_document_updates(
                 ConversationFallbackReason::Unavailable,
             ));
             state.older_history.forget_sent_files(subscriber_id);
+            sub_mut.history_bases.clear();
             sub_mut.last_sent_fallback = Some(ConversationFallbackReason::Unavailable.into());
             sub_mut.last_sent_revision = 0;
             sub_mut.needs_full = true;

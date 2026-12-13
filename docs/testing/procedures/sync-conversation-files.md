@@ -104,6 +104,9 @@ transfer of such a file from a home to an away device.
    Confirm the same refusal for a stale revision, a wrong index and a new
    subscription with the old ID. Check line zero, changed membership,
    overlapping pages and eviction at the shared position limit.
+   Request the same file and picture while the home makes and sends newer
+   revisions. A retained revision sent to that reader still works. A
+   revision that the home skipped between sends must return `NotFound`.
 
 ### 5.4 CONVO-FILE-04: Capability of the home and of the away desktop
 

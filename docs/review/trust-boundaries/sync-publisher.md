@@ -1054,8 +1054,10 @@ loop.
   the old positions in its range. A panel keeps the last 512 positions
   across all subscribers. Neither a whole page nor file bytes are pinned.
   A file or picture lookup below the first live line requires the current
-  epoch, the latest published revision sent to that subscriber, a live
-  history source and a tail that permits more history. The loaded document
+  epoch, a retained revision sent to that subscriber with history available,
+  a live history source and a tail that still permits more history. The
+  home keeps up to 16 qualifying revision numbers per subscriber and panel.
+  A build skipped between sends does not qualify. The loaded document
   must still have the same agent embed, kind and exact sent-file reference.
   An invalid or expired position returns `NotFound`. A fallback, clear,
   stream reset or subscription replacement invalidates the corresponding

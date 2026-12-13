@@ -193,12 +193,10 @@ impl ConversationPublisher {
             state.subscribers.insert(
                 subscriber_id,
                 SubscriberSendState {
-                    last_sent_revision: 0,
-                    last_sent_fallback: None,
                     needs_full: resume_base.is_none(),
-                    force_reply: false,
                     resume_base,
                     last_sent_at: prev_sent_at,
+                    ..SubscriberSendState::default()
                 },
             );
         }

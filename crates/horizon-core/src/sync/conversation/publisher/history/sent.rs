@@ -8,6 +8,7 @@ use std::sync::Arc;
 use horizon_conversation::{AssetRef, Block, BlockBody, ConversationDocument, DocumentLimits, EmbedKind};
 use horizon_sync_protocol::{find_block_embed_by_index, for_each_block_embed};
 
+use super::super::{MAX_CONVERSATION_REVISION_HISTORY, SubscriberSendState};
 use super::{ConversationSource, PanelConversationState, SourceFeed};
 
 /// The page builder can also serve the history worker's tail before there is
@@ -99,7 +100,28 @@ impl SentHistory {
     }
 }
 
+impl SubscriberSendState {
+    /// Remember the extent sent on the wire. Builds between two updates can be
+    /// coalesced, so a lower revision number alone is not evidence of a send.
+    pub(in super::super) fn record_history_base(&mut self, revision: u64) {
+        if self.history_bases.back() == Some(&revision) {
+            return;
+        }
+        if self.history_bases.len() == MAX_CONVERSATION_REVISION_HISTORY {
+            self.history_bases.pop_front();
+        }
+        self.history_bases.push_back(revision);
+    }
+}
+
 impl PanelConversationState {
+    pub(in super::super) fn clear_history_access(&mut self) {
+        self.older_history.clear_sent_files();
+        for sub in self.subscribers.values_mut() {
+            sub.history_bases.clear();
+        }
+    }
+
     /// The caller checks the node, subscription and epoch. Never fall through from
     /// a block in a live revision to a different embed at the same position.
     pub(in super::super) fn document_for_embed(
@@ -118,8 +140,7 @@ impl PanelConversationState {
             return Some(Arc::clone(revision_doc));
         }
         let sub = self.subscribers.get(&subscriber)?;
-        if self.published_revision != revision
-            || sub.last_sent_revision != revision
+        if !sub.history_bases.contains(&revision)
             || sub.last_sent_fallback.is_some()
             || !self.tail_extent.effective_for_doc(revision_doc).has_more_above
             || self.older_history.feed != SourceFeed::Live
