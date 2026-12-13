@@ -14,11 +14,18 @@ use std::time::Instant;
 use egui::{Rect, Ui, Vec2, pos2};
 use horizon_conversation::{BlockId, ConversationDocument, StatusLine, WhySummary};
 use horizon_core::sync::{RemoteConversationStatus, SyncSubscriber};
-use horizon_core::{Panel, PanelAgentState, PanelId, PanelView};
+use horizon_core::{ConversationFallback, Panel, PanelAgentState, PanelId, PanelView};
 
 use super::super::HorizonApp;
 use super::layout::{panel_head_band_rect, panel_head_band_top};
 use crate::conversation_view::{BlockAlign, ConversationView, ScrollToBlock, why_strip};
+
+/// The board needs the fallback before it paints the tabs. The body
+/// reuses the update even when the Why strip is off or its summary is empty.
+pub(super) struct PreparedLocalView {
+    pub fallback: Option<ConversationFallback>,
+    summary: Option<Arc<WhySummary>>,
+}
 
 /// Remote conversation snapshot fields reused between Goal-row preparation and body paint.
 pub(super) struct PreparedRemoteDoc {
@@ -28,11 +35,10 @@ pub(super) struct PreparedRemoteDoc {
     pub unobserved_since: Option<Instant>,
 }
 
-/// Per-frame snapshot of whether [`HorizonApp::prepare_panel_goal_and_why`]
-/// already updated or snapshotted the panel's conversation document before
-/// deciding Goal-row suppression.
+/// Tracks document preparation for the tabs and Goal row so the body
+/// does not poll the worker again.
 pub(super) enum PreparedConversationDoc {
-    /// Goal-row preparation did not inspect the conversation source this frame.
+    /// Neither the tabs nor the Goal row inspected the source this frame.
     Unchecked,
     /// Local `panel.update_conversation` already ran once in this frame.
     LocalUpdated,
@@ -69,9 +75,13 @@ impl HorizonApp {
         goal_height: f32,
         pty_body_size: Vec2,
         boost: f32,
+        local_view: Option<PreparedLocalView>,
     ) -> WhyGoalFrame {
         let why_strip_enabled = self.template_config.features.conversation_why_strip;
-        let (resolved_summary, prepared_doc) = self.resolve_panel_why_for_frame(ui.ctx(), panel_id);
+        let (resolved_summary, prepared_doc) = match local_view {
+            Some(local) => (local.summary, PreparedConversationDoc::LocalUpdated),
+            None => self.resolve_panel_why_for_frame(ui.ctx(), panel_id),
+        };
         let effective_body_rect = if resolved_summary.is_some() {
             Rect::from_min_max(
                 pos2(body_rect.min.x, body_rect.min.y - goal_height.max(0.0)),
@@ -141,14 +151,33 @@ impl HorizonApp {
             return (summary, PreparedConversationDoc::RemoteSnapshot(remote_doc));
         }
 
+        match self.prepare_local_conversation(ctx, panel_id) {
+            Some(local) => (local.summary, PreparedConversationDoc::LocalUpdated),
+            None => (None, PreparedConversationDoc::Unchecked),
+        }
+    }
+
+    pub(super) fn prepare_local_conversation(
+        &mut self,
+        ctx: &egui::Context,
+        panel_id: PanelId,
+    ) -> Option<PreparedLocalView> {
         let repaint_hook = self.ensure_conversation_repaint_hook(ctx);
-        let Some(panel) = self.board.panel_mut(panel_id) else {
-            return (None, PreparedConversationDoc::Unchecked);
-        };
+        let panel = self
+            .board
+            .panel_mut(panel_id)
+            .filter(|panel| panel.sync_placeholder().is_none())?;
         panel.conversation_mut().set_repaint_hook(Some(repaint_hook));
         panel.update_conversation(&self.conversation_worker, true, true);
-        let summary = panel.conversation().why_summary().filter(|summary| !summary.is_empty());
-        (summary, PreparedConversationDoc::LocalUpdated)
+        let summary = if self.template_config.features.conversation_why_strip {
+            panel.conversation().why_summary().filter(|summary| !summary.is_empty())
+        } else {
+            None
+        };
+        Some(PreparedLocalView {
+            fallback: panel.conversation().fallback_reason(),
+            summary,
+        })
     }
 }
 

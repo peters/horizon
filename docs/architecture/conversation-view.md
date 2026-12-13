@@ -83,6 +83,13 @@ key binding; you can bind a key in **Settings > Shortcuts**.
   the panel head (`No conversation yet`, `Full-screen app`, or `Starting…`), and
   the tooltip on both tabs gives the full reason. No text is lost, and the stored
   view choice does not change.
+- On the local board, the active tab and the panel body use the same
+  document update (`CONV-139`). This also applies when the **Why** strip
+  is off. On the first frame of a fallback, the panel hides **Find** and
+  **Text size** and shows the reason where it fits. On the first frame
+  with the document again, the reason goes away and the tools return
+  where they fit.
+  This change needs no extra poll or repaint.
 - A fallback never sends the draft to the agent. Keyboard focus does not move
   from the field to the terminal by itself. If the field holds a draft at the
   moment of the fallback, or holds keyboard focus and receives a key in that

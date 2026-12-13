@@ -12,6 +12,8 @@ use super::super::test_support::{
 };
 use crate::app::HorizonApp;
 
+mod view_frame;
+
 const VIEWPORT: [f32; 2] = [1280.0, 820.0];
 
 /// Committed synthetic Claude Code transcript with prose, tool calls, table, and code block.

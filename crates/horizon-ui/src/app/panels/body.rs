@@ -457,6 +457,7 @@ impl HorizonApp {
                     insets.goal_height,
                     layout.body.size(),
                     1.0,
+                    None,
                 );
                 if let Some(prompt_rect) = layout.prompt_bar {
                     let prompt_bar =
