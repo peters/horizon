@@ -10,6 +10,14 @@ before away-device UI controls use them.
 
 - Build and test toolchain for the workspace (`cargo`).
 - Candidate checkout at the commit under test.
+- A private folder for the home. Use a new shell for the procedure.
+
+  ```bash
+  export HORIZON_HOME="$(mktemp -d)"
+  test -d "$HORIZON_HOME" || exit 1
+  ```
+
+  The browser test in step 4 needs this folder before it starts.
 
 ## Procedure
 
@@ -52,7 +60,7 @@ before away-device UI controls use them.
    ```bash
    cargo test -p horizon-sync-protocol --test browser_v2 sync_browser_panel_meta_engine_and_available_engines_validation
    cargo test -p horizon-sync-protocol --test board_actions_v2 sync_browser_engine_board_actions_roundtrip_and_validate
-   cargo test -p horizon-ui --lib app::sync::actions::tests::browser_engine
+   cargo test -p horizon-ui --bin horizon app::sync::actions::tests::browser_engine
    cargo test -p horizon-core --lib browser::sync_mirror::tests::a_replacement_session_starts_with_the_viewport_that_an_away_device_set
    cargo test -p horizon-core --lib browser::backend_switch::tests
    ```
@@ -96,8 +104,8 @@ before away-device UI controls use them.
    ```bash
    cargo test -p horizon-sync-protocol --test board_actions_v2 restart_panel
    cargo test -p horizon-hub --test board_actions sync_hub_refuses_panel_restart
-   cargo test -p horizon-ui --lib app::sync::actions::tests::panel_restart
-   cargo test -p horizon-ui --lib full_device_restarts_a_mirror_on_its_online_home
+   cargo test -p horizon-ui --bin horizon app::sync::actions::tests::panel_restart
+   cargo test -p horizon-ui --bin horizon full_device_restarts_a_mirror_on_its_online_home
    ```
 
    Result: All tests pass. The protocol accepts `RestartPanelAction` only with
@@ -111,6 +119,24 @@ before away-device UI controls use them.
 
    Then do `RIG-19` of [the sync contract procedure](sync-contract.md) on an
    isolated desktop.
+
+8. Test the start of a new agent panel on the home (`SYNC-25`).
+
+   ```bash
+   cargo test -p horizon-ui --bin horizon app::sync::actions::tests::fresh_agent
+   cargo test -p horizon-ui --bin horizon create_panel_matches_home_preset_by_exact_name_and_kind
+   ```
+
+   The tests use a private home and a stand-in program. They need no
+   agent account. The stand-in uses the alternate screen unless it gets
+   `--no-alt-screen`.
+
+   Make sure that all tests pass. A new Codex panel with a unique name
+   and no command starts on the main screen. The program gets the
+   screen option once and the usual approval option once. A request
+   without a name also gets the screen option. A preset match keeps
+   its arguments, even if the list is empty. A command in the request
+   gets no additional screen option.
 
 ## Pass Criteria
 

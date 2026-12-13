@@ -56,12 +56,14 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   they fit. A temporary fallback keeps your choice of view. When
   either side disables the flag or runs an older build without
   `conversation-v1`, Device Sync falls back to the terminal mirror automatically.
-- **A resumed session shows Terminal.** A full-screen program uses the
-  alternate screen. The home shows **Terminal** until the program leaves
-  that screen. On an updated home, an exact local resume of the default
-  Codex program with no saved options uses `--no-alt-screen` like the
-  default preset. A custom command or custom screen option stays in
-  effect. An update does not change a running program.
+- **A new or resumed session shows Terminal.** A full-screen program
+  uses the alternate screen. The home shows **Terminal** until the program
+  leaves that screen. On an updated home, a new Codex panel from an away
+  device gets `--no-alt-screen` if no preset matches and the request has
+  no command. A preset match keeps its own options. An exact local resume
+  of the default Codex program with no saved options also uses
+  `--no-alt-screen`. A custom command keeps its screen settings.
+  An update does not change a program that already runs.
 - **A reply or tool result starts above the visible history.** A home
   that cannot tell who wrote the first rows leaves them in **Terminal**.
   Scroll up in **Conversation** to load the earlier rows. A tool shows up
