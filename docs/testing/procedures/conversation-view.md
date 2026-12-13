@@ -569,6 +569,25 @@ that names the design.
   7. Decrease the panel width until the URL wraps.
      Result: All parts of the URL keep the underline and the link color.
 
+- **CV-146 — Folded tools, links and pending input (`CONV-141`).**
+  1. In the isolated desktop, open a Codex panel at 120 columns or more.
+     Use Python 3 as the panel command. Give it these arguments from the
+     repository root.
+
+     ```text
+     scripts/conversation-smoke/replay_fixture.py --fixture scripts/conversation-smoke/fixtures/terminal-activity.txt
+     ```
+
+  2. Select **Terminal**. Check that the full tool label, the status
+     detail and the pending input are present.
+  3. Select **Conversation**. Check for one `10 tool calls` divider.
+     The chart result and its two links must share a paragraph.
+     The reply must contain no tool label, status text or pending input.
+  4. Return to **Terminal** and check that all original rows remain.
+  5. Run `cargo test -p horizon-conversation --test terminal_activity`.
+     Check that the examples in text and code stay visible. A pending
+     section without the input field must stay visible.
+
 ### 6.3 Drawing
 
 You can run the standalone gallery before full panel integration:

@@ -32,6 +32,7 @@ use crate::reader::timing::{is_codex_timestamp_token, is_duration_token};
 use crate::reader::wrap::compute_wrap_info_with_min_width;
 use crate::reader::{OpenReply, ParseWindow};
 
+mod codex_activity;
 mod codex_cut_prompt;
 mod codex_question_history;
 mod codex_queue;
@@ -337,6 +338,9 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             return;
         }
         let is_wrapped = self.builder.active_prose_can_wrap() && self.builder.wrap().is_wrapped(idx);
+        if !is_wrapped && self.take_activity(terminal_line, line_no) {
+            return;
+        }
         if !is_wrapped && self.take_codex_boundary_row(plain_slice, terminal_line, idx, body_end, line_no) {
             return;
         }
@@ -618,9 +622,11 @@ fn parse_line_format(
     queued: Option<&codex_queue::QuestionTail>,
 ) -> LineFormatBodyOutput {
     let kind = state.kind;
+    let widgets = codex_activity::LiveTail::read(kind, terminal_slice, plain_slice, body_end);
+    let status_end = widgets.as_ref().map_or(body_end, |tail| tail.start);
     let ended_with_completed_marker =
         ends_with_line_format_completed_marker(kind, terminal_slice, plain_slice, body_end);
-    let tail_live_status = line_format_live_status_index(kind, plain_slice, 0, body_end, ended_with_completed_marker);
+    let tail_live_status = line_format_live_status_index(kind, plain_slice, 0, status_end, ended_with_completed_marker);
     // The whole reader input counts: a long reply keeps its one marker far
     // above the tail (CONV-06).
     let has_marker = window.open_reply.is_some()
@@ -666,7 +672,7 @@ fn parse_line_format(
         find_line_format_body_start(kind, terminal_slice, plain_slice, body_end, tail_live_status)
     };
     let live_status_idx =
-        line_format_live_status_index(kind, plain_slice, body_start, body_end, ended_with_completed_marker);
+        line_format_live_status_index(kind, plain_slice, body_start, status_end, ended_with_completed_marker);
 
     let has_early_option_lookback = (body_start..body_end.min(6)).any(|i| {
         plain_slice[i]
@@ -685,6 +691,9 @@ fn parse_line_format(
         state.start_cut_prompt(cut, terminal_slice, plain_slice)
     });
     for idx in first_row..body_end {
+        if widgets.as_ref().is_some_and(|tail| tail.finish_at(idx, &mut state)) {
+            break;
+        }
         if let Some(group) = queued.filter(|group| group.start == idx)
             && codex_queue::QuestionTail::follows_turn(&state.builder, window.base)
         {
