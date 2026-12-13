@@ -14,6 +14,76 @@ use super::{
 const RECORDING: &str = include_str!("../../../../../horizon-conversation/tests/fixtures/codex-queued.pty");
 const QUEUED: PanelAgentState = PanelAgentState::QuestionOpen(QuestionCardForm::Queued);
 
+const WITHOUT_PREVIEWS: &str = concat!(
+    "\x1b[?2004h• Garden badges.\r\n\r\n",
+    "◦ Checking colors (9s • \x1b[1mesc\x1b[0m to interrupt)\r\n\r\n",
+    "• Queued follow-up inputs\r\n  ? \x1b[38;2;99;168;248m1 question\x1b[0m\r\n",
+    "    \x1b[1mshift+←\x1b[0m to answer\r\n",
+    "─────────────────────\r\n›\r\n─────────────────────\r\n",
+);
+
+#[test]
+fn codex_queue_without_previews_keeps_the_ordinary_message_field() {
+    let (_tmp, ctx, mut app) = app_with_flag(true);
+    let mut clock = TestClock::new(&ctx);
+    let (id, writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Codex,
+        WITHOUT_PREVIEWS.as_bytes(),
+        [40.0, 40.0],
+        [996.0, 614.0],
+    );
+    let output = wait_for_doc(&ctx, &mut app, id);
+    assert_eq!(
+        app.live_panel_agent_state(id, clock.now()),
+        Some(PanelAgentState::WaitingForInput)
+    );
+    assert!(find_text_rect(&output, "Shift+Left in Terminal").is_some());
+    assert!(find_text_rect(&output, "Answer").is_none());
+    assert_eq!(take_writes(&writes), Vec::<Vec<u8>>::new());
+    let _ = frame(&ctx, &mut app, vec![Event::Text("Draft".to_owned())]);
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    assert_eq!(take_writes(&writes), vec![b"\x1b[200~Draft\x1b[201~".to_vec()]);
+    let due = clock.advance(PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    app.poll_delayed_composer_writes_at(&ctx, due);
+    assert_eq!(take_writes(&writes), vec![b"\r".to_vec()]);
+    assert!(app.delayed_composer_writes.is_empty());
+}
+
+#[test]
+fn codex_queue_without_previews_keeps_escape_and_the_stop_window() {
+    for draft in ["Draft", ""] {
+        let (_tmp, ctx, mut app) = app_with_flag(true);
+        let mut clock = TestClock::new(&ctx);
+        let busy = format!("{WITHOUT_PREVIEWS}  ← for agents · esc to interrupt\r\n");
+        let (id, writes) = add_capturing_panel(
+            &mut app,
+            PanelKind::Codex,
+            busy.as_bytes(),
+            [40.0, 40.0],
+            [996.0, 614.0],
+        );
+        let output = wait_for_doc(&ctx, &mut app, id);
+        assert!(find_text_rect(&output, "Shift+Left in Terminal").is_some());
+        assert_eq!(
+            app.live_panel_agent_state(id, clock.now()),
+            Some(PanelAgentState::Working)
+        );
+        if !draft.is_empty() {
+            let _ = frame(&ctx, &mut app, vec![Event::Text(draft.to_owned())]);
+            let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+            assert_eq!(take_writes(&writes), Vec::<Vec<u8>>::new());
+        }
+        let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
+        assert_eq!(take_writes(&writes), [b"\x1b".to_vec()], "draft {draft:?}");
+        let _ = frame(&ctx, &mut app, vec![key_release(Key::Escape, Modifiers::NONE)]);
+        clock.advance(Duration::from_millis(100));
+        let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
+        assert_eq!(take_writes(&writes), Vec::<Vec<u8>>::new(), "draft {draft:?}");
+        assert_eq!(app.panel_render_caches.conversation_composers[&id].draft.text, draft);
+    }
+}
+
 #[test]
 fn codex_queue_keeps_the_message_and_open_key_separate_across_redraws() {
     let (_tmp, ctx, mut app) = app_with_flag(true);
@@ -83,11 +153,14 @@ fn codex_queue_keeps_the_message_and_open_key_separate_across_redraws() {
         .terminal()
         .expect("terminal")
         .feed_static_bytes(opened.as_bytes());
-    let _ = wait_for_conversation(&ctx, &mut app, id, "open form", |source| {
+    let output = wait_for_conversation(&ctx, &mut app, id, "open form", |source| {
         source
             .current()
             .is_some_and(|doc| active_question(Some(&doc)).is_none())
     });
+    let labels = collect_texts(&output);
+    assert_eq!(labels.iter().filter(|(s, _)| s == "Question in Terminal").count(), 1);
+    assert!(!labels.iter().any(|(s, _)| s == "Unrecognized prompt"));
     app.execute_composer_actions(&ctx, id, vec![ComposerAction::OpenQueuedQuestions], QUEUED);
     assert!(take_writes(&writes).is_empty(), "a stale click must send nothing");
     assert_eq!(

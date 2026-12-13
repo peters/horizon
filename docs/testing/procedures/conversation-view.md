@@ -1414,6 +1414,23 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       terminal. Later input stays in order. If an earlier input is still
       pending, the card asks the person to check the connection and sends
       no key. A change of group or loss of access prevents a stale retry.
+  16. Repeat the first two steps with `--activity --no-preview`. Wait
+      for the timer to disappear. Check that the summary stays in view.
+      A divider shows the count and shortcut. There is no **Answer**
+      button or copy of the controls in the reply. Send the word
+      `Draft` with Enter. Check in **Terminal** that the stand-in shows
+      `One message received.` and the group is still waiting. There is
+      no Shift+Left, second message or extra Enter. Return to
+      **Conversation**, enter a new draft and select **Terminal**.
+      Press Shift+Left in Terminal. Return to **Conversation** and check
+      that the draft is intact and the form appears once.
+      Repeat with `--activity --no-preview --busy` on a fresh stand-in
+      with a draft and with an empty field. The interrupt footer keeps
+      **Stop** available. Enter must leave the draft unsent.
+      Press Esc twice within 300 ms. Check that the stand-in shows no
+      unexpected input and a draft stays intact. The captured terminal test
+      `codex_queue_without_previews_keeps_escape_and_the_stop_window`
+      checks the exact bytes for both cases.
 - **CV-142** Open a waiting group during a local redraw (CONV-137).
   1. Follow CV-132 steps 9 and 10 on a local desktop with a fresh test
      panel. Type `Draft 23` while the questions wait. Click **Answer**
@@ -1437,7 +1454,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-133** Check the open Codex form (CONV-128).
   1. Follow steps 1 to 5 of CV-132 with the stand-in at 120 columns.
      After **Answer**, read the end of the reply in **Conversation**.
-     The reply ends before the queue. The read-only card has `1 of 2`,
+     The reply ends before the queue. **Question in Terminal** has `1 of 2`,
      `Which color?`, `2. Gold` and the submit row. Scroll within the
      card if necessary. There are no clickable choices.
   2. Select **Open terminal view**. Check the position, choices and

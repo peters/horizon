@@ -881,8 +881,16 @@ until validated.
   does not prove a question. Check the duration and interrupt hint.
   Reject a link or a tool header in place of that status. An exact
   copy of the complete group at this position can look the same.
-  This card leaves the main input box
-  available for ordinary messages. The terminal input guard and the
+  If the previews disappear, the full status, a colored count and bold
+  keys above the live box can give a divider with a fixed shortcut.
+  A perfect copy of the controls can also trigger that notice. It
+  leaves ordinary messages, Stop and all input checks unchanged.
+  Never expose a queued action, permission, default choice or free-text
+  answer on that evidence. The open form can name an existing unknown
+  prompt only after its full menu passes the checks outside a fence.
+  That title changes no permissions.
+  The complete waiting card leaves the main input box available for
+  ordinary messages. The terminal input guard and the
   delayed Enter check still apply. Reject a submit or its delayed Enter
   if the original group is no longer current or the local reader has
   unread bytes. Question labels are plain text with
