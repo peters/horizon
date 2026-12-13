@@ -1001,8 +1001,10 @@ until validated.
   `PromptDecision::ReplyText`) via `validate_remote_raw_bytes`, refusing them
   with zero PTY bytes while a permission prompt is open. Direct terminal input
   (option keys, bare Enter not paired with a paste, Escape, arrow keys, and
-  typed characters in the terminal mirror) and explicit `prompt_id`-bound
-  `PromptAction::Approve` and `PromptAction::Reject` pass unchanged.
+  typed characters in the terminal mirror) and hook-based `PromptAction`
+  decisions retain their existing keys. A screen decision without a hook
+  needs a live matching proof (`CONV-130`) and a single-use ID. It sends
+  only the one-time confirmation or final refusal digit, with no Enter.
 - **Stop restored-prompt recovery and non-empty input-field guard.** The
   desktop composer (`plan_composer_action_with_context` and
   `HorizonApp::poll_stop_recoveries_at`) uses `StopPromptRecovery` and

@@ -1,6 +1,8 @@
 mod panel_input;
 mod pictures;
 mod session;
+#[cfg(all(test, unix))]
+mod title_tests;
 mod workspace_folder;
 
 pub(crate) use self::pictures::PictureSlot;
@@ -213,8 +215,7 @@ impl PublisherRuntime {
             let prompt_still_active = catalog.is_some_and(|cat| {
                 cat.panels.iter().any(|p| {
                     p.summary.panel_id == entry.panel_id
-                        && p.active_prompt
-                            .as_ref()
+                        && p.current_prompt()
                             .is_some_and(|active| active.prompt_id == entry.prompt_id)
                 })
             });
@@ -911,7 +912,7 @@ fn build_panel_summaries(
         }
         (item.position_x, item.position_y) = (clamp_coord(item.position_x), clamp_coord(item.position_y));
         (item.width, item.height) = (clamp_size(item.width), clamp_size(item.height));
-        (item.active_prompt_id, item.active_prompt_label) = match &p.active_prompt {
+        (item.active_prompt_id, item.active_prompt_label) = match p.current_prompt() {
             Some(pr) if validate_sync_id(&pr.prompt_id, "id").is_ok() => {
                 item.prompt_detail = sanitize_prompt_detail(&item.prompt_detail);
                 item.prompt_tool = sanitize_prompt_tool(&item.prompt_tool);
@@ -1184,6 +1185,7 @@ mod tests {
             device: None,
             file_working_dir: None,
             conversation_assets: crate::conversation_assets::PanelConversationAssetSource::disallowed(),
+            title_permission: None,
             active_prompt: Some(SyncActivePrompt {
                 prompt_id: "prompt:p1:1".into(),
                 label: crate::SYNC_PROMPT_LABEL_QUESTION.into(),
@@ -1252,6 +1254,7 @@ mod tests {
             file_working_dir: None,
             conversation_assets: crate::conversation_assets::PanelConversationAssetSource::disallowed(),
             active_prompt: None,
+            title_permission: None,
         });
         rt.flush_pending_prompt_submits(now + Duration::from_millis(250), Some(&cat));
         assert!(rt.pending_prompt_submits.is_empty());

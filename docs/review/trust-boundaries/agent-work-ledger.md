@@ -165,7 +165,20 @@ untrusted input.
   `MAX_STATE_TITLE_BYTES` bound and spinner-prefix rules to report whether a
   `Codex` (braille spinner) or `Claude` (braille or half-circle `◐◑◒◓` spinner;
   idle `✳` returns `false`) title is actively spinning, without enabling
-  `TitleClaim` for `Claude`.
+  `TitleClaim` for `Claude`. A title-derived wait names no approval cause.
+  A real hook has precedence. Without hooks a desktop or headless home
+  can show approval buttons after the background worker proves the known
+  command or edit choices on a settled live screen. The worker shares
+  the existing limit of eight snapshots every 500 ms. Only a blink
+  between the two known title prefixes can keep an outstanding decision
+  during a rebuild. The terminal instance, title suffix, size and digest
+  of every live text row must match. A blink cannot grant or rearm a
+  decision. A proven menu can arrive before the first plain title.
+  A decision stays consumed across working and plain titles while the
+  menu remains visible. Only an ended wait and a readable live screen
+  without the menu can release the guard for another identical request.
+  Terminal output can imitate the program and cannot prove
+  its key bindings. Inspect the requested action in Terminal.
 - **`PostToolUseFailure` closes an interrupted tool call without erasing other
   questions.** Claude Code reports failed and interrupted tool calls through
   `PostToolUseFailure` (`crates/horizon-ui/src/plugin_install/work_hooks.rs`).

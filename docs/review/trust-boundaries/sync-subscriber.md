@@ -1007,6 +1007,16 @@ enabled.
   partial assembly state. Uniquely owned documents update in linear time
   without cloning unchanged blocks, and every committed full document is
   re-validated with `ConversationDocument::validate`.
+- **Screen decisions (CONV-130, SYNC-28).** A cached board or a title
+  cannot authorize a decision. A fresh board on this connection must
+  report the same online node, panel, permission label and active prompt
+  ID. Full and View & approve may send only an explicit approval or
+  refusal for that ID. The subscriber checks the connection and target
+  under its lock at enqueue and before dispatch. Earlier pending input
+  on the panel blocks the action. Its 500 ms ordered entry has no replay
+  payload, even across a fast reconnect. The home checks its own proof
+  and consumes it once. A change at the home can invalidate the click
+  before delivery. A user must inspect the request in the live terminal.
 - **Waiting question opener (CONV-127, SYNC-121).** Only a person with Full
   access can ask to open the form. Require a live node, the same panel,
   stream epoch and current document, no resync and no earlier pending

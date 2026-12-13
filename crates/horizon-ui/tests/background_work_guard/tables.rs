@@ -846,8 +846,8 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 203;
-pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 341;
+pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 204;
+pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 342;
 
 /// Wall-clock hits in the G3-guarded files that are not periodic starters of
 /// ticketed work: `(file, site, hits, reason)`. A periodic starter migrates to
@@ -1566,6 +1566,12 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
         "impl HorizonApp / fn poll_pending_prompt_submits",
         2,
         "UI prompt-submit Enter delay",
+    ),
+    (
+        "crates/horizon-ui/src/app/panels/brief_chrome.rs",
+        "impl PanelBriefGalleyCache / fn keep_empty_screen_row",
+        1,
+        "One-shot expiry of the empty row after a screen decision disappears",
     ),
     (
         "crates/horizon-ui/src/app/panels/conversation_body.rs",

@@ -225,6 +225,8 @@ pub enum SyncPublisherError {
     InvalidCache(String),
     #[error("invalid home service configuration: {0}")]
     HomeConfig(String),
+    #[error("Check the live prompt and any earlier input before trying again")]
+    PromptUnavailable,
     #[error("sync input outbox is full")]
     OutboxFull,
     #[error(transparent)]
@@ -566,14 +568,10 @@ impl SyncActivePrompt {
     /// prompt controls so remote and local approvals send identical bytes.
     #[must_use]
     pub fn resolve_action_bytes(&self, action: &SyncPromptAction) -> Option<Vec<u8>> {
-        match horizon_sync_protocol::PromptDecision::try_from(action.decision).ok()? {
-            horizon_sync_protocol::PromptDecision::Approve if !self.approve_bytes.is_empty() => {
-                Some(self.approve_bytes.clone())
-            }
-            horizon_sync_protocol::PromptDecision::Reject if !self.reject_bytes.is_empty() => {
-                Some(self.reject_bytes.clone())
-            }
-            horizon_sync_protocol::PromptDecision::ReplyText => {
+        match SyncPromptDecision::try_from(action.decision).ok()? {
+            SyncPromptDecision::Approve if !self.approve_bytes.is_empty() => Some(self.approve_bytes.clone()),
+            SyncPromptDecision::Reject if !self.reject_bytes.is_empty() => Some(self.reject_bytes.clone()),
+            SyncPromptDecision::ReplyText if !crate::TitlePermission::recognizes_id(&self.prompt_id) => {
                 let mut bytes = action.reply_text.as_bytes().to_vec();
                 if !bytes.ends_with(b"\r") && !bytes.ends_with(b"\n") {
                     bytes.push(b'\r');

@@ -153,6 +153,7 @@ pub(super) fn run_connected(
                 m.hub_pings
                     .connected(args.connected_at, args.cfg.ping_interval, changed);
                 m.input_latency.connected(args.connected_at, changed);
+                m.live_board_session = None;
                 (m.granted_role, m.hub_device_frames, m.retry_requested) = (granted_role, has_dev, false);
                 m.hub_panel_restart = caps.iter().any(|c| c == CAPABILITY_PANEL_RESTART_V1);
                 m.panel_files.connected(caps);

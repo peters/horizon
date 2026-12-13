@@ -65,8 +65,8 @@ pub use agents::{
 pub use alacritty_terminal::index::Side as TerminalSide;
 pub use alacritty_terminal::selection::SelectionType;
 pub use attention::{
-    Attention, AttentionBoard, AttentionTarget, TerminalStateObservation, Waiting, current_unix_millis,
-    next_attention_target,
+    Attention, AttentionBoard, AttentionTarget, TerminalStateObservation, TitlePermission, Waiting,
+    current_unix_millis, next_attention_target,
 };
 pub use background_work::{BackgroundWork, PeriodicGate, WorkSnapshot, WorkSource, WorkTicket};
 pub use board::{

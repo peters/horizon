@@ -416,6 +416,16 @@ Notes:
   device or with the home offline, the command changes nothing and a notice
   gives the cause. A home with an older Horizon version refuses the command,
   and with an older hub the away device shows a notice and sends nothing.
+- **Needs you** can mean a question or an approval. A waiting title
+  alone gives no **Allow** or **Deny** buttons. Without a permission
+  hook, a desktop or headless home shows them only for a recognized
+  approval with the usual one-time confirmation and cancellation
+  choices on the current screen. Inspect the request first. Either role
+  can choose once. This choice takes effect without an extra Enter and
+  never grants persistent access. If the screen changes, the link drops
+  or a decision arrives late, check the live request again. For other
+  forms, use **Terminal** with **Full access**. The waiting title alone
+  adds no reply field. The Conversation composer remains available.
 - Click an OSC 8 link label in a mirrored terminal to open its URI on the away
   device. This also works with **View & approve**. For a URL shown as plain
   text, use Ctrl-click on Linux or Command-click on macOS.

@@ -175,6 +175,16 @@ input.
   publisher checks again that the panel is still in the live catalog with the
   same active `prompt_id` and a live terminal before it writes `\r`, so a
   resolved or replaced prompt never receives a late Enter.
+  For an unhooked screen decision (`CONV-130`), the home creates an opaque
+  ID and holds its own terminal generation and exact choices. It checks
+  the live PTY at publication and again at delivery. The first local or
+  paired decision consumes the shared claim. Reply text, pending pastes
+  and pending submits are refused. Even a client with a 30 s TTL gets
+  at most 500 ms from the hub-normalized timestamp, including model holds.
+  Missing or future times at the home fail closed. A legacy client can
+  first deliver a choice across a shorter interruption for the exact same
+  unused ID. The sender supplies no authority. The program may change the
+  screen between the last check and the PTY write.
   Validated `ClientInputPayload::BoardAction` frames queue into a bounded
   `MAX_INBOUND_BOARD_ACTIONS` (`64`) buffer with their computed
   `created_at_ms + effective_client_input_ttl_ms` deadline. Both
@@ -684,8 +694,10 @@ home`) only when `features.conversation_view` is enabled.
   `PromptDecision::ReplyText` (refused by the total rule for `PermissionOpen`),
   returning `InputOutcome::Refused` with zero PTY bytes. Direct terminal input
   (option digits, bare Enter not paired with a paste, Escape, arrow keys, and
-  typed characters in the terminal mirror) and explicit `prompt_id`-bound
-  `PromptAction::Approve` and `PromptAction::Reject` pass unchanged.
+  typed characters in the terminal mirror) and hook-based `PromptAction`
+  decisions retain their existing keys. A screen decision without a hook
+  needs a live matching proof (`CONV-130`) and a single-use ID. It sends
+  only the one-time confirmation or final refusal digit, with no Enter.
   `refused_pastes` is bounded at `MAX_REFUSED_PASTES = 256` entries and purged
   on expiry.
 

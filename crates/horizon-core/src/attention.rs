@@ -8,10 +8,14 @@
 //! every other agent kind, the working indicator of the terminal screen decides,
 //! and a turn that ends while the panel did not have the focus is unread.
 
+mod title_source;
+
 use std::collections::BTreeMap;
 
 use horizon_conversation::{InterruptMarker, InterruptMarkerKind, PermissionPromptForm};
 
+pub use self::title_source::TitlePermission;
+use self::title_source::TitleSource;
 use crate::agent_work::{BlockedCause, BlockedKind, TitleClaim, TitleState, TurnLedger, TurnState};
 use crate::{PanelAgentState, PanelId};
 
@@ -248,12 +252,6 @@ enum IdleConfirm {
     Confirmed,
 }
 
-#[derive(Clone, Debug, Default)]
-struct TitleSource {
-    claim: TitleClaim,
-    launch_millis: Option<i64>,
-}
-
 #[derive(Clone, Debug)]
 struct Panel {
     session_id: String,
@@ -386,6 +384,7 @@ impl Panel {
         self.state = TurnState::Unknown;
         self.ended_at_millis = None;
         self.background_tasks = 0;
+        self.title.close();
         self.blocked_cause = None;
         self.blocked_kind = None;
         self.has_parallel_calls_while_blocked = false;
@@ -566,6 +565,7 @@ impl AttentionBoard {
             held.observed_at_millis = ledger.updated_at_millis;
             held.hooked = ledger.heard_an_event();
             if held.hooked {
+                held.title.close();
                 held.apply_outcome(ledger_outcome(ledger));
             }
         }
@@ -591,12 +591,12 @@ impl AttentionBoard {
             held.marked_unread = false;
             held.reset_turn();
         }
-        let outcome = {
-            let claim = &mut held.title.claim;
-            claim.hear(state, now_millis);
-            claim.settle(now_millis);
-            claim.answers().then(|| ledger_outcome(claim.ledger()))
-        };
+        if state != TitleState::NeedsYou {
+            held.title.withdraw();
+        }
+        held.title.claim.hear(state, now_millis);
+        held.title.claim.settle(now_millis);
+        let outcome = held.title.claim.answers().then(|| held.title.outcome());
         if let Some(outcome) = outcome {
             held.apply_outcome(outcome);
         }
@@ -608,10 +608,11 @@ impl AttentionBoard {
     pub fn settle_title(&mut self, panel: &str, focused: bool, now_millis: i64) -> bool {
         let before = self.state(panel);
         let outcome = self.panels.get_mut(panel).and_then(|held| {
+            held.title.withdraw();
             if held.hooked || !held.title.claim.settle(now_millis) || !held.title.claim.answers() {
                 return None;
             }
-            Some(ledger_outcome(held.title.claim.ledger()))
+            Some(held.title.outcome())
         });
         if let Some(outcome) = outcome {
             if let Some(held) = self.panels.get_mut(panel) {
@@ -629,10 +630,11 @@ impl AttentionBoard {
     pub fn note_title_exit(&mut self, panel: &str, focused: bool, now_millis: i64) -> bool {
         let before = self.state(panel);
         let outcome = self.panels.get_mut(panel).and_then(|held| {
+            held.title.close();
             if held.hooked || !held.title.claim.close_on_exit(now_millis) || !held.title.claim.answers() {
                 return None;
             }
-            Some(ledger_outcome(held.title.claim.ledger()))
+            Some(held.title.outcome())
         });
         if let Some(outcome) = outcome {
             if let Some(held) = self.panels.get_mut(panel) {
@@ -814,12 +816,20 @@ impl AttentionBoard {
 
     /// Removes `panel` when it leaves the board.
     pub fn forget(&mut self, panel: &str) {
-        self.panels.remove(panel);
+        if let Some(mut held) = self.panels.remove(panel) {
+            held.title.close();
+        }
     }
 
     /// Drops every panel that `keep` refuses.
     pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
-        self.panels.retain(|panel, _| keep(panel));
+        self.panels.retain(|panel, held| {
+            let keep = keep(panel);
+            if !keep {
+                held.title.close();
+            }
+            keep
+        });
     }
 
     /// Whether any panel has a plain title waiting out its settle window.
@@ -874,14 +884,18 @@ impl AttentionBoard {
         self.panels.get(panel).is_some_and(|held| held.hooked)
     }
 
-    /// Why `panel` waits in [`Attention::NeedsYou`], when reported by a hook
-    /// ledger or terminal title claim. An unseen failed turn answers `None`.
+    /// Why `panel` waits in [`Attention::NeedsYou`]. A hook ledger names its
+    /// cause. A terminal title claim names none, unless the conversation reader
+    /// proved an approval prompt on the screen. An unseen failed turn answers
+    /// `None`.
     #[must_use]
     pub fn needs_you_cause(&self, panel: &str) -> Option<BlockedCause> {
         let held = self.panels.get(panel)?;
-        (held.attention() == Attention::NeedsYou)
-            .then_some(held.blocked_cause)
-            .flatten()
+        if held.attention() != Attention::NeedsYou {
+            return None;
+        }
+        let proved = !held.hooked && self.title_permission(panel).is_some();
+        held.blocked_cause.or(proved.then_some(BlockedCause::Permission))
     }
 }
 
