@@ -437,6 +437,20 @@ impl HorizonApp {
                     interactive,
                 );
 
+                // Poll once before choosing the tab, notice and tools. The body uses
+                // the same document even if the worker finishes another one mid-paint.
+                let remote_sync_key = self.sync.remote_panel_key(panel_id);
+                let mut view_toggle = snapshot.view_toggle;
+                let local_view = if let Some((PanelView::Conversation, fallback)) = &mut view_toggle
+                    && remote_sync_key.is_none()
+                    && let Some(local) = self.prepare_local_conversation(ctx, panel_id)
+                {
+                    *fallback = local.fallback;
+                    Some(local)
+                } else {
+                    None
+                };
+
                 // Compute mirror head inputs before borrowing the board (zero work for local panels).
                 let mirror_input = self.prepare_mirror_head_input(ui, panel_id, chrome_boost);
 
@@ -462,16 +476,14 @@ impl HorizonApp {
                         readout.chip(now_ms)
                     });
 
-                let view_toggle_rects = snapshot.view_toggle.and_then(|_| {
+                let view_toggle_rects = view_toggle.and_then(|_| {
                     layout_view_toggle(
                         ui.painter(),
                         &mut self.panel_render_caches.view_toggle_galleys,
                         rects.head,
                     )
                 });
-                let show_text_size = snapshot
-                    .view_toggle
-                    .is_some_and(|(view, fallback)| view == PanelView::Conversation && fallback.is_none());
+                let show_text_size = matches!(view_toggle, Some((PanelView::Conversation, None)));
                 let text_size_full_width = show_text_size.then(|| {
                     self.panel_render_caches.text_size_widths.tool_width(
                         ui.painter(),
@@ -610,7 +622,7 @@ impl HorizonApp {
                 }
 
                 let input_blocked = self.sync.is_mirror_input_blocked(panel_id);
-                if let (Some((active_view, fallback)), Some(toggle_rects)) = (snapshot.view_toggle, view_toggle_rects)
+                if let (Some((active_view, fallback)), Some(toggle_rects)) = (view_toggle, view_toggle_rects)
                     && let Some(selected) = show_view_toggle(
                         ui,
                         panel_id,
@@ -657,6 +669,7 @@ impl HorizonApp {
                     snapshot.insets.goal_height * chrome_boost,
                     unboosted_pty_body_size,
                     chrome_boost,
+                    local_view,
                 );
                 if let Some(prompt_rect) = rects.prompt_bar {
                     let right_clearance =
@@ -727,7 +740,6 @@ impl HorizonApp {
                         let conversation_find_worker = &self.conversation_find_worker;
                         let conversation_image_worker = &self.conversation_image_worker;
                         let conversation_embed_opener = &self.conversation_embed_opener;
-                        let remote_sync_key = self.sync.remote_panel_key(panel_id);
                         let auto_save_files_enabled = self.template_config.features.conversation_auto_save_files;
                         if let Some(panel) = board.panel_mut(panel_id) {
                             let grid_cache = if panel.terminal().is_some() {

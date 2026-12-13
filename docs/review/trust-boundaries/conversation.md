@@ -1276,6 +1276,10 @@ sheet comes from untrusted terminal, transcript, or synced brief input.
 
 ## What the why strip guarantees
 
+- **One local update per paint.** The active tab, fallback notice, tools,
+  optional summary and body on the local board use the same reader update
+  (`CONV-139`). The tab can reflect untrusted terminal output. It does
+  not grant permission, change the saved view or send input.
 - **Bounded, sanitised plain display text.** The strip UI displays only the
   bounded, display-escaped strings produced by
   `crates/horizon-conversation/src/why.rs`,

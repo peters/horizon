@@ -50,7 +50,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   replaces the token and the role of that row, and the earlier token stops.
 - **Conversation view is on by default.** `features.conversation_view` defaults
   to `true`, so agent panels stream as structured conversations over
-  `conversation-v1` with **Terminal** one click away in the title bar. When
+  `conversation-v1` with **Terminal** one click away in the title bar.
+  In a local board panel, the active tab follows the visible content as soon as
+  it changes. **Find** and **Text size** return with **Conversation** where
+  they fit. A temporary fallback keeps your choice of view. When
   either side disables the flag or runs an older build without
   `conversation-v1`, Device Sync falls back to the terminal mirror automatically.
 - **A reply or tool result starts above the visible history.** A home

@@ -109,6 +109,26 @@ that names the design.
   panel head, the tooltip on both tabs gives the full reason, and the stored
   view of that agent kind does not change.
 
+- **CV-144** Use an isolated desktop with a local agent panel and a synthetic transcript.
+  1. Start a recording at 60 frames per second with the tabs and panel body in view.
+  2. Show a short conversation with a code block.
+  3. Clear the terminal and its history.
+  4. Show only the empty prompt.
+  5. Restore the transcript.
+  6. Repeat in a narrow panel and with the **Why** strip off.
+  7. Examine the first frame of each change.
+     The active tab must match the panel body in that frame. During a fallback,
+     look for the reason beside **Terminal** where space permits.
+     The **Find** and **Text size** tools must appear only in **Conversation**.
+  8. Click **Terminal**.
+  9. Repeat the change to the transcript.
+     The **Terminal** tab must stay active. No input goes to the agent.
+  10. Click **Conversation** in a wide panel. Open **Find** and **Text size**
+      one at a time. Both controls must work.
+  11. Start and stop a full-screen terminal application.
+      Check the **Terminal** tab and the reason while it runs.
+      Check that **Conversation** returns when it stops.
+
 ### 6.2 Reader with real agents
 
 - **CV-10** In each agent panel, send: `List the three files in src and say in
