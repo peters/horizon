@@ -180,6 +180,8 @@ impl AgentDefinition {
     }
 }
 
+pub(crate) const CODEX_INLINE_SCREEN_ARG: &str = "--no-alt-screen";
+
 const CODEX: AgentDefinition = AgentDefinition {
     id: "codex",
     display_name: "Codex",

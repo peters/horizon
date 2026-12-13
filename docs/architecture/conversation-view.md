@@ -41,6 +41,13 @@ key binding; you can bind a key in **Settings > Shortcuts**.
 - Conversation is the default view for the agent kinds Claude Code, Codex,
   OpenCode, Agy, Kilo Code, Pi and Grok. Terminal is the only view of a shell
   panel, an SSH panel and a command panel.
+- When Horizon resumes an exact Codex session with the default command
+  and no remaining arguments after the automatic mode check, it passes
+  `--no-alt-screen` before `resume`. This also covers a saved panel that
+  predates the preset option. Keep the saved arguments and session ID
+  intact. A custom command or other saved arguments retain their screen
+  choice. If a program actually enters the alternate screen, Terminal
+  still takes over until the program leaves that screen.
 - Each agent panel has its own view and its own Conversation text size (stops
   from 80 % to 200 % of the automatic size; 100 % is **Auto**), kept across a
   restart in the local runtime state. The **Text size** tool in row 2 of the
@@ -2326,9 +2333,10 @@ as a row.
   - Stale badges after Stop on agents that emit no post-interrupt hook
     (Claude Code is fixed in `#2422`; Codex `request_user_input` cancel can
     still wait until the next turn).
-  - Codex 0.174.0 enters alternate screen unless `--no-alt-screen` is passed;
-    Horizon's default Codex preset passes `--no-alt-screen`, while custom
-    presets without it fall back to Terminal view.
+  - Codex 0.174.0 enters the alternate screen by default. The default
+    preset and an exact resume without saved options use
+    `--no-alt-screen`. A custom launch that enters the alternate screen
+    falls back to Terminal view.
   - Keyboard scroll keys (`Page_Up`, `Page_Down`, `Home`, `End`) are not wired
     yet; wheel scroll, thumb drag and **Jump to live** work (`#2458`).
   - `CONV-13` (release-build 5 ms reader budget) and `CONV-16` (visual
@@ -2414,6 +2422,11 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+Run [AAM-3](../testing/procedures/agent-auto-mode-start.md) for a saved
+session. `exact_resume_without_saved_options_uses_the_inline_screen_once`
+checks both a restored binding and an explicit selection. The panel test
+checks the option and exact ID at the program boundary on launch and restart.
 
 For `CONV-130`, run [CV-135](../testing/procedures/conversation-view.md).
 Check the absence of approval bytes during questions and the return of
