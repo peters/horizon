@@ -1068,7 +1068,9 @@ enabled.
   `approval_open` flag only with `Unavailable` for a subscribed panel.
   It selects fixed text on the away device. The flag cannot enable input,
   identify a prompt or send an answer. A fallback without the flag or a
-  new full document clears the notice. An older hub can drop the flag.
+  new full document clears the approval notice. An older hub can drop
+  the flag. An unavailable document without the flag gives a general
+  terminal notice. It cannot establish the presence of a question.
   The terminal mirror still shows the prompt. Each synchronized
   `ConversationDocument` has `permission_prompt = None`.
 

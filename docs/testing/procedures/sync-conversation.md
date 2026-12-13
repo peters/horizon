@@ -39,6 +39,10 @@ Check the other protocol results.
 - The receiver accepts `approval_open = true` only with `Unavailable`.
   An older client ignores the flag. A client that gets a fallback from
   an older home reads `false`.
+- Run `sync_question_fallback_keeps_the_epoch_and_only_flags_the_approval`
+  in `horizon-core`. Two subscribers see a clear flag for a complete open
+  question, a set flag for permission and a clear flag on return. The
+  first document after the form closes keeps the epoch.
 
 ### CONVO-SYNC-02: Hub RAM-only relay, isolation, direction, per-device limits, and loss-free queue bounds
 

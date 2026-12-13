@@ -20,6 +20,14 @@ const fn approval_notice(input_blocked: bool) -> &'static str {
     }
 }
 
+const fn unavailable_notice(input_blocked: bool) -> &'static str {
+    if input_blocked {
+        "· Check Terminal. Terminal input needs Full access."
+    } else {
+        "· Check Terminal. If a question is open, answer it there."
+    }
+}
+
 /// Concise inline reason painted beside the `Terminal` tab during an automatic
 /// fallback so the user sees both which view is shown and why.
 #[must_use]
@@ -35,6 +43,7 @@ pub(super) const fn fallback_inline_reason(
         Some(ConversationFallback::AlternateScreen) => Some("· Full-screen app"),
         Some(ConversationFallback::NoConversationForm) => Some("· No conversation yet"),
         Some(ConversationFallback::NotBuiltYet) => Some("· Starting…"),
+        Some(ConversationFallback::Unavailable) => Some(unavailable_notice(input_blocked)),
         Some(ConversationFallback::AgentExited) => Some("· Ended"),
         Some(ConversationFallback::ApprovalOpen) => Some(approval_notice(input_blocked)),
         Some(ConversationFallback::NotAnAgent) | None => None,
@@ -47,11 +56,13 @@ pub(super) fn layout(painter: &Painter, state: ViewToggleChrome, boost: f32, ava
         return None;
     }
     let font = FontId::proportional(FALLBACK_REASON_FONT_SIZE * boost);
-    if state.fallback != Some(ConversationFallback::ApprovalOpen) {
-        return Some(painter.layout_no_wrap(reason.to_owned(), font, theme::FG_DIM()));
-    }
     // Keep complete words between the tabs and the tools. Both tabs retain the full explanation.
-    [reason, "· Approval needed", "· Approval"]
+    let labels = match state.fallback {
+        Some(ConversationFallback::ApprovalOpen) => [reason, "· Approval needed", "· Approval"],
+        Some(ConversationFallback::Unavailable) => [reason, "· Check Terminal", "· Unavailable"],
+        _ => return Some(painter.layout_no_wrap(reason.to_owned(), font, theme::FG_DIM())),
+    };
+    labels
         .into_iter()
         .map(|text| painter.layout_no_wrap(text.to_owned(), font.clone(), theme::FG_SOFT()))
         .find(|galley| galley.size().x.ceil() <= available)
@@ -67,6 +78,13 @@ pub(in crate::app) fn segment_tooltip(
     let key_suffix = shortcut.map_or_else(String::new, |binding| {
         format!(" ({})", binding.display_label(primary_shortcut_label()))
     });
+    if fallback == Some(ConversationFallback::Unavailable) {
+        let notice = unavailable_notice(input_blocked);
+        return match segment {
+            PanelView::Conversation => format!("Conversation view{key_suffix} is unavailable. {notice}"),
+            PanelView::Terminal => format!("Terminal view{key_suffix} opened automatically. {notice}"),
+        };
+    }
     if fallback == Some(ConversationFallback::ApprovalOpen) {
         let notice = approval_notice(input_blocked);
         return match segment {
@@ -129,18 +147,47 @@ mod tests {
         };
         let _ = ctx
             .run_ui(egui::RawInput::default(), |ui| {
-                for boost in [1.0, 1.5] {
-                    let mut available = 640.0 * boost;
-                    for expected in [approval_notice(false), "· Approval needed", "· Approval"] {
-                        let label = layout(ui.painter(), state, boost, available).expect("complete label");
-                        assert_eq!(label.text(), expected);
-                        assert!(label.size().x <= available);
-                        available = label.size().x.ceil() - 1.0;
+                for (fallback, medium, short) in [
+                    (ConversationFallback::ApprovalOpen, "· Approval needed", "· Approval"),
+                    (ConversationFallback::Unavailable, "· Check Terminal", "· Unavailable"),
+                ] {
+                    for blocked in [false, true] {
+                        let state = ViewToggleChrome {
+                            fallback: Some(fallback),
+                            input_blocked: blocked,
+                            ..state
+                        };
+                        let long = fallback_inline_reason(state.active_view, state.fallback, blocked).expect("notice");
+                        for boost in [1.0, 1.5] {
+                            let mut available = 640.0 * boost;
+                            for expected in [long, medium, short] {
+                                let label = layout(ui.painter(), state, boost, available).expect("complete label");
+                                assert_eq!(label.text(), expected);
+                                assert!(label.size().x <= available);
+                                available = label.size().x.ceil() - 1.0;
+                            }
+                            assert!(layout(ui.painter(), state, boost, available).is_none());
+                        }
                     }
-                    assert!(layout(ui.painter(), state, boost, available).is_none());
                 }
             })
             .discard_textures();
+    }
+
+    #[test]
+    fn question_fallback_explains_the_terminal_without_claiming_an_approval() {
+        let fallback = Some(ConversationFallback::Unavailable);
+        for blocked in [false, true] {
+            let notice = fallback_inline_reason(PanelView::Conversation, fallback, blocked).expect("notice");
+            assert!(notice.contains("Check Terminal"));
+            assert!(!notice.contains("approval"));
+            assert_eq!(notice.contains("If a question is open"), !blocked);
+            assert_eq!(notice.contains("Full access"), blocked);
+            for tab in [PanelView::Conversation, PanelView::Terminal] {
+                assert!(segment_tooltip(tab, fallback, None, blocked).contains(notice));
+            }
+            assert_eq!(fallback_inline_reason(PanelView::Terminal, fallback, blocked), None);
+        }
     }
 
     #[test]

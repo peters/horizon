@@ -581,10 +581,12 @@ fn away_ended_draft_keeps_text_focus_without_enabling_agent_actions() {
     assert!(composer.has_focus(&ctx));
 
     // The home can replace the exit with Unavailable before it has a new live document.
-    let waiting = ConversationFallback::NotBuiltYet;
-    render(&mut composer, waiting, vec![Event::Paste("c".into())]);
-    render(&mut composer, waiting, vec![press(Key::Enter, Modifiers::NONE)]);
-    assert_eq!(composer.draft.text, "abc");
+    for waiting in [ConversationFallback::NotBuiltYet, ConversationFallback::Unavailable] {
+        composer.draft.text.truncate(2);
+        render(&mut composer, waiting, vec![Event::Paste("c".into())]);
+        render(&mut composer, waiting, vec![press(Key::Enter, Modifiers::NONE)]);
+        assert_eq!(composer.draft.text, "abc");
+    }
     composer.draft.text.clear();
     render(&mut composer, ended, vec![]);
 }

@@ -17,9 +17,9 @@ impl SentFallback {
         }
         // The conversation stream cannot carry a prompt. Older peers know Unavailable
         // and can still show the prompt in the terminal mirror.
-        doc.permission_prompt.as_ref().map(|_| Self {
+        doc.permission_prompt.as_ref().map(|prompt| Self {
             reason: ConversationFallbackReason::Unavailable,
-            approval_open: true,
+            approval_open: !prompt.is_terminal_question(),
         })
     }
 }

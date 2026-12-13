@@ -103,6 +103,15 @@ pub struct PermissionPrompt {
 impl PermissionPrompt {
     /// Display label for a complete open form. It confers no input permission.
     pub const TERMINAL_QUESTION_TITLE: &str = "Question in Terminal";
+
+    /// The reader marks a complete terminal form this way for display only.
+    #[must_use]
+    pub fn is_terminal_question(&self) -> bool {
+        self.kind == PermissionPromptKind::Unknown
+            && self.title == Self::TERMINAL_QUESTION_TITLE
+            && self.options.is_empty()
+            && self.default_option.is_none()
+    }
 }
 
 /// Whether `ch` is a control, bidi override, or invisible formatting character
