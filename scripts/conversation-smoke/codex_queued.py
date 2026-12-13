@@ -43,15 +43,23 @@ def replay(fd: int, ignore_first: bool, activity: bool, no_preview: bool) -> Non
     # A PTY can split one key across several reads. An extra byte before or
     # after the key fails the check. Never echo the person's input.
     received = b""
+    drafts = (b"Draft\r", b"\x1b[200~Draft\x1b[201~\r") if no_preview else ()
     while chunk := os.read(fd, 64):
         if chunk == b"\x03":
             return
         received += chunk
+        if any(draft.startswith(received) for draft in drafts):
+            if received in drafts:
+                emit(b"\x1b[1;1HOne message received.\x1b[27;3H")
+                drafts = ()
+                received = b""
+            continue
         if not SHIFT_LEFT.startswith(received):
             sys.stdout.buffer.write(b"\r\nUnexpected input. Restart the check.\r\n")
             sys.stdout.buffer.flush()
             return
         if received == SHIFT_LEFT:
+            drafts = ()
             if ignore_first:
                 ignore_first = False
                 received = b""

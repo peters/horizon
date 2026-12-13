@@ -1966,8 +1966,8 @@ open. A blocking choice card would take keys that belong to a new message.
 - A redraw can leave the counter without its previews. At the live box
   check for the same three controls below a full activity row. Require
   a colored count and bold `esc` and `shift+←` keys. Keep the earlier
-  reply and any tool summary. Show **Open terminal view** in a read-only
-  card with the shortcut. The card sends no key. A remaining partial
+  reply and any tool summary. Put the count and shortcut in a divider
+  outside the reply. The notice owns no input. A remaining partial
   preview, a fence, tool output and a plain-text copy keep their text.
   A fully opened form has the title **Question in Terminal**.
 - Replace only this group with one last question block. The block ID is the

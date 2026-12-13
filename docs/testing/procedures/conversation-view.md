@@ -1416,9 +1416,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       no key. A change of group or loss of access prevents a stale retry.
   16. Repeat the first two steps with `--activity --no-preview`. Wait
       for the timer to disappear. Check that the summary stays in view.
-      One card shows the count and **Open terminal view**. There is no
-      **Answer** button or copy of the controls in the reply.
-      Select **Open terminal view**. The group must still be waiting.
+      A divider shows the count and shortcut. There is no **Answer**
+      button or copy of the controls in the reply. Send the word
+      `Draft` with Enter. Check in **Terminal** that the stand-in shows
+      `One message received.` and the group is still waiting. There is
+      no Shift+Left, second message or extra Enter. Return to
+      **Conversation**, enter a new draft and select **Terminal**.
       Press Shift+Left in Terminal. Return to **Conversation** and check
       that the draft is intact and the form appears once.
 - **CV-142** Open a waiting group during a local redraw (CONV-137).

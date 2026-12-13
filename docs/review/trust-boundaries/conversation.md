@@ -882,8 +882,9 @@ until validated.
   Reject a link or a tool header in place of that status. An exact
   copy of the complete group at this position can look the same.
   If the previews disappear, the full status, a colored count and bold
-  keys above the live box can give a read-only fallback. Its only button
-  changes the view. A perfect copy of the controls can also trigger it.
+  keys above the live box can give a divider with a fixed shortcut.
+  A perfect copy of the controls can also trigger that notice. It
+  leaves ordinary messages, Stop and all input checks unchanged.
   Never expose a queued action, permission, default choice or free-text
   answer on that evidence. The open form can name an existing unknown
   prompt only after its full menu passes the checks outside a fence.

@@ -213,7 +213,6 @@ fn no_preview(before: &str) -> String {
 
 #[test]
 fn codex_queue_points_to_terminal_when_only_the_live_controls_remain() {
-    use horizon_conversation::QuestionCardForm;
     for prior in [
         REPLY.to_owned(),
         format!("{REPLY}\n{SUMMARY}"),
@@ -230,16 +229,16 @@ fn codex_queue_points_to_terminal_when_only_the_live_controls_remain() {
             assert!(doc.permission_prompt.is_none());
             let (last, earlier) = doc.blocks.split_last().expect("card");
             assert_eq!(earlier, baseline.blocks, "{doc:?}");
-            let BlockBody::Question(card) = &last.body else {
-                panic!("expected a terminal link and the earlier reply, got {doc:?}");
+            let BlockBody::Divider(notice) = &last.body else {
+                panic!("expected a notice that leaves the input field alone, got {doc:?}");
             };
-            assert_eq!(QuestionCardForm::from_question(card), QuestionCardForm::Fallback);
-            assert!(!card.allow_free_text && card.options.is_empty() && card.tabs.is_empty());
-            assert!(
-                card.prompt
-                    .as_deref()
-                    .is_some_and(|s| s.contains("Shift+Left") && s.contains("Terminal"))
-            );
+            let count = if screen.contains("2 questions") {
+                "2 questions"
+            } else {
+                "1 question"
+            };
+            assert_eq!(notice, &format!("{count} waiting. Use Shift+Left in Terminal."));
+            assert!(doc.status.is_none());
         }
     }
 }
@@ -268,6 +267,12 @@ fn codex_queue_keeps_partial_or_quoted_controls_as_text() {
             .replace("1 question", "2 questions"),
     ] {
         assert_no_card(&changed);
+        assert!(
+            !read(&changed)
+                .blocks
+                .iter()
+                .any(|b| matches!(b.body, BlockBody::Divider(_)))
+        );
     }
     let quoted = read(&source.replace(REPLY, "• ~~~"));
     assert!(format!("{:?}", quoted.blocks).contains("Queued follow-up inputs"));
@@ -282,12 +287,9 @@ fn codex_queue_rechecks_the_preview_after_a_live_redraw() {
     let complete = no_preview(&format!("{REPLY}\n\n{QUESTION}"));
     for (suffix, expected) in [
         (complete.clone(), Some(QuestionCardForm::Queued)),
-        (no_preview(REPLY), Some(QuestionCardForm::Fallback)),
+        (no_preview(REPLY), None),
         (no_preview(REPLY).replace(STYLED, QUEUE), None),
-        (
-            no_preview(&format!("{REPLY}\n{SUMMARY}")),
-            Some(QuestionCardForm::Fallback),
-        ),
+        (no_preview(&format!("{REPLY}\n{SUMMARY}")), None),
         (complete, Some(QuestionCardForm::Queued)),
         (format!("{REPLY}\n{COMPOSER}"), None),
     ] {

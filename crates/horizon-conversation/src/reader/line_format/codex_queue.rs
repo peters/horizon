@@ -30,7 +30,7 @@ pub(super) fn tail_margin(body: &[String]) -> usize {
 pub(super) struct QuestionTail {
     start: usize,
     after_activity: bool,
-    waiting: Option<RawQuestionState>,
+    waiting: Option<RawBlockContent>,
 }
 
 impl QuestionTail {
@@ -51,16 +51,16 @@ impl QuestionTail {
         Some(Self {
             start,
             after_activity: false,
-            waiting: Some(RawQuestionState::Queued {
+            waiting: Some(RawBlockContent::Question(RawQuestionState::Queued {
                 questions,
                 seconds_left,
-            }),
+            })),
         })
     }
 
     // An activity update can displace the preview. Require the program's
-    // styled keys as well as a colored counter. The only route from this
-    // card opens the terminal. It never writes an opener or an answer.
+    // styled keys as well as a colored counter. The notice must not
+    // take over the input field or change how Stop handles Escape.
     fn terminal_only(terminal: &[TerminalLine], lines: &[String], end: usize) -> Option<Self> {
         let queue = end.checked_sub(3)?;
         let [header, counter, hint] = terminal.get(queue..end)? else {
@@ -81,9 +81,9 @@ impl QuestionTail {
         Some(Self {
             start,
             after_activity: true,
-            waiting: Some(RawQuestionState::Fallback {
-                raw_lines: vec![format!("{label} waiting. Use Shift+Left in Terminal.")],
-            }),
+            waiting: Some(RawBlockContent::Divider(format!(
+                "{label} waiting. Use Shift+Left in Terminal."
+            ))),
         })
     }
 
@@ -216,7 +216,7 @@ impl QuestionTail {
         if let Some(waiting) = &self.waiting {
             builder.blocks.push(RawBlock {
                 id: base.saturating_add(self.start as u64),
-                content: RawBlockContent::Question(waiting.clone()),
+                content: waiting.clone(),
             });
             None
         } else {
