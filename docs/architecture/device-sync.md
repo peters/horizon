@@ -1278,6 +1278,15 @@ a refused or in-flight paste, Escape, arrow keys, and typed characters in the
 terminal mirror) and explicit `prompt_id`-bound `PromptAction::Approve` and
 `PromptAction::Reject` pass unchanged.
 
+**Older messages (`SYNC-156`).** The away device records the line named in each
+history request. A reply must match that line, the request ID and the stream
+epoch. This keeps a reply for another line from ending the request or starting
+a new one. The live tail can move while the request is open. An empty reply
+for an earlier line gives no information about the intervening lines. The
+receiver keeps the extent of the current tail so the view can ask for them.
+The home still decides whether it has older history, including after a
+`/clear`.
+
 ### 19. Conversation sent-file transfer (`conversation-files-v1`)
 
 `horizon-sync-protocol` defines `CAPABILITY_CONVERSATION_FILES_V1`
@@ -1516,6 +1525,14 @@ with a headless home and an away desktop. The automated checks for
 | Change the flag | Each subscriber gets one update after the rate limit, even when the reason stays `Unavailable`. | `approval_flag_changes_reach_each_subscriber_even_when_the_reason_stays_unavailable` |
 | Relay the notice | The flag reaches the away device through the hub, also when the prompt opens before the first catalog. The home still refuses composer input. | `sync_conversation_permission_prompt_falls_back_and_refuses_only_composer_submit`, `sync_conversation_deferred_subscribe_while_permission_prompt_open_emits_unavailable` |
 | Check the flag | A different reason with the flag fails validation. An older client reads `Unavailable`. An older home gives no approval notice. | `approval_flag_is_refused_with_another_reason`, `older_client_reads_the_fallback_of_a_new_home_as_unavailable`, `new_client_reads_the_fallback_of_an_older_home_without_the_flag` |
+
+### Older messages after a restart
+
+Run `cargo nextest run -p horizon-core -- sync_history_` and
+[CV-116](../testing/procedures/conversation-view.md). The receiver loads a
+message above the new tail even if the answer for the previous tail arrived
+late. A reply that names a different line from the request changes neither
+the document nor the pending request.
 
 ### Mandatory verification for changes
 

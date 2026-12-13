@@ -129,7 +129,9 @@ pub use scroll_anim::{
 };
 pub use scrollbar_estimate::HistoryExtentInput;
 #[allow(unused_imports)]
-pub(crate) use scrollbar_estimate::{ConversationPagingState, PrefetchTarget, ReflowRestoreState};
+pub(crate) use scrollbar_estimate::{
+    ConversationPagingState, PrefetchTarget, ReflowRestoreState, RemoteReading, RemoteRestoreState,
+};
 #[cfg(test)]
 pub(crate) use tests::metrics_for_test;
 #[allow(unused_imports)]
@@ -567,7 +569,6 @@ impl ConversationView {
     }
 
     /// Whether a scroll animation is currently pending or running.
-    #[allow(dead_code)]
     #[must_use]
     pub const fn is_scroll_animating(&self) -> bool {
         self.virtual_list.is_animating()

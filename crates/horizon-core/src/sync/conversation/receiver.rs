@@ -61,6 +61,30 @@ pub struct RemoteConversationSnapshot {
     pub unobserved_since: Option<Instant>,
 }
 
+impl RemoteConversationSnapshot {
+    /// Line where the loaded older pages end when they do not join the live tail. The lines
+    /// from there to the first line of the live tail are in no loaded part.
+    #[must_use]
+    pub fn history_hole_line(&self) -> Option<u64> {
+        let doc = self.history_document.as_ref()?;
+        let tail_first = self.tail_first_line()?;
+        // The hole divider is the block directly before the live tail.
+        let tail_index = doc.blocks.partition_point(|block| block.id.line() < tail_first);
+        let divider = doc.blocks.get(tail_index.checked_sub(1)?)?;
+        matches!(&divider.body, BlockBody::Divider(label) if label == CONVERSATION_HISTORY_HOLE_LABEL)
+            .then_some(divider.id.line())
+    }
+
+    /// First logical line of the live tail.
+    #[must_use]
+    pub fn tail_first_line(&self) -> Option<u64> {
+        match &self.status {
+            RemoteConversationStatus::Document(tail) => tail.blocks.first().map(|block| block.id.line()),
+            RemoteConversationStatus::Fallback(_) | RemoteConversationStatus::Loading => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct RemoteOlderPage {
     blocks: Vec<Block>,
@@ -241,6 +265,16 @@ impl RemoteConversationState {
             // The home said that no history is above the tail (for example after a `/clear`).
             // The page answers a request from before that statement.
             ConversationHistoryOutcome::Ok if self.tail_ends_history() => {}
+            // An empty answer rules out lines below the requested line only. The tail may
+            // have moved past it while the request was open, leaving new history to load.
+            ConversationHistoryOutcome::NoMoreHistory | ConversationHistoryOutcome::Ok
+                if assembled.blocks.is_empty()
+                    && self
+                        .oldest_loaded_line()
+                        .is_some_and(|line| line > assembled.before_line) =>
+            {
+                self.history_generation = self.history_generation.saturating_add(1);
+            }
             ConversationHistoryOutcome::Ok => {
                 let oldest_now = self.oldest_loaded_line().unwrap_or(u64::MAX);
                 let had_wire_blocks = !assembled.blocks.is_empty();
@@ -1610,6 +1644,49 @@ mod tests {
             .iter()
             .map(|block| (block.id.line(), matches!(block.body, BlockBody::Divider(_))))
             .collect()
+    }
+
+    #[test]
+    fn sync_history_end_for_an_earlier_tail_does_not_hide_newly_available_lines() {
+        let mut rx = RemoteConversationState::new();
+        let end = |request_id, before_line| {
+            horizon_sync_protocol::conversation_history_error_page(
+                "n1",
+                "p1",
+                0,
+                request_id,
+                10,
+                before_line,
+                ConversationHistoryOutcome::NoMoreHistory,
+            )
+        };
+        apply_history_full(&mut rx, &history_tail(1, &[0, 100]));
+        let first = rx.oldest_loaded_line().expect("first tail");
+        apply_history_full(&mut rx, &history_tail(2, &[2_200, 4_195]));
+        let moved = rx.snapshot();
+        assert_eq!(
+            rx.apply_history_page(end(1, first)),
+            Ok(Some(ConversationHistoryOutcome::NoMoreHistory))
+        );
+        let current = rx.snapshot();
+        assert!(
+            current.has_more_above,
+            "the answer only covered lines before the old tail"
+        );
+        assert_eq!(current.unloaded_older_rows, moved.unloaded_older_rows);
+        assert!(current.history_document.is_none());
+        assert!(current.history_generation > moved.history_generation);
+
+        let next = rx.oldest_loaded_line().expect("current tail");
+        assert_eq!(next, 2_200);
+        apply_older_page(&mut rx, 2, next, &[2_170, 2_172]);
+        assert_eq!(rx.oldest_loaded_line(), Some(2_170));
+        assert_eq!(
+            rx.apply_history_page(end(3, 2_170)),
+            Ok(Some(ConversationHistoryOutcome::NoMoreHistory))
+        );
+        assert!(!rx.has_more_above());
+        assert_eq!(rx.snapshot().unloaded_older_rows, 0);
     }
 
     #[test]

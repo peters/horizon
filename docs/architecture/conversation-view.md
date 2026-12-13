@@ -684,7 +684,12 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
 - **Bounded lock reads and worker-only composition (I2).**
   `ConversationSource::request_older_page` and `request_page_containing` copy
   raw scrollback rows under the terminal lock through one `GridRowReader`
-  bounded by `conversation_lock_row_budget(cols)`. Unpacking, parsing,
+  bounded by `conversation_lock_row_budget(cols)`. A generation sampled before
+  the lock can miss a scroll, even when history remains at its limit. For
+  nonempty history the reader checks the tracked row's identity and content
+  under the same lock and counts the probe against the same budget. It uses
+  the row's current position to locate the requested page. If the row cannot
+  be verified, the copy waits for a new snapshot. Unpacking, parsing,
   `check_page_join`, sliding-tail bridging, scrollback-cap eviction, window
   release, and `to_document` composition run only on the `horizon-conversation`
   worker thread in a per-panel page queue beside the tail queue. The calling
@@ -1076,6 +1081,66 @@ the single S3 scroll-anchor path (`CONV-69`):
   cause never ends the paging. A reconnect, a new stream epoch, a fallback and
   a return to the live bottom end the retry; a new full document of the same
   epoch makes it due at once.
+- **Away restart rule.** A home restart or a burst of output that the home
+  cannot follow starts a new stream epoch. The receiver drops its older
+  pages. Block ids can change. The first document can be short while the
+  agent prints the transcript again.
+
+  Above the live bottom, a connected mirror keeps the reading position
+  (`ReadingPosition`) of the message at the top. It keeps fingerprints of
+  that message and its predecessor, and the fraction of the message above
+  the top. A page can bring the predecessor of the first loaded message
+  without changing the live tail. The mirror records the pair again when
+  the history generation changes, even if the same message stays at the
+  top. While the block, live revision and history generation stay the
+  same, only the offset changes. At the live bottom there is no position
+  to restore.
+
+  At a new epoch, the view searches each new document once for the saved
+  message. Output during a disconnect can add many pages after that
+  message. Thus the old distance from the end cannot bound the search.
+  The view requests one older page at a time while the home reports
+  `has_more_above`. When there is no more history, requests stop. The
+  agent can still print the message later.
+
+  The end of history applies to the line that the view asked about.
+  If the live tail has moved forward since then, the empty answer
+  leaves the extent of the new tail in force. This lets the view load
+  messages between the old and new lines.
+
+  New output or the 16-page limit can leave a gap between the loaded
+  pages and the live tail. The view records the lines it searched without
+  a match up to the live end. If this range covers the gap, the view
+  keeps its pages and continues toward older messages. A new search
+  from the live end on each update could prevent the view from reaching
+  older messages.
+
+  A match in the live tail clears this range. New output can move that
+  message into the gap before an older page holds it. If the gap can
+  contain the message, the view releases the pages and searches the gap
+  from the new tail. This also applies if the tail skipped lines between
+  two updates.
+
+  Until the message arrives, the view shows the new live tail. When the
+  message arrives, the view holds it at the top at the saved offset.
+  The restore ends when a retained older page holds the message because
+  new output cannot remove it from that page. A scroll or a jump by the
+  person also ends the restore. A new epoch keeps the same target.
+  The 90-second limit bounds the search in each epoch if the message
+  never returns (`CONV-111`).
+
+  When the connection fails, the panel can show its terminal mirror. This
+  can move the view. Only a scroll by the person during the interruption
+  clears the reading position. When the mirrored document returns in the
+  same epoch, the view restores the message once. An interruption in the
+  same epoch does not extend the time limit. The frame that completes a
+  restore records the position. A cached document can finish a restore
+  just before the home sends a new epoch.
+
+  A live update can replace the document while the mirror draws a frame.
+  The frame still shows the mirror. The view counts the frame, but does
+  not record a position from the older document against the new revision.
+  This keeps a live update from interrupting `PageUp` (`CONV-92`).
 - **Away hole rule.** The home moves the start of its live tail forward while
   the agent writes, and the page limit can drop the older page next to the
   tail. Then some lines are in no loaded part. The away receiver keeps the
@@ -2451,6 +2516,48 @@ Focus reports at a change of view (`CONV-03`):
   `tab_click_in_the_focused_panel_sends_no_focus_report`.
 - Real window: `CV-02` in
   [the conversation view procedure](../testing/procedures/conversation-view.md).
+
+For `CONV-111`, the tests use a home service and a mirrored panel. The
+restart tests reconnect to the same address. The same part of the
+recorded message must return to the top without input in these cases.
+
+- `sync_away_view_loads_older_history_again_after_a_home_restart` starts
+  with a short transcript. The test waits for the terminal to turn off
+  echo before it sends input. The agent prints up to 560 rows between
+  confirmed updates. This keeps the line numbers stable for an additional
+  check of the restored line number. A larger burst can change the line
+  numbers even when the message and its position remain the same.
+- `sync_history_end_for_an_earlier_tail_does_not_hide_newly_available_lines`
+  delivers an empty reply after the tail advances. The next page contains
+  the missing message. A reply at the current start ends paging.
+- `sync_away_view_uses_a_prefetched_predecessor_after_two_restarts` starts
+  an older page at the saved message. The next page brings its predecessor.
+  On the second restart a later message has the same text. The view picks
+  the original by its predecessor.
+- `sync_away_view_reloads_a_match_that_leaves_the_live_tail` puts the
+  recorded message in the live tail. More output moves the message
+  into a gap above the new tail. The view loads the message again.
+- `sync_away_view_restores_older_message_after_more_than_one_page_of_new_output`
+  adds more than 512 lines before the away device connects again.
+- `sync_away_view_pages_past_the_history_limit_after_a_home_restart` adds
+  more than 16 pages.
+- `sync_away_view_restores_a_deep_message_while_the_home_streams` puts the
+  message more than three pages above the new live tail. After each older
+  page, the agent prints new turns until the live tail moves, so the live
+  tail moves between pages.
+
+In `sync_away_view_stops_at_the_history_start_and_keeps_the_deadline`,
+the home has no earlier page. The view waits for new output without a
+request. An interruption in the same epoch does not extend the 90 seconds.
+In `sync_away_view_shows_the_same_message_after_frames_without_the_mirrored_document`,
+the same message must return after frames that did not show the mirror.
+In `sync_away_view_records_a_completed_restore_before_the_next_epoch`,
+the cached document finishes the restore. The same frame must leave a
+reading position for the next epoch.
+In `sync_away_page_up_after_an_update_during_paint_loads_older_history`,
+a new revision arrives before the view finishes a frame. The next `PageUp`
+must continue toward older history without a restore. Use `CV-96` and
+`CV-116` for the checks in a real window.
 
 For `CONV-131`, run [CV-136](../testing/procedures/conversation-view.md#67-away-devices)
 on an isolated desktop. An open prompt selects **Terminal** until the
