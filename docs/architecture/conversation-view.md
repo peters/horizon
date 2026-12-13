@@ -1124,6 +1124,32 @@ the single S3 scroll-anchor path (`CONV-69`):
     is the oldest row that the home kept when the epoch started, and rows can
     be dropped before that line.
 
+  Clearing terminal scrollback can leave rows from the last screen at
+  the start of the new history. On a local panel `HistoryRetention`
+  checks the same history row at the same width, counting from the top.
+  Normally this is the oldest row. If the first tail copy needs its
+  entire row budget, keep its existing history anchor for the next
+  check. This leaves the original first page intact. A match can
+  reflect recycled rows with identical text. If the last screen
+  now begins at the top, earlier rows have been lost.
+
+  A burst can restart the line count. Growing the panel can also
+  bring history back onto the screen. Neither change alone proves
+  loss. The check shares the tail copy's lock and row budget. If a
+  width change or a large screen leaves the first row unverified, use
+  `"No earlier messages"` until a restart or evidence of loss.
+
+  After loss, keep every surviving message. When the loaded page reaches
+  the physical beginning, show the divider **Screen cleared** in the
+  existing gap only if the previous screen matches the new prefix by
+  row identity and content, and the first new nonblank line starts a
+  separate block. Count wrapped rows as one logical line. A new tail
+  must have reached the view after the clear. Recheck rows still on
+  the editable screen. Width reflow, eviction or an incomplete match
+  removes the evidence for the divider. This mark
+  adds no height, text to Find, block ID or session boundary. The
+  `/clear` floor and the mirrored document are unchanged.
+
   Wheel input over the top reserve
   stays inside the conversation panel and never chains to the canvas, and
   scrollbar track clicks and thumb drags keep egui's standard behavior.

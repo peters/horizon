@@ -1803,6 +1803,24 @@ board for the run before and the run after.
   Result: The local panel shows `"Start of conversation"` at the top.
   The mirror panel shows `"No earlier messages"` at the top.
 
+  Use a fresh local panel with 38 rows, 120 columns and a 24,000-row
+  scrollback. Write 668 numbered turns of four rows each. Let the view
+  settle. In the same terminal write `ESC[3J`, `ESC[2J` and `ESC[H`,
+  then 3,200 new turns numbered from 1. Use distinct old and new labels.
+  Press `Ctrl+Home` until no older page loads.
+
+  The top says **Earlier messages are no longer kept** above the old
+  screen rows. Scroll down to old turn 668 and new turn 1. **Screen
+  cleared** separates the two. Find can still reach both turns. Go to
+  the newest message and back to the top. The same rows and the same
+  single divider return. Try again with a pause after the escape
+  sequences and only 100 new turns.
+
+  On fresh panels, repeat with only the new turns, append without
+  clearing, then try the same erase with no `ESC[3J`. Each panel shows
+  **Start of conversation** above its actual first turn, with no
+  **Screen cleared** divider.
+
   On a local panel, let the agent write more rows than the scrollback keeps (24,000
   rows), then press `Home` until the top status does not change. Result: the
   top shows `"Earlier messages are no longer kept"` and does not show

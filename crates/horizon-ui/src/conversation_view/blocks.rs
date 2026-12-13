@@ -148,10 +148,48 @@ pub(super) fn divider_min_height(metrics: &ConversationMetrics) -> f32 {
     (metrics.body_line_height + 6.0 * metrics.zoom).max(20.0 * metrics.zoom)
 }
 
+fn paint_divider_rules(ui: &Ui, rect: Rect, label_rect: Rect, zoom: f32) {
+    let gap = 10.0 * zoom;
+    let center_y = rect.center().y;
+
+    let stroke = Stroke::new((1.0 * zoom).max(0.75), ConversationMetrics::quote_bar_color());
+    let left_end = (label_rect.left() - gap).max(rect.min.x);
+    if left_end > rect.min.x + 2.0 {
+        ui.painter()
+            .line_segment([pos2(rect.min.x, center_y), pos2(left_end, center_y)], stroke);
+    }
+    let right_start = (label_rect.right() + gap).min(rect.max.x);
+    if rect.max.x > right_start + 2.0 {
+        ui.painter()
+            .line_segment([pos2(right_start, center_y), pos2(rect.max.x, center_y)], stroke);
+    }
+}
+
+/// Paint in the existing gap. This is outside the document, so it cannot
+/// become a search hit or the session floor of a real /clear.
+pub(super) fn paint_screen_break(ui: &Ui, rect: Rect, metrics: &ConversationMetrics) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let font = egui::FontId::proportional((11.5 * metrics.zoom).max(8.5));
+    let color = theme::FG_SOFT();
+    let label = ui.painter().layout_no_wrap("Screen cleared".into(), font, color);
+    if label.size().x <= rect.width() && label.size().y <= rect.height() {
+        let label_rect = Rect::from_center_size(rect.center(), label.size());
+        paint_divider_rules(ui, rect, label_rect, metrics.zoom);
+        ui.painter().galley(label_rect.min, label, color);
+    } else {
+        ui.painter().hline(
+            rect.x_range(),
+            rect.center().y,
+            Stroke::new(1.0, ConversationMetrics::quote_bar_color()),
+        );
+    }
+}
+
 fn render_divider(ui: &mut Ui, label: &str, ctx: &mut BlockRenderCtx<'_, '_, '_>) {
     let font = egui::FontId::proportional((11.5 * ctx.metrics.zoom).max(8.5));
     let label_color = theme::FG_SOFT();
-    let rule_color = ConversationMetrics::quote_bar_color();
     let gap = 10.0 * ctx.metrics.zoom;
     let max_label_width = (ctx.column_width - gap * 2.0 - 24.0 * ctx.metrics.zoom).max(40.0);
     let cached = ctx.pool.next_or_layout(ui, || {
@@ -171,19 +209,7 @@ fn render_divider(ui: &mut Ui, label: &str, ctx: &mut BlockRenderCtx<'_, '_, '_>
     let height = divider_min_height(ctx.metrics).max(cached.galley.size().y);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ctx.column_width, height), Sense::hover());
     let label_rect = Rect::from_center_size(rect.center(), cached.galley.size());
-    let center_y = rect.center().y;
-
-    let stroke = Stroke::new((1.0 * ctx.metrics.zoom).max(0.75), rule_color);
-    let left_end = (label_rect.left() - gap).max(rect.min.x);
-    if left_end > rect.min.x + 2.0 {
-        ui.painter()
-            .line_segment([pos2(rect.min.x, center_y), pos2(left_end, center_y)], stroke);
-    }
-    let right_start = (label_rect.right() + gap).min(rect.max.x);
-    if rect.max.x > right_start + 2.0 {
-        ui.painter()
-            .line_segment([pos2(right_start, center_y), pos2(rect.max.x, center_y)], stroke);
-    }
+    paint_divider_rules(ui, rect, label_rect, ctx.metrics.zoom);
     // Count even a clipped label. A painted count of zero would hide the worker's match.
     paint_galley_with_find(
         ui,

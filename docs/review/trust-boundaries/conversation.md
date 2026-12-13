@@ -54,6 +54,18 @@ workstation. The receiver examines the block again.
   starts at a non-continuation row.
   Input above a limit is cut. The reader does not panic, does not loop without
   an end and does not allocate in proportion to input above a limit.
+- **Local history start (`CONV-69`, `CONV-92`).** A terminal can clear
+  scrollback and print arbitrary repeated text before the next update.
+  The local view compares a row at a fixed offset from the top and
+  the surviving screen by identity and content. A full initial copy
+  can reuse its history anchor. The same row can hold identical text
+  again after a clear. Seeing the old screen at the top then proves
+  loss independently. These stamps stay in memory and give no
+  authority over the transcript. The same `GridRowReader` charges the
+  probe and the tail copy to one row budget. A screen too large for
+  proof cannot justify a complete start. Show a break only at a
+  verified new block, never from matching words alone. The break
+  cannot change agent input, the session floor, Find or wire data.
 - **Clipped leading rows (`CONV-126`).** The physical row positions in a
   bounded copy and the cut points of the parser and pages establish whether
   earlier rows were omitted. A logical line number alone proves no such

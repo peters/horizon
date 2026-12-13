@@ -9,9 +9,26 @@ pub enum HistoryStart {
     Proven,
     /// The source dropped rows above the first loaded line.
     RowsDropped,
+    /// The previous screen survives at the top after a terminal clear.
+    RetainedScreen { first_new_line: u64 },
     /// The source cannot tell whether rows were dropped.
     #[default]
     Unknown,
+}
+
+impl HistoryStart {
+    pub(super) fn screen_break_before(self, blocks: &[horizon_conversation::Block], index: usize) -> bool {
+        let Self::RetainedScreen { first_new_line } = self else {
+            return false;
+        };
+        let Some([before, after]) = blocks.get(index.saturating_sub(1)..=index) else {
+            return false;
+        };
+        before.id.line() < first_new_line
+            && first_new_line == after.id.line()
+            && !matches!(before.body, horizon_conversation::BlockBody::Divider(_))
+            && !matches!(after.body, horizon_conversation::BlockBody::Divider(_))
+    }
 }
 
 /// The status row at the top of the conversation.
@@ -69,7 +86,7 @@ pub const fn top_status(input: TopStatusInput) -> Option<TopStatus> {
     }
     Some(match input.start {
         HistoryStart::Proven => TopStatus::StartOfConversation,
-        HistoryStart::RowsDropped => TopStatus::EarlierNotKept,
+        HistoryStart::RowsDropped | HistoryStart::RetainedScreen { .. } => TopStatus::EarlierNotKept,
         HistoryStart::Unknown => TopStatus::NoEarlier,
     })
 }
@@ -117,6 +134,11 @@ mod tests {
                 TopStatus::EarlierNotKept,
                 "Earlier messages are no longer kept",
             ),
+            (
+                HistoryStart::RetainedScreen { first_new_line: 20 },
+                TopStatus::EarlierNotKept,
+                "Earlier messages are no longer kept",
+            ),
             (HistoryStart::Unknown, TopStatus::NoEarlier, "No earlier messages"),
         ];
         for (start, status, label) in cases {
@@ -124,6 +146,69 @@ mod tests {
             assert_eq!(status.label(), label);
         }
         assert_eq!(TopStatus::Loading.label(), "Loading earlier messages…");
+    }
+
+    #[test]
+    fn retained_screen_break_paints_between_messages_without_moving_them() {
+        use egui::{Pos2, RawInput, Rect, Vec2};
+        use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocumentBuilder, Node};
+
+        use crate::conversation_view::tests::{find_painted_galley, plain, test_ctx};
+        use crate::conversation_view::{ConversationView, ConversationViewOptions};
+        use crate::test_egui::{DiscardTextures as _, with_theme};
+        use crate::theme::ResolvedTheme;
+
+        let mut builder = ConversationDocumentBuilder::new(1).has_conversation_form(true);
+        for (line, body) in [
+            (10, BlockBody::Agent(vec![Node::Paragraph(vec![plain("Old reply")])])),
+            (20, BlockBody::Person(vec![Node::Paragraph(vec![plain("New prompt")])])),
+        ] {
+            builder
+                .push_block(Block {
+                    id: BlockId::new(line),
+                    body,
+                })
+                .expect("block");
+        }
+        let doc = builder.build();
+        for theme in [ResolvedTheme::Dark, ResolvedTheme::Light] {
+            let _guard = with_theme(theme);
+            let ctx = test_ctx();
+            let mut view = ConversationView::new(783);
+            let mut render = |start| {
+                let output = ctx
+                    .run_ui(
+                        RawInput {
+                            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(480.0, 440.0))),
+                            ..RawInput::default()
+                        },
+                        |ui| {
+                            let _ = view.show(
+                                ui,
+                                &doc,
+                                ConversationViewOptions {
+                                    history_start: start,
+                                    history_paging_supported: true,
+                                    ..ConversationViewOptions::default()
+                                },
+                            );
+                        },
+                    )
+                    .discard_textures();
+                let has = |label| find_painted_galley(&output.shapes, label).is_some();
+                assert!(has("Old reply") && has("New prompt"));
+                assert!(!has("Start of conversation"));
+                (view.virtual_list.slots()[1].y_start, has("Screen cleared"))
+            };
+            let _ = render(HistoryStart::RowsDropped);
+            let (top, shown) = render(HistoryStart::RowsDropped);
+            assert!(!shown);
+            assert_eq!(render(HistoryStart::RetainedScreen { first_new_line: 20 }), (top, true));
+            for first_new_line in [10, 14, 21] {
+                assert_eq!(render(HistoryStart::RetainedScreen { first_new_line }), (top, false));
+            }
+            assert_eq!(render(HistoryStart::Unknown), (top, false));
+        }
     }
 
     #[test]

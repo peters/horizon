@@ -16,7 +16,7 @@ use super::retention::HistoryRetention;
 use super::worker::{PagedTailRequest, SourceWorkerOutcome};
 use super::{
     ConversationScrollTracker, ConversationWorker, GridSnapshot, RepaintHook, StopGuard, active_permission,
-    active_question, extract_grid_snapshot,
+    active_question,
 };
 use crate::terminal::Terminal;
 
@@ -409,7 +409,21 @@ impl ConversationSource {
     /// stays `false` until the terminal restarts.
     #[must_use]
     pub const fn history_start_is_kept(&self) -> bool {
-        !self.retention.rows_dropped()
+        !self.retention.rows_dropped() && !self.retention.uncertain()
+    }
+
+    /// A width change or an exhausted row budget left the start unverified.
+    #[must_use]
+    pub const fn history_start_is_uncertain(&self) -> bool {
+        self.retention.uncertain()
+    }
+
+    /// First line after a verified screen remnant, once the matching
+    /// document reaches the start of the terminal grid.
+    #[must_use]
+    pub fn first_line_after_screen_clear(&self) -> Option<u64> {
+        let lines = self.retention.retained_screen_lines(self.last_applied_seq)?;
+        self.paging.loaded_grid_top_line()?.checked_add(lines)
     }
 
     /// Whether an older-page load or window-release job is currently queued or
@@ -674,24 +688,22 @@ impl ConversationSource {
         let Some(agent_kind) = self.agent_kind else {
             return;
         };
-        self.retention.observe(terminal);
-        if !visible || !in_conversation_view {
-            return;
-        }
-
         let generation = terminal.content_generation();
-        if self.last_submitted_generation == Some(generation) {
+        let needs_tail = visible && in_conversation_view && self.last_submitted_generation != Some(generation);
+        let throttled = self
+            .last_submitted_at
+            .is_some_and(|last_at| now.saturating_duration_since(last_at) < CONVERSATION_MIN_BUILD_INTERVAL);
+        if !needs_tail || throttled {
+            self.retention.observe(terminal, self.next_request_seq);
+            if needs_tail {
+                self.pending_generation = Some(generation);
+            }
             return;
         }
 
-        if let Some(last_at) = self.last_submitted_at
-            && now.saturating_duration_since(last_at) < CONVERSATION_MIN_BUILD_INTERVAL
-        {
-            self.pending_generation = Some(generation);
-            return;
-        }
-
-        let snapshot = extract_grid_snapshot(terminal, &mut self.scroll_tracker);
+        let snapshot = self
+            .retention
+            .snapshot(terminal, generation, self.next_request_seq, &mut self.scroll_tracker);
         self.retention
             .record_min_surviving_hrow(self.scroll_tracker.min_surviving_hrow());
         self.note_screen(snapshot.is_alternate_screen());

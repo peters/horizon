@@ -117,10 +117,12 @@ pub(super) fn history_extent_input(
 /// away panel has no fact from the home that proves or disproves it.
 #[must_use]
 pub(super) fn history_start_for_panel(panel: &Panel, is_remote: bool) -> HistoryStart {
-    if is_remote {
+    if is_remote || panel.conversation().history_start_is_uncertain() {
         HistoryStart::Unknown
     } else if panel.conversation().history_start_is_kept() {
         HistoryStart::Proven
+    } else if let Some(first_new_line) = panel.conversation().first_line_after_screen_clear() {
+        HistoryStart::RetainedScreen { first_new_line }
     } else {
         HistoryStart::RowsDropped
     }
