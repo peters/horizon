@@ -153,6 +153,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   sent files automatically** turns the automatic save off. Horizon never opens
   a saved file without a click. If the row has no **Download**, update Horizon
   on the home and pair the away desktop with **Full access**.
+  For a sent file on an older page, first load that page on the same
+  connection. The home checks the position again when the device requests
+  the file or picture. If the page has expired, load it again. A new
+  connection must load its own pages.
 - **Each away device pairs with the home itself.** The address is the MagicDNS
   name of the home and the port of `horizon home` (`8787` by default). Do not
   give an away device the address of a separate `horizon-hub` service.

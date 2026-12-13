@@ -31,8 +31,10 @@ fn spawn_claude_terminal(dir: &std::path::Path, turns: usize) -> Terminal {
 }
 
 fn spawn_claude_terminal_with_scrollback(dir: &std::path::Path, turns: usize, scrollback_limit: usize) -> Terminal {
-    let payload = claude_turns(1..=turns);
+    spawn_transcript(dir, claude_turns(1..=turns), scrollback_limit)
+}
 
+fn spawn_transcript(dir: &std::path::Path, payload: String, scrollback_limit: usize) -> Terminal {
     Terminal::spawn(TerminalSpawnOptions {
         program: "/bin/sh".into(),
         args: vec!["-c".into(), "stty -echo raw; exec cat".into()],
@@ -567,3 +569,4 @@ fn sync_conversation_history_line_restart_starts_a_new_stream_epoch() {
 }
 
 mod away_growth;
+mod sent_files;

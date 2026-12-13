@@ -1317,6 +1317,11 @@ receiver keeps the extent of the current tail so the view can ask for them.
 The home still decides whether it has older history, including after a
 `/clear`.
 
+A page can hold a file sent before the first subscription. The home keeps
+a bounded list of positions from the pages it prepared for each subscriber.
+This list changes neither the live document nor its revision. Loading a page
+starts no file transfer.
+
 ### 19. Conversation sent-file transfer (`conversation-files-v1`)
 
 `horizon-sync-protocol` defines `CAPABILITY_CONVERSATION_FILES_V1`
@@ -1341,6 +1346,15 @@ whenever `conversation-v1` is enabled and handles inbound requests in
 and `crates/horizon-core/src/sync/conversation/files/`). Each request is checked
 against subscription, `stream_epoch`, active or retained revision, block and
 embed index, and exact membership of `embed.asset` in `doc.agent_sent_files`.
+For a block strictly before the live tail, file and picture requests use
+a retained revision sent to this subscriber with earlier history available.
+A revision that the home built and skipped between sends does not qualify.
+The home requires a matching position from a successful page for that
+subscription and checks
+the loaded agent block, exact asset, kind and sent-file list again. It keeps
+at most `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT` such positions across the
+subscribers of one panel. A missing, changed or evicted position returns
+`NotFound`. A position in the tail never falls through to an older page.
 Opening, canonical-path checking against the shared `panel_file_refuse` list,
 `fstat` regular-file/owner/size verification on the opened handle, and the first
 chunk read (`seq = 0`) run on a bounded `horizon-convo-file` worker thread (at
