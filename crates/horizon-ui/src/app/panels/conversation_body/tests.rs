@@ -119,6 +119,40 @@ fn desktop_conversation_image_cache_tracks_local_node_id_upload_scope() {
     assert_eq!(updated_scope_a.panel_id(), local_id_a);
 }
 
+fn publish_panel_lifecycle(
+    home: &horizon_core::sync::SyncHomeService,
+    home_term: &Terminal,
+    attention: horizon_core::sync::SyncAttention,
+) {
+    use horizon_core::sync::{SyncNodeCatalog, SyncPanelKind, SyncPanelRegistration, SyncWorkspaceSummary};
+
+    let mut reg = SyncPanelRegistration::new(
+        "remote-claude-1",
+        "ws-1",
+        "Agent 1",
+        SyncPanelKind::Claude,
+        Some(home_term.sync_handle()),
+    );
+    reg.summary.attention = attention as i32;
+    home.set_catalog(SyncNodeCatalog {
+        workspaces: vec![SyncWorkspaceSummary {
+            node_id: "home-node".into(),
+            workspace_id: "ws-1".into(),
+            name: "tide-pool".into(),
+            color_idx: 0,
+            position_x: 0.0,
+            position_y: 40.0,
+            layout: 0,
+            sort_order: 0,
+            cwd: String::new(),
+            origin_label: String::new(),
+        }],
+        panels: vec![reg],
+        ..SyncNodeCatalog::default()
+    });
+    home.notify_output();
+}
+
 fn start_home_with_live_claude(
     tmp: &TempDir,
     replay: &[u8],
@@ -128,11 +162,13 @@ fn start_home_with_live_claude(
     Terminal,
 ) {
     use horizon_core::sync::{
-        SyncDeviceRole, SyncHomeConfig, SyncHomeService, SyncNodeCatalog, SyncPanelKind, SyncPanelRegistration,
-        SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
+        SyncAttention, SyncDeviceRole, SyncHomeConfig, SyncHomeService, SyncSubscriber, SyncSubscriberAuth,
+        SyncSubscriberConfig,
     };
 
-    let mut home_cfg = SyncHomeConfig::new(tmp.path().join("home"), "home-node", "Home").with_port(0);
+    let mut home_cfg = SyncHomeConfig::new(tmp.path().join("home"), "home-node", "Home")
+        .with_port(0)
+        .with_tailnet_ips(Vec::new());
     (home_cfg.poll_interval, home_cfg.reconnect_min) = (Duration::from_millis(15), Duration::from_millis(40));
     home_cfg.enable_conversation_sync = true;
     let home = SyncHomeService::start(home_cfg).expect("start home");
@@ -152,29 +188,7 @@ fn start_home_with_live_claude(
         kitty_keyboard: false,
     })
     .expect("spawn home terminal");
-    let reg = SyncPanelRegistration::new(
-        "remote-claude-1",
-        "ws-1",
-        "Agent 1",
-        SyncPanelKind::Claude,
-        Some(home_term.sync_handle()),
-    );
-    home.set_catalog(SyncNodeCatalog {
-        workspaces: vec![SyncWorkspaceSummary {
-            node_id: "home-node".into(),
-            workspace_id: "ws-1".into(),
-            name: "tide-pool".into(),
-            color_idx: 0,
-            position_x: 0.0,
-            position_y: 40.0,
-            layout: 0,
-            sort_order: 0,
-            cwd: String::new(),
-            origin_label: String::new(),
-        }],
-        panels: vec![reg],
-        ..SyncNodeCatalog::default()
-    });
+    publish_panel_lifecycle(&home, &home_term, SyncAttention::Unspecified);
 
     let code = home.create_code(SyncDeviceRole::Full).expect("code");
     let mut s_cfg = SyncSubscriberConfig::new(
@@ -306,6 +320,267 @@ fn render_away_conversation_frame(
     (outcome.expect("rendered"), full)
 }
 
+fn wait_for_live_mirror(ctx: &egui::Context, app: &mut HorizonApp) -> PanelId {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let _ = run_app_frame_with_input(ctx, app, raw_input([1440.0, 960.0], None));
+        if let Some(panel) = app.board.panels.iter().find(|p| app.sync.is_mirror_panel(p.id)) {
+            if app.panel_render_caches.conversation_composers.contains_key(&panel.id)
+                && super::current_conversation_doc(panel, &app.sync, panel.id).is_some()
+            {
+                return panel.id;
+            }
+            app.board.active_workspace = Some(panel.workspace_id);
+            app.board.focus(panel.id);
+        }
+        assert!(Instant::now() < deadline, "the mirror never showed a live document");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn wait_for_mirror_status(app: &HorizonApp, ready: impl Fn(&horizon_core::sync::RemoteConversationStatus) -> bool) {
+    let subscriber = app.sync.subscriber().expect("subscriber");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !subscriber
+        .remote_conversation("home-node", "remote-claude-1")
+        .is_some_and(|s| ready(&s.status))
+    {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the mirrored lifecycle change"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn schedule_mirror_enter(app: &mut HorizonApp, id: PanelId, now: Instant) {
+    use horizon_conversation::{ComposerDraft, DelayedWrite};
+    use horizon_core::PanelAgentState;
+
+    app.delayed_composer_writes.schedule_submit_with_draft(
+        id,
+        PanelAgentState::WaitingForInput,
+        now,
+        DelayedWrite {
+            delay: Duration::from_millis(10),
+            bytes: vec![b'\r'],
+        },
+        Some(ComposerDraft {
+            text: "Keep my draft".into(),
+            attachments: vec![],
+        }),
+    );
+}
+
+#[test]
+fn sync_mirrored_exit_cancels_pending_enter_before_terminal_refresh() {
+    use horizon_conversation::ComposerAction;
+    use horizon_core::sync::{RemoteConversationStatus, SyncAttention, SyncConversationFallbackReason};
+    use horizon_core::{PanelAgentState, SyncMode};
+
+    let tmp = TempDir::new().expect("tmp");
+    let replay = "❯ Check tide\r\n\r\n⏺ The tide is in.\r\n";
+    let (home, sub, term) = start_home_with_live_claude(&tmp, replay.as_bytes());
+    let mut config = fixture_config();
+    config.features.conversation_view = true;
+    let (_temp, ctx, mut app) = test_app_with_config_and_startup(
+        &config,
+        StartupDecision::Ephemeral {
+            runtime_state: Box::new(RuntimeState::default()),
+        },
+    );
+    app.template_config.sync.mode = SyncMode::Away;
+    app.sync
+        .set_test_subscriber_with_fp(sub, app.template_config.sync.fingerprint());
+    let id = wait_for_live_mirror(&ctx, &mut app);
+    let now = Instant::now();
+    assert_eq!(
+        app.live_panel_agent_state(id, now),
+        Some(PanelAgentState::WaitingForInput)
+    );
+    let before = app.sync.test_input_record_count();
+    schedule_mirror_enter(&mut app, id, now);
+
+    // A home can publish the exit before the terminal grid or the next UI frame arrives.
+    publish_panel_lifecycle(&home, &term, SyncAttention::Exited);
+    wait_for_mirror_status(&app, |status| {
+        matches!(
+            status,
+            RemoteConversationStatus::Fallback(SyncConversationFallbackReason::AgentExited)
+        )
+    });
+    assert!(
+        !app.board
+            .panel(id)
+            .and_then(Panel::terminal)
+            .expect("mirror")
+            .child_exited()
+    );
+    app.poll_delayed_composer_writes_at(&ctx, now + Duration::from_millis(20));
+    assert!(!app.delayed_composer_writes.has_pending_for_panel(id));
+    assert_eq!(app.sync.test_input_record_count(), before);
+    assert_eq!(
+        app.panel_render_caches.conversation_composers[&id].draft.text,
+        "Keep my draft"
+    );
+    assert_eq!(app.live_panel_agent_state(id, now), Some(PanelAgentState::Exited));
+
+    // The paint that created a submit can also finish after the remote exit.
+    app.panel_render_caches
+        .conversation_composers
+        .get_mut(&id)
+        .expect("composer")
+        .draft
+        .text
+        .clear();
+    app.execute_composer_actions(
+        &ctx,
+        id,
+        vec![ComposerAction::Submit {
+            text: "Stale action".into(),
+            attachments: vec![],
+        }],
+        PanelAgentState::WaitingForInput,
+    );
+    assert_eq!(app.sync.test_input_record_count(), before);
+    assert!(!app.delayed_composer_writes.has_pending_for_panel(id));
+    assert_eq!(
+        app.panel_render_caches.conversation_composers[&id].draft.text,
+        "Stale action"
+    );
+
+    // A replacement document permits a new action without replaying either cancelled write.
+    publish_panel_lifecycle(&home, &term, SyncAttention::Idle);
+    wait_for_mirror_status(&app, |status| matches!(status, RemoteConversationStatus::Document(_)));
+    assert_eq!(
+        app.live_panel_agent_state(id, now),
+        Some(PanelAgentState::WaitingForInput)
+    );
+    app.poll_delayed_composer_writes_at(&ctx, now + Duration::from_secs(1));
+    assert_eq!(app.sync.test_input_record_count(), before);
+    app.execute_composer_actions(
+        &ctx,
+        id,
+        vec![ComposerAction::Submit {
+            text: "Fresh reply".into(),
+            attachments: vec![],
+        }],
+        PanelAgentState::WaitingForInput,
+    );
+    assert_eq!(app.sync.test_input_record_count(), before + 1);
+    assert!(app.delayed_composer_writes.has_pending_for_panel(id));
+
+    // The terminal can remain live while the mirror is waiting for its next document.
+    app.sync
+        .subscriber()
+        .expect("subscriber")
+        .set_conversation_subscriptions(Vec::new());
+    let due = Instant::now() + Duration::from_secs(1);
+    assert_eq!(app.live_panel_agent_state(id, due), Some(PanelAgentState::Starting));
+    app.poll_delayed_composer_writes_at(&ctx, due);
+    assert!(!app.delayed_composer_writes.has_pending_for_panel(id));
+    assert_eq!(app.sync.test_input_record_count(), before + 1);
+}
+
+#[test]
+fn away_ended_draft_keeps_text_focus_without_enabling_agent_actions() {
+    use egui::{Event, Key, Modifiers};
+    use horizon_core::{ConversationFallback, PanelAgentState};
+
+    use super::{FallbackComposer, FallbackComposerInput, show_fallback_composer};
+    use crate::conversation_composer::ComposerWidgetState;
+
+    let (terminal, _handle) = Terminal::spawn_synced_mirror(30, 120, 1000);
+    let mut panel = Panel::from_content(
+        PanelId(10_002),
+        horizon_core::WorkspaceId(1),
+        PanelKind::Claude,
+        PanelContent::Terminal(terminal),
+    );
+    let ctx = egui::Context::default();
+    let mut composer = ComposerWidgetState::new();
+    let mut image_caches = std::collections::HashMap::new();
+    let image_worker = horizon_core::conversation_assets::ConversationImageWorker::new();
+    let repaint_hook: horizon_core::RepaintHook = std::sync::Arc::new(|| {});
+    let mut render = |composer: &mut ComposerWidgetState, reason, events| {
+        let mut input = raw_input([640.0, 480.0], None);
+        input.events = events;
+        let mut full = ctx.run_ui(input, |ui| {
+            let frame = show_fallback_composer(
+                ui,
+                &mut panel,
+                composer,
+                &mut FallbackComposerInput {
+                    is_focused: true,
+                    interactive: true,
+                    pointer_interactive: true,
+                    remote_fallback: Some(reason),
+                    file_drop_hovered: false,
+                    model_catalog: None,
+                    model_in_use: None,
+                    model_change: None,
+                    model_read_only: false,
+                    composer_image_caches: &mut image_caches,
+                    image_worker: &image_worker,
+                    repaint_hook: &repaint_hook,
+                    frame_index: 1,
+                },
+            );
+            let FallbackComposer::Docked(frame) = frame else {
+                panic!("the draft should stay docked");
+            };
+            assert!(frame.composer_holds_keys);
+            assert_eq!(frame.composer_actions, []);
+            if reason == ConversationFallback::AgentExited {
+                assert_eq!(frame.agent_state, PanelAgentState::Exited);
+            } else {
+                assert_eq!(frame.agent_state, PanelAgentState::Starting);
+            }
+        });
+        full.textures_delta.clear();
+        let texts = drawn_texts(&full);
+        assert!(texts.iter().any(|text| text.text.contains("Your draft is kept.")));
+        assert_eq!(
+            texts.iter().filter(|text| text.text == "This agent ended.").count(),
+            usize::from(reason == ConversationFallback::AgentExited)
+        );
+    };
+
+    composer.draft.text = "before".into();
+    composer.request_focus();
+    render(&mut composer, ConversationFallback::NotBuiltYet, vec![]);
+    composer.draft.text.clear();
+    let ended = ConversationFallback::AgentExited;
+    render(&mut composer, ended, vec![Event::Text("a".into())]);
+    assert_eq!(composer.draft.text, "a", "the first key in the exit frame stays local");
+    render(&mut composer, ended, vec![Event::Paste("b".into())]);
+    let press = |key, modifiers| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    render(&mut composer, ended, vec![press(Key::Enter, Modifiers::NONE)]);
+    assert_eq!(composer.draft.text, "ab", "Enter must not submit or clear the draft");
+    assert!(composer.has_focus(&ctx));
+    render(&mut composer, ended, vec![press(Key::Escape, Modifiers::CTRL)]);
+    assert!(!composer.has_focus(&ctx), "a deliberate release gives up the keyboard");
+    composer.hide_in_fallback(&ctx);
+    assert!(composer.reopen_in_fallback());
+    render(&mut composer, ended, vec![]);
+    assert_eq!(composer.draft.text, "ab");
+    assert!(composer.has_focus(&ctx));
+
+    // The home can replace the exit with Unavailable before it has a new live document.
+    let waiting = ConversationFallback::NotBuiltYet;
+    render(&mut composer, waiting, vec![Event::Paste("c".into())]);
+    render(&mut composer, waiting, vec![press(Key::Enter, Modifiers::NONE)]);
+    assert_eq!(composer.draft.text, "abc");
+    composer.draft.text.clear();
+    render(&mut composer, ended, vec![]);
+}
+
 #[test]
 fn away_panel_with_remote_conversation_document_is_live_not_ended() {
     use horizon_core::PanelAgentState;
@@ -321,7 +596,7 @@ fn away_panel_with_remote_conversation_document_is_live_not_ended() {
                 "live away panel with remote conversation document must not report Exited"
             );
         }
-        super::ConversationBodyOutcome::Fallback => {
+        super::ConversationBodyOutcome::Fallback(_) => {
             panic!("expected remote conversation document to render, got Fallback");
         }
     }
@@ -348,7 +623,7 @@ fn away_panel_with_remote_conversation_renders_live_and_lane_row_together() {
                 "live away panel with trailing lane row must report WaitingForInput, not Exited"
             );
         }
-        super::ConversationBodyOutcome::Fallback => {
+        super::ConversationBodyOutcome::Fallback(_) => {
             panic!("expected remote conversation document to render, got Fallback");
         }
     }

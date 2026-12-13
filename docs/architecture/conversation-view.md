@@ -1462,6 +1462,21 @@ the status line.
 - The limits of the terminal mirror apply: a bounded message size, a bounded
   rate and bounded text lengths. The sync contract gets a requirement for each
   new rule.
+- A confirmed exit at home (`ConversationFallbackReason::AgentExited`)
+  leaves the transcript in **Terminal** (`CONV-140`). With **Conversation**
+  selected, both tab tooltips explain the change, **Terminal** shows
+  `· Ended` and one quiet line below the transcript reads
+  `This agent ended.` The draft rule in `CONV-102` still applies. The
+  docked field accepts local text edits outside the agent key handler.
+  The `Exited` row of the write table still applies. Ctrl+Escape releases
+  focus and the terminal receives no key in that frame. Selecting
+  **Terminal** hides the automatic notice. A missing document,
+  `Unavailable` and elapsed time alone cannot establish an exit.
+  The kept field remains local during `NotBuiltYet` as well. A home can
+  send either state after paint, before the next terminal update. Check
+  the latest conversation snapshot for both an immediate action and a
+  pending Enter. Cancel stale writes and preserve the draft. A new live
+  document restores normal input without replaying either write.
 - The conversation stream cannot show a permission card. When the home
   reports an open prompt (`SYNC-165`), the panel shows the prompt in
   **Terminal**. A notice explains why the panel changed views (`CONV-131`).
@@ -1965,9 +1980,10 @@ by the reader's live `AgentInputField` observation
 | `Exited` | Refused (`AgentExited`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AgentExited`) |
 | `AlternateScreen` | Refused (`AlternateScreenActive`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AlternateScreenActive`) |
 
-A panel without a conversation document shows Terminal view rather than the
-composer; `Starting` is the total-function composer state for the short window
-where a document exists without a running process (`AgentProcessLife::NotStarted`).
+A panel without a conversation document shows Terminal view. A kept draft
+can still occupy the field below it (`CONV-102`). The `Starting` state covers
+the short window where a document exists before the process starts
+(`AgentProcessLife::NotStarted`).
 
 #### Composer key consumption and draft-change rules
 
@@ -2661,6 +2677,10 @@ In `sync_away_page_up_after_an_update_during_paint_loads_older_history`,
 a new revision arrives before the view finishes a frame. The next `PageUp`
 must continue toward older history without a restore. Use `CV-96` and
 `CV-116` for the checks in a real window.
+
+For `CONV-140`, run [CV-145](../testing/procedures/conversation-view.md#67-away-devices)
+on an isolated desktop. Check a confirmed exit beside a live panel,
+an editable draft and an explicit choice of **Terminal**.
 
 For `CONV-131`, run [CV-136](../testing/procedures/conversation-view.md#67-away-devices)
 on an isolated desktop. An open prompt selects **Terminal** until the

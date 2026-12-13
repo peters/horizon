@@ -729,6 +729,17 @@ until validated.
   wrap in bracketed paste when the terminal has `BRACKETED_PASTE` enabled, and
   schedule `\r` on `DelayedTerminalWrites` after `PROMPT_SUBMIT_ENTER_DELAY`.
   Pending delayed writes are cancelled when the panel closes or restarts.
+- **Kept draft after a mirrored exit (CONV-140).** The home supplies an
+  untrusted fallback reason. Only `AgentExited` selects the fixed exit
+  notice. The docked field still takes local text, including a key in the
+  frame of the switch. The composer cannot submit, send a command, change
+  models or stage files in this state. A kept field that holds focus
+  continues to consume the frame's keyboard events before the terminal.
+  Recheck the latest conversation state at dispatch and before a delayed
+  Enter. An exit or a wait for a new document can precede the terminal
+  update. In either state, refuse the write and keep the draft. A new
+  document cannot replay a cancelled action. The notice grants no
+  terminal input rights.
 - **Untrusted file names and bounded attachments.** File paths from drops or
   the file picker have control characters stripped and shell-significant paths
   single-quoted by `format_attachment_ref`. At most 10 files of at most 20 MiB

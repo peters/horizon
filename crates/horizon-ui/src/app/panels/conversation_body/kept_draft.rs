@@ -10,11 +10,10 @@ use egui::{Align2, FontId, Rect, Ui, pos2};
 use horizon_conversation::{ComposerAction, ComposerAttachment};
 use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::conversation_assets::ConversationImageWorker;
-use horizon_core::sync::{
-    RemoteConversationStatus, SyncAgentModelCatalog, SyncConversationFallbackReason, SyncSubscriber,
-};
+use horizon_core::sync::SyncAgentModelCatalog;
 use horizon_core::{
-    AgentProcessLife, ModelChangeState, Panel, PanelAgentState, PanelId, RepaintHook, derive_agent_state_with_status,
+    AgentProcessLife, ConversationFallback, ModelChangeState, Panel, PanelAgentState, PanelId, RepaintHook,
+    derive_agent_state_with_status,
 };
 
 use super::composer::{
@@ -62,7 +61,7 @@ pub(in crate::app::panels) struct FallbackComposerInput<'a> {
     pub(in crate::app::panels) is_focused: bool,
     pub(in crate::app::panels) interactive: bool,
     pub(in crate::app::panels) pointer_interactive: bool,
-    pub(in crate::app::panels) remote_sync: Option<(&'a SyncSubscriber, &'a str, &'a str)>,
+    pub(in crate::app::panels) remote_fallback: Option<ConversationFallback>,
     pub(in crate::app::panels) file_drop_hovered: bool,
     pub(in crate::app::panels) model_catalog: Option<&'a SyncAgentModelCatalog>,
     pub(in crate::app::panels) model_in_use: Option<&'a AgentModelInUse>,
@@ -107,35 +106,50 @@ pub(in crate::app::panels) fn show_fallback_composer(
     show_docked_composer(ui, panel, composer, input, composer_active)
 }
 
-/// The agent state of a panel in fallback. No document exists, so only the
-/// process and the alternate screen decide it.
-fn fallback_agent_state(panel: &Panel, remote_sync: Option<(&SyncSubscriber, &str, &str)>) -> PanelAgentState {
-    let (process_life, alternate_screen) =
-        match remote_sync.filter(|(subscriber, _, _)| subscriber.hub_supports_conversation()) {
-            Some((subscriber, node_id, remote_panel_id)) => (
-                AgentProcessLife::Alive,
-                subscriber
-                    .remote_conversation(node_id, remote_panel_id)
-                    .is_some_and(|snapshot| {
-                        matches!(
-                            snapshot.status,
-                            RemoteConversationStatus::Fallback(SyncConversationFallbackReason::AlternateScreen)
-                        )
-                    }),
-            ),
-            None => panel_process_life_and_alt_screen(panel, false, true),
-        };
+/// The home can report an exit or a wait before the terminal grid changes.
+fn fallback_agent_state(panel: &Panel, remote: Option<ConversationFallback>) -> PanelAgentState {
+    if let Some(state) = super::inactive_mirror_state(remote) {
+        return state;
+    }
+    let (process_life, alternate_screen) = match remote {
+        Some(reason) => (AgentProcessLife::Alive, reason == ConversationFallback::AlternateScreen),
+        None => panel_process_life_and_alt_screen(panel, false, true),
+    };
     derive_agent_state_with_status(None, process_life, alternate_screen, panel.agent_status())
 }
 
-fn paint_kept_draft_notice(ui: &Ui, body_rect: Rect, left: f32, notice_top: f32) {
+fn paint_notice(ui: &Ui, body_rect: Rect, left: f32, notice_top: f32, text: &str) {
     ui.painter().with_clip_rect(body_rect).text(
         pos2(left, notice_top + NOTICE_HEIGHT * 0.5),
         Align2::LEFT_CENTER,
-        KEPT_DRAFT_NOTICE,
+        text,
         FontId::proportional(NOTICE_FONT_SIZE),
         theme::FG_DIM(),
     );
+}
+
+impl FallbackComposerInput<'_> {
+    fn terminal_rect(&self, mut available: Rect) -> Rect {
+        if self.remote_fallback == Some(ConversationFallback::AgentExited) && available.height() >= NOTICE_HEIGHT {
+            available.max.y -= NOTICE_HEIGHT;
+        }
+        available
+    }
+
+    /// Keep the notice outside the terminal's paint and hit areas.
+    pub(in crate::app::panels) fn show_ended_notice(&self, ui: &Ui, available: Rect, left: f32) -> Rect {
+        let terminal = self.terminal_rect(available);
+        if terminal.bottom() < available.bottom() {
+            paint_notice(
+                ui,
+                available,
+                left,
+                terminal.bottom(),
+                PanelAgentState::Exited.composer_placeholder(),
+            );
+        }
+        terminal
+    }
 }
 
 struct ComposerDockState<'a> {
@@ -205,7 +219,7 @@ fn show_docked_composer(
     input: &mut FallbackComposerInput<'_>,
     composer_active: bool,
 ) -> FallbackComposer {
-    let agent_state = fallback_agent_state(panel, input.remote_sync);
+    let agent_state = fallback_agent_state(panel, input.remote_fallback);
     let composer_enabled = agent_state.is_live();
     let id_salt = format!("panel_{}", panel.id.0);
     let plan = plan_dock(
@@ -220,7 +234,7 @@ fn show_docked_composer(
         },
     );
 
-    if input.pointer_interactive && primary_press_inside(ui, plan.terminal_rect) {
+    if input.pointer_interactive && primary_press_inside(ui, input.terminal_rect(plan.terminal_rect)) {
         // A click into the terminal moves the keyboard there. The draft stays.
         composer.hide_in_fallback(ui.ctx());
         return FallbackComposer::Plain;
@@ -231,8 +245,15 @@ fn show_docked_composer(
         composer.request_focus();
     }
 
+    let terminal_rect = input.show_ended_notice(ui, plan.terminal_rect, plan.composer_inner_x_min);
     if plan.composer_outer_rect.min.y - plan.notice_top >= NOTICE_HEIGHT {
-        paint_kept_draft_notice(ui, plan.body_rect, plan.composer_inner_x_min, plan.notice_top);
+        paint_notice(
+            ui,
+            plan.body_rect,
+            plan.composer_inner_x_min,
+            plan.notice_top,
+            KEPT_DRAFT_NOTICE,
+        );
     }
 
     let attachment_thumbs = resolve_composer_attachment_thumbs(
@@ -255,6 +276,7 @@ fn show_docked_composer(
             agent_state,
             composer_active,
             composer_enabled,
+            remote_fallback: input.remote_fallback,
             model_catalog: input.model_catalog,
             model_in_use: input.model_in_use,
             model_change: input.model_change,
@@ -283,9 +305,13 @@ fn show_docked_composer(
     // draft, and the draft keeps the composer.
     composer.set_docked_in_fallback(!sent);
     let composer_holds_keys = composer_active
-        && (output.has_focus || output.model_picker_active || clicked_composer || composer_wanted_focus);
+        && (output.has_focus
+            || output.focus_released
+            || output.model_picker_active
+            || clicked_composer
+            || composer_wanted_focus);
     FallbackComposer::Docked(DockedComposerFrame {
-        terminal_rect: plan.terminal_rect,
+        terminal_rect,
         composer_holds_keys,
         clicked: input.pointer_interactive && primary_press_inside(ui, plan.body_rect),
         composer_actions: output.actions,

@@ -214,48 +214,50 @@ fn show_conversation_or_fallback_body(
         body_context.conversation_pty_policy,
         terminal_keyboard_context(&mut body_context),
     );
-    if let ConversationBodyOutcome::Rendered {
-        clicked,
-        mut composer_actions,
-        sent_file_actions,
-        auto_save_candidates,
-        preview_attachment,
-        agent_state,
-    } = outcome
-    {
-        if let Some(scroll_state) = body_context.terminal_scroll_state {
-            scroll_state.note_non_terminal_view();
-        }
-        let reader = conv.local_question_reader.filter(|_| {
-            is_focused
-                && pointer_interactive
-                && !conv.model_read_only
-                && !conv.model_change.as_ref().is_some_and(ModelChangeState::is_pending)
-                && agent_state == PanelAgentState::QuestionOpen(horizon_conversation::QuestionCardForm::Queued)
-        });
-        conv.composer.check_local_question_click(
-            ui.ctx(),
-            panel,
-            conv.frame_index,
-            crate::terminal_widget::stop_guard_now(ui.ctx()),
-            reader,
-            &mut composer_actions,
-        );
-        if !composer_actions.is_empty()
-            || !sent_file_actions.is_empty()
-            || !auto_save_candidates.is_empty()
-            || preview_attachment.is_some()
-        {
-            *conv.pending_actions = Some(PendingComposerFrameActions {
-                actions: composer_actions,
-                sent_file_actions,
-                auto_save_candidates,
-                preview_attachment,
-                agent_state,
+    let remote_fallback = match outcome {
+        ConversationBodyOutcome::Fallback(reason) => reason,
+        ConversationBodyOutcome::Rendered {
+            clicked,
+            mut composer_actions,
+            sent_file_actions,
+            auto_save_candidates,
+            preview_attachment,
+            agent_state,
+        } => {
+            if let Some(scroll_state) = body_context.terminal_scroll_state {
+                scroll_state.note_non_terminal_view();
+            }
+            let reader = conv.local_question_reader.filter(|_| {
+                is_focused
+                    && pointer_interactive
+                    && !conv.model_read_only
+                    && !conv.model_change.as_ref().is_some_and(ModelChangeState::is_pending)
+                    && agent_state == PanelAgentState::QuestionOpen(horizon_conversation::QuestionCardForm::Queued)
             });
+            conv.composer.check_local_question_click(
+                ui.ctx(),
+                panel,
+                conv.frame_index,
+                crate::terminal_widget::stop_guard_now(ui.ctx()),
+                reader,
+                &mut composer_actions,
+            );
+            if !composer_actions.is_empty()
+                || !sent_file_actions.is_empty()
+                || !auto_save_candidates.is_empty()
+                || preview_attachment.is_some()
+            {
+                *conv.pending_actions = Some(PendingComposerFrameActions {
+                    actions: composer_actions,
+                    sent_file_actions,
+                    auto_save_candidates,
+                    preview_attachment,
+                    agent_state,
+                });
+            }
+            return clicked;
         }
-        return clicked;
-    }
+    };
     show_fallback_body(
         ui,
         panel,
@@ -264,7 +266,7 @@ fn show_conversation_or_fallback_body(
             is_focused,
             interactive,
             pointer_interactive,
-            remote_sync: conv.remote_sync,
+            remote_fallback,
             file_drop_hovered: conv.file_drop_hovered,
             model_catalog: conv.model_catalog.as_ref(),
             model_in_use: conv.model_in_use.as_ref(),
@@ -291,13 +293,19 @@ fn show_fallback_body(
     mut body_context: PanelBodyContext<'_>,
 ) -> bool {
     let (is_focused, interactive) = (input.is_focused, input.interactive);
-    match show_fallback_composer(ui, panel, composer, &mut input) {
-        FallbackComposer::Plain => show_terminal_body(ui, panel, is_focused, interactive, false, body_context),
-        FallbackComposer::Released => {
-            // The composer held the keyboard when this frame started. No key
-            // of this frame may reach the agent.
-            body_context.keyboard_events = &[];
-            show_terminal_body(ui, panel, is_focused, interactive, false, body_context)
+    let fallback = show_fallback_composer(ui, panel, composer, &mut input);
+    let (terminal_rect, composer_holds_keys, clicked) = match fallback {
+        FallbackComposer::Plain | FallbackComposer::Released => {
+            if matches!(fallback, FallbackComposer::Released) {
+                // A key from the frame that released the composer must never reach the terminal.
+                body_context.keyboard_events = &[];
+            }
+            let available = ui.available_rect_before_wrap();
+            let terminal_rect = input.show_ended_notice(ui, available, available.left() + 8.0);
+            if terminal_rect == available {
+                return show_terminal_body(ui, panel, is_focused, interactive, false, body_context);
+            }
+            (terminal_rect, false, false)
         }
         FallbackComposer::Docked(DockedComposerFrame {
             terminal_rect,
@@ -316,23 +324,24 @@ fn show_fallback_body(
                     agent_state,
                 });
             }
-            if composer_holds_keys {
-                body_context.keyboard_events = &[];
-            }
-            let terminal_clicked = ui
-                .scope_builder(
-                    UiBuilder::new()
-                        .max_rect(terminal_rect)
-                        .layout(Layout::top_down(Align::Min)),
-                    |ui| {
-                        ui.set_clip_rect(ui.clip_rect().intersect(terminal_rect));
-                        show_terminal_body(ui, panel, is_focused, interactive, composer_holds_keys, body_context)
-                    },
-                )
-                .inner;
-            clicked || terminal_clicked
+            (terminal_rect, composer_holds_keys, clicked)
         }
+    };
+    if composer_holds_keys {
+        body_context.keyboard_events = &[];
     }
+    let terminal_clicked = ui
+        .scope_builder(
+            UiBuilder::new()
+                .max_rect(terminal_rect)
+                .layout(Layout::top_down(Align::Min)),
+            |ui| {
+                ui.set_clip_rect(ui.clip_rect().intersect(terminal_rect));
+                show_terminal_body(ui, panel, is_focused, interactive, composer_holds_keys, body_context)
+            },
+        )
+        .inner;
+    clicked || terminal_clicked
 }
 
 fn show_terminal_body(

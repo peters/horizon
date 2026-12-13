@@ -1716,6 +1716,31 @@ board for the run before and the run after.
   blocks.
 - **CV-62** Connect an away device of the last release. Result: it shows the
   terminal mirror as before.
+- **CV-145** Check a confirmed exit on the away desktop (`CONV-140`).
+  Use the same candidate for a headless home and an isolated away desktop.
+  Pair the desktop with a home running two synthetic agent programs.
+  Use **Full access**.
+  1. Start both in **Conversation**. Confirm that each shows its transcript
+     and a live composer. End one program normally at home. Keep its panel
+     open. On the away desktop, only that panel highlights **Terminal**
+     with the label `· Ended`. The transcript stays above a single
+     `This agent ended.` line. Hover over each tab for the explanation.
+  2. Wait at least 30 seconds. The panel still says **Ended** without a
+     spinner or **Starting…**. The second panel still accepts a draft.
+     End its program and check the same label and line on both panels.
+  3. Repeat with a draft in the first panel. Type more text after exit and
+     press Enter. The field keeps the full draft and sends no input. Choose
+     **Terminal** explicitly, then **Conversation**. The automatic notice
+     and draft disappear in **Terminal** and return in **Conversation**.
+  4. Choose **Terminal** before a fresh exit. Send one key to the live
+     fixture and verify that it receives the input. After exit the panel
+     stays in that view without an automatic notice until you choose
+     **Conversation**.
+  5. Run `sync_mirrored_exit_cancels_pending_enter_before_terminal_refresh`.
+     It holds the terminal frame still while the home reports exit. Check
+     cancellation of a pending Enter and a stale send, recovery on a new
+     document and cancellation during a wait for another document.
+     Use CV-85 for the separate restart and startup checks.
 - **CV-63** Send three lines from the composer of the away device. Result: the
   agent gets the same paste as in `CV-31`.
 - **CV-136** Use a headless home and an away device with **Full access** on

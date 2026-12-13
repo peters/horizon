@@ -22,12 +22,13 @@ use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::sync::{RemoteConversationStatus, SyncAgentModelCatalog, SyncSubscriber};
 use horizon_core::{
-    AgentProcessLife, ConversationFindWorker, ConversationWorker, ModelChangeState, ModelSwitchComposerGate, Panel,
-    PanelAgentState, PanelId, RepaintHook, active_permission, active_question, active_status_text,
-    derive_agent_state_with_status,
+    AgentProcessLife, ConversationFallback, ConversationFindWorker, ConversationWorker, ModelChangeState,
+    ModelSwitchComposerGate, Panel, PanelAgentState, PanelId, RepaintHook, active_permission, active_question,
+    active_status_text, derive_agent_state_with_status,
 };
 
 use super::super::HorizonApp;
+use super::super::panel_chrome::view_toggle::remote_fallback;
 use super::super::sync::SyncController;
 use super::super::sync::file_download::{
     AutoSaveCandidate, ConversationFileDownloads, PendingSentFileAction, mirrored_sent_files_supported,
@@ -61,26 +62,43 @@ pub(super) use input::primary_press_inside as primary_press_inside_rect;
 use input::{filter_terminal_nav_key_events, handle_conversation_actions, primary_press_inside};
 pub(super) use kept_draft::{DockedComposerFrame, FallbackComposer, FallbackComposerInput, show_fallback_composer};
 
-/// Return the live conversation document for `panel_id`, reading the synced
-/// remote document for an away panel and the local `ConversationSource`
-/// otherwise.
+/// The document and the home state that can veto a write must come from one snapshot.
+pub(in crate::app) struct ConversationInput {
+    pub(in crate::app) document: Option<Arc<ConversationDocument>>,
+    pub(in crate::app) inactive: Option<PanelAgentState>,
+}
+
+pub(in crate::app) fn current_conversation_input(
+    panel: &Panel,
+    sync: &SyncController,
+    panel_id: PanelId,
+) -> ConversationInput {
+    if let Some((node_id, remote_panel_id)) = sync.remote_panel_key(panel_id)
+        && let Some(sub) = sync.subscriber()
+        && sub.hub_supports_conversation()
+    {
+        let snapshot = sub.remote_conversation(&node_id, &remote_panel_id);
+        let fallback = remote_fallback(snapshot.as_ref());
+        return ConversationInput {
+            document: snapshot.and_then(|snap| match snap.status {
+                RemoteConversationStatus::Document(doc) => Some(doc),
+                RemoteConversationStatus::Fallback(_) | RemoteConversationStatus::Loading => None,
+            }),
+            inactive: inactive_mirror_state(fallback),
+        };
+    }
+    ConversationInput {
+        document: panel.conversation().current(),
+        inactive: None,
+    }
+}
+
 pub(in crate::app) fn current_conversation_doc(
     panel: &Panel,
     sync: &SyncController,
     panel_id: PanelId,
 ) -> Option<Arc<ConversationDocument>> {
-    if let Some((node_id, remote_panel_id)) = sync.remote_panel_key(panel_id)
-        && let Some(sub) = sync.subscriber()
-        && sub.hub_supports_conversation()
-    {
-        return sub
-            .remote_conversation(&node_id, &remote_panel_id)
-            .and_then(|snap| match snap.status {
-                RemoteConversationStatus::Document(doc) => Some(doc),
-                RemoteConversationStatus::Fallback(_) | RemoteConversationStatus::Loading => None,
-            });
-    }
-    panel.conversation().current()
+    current_conversation_input(panel, sync, panel_id).document
 }
 
 pub(in crate::app) fn queued_questions_are_current(
@@ -141,6 +159,15 @@ fn panel_process_life_and_alt_screen(
     )
 }
 
+/// A mirror's terminal grid can lag the conversation stream during an exit or restart.
+fn inactive_mirror_state(remote: Option<ConversationFallback>) -> Option<PanelAgentState> {
+    match remote {
+        Some(ConversationFallback::AgentExited) => Some(PanelAgentState::Exited),
+        Some(ConversationFallback::NotBuiltYet) => Some(PanelAgentState::Starting),
+        _ => None,
+    }
+}
+
 /// Derive the live effective [`PanelAgentState`] for `panel_id` at `now`,
 /// using the synced remote document for away panels and the local source for
 /// local panels.
@@ -153,7 +180,11 @@ pub(in crate::app) fn live_panel_agent_state_from_board(
     let panel = board.panel(panel_id)?;
     let remote_conversation_active = sync.remote_panel_key(panel_id).is_some()
         && sync.subscriber().is_some_and(SyncSubscriber::hub_supports_conversation);
-    let current_doc = current_conversation_doc(panel, sync, panel_id);
+    let input = current_conversation_input(panel, sync, panel_id);
+    if let Some(state) = input.inactive {
+        return Some(state);
+    }
+    let current_doc = input.document;
     let (process_life, alternate_screen) =
         panel_process_life_and_alt_screen(panel, remote_conversation_active && current_doc.is_some(), true);
     let raw_state = derive_agent_state_with_status(
@@ -208,7 +239,7 @@ impl HorizonApp {
 pub(super) enum ConversationBodyOutcome {
     /// No active conversation document is available; render the terminal body
     /// and let [`show_fallback_composer`] decide what the composer does.
-    Fallback,
+    Fallback(Option<ConversationFallback>),
     /// The conversation view and composer rendered.
     Rendered {
         clicked: bool,
@@ -327,8 +358,10 @@ pub(super) fn show_conversation_body(
     else {
         // The open form can switch an away panel to the terminal fallback.
         composer.set_question_block(None, 0);
-        // The caller decides what the composer does during a fallback.
-        return ConversationBodyOutcome::Fallback;
+        // Carry the state used for this frame instead of reading the subscriber again for the draft.
+        let remote = remote_conversation_active
+            .then(|| remote_fallback(remote_snap.as_ref()).unwrap_or(ConversationFallback::NotBuiltYet));
+        return ConversationBodyOutcome::Fallback(remote);
     };
     composer.leave_fallback();
 
@@ -650,6 +683,7 @@ pub(super) fn show_conversation_body(
             agent_state,
             composer_active,
             composer_enabled,
+            remote_fallback: None,
             model_catalog,
             model_in_use,
             model_change,

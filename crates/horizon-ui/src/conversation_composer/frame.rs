@@ -132,7 +132,7 @@ pub(super) fn finalize_composer_frame(
     if enabled && props.active && output.has_focus && !output.model_picker_active && !state.card_owned_body {
         collect_clipboard_image_pastes(ui, state, props, &mut output.actions);
     }
-    if enabled && output.has_focus && !state.model_picker.is_open() {
+    if (enabled || props.editing_local_draft()) && output.has_focus && !state.model_picker.is_open() {
         let focus_lock_ready = ui.memory(|mem| mem.had_focus_last_frame(text_edit_id));
         lock_composer_focus(ui, text_edit_id);
         if !focus_lock_ready {
@@ -375,13 +375,20 @@ pub(super) fn show_composer_frame(
             }
         }
 
-        let field_interactive = enabled && !state.model_picker.is_open();
+        let draft_only = props.editing_local_draft();
+        let field_enabled = enabled || draft_only;
+        let field_interactive = field_enabled && !state.model_picker.is_open();
         let field_result = show_multiline_field(
             ui,
             state,
             text_edit_id,
-            placeholder,
-            enabled,
+            // The end notice stays under the transcript even after the person clears the field.
+            if draft_only && props.process_life == horizon_core::AgentProcessLife::Ended {
+                ""
+            } else {
+                placeholder
+            },
+            field_enabled,
             field_interactive,
             frame_layout,
         );
@@ -619,6 +626,13 @@ pub(super) fn dispatch_composer_frame_keys(
         }
     } else {
         state.ime_composing = false;
+        if was_focused
+            && props.editing_local_draft()
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Escape))
+        {
+            state.release_focus(ui.ctx());
+            output.focus_released = true;
+        }
     }
 }
 
