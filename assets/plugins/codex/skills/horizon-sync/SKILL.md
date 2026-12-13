@@ -75,6 +75,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   or a separate line to the left of the item text ends that list
   before the next indented group. A checked box under an item stays
   checked. A wrapped row stays in its item.
+- **Stop before a reply.** In Claude Code, a stop notice directly below
+  the submitted request can look like a tool result. On a current home,
+  **Conversation** keeps the request once and **Terminal** keeps the
+  original notice. An older home can still show an unnamed tool call.
 - **A short conversation on the away device.** Scroll up to load older
   messages. If the full conversation fits, the first message stays visible.
   With focus on the messages, press **Ctrl+End** to go back to live.

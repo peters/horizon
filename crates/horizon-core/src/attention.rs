@@ -495,7 +495,8 @@ impl Panel {
                 if observation.settled && !observation.terminal_working && !observation.title_working =>
             {
                 match marker.kind {
-                    InterruptMarkerKind::ToolInterrupted
+                    InterruptMarkerKind::PromptInterrupted
+                    | InterruptMarkerKind::ToolInterrupted
                     | InterruptMarkerKind::StreamInterrupted
                     | InterruptMarkerKind::QuestionDeclined => true,
                 }

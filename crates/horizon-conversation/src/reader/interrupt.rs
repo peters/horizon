@@ -6,15 +6,17 @@
 //! fenced code block. Plain words in agent prose never match.
 
 use crate::model::AgentKind;
-use crate::reader::claude::history::{all_visible_runs_match, is_muted_fg, run_at_byte};
+use crate::reader::claude::history::{
+    all_visible_runs_match, is_muted_fg, is_proved_claude_person_prompt_line, run_at_byte,
+};
 use crate::reader::claude::{drop_input_box_end, parse_result_hook};
 use crate::reader::common::{parse_tool_call, trim_right, trim_spaces, update_fence};
-use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines};
+use crate::reader::input::{CellAttributes, ReaderLimits, TerminalColor, TerminalLine, TerminalLines};
 use crate::reader::layout::collapsed_tool;
 use crate::reader::wrap::compute_wrap_info;
 
 const MAX_WRAPPED_CONTINUATIONS: usize = 3;
-const MAX_TOOL_CONTEXT_LOOKBACK: usize = 24;
+const MAX_CONTEXT_LOOKBACK: usize = 24;
 const MAX_DECLINED_SUMMARY_LINES: usize = 24;
 const MAX_AGENT_NAME_CHARS: usize = 32;
 
@@ -32,6 +34,8 @@ const DECLINED_QUESTION_HEADERS: [&str; 2] = [
 /// is represented by `Option::None` and never clears a hooked `Working` turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InterruptMarkerKind {
+    /// Claude Code stopped a submitted request before any reply or tool.
+    PromptInterrupted,
     /// A result-hook interrupt row (`  ⎿  Interrupted · What should <agent> do instead?`)
     /// at the tail of the conversation body under a tool call, outside any
     /// fenced code block.
@@ -75,10 +79,17 @@ pub fn extract_interrupt_marker(kind: AgentKind, input: &TerminalLines) -> Optio
     }
 
     let wrap = compute_wrap_info(&plain_slice, terminal_slice, body_end, None, false);
-    let in_fence = fence_flags(&plain_slice[..body_end], &wrap);
     let last_idx = (0..body_end).rev().find(|&idx| !plain_slice[idx].is_empty())?;
+    let prompt_stop = kind == AgentKind::Claude && is_prompt_interrupt(terminal_slice, last_idx);
+    let in_fence = fence_flags(&plain_slice[..body_end], &wrap, prompt_stop);
     if in_fence[last_idx] {
         return None;
+    }
+    if prompt_stop {
+        return Some(InterruptMarker {
+            kind: InterruptMarkerKind::PromptInterrupted,
+            line_id: window_base.saturating_add(last_idx as u64),
+        });
     }
 
     match_tool_interrupted(&plain_slice, terminal_slice, &in_fence, last_idx, window_base)
@@ -86,11 +97,20 @@ pub fn extract_interrupt_marker(kind: AgentKind, input: &TerminalLines) -> Optio
         .or_else(|| match_question_declined(&plain_slice, terminal_slice, &in_fence, last_idx, window_base))
 }
 
-fn fence_flags(lines: &[String], wrap: &crate::reader::wrap::WrapInfo) -> Vec<bool> {
+fn fence_flags(lines: &[String], wrap: &crate::reader::wrap::WrapInfo, check_prompt: bool) -> Vec<bool> {
     let mut flags = vec![false; lines.len()];
     let mut active_fence = None;
     for (idx, line) in lines.iter().enumerate() {
-        let trimmed = trim_spaces(line);
+        // A prompt example can be inside a fence opened on a speaker row.
+        let text = if check_prompt && active_fence.is_none() {
+            line.strip_prefix("● ")
+                .or_else(|| line.strip_prefix("⏺ "))
+                .or_else(|| line.strip_prefix("❯ "))
+                .unwrap_or(line)
+        } else {
+            line
+        };
+        let trimmed = trim_spaces(text);
         let before = active_fence;
         if !wrap.is_wrapped(idx) {
             update_fence(&mut active_fence, trimmed);
@@ -98,6 +118,51 @@ fn fence_flags(lines: &[String], wrap: &crate::reader::wrap::WrapInfo) -> Vec<bo
         flags[idx] = before.is_some() || active_fence.is_some();
     }
     flags
+}
+
+/// Both the history reader and the trailing stop check use the same proof.
+/// The caller excludes code fences. A hook on its own is still a result.
+pub(super) fn is_prompt_interrupt(rows: &[TerminalLine], idx: usize) -> bool {
+    const HOOK: &str = "  ⎿ \u{a0}Interrupted · What should Claude do instead?";
+    let hook = &rows[idx];
+    if hook.text.trim_end() != HOOK
+        || hook.has_links()
+        || !hook.has_ansi()
+        || hook.runs.last().is_none_or(|run| run.end < HOOK.len())
+        || !all_visible_runs_match(hook, 2, HOOK.len(), |run| {
+            run.attributes == CellAttributes::NONE
+                && is_muted_fg(run.fg, run.attributes)
+                && run.bg == TerminalColor::DefaultBackground
+        })
+    {
+        return false;
+    }
+
+    let context = &rows[idx.saturating_sub(MAX_CONTEXT_LOOKBACK)..idx];
+    let Some(start) = context.iter().rposition(|line| !line.text.starts_with("  ")) else {
+        return false;
+    };
+    let prompt = &context[start];
+    let Some(request) = prompt.text.strip_prefix("❯ ") else {
+        return false;
+    };
+    let Some(marker) = run_at_byte(prompt, 0) else {
+        return false;
+    };
+    !request.trim_start().starts_with(['/', '!'])
+        && complete_prompt_row(prompt)
+        && is_muted_fg(marker.fg, marker.attributes)
+        && is_proved_claude_person_prompt_line(&prompt.text, prompt)
+        && context[start + 1..].iter().all(|line| {
+            complete_prompt_row(line)
+                && parse_result_hook(&line.text).is_none()
+                && all_visible_runs_match(line, 0, line.text.len(), |run| run.bg == marker.bg)
+        })
+}
+
+fn complete_prompt_row(line: &TerminalLine) -> bool {
+    // At the style run limit, the line can contain text beyond the last proved cell.
+    !line.has_links() && line.runs.last().is_some_and(|run| run.end == line.text.len())
 }
 
 fn match_tool_interrupted(
@@ -212,7 +277,7 @@ fn match_question_declined(
 }
 
 fn has_preceding_tool_context(plain_slice: &[String], hook_idx: usize) -> bool {
-    let min_scan = hook_idx.saturating_sub(MAX_TOOL_CONTEXT_LOOKBACK);
+    let min_scan = hook_idx.saturating_sub(MAX_CONTEXT_LOOKBACK);
     for idx in (min_scan..hook_idx).rev() {
         let plain = &plain_slice[idx];
         if plain.is_empty() {

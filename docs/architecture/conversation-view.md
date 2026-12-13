@@ -526,6 +526,23 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   same command can be offered again. Use **Terminal** to inspect the
   request and handle other forms or custom key bindings.
   [Device Sync](device-sync.md) describes the home and client checks.
+- **A stop before a reply in Claude Code (`CONV-116`).** The person can
+  press **Esc** after a request and before the first reply. The program
+  can put a stop notice under the request. Keep the request once. The
+  notice adds no tool or reply. The Terminal view keeps the original row.
+
+  The request starts at column zero with `❯ ` on the prompt band. Each
+  continuation has an indent of at least two spaces and the same band.
+  Look back at most 24 rows. The next row has two spaces, `⎿`, a space,
+  a nonbreaking space and the complete text
+  `Interrupted · What should Claude do instead?`. All visible cells of
+  the notice have muted upright text on the default background. A link,
+  an intervening row, a fence or a command prevents this match.
+
+  Only a notice at the end of the body gives the current turn a stop
+  marker. It uses the same checks as a stop during a reply. If no notice
+  appears, a quiet prompt alone gives no such evidence. Check both cases
+  with `CV-121` and the tests in `tests/claude_prompt_interrupt.rs`.
 - **Local actions in Claude Code (`CONV-114`).** A local action does not
   ask the agent a question. A person block for that action would add a
   false turn to the outline. The reader hides `❯ /rename <name>` and

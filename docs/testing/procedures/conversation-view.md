@@ -472,6 +472,28 @@ that names the design.
      Result: the away device shows the same prompts and replies. No reply
      holds a row of the program.
 
+- **CV-121** Check a stop before a reply in Claude Code (`CONV-116`).
+  1. In a test panel, play the
+     [stop fixture](../../../crates/horizon-conversation/tests/fixtures/program-notices/claude-prompt-interrupt.txt).
+     Replace each literal `\x1b` with the escape byte. Keep the
+     nonbreaking space after the hook. Use a carriage return and a line
+     feed between rows.
+  2. Open **Conversation** on the home and on a paired desktop. Check
+     that the request occurs once, with no tool call. Open **Terminal**
+     and check that the stop notice remains.
+  3. Add a new request and a reply. Check both requests in the outline.
+     The old notice must not clear **Working** for the new request.
+     Run the reader and attention checks.
+
+     ```sh
+     cargo nextest run --locked -p horizon-conversation --test claude_prompt_interrupt
+     cargo nextest run --locked -p horizon-core -- prompt_interrupt_needs_fresh_idle_evidence
+     ```
+
+  4. In a new local session and a new paired session, send a harmless
+     request and press **Esc** before a reply. If the program restores
+     the draft without a stop notice, check that draft recovery still
+     works. Use the fixture to check the notice in that case.
 - **CV-119** Check local actions in Claude Code (`CONV-114`).
   1. Run the reader tests.
 
