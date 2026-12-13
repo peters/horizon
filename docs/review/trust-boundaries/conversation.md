@@ -822,6 +822,12 @@ until validated.
   deceptive characters escaped. They supply no key bytes. Only a click
   on **Answer** for the current Codex queue can send the fixed
   `Shift+Left` sequence through the composer. It sends no choice or Enter.
+  During a local redraw (CONV-137), an unsent click can survive for
+  up to 250 ms on the same terminal instance and content generation.
+  Never infer safety from a spinner or a timer. Require consecutive
+  focused frames, unchanged questions and a settled current read.
+  Intervening input cancels the check. The normal dispatch guard still
+  rejects a stale document, delayed message or stopped program.
   Check the group on press, release and dispatch. A countdown change
   does not change the group. Reject duplicate clicks and a stale or
   read-only target. The away check requires a complete current stream

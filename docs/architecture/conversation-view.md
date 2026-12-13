@@ -1823,6 +1823,28 @@ open. A blocking choice card would take keys that belong to a new message.
   The key never approves a request or submits a choice. The home can
   still change during delivery.
 
+#### Clicking during a local redraw (CONV-137)
+
+The working symbol can change while the person clicks **Answer**. Each
+redraw invalidates the previous read. A click between starting and
+finishing the next read used to get lost even when the questions stayed
+the same.
+
+For a focused local panel, let the pending snapshot skip the usual
+streaming delay. Poll the worker. If the read is incomplete, keep just
+the request to open the form and return focus to the draft. Ask for
+another layout pass within the current frame when possible. A later
+frame can finish the check for up to 250 ms after the click. No frame
+waits for the worker.
+
+Use the same card key as the press. Keep the terminal instance, its
+content generation and the last frame number. Drop the check on a new
+screen, missing frame, different card, loss of focus or new input. The
+existing composer checks the latest document and pending writes before
+sending anything. After a successful write, the one-second opening
+guard in CONV-127 takes over. The away desktop keeps its own delivery
+checks.
+
 #### Composer PTY write table
 
 One total function (`plan_composer_action_with_prompt`, with
@@ -2235,6 +2257,12 @@ opens the form and keeps the draft. Run
 `cargo nextest run -p horizon-conversation -p horizon-core -p horizon-ui -- codex_queue`
 for the recorded bytes, a wrapped question and an incomplete group.
 The incomplete group must keep its text and give no action.
+
+For CONV-137, follow [CV-142](../testing/procedures/conversation-view.md).
+Try the button while the status symbol moves. The two local redraw tests
+limit the number of layout passes to one to exercise the case where
+the reader finishes in a later frame. They check the exact bytes and
+the draft, including a digit typed during the check.
 
 1. **Fixture tests.** The crate has recorded terminal text for each agent kind
    and the expected blocks for each file. The tests run in CI on Linux and

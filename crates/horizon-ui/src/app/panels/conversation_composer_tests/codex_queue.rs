@@ -266,3 +266,166 @@ fn codex_queue_rechecks_the_group_before_the_delayed_enter() {
         }
     }
 }
+
+// The click starts a fresh read even if the previous redraw was throttled.
+// Exercise the fallback after the last allowed pass, so a fast worker cannot
+// complete in a second pass before the test supplies the intervening event.
+fn throttle_next_redraw(ctx: &egui::Context, app: &mut super::HorizonApp, id: horizon_core::PanelId) {
+    ctx.options_mut(|options| options.max_passes = std::num::NonZeroUsize::MIN);
+    let now = std::time::Instant::now();
+    let panel = app.board.panel_mut(id).expect("panel");
+    panel.terminal().expect("terminal").feed_static_bytes(b"\x1b[0m");
+    panel.update_conversation_at(&app.conversation_worker, true, true, now + Duration::from_secs(10));
+    while !panel.conversation_is_settled() {
+        assert!(now.elapsed() < Duration::from_secs(5), "initial redraw");
+        let _ = panel.conversation_mut().poll();
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn codex_queue_a_click_during_a_worker_redraw_opens_the_same_group_once() {
+    let (_tmp, ctx, mut app) = app_with_flag(true);
+    let mut clock = TestClock::new(&ctx);
+    let mut records = RECORDING.split_inclusive("\x1b[?2026l");
+    let (id, writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Codex,
+        records.next().expect("waiting").as_bytes(),
+        [40.0, 40.0],
+        [996.0, 614.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, id);
+    let output = frame(&ctx, &mut app, vec![Event::Text("Draft 23".into())]);
+    let pos = find_text_rect(&output, "Answer").expect("waiting button").center();
+    let pointer = |pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let _ = frame(&ctx, &mut app, vec![Event::PointerMoved(pos), pointer(true)]);
+    let tick = records.next().expect("tick");
+    throttle_next_redraw(&ctx, &mut app, id);
+    let panel = app.board.panel(id).expect("panel");
+    panel.terminal().expect("terminal").feed_static_bytes(tick.as_bytes());
+    assert!(!panel.conversation_is_settled());
+    let _ = frame(&ctx, &mut app, vec![pointer(false)]);
+    assert!(take_writes(&writes).is_empty(), "must not assume a redraw is harmless");
+    clock.advance(Duration::from_millis(70));
+    let _ = wait_for_conversation(&ctx, &mut app, id, "tick", |source| {
+        active_question(source.current().as_deref()).is_some_and(|q| q.prompt.as_deref() == Some("19s remaining"))
+    });
+    let _ = frame(&ctx, &mut app, vec![]);
+    assert_eq!(take_writes(&writes), [b"\x1b[1;2D".to_vec()]);
+    assert_eq!(
+        app.panel_render_caches.conversation_composers[&id].draft.text,
+        "Draft 23"
+    );
+    assert!(app.delayed_composer_writes.is_empty());
+    clock.advance(Duration::from_millis(1200));
+    let _ = frame(&ctx, &mut app, Vec::new());
+    assert!(take_writes(&writes).is_empty(), "no automatic second key");
+}
+
+#[test]
+fn codex_queue_drops_a_redraw_click_on_new_output_new_input_or_timeout() {
+    for case in [
+        "replaced",
+        "opened",
+        "again",
+        "late",
+        "typed",
+        "press",
+        "away",
+        "unfocused",
+        "scroll",
+    ] {
+        let (_tmp, ctx, mut app) = app_with_flag(true);
+        let mut clock = TestClock::new(&ctx);
+        let mut records = RECORDING.split_inclusive("\x1b[?2026l");
+        let (id, writes) = add_capturing_panel(
+            &mut app,
+            PanelKind::Codex,
+            records.next().expect("waiting").as_bytes(),
+            [40.0, 40.0],
+            [996.0, 614.0],
+        );
+        let _ = wait_for_doc(&ctx, &mut app, id);
+        let output = frame(&ctx, &mut app, vec![Event::Text("Draft 23".into())]);
+        let pos = find_text_rect(&output, "Answer").expect("waiting button").center();
+        let pointer = |pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let _ = frame(&ctx, &mut app, vec![Event::PointerMoved(pos), pointer(true)]);
+        let tick = records.next().expect("tick");
+        let update = match case {
+            "opened" => records.last().expect("opened").to_owned(),
+            "replaced" => records.next().expect("expired").replace("Which color?", "Which drink?"),
+            _ => tick.to_owned(),
+        };
+        throttle_next_redraw(&ctx, &mut app, id);
+        let panel = app.board.panel(id).expect("panel");
+        panel.terminal().expect("terminal").feed_static_bytes(update.as_bytes());
+        let _ = frame(&ctx, &mut app, vec![pointer(false)]);
+        assert!(take_writes(&writes).is_empty(), "{case} before read");
+        let events = match case {
+            "again" => {
+                app.board
+                    .panel(id)
+                    .expect("panel")
+                    .terminal()
+                    .expect("terminal")
+                    .feed_static_bytes(tick.as_bytes());
+                vec![]
+            }
+            "late" => {
+                clock.advance(Duration::from_millis(250));
+                vec![]
+            }
+            "typed" => vec![Event::Text("4".into())],
+            "press" => vec![pointer(true)],
+            "unfocused" => vec![Event::WindowFocused(false)],
+            "scroll" => vec![Event::MouseWheel {
+                source: egui::MouseWheelSource::Wheel,
+                phase: egui::TouchPhase::Move,
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0., 12.),
+                modifiers: Modifiers::NONE,
+            }],
+            "away" => {
+                app.board
+                    .panel_mut(id)
+                    .expect("panel")
+                    .set_view(horizon_core::PanelView::Terminal);
+                let _ = frame(&ctx, &mut app, vec![]);
+                app.board
+                    .panel_mut(id)
+                    .expect("panel")
+                    .set_view(horizon_core::PanelView::Conversation);
+                vec![]
+            }
+            _ => vec![],
+        };
+        let _ = frame(&ctx, &mut app, events);
+        let _ = wait_for_conversation(&ctx, &mut app, id, case, |source| {
+            let doc = source.current();
+            let q = active_question(doc.as_deref());
+            match case {
+                "opened" => q.is_none(),
+                "replaced" => q.is_some_and(|q| q.tabs.iter().any(|t| t.title == "Which drink?")),
+                _ => q.is_some_and(|q| q.prompt.as_deref() == Some("19s remaining")),
+            }
+        });
+        assert!(take_writes(&writes).is_empty(), "{case} after read");
+        if case == "typed" {
+            assert_eq!(
+                app.panel_render_caches.conversation_composers[&id].draft.text,
+                "Draft 234"
+            );
+        }
+    }
+}

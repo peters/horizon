@@ -251,6 +251,12 @@ pub struct Terminal {
 }
 
 impl Terminal {
+    /// Identity of this terminal for comparing content generations across panel restarts.
+    #[must_use]
+    pub fn instance_id(&self) -> u64 {
+        self.output_wake.instance_id()
+    }
+
     /// Monotonic counter incremented whenever terminal output, events, or grid resizes occur.
     #[must_use]
     pub fn content_generation(&self) -> u64 {
