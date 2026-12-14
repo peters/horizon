@@ -23,6 +23,8 @@ mod local_store;
 pub mod machine_forward;
 pub mod machine_watch;
 pub mod machines_file;
+#[cfg(unix)]
+pub mod mobile_build;
 pub mod named_secrets;
 pub mod notify;
 mod open_files;

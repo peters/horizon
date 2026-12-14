@@ -45,6 +45,27 @@ ask the owner to connect the account on the computer that runs the test.
 Do not ask for a key in the conversation. Get approval for the build,
 environment, upload and paid run before starting them.
 
+## Identify a project build
+
+On a Linux or macOS test host, run `horizon app-build android` or
+`horizon app-build ios` at the project's Git root. This offline check is
+available before account setup. Read the full revision, package ID,
+environment and SHA-256. A failure includes one next step. Do not copy
+an unrelated package into the output folder to satisfy the check.
+
+The committed `.horizon/app-tests.json` profile names the project, test or
+staging environment and test identifier for each platform. Use a matching
+`app.apk` or `app.aab` with the test marker under `.horizon/test-builds/`.
+For iOS, obtain the signed device `app.ipa` and `app.ipa.sig` from the
+protected macOS job. The home checks the receipt using the committed
+public key. A simulator build or an unsigned package cannot substitute.
+See `docs/architecture/mobile-build.md` in the Horizon source for the CI
+steps. A marker declares the build settings. Check the intended backend
+and trust the selected commit before requesting approval.
+
+A check does not upload a file or reserve a phone. Get consent to both
+for this exact build and device before starting work on a provider.
+
 ## The model
 
 - One call of the tool does one thing and prints one JSON object. Look at it,

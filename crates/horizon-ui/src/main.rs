@@ -301,6 +301,11 @@ fn run_host_tools_if_requested() -> bool {
         run_browser_mcp_server(mode);
         return true;
     }
+    #[cfg(unix)]
+    if std::env::args_os().nth(1).is_some_and(|command| command == "app-build") {
+        print_app_build();
+        return true;
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|command| command == "test-capabilities")
@@ -321,6 +326,30 @@ fn run_host_tools_if_requested() -> bool {
         std::process::exit(1);
     }
     false
+}
+
+#[cfg(unix)]
+fn print_app_build() {
+    use horizon_core::mobile_build::{BuildError, CheckedBuild, Platform};
+    let mut args = std::env::args_os().skip(2);
+    let platform = match (args.next().as_deref().and_then(std::ffi::OsStr::to_str), args.next()) {
+        (Some("android"), None) => Platform::Android,
+        (Some("ios"), None) => Platform::Ios,
+        _ => {
+            eprintln!("usage: horizon app-build android|ios");
+            std::process::exit(2);
+        }
+    };
+    let result = std::env::current_dir()
+        .map_err(|_| BuildError::NoProject)
+        .and_then(|root| CheckedBuild::open(&root, platform));
+    match result {
+        Ok(build) => println!("{}", serde_json::json!({"build":build.info()})),
+        Err(error) => {
+            println!("{}", serde_json::json!({"error":error,"next_step":error.to_string()}));
+            std::process::exit(1);
+        }
+    }
 }
 
 fn browser_mcp_mode() -> Option<BrowserMcpMode> {
@@ -737,6 +766,7 @@ const CLI_USAGE: &str =
     "usage: horizon [--config <path>] [--ephemeral] [--new-session] [--blank] [--profile-ui] [--profile-ui-file <path>]
        horizon [--config <path>] home [code [--view-and-approve] | devices | revoke <device> | stop | restart --drain <duration> | join <link>]
        horizon test-capabilities
+       horizon app-build android|ios
        horizon [--config <path>] --export-config [<path>]
        horizon [--config <path>] --export-remote-profile <path>
        horizon [--config <path>] --import-remote-profile <path>";

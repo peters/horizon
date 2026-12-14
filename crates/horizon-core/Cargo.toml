@@ -47,6 +47,9 @@ libc.workspace = true
 uuid.workspace = true
 git2.workspace = true
 sha2.workspace = true
+plist = "1.10.5"
+ring = "0.17.14"
+zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2"] }
 keyring-core.workspace = true
 qrcodegen.workspace = true
 zeroize.workspace = true
