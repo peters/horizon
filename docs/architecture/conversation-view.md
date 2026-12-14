@@ -2464,6 +2464,13 @@ needs the timer, the interrupt hint and the dim detail row. Keep the
 status separate from the reply. Keep incomplete evidence visible. Do not
 remove an example inside a code fence.
 
+A narrow terminal can shorten the interrupt hint before a tip. Check
+that the timer and the ellipsis fill the same display columns as both
+horizontal lines around the input field. Count wide characters by their
+cell width. Show the visible timer once, without guessing missing words.
+Keep the tip in Terminal. If the width or label does not match, leave
+the example in the conversation.
+
 The reader takes the pending rows in screen order, including repeated
 messages. Join the wrapped rows of one item with spaces. Limit each
 preview to 1,024 UTF-8 bytes and mark a clipped preview with an ellipsis.

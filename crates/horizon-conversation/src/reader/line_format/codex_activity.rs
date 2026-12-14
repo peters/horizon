@@ -57,14 +57,29 @@ impl LiveTail {
             }
         }
         let tip = tip_start(terminal, lines, first + cut).filter(|&start| start > first);
-        if let Some(start) = tip
-            && super::codex_queue::is_working(terminal, lines, start - 1, first + cut, "")
-        {
-            return Some(Self {
-                start,
-                status: None,
-                queued_previews,
-            });
+        if let Some(start) = tip {
+            let rule = &lines[composer.box_start];
+            let clipped = lines[start - 1].ends_with('…');
+            if (!clipped || *rule == lines[composer.box_end - 1])
+                && super::codex_queue::is_working(terminal, lines, start - 1, first + cut, rule)
+            {
+                // A shortened hint needs the width of the live box. The
+                // ordinary status parser only sees the line on its own.
+                let status = if clipped {
+                    let (symbol, text) = lines[start - 1].split_once(' ')?;
+                    Some(RawStatus {
+                        symbol: symbol.to_owned(),
+                        text: clamp_utf8(text, ReaderLimits::MAX_STATUS_BYTES).to_owned(),
+                    })
+                } else {
+                    None
+                };
+                return Some(Self {
+                    start: if clipped { start - 1 } else { start },
+                    status,
+                    queued_previews,
+                });
+            }
         }
         // While compacting, the detail and an optional gap precede the tip.
         // Consume the tip only with the complete activity above it.

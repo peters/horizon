@@ -107,7 +107,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   keep the hashes. Select **Terminal** to check the original line.
 - **A tip under a live timer.** On an updated home, the timer stays
   below the reply, including while the program makes room for more
-  messages. Select **Terminal** to read its tip. During a redraw, two
+  messages. A narrow panel can shorten the interrupt hint. When its
+  ellipsis aligns with both horizontal lines around the input field,
+  the timer still appears once. Select **Terminal** to read its tip.
+  During a redraw, two
   colored digits can remain in place of the counters. The reader needs
   the live tip and the empty prompt to recognize those digits. Ordinary
   tips and numbers in answers stay visible. A code example starting on the

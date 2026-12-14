@@ -25,6 +25,10 @@ workstation. The receiver examines the block again.
   checks the layout, styles and position of a pending section or a status
   near the input field. A folded tool count needs an indented dim program
   row. A program tip needs a timed status and the live input position.
+  For a shortened hint ending in an ellipsis above a tip, require a
+  known prefix of the interrupt label, equal top and bottom rules around
+  the live prompt and a timer row as wide as those rules. Keep the visible
+  timer text. This evidence only affects presentation.
   The compaction variant needs its exact dim detail. A partial footer
   needs the placeholder, layout and complementary colored percentages.
   If both labels are missing, require the working timer and tip as well.
