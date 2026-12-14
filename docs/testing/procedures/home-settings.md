@@ -460,6 +460,42 @@ An old peer does not receive a decision. A malformed remote view must
 not produce an approval. Repeat the workspace tests in MB4 for an expired
 or changed request.
 
+### 6.12 HS-12 — Read the app test beside a conversation
+
+1. Open a disposable project. Expand **App test** on the workspace
+   sidebar. Choose **Test account settings**, check the computer and
+   close Settings. The workspace must stay open. Repeat with a Full connection to a different home.
+
+   The section identifies the right computer. An idle project explains
+   how to propose a test. Refresh on a home with no test leaves it idle.
+   The workspace remains usable at 800 by 600.
+
+2. Switch computers with the section open. Disconnect and reconnect.
+
+   A view does not move between computers. A pending action cannot follow
+   the connection. A limited connection cannot open the home view.
+
+3. Run `cargo nextest run --locked -p horizon-ui -- sync_test_app_sidebar_`.
+
+   The confirmation distinguishes an upload from reuse, names the exact
+   phone, project, commit, test environment, file, digest and screen check,
+   and explains the cost. The decision ID stays hidden. The result shows
+   session release separately. A malformed result offers no actions.
+
+4. Check a disposable proposal and decline it. Never approve a live
+   request for this procedure. To validate a paid run, follow MB3 with
+   explicit permission. Check **Stop test** and the provider dashboard
+   before treating an uncertain result as resolved.
+
+5. On a private test home, simulate a running app test. Leave the
+   sidebar open. Open **Settings** during a refresh and enter a
+   disposable value in the home Secrets form. Wait over five seconds.
+   The sidebar pauses. The form keeps the value. Save once and check
+   that the change reached the test home. Close Settings while the
+   reply is in flight. The sidebar must resume on its own and read
+   the latest status. A delayed read may wait for the slot. There
+   must be no second write or decision. Remove the disposable entry.
+
 ## 7. Pass criteria
 
 All tasks give the specified results. No home write falls back to local storage.

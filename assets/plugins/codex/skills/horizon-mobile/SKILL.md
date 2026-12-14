@@ -68,6 +68,13 @@ environment, upload and paid run before starting them.
 
 ## Identify a project build
 
+After proposing a launch, direct the person to **App test** in the
+workspace sidebar on the same host. A Full client can use **Refresh**.
+The person checks the project, environment, commit, digest, device and
+cost. Only the person can choose **Upload and run** or **Reuse and run**.
+Respect **Decline**. **Stop test** requests cleanup. It cannot certify
+release. Check the provider dashboard if an upload or release is unknown.
+
 Use the workspace on the host that owns the checkout. The host handles
 one proposal at a time. An agent cannot approve a launch. A changed
 project, expired request or changed account requires a fresh decision.

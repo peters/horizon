@@ -107,6 +107,12 @@ The host checks its settings revision and the single-use ticket against
 the current workspace and account before an upload or paid session.
 A lost reply can leave the outcome unknown. Inspect the same host again.
 
+The workspace sidebar displays the selected host's typed app test review
+to the owner. A stale snapshot can be visible until refresh. The home
+checks the current ticket, session, phase and revision before accepting
+a decision. Switching hosts discards the old view. The warning for an
+unknown release never implies that capacity is free.
+
 There is no automatic copy between devices. The user must trust the home, the
 connection, and every device with **Full access**. Such a device can also
 operate a terminal or an agent on the home. The settings interface does not
