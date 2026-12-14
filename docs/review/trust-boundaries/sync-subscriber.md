@@ -1060,6 +1060,10 @@ enabled.
   older pages preserves the live list. Equal previews can be distinct
   items. A missing item gives no proof of receipt or completion. Never
   replay previews as input or feed them to a file or question opener.
+  A previous connection cannot confirm a queue. Retain the document
+  but mark the queue unavailable during resync. A new subscription
+  for that tail asks for a full document. A partial reply cannot
+  confirm it. Do not reset the resume base of an ordinary tail.
 - **Screen decisions (CONV-130, SYNC-28).** A cached board or a title
   cannot authorize a decision. A fresh board on this connection must
   report the same online node, panel, permission label and active prompt

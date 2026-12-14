@@ -1243,6 +1243,12 @@ re-encodes an older schema drops them. All three ends need the new fields
 for a remote queue to appear. The protocol version and capabilities stay
 the same. An empty list gives no evidence that a command ran.
 
+A subscriber keeps the last reply across a connection change. A held
+queue is different. Mark that tail as needing a refresh and subscribe
+with a zero epoch and revision. A resume at the same revision can return
+no frames. With a queue, wait for a complete current reply before showing
+the previews again. Other tails keep the normal delta resume path.
+
 `ConversationFull` carries `agent_sent_files` (field `11`) on its final chunk,
 and `ConversationDelta` carries an optional `ConversationAgentSentFiles`
 submessage (field `10`) only when the list changed from `base_revision` (empty

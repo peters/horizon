@@ -469,6 +469,26 @@ impl RemoteConversationState {
         }
     }
 
+    pub(in crate::sync) fn reset_connection(&mut self) {
+        self.clear_partial_full();
+        self.clear_partial_history();
+        self.needs_resync |= self.has_pending_previews();
+    }
+
+    pub(in crate::sync) fn subscription_base(&self) -> (u64, u64) {
+        // A resume at the same revision can produce no reply. A cached queue needs
+        // confirmation even when nothing changed while the connection was down.
+        if self.needs_resync && self.has_pending_previews() {
+            (0, 0)
+        } else {
+            (self.stream_epoch(), self.last_revision())
+        }
+    }
+
+    fn has_pending_previews(&self) -> bool {
+        matches!(&self.status, RemoteConversationStatus::Document(doc) if !doc.queued_previews.is_empty())
+    }
+
     /// Discard any in-progress multi-chunk full-document assembly without disturbing the
     /// committed document or fallback state.
     pub fn clear_partial_full(&mut self) {
