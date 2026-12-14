@@ -101,6 +101,7 @@ impl HostTests {
         let status = HomeTestConnections {
             version: HOME_TEST_CONNECTIONS_VERSION,
             can_check: true,
+            can_review: true,
             websites: grants.websites,
             apps: grants.apps,
             web_configured: config

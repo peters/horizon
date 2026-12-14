@@ -33,6 +33,12 @@ receipt. Do not select an untrusted branch as a trusted release source.
 
 ## Workspace decisions
 
+Only the selected home's direct settings channel may send a review to a
+Full subscriber. Validate the build, digest, device, ticket and evidence
+before displaying the action. An inconsistent transfer or an unconfirmed
+release cannot be a successful result. No encoded view can create a job.
+It can only describe the proposal or result that the host already owns.
+
 One host job can hold a user decision at a time. Never return the host
 ticket to a tool. An approval must match the current ticket, project,
 account generation, phase and decision lifetime. A change while running

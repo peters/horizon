@@ -1,4 +1,6 @@
 //! Narrow, revision-checked edits on the home. Only the settings worker opens either database.
+mod app;
+pub use app::app_review;
 mod check;
 pub use check::{HomeTestCheck, test_results};
 mod testing;
@@ -31,6 +33,10 @@ use crate::{
 
 /// Unsent edits stay in RAM. The subscriber seals a value before it enters the wire codec.
 pub enum HomeSettingsEdit {
+    AppDecision {
+        ticket: String,
+        decision: crate::mobile_build::testing::desk::Decision,
+    },
     CheckTests,
     Tests {
         scope: crate::remote_browser_credential::test_access::TestScope,
@@ -52,6 +58,7 @@ impl HomeSettingsEdit {
         Ok(match self {
             Self::Inspect => Action::Inspect(true),
             Self::CheckTests => Action::CheckTests(true),
+            Self::AppDecision { ticket, decision } => app::action(ticket, decision),
             Self::Tests { scope, source } => return source.seal(scope, revision, key),
             Self::Agents(a) => Action::Agents(a),
             Self::Streaming(s) => Action::Streaming(s),
@@ -136,7 +143,7 @@ impl HomeSettingsJob {
     pub fn is_write(&self) -> bool {
         !matches!(
             self.call.request().action,
-            Some(Action::Inspect(_) | Action::CheckTests(_))
+            Some(Action::Inspect(_) | Action::CheckTests(_) | Action::AppDecision(_))
         )
     }
 
@@ -224,7 +231,9 @@ fn prepare(
     key: &SecretKey,
 ) -> Result<Option<SecretChange>, Outcome> {
     match action {
-        Action::Inspect(_) | Action::Tests(_) | Action::CheckTests(_) => return Err(Outcome::Invalid),
+        Action::Inspect(_) | Action::Tests(_) | Action::CheckTests(_) | Action::AppDecision(_) => {
+            return Err(Outcome::Invalid);
+        }
         Action::Agents(a) => {
             if !cfg!(target_os = "linux") && config.features.restart_updated_agents != a.restart_updated {
                 return Err(Outcome::Invalid);
@@ -303,6 +312,7 @@ fn snapshot(config: &Config, vault: &NamedSecretVault, key: &SecretKey) -> Resul
         linux: cfg!(target_os = "linux"),
         tests: None,
         test_results: Vec::new(),
+        app_review: Vec::new(),
     })
 }
 

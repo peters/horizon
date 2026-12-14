@@ -745,6 +745,11 @@ The home rechecks the account revision before lookup and delivery.
 A second request may receive a busy response. No request waits for
 another connection or falls back to the local account.
 
+Only a direct Full subscriber can inspect or decide an app test. The
+embedded home rechecks the live call, settings revision, pending ticket,
+test owner and account. A dashboard acknowledgment clears a warning. It
+cannot assert that an unknown session stopped or launch another test.
+
 The test account extension passes through the same checks as a settings
 change. The only possible recipients of a sealed pair are the selected
 home process and its own session workbench. Neither the hub nor another

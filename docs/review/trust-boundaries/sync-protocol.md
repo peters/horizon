@@ -11,6 +11,14 @@ row. The state is a known error or three nonnegative counts. There is
 no network address, provider response text or account value in the
 protocol. Never send a control request to a service named by a peer.
 
+App test review uses at most 4096 bytes of versioned JSON in a settings
+snapshot. The consumer must decode the strict typed view and check all
+display fields, phase and evidence before presenting an approval. A reply
+can select only one defined decision for a current ticket. There is no
+file, product, account, selector, device or service address in a decision.
+Older homes do not advertise the capability. A subscriber must not send
+a decision to them.
+
 The optional test connection version in a home snapshot permits a new
 action on the paired settings channel. No new transport or durable action
 exists. Both product flags cannot be false. The action accepts only

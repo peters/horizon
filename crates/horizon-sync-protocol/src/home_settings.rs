@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 pub const CAPABILITY_HOME_SETTINGS_V1: &str = "home-settings-v1";
 pub const HOME_TEST_CONNECTIONS_VERSION: u32 = 1;
+pub const MAX_HOME_APP_REVIEW_BYTES: usize = 4096;
 const MAX_PAIR_BYTES: usize = 2 * MAX_HOME_SECRET_VALUE_BYTES + 128;
 pub const MAX_HOME_SECRET_NAMES: usize = 64;
 pub const MAX_HOME_SECRET_NAME_BYTES: usize = 64;
@@ -59,6 +60,12 @@ impl HomeSettingsRequest {
         validate_sync_id(&self.node_id, "home_settings.node_id")?;
         let valid = match self.action.as_ref() {
             Some(Action::Inspect(true)) => self.revision == 0,
+            Some(Action::AppDecision(item)) => {
+                self.revision != 0
+                    && item.ticket.len() == 32
+                    && item.ticket.bytes().all(|b| b.is_ascii_hexdigit())
+                    && item.decision() != crate::HomeAppDecision::Unspecified
+            }
             Some(Action::CheckTests(true) | Action::Agents(_)) => self.revision != 0,
             Some(Action::Streaming(v)) => {
                 self.revision != 0 && (MIN_DEVICE_FPS..=MAX_DEVICE_H264_FPS).contains(&v.max_fps)
@@ -129,6 +136,10 @@ impl HomeSettingsReply {
         let mut names = HashSet::new();
         if s.revision == 0
             || !valid_test_rows(s)
+            || s.app_review.len() > MAX_HOME_APP_REVIEW_BYTES
+            || (!s.app_review.is_empty()
+                && s.tests
+                    .is_none_or(|t| !t.can_review || t.version != HOME_TEST_CONNECTIONS_VERSION))
             || s.public_key.len() != HOME_SETTINGS_KEY_BYTES
             || s.tests.is_some_and(|tests| tests.version == 0)
             || s.agents.is_none()
@@ -187,6 +198,28 @@ mod tests {
     }
 
     #[test]
+    fn sync_home_settings_app_wire_accepts_only_known_decisions_and_exact_tickets() {
+        use crate::{HomeAppDecision, HomeAppReply};
+        let valid = |ticket: String, decision: i32, revision: u64| {
+            HomeSettingsRequest {
+                request_id: 1,
+                node_id: "home".into(),
+                revision,
+                action: Some(Action::AppDecision(HomeAppReply { ticket, decision })),
+            }
+            .validate()
+            .is_ok()
+        };
+        let allow = HomeAppDecision::Allow as i32;
+        assert!(valid("a".repeat(32), allow, 1));
+        assert!(!valid("a".repeat(32), allow, 0));
+        assert!(!valid("g".repeat(32), allow, 1));
+        assert!(!valid("1".repeat(33), allow, 1));
+        assert!(!valid("a".repeat(32), 0, 1));
+        assert!(!valid("a".repeat(32), i32::MAX, 1));
+    }
+
+    #[test]
     fn sync_home_settings_rejects_bad_actions_and_invalid_snapshots() {
         let mut request = HomeSettingsRequest {
             request_id: 1,
@@ -232,6 +265,7 @@ mod tests {
             linux: true,
             tests: None,
             test_results: Vec::new(),
+            app_review: Vec::new(),
         };
         let mut reply = HomeSettingsReply {
             request_id: 1,

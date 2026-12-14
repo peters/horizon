@@ -1578,7 +1578,11 @@ The embedded hub accepts one request at a time from each subscriber with
 internal publisher. A bounded channel takes the request to the home process.
 The settings worker reads the local store and the metadata of named secrets.
 The allowed changes are three agent options, the video codec, the frame rate
-limit and individual named secrets. No request accepts a configuration file.
+limit and individual named secrets. When the home supports test connections,
+the same channel can grant or withdraw temporary access and check a plan.
+One further capability permits a decision on an existing app test. The
+reply must match its current ticket. The project and account stay under
+the control of the home. No request accepts a configuration file.
 
 A reply gives the options, a revision, the public key of this process, and the
 name and presence of each secret. For a new value, the subscriber seals the
@@ -1614,6 +1618,14 @@ opens after the window applies the reply, so it uses the new name list.
   cross-machine checks below are mandatory.
 
 ## Verification
+
+### A decision on the selected home
+
+Follow [HS-11](../testing/procedures/home-settings.md#611-hs-11--check-app-test-decisions).
+An active Full subscriber can answer the current test request. The
+home rejects a stale ticket. A client cannot submit a decision to an
+older home that has not advertised support. SYNC-161 and SYNC-162 cover
+the access and response boundaries.
 
 ### A new agent panel from an away device
 
