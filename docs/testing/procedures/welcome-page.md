@@ -139,12 +139,12 @@ Give each result to the report with the task ID.
 1. Examine the empty board in the candidate window at `1400 × 900` points.
 
    Result: The Welcome start page shows:
-   - **What do you want to do?** and its lead sentence.
+   - **What do you want to build?** and its lead sentence.
    - Four tiles of equal height in one row, each with a `92`-point drawing band:
-     1. **Run agents side by side** (**Start with one agent**)
-     2. **Open a project folder** (**Choose a folder**)
-     3. **Connect another machine** (**Open Remote Hosts**)
-     4. **A browser that stays signed in** (**Open a browser**)
+     1. **Develop an app** (**Start with one agent**)
+     2. **Open a project** (**Choose a folder**)
+     3. **Open a remote terminal** (**Open Remote Hosts**)
+     4. **Preview a website** (**Open a browser**)
    - **Pick up where you left off** (`2 folders`) with **Show all** and rows for
      `web-dashboard` and `api-gateway`.
    - **You know Horizon already?** with keys for **New terminal**, **Quick Nav**
@@ -176,7 +176,7 @@ Give each result to the report with the task ID.
 
 5. Turn the mouse wheel up (or press `Page Up`) over the Welcome start page.
 
-   Result: The Welcome start page scrolls back to **What do you want to do?**.
+   Result: The Welcome start page scrolls back to **What do you want to build?**.
    The dots on the board do not pan.
 
 6. Hold `Ctrl` (`Cmd` on macOS) and turn the mouse wheel over the Welcome start
@@ -190,10 +190,10 @@ Give each result to the report with the task ID.
 
 ### 6.3 W3 — Keyboard focus ring and Remote Hosts tile
 
-1. Press `Tab` three times.
+1. Use Tab to move from the location button to **Open a remote terminal**.
 
-   Result: A focus ring moves across **Run agents side by side**, **Open a
-   project folder** and **Connect another machine**.
+   Result: A focus ring moves from the location button to **Develop an app**,
+   **Open a project** and **Open a remote terminal**.
 
 2. Press `Space`.
 
@@ -243,7 +243,7 @@ Give each result to the report with the task ID.
 
 ### 6.6 W6 — Open a project folder tile
 
-1. Click **Open a project folder**.
+1. Click **Open a project**.
 
    Result: The **New workspace** dialog opens.
 
@@ -267,7 +267,7 @@ Give each result to the report with the task ID.
    Result: The candidate window opens an empty board in the saved light theme
    and shows the Welcome start page.
 
-2. Click **Run agents side by side**.
+2. Click **Develop an app**.
 
    Result: Horizon creates `Workspace 1`, hides the Welcome start page, and
    opens **Select terminal directory** for the first installed agent preset
@@ -290,11 +290,11 @@ Give each result to the report with the task ID.
    HOME="$EMPTY_HOME" <candidate> --ephemeral
    ```
 
-   Result: The Welcome start page shows **What do you want to do?**, the four
+   Result: The Welcome start page shows **What do you want to build?**, the four
    tiles, and **You know Horizon already?**. The **Pick up where you left off**
    section does not appear.
 
-2. Click **A browser that stays signed in**.
+2. Click **Preview a website**.
 
    Result: Horizon creates `Workspace 1`, opens a `Browser` panel in it, and
    hides the Welcome start page.
@@ -344,7 +344,7 @@ Give each result to the report with the task ID.
 
    Result: **Settings** closes and the Welcome start page appears again.
 
-9. Click **Run agents side by side**.
+9. Click **Develop an app**.
 
    Result: Horizon shows the notice
    `No agent program was found on this computer (...). This is a terminal.` and
@@ -369,17 +369,17 @@ Give each result to the report with the task ID.
 2. Select `cloud-node` in the board switcher so the window shows the home board.
 
    Result: The Welcome start page shows:
-   - **What do you want to do on cloud-node?**
-   - `cloud-node has no workspace yet. Choose a start below. It runs on cloud-node, not on this computer.`
-   - Three tiles of equal height in one row: **Run agents side by side**
-     (**Start with one agent**), **Open a project folder** (**Choose a folder**),
-     and **A browser that stays signed in** (**Open a browser**).
-   - No **Connect another machine** tile, no **Use this computer as a home**
+   - **What do you want to build on cloud-node?**
+   - `Your project files, agents and browsers stay on cloud-node. You can return from another device.`
+   - Three tiles of equal height in one row: **Develop an app**
+     (**Start with one agent**), **Open a project** (**Choose a folder**),
+     and **Preview a website** (**Open a browser**).
+   - No **Open a remote terminal** tile, no **Use this computer as a home**
      card, and no **Pick up where you left off** list.
    - Footer key hint for **Quick Nav** only (no **New terminal** and no
      **Remote Hosts**).
 
-3. Click **Open a project folder**.
+3. Click **Open a project**.
 
    Result: The home folder picker opens for `cloud-node`.
 
@@ -387,7 +387,7 @@ Give each result to the report with the task ID.
 
    Result: The Welcome start page stays visible.
 
-5. Click **Run agents side by side**.
+5. Click **Develop an app**.
 
    Result: Horizon creates a workspace with the name `Workspace 1` on
    `cloud-node`. The local workspaces do not change this number. When that
@@ -402,7 +402,7 @@ Give each result to the report with the task ID.
 
    Result: The Welcome start page appears again on `cloud-node`.
 
-7. Click **A browser that stays signed in**.
+7. Click **Preview a website**.
 
    Result: Horizon creates a workspace on `cloud-node`. When that workspace
    appears in the board summary within 15 seconds, Horizon creates a `Browser`
@@ -413,8 +413,7 @@ Give each result to the report with the task ID.
 1. Pair the away desktop to a live empty home (`cloud-node`) with the
    **View & approve** role and show the `cloud-node` board.
 
-   Result: The Welcome start page shows **What do you want to do on
-   cloud-node?** and `cloud-node has no workspace yet. This device can view and
+   Result: The Welcome start page shows **Workspaces on cloud-node** and `cloud-node has no workspace yet. This device can view and
    approve only.` No action tiles appear.
 
 ### 6.12 W12: Empty synced home offline or connecting
@@ -459,9 +458,37 @@ Give each result to the report with the task ID.
 
    Result: The test agent starts in that folder. The home still has one panel.
 
+### 6.14 W14 — Choose where to work
+
+1. Start the private client with no saved home. Select **Connect to a home**
+   above **Develop an app**.
+
+   Result: The connection form opens. No project, code or home is created.
+
+2. Press Escape. Select **Open a project**.
+
+   Result: The client asks for a local folder. No test account is necessary.
+
+3. Cancel the folder selection. Use the paired client from W13. Select
+   **Choose a home** on the empty local board.
+
+   Result: The list shows the saved home and the local board. Selecting the
+   button alone leaves the local board active.
+
+4. Select the empty home from W10. Select **Switch computer**.
+
+   Result: The heading names the home. The list lets you return to the
+   local board. The role and access stay the same.
+
+5. Check both boards at the window sizes in W2. Use Tab and Enter to
+   operate the location button.
+
+   Result: The heading wraps. The location button stays above the tiles.
+   The first action is visible without scrolling the whole page.
+
 ## 7. Pass criteria
 
-- Tasks W1 through W13 match their expected results with zero crashes or panics.
+- Tasks W1 through W14 match their expected results with zero crashes or panics.
 - The candidate executable digest matches `SHA256SUMS`.
 
 ## 8. Cleanup

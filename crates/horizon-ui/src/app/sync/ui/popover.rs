@@ -329,6 +329,27 @@ pub(in crate::app::sync) fn paint_radio_indicator(painter: &Painter, center: Pos
 }
 
 impl HorizonApp {
+    /// Keep the existing location, role and settings until the person makes a choice.
+    pub(in crate::app) fn open_welcome_location(&mut self, ctx: &Context) {
+        self.initialize_away_controls();
+        if self.sync.flags[3] {
+            return;
+        }
+        self.sync.draft.popover_view = SyncPopoverView::Auto;
+        let route = resolve_popover_route(self.sync_popover_route_input());
+        if route == SyncPopoverRoute::ChooseRole {
+            self.open_connect_home_view(SyncPopoverView::ChooseRole);
+        } else {
+            self.sync.flags[3] = true;
+        }
+        ctx.request_repaint();
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn welcome_connect_form_is_open(&self) -> bool {
+        self.sync.flags[3] && resolve_popover_route(self.sync_popover_route_input()) == SyncPopoverRoute::ConnectHome
+    }
+
     pub(in crate::app::sync) fn sync_popover_route_input(&self) -> SyncPopoverRouteInput {
         let sc = &self.template_config.sync;
         let requested =

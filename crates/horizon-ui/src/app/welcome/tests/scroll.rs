@@ -91,7 +91,7 @@ fn tab_brings_a_tile_below_the_canvas_into_view() {
     let (_temp, mut app) = tiles_app();
     let ctx = Context::default();
     let _ = frame_shapes_at(&ctx, &mut app, size);
-    for _ in 0..WelcomeTile::ALL.len() {
+    for _ in 0..=WelcomeTile::ALL.len() {
         let _ = press(&ctx, &mut app, size, Key::Tab);
     }
     let shapes = frame_with(&ctx, &mut app, size, Vec::new());

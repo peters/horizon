@@ -158,7 +158,7 @@ impl AppWindow {
 }
 
 pub(super) fn text_box(shapes: &[egui::epaint::ClippedShape], text: &str) -> Option<egui::Rect> {
-    text_shape(shapes, text).map(|(shape, _)| egui::Rect::from_min_size(shape.pos, shape.galley.size()))
+    text_shape(shapes, text).map(|(shape, _)| shape.galley.rect.translate(shape.pos.to_vec2()))
 }
 
 pub(super) fn painted_text_starting_with<'a>(
@@ -659,8 +659,8 @@ fn the_keyboard_starts_the_machine_tile_that_it_reached() {
     let ctx = Context::default();
     let _ = frame_with(&ctx, &mut app, [1200.0, 900.0], Vec::new());
     let _ = frame_with(&ctx, &mut app, [1200.0, 900.0], Vec::new());
-    // Tab 1 = Agents, Tab 2 = Folder, Tab 3 = Machine.
-    for _ in 0..3 {
+    // The location button comes before the four tiles.
+    for _ in 0..4 {
         let _ = frame_with(&ctx, &mut app, [1200.0, 900.0], vec![key_press(egui::Key::Tab, true)]);
     }
     let _ = frame_with(&ctx, &mut app, [1200.0, 900.0], vec![key_press(egui::Key::Space, true)]);
@@ -675,6 +675,28 @@ fn the_keyboard_starts_the_machine_tile_that_it_reached() {
         app.remote_hosts_overlay.is_some(),
         "Space activated the third tile, opening Remote Hosts"
     );
+}
+
+#[test]
+fn connect_is_above_the_actions_and_only_opens_the_form() {
+    let (_temp, mut app) = tiles_app();
+    app.template_config.sync.guided_setup = true;
+    let mut ctx = Context::default();
+    ctx.enable_accesskit();
+    let mode = app.template_config.sync.mode;
+    for size in [[1_500.0, 900.0], [800.0, 600.0]] {
+        let shapes = frame_shapes_at(&ctx, &mut app, size);
+        let (button, _) = text_shape(&shapes, "Connect to a home").expect("direct connection");
+        let first = tile_rects(&shapes)[0];
+        assert!(button.pos.y + button.galley.size().y < first.top());
+        assert!(app.canvas_rect(&ctx).contains(button.pos));
+    }
+    assert!(press_named(&mut ctx, &mut app, "This computer. Connect to a home"));
+    assert!(app.welcome_connect_form_is_open());
+    assert_eq!(app.template_config.sync.mode, mode);
+    assert!(app.board.workspaces.is_empty());
+    assert!(app.template_config.sync.homes.is_empty());
+    assert!(app.sync_home_snapshot_for_test().3.is_none());
 }
 
 #[test]
@@ -885,6 +907,12 @@ fn clicking_the_home_card_on_connected_away_device_asks_confirmation_before_swit
         .expect("save home");
     assert!(app.template_config.sync.select_active_home("studio-home", 3_000));
     assert_eq!(app.template_config.sync.mode, horizon_core::SyncMode::Away);
+
+    assert!(press_named(&mut ctx, &mut app, "This computer. Choose a home"));
+    assert!(app.sync_home_snapshot_for_test().0);
+    assert!(!app.welcome_connect_form_is_open(), "use the saved home list");
+    assert_eq!(app.template_config.sync.mode, horizon_core::SyncMode::Away);
+    app.close_sync_popover_for_test();
 
     let spoken = super::home_card::spoken(false);
     assert!(press_named(&mut ctx, &mut app, &spoken));

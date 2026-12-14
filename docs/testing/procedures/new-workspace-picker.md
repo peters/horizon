@@ -66,7 +66,7 @@ restarts, handles deleted folders, and renders cleanly in dark and light themes.
 
 ### 6.1 NWP-1 - Baseline empty recent list and path open
 
-1. Click **Open a project folder** on the Welcome page (or `Ctrl+double-click`
+1. Click **Open a project** on the Welcome page (or `Ctrl+double-click`
    empty canvas and select a preset).
 
    Result: The **New workspace** picker opens with the hint

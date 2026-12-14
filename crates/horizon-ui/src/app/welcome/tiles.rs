@@ -7,7 +7,7 @@
 /// One of the four tiles of the first start page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum WelcomeTile {
-    /// Run agents side by side on this computer.
+    /// Develop with an agent on the selected board.
     Agents,
     /// Open a project folder in a dedicated workspace.
     Folder,
@@ -26,28 +26,23 @@ impl WelcomeTile {
     /// The title of the tile.
     pub(in crate::app) const fn title(self) -> &'static str {
         match self {
-            Self::Agents => "Run agents side by side",
-            Self::Folder => "Open a project folder",
-            Self::Machine => "Connect another machine",
-            Self::Browser => "A browser that stays signed in",
+            Self::Agents => "Develop an app",
+            Self::Folder => "Open a project",
+            Self::Machine => "Open a remote terminal",
+            Self::Browser => "Preview a website",
         }
     }
 
     /// What the title gives the person.
     pub(in crate::app) const fn sentence(self) -> &'static str {
         match self {
-            Self::Agents => {
-                "Each agent has its own panel on the canvas. The sidebar shows which one waits for you, so you do not \
-                 watch them."
-            }
-            Self::Folder => {
-                "Give a workspace its own folder so every terminal and agent in it starts in the right repository."
-            }
+            Self::Agents => "Describe what you want to build. Work with an agent and check the changes together.",
+            Self::Folder => "Choose a folder for your project. New terminals and agents start in that folder.",
             Self::Machine => {
                 "Open an SSH terminal, attach a remote tmux session, or view a remote desktop over VNC from one board."
             }
             Self::Browser => {
-                "Open a browser panel on the canvas so you and your agents use the same signed-in pages side by side."
+                "See your changes beside the conversation. You and your agent can use the same signed-in browser."
             }
         }
     }
@@ -90,10 +85,10 @@ mod tests {
         assert_eq!(
             titles,
             vec![
-                "Run agents side by side",
-                "Open a project folder",
-                "Connect another machine",
-                "A browser that stays signed in",
+                "Develop an app",
+                "Open a project",
+                "Open a remote terminal",
+                "Preview a website"
             ]
         );
     }

@@ -12,12 +12,13 @@ use super::super::session_pickup::SessionPickup;
 use super::cache::WelcomeMetrics;
 use super::home_card;
 use super::layout::{ROW_GAP, TILE_GAP, page_width};
+use super::location::Location;
 use super::pickup as pickup_section;
 use super::pickup::PickupSectionPress;
 use super::{
     HEADING_BLOCK_GAP, HEADING_FONT, HEADING_GAP, HEADING_MAX_WIDTH, KEY_FONT, KEY_RADIUS, LEAD_FONT, PAGE_PAD_BOTTOM,
     SHORTCUT_GAP, SHORTCUT_ROW, SHORTCUTS_FONT, SHORTCUTS_GAP, SHORTCUTS_LEAD, WelcomeTarget, WelcomeTile, centred_job,
-    heading_job, page_frame, page_top, paint_tile,
+    page_frame, page_top, paint_tile,
 };
 
 impl HorizonApp {
@@ -40,6 +41,11 @@ impl HorizonApp {
         let shortcut_lines = self.shortcut_lines(target_is_local);
         let foot_rows = shortcut_rows(&measure, width, &shortcut_lines);
         let home_active = target_is_local && self.is_local_home_active();
+        let location = Location {
+            local: target_is_local,
+            hosting: home_active,
+            saved: !self.template_config.sync.homes.is_empty(),
+        };
         let painted = {
             let target = match self.sync.shown_home_board() {
                 None => WelcomeTarget::Local,
@@ -74,10 +80,9 @@ impl HorizonApp {
                         content,
                         heading,
                         lead,
-                        target_is_local,
+                        location,
                         tiles,
                         metrics,
-                        home_active,
                         &shortcut_lines,
                         &pickup,
                         &self.session_pickup,
@@ -87,7 +92,9 @@ impl HorizonApp {
             .unwrap_or_default()
         };
 
-        if let Some(tile) = painted.tile {
+        if painted.location {
+            self.open_welcome_location(ctx);
+        } else if let Some(tile) = painted.tile {
             self.start_welcome_tile(ctx, tile);
         }
         if target_is_local && painted.home_card {
@@ -102,6 +109,7 @@ impl HorizonApp {
 #[derive(Default)]
 struct WelcomePagePress {
     tile: Option<WelcomeTile>,
+    location: bool,
     home_card: bool,
     pickup: Option<PickupSectionPress>,
 }
@@ -115,26 +123,23 @@ fn paint_page(
     content: Rect,
     heading: &str,
     lead: &str,
-    is_local: bool,
+    location: Location,
     tiles: &[WelcomeTile],
     metrics: WelcomeMetrics,
-    home_active: bool,
     shortcuts: &[(String, String)],
     pickup: &[horizon_core::PickupFolder],
     state: &SessionPickup,
 ) -> WelcomePagePress {
     let painter = ui.painter().clone();
-    let mut y = content.min.y + HEADING_GAP;
-    y = paint_heading(
-        &painter,
-        content,
-        heading,
-        lead,
-        is_local,
-        !tiles.is_empty(),
-        metrics,
-        y,
-    );
+    let lead_bottom = paint_heading(&painter, content, heading, lead, metrics);
+    let location_pressed = location.paint(ui, content, lead_bottom);
+    let y = lead_bottom
+        + super::location::HEIGHT
+        + if tiles.is_empty() {
+            0.0
+        } else {
+            HEADING_BLOCK_GAP - HEADING_GAP
+        };
     let mut pressed = None;
     for (index, tile) in tiles.iter().enumerate() {
         let (row, column) = metrics.cell(index);
@@ -153,16 +158,19 @@ fn paint_page(
         let rows = u16::try_from(tiles.len().div_ceil(metrics.columns.max(1))).map_or(1.0, f32::from);
         y + rows * metrics.tile_height + (rows - 1.0).max(0.0) * ROW_GAP
     };
-    let (home_card, below_home) = if is_local {
+    let (home_card, below_home) = if location.local {
         let home_rect = Rect::from_min_size(
             Pos2::new(content.min.x, below_tiles + ROW_GAP),
             Vec2::new(content.width(), metrics.home_card_height),
         );
-        (home_card::paint_home_card(ui, home_rect, home_active), home_rect.max.y)
+        (
+            home_card::paint_home_card(ui, home_rect, location.hosting),
+            home_rect.max.y,
+        )
     } else {
         (false, below_tiles)
     };
-    let pickup_press = if is_local && metrics.pickup_height > 0.0 {
+    let pickup_press = if location.local && metrics.pickup_height > 0.0 {
         pickup_section::paint_section(ui, content, below_home + pickup_section::SECTION_GAP, pickup, |row| {
             state.is_confirmed(row.kind, &row.session_id)
         })
@@ -173,40 +181,29 @@ fn paint_page(
     let _ = paint_shortcuts(&painter, content, foot, shortcuts);
     WelcomePagePress {
         tile: pressed,
+        location: location_pressed,
         home_card,
         pickup: pickup_press,
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "heading painter shares cached text and metrics"
-)]
 fn paint_heading(
     painter: &Painter,
     content: Rect,
     heading_text: &str,
     lead_text: &str,
-    is_local: bool,
-    has_tiles: bool,
     metrics: WelcomeMetrics,
-    y: f32,
 ) -> f32 {
     let center = content.center().x;
-    if is_local {
-        let heading = painter.layout_job(heading_job(heading_text, HEADING_FONT, theme::FG(), Weight::Black));
-        let left = center - heading.size().x * 0.5;
-        painter.galley(Pos2::new(left, y), heading, theme::FG());
-    } else {
-        let heading = painter.layout_job(centred_job(
-            heading_text,
-            &FontId::proportional(HEADING_FONT),
-            theme::FG(),
-            content.width().max(1.0),
-            Weight::Black,
-        ));
-        painter.galley(Pos2::new(center, y), heading, theme::FG());
-    }
+    let y = content.min.y + HEADING_GAP;
+    let heading = painter.layout_job(centred_job(
+        heading_text,
+        &FontId::proportional(HEADING_FONT),
+        theme::FG(),
+        content.width().max(1.0),
+        Weight::Black,
+    ));
+    painter.galley(Pos2::new(center, y), heading, theme::FG());
     let lead_top = y + metrics.heading_height + HEADING_GAP;
     let lead = painter.layout_job(centred_job(
         lead_text,
@@ -216,11 +213,7 @@ fn paint_heading(
         Weight::Regular,
     ));
     painter.galley(Pos2::new(center, lead_top), lead, theme::FG_SOFT());
-    if has_tiles {
-        lead_top + metrics.lead_height + HEADING_BLOCK_GAP - HEADING_GAP
-    } else {
-        lead_top + metrics.lead_height
-    }
+    lead_top + metrics.lead_height
 }
 
 pub(super) fn shortcut_rows(measure: &Painter, width: f32, lines: &[(String, String)]) -> usize {
