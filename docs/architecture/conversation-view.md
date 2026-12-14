@@ -618,6 +618,11 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   double-space `⎿  ` / NBSP result hook); and (c) display-width wrap test
   `prev_display_width + 1 + first_word_display_width >= wrap_cols` using
   Unicode display widths (wide CJK and emoji count as 2, combining marks as 0).
+  Directly after a reply marker row, a separate line of at least three
+  backticks or tildes, with at most a language tag, opens a code block even
+  when the width test suggests a wrap. An inline example with further words
+  stays subject to the wrap test. A language tag can contain ASCII letters,
+  digits, or the characters `_ - + # .`.
   `wrap_cols` comes from the current turn's padded full-row prompt background
   band when present (surviving terminal resizes and staying turn-local across
   paged joins), or otherwise the window maximum non-border display width floored

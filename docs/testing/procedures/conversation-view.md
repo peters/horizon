@@ -2211,7 +2211,13 @@ board for the run before and the run after.
   last line (`CONV-91`):
   1. Run
      `cargo nextest run --locked -p horizon-conversation --test code_fence_first_line`.
-     Result: all 13 tests pass.
+     All 14 tests must pass. Check both reply formats with a short answer
+     whose first row is the widest. On the very next row put `~~~text`,
+     then a tip and two short numbers on separate lines, then `~~~`.
+     The answer has one paragraph and one code block. Copy the block
+     and check that all three lines and both line breaks survived.
+     Repeat with a blank row before the fence and with backticks.
+     Leave the last fence off once to check the streaming view.
      Then run
      `cargo nextest run --locked -p horizon-conversation --test code_run_first_line_blank`.
      Result: all 3 tests pass.
