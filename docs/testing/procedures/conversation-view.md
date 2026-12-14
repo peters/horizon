@@ -1953,6 +1953,12 @@ board for the run before and the run after.
   8. Connect with **View & approve** and repeat steps 1 to 3.
      Result: the notice explains that terminal input needs **Full access**.
      A key in the terminal sends no answer.
+  9. Repeat with a complete numbered question form from CV-132, then
+     switch to the permission prompt and back. On both roles the question
+     gives **Check Terminal** when space allows. Only the permission
+     request gets the approval notice. Check both tooltips at both widths.
+     With **Full access**, keep an unsent draft through the switches.
+     Verify zero input on view changes and the same draft on return.
 - **CV-96** Open a long synthetic conversation (600 turns, well above the first
   page) in four setups: a local panel and a synced away mirror panel, each with
   an idle agent and with an agent that keeps producing output. In each setup,

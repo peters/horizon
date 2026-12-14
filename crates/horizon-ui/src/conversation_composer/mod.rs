@@ -707,7 +707,10 @@ impl<'a> ComposerProps<'a> {
         matches!(
             (self.process_life, self.remote_fallback),
             (AgentProcessLife::Ended, Some(ConversationFallback::AgentExited))
-                | (AgentProcessLife::NotStarted, Some(ConversationFallback::NotBuiltYet))
+                | (
+                    AgentProcessLife::NotStarted,
+                    Some(ConversationFallback::NotBuiltYet | ConversationFallback::Unavailable)
+                )
         )
     }
 

@@ -150,6 +150,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   **Open terminal view** or **Terminal** to choose an answer. The
   numbered lines in the card are text. The last question can lose
   its count and older homes can repeat the form in the reply.
+  On a mirrored panel, an updated home and desktop show **Check Terminal**
+  when the form opens. Other unavailable conversations can give the same
+  notice. Read the terminal before you answer. An older home can still
+  describe a question as an approval.
 - **Read a hidden choice before answering.** With an empty draft in a
   question or permission card, press the option key once to reveal a
   partly hidden choice. Read it, scrolling as needed. Press the key again

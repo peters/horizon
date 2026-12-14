@@ -163,7 +163,7 @@ fn panel_process_life_and_alt_screen(
 fn inactive_mirror_state(remote: Option<ConversationFallback>) -> Option<PanelAgentState> {
     match remote {
         Some(ConversationFallback::AgentExited) => Some(PanelAgentState::Exited),
-        Some(ConversationFallback::NotBuiltYet) => Some(PanelAgentState::Starting),
+        Some(ConversationFallback::NotBuiltYet | ConversationFallback::Unavailable) => Some(PanelAgentState::Starting),
         _ => None,
     }
 }

@@ -1610,8 +1610,11 @@ the status line.
 
 The notice does not change the chosen view. When the next document
 arrives, a panel in **Conversation** returns to the conversation.
-A person who chose **Terminal** stays in that view. An older home or hub
-that sends no approval flag gives the usual fallback.
+A person who chose **Terminal** stays in that view. For an unavailable
+document without the approval flag, the panel says **Check Terminal**.
+This includes a complete open question on an updated home. The desktop
+keeps the draft local while it waits for a new document. An older home
+can still flag the form as an approval. An older hub can drop the flag.
 
 ### 6. The composer
 

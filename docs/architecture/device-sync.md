@@ -1259,10 +1259,15 @@ explains why the away device shows the terminal mirror. It carries no
 prompt data and grants no access. The protocol refuses a true flag with
 any other reason.
 
+The reader can use a read-only prompt for a complete open question.
+The home sends the same fallback with the flag clear for that form.
+It still withholds the prompt and refuses composer submissions. A
+receiver cannot tell this case from other unavailable documents.
+
 An older peer can reject a new reason, so the home keeps the existing
 reason and adds a Boolean field. An older client ignores it. An older
 home omits it and an older hub can drop it. In both cases the away
-device reads `false` and keeps the usual fallback. The publisher compares
+desktop reads `false` and directs the person to check the terminal. The publisher compares
 both fields for each subscriber so a change of the flag alone causes one
 update. When the prompt closes, the home resumes with a `ConversationFull`
 in the same `stream_epoch`.
@@ -1579,7 +1584,8 @@ with a headless home and an away desktop. The automated checks for
 
 | Rule | Expected result | Regression test |
 |---|---|---|
-| Send the reason once | An open prompt causes one flagged fallback. The next full document clears the notice and keeps the epoch. | `permission_prompt_emits_unavailable_fallback_without_loop_and_resumes_full_with_same_epoch` |
+| Send the reason once | An open permission request causes one flagged fallback. The next full document clears the notice and keeps the epoch. | `permission_prompt_emits_unavailable_fallback_without_loop_and_resumes_full_with_same_epoch` |
+| Open a question | A complete open form clears the flag. A subsequent approval sets it for both subscribers. | `sync_question_fallback_keeps_the_epoch_and_only_flags_the_approval` |
 | Change the flag | Each subscriber gets one update after the rate limit, even when the reason stays `Unavailable`. | `approval_flag_changes_reach_each_subscriber_even_when_the_reason_stays_unavailable` |
 | Relay the notice | The flag reaches the away device through the hub, also when the prompt opens before the first catalog. The home still refuses composer input. | `sync_conversation_permission_prompt_falls_back_and_refuses_only_composer_submit`, `sync_conversation_deferred_subscribe_while_permission_prompt_open_emits_unavailable` |
 | Check the flag | A different reason with the flag fails validation. An older client reads `Unavailable`. An older home gives no approval notice. | `approval_flag_is_refused_with_another_reason`, `older_client_reads_the_fallback_of_a_new_home_as_unavailable`, `new_client_reads_the_fallback_of_an_older_home_without_the_flag` |

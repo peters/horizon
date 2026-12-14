@@ -71,6 +71,8 @@ pub enum ConversationFallback {
     NoConversationForm,
     /// No conversation build has finished for this panel yet.
     NotBuiltYet,
+    /// The home cannot send a document. Only the terminal mirror is available.
+    Unavailable,
     /// The home confirmed that the agent of a mirrored panel exited.
     AgentExited,
     /// The agent of a mirrored panel asks for an approval, and the home does not send that

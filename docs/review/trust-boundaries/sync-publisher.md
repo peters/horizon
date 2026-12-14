@@ -678,7 +678,10 @@ home`) only when `features.conversation_view` is enabled.
   catalog arrives.
 - **Permission prompt fallback.** The home reads untrusted terminal output.
   Only an active `doc.permission_prompt` sets `approval_open` on an
-  `Unavailable` fallback. The flag carries no prompt content. It does not
+  `Unavailable` fallback. A complete question form in the read-only
+  prompt clears the flag. The reader supplies the fixed label. The home
+  still withholds that prompt and applies the same input checks.
+  The flag carries no prompt content. It does not
   prove that the action is safe. The publisher compares the flag and the
   reason for each subscriber to prevent repeated notices. When the prompt
   closes, the publisher resumes with a `ConversationFull` in the same

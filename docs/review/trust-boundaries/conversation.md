@@ -1088,7 +1088,9 @@ until validated.
 - **Device Sync safety while a permission prompt is open.** The encoders
   refuse documents with an active `permission_prompt`. The home sends
   `Unavailable` with `approval_open` so the away device can explain the
-  terminal mirror. The flag selects a local notice only. It carries no
+  terminal mirror. A complete question form that the reader labels for
+  Terminal leaves the flag clear. The form stays read-only. The label
+  cannot change input checks. The flag selects a local notice only. It carries no
   prompt content and gives no authority to answer. The next full document
   clears the notice. The home publisher checks inbound away composer
   submissions (`RemoteTerminalInputKind::ComposerSubmit`: bracketed pastes

@@ -146,6 +146,7 @@ pub(in crate::app) fn remote_fallback(snapshot: Option<&RemoteConversationSnapsh
         RemoteConversationStatus::Fallback(Reason::Unavailable) if snapshot.approval_open => {
             Some(ConversationFallback::ApprovalOpen)
         }
+        RemoteConversationStatus::Fallback(Reason::Unavailable) => Some(ConversationFallback::Unavailable),
         RemoteConversationStatus::Loading | RemoteConversationStatus::Fallback(_) => {
             Some(ConversationFallback::NotBuiltYet)
         }
@@ -163,6 +164,7 @@ pub(in crate::app) const fn is_fallback_active(active_view: PanelView, fallback:
                 ConversationFallback::AlternateScreen
                     | ConversationFallback::NoConversationForm
                     | ConversationFallback::NotBuiltYet
+                    | ConversationFallback::Unavailable
                     | ConversationFallback::AgentExited
                     | ConversationFallback::ApprovalOpen
             )
@@ -373,7 +375,9 @@ pub(in crate::app) fn show_view_toggle(
         active_view == PanelView::Conversation
             || !matches!(
                 reason,
-                ConversationFallback::ApprovalOpen | ConversationFallback::AgentExited
+                ConversationFallback::ApprovalOpen
+                    | ConversationFallback::AgentExited
+                    | ConversationFallback::Unavailable
             )
     });
     if conv_hovered {
@@ -489,11 +493,11 @@ mod tests {
         assert!(reason.contains("asks for an approval"), "got {reason:?}");
         assert!(!reason.contains("Starting"), "got {reason:?}");
 
-        // A home that does not send the flag keeps the start notice.
+        // A missing flag can also mean an older peer or an unavailable document.
         let old_home = snapshot(SyncConversationFallbackReason::Unavailable, false);
         assert_eq!(
             remote_fallback(Some(&old_home)),
-            Some(ConversationFallback::NotBuiltYet)
+            Some(ConversationFallback::Unavailable)
         );
         // The flag has no effect on a reason that has its own notice.
         let full_screen = snapshot(SyncConversationFallbackReason::AlternateScreen, true);
@@ -562,6 +566,7 @@ mod tests {
             (ConversationFallback::NoConversationForm, "No conversation yet"),
             (ConversationFallback::AlternateScreen, "Full-screen app"),
             (ConversationFallback::NotBuiltYet, "Starting"),
+            (ConversationFallback::Unavailable, "Check Terminal"),
             (ConversationFallback::AgentExited, "Ended"),
             (ConversationFallback::ApprovalOpen, "asks for an approval"),
         ] {
