@@ -356,7 +356,7 @@ The view of a mirrored agent panel decides the place of a dropped or pasted file
 
 A file in the composer tray of a mirrored agent panel is also a file of the away desktop (`SYNC-93`). The tile keeps the path on the away desktop, so that the thumbnail and the preview read the file of the person. The away desktop starts the same upload for each new tile, one file for each job. The tile shows the progress, and **Send** stays refused while a tile has no path on the home. When the home saved the file, the away desktop keeps the saved path for that tile and types nothing. A **Send** writes the saved path of each tile before the text, in the place where a local panel writes the local path. The away desktop does not add a saved path to the files that it can read for the panel, because that path names a file of the home. If the upload cannot start or fails, the away desktop removes the tile and the card gives the cause. When a tile leaves the tray, its saved path leaves the away desktop too, so the same file goes to the home again when the person attaches it again. A path of the away desktop thus never goes to a mirrored panel from the composer.
 
-An away desktop uses the fetch when the person opens a file path in a mirrored terminal panel with Ctrl+click or Cmd+click (`SYNC-94`). The path names a file on the home, so the away desktop does not give it to a program of its own. It sends the path that the panel shows to the home. A coding agent wraps a long path in its own text, so the path can be on 2 to 8 rows with the indentation of the agent before each subsequent row; the away desktop joins those rows, and the home accepts the joined path when the panel shows it in that shape (`SYNC-104`). The home applies its rules for a fetch: the setting, the **Full access** role, the full path in the output of that panel, an allowed type, 20 MiB or less, and a place in the home folder of the user or in the temporary folder. Below the home folder, the home refuses the paths of its refuse list: the folders of keys and passwords, cloud accounts, browser and mail profiles, the state of Horizon and the trash. It serves a different hidden folder, for example `~/.config/app` or the folder of a coding agent such as `~/.claude`, and the uploads of the panel that the request names. The click opens a preview window above the board, and the board under it gets no input. The subscriber thread receives the file and the window shows the progress. A worker thread then keeps the file in a private folder of the away desktop and decodes a picture for the window. The local name has only letters, digits, `-` and `_` from the name on the home, and the suffix of the type that the subscriber checked against the first bytes. The folder holds the 16 newest files and goes away when Horizon exits. The decode (`horizon_core::picture`) accepts a picture of at most 16384 pixels on a side, has a memory limit, and makes the result at most 4096 pixels on a side for the texture; an animated picture shows its first frame. The [picture preview](#picture-preview-on-the-away-desktop) follows the size of its host window. A PDF, and a picture that does not decode, show as a card without a picture: Horizon has no PDF renderer. The window has three actions, and each runs on a worker thread. **Save to Downloads** writes the file to the Downloads folder of the person (the folder that `user-dirs.dirs` records on Linux, or `Downloads` in the home folder) under the safe name and the checked suffix, with a number in brackets when a file has that name. **Open in the image viewer** or **Open in the PDF viewer** gives the private copy to the program that the desktop uses for its type. **Copy the home path** puts the path on the clipboard. Horizon starts no program for a home file until the person clicks a button of the window. If the fetch fails, the window gives the cause. The home gives one answer for each refusal of a path, so the window lists the rules of the home and cannot name the one that failed. A `file://` link opens nothing, because the home sends only a path that the panel shows as text. The mirror terminal does not record where the terminal of the home soft-wrapped a line. To read a path that the home wrapped, the away desktop continues a path after each row that has text in its last column, for at most 64 rows in each direction. If a program fills a row and starts different text on the next row, the path is too long and the home refuses it.
+An away desktop uses the fetch when the person opens a file path in a mirrored terminal panel with Ctrl+click or Cmd+click (`SYNC-94`). The path names a file on the home, so the away desktop does not give it to a program of its own. It sends the path that the panel shows to the home. A coding agent wraps a long path in its own text, so the path can be on 2 to 8 rows with the indentation of the agent before each subsequent row; the away desktop joins those rows, and the home accepts the joined path when the panel shows it in that shape (`SYNC-104`). The home applies its rules for a fetch: the setting, the **Full access** role, the full path in the output of that panel, an allowed type, 20 MiB or less, and a place in the home folder of the user or in the temporary folder. Below the home folder, the home refuses the paths of its refuse list: the folders of keys and passwords, cloud accounts, browser and mail profiles, the state of Horizon and the trash. It serves a different hidden folder, for example `~/.config/app` or the folder of a coding agent such as `~/.claude`, and the uploads of the panel that the request names. The click opens a preview window above the board, and the board under it gets no input. The subscriber thread receives the file and the window shows the progress. A worker thread then keeps the file in a private folder of the away desktop and decodes a picture for the window. The local name has only letters, digits, `-` and `_` from the name on the home, and the suffix of the type that the subscriber checked against the first bytes. The folder holds the 16 newest files and goes away when Horizon exits. The decode (`horizon_core::picture`) accepts a picture of at most 16384 pixels on a side, has a memory limit, and makes the result at most 4096 pixels on a side for the texture; an animated picture shows its first frame. The [picture preview](#picture-preview-on-the-away-desktop) follows the size of its host window. The [PDF preview](#pdf-pages-on-the-away-desktop) shows one page at a time. If Horizon cannot show a picture or page, the window shows a card. The file actions apply to the original bytes. A worker thread saves or opens the file. **Save to Downloads** writes the file to the Downloads folder of the person (the folder that `user-dirs.dirs` records on Linux, or `Downloads` in the home folder) under the safe name and the checked suffix, with a number in brackets when a file has that name. **Open in the image viewer** or **Open in the PDF viewer** gives the private copy to the program that the desktop uses for its type. **Copy the home path** puts the path on the clipboard. Horizon opens the file in an external viewer only after the person clicks the open button. If the fetch fails, the window gives the cause. The home gives one answer for each refusal of a path, so the window lists the rules of the home and cannot name the one that failed. A `file://` link opens nothing, because the home sends only a path that the panel shows as text. The mirror terminal does not record where the terminal of the home soft-wrapped a line. To read a path that the home wrapped, the away desktop continues a path after each row that has text in its last column, for at most 64 rows in each direction. If a program fills a row and starts different text on the next row, the path is too long and the home refuses it.
 
 #### Picture preview on the away desktop
 
@@ -378,6 +378,34 @@ operating system supplies trackpad momentum. Only a discrete wheel step
 has a short transition in Horizon. With reduced motion the step is
 immediate. The preview draws the visible part of one texture. A gesture
 starts no fetch or decode, and the preview requests no frames at rest.
+
+#### PDF pages on the away desktop
+
+The same preview shows one PDF page at a time. Each page starts in
+**Fit**. **Previous** and **Next** or Page Up and Page Down select a
+page. Horizon keeps the current page visible while it prepares the next
+one. Saving and opening always use the complete file from the home.
+
+The away desktop already holds the checked file. A page turn uses those
+bytes again without a new fetch. A Sync worker starts one short-lived
+copy of Horizon to render the selected page with Hayro. This keeps PDF
+parsing and its temporary allocations out of the desktop process. The
+child reads from a pipe before any desktop startup. It receives no file
+name. It uses the fonts in the file or the bundled fallback fonts.
+The desktop does not follow links or run document actions.
+
+A window up to 1600 physical pixels on its longer axis uses at most
+2048 pixels on a page side. A larger window uses at most 2560.
+The device texture limit also applies. A smaller page buffer saves
+memory and transfer time in small windows. The fixed raster can lose
+detail at high zoom. A resize, pan or zoom reuses the texture.
+Only a page turn replaces it. There is no cache of previous pages.
+
+The worker checks the page count, size and exact pixel length. It
+cancels the child on close and gives it at most eight seconds for the
+exchange. The child requests OS limits on CPU, memory and core files
+before reading the input. See the [limits of these checks](../review/trust-boundaries/sync-subscriber.md).
+If the page cannot be rendered, the file actions stay available.
 
 ### 9. On-demand RAM-only VNC device mirroring with View only default
 
@@ -1597,6 +1625,15 @@ Run `cargo nextest run -p horizon-ui -- file_open:: attachment_thumbnails`.
 A portrait picture in a wide window keeps its proportions on the first
 frame of a resize. The pan stops at the picture edges. A double click
 restores **Fit**. The texture stays the same and the wheel transition stops.
+
+### PDF preview (SYNC-94)
+
+Run [FOPEN-07](../testing/procedures/sync-mirror-file-open.md#fopen-07)
+and `cargo nextest run -p horizon-ui -- file_open:: sync_pdf_page`.
+The tests named `sync_pdf_page_*` exercise both page orientations,
+the child entry point, the raster limit, invalid responses, replacement
+of the visible page and cancellation. Check that the private copy and
+the download have the same bytes as the PDF on the home.
 
 ### Files in the composer tray of a mirrored panel
 

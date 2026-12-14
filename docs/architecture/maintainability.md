@@ -609,7 +609,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     home file that the person clicks in a mirrored panel in `sync/file_open.rs`
     (the window in `file_open/window.rs`, its dimensions in `file_open/window/size.rs`,
     pan and zoom in `file_open/window/view.rs`, the save to Downloads in
-    `file_open/save.rs` and the picture decoder in `horizon_core::picture`), home-side
+    `file_open/save.rs`, the picture decoder in `horizon_core::picture` and page
+    selection in `file_open/pages.rs`). The PDF worker in `pdf_page.rs` controls
+    a single child process. The child renders a page in `pdf_page/render.rs`.
+    The same Sync module handles home-side
     inbound board action execution and away-side dispatch in `sync/actions/`
     (`mod.rs`, `board.rs` for remote workspace and panel create/rename/move/close
     actions, `machines.rs` for non-secret home machine publishing and remote

@@ -1063,14 +1063,21 @@ If a submitted message starts with several uploaded pictures or PDFs, Conversati
 
 On an away desktop, drop an image or a PDF on a mirrored terminal or agent panel, paste an image into it, or paste local file path text (absolute paths, `~/` paths, or local `file://` URIs, up to 8 lines) into it. Pasted path text starts an upload only when each path names an image or a PDF that the home accepts; any other text is typed unchanged. Horizon sends the file to the home and types the saved path on the home into the panel. For a pasted path, the upload card shows a **Type the original path** button while sending or on failure so you can cancel and type the local path instead; the button hides once the home paths are typed. One drop holds at most 8 files. If a file is not an image or a PDF, is larger than 20 MiB, or the home has panel files off, Horizon types nothing and shows the cause on a card in the panel. While the files go to the home, the card shows each file and the title bar of the panel shows the progress. A mirrored browser panel accepts no file drop.
 
-On an away desktop, hold Ctrl (Cmd on macOS) and click a file path in a mirrored terminal or agent panel to open a preview of the file. Horizon gets the file from the home and shows a picture in a window; for a PDF the window shows a card without a preview. The buttons of the window save a copy to the Downloads folder, open the file with the program of the away desktop for that type, and copy the home path. The home sends a file only when panel files are on, the device has Full access, the panel shows the full path (absolute or with `~/`; a long path that an agent wrapped on 2 to 8 rows of its text also counts), the file is a PNG, JPEG, GIF, WebP or PDF of up to 20 MiB, and the file is in the home folder of the user or in the temporary folder. The home sends a file in a hidden folder, for example `~/.config/app` or the folder of a coding agent such as `~/.claude`, and an upload of the same panel. It refuses the folders of keys and passwords (for example `~/.ssh`), cloud accounts (for example `~/.aws`), browser and mail profiles, the state of Horizon and the trash, and the uploads of a different panel. The window shows the progress, or the cause when the home sends no file.
+On an away desktop, hold Ctrl (Cmd on macOS) and click a file path in a mirrored terminal or agent panel to open a preview of the file. Horizon gets the file from the home and shows the picture or the first page of a PDF in a window. The buttons of the window save a copy to the Downloads folder, open the file with the program of the away desktop for that type, and copy the home path. The home sends a file only when panel files are on, the device has Full access, the panel shows the full path (absolute or with `~/`; a long path that an agent wrapped on 2 to 8 rows of its text also counts), the file is a PNG, JPEG, GIF, WebP or PDF of up to 20 MiB, and the file is in the home folder of the user or in the temporary folder. The home sends a file in a hidden folder, for example `~/.config/app` or the folder of a coding agent such as `~/.claude`, and an upload of the same panel. It refuses the folders of keys and passwords (for example `~/.ssh`), cloud accounts (for example `~/.aws`), browser and mail profiles, the state of Horizon and the trash, and the uploads of a different panel. The window shows the progress, or the cause when the home sends no file.
 
-The picture preview takes 90 % of the width and height of the current
-Horizon window. The picture keeps its proportions. Turn the mouse wheel
+The preview takes 90 % of the width and height of the current
+Horizon window. The picture or page keeps its proportions. Turn the mouse wheel
 or pinch to zoom at the pointer. Drag or use two fingers on a trackpad
 to pan. Use Ctrl or Cmd with a trackpad scroll to zoom. Double-click
-to fit the picture again. These controls also work on a picture tile
-that you open in the composer.
+to fit the picture or page again. These controls also work on a picture
+tile that you open in the composer.
+
+For a PDF, select **Previous** or **Next**, or use Page Up and Page Down.
+Each page starts in **Fit**. The Linux and macOS desktop apps render
+one page at a time. Zoom uses the same raster, up to 2560 pixels on its
+longer side. For finer detail, use **Open in the PDF viewer**. If a
+page fails to load, for example in a damaged or password-protected
+file, you can still open or save the complete PDF.
 
 ## Agent models
 

@@ -1,7 +1,7 @@
-//! The preview window of a home file: a modal window over the board with the picture or a document card, the
+//! The preview window of a home file: a modal window over the board with a picture, PDF page or error card, the
 //! progress of the fetch or the cause of a refusal, and the buttons to save, open and copy.
 //!
-//! After a fetch, the preview repaints only for input and the short tail of a wheel gesture.
+//! Page completion wakes the preview once. Gestures reuse the uploaded texture.
 
 mod size;
 mod view;
@@ -51,6 +51,7 @@ pub(super) enum Action {
     Save,
     Open,
     ShowFolder,
+    Page(u32),
     Copy,
 }
 
@@ -73,8 +74,11 @@ pub(super) fn show(ctx: &Context, preview: &mut Preview) -> Option<Action> {
         reason = "the product is in 0..=158"
     )]
     let backdrop = Color32::from_black_alpha((backdrop * fade) as u8);
-    let media = match &preview.state {
-        PreviewState::Ready(ready) => ready.picture_size.is_some(),
+    let media = match &mut preview.state {
+        PreviewState::Ready(ready) => {
+            ready.poll_page();
+            ready.picture_size.is_some() || ready.pages.loading() || ready.pages.count > 0
+        }
         PreviewState::Failed(_) => false,
         _ => true,
     };
@@ -162,6 +166,11 @@ fn header(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
                     *action = Some(Action::Close);
                 }
                 ui.add_space(12.0);
+                if let PreviewState::Ready(ready) = &preview.state
+                    && ready.pages.count > 1
+                {
+                    page_controls(ui, ready, action);
+                }
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
                     ui.add_space(1.0);
                     let name = RichText::new(&preview.name).size(14.0).strong().color(theme::FG());
@@ -173,6 +182,25 @@ fn header(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
             });
         });
     });
+}
+
+fn page_controls(ui: &mut Ui, ready: &ReadyFile, action: &mut Option<Action>) {
+    let pages = &ready.pages;
+    let active = !pages.loading();
+    let next = pages.index + 1;
+    let forward = active && next < pages.count;
+    let back = active && pages.index > 0;
+    let pressed = |ui: &Ui, key| ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
+    if ui.add_enabled(forward, button("Next", false)).clicked() || (forward && pressed(ui, egui::Key::PageDown)) {
+        *action = Some(Action::Page(next));
+    }
+    ui.add_space(10.0);
+    ui.label(RichText::new(&pages.label).size(12.0).color(theme::FG_SOFT()));
+    ui.add_space(10.0);
+    if ui.add_enabled(back, button("Previous", false)).clicked() || (back && pressed(ui, egui::Key::PageUp)) {
+        *action = Some(Action::Page(pages.index.saturating_sub(1)));
+    }
+    ui.add_space(12.0);
 }
 
 fn close_button(ui: &mut Ui) -> Response {
@@ -232,10 +260,10 @@ fn meta_line(preview: &Preview) -> String {
         PreviewState::Ready(ready) => {
             let size = megabytes(ready.byte_len);
             match ready.picture_size {
-                Some([width, height]) => {
+                Some([width, height]) if ready.kind.is_picture() => {
                     format!("{} · {width} × {height} · {size} · {path}", kind_name(ready.kind))
                 }
-                None => format!("{} · {size} · {path}", kind_name(ready.kind)),
+                _ => format!("{} · {size} · {path}", kind_name(ready.kind)),
             }
         }
     }
@@ -272,6 +300,14 @@ fn body(ui: &mut Ui, preview: &mut Preview, height: f32) {
             }
             if let (Some(texture), Some(file)) = (&ready.texture, ready.picture_size) {
                 ready.view.show(ui, rect, &response, texture.id(), picture_points(file));
+            } else if ready.pages.loading() {
+                ui.painter().text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    "Loading page…",
+                    FontId::proportional(14.0),
+                    theme::FG_SOFT(),
+                );
             } else {
                 document_card(ui, rect, ready.kind);
             }
@@ -329,7 +365,7 @@ fn chip(ui: &Ui, body: Rect, text: String) {
         .galley(rect.min + Vec2::new(9.0, 4.0), galley, theme::FG_SOFT());
 }
 
-/// A file that Horizon does not draw: a PDF, or a picture that did not decode.
+/// A PDF page or picture that could not be decoded.
 fn document_card(ui: &mut Ui, body: Rect, kind: FileKind) {
     let page = Rect::from_center_size(body.center() - Vec2::new(140.0, 0.0), Vec2::new(120.0, 160.0));
     ui.painter().rect(
@@ -349,7 +385,7 @@ fn document_card(ui: &mut Ui, body: Rect, kind: FileKind) {
     let (title, text) = if kind == FileKind::Pdf {
         (
             "PDF document",
-            "Horizon shows no preview of a PDF. Open the file to read it.",
+            "Horizon cannot show this page. Open the file to read it.",
         )
     } else {
         (

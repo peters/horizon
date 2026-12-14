@@ -82,6 +82,27 @@ Linux machine with Xvfb. Use synthetic files only.
    mkdir "$T/home-user/pictures/a-long-folder-name-for-a-path-that-does-not-fit-on-one-row-of-the-panel"
    printf '\211PNG\r\n\032\nsynthetic diagram' > "$T/home-user/pictures/a-long-folder-name-for-a-path-that-does-not-fit-on-one-row-of-the-panel/diagram.png"
    printf '%%PDF-1.7\nsynthetic report' > "$T/home-user/pictures/report.pdf"
+   python3 - "$T/home-user/pictures/guide.pdf" <<'PY'
+   import sys
+   from pathlib import Path
+   pdf = bytearray(b"%PDF-1.6\n")
+   offsets = []
+   def obj(data):
+       offsets.append(len(pdf))
+       pdf.extend(f"{len(offsets)} 0 obj\n".encode() + data + b"\nendobj\n")
+   obj(b"<< /Type /Catalog /Pages 2 0 R >>")
+   obj(b"<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>")
+   for width, height in [(300, 450), (450, 300)]:
+       obj(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Resources << >> /Contents 5 0 R >>".encode())
+   content = b"0.1 0.3 0.5 rg 40 40 210 210 re f 0.9 0.5 0 rg 60 60 60 60 re f\n"
+   obj(f"<< /Length {len(content)} >>\nstream\n".encode() + content + b"endstream")
+   xref = len(pdf)
+   pdf.extend(b"xref\n0 6\n0000000000 65535 f \n")
+   for pos in offsets:
+       pdf.extend(f"{pos:010} 00000 n \n".encode())
+   pdf.extend(f"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
+   Path(sys.argv[1]).write_bytes(pdf)
+   PY
    printf 'plain text' > "$T/home-user/pictures/notes.txt"
    printf '\211PNG\r\n\032\nhidden image' > "$T/home-user/.ssh/hidden.png"
    printf '#!/bin/sh\nprintf "%%s\\n" "$1" >> "%s/opened.log"\n' "$T" > "$T/bin/xdg-open"
@@ -89,12 +110,13 @@ Linux machine with Xvfb. Use synthetic files only.
    chmod +x "$T/bin/xdg-open" "$T/bin/open"
    ```
 
-   Result: The folder `$T/home-user/pictures` holds six files and one
+   Result: The folder `$T/home-user/pictures` holds seven files and one
    folder with a long name. `chart.png` is a picture of 320 × 200 pixels,
    `tall.png` measures 742 × 1210 pixels,
    `photo.png` is a picture of 3000 × 2000 pixels and approximately 18 MB,
-   and `broken.png` has the first bytes of a PNG file but no picture. The
-   stand-in opener writes each path that it gets to `$T/opened.log`.
+   and `broken.png` has the first bytes of a PNG file but no picture.
+   `guide.pdf` has two pages. `report.pdf` has a PDF header but no pages.
+   The stand-in opener writes each path that it gets to `$T/opened.log`.
 
 2. Start a headless home one time, so that it makes its settings store.
    Stop it and turn on panel files in the store:
@@ -245,7 +267,7 @@ Linux machine with Xvfb. Use synthetic files only.
 11. Hold Ctrl and click the path of `report.pdf`.
 
     Result: The header shows the tag `PDF`. The body shows `PDF document`
-    and says that Horizon shows no preview of a PDF. The buttons are
+    and says that Horizon cannot show this page. The buttons are
     **Save to Downloads**, **Open in the PDF viewer** and
     **Copy the home path**.
 
@@ -426,10 +448,51 @@ Linux machine with Xvfb. Use synthetic files only.
    the picture still exceeds the body. **Fit** shows the whole picture.
    The preview stops moving. Esc closes it.
 
+<a id="fopen-07"></a>
+### 6.7 FOPEN-07 — Read and move a PDF page
+
+1. Use the same mirror with **Full access** and panel files on.
+   Set the window to 1360 × 920 points. In the home panel, run
+   `echo '~/pictures/guide.pdf'`. Hold Ctrl (Cmd on macOS) and click
+   the path. Do not select **Open in the PDF viewer**.
+
+   The header shows `PDF`, `1 / 2` and an inactive **Previous** button.
+   The first page is taller than it is wide. It has a blue square with
+   an orange square inside. The complete page fits in the preview.
+   The file `$T/opened.log` has no new entry.
+
+2. Zoom at the orange square. Drag the page in both directions. Change
+   the size of the window. Double-click to fit the page again.
+
+   The page keeps its shape. The zoom stays at the pointer until the
+   page reaches an edge. A drag moves the page and leaves the board in
+   place. The preview follows the window. The movement stops at rest.
+
+3. Select **Next**. Push Page Up and then Page Down. Select **Previous**.
+   Wait for each page before the next action.
+
+   The wide page shows `2 / 2` and an inactive **Next** button.
+   Each page starts in **Fit**. Page Up and **Previous** show the
+   first page again. The desktop viewer stays closed.
+
+4. Select **Next**. On the second page, select **Save to Downloads**.
+   Compare the saved copy with the original. Select **Open in the PDF viewer**.
+
+   The two files have the same bytes. The last line of `$T/opened.log`
+   ends in `.pdf`. It names the complete private copy.
+
+5. Select **Previous** and push Esc at once. Open `chart.png`.
+   Push Esc and open `report.pdf` as in FOPEN-01, step 11.
+   Push Esc and open `guide.pdf` again.
+
+   A late page cannot replace the picture. The invalid file shows a
+   message and all file actions. Esc closes the window. A new preview
+   starts on page one. The steps add no user setting.
+
 ## 7. Pass criteria
 
-- FOPEN-01 to FOPEN-06 give the results above.
-- `cargo nextest run -p horizon-terminal -p horizon-core -p horizon-ui -- sync_fetch_handle sync_file_open sync_file_preview picture_preview sync_mirror_click full_rows_join wrapped_path sync_output_search submit_open_runs_off_session_thread sync_dropped_fetch_handle sync_panel_file_scans_long_scrollback_off_session_thread`
+- FOPEN-01 to FOPEN-07 give the results above.
+- `cargo nextest run -p horizon-terminal -p horizon-core -p horizon-ui -- sync_fetch_handle sync_file_open sync_file_preview sync_pdf_page picture_preview sync_mirror_click full_rows_join wrapped_path sync_output_search submit_open_runs_off_session_thread sync_dropped_fetch_handle sync_panel_file_scans_long_scrollback_off_session_thread`
   passes, including the sliced-scan equivalence and boundary tests
   `sync_output_search_refuses_suffix_at_long_soft_wrap_slice_cut`,
   `sync_output_search_matches_needle_straddling_long_soft_wrap_cut`,

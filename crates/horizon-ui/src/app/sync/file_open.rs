@@ -4,6 +4,7 @@
 //! the desktop uses for its type, or copies the home path. The subscriber thread receives the file and worker
 //! threads decode, save and open it; the frame loop only polls.
 
+mod pages;
 mod save;
 mod window;
 
@@ -27,6 +28,7 @@ use self::window::{Action, PictureView};
 use super::NOTICE_TTL;
 use super::file_upload::display_name;
 use crate::app::HorizonApp;
+use crate::pdf_page::Renderer;
 use crate::screenshot::PrivatePngStore;
 use crate::terminal_widget::{is_file_url, take_home_file_click};
 
@@ -56,6 +58,7 @@ pub(in crate::app::sync) struct MirrorFileOpens {
     preview: Option<Preview>,
     restore_composer_focus: Option<(PanelId, u8)>,
     files: PrivatePngStore,
+    renderer: Renderer,
     opener: Opener,
     downloads: DownloadsFolder,
 }
@@ -66,6 +69,7 @@ impl Default for MirrorFileOpens {
             preview: None,
             restore_composer_focus: None,
             files: PrivatePngStore::new(FILE_DIRECTORY, STORED_FILES),
+            renderer: Renderer::default(),
             opener: open_on_desktop,
             downloads: save::downloads_folder,
         }
@@ -184,10 +188,11 @@ struct ReadyFile {
     local_asset: Option<(AssetRef, ConversationAssetRoots)>,
     /// The decoded picture until the window makes a texture from it.
     picture: Option<ColorImage>,
-    /// The size of the picture in the file, in pixels.
+    /// The dimensions of the source image or rasterized PDF page, in pixels.
     picture_size: Option<[u32; 2]>,
     texture: Option<TextureHandle>,
     view: PictureView,
+    pages: pages::Pages,
     saved: Option<PathBuf>,
     /// The save or the open in progress on a worker thread.
     pending: Option<Receiver<Result<Option<PathBuf>, String>>>,
@@ -213,10 +218,10 @@ impl HorizonApp {
         };
         // The panel closed: the person no longer waits for its file.
         if panel_closed
-            && matches!(
+            && (matches!(
                 preview.state,
                 PreviewState::Getting(_) | PreviewState::Preparing(_) | PreviewState::DecodingLocal { .. }
-            )
+            ) || matches!(&preview.state, PreviewState::Ready(ready) if ready.pages.loading()))
         {
             if let PreviewState::DecodingLocal {
                 cancel: Some(cancel), ..
@@ -238,7 +243,13 @@ impl HorizonApp {
                 }),
             },
             PreviewState::Preparing(result) => match result.try_recv() {
-                Ok(Ok(prepared)) => Some(PreviewState::Ready(Box::new(ReadyFile::new(prepared)))),
+                Ok(Ok(prepared)) => {
+                    let mut ready = ReadyFile::new(prepared);
+                    if ready.kind == FileKind::Pdf {
+                        ready.request_page(0, &opens.renderer, ctx, preview.viewport);
+                    }
+                    Some(PreviewState::Ready(Box::new(ready)))
+                }
                 Ok(Err(message)) => Some(PreviewState::Failed(Failure::Other(message))),
                 Err(TryRecvError::Empty) => None,
                 Err(TryRecvError::Disconnected) => {
@@ -480,6 +491,7 @@ impl HorizonApp {
                 ctx.copy_text(preview.home_path.clone());
                 preview.copied = true;
             }
+            (Action::Page(index), PreviewState::Ready(ready)) => ready.request_page(index, &opens.renderer, ctx, here),
             (Action::Save, PreviewState::Ready(ready)) => ready.save_on_worker(ctx, opens.downloads, &preview.name),
             (Action::Open, PreviewState::Ready(ready)) => {
                 if let Some((asset, roots)) = ready.local_asset.clone() {
@@ -499,7 +511,7 @@ impl HorizonApp {
                     ready.open_on_worker(ctx, opens.opener, folder, &preview.name);
                 }
             }
-            (Action::Close | Action::Save | Action::Open | Action::ShowFolder, _) => {}
+            (Action::Close | Action::Save | Action::Open | Action::ShowFolder | Action::Page(_), _) => {}
         }
     }
 }
@@ -518,6 +530,7 @@ impl ReadyFile {
             picture: prepared.picture.map(|picture| picture.image),
             texture: None,
             view: PictureView::default(),
+            pages: pages::Pages::default(),
             saved: None,
             pending: None,
             problem: None,
@@ -544,6 +557,7 @@ impl ReadyFile {
             picture_size: Some(file_size),
             texture: None,
             view: PictureView::default(),
+            pages: pages::Pages::default(),
             saved: None,
             pending: None,
             problem: None,

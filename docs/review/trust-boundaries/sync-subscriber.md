@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-ui/src/browser_widget/chrome.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-core/src/terminal/mirror/**,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/app/panels/conversation_paging/remote_restore.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-terminal/src/lib.rs,crates/horizon-terminal/src/links.rs,crates/horizon-terminal/src/logical_line.rs,crates/horizon-core/src/picture.rs,crates/horizon-core/src/pasted_paths.rs,crates/horizon-ui/src/pasted_path_check.rs"
+applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-ui/src/browser_widget/chrome.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-core/src/terminal/mirror/**,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/app/panels/conversation_paging/remote_restore.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-terminal/src/lib.rs,crates/horizon-terminal/src/links.rs,crates/horizon-terminal/src/logical_line.rs,crates/horizon-core/src/picture.rs,crates/horizon-core/src/pasted_paths.rs,crates/horizon-ui/src/pasted_path_check.rs,crates/horizon-ui/src/main.rs,crates/horizon-ui/src/pdf_page.rs,crates/horizon-ui/src/pdf_page/**,crates/horizon-ui/tests/pdf_page.rs"
 ---
 
 # Trust boundary of the sync subscriber, cache, mirror terminals, and sync UI
@@ -387,9 +387,25 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   file for the preview window with `horizon_core::picture::decode_preview`:
   the decoders are safe Rust code, the picture is at most 16384 pixels on a
   side, the decoder allocates at most 768 MiB, and the result is at most 4096
-  pixels on a side. A file that does not decode shows as a card; Horizon
-  parses no PDF. The preview window (`file_open/window.rs`) is a modal dialog
-  and starts nothing by itself. Three buttons act, each on a worker thread.
+  pixels on a side. A file that does not decode shows as a card.
+  After the person clicks a PDF path, or selects another page,
+  `file_open/pages.rs` asks `pdf_page.rs` for one raster. A Sync worker
+  starts the current executable in its internal page mode. This is the
+  only automatic process for a preview. It starts with an empty environment
+  and a fixed working directory. Its input pipe carries a page number,
+  a side limit and the already checked bytes. The child gets no home or
+  local path from the job. The child entry in `main.rs` precedes settings,
+  logging and UI startup. `pdf_page/render.rs` checks the byte limit and
+  PDF signature again and renders only the requested page. It does not
+  dispatch scripts, launch URLs or select a program from document data.
+  One decoder is active per desktop process. The worker checks the page
+  count and both dimensions before allocating up to 25 MiB for RGBA
+  pixels (a side of at most 2560 pixels or the device limit). It requires
+  exactly those bytes and a successful exit. Closing a preview cancels
+  the worker's request. On cancellation, error or an eight-second timeout,
+  the worker stops and reaps the child. Failed pages keep the file actions.
+  The preview window (`file_open/window.rs`) is a modal dialog. Only a
+  button can open a file or folder in a desktop application.
   The save (`file_open/save.rs`) writes the bytes to the Downloads folder of
   the person with `create_new`, so it replaces no file and follows no
   existing link at that name; the name is the same safe stem, a number in
@@ -977,15 +993,18 @@ redraws once a second only while a value is present.
   input that it cannot type into its own panel. The home rules for an upload
   (the setting, the panel folder, the limits) are in
   `docs/review/trust-boundaries/sync-publisher.md`.
-- **The picture decoder and the program that opens a home file read content that the home selects.**
-  The away device checks the type and the size of a fetched file, not its
-  content. A home or hub that sends a harmful image gives it to the picture
-  decoder of Horizon after the person clicks a path in that home's panel. The
-  limits bound the memory and the time of the decode, not the correctness of
-  the decoder crates. A harmful image or PDF reaches the viewer of the away
-  desktop only after the person also clicks the open button of the preview
-  window, and a saved copy is a file from the home in the Downloads folder.
-  The opener of the desktop selects the viewer.
+- **The image and PDF decoders and the external viewer read content from the home.**
+  The signature and byte limit do not establish that the content is safe.
+  After the user clicks a path, the picture decoder or the PDF child
+  processes the bytes. A separate process contains a PDF parser crash and
+  releases temporary memory on exit. The child requests zero core files,
+  five seconds of CPU and 640 MiB of address space before parsing. These
+  limits depend on OS enforcement. In particular, do not rely on an address
+  space limit on macOS. The output cap does not bound the parser's internal
+  allocations. The child runs as the same user, without a filesystem or
+  network sandbox. These measures give no guarantee of decoder correctness.
+  Only the explicit open action gives the file to the viewer selected by the
+  desktop. A saved copy in Downloads remains untrusted.
 - **The runtime H.264 decoder is native vendor code.** Once the pinned SHA-256
   matches and the OpenH264 library loads into the process, Horizon relies on the
   vendor binary to parse untrusted H.264 bitstreams from a paired home. The pinned

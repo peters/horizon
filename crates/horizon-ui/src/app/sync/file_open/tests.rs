@@ -385,7 +385,7 @@ fn sync_file_preview_keeps_the_file_private_and_shows_a_card_for_a_file_without_
     );
     assert!(unknown.is_err_and(|text| text.contains("could not keep")));
 
-    // A PDF and a picture that does not decode have no texture: the window shows a card and all buttons.
+    // A PDF page or picture that could not be decoded still has a card and all file actions.
     let (_tmp, mut app) = test_app();
     let ctx = Context::default();
     for (media_type, bytes, kind, texts_wanted) in [
@@ -395,7 +395,7 @@ fn sync_file_preview_keeps_the_file_private_and_shows_a_card_for_a_file_without_
             FileKind::Pdf,
             [
                 "PDF document",
-                "Horizon shows no preview of a PDF.",
+                "Horizon cannot show this page.",
                 "Open in the PDF viewer",
             ],
         ),
