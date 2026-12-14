@@ -11,7 +11,7 @@ use super::{
     welcome_page_shows,
 };
 use crate::app::test_support::{run_app_frame, test_app};
-use crate::dir_picker::{DirPickerAction, DirPickerPurpose};
+use crate::dir_picker::{DirPicker, DirPickerAction, DirPickerPurpose};
 use crate::test_egui::DiscardTextures;
 use crate::typeface::Weight;
 
@@ -514,6 +514,10 @@ fn the_first_tile_starts_a_panel_of_the_first_agent_that_this_computer_has() {
 
     assert!(press_tile(&mut ctx, &mut app, WelcomeTile::Agents));
     assert_eq!(asked_preset(&ctx, &mut app), "Claude Code");
+    assert_eq!(
+        app.dir_picker.as_ref().map(DirPicker::heading),
+        Some("Select terminal directory")
+    );
 }
 
 #[test]
@@ -529,6 +533,10 @@ fn the_first_tile_keeps_the_first_preset_and_says_so_when_no_agent_program_is_he
     let notice = app.attention.active_notice(Instant::now()).unwrap_or_default();
     assert!(notice.contains("No agent program was found"), "{notice}");
     assert!(notice.contains("codex") && notice.contains("claude"), "{notice}");
+    assert_eq!(
+        app.dir_picker.as_ref().map(DirPicker::heading),
+        Some("No matching agent · Choose a terminal folder")
+    );
 }
 
 #[test]
@@ -573,6 +581,7 @@ fn the_first_tile_falls_back_to_shell_when_an_agent_preset_is_first_and_missing(
     let notice = app.attention.active_notice(Instant::now()).unwrap_or_default();
     assert!(notice.contains("No agent program was found"), "{notice}");
     assert!(notice.contains("This is a terminal."), "{notice}");
+    assert!(notice.contains("Install an agent here or use a home"), "{notice}");
 }
 
 #[test]
@@ -620,6 +629,7 @@ fn the_first_tile_creates_a_default_shell_panel_when_no_shell_preset_exists() {
 fn the_line_of_settings_with_no_agent_preset_names_no_program() {
     let line = super::no_agent_program(&[]);
     assert!(line.contains("No preset in the settings"), "{line}");
+    assert!(line.contains("Settings → Presets"), "{line}");
     assert!(!line.contains("()"), "{line}");
 }
 

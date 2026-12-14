@@ -299,10 +299,23 @@ impl HorizonApp {
         }
         ui.add_space(2.0);
         if let Some(notice) = self.attention.active_notice(std::time::Instant::now()) {
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
-                ui.label(egui::RichText::new(notice).size(11.5).color(text::secondary()));
-            });
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::symmetric(16, 0))
+                .show(ui, |ui| {
+                    let mut job = egui::text::LayoutJob::simple(
+                        notice.to_owned(),
+                        egui::FontId::proportional(11.5),
+                        text::secondary(),
+                        ui.available_width(),
+                    );
+                    job.wrap.max_rows = 6;
+                    let galley = ui.painter().layout_job(job);
+                    let elided = galley.elided;
+                    let response = ui.label(galley);
+                    if elided {
+                        response.on_hover_text(notice);
+                    }
+                });
             ui.add_space(4.0);
         }
 

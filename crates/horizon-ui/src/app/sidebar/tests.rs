@@ -617,6 +617,12 @@ fn non_accordion_expands_workspaces_by_default_and_preserves_manual_folds() {
 #[test]
 fn sidebar_keeps_fixed_width_and_caption_at_narrow_viewport() {
     let (_temp, mut app) = crate::app::test_support::test_app();
+    let message =
+        "No matching agent on this home. Terminal selected. Install an agent there or check Settings → Presets.";
+    app.attention.set_notice(
+        message.into(),
+        std::time::Instant::now() + std::time::Duration::from_secs(30),
+    );
     let workspace = app.board.create_workspace("Checkout");
     app.board
         .create_panel(editor_panel_options("shell"), workspace)
@@ -641,6 +647,18 @@ fn sidebar_keeps_fixed_width_and_caption_at_narrow_viewport() {
     assert!(texts.iter().any(|text| text == "WORKSPACES"), "texts: {texts:?}");
     assert!(texts.iter().any(|text| text == "1"), "count shown: {texts:?}");
     assert!(texts.iter().any(|text| text == "1 panel"), "factual line: {texts:?}");
+
+    let notice = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            Shape::Text(text) if text.galley.job.text == message => Some(text),
+            _ => None,
+        })
+        .expect("visible guidance");
+    assert!(notice.galley.rows.len() > 1);
+    assert!(!notice.galley.elided);
+    assert!(notice.pos.x + notice.galley.size().x <= crate::app::SIDEBAR_WIDTH);
 
     let canvas = app.canvas_rect(&ctx);
     assert!((canvas.min.x - crate::app::SIDEBAR_WIDTH).abs() <= f32::EPSILON);

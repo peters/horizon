@@ -45,6 +45,7 @@ pub struct DirPicker {
     pub(super) modal: PickerModalState,
     pub(super) results: Vec<PathBuf>,
     selected_purpose: Option<DirPickerPurpose>,
+    agent_fallback: bool,
     pub(super) search_rx: Option<mpsc::Receiver<Vec<PathBuf>>>,
     last_query_sent: String,
     last_query_time: Instant,
@@ -102,6 +103,7 @@ impl DirPicker {
             modal: PickerModalState::new(String::new()),
             results: Vec::new(),
             selected_purpose: Some(purpose),
+            agent_fallback: false,
             search_rx: None,
             last_query_sent: String::new(),
             last_query_time: Instant::now(),
@@ -161,6 +163,7 @@ impl DirPicker {
             modal: PickerModalState::new(query.clone()),
             results: Vec::new(),
             selected_purpose: Some(purpose),
+            agent_fallback: false,
             search_rx,
             last_query_sent: query.clone(),
             last_query_time: Instant::now(),
@@ -415,8 +418,15 @@ impl DirPicker {
         self.rebuild_sections();
     }
 
-    pub(super) fn heading(&self) -> &'static str {
+    pub(crate) fn explain_terminal_fallback(&mut self, target: WorkspaceId) {
+        self.agent_fallback = matches!(&self.selected_purpose, Some(DirPickerPurpose::AddPanel { workspace_id, .. }) if *workspace_id == target);
+    }
+
+    pub(crate) fn heading(&self) -> &'static str {
         match &self.selected_purpose {
+            Some(DirPickerPurpose::AddPanel { .. }) if self.agent_fallback => {
+                "No matching agent · Choose a terminal folder"
+            }
             Some(DirPickerPurpose::HomeWorkspace { .. }) => "New workspace on home",
             Some(DirPickerPurpose::WorkspaceFolder | DirPickerPurpose::NewWorkspace { .. }) => "New workspace",
             Some(DirPickerPurpose::AddPanel { .. }) | None => "Select terminal directory",

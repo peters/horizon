@@ -33,6 +33,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   folder or **Develop an app** to start with an agent. No test account is
   necessary. **Switch computer** opens the location list. To make this
   computer a home instead, use the separate card below the local tiles.
+- **Terminal after an agent start.** If the home has no agent that
+  matches the presets, Horizon selects a terminal. Check the installed
+  agent programs on that home and **Settings** → **Presets** on the
+  client. A terminal alone does not confirm that an agent started.
 - **Start on the selected board.** On the empty local board, **Start with one
   agent** and **Open a browser** use a new local workspace. A paired home can
   already have workspaces. To start on that home, select it first. Its empty
