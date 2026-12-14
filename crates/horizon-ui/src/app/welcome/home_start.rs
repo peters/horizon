@@ -151,9 +151,9 @@ pub(in crate::app) fn home_agent_start_preset(
         })
 }
 
-/// Selects the preset for the Browser tile on a home board:
+/// Selects the preset for the Browser tile on either board:
 /// first Browser preset in Settings -> Presets order, else the default Browser preset.
-pub(in crate::app) fn home_browser_start_preset(presets: &[PresetConfig]) -> PresetConfig {
+pub(in crate::app) fn browser_start_preset(presets: &[PresetConfig]) -> PresetConfig {
     presets
         .iter()
         .find(|preset| preset.kind == PanelKind::Browser)
@@ -169,8 +169,8 @@ mod tests {
     use horizon_core::{PanelKind, PanelResume, PresetConfig};
 
     use super::{
-        HOME_START_TIMEOUT, HomeStartStep, PendingHomeStartQueue, default_browser_preset, home_agent_start_preset,
-        home_browser_start_preset,
+        HOME_START_TIMEOUT, HomeStartStep, PendingHomeStartQueue, browser_start_preset, default_browser_preset,
+        home_agent_start_preset,
     };
 
     fn preset(name: &str, kind: PanelKind, command: Option<&str>) -> PresetConfig {
@@ -309,8 +309,8 @@ mod tests {
         let custom = preset("Work Browser", PanelKind::Browser, None);
         let shell = preset("Shell", PanelKind::Shell, None);
 
-        assert_eq!(home_browser_start_preset(&[shell.clone(), custom.clone()]), custom);
-        let fallback = home_browser_start_preset(&[shell]);
+        assert_eq!(browser_start_preset(&[shell.clone(), custom.clone()]), custom);
+        let fallback = browser_start_preset(&[shell]);
         assert_eq!(fallback, default_browser_preset());
     }
 }

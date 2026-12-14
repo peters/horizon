@@ -15,6 +15,72 @@ use crate::app::welcome::WelcomeTile;
 use crate::app::welcome::home_start::HOME_START_TIMEOUT;
 use crate::dir_picker::{DirPicker, DirPickerPurpose};
 
+fn local_page_with_hidden_home() -> (tempfile::TempDir, Context, crate::app::HorizonApp) {
+    let (tmp, ctx, mut app) = setup_empty_home(SyncDeviceRole::Full, true);
+    ctx.enable_accesskit();
+    let summary = summary_with_workspace("home-studio", "Studio", "ws-1", "Workspace 1");
+    app.reconcile_summary_for_test(&ctx, "away-1", &summary);
+    app.switch_board_view_mode(&ctx, BoardViewMode::Local);
+    assert_eq!(app.board.workspaces.len(), 1);
+    assert!(app.welcome_page_visible());
+    (tmp, ctx, app)
+}
+
+#[test]
+fn local_browser_click_leaves_the_hidden_home_unchanged() {
+    let (_tmp, mut ctx, mut app) = local_page_with_hidden_home();
+    assert!(super::press_tile(&mut ctx, &mut app, WelcomeTile::Browser));
+    assert_eq!(app.sync.test_input_record_count(), 0);
+    assert_eq!(app.board.panels.len(), 1);
+    let panel = &app.board.panels[0];
+    assert_eq!(panel.kind, PanelKind::Browser);
+    assert!(app.is_panel_visible_in_board_mode(panel.id));
+    assert_eq!(app.board.active_workspace, Some(panel.workspace_id));
+}
+
+#[test]
+fn local_agent_click_asks_for_a_local_folder_with_a_hidden_home() {
+    let (tmp, mut ctx, mut app) = local_page_with_hidden_home();
+    let folder = super::programs_folder(&tmp);
+    super::install_program(&folder, "codex");
+    app.presets = super::first_start_presets(&folder);
+    assert!(super::press_tile(&mut ctx, &mut app, WelcomeTile::Agents));
+    assert_eq!(app.board.workspaces.len(), 2);
+    assert_eq!(super::asked_preset(&ctx, &mut app), "Codex");
+    let Some(DirPickerPurpose::AddPanel { workspace_id, .. }) = app.dir_picker.as_ref().and_then(DirPicker::purpose)
+    else {
+        panic!("missing local folder picker");
+    };
+    assert!(app.is_workspace_visible_in_board_mode(*workspace_id));
+    assert_eq!(app.sync.test_input_record_count(), 0);
+}
+
+#[test]
+fn a_pending_local_start_cannot_follow_a_switch_to_the_home() {
+    let (tmp, ctx, mut app) = local_page_with_hidden_home();
+    app.presets = super::first_start_presets(&super::programs_folder(&tmp));
+    app.presets.retain(|preset| preset.kind.is_agent());
+    app.start_welcome_tile(&ctx, WelcomeTile::Agents);
+    app.switch_board_view_mode(&ctx, BoardViewMode::RemoteNode("home-studio".into()));
+    app.settle_browser_host_io();
+    assert!(app.dir_picker.is_none());
+    assert!(app.board.panels.is_empty());
+    assert_eq!(app.sync.test_input_record_count(), 0);
+}
+
+#[test]
+fn local_agent_without_presets_opens_a_local_terminal_with_a_hidden_home() {
+    let (_tmp, mut ctx, mut app) = local_page_with_hidden_home();
+    app.presets.clear();
+    assert!(super::press_tile(&mut ctx, &mut app, WelcomeTile::Agents));
+    assert_eq!(app.sync.test_input_record_count(), 0);
+    assert_eq!(app.board.panels.len(), 1);
+    let panel = &app.board.panels[0];
+    assert_eq!(panel.kind, PanelKind::Shell);
+    assert!(app.is_panel_visible_in_board_mode(panel.id));
+    app.close_panel(panel.id);
+}
+
 fn empty_home_summary(node_id: &str, name: &str, online: bool) -> SyncBoardSummary {
     SyncBoardSummary {
         store_id: "store-1".into(),

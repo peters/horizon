@@ -425,9 +425,43 @@ Give each result to the report with the task ID.
    Result: While `cloud-node` is offline or connecting, the Welcome start page
    does not appear.
 
+### 6.13 W13 — Local start with a workspace on a paired home
+
+1. Use the private homes from W10 with a browser panel on `cloud-node`.
+
+   Result: The home has one workspace and one browser panel.
+
+2. Select the empty local board on the away desktop.
+
+   Result: The local Welcome start page appears.
+
+3. Click **Open a browser**.
+
+   Result: A browser panel appears in a new local workspace. The home still
+   has one panel.
+
+> **CAUTION:** CLOSE ONLY THE EMPTY TEST WORKSPACE AND ITS BROWSER.
+> If you close another workspace, you can lose work.
+
+4. Close the local test workspace.
+
+   Result: The local Welcome start page appears again.
+
+5. Use Tab to select **Start with one agent**.
+
+   Result: The tile has a focus ring.
+
+6. Press Enter.
+
+   Result: The folder picker asks for a local folder for the agent.
+
+7. Select the local test folder.
+
+   Result: The test agent starts in that folder. The home still has one panel.
+
 ## 7. Pass criteria
 
-- Tasks W1 through W12 match their expected results with zero crashes or panics.
+- Tasks W1 through W13 match their expected results with zero crashes or panics.
 - The candidate executable digest matches `SHA256SUMS`.
 
 ## 8. Cleanup

@@ -27,6 +27,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   sync hub (`~/.horizon/sync-home.sqlite`, mode `0600`). Each other computer is
   an **away device** that shows one home board at a time and forwards actions to
   it. Horizon never merges boards; use Git to move work between computers.
+- **Start on the selected board.** On the empty local board, **Start with one
+  agent** and **Open a browser** use a new local workspace. A paired home can
+  already have workspaces. To start on that home, select it first. Its empty
+  board offers these actions with **Full access** only. If you switch boards
+  during the local program search, the agent does not start on the other board.
 - **Tailnet transport, loopback + tailnet binding only.** A home listens only on
   `127.0.0.1` and on its Tailscale address(es) on port `8787` by default (never
   `0.0.0.0`). The tailnet encrypts the `ws://` link; never expose port `8787` on
