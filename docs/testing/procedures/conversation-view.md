@@ -1783,6 +1783,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      or live status line, the chip updates to match.
   4. Press `Escape` while the command list is open. Result: the list closes,
      the draft stays, and zero bytes are written.
+  5. Use a synthetic Codex catalog with a model named `Harbour`, ID
+     `route-v2`, and levels `max` and `persistent`. Keep a draft visible.
+     Replay `Harbour persistent fast · Context 38% left`, remove `fast`,
+     then replace the status with `Model changed to route-v2 persistent`.
+     The chip keeps **Harbour** and **Persistent** through all three updates.
+     In a new run, also list a distinct model named `Harbour Persistent`.
+     Replay `Harbour Persistent · context 38% left`. The chip shows the full
+     model name with no separate level. Both runs keep the draft and write
+     zero bytes to the terminal.
 - **CV-39f** For offline permission prompt and sub-pixel monospace glyph smoke
   without signed-in agent accounts, run the candidate binary in an isolated
   desktop with a synthetic agent script that renders a command permission
