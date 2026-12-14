@@ -1,5 +1,7 @@
 use super::*;
 
+mod responsiveness;
+
 #[test]
 fn completed_gesture_rechecks_current_modal_and_fullscreen_state() {
     use crate::app::test_support::{raw_input, run_app_frame_with_input, test_app};
@@ -782,29 +784,28 @@ fn same_frame_secondary_press_then_focus_loss_does_not_block_future_gestures() {
     assert_eq!(gesture.take_completed(), Some(pos));
 }
 
+fn plain_click(pos: Pos2) -> [Event; 2] {
+    [true, false].map(|pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    })
+}
+
 #[test]
 fn paced_queued_plain_clicks_preserve_egui_classification_and_wall_time() {
     for (gap, second_delivery, expected_double) in [(0.5, 2.5, false), (0.1, 2.1, true)] {
         let mut gesture = CanvasGesture::default();
         let pos = Pos2::new(300.0, 300.0);
-        let click = || {
-            [true, false]
-                .map(|pressed| Event::PointerButton {
-                    pos,
-                    button: PointerButton::Primary,
-                    pressed,
-                    modifiers: egui::Modifiers::NONE,
-                })
-                .to_vec()
-        };
         gesture.queued.extend([
             Frame {
                 time: 1.0,
-                events: click(),
+                events: plain_click(pos).into(),
             },
             Frame {
                 time: 1.0 + gap,
-                events: click(),
+                events: plain_click(pos).into(),
             },
         ]);
         let ctx = egui::Context::default();
@@ -828,14 +829,15 @@ fn paced_queued_plain_clicks_preserve_egui_classification_and_wall_time() {
 #[test]
 fn a_second_stall_does_not_compress_the_remaining_queue() {
     let mut gesture = CanvasGesture::default();
+    let click = plain_click(Pos2::new(300.0, 300.0)).to_vec();
     gesture.queued.extend([1.0, 1.5, 2.0].map(|time| Frame {
         time,
-        events: vec![Event::Text(time.to_string())],
+        events: click.clone(),
     }));
-    assert_eq!(feed(&mut gesture, 3.0, vec![]).events, vec![Event::Text("1".into())]);
-    assert_eq!(feed(&mut gesture, 4.0, vec![]).events, vec![Event::Text("1.5".into())]);
-    assert!(feed(&mut gesture, 4.01, vec![]).events.is_empty());
-    assert_eq!(feed(&mut gesture, 4.5, vec![]).events, vec![Event::Text("2".into())]);
+    assert_eq!(feed(&mut gesture, 3.0, vec![]).events, click);
+    assert_eq!(feed(&mut gesture, 4.0, vec![]).events, click);
+    assert_eq!(feed(&mut gesture, 4.01, vec![]).events, []);
+    assert_eq!(feed(&mut gesture, 4.5, vec![]).events, click);
 }
 
 #[test]

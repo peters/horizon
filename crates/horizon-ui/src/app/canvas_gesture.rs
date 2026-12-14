@@ -31,6 +31,14 @@ struct Frame {
     events: Vec<Event>,
 }
 
+impl Frame {
+    fn has_button(&self) -> bool {
+        self.events
+            .iter()
+            .any(|event| matches!(event, Event::PointerButton { .. }))
+    }
+}
+
 struct Pending {
     origin: Pos2,
     modifiers: egui::Modifiers,
@@ -135,20 +143,25 @@ impl CanvasGesture {
                 events: std::mem::take(&mut raw.events),
             });
         }
-        if let (Some(delivery), Some(frame)) = (&self.delivery, self.queued.front()) {
-            // Keep queued clicks apart even after a second render stall. Capping
-            // idle gaps preserves click classification without replaying long pauses.
-            let interval = (frame.time - delivery.source_time).clamp(0.0, pacing_limit);
-            let wait = delivery.delivered_at + interval - now;
-            if wait > 0.000_001 {
-                return Some(Duration::from_secs_f64(wait));
+        let front = self.queued.front()?;
+        let has_button = front.has_button();
+        if has_button && let Some(wait) = self.button_delay(front.time, now, pacing_limit) {
+            return Some(wait);
+        }
+        let mut frame = self.queued.pop_front()?;
+        if has_button {
+            self.delivery = (now > frame.time).then_some(Delivery {
+                source_time: frame.time,
+                delivered_at: now,
+            });
+        } else if self.pending.is_none() {
+            // A replay needs its own frame. Its trailing motion and modifiers can
+            // travel with live input once no pending click needs the arrival times.
+            // Keep button frames separate for hit testing.
+            while let Some(next) = self.queued.pop_front_if(|next| !next.has_button()) {
+                frame.events.extend(next.events);
             }
         }
-        let frame = self.queued.pop_front()?;
-        self.delivery = (now > frame.time || !self.queued.is_empty()).then_some(Delivery {
-            source_time: frame.time,
-            delivered_at: now,
-        });
         let mut output = Vec::with_capacity(frame.events.len());
         if let Some(pending) = &self.pending {
             if lost_focus || !eligible(pending.origin) {
@@ -178,6 +191,15 @@ impl CanvasGesture {
         self.pending
             .as_ref()
             .map(|pending| Duration::from_secs_f64((Self::deadline(pending, options) - now).max(0.0)))
+    }
+
+    // Only button events need their original spacing for click classification.
+    // Pacing every redraw accumulates rounding delays for as long as input arrives.
+    fn button_delay(&self, source_time: f64, now: f64, pacing_limit: f64) -> Option<Duration> {
+        let delivery = self.delivery.as_ref()?;
+        let interval = (source_time - delivery.source_time).clamp(0.0, pacing_limit);
+        let wait = delivery.delivered_at + interval - now;
+        (wait > 0.000_001).then(|| Duration::from_secs_f64(wait))
     }
 
     fn can_pass_through(&self, raw: &RawInput, eligible: &impl Fn(Pos2) -> bool) -> bool {

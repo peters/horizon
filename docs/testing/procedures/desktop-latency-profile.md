@@ -150,9 +150,39 @@ Use the Rust build tools, Python 3, the [isolated desktop fixture](../../../scri
 
    Result: The process exits. The capture has mode 0600 and contains no keys, terminal output or panel titles.
 
+### UI-07 — Input after a Ctrl-click
+
+1. Start a fresh fixture with `mode=file`.
+2. Click an empty position on the board outside the workspace.
+3. Click in the fixture terminal.
+4. Type `typing after clicking the board` over three seconds while you move the pointer continuously.
+
+   Result: Each character appears once in order. The text keeps up with the keys.
+
+5. Repeat steps 2 to 4 with Ctrl down for the first click only.
+   Release Ctrl immediately after the click. Keep the pointer in motion.
+   Keep the candidate window in focus throughout the test.
+
+   Result: No menu opens. The characters appear as in step 4.
+   The last characters do not wait for the pointer to stop.
+
+6. Hold Ctrl and double-click an empty position in the workspace.
+
+   Result: The menu for a new panel opens once. Click outside it to close it.
+
+7. Run the tests for the intervals between clicks.
+
+   ```sh
+   cargo test --locked -p horizon-ui --bin horizon app::canvas_gesture
+   ```
+
+   Result: All tests pass. The test with 240 redraws delivers the text and
+   pointer events in order on each redraw. A delay in the input queue can
+   occur without a long redraw in the capture.
+
 ## 7. Pass criteria
 
-All six tasks produce their stated results. An explicit path belongs to one launch. Each automatic capture belongs to one process. No capture contains keys, terminal output or panel titles.
+All seven tasks produce their stated results. An explicit path belongs to one launch. Each automatic capture belongs to one process. No capture contains keys, terminal output or panel titles.
 
 ## 8. Cleanup
 

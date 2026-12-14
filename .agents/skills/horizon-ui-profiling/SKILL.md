@@ -16,6 +16,13 @@ frame. Check dropped sample counts before attributing a missing event.
 Use the repository's desktop profiling procedure for a repeatable isolated
 test. Keep real workstation captures local.
 
+If input falls behind after a Ctrl-click, use [UI-07](../../../docs/testing/procedures/desktop-latency-profile.md#ui-07--input-after-a-ctrl-click).
+Compare a plain click and a Ctrl-click with continuous pointer movement.
+Check when the terminal gets each key. A fast redraw can still show old
+input. Keep focus on the window until the measurement ends. A focus
+change clears the timing state of the click queue. For a missing file on
+a home, also check [FOPEN-02](../../../docs/testing/procedures/sync-mirror-file-open.md#62-fopen-02--files-that-the-home-does-not-send).
+
 If workspace rows appear to flash, record two seconds of the isolated sidebar
 while two terminals write output. Under `By last activity`, rows that show
 `<1m` keep board order. Compare their positions frame by frame. Use
