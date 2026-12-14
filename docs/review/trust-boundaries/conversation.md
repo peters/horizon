@@ -32,8 +32,12 @@ workstation. The receiver examines the block again.
   The reader keeps links and tool results. The
   counters alone cannot prove activity or give access to a file.
   No label authorizes a call. A count does not supply missing tool
-  data. Two colored labels can affect paragraph layout. They cannot create
-  a link target. Terminal keeps all the text. An exact copy of program
+  data. A visible last action stays in the same bounded plain divider.
+  A control character or a line or paragraph separator drops the detail.
+  The reader never treats that label as a link, a file grant, a tool call
+  or a result. Rows with explicit links stay outside this recognizer.
+  Two colored labels can affect paragraph layout. They cannot create a
+  link target. Terminal keeps all the text. An exact copy of program
   output with the same styles in the same position can look identical.
 
 - **Punctuation changes layout only.** A semicolon in untrusted terminal

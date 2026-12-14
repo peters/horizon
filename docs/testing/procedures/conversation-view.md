@@ -613,9 +613,15 @@ that names the design.
 
   2. Select **Terminal**. Check that the full tool label, the status
      detail and the pending input are present.
-  3. Select **Conversation**. Check for one `10 tool calls` divider.
-     The chart result and its two links must share a paragraph.
+  3. Select **Conversation**. Look for one divider with `10 tool calls`,
+     `Called read_chart` and `Earlier calls hidden`. It must have no tool
+     action. The chart result and its two links must share a paragraph.
      The reply must contain no tool label, status text or pending input.
+     Repeat with two dim groups of the same size separated by a reply.
+     Give each a different last action. Each label must stay on its own
+     side of the reply. Remove one last action and its separator. Only
+     that count should say `Details unavailable`. Open a regular tool
+     and check that its argument still opens without sending input.
   4. Return to **Terminal** and check that all original rows remain.
   5. Run `cargo test -p horizon-conversation --test terminal_activity`.
      Check that the examples in text and code stay visible. A pending
