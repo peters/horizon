@@ -1,5 +1,7 @@
 //! A home restart starts a new stream epoch while the away view reads older history.
 
+mod fallback;
+
 use std::time::{Duration, Instant};
 
 use egui::{Event, Modifiers, MouseWheelUnit, TouchPhase, Vec2};
@@ -565,14 +567,46 @@ fn sync_away_view_shows_the_same_message_after_frames_without_the_mirrored_docum
     );
 }
 
+fn finish_paint(
+    fx: &mut AwayMirrorFixture,
+    painted: &horizon_conversation::ConversationDocument,
+    user_scrolled_this_frame: bool,
+) {
+    use super::super::conversation_paging::drive_conversation_paging_post_show;
+    use crate::conversation_view::ConversationViewOutput;
+
+    let top = reading(fx).expect("a position on the painted document");
+    fx.clock += 1.0 / 60.0;
+    let mut input = raw_input(VIEWPORT, None);
+    input.time = Some(fx.clock);
+    let _ = fx.ctx.run_ui(input, |ui| {
+        let app = &mut fx.app;
+        drive_conversation_paging_post_show(
+            ui,
+            app.board.panel_mut(fx.mirror_id).expect("mirror"),
+            &app.conversation_worker,
+            app.panel_render_caches
+                .conversation_views
+                .get_mut(&fx.mirror_id)
+                .expect("view"),
+            painted,
+            &ConversationViewOutput {
+                user_scrolled_this_frame,
+                first_visible_block: Some(top.key.1),
+                first_visible_fraction: top.position.fraction(),
+                ..Default::default()
+            },
+            Some((app.sync.subscriber().expect("sub"), "home-paging", "p-mirror-1")),
+            false,
+        );
+    });
+}
+
 /// The subscriber can replace a live document between selection and post-show paging.
 /// Force this order without relying on the speed of a frame or of the home.
 #[test]
 fn sync_away_page_up_after_an_update_during_paint_loads_older_history() {
     use horizon_core::sync::RemoteConversationStatus;
-
-    use super::super::conversation_paging::drive_conversation_paging_post_show;
-    use crate::conversation_view::ConversationViewOutput;
 
     let mut fx = setup_away_mirrored_app();
     let page_up = Event::Key {
@@ -601,29 +635,7 @@ fn sync_away_page_up_after_an_update_during_paint_loads_older_history() {
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    fx.clock += 1.0 / 60.0;
-    let mut input = raw_input(VIEWPORT, None);
-    input.time = Some(fx.clock);
-    let _ = fx.ctx.run_ui(input, |ui| {
-        let app = &mut fx.app;
-        drive_conversation_paging_post_show(
-            ui,
-            app.board.panel_mut(fx.mirror_id).expect("mirror"),
-            &app.conversation_worker,
-            app.panel_render_caches
-                .conversation_views
-                .get_mut(&fx.mirror_id)
-                .expect("view"),
-            &painted,
-            &ConversationViewOutput {
-                first_visible_block: Some(top.key.1),
-                first_visible_fraction: top.position.fraction(),
-                ..Default::default()
-            },
-            Some((app.sync.subscriber().expect("sub"), "home-paging", "p-mirror-1")),
-            false,
-        );
-    });
+    finish_paint(&mut fx, &painted, false);
 
     let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, vec![page_up]);
     let after = reading(&fx).expect("a newer revision must not arm a restore");

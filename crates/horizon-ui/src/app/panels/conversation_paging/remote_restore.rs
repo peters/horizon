@@ -1,4 +1,4 @@
-//! Reading position of a mirrored panel across a new stream epoch.
+//! Reading position of a mirrored panel across restarts and temporary interruptions.
 //!
 //! A home restart replaces the conversation document of a mirrored panel: the older pages are
 //! gone, the block ids are new, and the new live tail can start empty. The view keeps the
@@ -57,9 +57,8 @@ pub(super) fn drive(
     if !snapshot_document_is(snap, render_doc) {
         if person_took_over {
             state.remote_restore = None;
-            if std::mem::take(&mut state.remote_interrupted) {
-                state.remote_reading = None;
-            }
+            state.remote_interrupted = false;
+            state.remote_reading = None;
             return false;
         }
         return state.remote_restore.is_some();
@@ -70,9 +69,11 @@ pub(super) fn drive(
     if epoch != 0 {
         let previous_epoch = std::mem::replace(&mut state.remote_stream_epoch, epoch);
         let new_epoch = previous_epoch != 0 && previous_epoch != epoch;
-        // The same restore puts the message back at the top after an interruption.
         let resumed = std::mem::take(&mut state.remote_interrupted);
-        if new_epoch || resumed {
+        let page_lost = state
+            .remote_reading
+            .is_some_and(|reading| lost_older_page(reading, snap, render_doc));
+        if new_epoch || resumed || page_lost {
             state.last_prefetch_attempt = None;
             state.remote_restore =
                 restore_to_start(state.remote_restore.take(), state.remote_reading.take(), new_epoch);
@@ -82,7 +83,7 @@ pub(super) fn drive(
         // Only a frame of a live connection with a stream epoch can move the reading
         // position.
         if epoch != 0 && remote.0.is_online() {
-            state.remote_reading = record(state.remote_reading, render_doc, snap.history_generation, output);
+            state.remote_reading = record(state.remote_reading, render_doc, snap, output);
         }
         return false;
     };
@@ -121,7 +122,7 @@ pub(super) fn drive(
         Some(block_id) if !restore.new_epoch || in_kept_older_page(snap, block_id) => {
             // The cached document can finish a restore one frame before the new epoch arrives.
             let state = view.paging_state_mut();
-            state.remote_reading = record(None, render_doc, snap.history_generation, output);
+            state.remote_reading = record(None, render_doc, snap, output);
             state.remote_restore = None;
         }
         // Keep paging toward older messages across a gap that the restore already ruled out.
@@ -233,12 +234,22 @@ fn in_kept_older_page(snap: &RemoteConversationSnapshot, block_id: BlockId) -> b
             .is_some_and(|tail_first| block_id.line() < tail_first)
 }
 
+/// A fallback and the next full document can both arrive between frames. The receiver
+/// discards the older pages even when the stream epoch stays the same. A clear ends
+/// history, and a regular full document can keep the page with the saved line.
+fn lost_older_page(reading: RemoteReading, snap: &RemoteConversationSnapshot, doc: &ConversationDocument) -> bool {
+    reading.older_page_full.is_some_and(|full| snap.full_generation > full)
+        && snap.has_more_above
+        && doc.revision >= reading.key.0.tail_revision
+        && doc.blocks.first().is_some_and(|first| first.id > reading.key.1)
+}
+
 /// Reading position of this frame, `None` at the live bottom. An older page can supply
 /// the predecessor of the first visible block without changing the live tail revision.
 fn record(
     last: Option<RemoteReading>,
     render_doc: &ConversationDocument,
-    history_generation: u64,
+    snap: &RemoteConversationSnapshot,
     output: &ConversationViewOutput,
 ) -> Option<RemoteReading> {
     if output.is_at_bottom {
@@ -247,13 +258,73 @@ fn record(
     let block_id = output.first_visible_block?;
     let view_key = HistoryViewKey {
         tail_revision: render_doc.revision,
-        history_generation,
+        history_generation: snap.history_generation,
     };
     let key = (view_key, block_id);
-    if let Some(mut reading) = last.filter(|reading| reading.key == key) {
-        reading.position = reading.position.with_fraction(output.first_visible_fraction);
-        return Some(reading);
+    let position = if let Some(reading) = last.filter(|reading| reading.key == key) {
+        reading.position.with_fraction(output.first_visible_fraction)
+    } else {
+        ReadingPosition::capture(render_doc, block_id, output.first_visible_fraction)?
+    };
+    Some(RemoteReading {
+        key,
+        position,
+        older_page_full: in_kept_older_page(snap, block_id).then_some(snap.full_generation),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use horizon_conversation::{Block, BlockBody};
+    use horizon_core::sync::RemoteConversationState;
+
+    use super::*;
+
+    #[test]
+    fn sync_away_view_only_restores_a_missing_older_page_after_a_fresh_full() {
+        let block = |line| Block {
+            id: BlockId::new(line),
+            body: BlockBody::Divider(format!("Section {line}")),
+        };
+        let mut tail = ConversationDocument::from_parts(true, vec![block(20)], None, 7, vec![]);
+        let mut loaded = tail.clone();
+        loaded.blocks.insert(0, block(10));
+        let mut snap = RemoteConversationState::new().snapshot();
+        snap.stream_epoch = 1;
+        snap.has_more_above = true;
+        snap.full_generation = 3;
+        snap.status = RemoteConversationStatus::Document(Arc::new(tail.clone()));
+        snap.history_document = Some(Arc::new(loaded.clone()));
+        let mut output = ConversationViewOutput {
+            first_visible_block: Some(BlockId::new(10)),
+            ..Default::default()
+        };
+        let older = record(None, &loaded, &snap, &output).expect("reading the older page");
+
+        // A regular full retains the page. A release alone does not replace the full.
+        snap.full_generation += 1;
+        assert!(!lost_older_page(older, &snap, &loaded));
+        let retained = record(Some(older), &loaded, &snap, &output).expect("same line and revision");
+        snap.history_document = None;
+        assert!(!lost_older_page(retained, &snap, &tail));
+
+        // The same or a later revision can resume after fallback. A lower one cannot.
+        snap.full_generation += 1;
+        assert!(lost_older_page(retained, &snap, &tail));
+        tail.revision -= 1;
+        assert!(!lost_older_page(retained, &snap, &tail));
+        tail.revision += 2;
+        assert!(lost_older_page(retained, &snap, &tail));
+        snap.has_more_above = false;
+        assert!(!lost_older_page(retained, &snap, &tail), "a clear ends history");
+
+        output.first_visible_block = Some(BlockId::new(20));
+        let live = record(None, &tail, &snap, &output).expect("reading a message in the tail");
+        snap.has_more_above = true;
+        snap.full_generation += 1;
+        tail.blocks[0] = block(30);
+        assert!(!lost_older_page(live, &snap, &tail));
+        output.is_at_bottom = true;
+        assert!(record(Some(live), &tail, &snap, &output).is_none());
     }
-    let position = ReadingPosition::capture(render_doc, block_id, output.first_visible_fraction)?;
-    Some(RemoteReading { key, position })
 }

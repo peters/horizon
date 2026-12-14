@@ -194,7 +194,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   the terminal. **View & approve** does not permit terminal input. The notice
   has no approval controls. When the prompt closes, **Conversation** returns
   unless you selected **Terminal**. An older home, hub or client can still
-  show **Starting…** during the prompt.
+  show **Starting…** during the prompt. If you were on an older page,
+  an updated away device can load it again and return to the same part
+  of the message. Keep the panel still until the message returns.
+  Scrolling or choosing **Jump to live** stops the search.
 - **Codex questions can wait.** On a local panel or an away desktop with
   **Full access**, a complete Codex question queue above the input box
   gives one card. You can still send a message. The countdown can go away

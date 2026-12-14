@@ -1317,6 +1317,14 @@ the single S3 scroll-anchor path (`CONV-69`):
   restore records the position. A cached document can finish a restore
   just before the home sends a new epoch.
 
+  A prompt can open and close between frames. The receiver discards
+  older pages at fallback. The next full document can have the same
+  stream epoch. For a position in an older page, keep the identity of
+  the last full document. Start the same restore if a newer full
+  document in that epoch starts after the saved line and the home
+  still has earlier messages. A lower revision, a page that still
+  holds the line or a scroll by the person prevents this restore.
+
   A live update can replace the document while the mirror draws a frame.
   The frame still shows the mirror. The view counts the frame, but does
   not record a position from the older document against the new revision.
@@ -2982,6 +2990,10 @@ the home has no earlier page. The view waits for new output without a
 request. An interruption in the same epoch does not extend the 90 seconds.
 In `sync_away_view_shows_the_same_message_after_frames_without_the_mirrored_document`,
 the same message must return after frames that did not show the mirror.
+In `sync_away_view_restores_a_page_after_a_prompt_between_frames`,
+the fallback and the next full document arrive before the next frame.
+The same message and fraction must return. Repeat with one and ten
+frames during the fallback. A scroll on return must take precedence.
 In `sync_away_view_records_a_completed_restore_before_the_next_epoch`,
 the cached document finishes the restore. The same frame must leave a
 reading position for the next epoch.
