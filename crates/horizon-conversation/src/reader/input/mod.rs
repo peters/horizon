@@ -3,10 +3,12 @@
 use std::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign};
 use std::sync::Arc;
 
+mod color;
 mod sgr;
 
 use crate::DocumentLimits;
 
+pub(crate) use color::is_chromatic_color;
 pub(crate) use sgr::{
     LineSgrSummary, advance_escape, byte_end_for_cols, display_width, inspect_line_runs, inspect_line_runs_from,
     is_zero_width, parse_sgr_runs,

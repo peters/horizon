@@ -124,6 +124,11 @@ key binding; you can bind a key in **Settings > Shortcuts**.
 The crate `horizon-conversation` owns each step from terminal lines to blocks.
 It has no dependency on the UI and does no I/O.
 
+Readers share the test for an accent color and the measurement of text in
+terminal columns. Each reader still decides what a colored foreground or
+background means in its own program. When a local command wraps, measure
+the next word with the same column rules as the previous line.
+
 1. **A reader for each agent kind** finds the messages of the person, the text
    of the agent, the tool calls, a question that waits and the status line.
    The input is the last 2,000 lines of the terminal with their styles.
@@ -2528,6 +2533,14 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+Run `only_ansi_accents_have_color` and
+`any_two_channels_twenty_apart_are_enough` in `horizon-conversation`.
+Default colors and shades of gray are neutral. A difference of 19 between
+the highest and lowest RGB channels is neutral. A difference of 20 counts
+as an accent. Run `wrapped_local_commands_at_every_width_and_break_position`
+to check that a wrapped result stays out of the conversation and the
+surrounding turns remain intact.
 
 Run [CV-27b](../testing/procedures/conversation-view.md) with a synthetic
 reply. `visible_local_address_keeps_the_title_and_shows_the_destination_once`
