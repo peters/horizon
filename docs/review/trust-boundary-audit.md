@@ -128,8 +128,9 @@ guarantee that the code gives, and what the code does not guarantee.
     `Shell` panels.
 - [`browser-display`](trust-boundaries/browser-display.md) (added after this audit)
   - The host controls the display. Pages and tool callers cannot select it.
-  - `firefox_display::launch_config` checks the local X11 display number,
-    the authority path and conflicting options for local Firefox only.
+  - `x11_display::launch_config` checks the local X11 display number,
+    the authority path and conflicting options for local Firefox and
+    local Chromium independently.
   - The operator controls access to the X server. Horizon cannot establish
     display isolation or graphics support from a display number.
 - [`browser-network-route`](trust-boundaries/browser-network-route.md) (added

@@ -1,6 +1,6 @@
 ---
 procedure: browser-firefox-display
-feature: Local X11 display for Firefox WebGL on Linux
+feature: Local X11 display for Firefox and Chromium WebGL on Linux
 platforms: [linux]
 cost: none
 destructive: no
@@ -8,11 +8,11 @@ secrets: none
 owner: peters
 ---
 
-# Linux Firefox X11 display test procedure
+# Linux browser X11 display test procedure
 
 ## 1. Purpose
 
-This procedure proves that a local Firefox panel on Linux draws WebGL 1 and WebGL 2 on an operator-supplied private X11 display through `HORIZON_FIREFOX_X11_DISPLAY`, keeps the configured automation disclosure policy (`navigator.webdriver` is `false`), refuses invalid display settings, and leaves Chromium and headless Firefox unchanged.
+This procedure proves that local Firefox and Chromium panels on Linux draw WebGL 1 and WebGL 2 on an operator-supplied private X11 display through `HORIZON_FIREFOX_X11_DISPLAY` and `HORIZON_CHROMIUM_X11_DISPLAY`, keep the configured automation disclosure policy (`navigator.webdriver` is `false`), refuse invalid display settings, and leave headless launches and the other engine unchanged.
 
 ## 2. Applicability
 
@@ -95,13 +95,21 @@ This procedure proves that a local Firefox panel on Linux draws WebGL 1 and WebG
 
    Result: Each launch fails with `backend_start_failed`, no error echoes `nonlocal.invalid`, and `browser_list` shows zero open panels.
 
-### 6.4 GL-04 — Other engines and restart without the setting stay unaffected
+### 6.4 GL-04 — Chromium X11 display, cross-engine isolation, and restart without the setting
 
-1. With `HORIZON_FIREFOX_X11_DISPLAY=nonlocal.invalid:84` set, open a local Chromium panel to `webgl.html`, read `#result1`, `#result2`, `navigator.webdriver`, and `automation_disclosure`, then close the panel.
+1. With `HORIZON_FIREFOX_X11_DISPLAY=nonlocal.invalid:84` set (and `HORIZON_CHROMIUM_X11_DISPLAY` unset), open a local Chromium panel to `webgl.html`, read `#result1`, `#result2`, `navigator.webdriver`, and `automation_disclosure`, then close the panel.
 
    Result: Chromium ignores `HORIZON_FIREFOX_X11_DISPLAY`, `#result1` and `#result2` report `Pass`, `navigator.webdriver` is `false`, and `automation_disclosure` is `common_signals_minimized`.
 
-2. Restart the Horizon host without `HORIZON_FIREFOX_X11_DISPLAY` and open a local Firefox panel to `webgl.html`.
+2. Start the Horizon host with `HORIZON_CHROMIUM_X11_DISPLAY=:<num>` and `XAUTHORITY=<absolute-path>`, open a local Chromium panel to `webgl.html`, read `#result1`, `#result2`, `navigator.webdriver`, and `automation_disclosure`, then close the panel.
+
+   Result: Chromium renders WebGL 1 and WebGL 2 (`Pass`/`Pass`) on the private X11 display, `navigator.webdriver` is `false`, and `automation_disclosure` is `common_signals_minimized`.
+
+3. Repeat the three failure environments (`nonlocal.invalid:84`, missing `XAUTHORITY`, `:61240`) with `HORIZON_CHROMIUM_X11_DISPLAY` and call `browser_create` with `backend: chromium`.
+
+   Result: Each launch fails with `backend_start_failed`, no error echoes `nonlocal.invalid`, and `browser_list` shows zero open panels.
+
+4. Restart the Horizon host without `HORIZON_FIREFOX_X11_DISPLAY` or `HORIZON_CHROMIUM_X11_DISPLAY` and open a local Firefox panel to `webgl.html`.
 
    Result: Firefox returns to its previous headless launch behavior.
 
@@ -109,8 +117,8 @@ This procedure proves that a local Firefox panel on Linux draws WebGL 1 and WebG
 
 - GL-01: Firefox launches headless without `HORIZON_FIREFOX_X11_DISPLAY`, `navigator.webdriver` is `false`, and no panel remains open after close.
 - GL-02: Both WebGL 1 (`#result1`) and WebGL 2 (`#result2`) report `Pass` before and after reload (a run where only one context reports `Pass` fails). `navigator.webdriver` is `false` and `automation_disclosure` is `preload_fallback` with default settings. Step 5 (`firefox_system_access: true`, `automation_disclosure: common_signals_minimized`, native getter) is required when `geckodriver` 0.37 or newer is installed and is skipped only on older `geckodriver`.
-- GL-03: All three failure cases (`invalid`, `noauth`, `absent`) return `backend_start_failed`, never echo `nonlocal.invalid`, and leave zero panels open.
-- GL-04: Chromium launches and reports `Pass` for both WebGL 1 and WebGL 2 with `navigator.webdriver` equal to `false` even when `HORIZON_FIREFOX_X11_DISPLAY` is invalid, and a Firefox restart without the variable restores headless launch behavior.
+- GL-03: All three failure cases (`invalid`, `noauth`, `absent`) for `HORIZON_FIREFOX_X11_DISPLAY` return `backend_start_failed`, never echo `nonlocal.invalid`, and leave zero panels open.
+- GL-04: Chromium ignores an invalid `HORIZON_FIREFOX_X11_DISPLAY`, renders WebGL 1 and WebGL 2 (`Pass`/`Pass`) with `navigator.webdriver` equal to `false` and `automation_disclosure: common_signals_minimized` on a valid `HORIZON_CHROMIUM_X11_DISPLAY`, refuses all three invalid/unauthorized/absent `HORIZON_CHROMIUM_X11_DISPLAY` cases with `backend_start_failed` and zero open panels, and a restart without either variable restores headless launch behavior.
 
 ## 8. Cleanup
 
