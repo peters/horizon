@@ -37,8 +37,10 @@ The optional `can_check` flag in the test extension enables a read-only plan req
 Only that explicit request can start a plan lookup. The settings worker
 verifies the snapshot. The home checks the revision again before starting
 one lookup for that home. The host polls the same nonblocking test check
-as its local clients. After eight seconds it returns any completed rows and
-marks pending products unknown. On a changed account, expiry or disconnection the
+as its local clients. It reserves the last two seconds of the hub's ten-second
+call for the reply. The eight seconds include the wait for the settings worker.
+The home returns completed rows and marks pending products unknown.
+On a changed account, expiry or disconnection the
 original request cannot deliver a successful result. A new inspection does
 not replay an earlier check. All other actions return no plan rows.
 

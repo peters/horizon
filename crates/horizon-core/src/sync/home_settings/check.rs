@@ -112,11 +112,12 @@ impl HomeSettingsJob {
                 self.call.finish(Err(error));
                 None
             }
-            Ok(snapshot) => Some(HomeTestCheck {
+            Ok(snapshot) => HomeTestCheck {
                 call: self.call,
                 snapshot,
                 check: TestCheck::start(&config.browser.remote, credentials),
-            }),
+            }
+            .poll(config, credentials),
         }
     }
 }
@@ -125,11 +126,12 @@ impl HomeTestCheck {
     /// Continue on a later tick until the account check has finished.
     #[must_use]
     pub fn poll(mut self, config: &Config, credentials: &CredentialWorkbench) -> Option<Self> {
-        if !self.call.active() {
+        let remaining = self.call.remaining();
+        if remaining.is_zero() {
             self.call.finish(Err(Outcome::Failed));
         } else if !self.check.matches(&config.browser.remote, credentials) {
             self.call.finish(Err(Outcome::Stale));
-        } else if self.check.ready_for_home() {
+        } else if self.check.ready_for_home(remaining) {
             self.snapshot.test_results = self.check.rows().iter().map(encode).collect();
             self.call.finish(Ok(self.snapshot));
         } else {

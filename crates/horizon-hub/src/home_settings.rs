@@ -29,7 +29,17 @@ impl HomeSettingsCall {
 
     #[must_use]
     pub fn active(&self) -> bool {
-        !self.disconnected.load(Ordering::Acquire) && self.started.elapsed() < Duration::from_secs(10)
+        !self.remaining().is_zero()
+    }
+
+    /// Includes time spent waiting for the settings worker.
+    #[must_use]
+    pub fn remaining(&self) -> Duration {
+        if self.disconnected.load(Ordering::Acquire) {
+            Duration::ZERO
+        } else {
+            Duration::from_secs(10).saturating_sub(self.started.elapsed())
+        }
     }
 
     pub fn finish(self, result: Result<HomeSettingsSnapshot, Outcome>) {
@@ -144,6 +154,23 @@ pub(crate) fn dispatch(st: &mut HubState, conn_id: u64, request: HomeSettingsReq
 mod tests {
     use super::*;
     use crate::{DeviceInfo, auth::AuthenticatedDevice, session::SessionClientInfo};
+
+    #[test]
+    fn sync_home_settings_reply_budget_starts_on_receipt() {
+        let poll = mio::Poll::new().expect("poll");
+        let waker = Arc::new(mio::Waker::new(poll.registry(), mio::Token(1)).expect("waker"));
+        let call = HomeSettingsCall {
+            request: HomeSettingsRequest::default(),
+            reply: mpsc::sync_channel(1).0,
+            disconnected: Arc::new(AtomicBool::new(false)),
+            waker,
+            started: Instant::now().checked_sub(Duration::from_secs(8)).expect("call start"),
+        };
+        assert!(call.active());
+        assert!(call.remaining() <= Duration::from_secs(2));
+        call.disconnected.store(true, Ordering::Release);
+        assert_eq!(call.remaining(), Duration::ZERO);
+    }
 
     #[test]
     fn sync_home_settings_require_a_full_subscriber_with_no_node_grant() {

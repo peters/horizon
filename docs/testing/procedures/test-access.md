@@ -107,13 +107,18 @@ Use the tools in the [build instructions](../../../AGENTS.md). Install
 
 ### 6.7 TA7 — Check access on a different computer
 
-1. Run `cargo nextest run --locked -p horizon-core -p horizon-sync-protocol -- sync_home_settings`
+1. Run `cargo nextest run --locked -p horizon-core -p horizon-hub -p horizon-sync-protocol -- sync_home_settings`
    with no provider variables in the test environment.
 
    An explicit request returns rows for web and apps from the
    paired home. An inspection returns no plan rows. Older peers, stale
    accounts and invalid rows cannot supply a result. The ten outcomes
    give the same next steps on either side.
+
+2. Check `sync_home_settings_reply_budget_starts_on_receipt` and
+   `sync_home_settings_plan_pending_uses_the_remaining_call_budget` in the same run.
+   Simulate eight seconds spent in the settings queue and one pending product.
+   The reply keeps the completed web result and marks only the app result unknown.
 
 ## 7. Pass criteria
 

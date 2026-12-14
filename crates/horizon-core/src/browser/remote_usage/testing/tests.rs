@@ -116,6 +116,19 @@ fn independent_counts_do_not_promise_capacity_on_a_missing_or_malformed_answer()
 }
 
 #[test]
+fn sync_home_settings_plan_pending_uses_the_remaining_call_budget() {
+    let mut check = TestCheck::empty(&RemoteBrowserConfig::default(), &workbench());
+    check.add(Product::Automate, Some("web".into()), 1, Err(Access::Locked));
+    check.add(Product::AppAutomate, None, 0, Err(Access::Unknown));
+    let (_sender, receiver) = mpsc::sync_channel(1);
+    check.pending.push((1, receiver));
+    assert!(!check.ready_for_home(std::time::Duration::from_secs(3)));
+    assert!(check.ready_for_home(std::time::Duration::from_secs(2)));
+    assert_eq!(check.rows[0].access, Access::Locked);
+    assert_eq!(check.rows[1].access, Access::Unknown);
+}
+
+#[test]
 fn a_locked_store_and_a_stalled_lookup_leave_the_other_account_intact() {
     let config = RemoteBrowserConfig::default();
     let credentials = workbench();

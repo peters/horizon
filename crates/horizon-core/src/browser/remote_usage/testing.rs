@@ -265,8 +265,8 @@ impl TestCheck {
 
     // Reserve time for the home settings reply. Pending products already
     // carry Unknown and must not hide an answer from the other product.
-    pub(crate) fn ready_for_home(&mut self) -> bool {
-        self.poll() || self.started.elapsed() >= std::time::Duration::from_secs(8)
+    pub(crate) fn ready_for_home(&mut self, remaining: std::time::Duration) -> bool {
+        self.poll() || remaining <= std::time::Duration::from_secs(2)
     }
 
     /// Returns true when every product answered or reached the shared time limit.
