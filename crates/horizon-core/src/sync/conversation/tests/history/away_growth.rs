@@ -331,3 +331,85 @@ fn sync_conversation_history_request_from_before_a_clear_gets_no_lines() {
         assert!(term.shutdown_with_timeout(Duration::from_secs(2)));
     }
 }
+
+/// Keep identical calls, even when a page ends between them.
+fn probe_number(n: usize) -> usize {
+    match n {
+        67 | 238 | 257 => n - 1,
+        _ => n,
+    }
+}
+
+fn check_tool_pages(kind: SyncPanelKind, prompt: &str, header: &str, close: &str, hook: &str, reply: &str) {
+    use std::fmt::Write as _;
+
+    let mut payload = format!("\r\x1b[2K\x1b[2J\x1b[3J\x1b[H\x1b[1;2m{prompt} \x1b[0mInspect\r\n\r\n");
+    for i in 1..=513 {
+        let n = probe_number(i);
+        write!(payload, "{header}probe-{n:03}{close}\r\n  {hook} output-{n:03}\r\n\r\n").expect("text");
+    }
+    write!(payload, "{reply} Done.\r\n\r\n").expect("text");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut term = super::spawn_transcript_rows(dir.path(), payload, 16_000, 42);
+    let panel_id = "tool-pages";
+    let reg = SyncPanelRegistration::new(panel_id, "ws", "Tools", kind, Some(term.sync_handle()));
+    let mut link = Link {
+        publisher: ConversationPublisher::default(),
+        reg: &reg,
+        panel_id,
+        wake: Arc::new(|| {}),
+        now: Instant::now(),
+        away: RemoteConversationState::new(),
+        next_request_id: 0,
+    };
+    subscribe(&mut link.publisher, &reg, panel_id, SUBSCRIBER);
+    link.pump_until("live commands", |link| {
+        let _ = link.pump();
+        link.away.document().is_some()
+    });
+    let tail = link.away.document().expect("tail");
+    assert!(link.load_to_the_start() >= 2);
+    check_commands(&link);
+    assert!(link.away.release_older_pages());
+    assert!(link.load_to_the_start() > 0);
+    check_commands(&link);
+    assert!(term.shutdown_with_timeout(Duration::from_secs(2)));
+    assert_eq!(link.away.document().as_deref(), Some(tail.as_ref()));
+}
+
+fn check_commands(link: &Link<'_>) {
+    use horizon_conversation::BlockBody;
+
+    let doc = link.away.snapshot().history_document.expect("loaded history");
+    assert!(matches!(
+        doc.blocks.first().map(|b| &b.body),
+        Some(BlockBody::Person(_))
+    ));
+    assert!(matches!(doc.blocks.last().map(|b| &b.body), Some(BlockBody::Agent(_))));
+    let mut calls = Vec::new();
+    for block in &doc.blocks[1..doc.blocks.len() - 1] {
+        let BlockBody::ToolRun(group) = &block.body else {
+            panic!("expected tool run");
+        };
+        calls.extend(group);
+    }
+    assert_eq!(calls.len(), 513);
+    for (i, call) in calls.into_iter().enumerate() {
+        let n = probe_number(i + 1);
+        assert_eq!(call.argument, format!("probe-{n:03}"));
+        assert_eq!(call.preview, [format!("output-{n:03}")]);
+    }
+}
+
+#[test]
+fn sync_history_tool_pages_keep_each_command_and_result_once() {
+    check_tool_pages(SyncPanelKind::Codex, "›", "• Ran ", "", "└", "•");
+}
+
+#[test]
+fn sync_history_tool_pages_keep_each_shell_call_and_result_once() {
+    // Shift first the older page and then the live tail onto a result row.
+    for reply in ["⏺", "\r\n⏺", "\r\n\r\n⏺"] {
+        check_tool_pages(SyncPanelKind::Claude, "❯", "⏺ Bash(", ")", "⎿", reply);
+    }
+}

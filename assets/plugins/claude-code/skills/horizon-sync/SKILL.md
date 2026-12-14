@@ -108,7 +108,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   An older home can still show the first rows as a reply.
 - **Check a long list of tool calls.** The home keeps up to 256 calls
   in each block. Open the next count on the desktop to see later calls.
-  Each call shows only its own output. A count with **Details unavailable**
+  Each call shows only its own output. On a paired desktop, scroll up
+  to load earlier groups. An updated home keeps each command once across
+  pages. Two equal commands on separate lines are still two calls.
+  A count with **Details unavailable**
   means the terminal supplied only a summary.
 - **After reopening a running program.** A full replay can begin in a
   color code or a screen update. The local view can say **No earlier

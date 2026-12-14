@@ -2,6 +2,7 @@
 //! enforcement, and UI status snapshots for [`super::worker_state::PanelPagedState`].
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use horizon_conversation::reader::{TerminalLine, TerminalLines};
 use horizon_conversation::{HistoryPage, LineRange, PagedDocument, parse_older_history_page, parse_tail_history_page};
@@ -262,11 +263,18 @@ impl PanelPagedState {
             .raw_tail_lines
             .base_line
             .saturating_add(self.raw_tail_lines.lines.len() as u64);
-        let tail_start = self
+        let merged_tail = self
             .paged_doc
             .tail()
-            .filter(|_| !self.older_store.is_empty() || !self.merged_tail_prefix.is_empty())
-            .map_or_else(|| self.effective_tail_start_line(), |t| t.range().start_line);
+            .filter(|_| !self.older_store.is_empty() || !self.merged_tail_prefix.is_empty());
+        let tail_start = merged_tail.map_or_else(|| self.effective_tail_start_line(), |t| t.range().start_line);
+        let tool_lines = self
+            .paged_doc
+            .older_pages()
+            .iter()
+            .chain(merged_tail)
+            .flat_map(HistoryPage::tool_lines)
+            .collect();
         let tail_start_hrow = self.hrow_for_tail_line(tail_start);
 
         if self.last_tail_doc.is_some() {
@@ -285,6 +293,7 @@ impl PanelPagedState {
 
         PagingStatusSnapshot {
             loaded_ranges,
+            tool_lines,
             loaded_start_hrows,
             older_end_hrows,
             older_page_count: self.older_store.len(),
@@ -335,6 +344,7 @@ impl PanelPagedState {
         };
         PagingStatusSnapshot {
             loaded_ranges,
+            tool_lines: Arc::default(),
             loaded_start_hrows,
             older_end_hrows: Vec::new(),
             older_page_count: 0,

@@ -1409,6 +1409,11 @@ receiver keeps the extent of the current tail so the view can ask for them.
 The home still decides whether it has older history, including after a
 `/clear`.
 
+The reader can put earlier and later commands in the same block when
+it reads more rows. The home keeps the source lines of the commands with
+the page. It sends only the calls that start before the requested line.
+The line numbers stay on the home. The live document does not change.
+
 A page can hold a file sent before the first subscription. The home keeps
 a bounded list of positions from the pages it prepared for each subscriber.
 This list changes neither the live document nor its revision. Loading a page

@@ -203,3 +203,21 @@ fn a_sliding_window_keeps_cut_evidence_when_splicing_unchanged_turns() {
         }
     }
 }
+
+#[test]
+fn a_result_at_a_known_cut_does_not_add_a_call_to_the_next_group() {
+    let mut input = TerminalLines::from_raw_lines(76, ["  ⎿ first", "", "⏺ Bash(next)", "  ⎿ second", "", "⏺ Done."]);
+    let mut reader = IncrementalDocumentBuilder::new(AgentKind::Claude);
+    let whole = reader.build(&input).clone();
+    let BlockBody::ToolRun(calls) = &whole.blocks[0].body else {
+        panic!("expected tool run");
+    };
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].preview, ["first"]);
+    assert_eq!(calls[1].preview, ["second"]);
+    input.lines[0].mark_preceded();
+    let cut = reader.build(&input);
+    assert_eq!(cut.blocks[0].id.line(), 78);
+    assert_eq!(cut.blocks[0].body, BlockBody::ToolRun(calls[1..].to_vec()));
+    assert_eq!(cut.blocks[1..], whole.blocks[1..]);
+}

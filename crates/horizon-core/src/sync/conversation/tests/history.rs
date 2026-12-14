@@ -35,11 +35,15 @@ fn spawn_claude_terminal_with_scrollback(dir: &std::path::Path, turns: usize, sc
 }
 
 fn spawn_transcript(dir: &std::path::Path, payload: String, scrollback_limit: usize) -> Terminal {
+    spawn_transcript_rows(dir, payload, scrollback_limit, 40)
+}
+
+fn spawn_transcript_rows(dir: &std::path::Path, payload: String, scrollback_limit: usize, rows: u16) -> Terminal {
     Terminal::spawn(TerminalSpawnOptions {
         program: "/bin/sh".into(),
         args: vec!["-c".into(), "stty -echo raw; exec cat".into()],
         cwd: Some(dir.to_path_buf()),
-        rows: 40,
+        rows,
         cols: 120,
         cell_width: 8,
         cell_height: 16,

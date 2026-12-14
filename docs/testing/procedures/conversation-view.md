@@ -456,6 +456,8 @@ that names the design.
   1. Run `cargo nextest run --locked -p horizon-conversation --test clipped_prefix`.
      Run `cargo nextest run --locked -p horizon-core --test conversation_clipped_prefix`.
      Check that both commands pass.
+     At a known cut, a result before the next command must not add an
+     empty call. At a true start the same result must stay visible.
   2. Open one local panel and the same panel on a paired device.
      Set the terminal to 200 columns and 48 rows.
      Use the synthetic `sample` in `crates/horizon-core/tests/conversation_clipped_prefix.rs` with 500 rows.
@@ -760,6 +762,17 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   4. Print `● Done.`. The desktop shows counts of 256 and 1.
   5. Open the last group. Only `probe-257` shows `output-257`.
   6. Open the first group. Its last call shows only `output-256`.
+  7. Run `cargo test -p horizon-core --lib sync_history_tool_pages`.
+     Both readers must keep 513 calls, including two equal commands on
+     opposite sides of a page boundary. Each call has its own output.
+  8. Use a paired test desktop. Repeat steps 2 to 4 on the home with
+     513 pairs and a blank line after each pair. Use 120 columns and
+     42 rows for the terminal.
+  9. On the away desktop, scroll up until you see `Inspect`. Add the
+     counts. The total must be 513. Open each group. Check that the
+     numbers continue in order from one group to the next.
+  10. Switch to **Terminal** and back to **Conversation**. Scroll up
+      again. Check the same counts and command numbers.
 - **CV-24** Watch the status line during a long turn. Result: the line stays
   in one place and the conversation does not move when its text changes.
 - **CV-25** Scroll up during a turn. Result: the view stays. **Jump to live**
