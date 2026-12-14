@@ -138,6 +138,9 @@ The socket idiom follows [`crates/horizon-sync/src/link.rs`](../../../crates/hor
   program that repaints at the window-change signal shows its full screen. The
   attach cannot give back a mode, such as the alternate screen or the mouse
   reports, that the program set before the first byte of the tail.
+  At capacity a client cannot tell whether even one byte is missing. The
+  conversation view can withhold an apparent style fragment in the
+  client's copy. The holder still copies every byte of its bounded ring.
 - **A holder that outlives its home.** If the Horizon home is deleted or moved
   while a holder runs, the holder keeps the program with a socket that no client
   reaches. The next start of Horizon cannot attach to it, and the program stays

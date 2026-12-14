@@ -4,7 +4,7 @@ use horizon_pty_tap::frames::{self, Frame, Hello};
 
 use super::{
     Arc, AtomicUsize, Cow, Duration, Error, EventLoop, FairMutex, Msg, Ordering, OutputWake, OutputWakeState,
-    PendingClipboard, PtyOptions, ReplayRestoreState, Result, Shell, Term, Terminal, TerminalDimensions,
+    PendingClipboard, PtyOptions, ReplayRestoreState, ReplayStart, Result, Shell, Term, Terminal, TerminalDimensions,
     TerminalEventProxy, TerminalSpawnOptions, TerminalSshTrust, WindowSize, drain_replay_events, mpsc,
     replay_live_bytes, replay_terminal_bytes, term, tty,
 };
@@ -209,6 +209,7 @@ impl Terminal {
             child_pid: None,
             holder: None,
             kept_through_restart: false,
+            replay_start: ReplayStart::Ordinary,
             rows,
             cols,
             cell_width,
@@ -349,6 +350,11 @@ impl Terminal {
             event_loop_handle,
             child_start_time,
             child_pid,
+            replay_start: if holder.is_some() {
+                ReplayStart::from_holder(&replay_bytes)
+            } else {
+                ReplayStart::Ordinary
+            },
             holder,
             kept_through_restart: false,
             rows,

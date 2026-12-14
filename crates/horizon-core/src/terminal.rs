@@ -38,6 +38,7 @@ use self::events::PendingClipboard;
 pub use self::events::{ClipboardTarget, ClipboardWrite};
 pub(crate) use self::mirror::{MirrorStateStamp, MirrorUpdate, MirrorUpdateOutcome, WeakMirrorHandle};
 pub use self::mirror::{SyncMirrorHandle, SyncMirrorInputSink};
+pub(crate) use self::replay::ReplayStart;
 use self::replay::{ReplayRestoreState, drain_replay_events};
 pub use self::resize::{
     CONVERSATION_MIN_PTY_COLS, CONVERSATION_MIN_PTY_ROWS, PtySizePolicy, TerminalGridSize, resolve_pty_grid_size,
@@ -235,6 +236,7 @@ pub struct Terminal {
     /// The program ran on in its holder through a restart of Horizon, and this
     /// terminal attached to it again.
     kept_through_restart: bool,
+    pub(crate) replay_start: ReplayStart,
     rows: u16,
     cols: u16,
     cell_width: u16,

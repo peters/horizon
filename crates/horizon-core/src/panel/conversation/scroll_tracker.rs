@@ -696,6 +696,7 @@ impl ConversationScrollTracker {
         }
 
         GridSnapshot {
+            replay_start: crate::terminal::ReplayStart::Ordinary,
             alternate_screen: false,
             base_line,
             transition: self.last_transition,

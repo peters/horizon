@@ -70,6 +70,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   to 64 preview lines. If an away panel has only a status, read the rows
   in **Terminal** until the next message lets you load older blocks.
   An older home can still show the first rows as a reply.
+- **After reopening a running program.** A full replay can begin in a
+  color code. The local view can say **No earlier messages**. Check
+  **Terminal** for the fragment. The home keeps a matching fragment
+  out of replies. A program that only updates a counter can have less
+  history after a restart. Scrolling cannot recover bytes that expired.
 - **Headings in answers.** An updated home can show a separate bold
   line such as `### Next steps` as a heading. Plain examples and code
   keep the hashes. Select **Terminal** to check the original line.

@@ -463,6 +463,21 @@ that names the design.
      check that the shelf numbers remain. Return to **Conversation**.
      Add the next prompt and reply, then scroll up. Check that the whole
      earlier reply loads once, with its marker and its last line.
+  7. Run `cargo nextest run --locked -p horizon-core holder_replay`.
+     Use a disposable panel that keeps its test program through a restart.
+     In raw mode print a prompt and reply, then a color sequence ending
+     in `139;49m at sea`, a reset and a separate marked reply. Have
+     the program rewrite a counter by cursor position. Pad with carriage
+     returns so the output from the last `139` through the final return
+     is exactly 2 MiB. Keep the program alive without a resize repaint.
+  8. Restart the test client and verify the child is the same. Terminal
+     should show the fragment. Conversation should show **No earlier
+     messages**, omit the fragment and keep the marked reply. Change
+     the counter and replace the reply. Repeat on a paired panel.
+     Redraw the first row with a longer line that begins with the
+     same characters. The longer line should now show. A shorter replay
+     with the same literal text keeps it. The limit alone must never
+     remove an ordinary introduction.
 
 - **CV-125** Check that rows of a restored Codex conversation are not shown
   as text of a reply (`CONV-120`):

@@ -34,6 +34,101 @@ fn page_before_output(terminal: &crate::terminal::Terminal, target_end_hrow: u64
     }
 }
 
+fn replay_at_limit(prefix: &str) -> crate::terminal::ReplayStart {
+    let mut bytes = prefix.as_bytes().to_vec();
+    bytes.resize(horizon_pty_tap::frames::MAX_REPLAY_BYTES, b'\r');
+    crate::terminal::ReplayStart::from_holder(&bytes)
+}
+
+#[test]
+fn sync_holder_replay_keeps_a_partial_style_in_terminal_and_retains_later_blocks() {
+    let first = "151;49m under the bridge\x1b[0m\r\n\r\n• Sorted.";
+    let mut terminal = make_mirror_terminal(6, 80, 128);
+    terminal.feed_test_bytes(first.as_bytes());
+    let mut source = ConversationSource::new(PanelId(382), PanelKind::Codex);
+    let worker = ConversationWorker::new();
+    let mut clock = Instant::now();
+    for at_limit in [false, true] {
+        terminal.replay_start = if at_limit {
+            replay_at_limit(first)
+        } else {
+            crate::terminal::ReplayStart::from_holder(first.as_bytes())
+        };
+        let mut tracker = ConversationScrollTracker::default();
+        let local = extract_grid_snapshot(&terminal, &mut tracker).into_terminal_lines();
+        let home = terminal
+            .sync_handle()
+            .extract_conversation_snapshot(&mut ConversationScrollTracker::default())
+            .into_terminal_lines();
+        assert_eq!(local, home);
+        assert_eq!(local.lines[0].text, "151;49m under the bridge");
+        assert!(tracker.last_lock_rows_read() <= conversation_lock_row_budget(80));
+        let doc = horizon_conversation::document::build(AgentKind::Codex, &home, None);
+        assert_eq!(doc.blocks.len(), if at_limit { 1 } else { 2 });
+        assert_eq!(doc.blocks.last().expect("marked reply").id.line(), 2);
+    }
+    step_update_and_settle(&mut source, &terminal, &worker, &mut clock);
+    assert!(!source.history_start_is_kept());
+    assert!(source.history_start_is_uncertain());
+    assert_eq!(source.current().expect("tail").blocks.len(), 1);
+    terminal.feed_test_bytes(b"\x1b[1;1H\x1b[2K151;49m under the bridges");
+    step_update_and_settle(&mut source, &terminal, &worker, &mut clock);
+    assert_eq!(source.current().expect("a longer literal").blocks.len(), 2);
+    terminal.feed_test_bytes(b"\x1b[1;1H\x1b[2K151;49m a different row");
+    step_update_and_settle(&mut source, &terminal, &worker, &mut clock);
+    assert_eq!(source.current().expect("redrawn row").blocks.len(), 2);
+    assert!(source.history_start_is_uncertain());
+}
+
+#[test]
+fn sync_holder_replay_matches_the_first_older_page_and_the_live_tail() {
+    let first = "2;123;47;89m moonlight\x1b[39m\r\n\r\n• Sorted.\r\n\r\n› Next\r\n\r\n• Finished.";
+    let mut terminal = make_mirror_terminal(3, 80, 32);
+    terminal.replay_start = replay_at_limit(first);
+    terminal.feed_test_bytes(first.as_bytes());
+    let params = OlderPageCopyParams {
+        max_logical_lines: 4,
+        ..page_before_output(&terminal, 4)
+    };
+    for result in [
+        extract_older_history_page_raw(&terminal, params),
+        terminal.sync_handle().copy_older_conversation_page(params),
+    ] {
+        let OlderPageCopyResult::Copied(page) = result else {
+            panic!("expected first four rows")
+        };
+        let (lines, rows, end) = page.into_lines_and_hrows();
+        assert_eq!((rows, end), (vec![0, 1, 2, 3], 4));
+        assert_eq!(lines[0].text, "2;123;47;89m moonlight");
+        let page = horizon_conversation::reader::TerminalLines { base_line: 0, lines };
+        let doc = horizon_conversation::document::build(AgentKind::Codex, &page, None);
+        assert_eq!(doc.blocks.len(), 1);
+        assert_eq!(doc.blocks[0].id.line(), 2);
+    }
+}
+
+#[test]
+fn holder_replay_capacity_alone_does_not_hide_ordinary_text() {
+    for line in [
+        "A short introduction\x1b[0m",
+        "151;49m under the bridge",
+        "151;49m under the bridge\x1b[K",
+        "151;49m under the bridge\r\nother text\x1b[0m",
+        "151;999m under the bridge\x1b[0m",
+        "\x1b[38;5;151mA real color\x1b[0m",
+        "151;49m before a link\x1b]8;;https://example.org\x1b\\",
+    ] {
+        let prefix = format!("{line}\r\n\r\n• Sorted.");
+        let mut terminal = make_mirror_terminal(7, 80, 32);
+        terminal.replay_start = replay_at_limit(&prefix);
+        terminal.feed_test_bytes(prefix.as_bytes());
+        let shown = extract_grid_snapshot(&terminal, &mut ConversationScrollTracker::default()).into_terminal_lines();
+        let doc = horizon_conversation::document::build(AgentKind::Codex, &shown, None);
+        assert_eq!(doc.blocks.first().expect("ordinary text").id.line(), 0, "{line:?}");
+        assert_eq!(doc.blocks.len(), 2, "{line:?}");
+    }
+}
+
 #[test]
 fn sync_page_copy_keeps_the_requested_rows_when_output_arrives_before_the_lock() {
     // The generation check happens before the copy takes the terminal lock. Both a growing

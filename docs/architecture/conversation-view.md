@@ -141,6 +141,16 @@ It has no dependency on the UI and does no I/O.
    looks at zero extra cells. Without evidence of a cut, it keeps ordinary
    text at the beginning even when a restart changed the line numbers.
 
+   A live terminal can reattach in the middle of a style sequence.
+   When its replay reaches the 2 MiB limit, the client checks at most
+   the first 256 bytes once. A tail of numeric style parameters followed
+   by visible text and an intact style change can leave the parameter
+   tail on the grid as ordinary text. The worker treats this run as a cut
+   only while it matches the whole first line of the live or older copy.
+   A replacement or a longer line restores the usual first-line rules. This check is
+   conservative. It misses other byte cuts and can match literal text
+   with the same shape. Terminal retains the original grid.
+
    When one text reply of the agent has more than 2,000 lines, its marker
    leaves the input. The document builder of the panel keeps a memory of that
    reply: the line of its marker and the state of a fenced code block at each
@@ -1166,7 +1176,8 @@ the single S3 scroll-anchor path (`CONV-69`):
   - `"Start of conversation"` shows only when the source proves that the
     first loaded line is the true start. A local panel has this proof while
     `ConversationSource::history_start_is_kept()` is `true`: the scrollback
-    dropped no row and was never full since the terminal started.
+    dropped no row, was never full and the terminal did not attach with
+    a replay at the holder limit.
   - `"Earlier messages are no longer kept"` shows on a local panel after the
     scrollback dropped rows or became full. This state stays until the
     terminal restarts, also when the history becomes smaller again.
@@ -1183,6 +1194,10 @@ the single S3 scroll-anchor path (`CONV-69`):
   check. This leaves the original first page intact. A match can
   reflect recycled rows with identical text. If the last screen
   now begins at the top, earlier rows have been lost.
+
+  A full holder replay leaves the first row unverified even if the
+  program kept repainting a single line and the scrollback is empty.
+  Use **No earlier messages** until evidence of loss or another restart.
 
   A burst can restart the line count. Growing the panel can also
   bring history back onto the screen. Neither change alone proves
