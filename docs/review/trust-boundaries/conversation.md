@@ -52,6 +52,13 @@ workstation. The receiver examines the block again.
   link target. Terminal keeps all the text. An exact copy of program
   output with the same styles in the same position can look identical.
 
+- **Tool output stays with its command (`CONV-17`).** The reader accepts
+  up to 256 calls per block. The next command starts a new block.
+  Each result uses the 64-line limit of its own call. A continuation
+  block supplies text only. It cannot start another scan for pictures
+  or add to `agent_sent_files`. A later series after a reply has its
+  own first block. The terminal text cannot prove that a command ran.
+
 - **Punctuation changes layout only.** A semicolon in untrusted terminal
   text can separate clauses of a colored sentence under `CONV-134`. The
   reader needs evidence on both sides and keeps statement and command
