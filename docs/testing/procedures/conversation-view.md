@@ -660,6 +660,14 @@ that names the design.
      click nor scroll sends input. Run
      `cargo nextest run -p horizon-ui -- pending_queue` for current and
      stale mirrors, narrow panels, disabled clicks and empty lists.
+  11. Use a 40-column input field with matching horizontal rules. Above it
+     put `• Working (14h 42m 50s • esc to interru…` and a tip wrapped over
+     two dim lines. Try with and without a pending message. In Conversation
+     expect one timer below the answer, no extra reply and the pending row
+     only when present. In Terminal check the original lines. Switch back
+     and verify the draft. Keep the example visible when only one rule
+     changes width, when a link covers the timer or inside a code fence.
+     Run `cargo nextest run -p horizon-conversation --test narrow_activity`.
 
 ### 6.3 Drawing
 
