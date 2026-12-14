@@ -97,15 +97,16 @@ Navigation, another snapshot or query, and
 `browser_wait` can invalidate earlier refs, so reacquire a ref immediately
 before an action when the page may have changed.
 
-A local Firefox panel on a Linux host can use WebGL on a private X11
-display. The host operator sets `HORIZON_FIREFOX_X11_DISPLAY` and an
+A local Firefox or Chromium panel on a Linux host can use WebGL on a
+private X11 display. The host operator sets `HORIZON_FIREFOX_X11_DISPLAY`
+(for Firefox) and/or `HORIZON_CHROMIUM_X11_DISPLAY` (for Chromium) with an
 absolute `XAUTHORITY` path before the host starts. Use the usual
-`browser_create` with `backend: firefox`. The host selects the display,
-and the panel keeps its configured `automation_disclosure` policy. No
-tool argument selects a display. A display does not guarantee a WebGL
-context. Check that the page draws its content. If Firefox cannot open
-the display, report the launch error to the operator. Keep the person's
-profiles and settings intact.
+`browser_create` with `backend: firefox` or `backend: chromium`. The host
+selects the display, and the panel keeps its configured
+`automation_disclosure` policy. No tool argument selects a display. A
+display does not guarantee a WebGL context. Check that the page draws its
+content. If the browser cannot open the display, report the launch error
+to the operator. Keep the person's profiles and settings intact.
 
 When the user explicitly requests another panel sharing an existing login, call
 `browser_duplicate` with the source `panel_id`. The source must be a ready local

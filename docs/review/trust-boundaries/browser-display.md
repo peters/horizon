@@ -1,8 +1,8 @@
 ---
-applyTo: "crates/horizon-core/src/browser/firefox_display.rs,crates/horizon-core/src/browser/mod.rs"
+applyTo: "crates/horizon-core/src/browser/x11_display.rs,crates/horizon-core/src/browser/mod.rs"
 ---
 
-# Trust boundary of the local Firefox display
+# Trust boundary of the local browser X11 display
 
 [The display decision](../../architecture/browser-firefox-display.md)
 applies to a Linux host with local browser panels.
@@ -16,14 +16,17 @@ host setting can send windows to an unintended display.
 
 ## What the code guarantees
 
-- Only a local Firefox launch reads the display setting. It accepts a
-  colon and one to five decimal digits with a value at most 65535.
-  The launch uses one argument. It does not use a shell.
+- Only a matching local engine launch reads its display setting
+  (`HORIZON_FIREFOX_X11_DISPLAY` for Firefox, `HORIZON_CHROMIUM_X11_DISPLAY`
+  for Chromium). Each accepts a colon and one to five decimal digits with a
+  value at most 65535. Launches pass arguments and child environment directly
+  without a shell, and never mutate the host process `DISPLAY`.
 - Horizon requires an absolute authority path. It does not open the file,
   copy its contents or include the input in a validation error.
-- Firefox keeps its configured automation disclosure policy and
-  `firefox_system_access` setting. The display option does not grant
-  system access on its own. Remote sessions keep their own configuration.
+- Both Firefox and Chromium keep their configured automation disclosure
+  policy and `firefox_system_access` setting. The display option does not
+  grant system access on its own. Remote sessions keep their own
+  configuration.
 - The display does not change the browser profile or its network route.
 
 ## What the code does not guarantee
