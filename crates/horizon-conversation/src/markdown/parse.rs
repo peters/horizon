@@ -21,10 +21,22 @@ use crate::model::{DocumentLimits, Inline, InlineStyle, ListItem, Node};
 /// - Code blocks receive syntax/diff tokens via [`crate::highlight::tokens`].
 #[must_use]
 pub fn to_nodes(markdown: &str, _limits: &DocumentLimits) -> Vec<Node> {
+    parse(markdown, false)
+}
+
+/// Only generated reply lists carry numbers from a rendered terminal.
+pub(crate) fn reply_nodes(markdown: &str) -> Vec<Node> {
+    parse(markdown, true)
+}
+
+fn parse(markdown: &str, keep_numbers: bool) -> Vec<Node> {
     let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let parser = Parser::new_ext(markdown, options);
     let mut builder = MarkdownBuilder::new();
-    for event in parser {
+    for (event, range) in parser.into_offset_iter() {
+        if keep_numbers && matches!(event, Event::Start(Tag::Item)) {
+            builder.keep_item_number(&markdown[range]);
+        }
         builder.handle_event(event);
     }
     builder.finish()
@@ -474,6 +486,30 @@ impl MarkdownBuilder {
             self.nest_actions.push(NestAction::Pushed);
         } else {
             self.nest_actions.push(NestAction::Flattened);
+        }
+    }
+
+    // CommonMark can join lists across blank paragraphs, including in quotes.
+    // Read only a marker the parser has already classified as an ordered item.
+    fn keep_item_number(&mut self, source: &str) {
+        let Some(Container::List {
+            ordered: true,
+            start,
+            items,
+        }) = self.containers.last()
+        else {
+            return;
+        };
+        // Once the list is full, the stored length no longer tracks the next marker.
+        if items.is_empty() || items.len() >= DocumentLimits::MAX_NODES_PER_CONTAINER {
+            return;
+        }
+        let digits = source.bytes().take_while(u8::is_ascii_digit).count();
+        if let Ok(number) = source[..digits].parse::<u64>()
+            && number != start.saturating_add(items.len() as u64)
+        {
+            self.handle_end(TagEnd::List(true));
+            self.start_list(Some(number));
         }
     }
 

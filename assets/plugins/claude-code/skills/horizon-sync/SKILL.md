@@ -152,7 +152,9 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   A blank line can separate two items in the same list. A heading
   or a separate line to the left of the item text ends that list
   before the next indented group. A checked box under an item stays
-  checked. A wrapped row stays in its item.
+  checked. A wrapped row stays in its item. A current home keeps
+  each printed number, including zero and repeated numbers. An older
+  home can replace a number with the next number in the list.
 - **Stop before a reply.** In Claude Code, a stop notice directly below
   the submitted request can look like a tool result. On a current home,
   **Conversation** keeps the request once and **Terminal** keeps the
