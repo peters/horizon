@@ -383,6 +383,12 @@ in Settings > Browsers.
 
 ## Provider discovery and usage
 
+A temporary web test grant uses the `horizon-web-tests` profile on the
+test computer. Only the public profile survives a restart. Check access
+before using it. When there are no configured web targets, query
+`browser_provider_devices` for that profile on the same host and use
+the catalog entry with the person's approval. An app grant is separate.
+
 Call `browser_provider_devices` with a configured provider and optional search
 words. Read at most 50 returned combinations per page, then use `next_offset`
 for another page. Pass the returned target reference to `browser_create` with

@@ -23,6 +23,14 @@ host. An external caller needs one running host and must return to the
 project if a remote board is selected. There is no host override. An agent
 can ask before the person opens Settings.
 
+Keep temporary grants in the process that runs the test. Web uses a
+dedicated profile bound to session memory at the fixed origin. Apps have
+their own pair outside browser configuration. When a temporary app grant
+is present it takes precedence over the existing host environment for the
+host check. Withdrawal never changes that environment. Keep the public
+web profile across a restart so targets can survive. Revoke its session
+values when a configuration change would share or redirect them.
+
 ## Verification
 
 Use the [test access procedure](../testing/procedures/test-access.md) on
@@ -32,6 +40,8 @@ Linux or macOS with synthetic accounts.
   a queue and an invalid count.
 - TA2 changes the profile and credential revision. An earlier result must
   no longer match.
+- TA6 checks separate accounts, replacement and withdrawal, a conflicting
+  profile, a changed binding and a fresh process with the same configuration.
 - TA3 rejects misplaced or expired requests. TA4 compares a direct tool
   call, a command and the Settings card. TA5 verifies that an external
   caller on a client cannot mistake the client for the selected home.
