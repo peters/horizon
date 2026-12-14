@@ -326,6 +326,8 @@ that names the design.
   1. Run `cargo nextest run --locked -p horizon-core wrapped_message_lines`.
      Result: Both readers keep all 4,094, 4,095 and 27,419 characters
      after two spaces. A line above the text limit shows a notice.
+     In a quote or next to a sent file, an image from the first part
+     stays an image. An image marker in a later part stays text.
   2. Open the same test panel on the home and on a paired device.
   3. Use a test program that writes one message with a long line.
      Start the line with two spaces. Add 4,094 letters and then

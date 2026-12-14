@@ -302,3 +302,69 @@ fn a_wrapped_upload_before_the_long_line_still_has_its_original_name() {
         .collect::<Vec<_>>();
     assert_eq!(images, [upload.as_str()]);
 }
+
+fn reply_images(reader: (AgentKind, &str, &str), body: &str, quoted: bool) -> Vec<String> {
+    let (kind, prompt, answer) = reader;
+    let terminal = make_mirror_terminal(42, 120, 16_384);
+    feed_lines(
+        &terminal,
+        &[
+            &format!("{prompt}Read"),
+            "",
+            &format!("{answer}Start."),
+            &format!("  {body}"),
+        ],
+    );
+    let input = extract_terminal_lines(&terminal, &mut ConversationScrollTracker::default());
+    let doc = document::build(kind, &input, None);
+    doc.validate().expect("bounded document");
+    let BlockBody::Agent(nodes) = &doc.blocks[1].body else {
+        panic!("expected a reply");
+    };
+    let contents = if quoted {
+        nodes
+            .iter()
+            .find_map(|node| match node {
+                Node::Quote(inner) => Some(inner),
+                _ => None,
+            })
+            .expect("quoted reply")
+    } else {
+        nodes
+    };
+    contents
+        .iter()
+        .filter_map(|node| match node {
+            Node::Embed(embed) => Some(embed.asset.as_str().to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_wrapped_quote_keeps_only_the_image_in_its_first_part() {
+    for reader in READERS {
+        for prefix in ["▎ ", "▎ **Bay** `day` "] {
+            let body = format!("{prefix}![Map](/tmp/map.png) {} ![New](/tmp/new.png)", "x".repeat(4094));
+            assert_eq!(reply_images(reader, &body, true), ["/tmp/map.png"], "{:?}", reader.0);
+        }
+    }
+    let body = format!("> ![Map](/tmp/map.png) {} ![New](/tmp/new.png)", "x".repeat(4094));
+    assert_eq!(reply_images(READERS[1], &body, true), ["/tmp/map.png"]);
+}
+
+#[test]
+fn a_wrapped_reply_keeps_images_on_both_sides_of_a_sent_file() {
+    let body = format!(
+        "![Map](/tmp/map.png) › [pdf] /tmp/log.pdf (1KB) ![Sea](/tmp/sea.png) {} ![New](/tmp/new.png)",
+        "x".repeat(4094),
+    );
+    for reader in READERS {
+        assert_eq!(
+            reply_images(reader, &body, false),
+            ["/tmp/map.png", "/tmp/log.pdf", "/tmp/sea.png"],
+            "{:?}",
+            reader.0
+        );
+    }
+}
