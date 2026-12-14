@@ -6,7 +6,7 @@ use crate::model::AgentKind;
 use crate::reader::agent_common::codex::{is_chromatic_color, locate_codex_composer_span};
 use crate::reader::agent_common::{AGENT_TOOL_VERBS, full_row_band_bg, split_verb_arg};
 use crate::reader::common::ActiveBlock;
-use crate::reader::input::{CellAttributes, TerminalLine};
+use crate::reader::input::{CellAttributes, ReaderLimits, TerminalLine, clamp_utf8};
 use crate::reader::raw::RawStatus;
 use crate::reader::timing::is_duration_token;
 
@@ -282,8 +282,8 @@ impl LineFormatState<'_, '_> {
         let Some(label) = row.strip_prefix("    ▸ ").or_else(|| row.strip_prefix("    ⌕ ")) else {
             return false;
         };
-        if let Some(count) = summary(label) {
-            super::codex_rows::push_boundary_divider(&mut self.builder, count.to_owned(), line_no);
+        if let Some(summary) = summary(label) {
+            super::codex_rows::push_boundary_divider(&mut self.builder, summary, line_no);
         } else if let Some((name, arg)) = split_verb_arg(label, AGENT_TOOL_VERBS, true) {
             self.builder.start_tool(name, arg, true, line_no);
         } else {
@@ -295,24 +295,44 @@ impl LineFormatState<'_, '_> {
     }
 }
 
-fn summary(label: &str) -> Option<&str> {
-    if let Some((title, last)) = label.split_once(" · ")
-        && let Some(count) = title.strip_suffix(" tool calls")
-    {
-        if last.trim().is_empty() || number(count).is_none_or(|n| n < 2) {
+fn summary(label: &str) -> Option<String> {
+    const SUFFIX: &str = " · Earlier calls hidden";
+
+    let (title, last) = label
+        .split_once(" · ")
+        .map_or((label, None), |(title, last)| (title, Some(last)));
+    if let Some(count) = title.strip_suffix(" tool calls") {
+        if number(count)? < 2 {
             return None;
         }
-        return Some(title);
+        // A divider travels to every client as one plain line.
+        let Some(last) = last.filter(|text| {
+            !text
+                .chars()
+                .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+        }) else {
+            return Some(format!("{title} · Details unavailable"));
+        };
+        if last.trim().is_empty() {
+            return None;
+        }
+        // Keep only the action the terminal actually showed, even if it contains another separator.
+        let limit = ReaderLimits::MAX_STATUS_BYTES - SUFFIX.len();
+        if label.len() > limit {
+            let start = clamp_utf8(label, limit - '…'.len_utf8());
+            return Some(format!("{start}…{SUFFIX}"));
+        }
+        return Some(format!("{label}{SUFFIX}"));
     }
     if label == "Explored files" {
-        return Some(label);
+        return Some(label.to_owned());
     }
     let run = label
         .strip_prefix("Ran ")
         .or_else(|| label.strip_prefix("Explored files · ran "))?;
     let (digits, noun) = run.split_once(' ')?;
     let count = number(digits)?;
-    (noun == if count == 1 { "command" } else { "commands" }).then_some(label)
+    (noun == if count == 1 { "command" } else { "commands" }).then(|| format!("{label} · Details unavailable"))
 }
 
 fn number(text: &str) -> Option<u32> {

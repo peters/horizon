@@ -2450,9 +2450,13 @@ Verify with `CV-54` and the overlapping redraw tests in
 ### 12. Folded activity and pending messages
 
 Some terminals put the last tool label, the status and the pending input
-in the same buffer as the reply. A folded group gives only a count and
-one label. Use a divider for the count. Keep the full label in Terminal.
-Use the normal tool block for one visible command.
+in the same buffer as the reply. For a folded group, keep the count and
+the visible last action together in one divider. “Earlier calls hidden”
+means the terminal supplied only that action. “Details unavailable” means
+it supplied a count alone or the label could not fit on a single line. The shared reader marks a clipped action with
+an ellipsis and leaves the original row in Terminal. Two groups with the
+same count keep their own positions. A single visible command still uses
+a normal, expandable tool block.
 
 Check the last 32 body rows before a recognized input field. A pending
 section needs its heading, dim marker and indented dim previews. A status

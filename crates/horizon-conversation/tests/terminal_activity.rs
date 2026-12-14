@@ -295,16 +295,30 @@ fn hide_only_a_proved_pending_section_and_keep_the_normal_working_state() {
 #[test]
 fn a_folded_group_is_one_summary_without_invented_calls() {
     for (row, label) in [
-        (ACTIVITY, "10 tool calls"),
+        (ACTIVITY, "10 tool calls · Called read_chart · Earlier calls hidden"),
+        (
+            "\x1b[2m    ▸ 4 tool calls · Ran first\u{2028}second\x1b[0m",
+            "4 tool calls · Details unavailable",
+        ),
+        (
+            "\x1b[2m    ▸ 4 tool calls · Ran first\u{2029}second\x1b[0m",
+            "4 tool calls · Details unavailable",
+        ),
         (
             "\x1b[2m    ▸ 14 tool calls · Ran sea-chart --format json\x1b[0m",
-            "14 tool calls",
+            "14 tool calls · Ran sea-chart --format json · Earlier calls hidden",
         ),
-        ("\x1b[2m    ⌕ 3 tool calls · Searched for maps\x1b[0m", "3 tool calls"),
-        ("\x1b[2m    ▸ Ran 2 commands\x1b[0m", "Ran 2 commands"),
+        (
+            "\x1b[2m    ⌕ 3 tool calls · Searched for maps\x1b[0m",
+            "3 tool calls · Searched for maps · Earlier calls hidden",
+        ),
+        (
+            "\x1b[2m    ▸ Ran 2 commands\x1b[0m",
+            "Ran 2 commands · Details unavailable",
+        ),
         (
             "\x1b[2m    ▸ Explored files · ran 1 command\x1b[0m",
-            "Explored files · ran 1 command",
+            "Explored files · ran 1 command · Details unavailable",
         ),
     ] {
         let doc = read(&screen(&format!("{row}\n\n• Take the morning boat.")));
@@ -320,6 +334,43 @@ fn a_folded_group_is_one_summary_without_invented_calls() {
 }
 
 #[test]
+fn repeated_folded_counts_keep_their_own_visible_action_and_position() {
+    let first = "\x1b[2m    ▸ 6 tool calls · Ran printf sunrise · east\x1b[0m";
+    let next = "\x1b[2m    ⌕ 6 tool calls · Searched for maps\x1b[0m";
+    let doc = read(&screen(&format!("{first}\n\n• The next reply.\n\n{next}")));
+    assert_eq!(doc.blocks.len(), 5);
+    assert_eq!(
+        doc.blocks[2].body,
+        BlockBody::Divider("6 tool calls · Ran printf sunrise · east · Earlier calls hidden".into())
+    );
+    assert!(matches!(doc.blocks[3].body, BlockBody::Agent(_)));
+    assert_eq!(
+        doc.blocks[4].body,
+        BlockBody::Divider("6 tool calls · Searched for maps · Earlier calls hidden".into())
+    );
+    assert_ne!(doc.blocks[2].id, doc.blocks[4].id);
+    assert!(replies(&doc).contains("The next reply."));
+    let only = read(&screen("\x1b[2m    ▸ 6 tool calls\x1b[0m"));
+    assert_eq!(
+        only.blocks[2].body,
+        BlockBody::Divider("6 tool calls · Details unavailable".into())
+    );
+}
+
+#[test]
+fn a_long_activity_is_clipped_at_a_character_boundary_and_marked() {
+    let text = format!("\x1b[2m    ▸ 7 tool calls · Ran {}end\x1b[0m", "ø🐋".repeat(220));
+    let doc = read(&screen(&text));
+    let BlockBody::Divider(label) = &doc.blocks[2].body else {
+        panic!("expected a divider")
+    };
+    assert!(label.starts_with("7 tool calls · Ran ø🐋"));
+    assert!(label.ends_with("… · Earlier calls hidden"));
+    assert!(label.len() <= horizon_conversation::reader::ReaderLimits::MAX_STATUS_BYTES);
+    assert!(!label.contains('\u{fffd}'));
+}
+
+#[test]
 fn keep_control_examples_in_text_code_and_tool_results() {
     for example in [
         "    ▸ 10 tool calls · Called read_chart".to_owned(),
@@ -328,6 +379,10 @@ fn keep_control_examples_in_text_code_and_tool_results() {
         ACTIVITY.replace("10 tool", "99999999999999999999999 tool"),
         ACTIVITY.replace("10 tool", "1 tool"),
         ACTIVITY.replace("10 tool calls ·", "10 tool calls or"),
+        ACTIVITY.replace(
+            "read_chart",
+            "\x1b]8;;https://example.org/chart\x1b\\read_chart\x1b]8;;\x1b\\",
+        ),
         format!("  \x60\x60\x60text\n{ACTIVITY}\n  \x60\x60\x60"),
     ] {
         let doc = read(&screen(&example));
@@ -423,7 +478,10 @@ fn the_replay_keeps_the_count_and_two_links_in_order() {
     let source = include_str!("../../../scripts/conversation-smoke/fixtures/terminal-activity.txt");
     let doc = read(&source.replace("\\x1b", "\x1b"));
     assert_eq!(doc.blocks.len(), 4, "{doc:#?}");
-    assert_eq!(doc.blocks[2].body, BlockBody::Divider("10 tool calls".into()));
+    assert_eq!(
+        doc.blocks[2].body,
+        BlockBody::Divider("10 tool calls · Called read_chart · Earlier calls hidden".into())
+    );
     assert!(
         doc.status
             .as_ref()

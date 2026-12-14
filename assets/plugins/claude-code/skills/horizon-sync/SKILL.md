@@ -148,6 +148,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   a `/clear`. An older home, separate hub or client can leave the label as an
   italic agent paragraph. Update all three for the same divider and **Why**
   behavior on the home and the away device.
+  If a program folds several calls into one line, the divider shows the
+  count and the last action the program supplied. **Earlier calls hidden**
+  means only that label survived. **Details unavailable** means the
+  program provided no usable single-line label. Open a regular tool
+  group to read its calls. Reading a group sends no input.
 - **An agent ended.** When the home reports an exit, the mirrored panel
   shows **Terminal · Ended** and keeps the transcript above
   **This agent ended.** A draft stays editable, and Enter leaves it in the
