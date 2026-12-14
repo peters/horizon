@@ -998,11 +998,14 @@ redraws once a second only while a value is present.
   After the user clicks a path, the picture decoder or the PDF child
   processes the bytes. A separate process contains a PDF parser crash and
   releases temporary memory on exit. The child requests zero core files,
-  five seconds of CPU and 640 MiB of address space before parsing. These
-  limits depend on OS enforcement. In particular, do not rely on an address
-  space limit on macOS. The output cap does not bound the parser's internal
-  allocations. The child runs as the same user, without a filesystem or
-  network sandbox. These measures give no guarantee of decoder correctness.
+  five seconds of CPU and 640 MiB of address space before parsing. On
+  macOS the child adds the virtual size at startup to that address space
+  limit. The kernel can reject a limit below the existing mappings.
+  A smaller inherited limit takes precedence. If the measurement or a
+  limit request fails, the child exits before reading the PDF. Enforcement
+  depends on the OS. The output cap does not bound parser allocations.
+  The child runs as the same user, without a filesystem or network
+  sandbox. These measures give no guarantee of decoder correctness.
   Only the explicit open action gives the file to the viewer selected by the
   desktop. A saved copy in Downloads remains untrusted.
 - **The runtime H.264 decoder is native vendor code.** Once the pinned SHA-256

@@ -18,11 +18,11 @@ pub(super) fn run() -> ! {
 }
 
 fn limits() -> Option<()> {
-    for (resource, cap) in [
-        (Resource::Core, 0),
-        (Resource::Cpu, 5),
-        (Resource::As, 640 * 1024 * 1024),
-    ] {
+    let memory = 640_u64 * 1024 * 1024;
+    // macOS rejects RLIMIT_AS below the mappings already present at launch, including the shared cache.
+    #[cfg(target_os = "macos")]
+    let memory = memory.checked_add(u64::try_from(memory_stats::memory_stats()?.virtual_mem).ok()?)?;
+    for (resource, cap) in [(Resource::Core, 0), (Resource::Cpu, 5), (Resource::As, memory)] {
         let old = getrlimit(resource);
         let limit = old.current.unwrap_or(cap).min(cap);
         setrlimit(

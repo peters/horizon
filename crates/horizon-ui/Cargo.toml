@@ -72,3 +72,4 @@ castctl-airplay.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = "0.25"
+memory-stats = "1.2.0"

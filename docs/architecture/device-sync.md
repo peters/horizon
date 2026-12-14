@@ -404,7 +404,9 @@ Only a page turn replaces it. There is no cache of previous pages.
 The worker checks the page count, size and exact pixel length. It
 cancels the child on close and gives it at most eight seconds for the
 exchange. The child requests OS limits on CPU, memory and core files
-before reading the input. See the [limits of these checks](../review/trust-boundaries/sync-subscriber.md).
+before reading the input. On macOS, the address space limit includes
+the mappings in place at startup plus 640 MiB. A smaller inherited
+limit takes precedence on all platforms. See the [limits of these checks](../review/trust-boundaries/sync-subscriber.md).
 If the page cannot be rendered, the file actions stay available.
 
 ### 9. On-demand RAM-only VNC device mirroring with View only default
@@ -1632,8 +1634,10 @@ Run [FOPEN-07](../testing/procedures/sync-mirror-file-open.md#fopen-07)
 and `cargo nextest run -p horizon-ui -- file_open:: sync_pdf_page`.
 The tests named `sync_pdf_page_*` exercise both page orientations,
 the child entry point, the raster limit, invalid responses, replacement
-of the visible page and cancellation. Check that the private copy and
-the download have the same bytes as the PDF on the home.
+of the visible page and cancellation. Run the child test on Linux and
+macOS. A valid document must render both pages with the limits active.
+Check that the private copy and the download have the same bytes as the
+PDF on the home.
 
 ### Files in the composer tray of a mirrored panel
 
