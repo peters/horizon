@@ -623,7 +623,7 @@ fn parse_line_format(
     queued: Option<&QuestionTail>,
 ) -> LineFormatBodyOutput {
     let kind = state.kind;
-    let widgets = codex_activity::LiveTail::read(kind, terminal_slice, plain_slice, body_end);
+    let mut widgets = codex_activity::LiveTail::read(kind, terminal_slice, plain_slice, body_end);
     let status_end = widgets.as_ref().map_or(body_end, |tail| tail.start);
     let ended_with_completed_marker =
         ends_with_line_format_completed_marker(kind, terminal_slice, plain_slice, body_end);
@@ -694,7 +694,7 @@ fn parse_line_format(
     });
     let mut prompt_title = None;
     for idx in first_row..body_end {
-        if widgets.as_ref().is_some_and(|tail| tail.finish_at(idx, &mut state)) {
+        if widgets.as_mut().is_some_and(|tail| tail.finish_at(idx, &mut state)) {
             break;
         }
         if let Some(group) = queued.filter(|group| group.matches(idx, &state.builder, window.base)) {

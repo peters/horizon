@@ -2464,6 +2464,14 @@ needs the timer, the interrupt hint and the dim detail row. Keep the
 status separate from the reply. Keep incomplete evidence visible. Do not
 remove an example inside a code fence.
 
+The reader takes the pending rows in screen order, including repeated
+messages. Join the wrapped rows of one item with spaces. Limit each
+preview to 1,024 UTF-8 bytes and mark a clipped preview with an ellipsis.
+When only the list changes, publish a new revision with the same blocks
+and status. An empty list clears the previous one. Only the live tail can
+supply previews. The program can display part of a message or drop a row.
+The list cannot confirm delivery.
+
 A colored result sentence can end with two action labels. Use paragraph
 layout when the sentence starts with a capital letter, the labels have link
 or color evidence and a middle dot separates them. A literal command or

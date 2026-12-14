@@ -25,7 +25,7 @@ use crate::embeds;
 use crate::markdown::parse::truncate_utf8;
 use crate::model::{
     AgentKind, AssetRef, Block, BlockBody, BlockId, ConversationDocument, ConversationDocumentBuilder, DocumentLimits,
-    Embed, Node, PERSON_SHELL_TOOL_NAME, PermissionPrompt, StatusLine, ToolCall,
+    Embed, Node, PERSON_SHELL_TOOL_NAME, StatusLine, ToolCall,
 };
 use crate::reader::layout::CODE_MARK;
 use crate::reader::{
@@ -92,8 +92,16 @@ fn build_from_raw_with_kind(
     raw: &RawDocument,
     previous: Option<&ConversationDocument>,
 ) -> (ConversationDocument, SentFilesByBlock) {
+    let revision = previous.map_or(1, |prev| prev.revision);
+    let (mut doc, files) = convert_raw(kind, raw, revision);
+    if previous.is_some_and(|prev| prev != &doc) {
+        doc.revision = revision.saturating_add(1);
+    }
+    (doc, files)
+}
+
+fn convert_raw(kind: AgentKind, raw: &RawDocument, revision: u64) -> (ConversationDocument, SentFilesByBlock) {
     if !raw.has_conversation_form {
-        let revision = next_revision(previous, false, &[], None, &[], None);
         return (
             ConversationDocumentBuilder::new(revision)
                 .has_conversation_form(false)
@@ -118,15 +126,9 @@ fn build_from_raw_with_kind(
     });
     let permission_prompt = raw.permission_prompt.clone();
 
-    let revision = next_revision(
-        previous,
-        true,
-        &blocks,
-        status.as_ref(),
-        &agent_sent_files,
-        permission_prompt.as_ref(),
-    );
     let mut builder = ConversationDocumentBuilder::new(revision)
+        .queued_previews(raw.queued_previews.clone())
+        .unwrap_or_else(|_| ConversationDocumentBuilder::new(revision))
         .has_conversation_form(true)
         .agent_sent_files(agent_sent_files);
     if let Some(status_line) = status {
@@ -165,31 +167,6 @@ fn build_from_raw_with_kind(
     }
 
     (builder.build(), sent_files_by_block)
-}
-
-fn next_revision(
-    previous: Option<&ConversationDocument>,
-    has_conversation_form: bool,
-    blocks: &[Block],
-    status: Option<&StatusLine>,
-    agent_sent_files: &[crate::model::AssetRef],
-    permission_prompt: Option<&PermissionPrompt>,
-) -> u64 {
-    match previous {
-        None => 1,
-        Some(prev) => {
-            let unchanged = prev.has_conversation_form == has_conversation_form
-                && prev.blocks == blocks
-                && prev.status.as_ref() == status
-                && prev.agent_sent_files == agent_sent_files
-                && prev.permission_prompt.as_ref() == permission_prompt;
-            if unchanged {
-                prev.revision
-            } else {
-                prev.revision.saturating_add(1)
-            }
-        }
-    }
 }
 
 struct ConvertedBlocks {

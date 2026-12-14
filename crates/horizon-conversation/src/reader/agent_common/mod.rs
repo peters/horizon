@@ -76,6 +76,7 @@ pub(crate) struct TranscriptBuilder<'a, 'b> {
     active_start: u64,
     upload_rows: uploads::UploadRows,
     pub latest_status: Option<RawStatus>,
+    pub queued_previews: Vec<String>,
     pub saw_marker: bool,
 }
 
@@ -91,6 +92,7 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
             active_start: 0,
             upload_rows: uploads::UploadRows::default(),
             latest_status: None,
+            queued_previews: Vec::new(),
             saw_marker: false,
         }
     }
@@ -409,13 +411,14 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
     #[must_use]
     pub fn finish(mut self) -> RawDocument {
         self.flush();
-        if self.blocks.is_empty() && self.latest_status.is_none() {
+        if self.blocks.is_empty() && self.latest_status.is_none() && self.queued_previews.is_empty() {
             RawDocument::no_conversation_form()
         } else {
             RawDocument {
                 has_conversation_form: true,
                 blocks: self.blocks,
                 status: self.latest_status,
+                queued_previews: self.queued_previews,
                 permission_prompt: None,
             }
         }
