@@ -30,3 +30,24 @@ receipt. Do not select an untrusted branch as a trusted release source.
   separate user decision, recheck all fields for the same selected
   checkout and send the verified snapshot itself. Empty or stale
   evidence must never authorize a substitute package.
+
+## Launch worker
+
+The host must construct an approval from the user's action. A tool request
+never decodes into an approval or a cached handle. A handle stays in host
+memory and can expire sooner than its local one-hour limit. A host must
+drop it when the owner, project or account changes.
+
+The transport accepts only the app product account. Use the fixed HTTPS
+API and driver origins with no redirects, proxy selection, arbitrary
+targets, vendor scripts or provider URLs in tool output. Limit JSON replies
+and restrict response IDs before inserting them into fixed paths. The
+test name is fixed. The provider receives the package, device selection
+and accessibility ID. It can retain app data and recordings under its own
+policies. Do not send sensitive builds, selectors or production data.
+
+An in-flight upload or start cannot be recalled. Cancellation prevents
+subsequent work and still requests closure of a known session. A crash,
+lost start response, unexpected session ID or unreachable status leaves
+the outcome unknown. A timeout is not proof of release. Never retry
+either chargeable request automatically or expose raw driver errors.

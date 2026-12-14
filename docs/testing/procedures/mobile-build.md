@@ -31,3 +31,27 @@ Use the [profile and package setup](../../architecture/mobile-build.md).
    public key. Check that the old pair is no longer accepted.
 3. Record the platform and which steps used real signing. Keep the IPA,
    receipt, local paths and identities out of public evidence.
+
+## MB3. One approved launch
+
+1. Run `cargo test -p horizon-core mobile_test` in the private checkout.
+   Use the in-process provider fixture. Verify that a changed digest,
+   changed account, cancellation and a full plan stop before upload.
+2. Verify a fresh launch, a repeated launch on the same account and
+   an expired upload. Check that the repeat sends no package and that
+   expiration never results in an automatic replacement.
+3. Check missing responses to upload, start, element and stop, a different
+   phone, a running session and a mismatched session. The fixture must
+   request closure whenever the session is known. A release must have
+   a matching terminal status. Drop the first read, return a running
+   status and a different session, then return the matching record.
+   Only the last reply can confirm the release. A permanent failure
+   must stop after seven reads. Inspect the report for provider IDs.
+
+   **CAUTION** A live check can send a package outside the project
+   and incur test charges. Use an approved test build and account only.
+
+4. A real device check requires separate permission for this package,
+   provider, phone and billable session. If authorized, verify the release
+   and outcome on the provider dashboard, then check the plan again.
+   Keep the app, account, recording and dashboard link private.

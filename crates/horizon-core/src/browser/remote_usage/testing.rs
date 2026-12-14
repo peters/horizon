@@ -16,6 +16,31 @@ use super::{
 };
 
 mod mobile;
+#[cfg(unix)]
+pub(crate) const APP_API: &str = mobile::API;
+
+#[cfg(unix)]
+pub(crate) fn app_account(
+    credentials: &CredentialWorkbench,
+) -> Result<crate::remote_browser_credential::ProviderAuthorization, Access> {
+    let account = mobile::for_host(credentials)?.authorization()?;
+    if !UsageAdapter::Browserstack.authorizes_origin(account.origin()) {
+        return Err(Access::Unsupported);
+    }
+    Ok(account)
+}
+
+#[cfg(unix)]
+pub(crate) fn app_capacity(
+    authorization: &crate::remote_browser_credential::ProviderAuthorization,
+) -> Result<Capacity, Access> {
+    let usage = fetch_usage(
+        UsageAdapter::Browserstack,
+        &Product::AppAutomate.endpoint(),
+        authorization.header_value(),
+    )?;
+    Ok(Capacity::from(usage))
+}
 #[cfg(test)]
 mod tests;
 
@@ -90,6 +115,16 @@ pub struct Capacity {
     pub queued: u64,
 }
 
+impl From<ProviderUsage> for Capacity {
+    fn from(usage: ProviderUsage) -> Self {
+        Self {
+            running: usage.running,
+            allowed: usage.allowed,
+            queued: usage.queued,
+        }
+    }
+}
+
 impl Capacity {
     pub(crate) fn access(self) -> Access {
         if self.allowed == 0 {
@@ -138,11 +173,7 @@ impl TestAccess {
     fn finish(&mut self, result: Result<ProviderUsage, Access>) {
         match result {
             Ok(usage) => {
-                let counts = Capacity {
-                    running: usage.running,
-                    allowed: usage.allowed,
-                    queued: usage.queued,
-                };
+                let counts = Capacity::from(usage);
                 self.capacity = Some(counts);
                 self.access = counts.access();
             }

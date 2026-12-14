@@ -68,6 +68,11 @@ environment, upload and paid run before starting them.
 
 ## Identify a project build
 
+For a launch check, identify a stable accessibility ID on the initial
+screen. A visible element demonstrates that check only. Require a matching
+terminal session status to report a release. If the start or end is
+unknown, check the provider dashboard before arranging a new test.
+
 On a Linux or macOS test host, run `horizon app-build android` or
 `horizon app-build ios` at the project's Git root. This offline check is
 available before account setup. Read the full revision, package ID,

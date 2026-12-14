@@ -95,6 +95,13 @@ fn archive_of(files: &[(&str, &[u8])]) -> Vec<u8> {
     zip.finish().expect("archive").into_inner()
 }
 
+pub(super) fn apk_project() -> (tempfile::TempDir, Build) {
+    let example = Example::new("test");
+    example.android(Package::Apk, &example.commit, "test");
+    let build = example.open(Platform::Android).expect("fixture");
+    (example.dir, build.info().clone())
+}
+
 #[test]
 fn android_checks_the_embedded_environment_revision_and_exact_bytes() {
     let app = Example::new("staging");

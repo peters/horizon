@@ -4,7 +4,7 @@ applyTo: "crates/horizon-core/src/browser/remote_usage.rs,crates/horizon-core/sr
 
 # Test access and capacity
 
-A check is explicit and read-only. The result describes the host where it ran.
+The explicit test capability check is read-only. Its result describes the host where it ran.
 A client must discard it on a change of host, account or credential generation.
 
 ## Inputs and guarantees
@@ -18,13 +18,31 @@ A client must discard it on a change of host, account or credential generation.
 - The two plan URLs are constants. The shared transport sends one GET with
   no redirects. Its timeout is ten seconds. It reads at most 64 KiB.
   Only numeric counts or a fixed failure cross the boundary. Device names,
-  URLs, error bodies and authorization headers do not enter the result.
+  URLs, error bodies and authorization headers do not enter the public plan result.
 - Host credential snapshots are bound to their origin and stored in
-  zeroizing buffers. Keyring lookups and all network requests use the
-  existing bounded worker pool. A late or unavailable answer cannot turn
+  zeroizing buffers. The capability check uses the bounded usage worker
+  pool for keyring lookups and network requests. A late or unavailable answer cannot turn
   the other product into a success. The agent cannot name a secret or a URL.
 - A configured provider name is a display alias. It must not be used as an
   executable command, terminal input or part of a URL.
+
+## App account handoff
+
+The mobile pair can also leave this module as a process-local
+`ProviderAuthorization` from `app_account`. Only the
+[mobile launch worker](mobile-build.md#launch-worker) may use it, on
+the fixed app plan, device list, upload, session creation, element
+lookup, visibility, session deletion and session status routes. The
+host may keep an opaque upload handle for approved reuse. No authorization,
+app handle or session ID enters the agent or user report. A web profile
+cannot supply this authorization.
+
+The worker performs the read-only device and plan checks directly.
+In particular, `app_capacity` runs synchronously on the thread calling
+`Account::run`. That caller supplies a background worker outside the
+usage pool and keeps the operation off the UI thread. Upload and a
+billable session require a separate user decision for the exact check.
+Discovering devices or reading the plan grants neither permission.
 
 ## Requests
 
