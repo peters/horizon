@@ -48,12 +48,21 @@ impl LiveTail {
                 }
             }
         }
-        if let Some(start) = tip_start(terminal, lines, first + cut) {
+        let tip = tip_start(terminal, lines, first + cut).filter(|&start| start > first);
+        if let Some(start) = tip
+            && super::codex_queue::is_working(terminal, lines, start - 1, first + cut, "")
+        {
             return Some(Self { start, status: None });
         }
-        let status = compaction(&rows[..cut]);
+        // While compacting, the detail and an optional gap precede the tip.
+        // Consume the tip only with the complete activity above it.
+        let activity_end = tip.map_or(cut, |start| {
+            let gap = lines[start - 1].is_empty() && !terminal[start - 1].has_links();
+            start - first - usize::from(gap)
+        });
+        let status = compaction(&rows[..activity_end]);
         if status.is_some() {
-            cut -= 2;
+            cut = activity_end - 2;
         }
         (cut < rows.len()).then_some(Self {
             start: first + cut,
@@ -92,8 +101,7 @@ fn tip_start(terminal: &[TerminalLine], lines: &[String], end: usize) -> Option<
     if body.trim().is_empty() || terminal[start].has_links() {
         return None;
     }
-    let status = start.checked_sub(1)?;
-    super::codex_queue::is_working(terminal, lines, status, end, "").then_some(start)
+    Some(start)
 }
 
 /// During a redraw the prompt and the two colored counters can be all
@@ -117,17 +125,28 @@ fn partial_status_bar(terminal: &[TerminalLine], lines: &[String], end: usize) -
     if left >= end || last.abs_diff(end) > 2 {
         return None;
     }
-    let remaining = terminal[left].text.trim_end_matches(' ').strip_suffix("% left ·")?;
+    let row = terminal[left].text.trim_end_matches(' ');
+    let labeled = row.strip_suffix("% left ·");
+    let remaining = labeled.unwrap_or(row);
     let digits = remaining.trim_start_matches(' ');
     let indent = remaining.len() - digits.len();
     if indent < 8 {
         return None;
     }
-    let used = 100_u8.checked_sub(percentage(digits)?)?;
+    let available = percentage(digits)?;
     let value = terminal[last].text.trim_end_matches(' ').strip_prefix("  ")?;
     let n = value.find('%').unwrap_or(value.len());
-    if !matches!(&value[n..], "" | "% used · Fast · No changes") || percentage(&value[..n])? != used {
-        return None;
+    let used = percentage(&value[..n])?;
+    if labeled.is_some() {
+        if !matches!(&value[n..], "" | "% used · Fast · No changes") || available.checked_add(used)? != 100 {
+            return None;
+        }
+    } else {
+        // A differential repaint can leave only the two changed digits.
+        let sum = if digits.len() == 1 && n == 1 { 10 } else { 100 };
+        if n != value.len() || available.checked_add(used)? != sum {
+            return None;
+        }
     }
     let color = |idx: usize, pos: usize, len: usize| {
         terminal[idx]
@@ -158,8 +177,13 @@ fn partial_status_bar(terminal: &[TerminalLine], lines: &[String], end: usize) -
     if terminal[above].has_links() {
         return None;
     }
-    tip_start(terminal, lines, above)
-        .or_else(|| super::codex_queue::is_working(terminal, lines, above.checked_sub(1)?, above, "").then_some(prompt))
+    let tip = tip_start(terminal, lines, above);
+    if labeled.is_none() && tip.is_none() {
+        return None;
+    }
+    let status_end = tip.unwrap_or(above);
+    super::codex_queue::is_working(terminal, lines, status_end.checked_sub(1)?, above, "")
+        .then_some(tip.unwrap_or(prompt))
 }
 
 fn percentage(text: &str) -> Option<u8> {

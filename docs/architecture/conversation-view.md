@@ -2496,12 +2496,15 @@ without the input field must stay visible. See `CONV-141`.
 During a live redraw, the reader can separate an indented `└ Tip:` and
 up to three dim continuation rows from the reply. Each continuation must
 start with a word, a digit or a slash after four spaces. A timed working row
-must be directly above the tip. A tool result takes precedence. The tip
-must end at the live input box or its pending section. For a partial
-box, require a blank row, a known unused prompt and two counters of the
-same color. The indented remainder and the used percentage must total
-100. A number or a prompt alone cannot hide text. Terminal retains all
-of these rows.
+can precede the tip directly. A timed compaction can instead have its
+dim detail and up to one blank row before the tip. Keep the timer and
+give a tool result precedence. The tip must end at the live input box or
+its pending section. For a partial box, require a blank row, a known unused
+prompt and two counters of the same color. The indented remainder and the
+used percentage must total 100. If both labels are missing, also require
+the live tip. Two single digits in those positions can total 10 when a
+redraw changes only the last digits. A number or a prompt alone cannot
+hide text. Terminal retains all of these rows.
 
 Run [AAM-3](../testing/procedures/agent-auto-mode-start.md) for a saved
 session. `exact_resume_without_saved_options_uses_the_inline_screen_once`
