@@ -714,6 +714,15 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   Each list has a start number in the document and on the wire.
   Each restart counts toward the limit on nodes per container.
 
+  A list can hold 1,024 items. When another item follows, start
+  a second list at the same level in the same reply. Keep the next
+  printed number. A child of item 1,024 stays under that item.
+  The reader can keep one column per source row within its limit
+  of 2,000 rows. The block still has room for only 1,024 top-level
+  nodes. For example, an introduction and 1,025 separate items that
+  all start with `1.` leave room for the first 1,023 items. Each
+  repeated number starts a new list.
+
   Keep a marker with more than nine digits or a zero before another
   digit as text. This keeps all digits when the list format cannot
   show them. Keep numbers in the item text unchanged. The parser can
@@ -2750,7 +2759,9 @@ For `CONV-123`, run
 on the home and on the away device. The tests cover mixed marker types,
 links, wrapped text, a first marker farther to the right than the next,
 and the limits on depth and item count. Check consecutive numbers, a
-gap, a repeat, zero and markers that must stay text.
+gap, a repeat, zero and markers that must stay text. Check the last
+item in a list of 1,025 items before the next message. Include a child
+list with the same number of items.
 
 For `CONV-115`, run
 `cargo test -p horizon-conversation --test claude_notice_spans` and

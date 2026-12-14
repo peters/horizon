@@ -7,7 +7,7 @@ use horizon_conversation::reader::TerminalLines;
 use super::{READERS, outline, reply};
 
 // The document and the wire both use one start number for a run of items.
-fn numbered_runs(nodes: &[Node]) -> Vec<(u64, usize)> {
+pub(super) fn numbered_runs(nodes: &[Node]) -> Vec<(u64, usize)> {
     nodes
         .iter()
         .filter_map(|node| match node {
@@ -219,22 +219,25 @@ fn repeated_starts_keep_the_bounded_prefix() {
     let rows: Vec<_> = rows.iter().map(String::as_str).collect();
     for reader in READERS {
         let nodes = reply(reader, &rows);
-        // The reply's opening paragraph uses one slot.
+        // Each repeated number needs a separate list. The introduction uses one root slot.
+        assert_eq!(nodes.len(), count);
         assert_eq!(numbered_runs(&nodes), vec![(1, 1); count - 1]);
-        for (i, (_, text)) in outline(&nodes).iter().enumerate() {
+        let items = outline(&nodes);
+        assert_eq!(items.len(), count - 1);
+        for (i, (_, text)) in items.iter().enumerate() {
             assert_eq!(*text, format!("Entry {i}"));
         }
     }
 }
 
 #[test]
-fn the_item_limit_cannot_cause_a_false_restart_after_a_blank_line() {
+fn a_full_list_continues_at_the_printed_value_across_a_blank_line() {
     let count = DocumentLimits::MAX_NODES_PER_CONTAINER;
     let mut rows: Vec<_> = (0..count + 3).map(|i| format!("  {i}. Entry {i}")).collect();
     rows.insert(count / 2, String::new());
     let rows: Vec<_> = rows.iter().map(String::as_str).collect();
     for reader in READERS {
         let nodes = reply(reader, &rows);
-        assert_eq!(numbered_runs(&nodes), [(0, count)]);
+        assert_eq!(numbered_runs(&nodes), [(0, count), (count as u64, 3)]);
     }
 }

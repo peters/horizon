@@ -6,13 +6,14 @@ mod prompt_links;
 mod reply_links;
 
 use std::collections::HashSet;
+use std::iter::Peekable;
 use std::ops::Range;
 
 use crate::embeds::{self, SentFileSpan};
 use crate::markdown::{self, write};
 use crate::model::{AgentKind, AssetRef, CodeToken, DocumentLimits, Inline, InlineStyle, Node};
-use crate::reader::RawParagraph;
 use crate::reader::layout::{CODE_MARK, QUOTE_BAR};
+use crate::reader::{RawParagraph, ReaderLimits};
 
 use self::reply_links::convert_runs;
 
@@ -357,42 +358,21 @@ fn paragraph_has_sent_file_markers(para: &RawParagraph, max_embeds: usize) -> bo
 }
 
 fn append_prose_with_sent_file_markers(para: &RawParagraph, nodes: &mut Vec<Node>, budget: &mut SentFileBudget<'_>) {
-    let mut classified = Vec::new();
-    let mut line_start = 0usize;
-    for raw_line in para.text.split('\n').take(DocumentLimits::MAX_NODES_PER_CONTAINER) {
-        let line_end = line_start + raw_line.len();
-        classified.push(classify_line(para, raw_line, line_start, line_end));
-        line_start = line_end + 1;
-    }
-
-    let mut sections: Vec<String> = Vec::new();
-    let mut idx = 0usize;
-    while idx < classified.len() {
-        match &classified[idx] {
+    let mut rows = prose_rows(para, 0).peekable();
+    let mut sections = Vec::new();
+    while let Some(line) = rows.peek() {
+        match line {
             ClassifiedLine::Plain { .. } => {
                 let mut runs = PlainRuns::default();
-                while idx < classified.len() {
-                    let ClassifiedLine::Plain { start, end } = classified[idx] else {
-                        break;
-                    };
+                while let Some(&ClassifiedLine::Plain { start, end }) = rows.peek() {
+                    rows.next();
                     append_plain_line_with_sent_file_markers(para, start, end, &mut runs, &mut sections, nodes, budget);
-                    idx += 1;
                 }
                 push_plain_runs_with_markdown_images(para, &mut runs, &mut sections);
-                flush_md_blocks_bounded(&mut sections, nodes, budget.block, budget.doc);
             }
-            ClassifiedLine::ListItem { .. } => {
-                let start = idx;
-                while idx < classified.len() && matches!(classified[idx], ClassifiedLine::ListItem { .. }) {
-                    idx += 1;
-                }
-                let list_md = list_markdown(para, &mut classified[start..idx]);
-                if !list_md.is_empty() {
-                    sections.push(list_md);
-                    flush_md_blocks_bounded(&mut sections, nodes, budget.block, budget.doc);
-                }
-            }
+            ClassifiedLine::ListItem { .. } => sections.push(format_list_level(para, &mut rows, 0)),
         }
+        flush_md_blocks_bounded(&mut sections, nodes, budget.block, budget.doc);
     }
 }
 
@@ -509,130 +489,107 @@ enum ClassifiedLine {
     },
 }
 
-fn format_prose_range(para: &RawParagraph, body_start: usize) -> String {
-    let Some(body) = para.text.get(body_start..) else {
-        return String::new();
-    };
-    let mut classified = Vec::new();
-    let mut line_start = body_start;
-    for raw_line in body.split('\n').take(DocumentLimits::MAX_NODES_PER_CONTAINER) {
-        let line_end = line_start + raw_line.len();
-        classified.push(classify_line(para, raw_line, line_start, line_end));
-        line_start = line_end + 1;
-    }
+// Stream the items instead of cutting the list at the paragraph row limit.
+// Only list rows may continue past it. No extra row can grant file access.
+fn prose_rows(para: &RawParagraph, mut start: usize) -> impl Iterator<Item = ClassifiedLine> + '_ {
+    let body = para.text.get(start..).unwrap_or_default();
+    let mut columns = [0; DocumentLimits::MAX_NESTING_DEPTH];
+    let mut level = 0;
+    let mut previous = None;
+    body.split('\n')
+        .take(ReaderLimits::MAX_PARSED_LINES)
+        .enumerate()
+        .map_while(move |(index, line)| {
+            let end = start + line.len();
+            let mut row = classify_line(para, line, start, end);
+            start = end + 1;
+            if index >= DocumentLimits::MAX_NODES_PER_CONTAINER
+                && (previous.is_none() || !matches!(row, ClassifiedLine::ListItem { .. }))
+            {
+                return None;
+            }
+            if let ClassifiedLine::ListItem { indent, .. } = &mut row {
+                // A partial dedent returns to the nearest shallower column.
+                // Keep this stack across sibling lists at the item limit.
+                let column = *indent;
+                if previous.is_none() || column < columns[0] {
+                    level = 0;
+                    columns[0] = column;
+                } else if previous.is_some_and(|last| column >= last + 2) && level + 1 < columns.len() {
+                    level += 1;
+                    columns[level] = column;
+                } else {
+                    while level > 0 && column < columns[level] {
+                        level -= 1;
+                    }
+                }
+                *indent = level;
+                previous = Some(column);
+            } else {
+                previous = None;
+            }
+            Some(row)
+        })
+}
 
-    let mut sections: Vec<String> = Vec::new();
-    let mut idx = 0usize;
-    while idx < classified.len() {
-        match &classified[idx] {
+fn format_prose_range(para: &RawParagraph, body_start: usize) -> String {
+    let mut rows = prose_rows(para, body_start).peekable();
+    let mut sections = Vec::new();
+    while let Some(line) = rows.peek() {
+        match line {
             ClassifiedLine::Plain { .. } => {
                 let mut runs = PlainRuns::default();
-                while let Some(ClassifiedLine::Plain { start, end }) = classified.get(idx) {
-                    runs.append(para, *start, *end);
-                    idx += 1;
+                while let Some(&ClassifiedLine::Plain { start, end }) = rows.peek() {
+                    rows.next();
+                    runs.append(para, start, end);
                 }
                 push_plain_runs_with_markdown_images(para, &mut runs, &mut sections);
             }
-            ClassifiedLine::ListItem { .. } => {
-                let start = idx;
-                while idx < classified.len() && matches!(classified[idx], ClassifiedLine::ListItem { .. }) {
-                    idx += 1;
-                }
-                let list_md = list_markdown(para, &mut classified[start..idx]);
-                if !list_md.is_empty() {
-                    sections.push(list_md);
-                }
-            }
+            ClassifiedLine::ListItem { .. } => sections.push(format_list_level(para, &mut rows, 0)),
         }
     }
 
     sections.join("\n\n")
 }
 
-/// Convert observed marker columns to consecutive levels. A partial dedent
-/// returns to the nearest shallower column. Repeating that position stays at
-/// the same level. At the depth bound keep further items as siblings.
-fn list_markdown(para: &RawParagraph, lines: &mut [ClassifiedLine]) -> String {
-    let mut columns = [0; DocumentLimits::MAX_NESTING_DEPTH];
-    let mut level = 0;
-    let mut previous = None;
-    for line in &mut *lines {
-        let ClassifiedLine::ListItem { indent, .. } = line else {
-            continue;
-        };
-        let column = *indent;
-        if previous.is_none() || column < columns[0] {
-            level = 0;
-            columns[0] = column;
-        } else if previous.is_some_and(|last| column >= last + 2) && level + 1 < columns.len() {
-            level += 1;
-            columns[level] = column;
-        } else {
-            while level > 0 && column < columns[level] {
-                level -= 1;
-            }
+fn format_list_level(
+    para: &RawParagraph,
+    lines: &mut Peekable<impl Iterator<Item = ClassifiedLine>>,
+    level: usize,
+) -> String {
+    let mut groups = String::new();
+    while let Some(&ClassifiedLine::ListItem {
+        indent,
+        kind: group_kind,
+        ..
+    }) = lines.peek()
+    {
+        if indent != level {
+            break;
         }
-        *indent = level;
-        previous = Some(column);
-    }
-    format_list_slice(para, lines)
-}
-
-fn format_list_slice(para: &RawParagraph, lines: &[ClassifiedLine]) -> String {
-    let mut groups: Vec<String> = Vec::new();
-    let mut idx = 0usize;
-
-    while idx < lines.len() {
-        let ClassifiedLine::ListItem {
-            indent: level,
-            kind: group_kind,
-            ..
-        } = lines[idx]
-        else {
-            idx += 1;
-            continue;
-        };
-
         let mut plain_items = Vec::new();
         let mut ordered_items = Vec::new();
         let mut task_items = Vec::new();
 
-        while idx < lines.len() {
-            let ClassifiedLine::ListItem {
+        for _ in 0..DocumentLimits::MAX_NODES_PER_CONTAINER {
+            let Some(&ClassifiedLine::ListItem {
                 indent,
                 kind,
                 checked,
                 body_start,
                 body_end,
-            } = lines[idx]
+            }) = lines.peek()
             else {
                 break;
             };
             if indent != level || !same_list_family(group_kind, kind) {
                 break;
             }
-
+            lines.next();
             let runs = convert_runs(para.runs_in(body_start, body_end, false));
             let mut item_md = write::paragraph(&runs);
-            idx += 1;
-
-            let child_start = idx;
-            while idx < lines.len() {
-                let ClassifiedLine::ListItem {
-                    indent: next_indent, ..
-                } = lines[idx]
-                else {
-                    break;
-                };
-                if next_indent > level {
-                    idx += 1;
-                } else {
-                    break;
-                }
-            }
-
-            if child_start < idx {
-                let child_md = format_list_slice(para, &lines[child_start..idx]);
+            if matches!(lines.peek(), Some(ClassifiedLine::ListItem { indent, .. }) if *indent > level) {
+                let child_md = format_list_level(para, lines, level + 1);
                 if !child_md.is_empty() {
                     if !item_md.is_empty() {
                         item_md.push_str("\n\n");
@@ -656,12 +613,13 @@ fn format_list_slice(para: &RawParagraph, lines: &[ClassifiedLine]) -> String {
             }
             ListKind::Task => write::task_list(&task_items),
         };
-        if !group_md.is_empty() {
-            groups.push(group_md);
+        if !groups.is_empty() && !group_md.is_empty() {
+            groups.push_str("\n\n");
         }
+        groups.push_str(&group_md);
     }
 
-    groups.join("\n\n")
+    groups
 }
 
 fn same_list_family(a: ListKind, b: ListKind) -> bool {

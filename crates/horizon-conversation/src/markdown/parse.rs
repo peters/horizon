@@ -35,7 +35,7 @@ fn parse(markdown: &str, keep_numbers: bool) -> Vec<Node> {
     let mut builder = MarkdownBuilder::new();
     for (event, range) in parser.into_offset_iter() {
         if keep_numbers && matches!(event, Event::Start(Tag::Item)) {
-            builder.keep_item_number(&markdown[range]);
+            builder.continue_reply_list(&markdown[range]);
         }
         builder.handle_event(event);
     }
@@ -490,27 +490,31 @@ impl MarkdownBuilder {
     }
 
     // CommonMark can join lists across blank paragraphs, including in quotes.
-    // Read only a marker the parser has already classified as an ordered item.
-    fn keep_item_number(&mut self, source: &str) {
-        let Some(Container::List {
-            ordered: true,
-            start,
-            items,
-        }) = self.containers.last()
-        else {
+    // Close only a list the parser has already identified, before its next item.
+    fn continue_reply_list(&mut self, source: &str) {
+        let Some(Container::List { ordered, start, items }) = self.containers.last() else {
             return;
         };
-        // Once the list is full, the stored length no longer tracks the next marker.
-        if items.is_empty() || items.len() >= DocumentLimits::MAX_NODES_PER_CONTAINER {
+        if items.is_empty() {
             return;
         }
-        let digits = source.bytes().take_while(u8::is_ascii_digit).count();
-        if let Ok(number) = source[..digits].parse::<u64>()
-            && number != start.saturating_add(items.len() as u64)
-        {
-            self.handle_end(TagEnd::List(true));
-            self.start_list(Some(number));
-        }
+        let full = items.len() >= DocumentLimits::MAX_NODES_PER_CONTAINER;
+        let next = if *ordered {
+            let digits = source.bytes().take_while(u8::is_ascii_digit).count();
+            let Ok(number) = source[..digits].parse::<u64>() else {
+                return;
+            };
+            if !full && number == start.saturating_add(items.len() as u64) {
+                return;
+            }
+            Some(number)
+        } else if full {
+            None
+        } else {
+            return;
+        };
+        self.handle_end(TagEnd::List(*ordered));
+        self.start_list(next);
     }
 
     fn start_list_item(&mut self) {

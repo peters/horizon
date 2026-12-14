@@ -1074,6 +1074,16 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   | In a new reply, put `007. Tag` and `1234567890. Reference` on separate lines. | Each digit shows. |
   | Repeat the sample in a code block. | All numbers stay in the code. |
   | Send the sample as a message. | The message shows the original numbers. |
+
+  On each desktop, use a test terminal with 120 columns and 42 rows.
+  Show a reply with `Intro`, a blank line and 1,025 numbered rows.
+  Use two spaces before each number. Start with `1. station0001` and
+  end with `1025. station1025`. Add a new message and a short reply.
+  Scroll up to load the first page. Find `station1024` and then
+  `station1025`. Each search must give one match. Close **Find**.
+  Both rows must show in order just before the new message.
+  Repeat with all 1,025 rows inside a parent item. Keep the last
+  two items at the same indent. Put the next item at the parent level.
 - **CV-82** Open the conversation gallery at view width 936 points in dark and
   light themes and scroll to the emphasis block. Result: emphasised prose words,
   bold emphasised words, emphasised links, and emphasised words in headings,
