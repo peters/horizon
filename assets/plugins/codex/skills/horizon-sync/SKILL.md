@@ -72,6 +72,7 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
 - **Conversation view is on by default.** `features.conversation_view` defaults
   to `true`, so agent panels stream as structured conversations over
   `conversation-v1` with **Terminal** one click away in the title bar.
+  Escape closes the toolbar **Menu** without sending the key to the panel.
   In a local board panel, the active tab follows the visible content as soon as
   it changes. **Find** and **Text size** return with **Conversation** where
   they fit. A temporary fallback keeps your choice of view. When

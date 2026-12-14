@@ -1012,6 +1012,12 @@ conversation renderer:
 
 #### Keyboard navigation (`nav_keys`)
 
+When the toolbar **Menu** is open, it owns the Escape tap that closes
+it. This applies in both Conversation and Terminal. The canvas copies
+input before the toolbar runs. Remove that tap from both copies and
+consume repeats until release. Preserve other text, a preceding key
+release and a second deliberate tap, even within one frame.
+
 One pure ownership table in `crates/horizon-ui/src/conversation_view/nav_keys.rs`
 routes `PageUp`, `PageDown`, `Home`, `End`, and their `Ctrl` (or `Cmd` on macOS)
 variants in Conversation view:
@@ -2657,6 +2663,13 @@ used percentage must total 100. If both labels are missing, also require
 the live tip. Two single digits in those positions can total 10 when a
 redraw changes only the last digits. A number or a prompt alone cannot
 hide text. Terminal retains all of these rows.
+
+Run [toolbar menu section 6.4](../testing/procedures/toolbar-menu.md)
+on an isolated desktop. A held Escape closes the menu and the panel
+receives no input. A fresh tap reaches the panel once.
+`older_key_up_cannot_unmask_the_menu_dismissal` and
+`second_escape_in_the_same_frame_still_reaches_the_terminal` check
+the two boundaries of that gesture.
 
 Run [AAM-3](../testing/procedures/agent-auto-mode-start.md) for a saved
 session. `exact_resume_without_saved_options_uses_the_inline_screen_once`

@@ -132,7 +132,14 @@ Give each result to the report with the task ID.
 
 3. Press Enter.
 
-   Result: The Menu opens. Press Escape.
+   Result: The Menu opens. Press Escape. Only the menu closes.
+
+4. Focus an agent panel that records input in a synthetic fixture. Open
+   **Menu** with the pointer. Hold Escape for a second and release it.
+
+   Result: The menu closes. The program receives no press, repeat or release.
+   Press Escape again with the menu closed. The program receives one tap.
+   Repeat with **Conversation** and **Terminal** and in both themes.
 
 ### 6.5 FPS: Top bar frame-rate reading
 
