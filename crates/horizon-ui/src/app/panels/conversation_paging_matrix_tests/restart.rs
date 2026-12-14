@@ -531,6 +531,53 @@ fn sync_away_view_uses_a_prefetched_predecessor_after_two_restarts() {
     assert_eq!(restored.position, before.position);
 }
 
+/// The document shown during an interruption can leave the right message at the top
+/// with the wrong part visible. No user scroll changed the saved reading position.
+#[test]
+fn sync_away_view_restores_the_fraction_when_the_message_is_already_at_the_top() {
+    let mut fx = setup_away_mirrored_app();
+    read_older_message(&mut fx, 1);
+    let block = snapshot(&fx).history_document.as_ref().expect("older page").blocks[0].id;
+    read_older_message(&mut fx, 1);
+    let before = read_middle_of_message(&mut fx, block);
+    assert_ne!(before.position.before, 0);
+
+    interrupt_frames(&mut fx);
+    view_mut(&mut fx).restore_reading_position(block, 0.0);
+    for _ in 0..2 {
+        let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+    }
+
+    let saved = reading(&fx).expect("a completed restore");
+    assert_eq!(saved.key.1, block);
+    assert_eq!(saved.position, before.position);
+    assert!(view(&fx).paging_state().remote_restore.is_none());
+}
+
+/// A taller panel can fit the whole transcript. In that case the saved fraction is
+/// unreachable and must not keep the restore active or cause an idle repaint loop.
+#[test]
+fn sync_away_view_finishes_the_restore_when_the_whole_transcript_fits() {
+    let mut fx = super::setup_away_with_replay(build_synthetic_claude_history("harbour", 1, 2));
+    let horizon_core::sync::RemoteConversationStatus::Document(doc) = snapshot(&fx).status else {
+        panic!("live document");
+    };
+    fx.app.board.panel_mut(fx.mirror_id).expect("mirror").layout.size[1] = 270.0;
+    read_middle_of_message(&mut fx, doc.blocks[0].id);
+
+    interrupt_frames(&mut fx);
+    fx.app.board.panel_mut(fx.mirror_id).expect("mirror").layout.size[1] = 760.0;
+    for _ in 0..2 {
+        let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+    }
+
+    let layout = view(&fx).last_layout();
+    assert!(layout.actual_content_height <= layout.scroll_rect.height());
+    assert!(view(&fx).paging_state().remote_restore.is_none());
+    assert!(view(&fx).is_following_tail() && reading(&fx).is_none());
+    super::assert_steady_zero_repaints(&fx.ctx, &mut fx.app, &mut fx.clock, "fitting transcript");
+}
+
 /// Reconnect can show the cached document just long enough to finish the
 /// interruption restore. The next frame can already have a different epoch.
 #[test]
