@@ -141,9 +141,14 @@ It has no dependency on the UI and does no I/O.
    looks at zero extra cells. Without evidence of a cut, it keeps ordinary
    text at the beginning even when a restart changed the line numbers.
 
-   A live terminal can reattach in the middle of a style sequence.
+   A live terminal can reattach in the middle of a control sequence.
    When its replay reaches the 2 MiB limit, the client checks at most
-   the first 256 bytes once. A tail of numeric style parameters followed
+   the first 256 bytes once. If a synchronized update lost just the
+   leading escape byte, require `[?2026h` followed by a cursor hide,
+   a control sequence and a cursor show immediately before the matching
+   end. A later update cannot supply the missing end. The grid must
+   still show exactly `[?2026h` on its first line.
+   A tail of numeric style parameters followed
    by visible text and an intact style change can leave the parameter
    tail on the grid as ordinary text. The worker treats this run as a cut
    only while it matches the whole first line of the live or older copy.

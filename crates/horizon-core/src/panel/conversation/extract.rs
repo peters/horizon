@@ -239,7 +239,7 @@ impl GridSnapshot {
     }
 }
 
-/// The first retained row of a replay can carry a style fragment even
+/// The first retained row of a replay can carry a control fragment even
 /// when it has physical row zero. Mark only the worker's copy.
 pub(super) fn mark_replay_fragment(lines: &mut [TerminalLine], start: ReplayStart) {
     if let Some(first) = lines.first_mut()
