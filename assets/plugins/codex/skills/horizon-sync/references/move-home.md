@@ -467,6 +467,7 @@ Do not copy these items. Each one belongs to one computer:
 | Credential stores and tool profiles: cloud CLI folders (for example `.aws`, `.azure`, `.config/gcloud`), `.ssh` private keys, `.gnupg`, key stores of the desktop session | A copied profile replaces the profile that works on the home. A scheduled job then fails with `unauthorized`. | Sign in again, or make a new credential for the home. |
 | User units and timers in `.config/systemd/user` | The jobs of the desktop start a second time on the home, or fail there. | Install only the units that must move (step 7). |
 | Container contexts and sockets: `.docker/contexts`, `currentContext` in `.docker/config.json`, a `DOCKER_HOST` line in a shell file | Docker on the home looks for the rootless socket of the desktop. | Examine `docker context ls` and `echo "$DOCKER_HOST"`. |
+| Remote browser providers and app tests | A saved `browser.remote` profile and its targets can outlive a credential or a temporary grant. | Check the profile and targets on the new home. Ask the owner to supply each missing account there. |
 | Commit signing keys | The key names the desktop. | Make a new signing key and register it with the Git host. |
 
 If the person chooses to move a credential, copy that one item by name, one
@@ -507,6 +508,14 @@ Traps:
 > **CAUTION:** DO NOT REMOVE A UNIT OR A TIMER THAT YOU DID NOT MAKE. Ask the
 > person or the agent session that owns it first. Its job stops without a
 > message.
+
+Before the switch, list the web profiles and targets the person needs
+and whether app tests use the same account. Keep the inventory private
+and record only presence and scope. Check settings separately from
+keyring bindings, Horizon Secrets, launch variables and temporary grants.
+Never put those values into a recurring copy or a log. The owner can
+select the source again in **Home → Connections**. Check any other
+profile against its own binding.
 
 ## 7. Switch over
 
@@ -732,6 +741,10 @@ partners, an update, the away devices and the access of the person (`REC-01`
 to `REC-32`). Do its tests after the move, after each change to the unlock or
 to the backups, and before a planned absence of the person.
 
+After a full restore, [check the test accounts](../SKILL.md#check-test-accounts-on-the-home)
+on the recovered computer. Record each missing product and the step
+to restore access before handing it back to the person.
+
 ## 11. Restart the home
 
 A restart of the `horizon home` user service and a restart of the VM are
@@ -917,6 +930,9 @@ The move is complete only when each item has a proof:
   protection.
 - [ ] **Credentials.** Each tool on the home uses a credential of the home,
   and the signing key of the home is registered (step 6).
+- [ ] **Web and app tests.** [Check both products on the destination](../SKILL.md#check-test-accounts-on-the-home).
+  Write separate results for remote browser and app tests, even when
+  setup was deliberately skipped. Preserve unresolved session status.
 - [ ] **Jobs.** Each scheduled job runs in one place only (step 7).
 - [ ] **Sessions.** Each agent session got the message that the restart
   occurred and that it must continue (step 11).

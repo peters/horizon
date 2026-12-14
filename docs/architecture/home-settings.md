@@ -85,6 +85,12 @@ The extension uses the same direct connection and role. A grant names web,
 apps or both. The owner selects two matching test names on the home or
 supplies one account sealed for that process, revision and product selection.
 The host can also withdraw selected grants. The reply returns presence.
+**Connected** means the home holds a temporary grant. Closing the window
+does not end it. Disconnecting the product or restarting Horizon on the
+home ends it. **Setup found** means a configuration exists. The separate
+**Check access** action verifies plan access and capacity.
+On a narrow card the control wraps below the text and takes only its
+own row height. Both product states stay visible together.
 An old peer receives no new action. Nothing is queued for reconnection.
 
 The settings worker checks the source names and the revision. The revision

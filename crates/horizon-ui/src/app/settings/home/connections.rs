@@ -280,16 +280,16 @@ fn test_products(ui: &mut Ui, card: &mut widgets::CardScope, status: HomeTestCon
         ("App Automate · iPhone and Android", status.apps, status.app_environment),
     ] {
         let text = if granted {
-            "Until restart"
+            "Connected"
         } else if existing {
             "Setup found"
         } else {
             "No account"
         };
         let note = if granted {
-            "Access continues if you close this window. Use Disconnect to remove it."
+            "Access lasts until you disconnect or Horizon restarts on this home."
         } else if existing {
-            "This home has saved settings. Check access before you start a test."
+            "Check access. This home may need the account again after a restart."
         } else {
             "Connect when you are ready to test."
         };
@@ -318,7 +318,7 @@ fn check_access(ui: &mut Ui, home: &str, can_check: bool, pending: bool, rows: &
             return;
         }
         let label = if pending { "Checking…" } else { "Check access" };
-        let note = "Check websites and apps on this home. No device starts.";
+        let note = "Check both plans for access and free slots. No device starts.";
         card.setting_row(ui, home, note, None, 115., |ui| {
             check = widgets::secondary_button(ui, label).clicked();
         });
@@ -500,6 +500,50 @@ mod tests {
         bench.refresh(&names);
         settle(&mut bench);
         assert!(!form.options(&snapshot, Some(&config), &bench).contains(&form.choice));
+    }
+
+    #[test]
+    fn sync_test_connections_distinguish_a_live_grant_from_settings_left_after_restart() {
+        let ctx = Context::default();
+        for width in [340., 750.] {
+            for connected in [true, false] {
+                let raw = RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(width, 850.))),
+                    ..Default::default()
+                };
+                let status = HomeTestConnections {
+                    websites: connected,
+                    apps: connected,
+                    web_configured: true,
+                    ..HomeTestConnections::default()
+                };
+                let out = ctx
+                    .run_ui(raw, |ui| {
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            widgets::card(ui, "BROWSERSTACK", None, |ui, card| test_products(ui, card, status));
+                        });
+                    })
+                    .discard_textures();
+                let labels = out
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        Shape::Text(t) => Some(t.galley.text()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if connected {
+                    assert_eq!(labels.matches("Connected").count(), 2, "{width} {labels}");
+                    assert!(labels.contains("Horizon restarts on this home"));
+                    assert!(!labels.contains("Setup found"));
+                } else {
+                    assert!(!labels.contains("Connected"));
+                    assert!(labels.contains("Setup found"));
+                    assert!(labels.contains("No account"));
+                }
+            }
+        }
     }
 
     #[test]
