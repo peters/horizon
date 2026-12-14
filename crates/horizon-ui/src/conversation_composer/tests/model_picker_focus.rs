@@ -97,10 +97,8 @@ fn synthetic_doc() -> ConversationDocument {
     ConversationDocument {
         revision: 1,
         blocks,
-        status: None,
-        permission_prompt: None,
         has_conversation_form: true,
-        agent_sent_files: Vec::new(),
+        ..ConversationDocument::default()
     }
 }
 

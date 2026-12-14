@@ -34,10 +34,8 @@ fn make_doc(blocks: Vec<Block>, revision: u64) -> ConversationDocument {
     ConversationDocument {
         has_conversation_form: !blocks.is_empty(),
         blocks,
-        status: None,
         revision,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     }
 }
 

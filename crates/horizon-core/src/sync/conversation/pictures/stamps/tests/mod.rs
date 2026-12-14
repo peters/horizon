@@ -34,10 +34,8 @@ fn document_with_pictures(revision: u64, assets: &[String]) -> Arc<ConversationD
     Arc::new(ConversationDocument {
         has_conversation_form: true,
         blocks,
-        status: None,
         revision,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     })
 }
 

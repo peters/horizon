@@ -21,6 +21,19 @@ All tests must pass. Check these results for `SYNC-163`.
 - A label at the byte limit passes. A longer label fails. A flag on another
   block kind, a link, a second inline or a blank label also fails.
 
+Check pending previews (`SYNC-166`).
+
+1. Run `cargo nextest run -p horizon-conversation -p horizon-sync-protocol -p horizon-core -- pending_previews conversation_full_chunk_boundaries_exact_at_size_limit`.
+2. Fill the first chunk exactly. Two identical pending lines must go
+   on the final chunk. Reassembly restores both. A nonfinal preview,
+   a blank or multiline preview and a list over the bound must fail.
+3. Hold the original full snapshot. Two deltas with no block changes
+   take the live list from two identical items to one and then zero.
+   Expect the held snapshot, blocks and status to remain unchanged.
+4. In CONVO-SYNC-02, `hub_relays_conversation_full_delta_resync_and_revoke_unsubscribe`
+   forwards the duplicate lines and the replacement on the same panel.
+   An older relay can drop the extra fields. Never infer delivery.
+
 Check the other protocol results.
 
 - Round-trip and lossless model conversion for every block, node, inline, code

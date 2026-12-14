@@ -125,10 +125,8 @@ fn derive_agent_state_with_status_upgrades_idle_doc_when_panel_is_working() {
     let doc = ConversationDocument {
         revision: 1,
         blocks: Vec::new(),
-        status: None,
-        permission_prompt: None,
         has_conversation_form: true,
-        agent_sent_files: Vec::new(),
+        ..ConversationDocument::default()
     };
     assert_eq!(
         derive_agent_state_with_status(

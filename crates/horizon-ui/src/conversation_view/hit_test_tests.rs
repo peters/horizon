@@ -239,10 +239,8 @@ fn renderer_rejects_every_disallowed_link_class_on_hover_and_click() {
                 id: BlockId::new(1),
                 body: BlockBody::Agent(vec![Node::Paragraph(vec![linked("bad-target", bad_url)])]),
             }],
-            status: None,
             revision: 1,
-            agent_sent_files: Vec::new(),
-            permission_prompt: None,
+            ..ConversationDocument::default()
         };
         let mut h = HitHarness {
             ctx: &ctx,
@@ -265,10 +263,8 @@ fn renderer_rejects_every_disallowed_link_class_on_hover_and_click() {
             id: BlockId::new(1),
             body: BlockBody::Agent(vec![Node::Paragraph(vec![linked("good-target", ok_url)])]),
         }],
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     let mut h = HitHarness {
         ctx: &ctx,
@@ -298,10 +294,8 @@ fn link_hit_test_matches_exact_glyph_bounds_for_hover_and_click() {
                 plain(" now."),
             ])]),
         }],
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     let mut h = HitHarness {
         ctx: &ctx,
@@ -348,10 +342,8 @@ fn visible_local_address_clicks_keep_the_port_and_fragment_after_wrapping() {
                 linked("Help", "https://example.org/help"),
             ])]),
         }],
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     let mut h = HitHarness {
         ctx: &ctx,
@@ -392,10 +384,8 @@ fn visible_local_address_is_inert_in_prompts_and_invalid_replies() {
                 id: BlockId::new(1),
                 body,
             }],
-            status: None,
             revision: index as u64 + 1,
-            agent_sent_files: Vec::new(),
-            permission_prompt: None,
+            ..ConversationDocument::default()
         };
         let mut h = HitHarness {
             ctx: &ctx,
@@ -433,10 +423,8 @@ fn wrapped_link_hit_test_spans_two_rows_without_bleeding_into_neighbors() {
                 plain(suffix),
             ])]),
         }],
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     let mut h = HitHarness {
         ctx: &ctx,
@@ -493,10 +481,8 @@ fn table_cell_and_list_item_link_hit_tests_are_exact() {
                 },
             ]),
         }],
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     let mut h = HitHarness {
         ctx: &ctx,
@@ -533,10 +519,8 @@ fn code_copy_button_hit_test_respects_edges() {
                 tokens: Vec::new(),
             }]),
         }],
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     let mut h = HitHarness {
         ctx: &ctx,
@@ -586,10 +570,8 @@ fn tool_run_pill_hit_test_does_not_bleed_outside_pill() {
                 preview: vec!["ok".to_owned()],
             }]),
         }],
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     let mut h = HitHarness {
         ctx: &ctx,
@@ -656,10 +638,8 @@ fn question_option_hit_test_separates_neighbors_and_gap() {
                 allow_free_text: false,
             }),
         }],
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     let mut h = HitHarness {
         ctx: &ctx,
@@ -725,10 +705,8 @@ fn embed_open_hit_test_is_scoped_to_open_control() {
                 })]),
             },
         ],
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     let mut h = HitHarness {
         ctx: &ctx,

@@ -31,10 +31,8 @@ fn doc_with_embeds(rev: u64, embeds: Vec<Embed>) -> ConversationDocument {
             id: BlockId::new(12),
             body: BlockBody::Agent(embeds.into_iter().map(Node::Embed).collect()),
         }],
-        status: None,
         revision: rev,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     }
 }
 

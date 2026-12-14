@@ -1218,6 +1218,8 @@ message ConversationFull {
   bool has_more_above = 12;
   uint32 unloaded_older_rows = 13;
   uint32 loaded_history_rows = 14;
+  // Ordered, inert pending lines from the live tail. Final chunk only.
+  repeated string queued_previews = 15;
 }
 
 // Incremental block delta from `base_revision` to `revision` sent from home to away.
@@ -1237,6 +1239,8 @@ message ConversationDelta {
   bool has_more_above = 11;
   uint32 unloaded_older_rows = 12;
   uint32 loaded_history_rows = 13;
+  // Complete replacement, including an empty list when the queue clears.
+  repeated string queued_previews = 14;
 }
 
 // No-conversation state with fallback reason sent from home (or hub) to away.

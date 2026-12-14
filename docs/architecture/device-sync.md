@@ -1233,6 +1233,16 @@ The protocol version and the capabilities stay the same.
   client shows the italic paragraph. The text and the style alone cannot
   identify a divider because an agent can write the same words.
 
+**Pending text (`SYNC-166`).** Only the last chunk of
+`ConversationFull` carries `queued_previews` (field `15`). Every
+`ConversationDelta` replaces that list (field `14`). Empty or absent
+clears it. A subscriber keeps the order and equal entries even if no block
+changes. These lines belong to the live tail. Older pages carry no queue.
+A peer that predates the fields ignores them. A hub that decodes and
+re-encodes an older schema drops them. All three ends need the new fields
+for a remote queue to appear. The protocol version and capabilities stay
+the same. An empty list gives no evidence that a command ran.
+
 `ConversationFull` carries `agent_sent_files` (field `11`) on its final chunk,
 and `ConversationDelta` carries an optional `ConversationAgentSentFiles`
 submessage (field `10`) only when the list changed from `base_revision` (empty

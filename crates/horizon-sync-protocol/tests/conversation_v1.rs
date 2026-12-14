@@ -160,8 +160,7 @@ fn rich_document() -> ConversationDocument {
             },
             sample_question_block(),
         ],
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     }
 }
 
@@ -181,6 +180,7 @@ fn base_full() -> ConversationFull {
         has_more_above: false,
         unloaded_older_rows: 0,
         loaded_history_rows: 0,
+        queued_previews: Vec::new(),
     }
 }
 
@@ -191,6 +191,61 @@ fn assert_invalid(payload: EnvelopePayload, label: &str) {
         decode_and_sanitize_envelope(&bytes).is_err(),
         "{label} must fail validation"
     );
+}
+
+#[test]
+fn pending_previews_validate_before_display_on_full_and_delta() {
+    let mut early = base_full();
+    early.chunk_count = 2;
+    early.queued_previews.push("early".into());
+    assert_invalid(EnvelopePayload::ConversationFull(early), "queue before final chunk");
+    let base = ConversationDocument {
+        has_conversation_form: true,
+        revision: 1,
+        ..ConversationDocument::default()
+    };
+    let next = ConversationDocument {
+        revision: 2,
+        queued_previews: vec!["one".into(), "two".into()],
+        ..base.clone()
+    };
+    let delta = conversation_delta_from_diff("n", "p", 0, 7, &base, &next, &BlockDelta::default())
+        .expect("valid")
+        .expect("fits");
+    let bytes = encode_envelope(&SyncEnvelope {
+        payload: Some(EnvelopePayload::ConversationDelta(delta.clone())),
+    })
+    .expect("encode");
+    assert_eq!(
+        decode_and_sanitize_envelope(&bytes).expect("valid").payload,
+        Some(EnvelopePayload::ConversationDelta(delta.clone()))
+    );
+    for items in [
+        vec!["ab\ncd".into()],
+        vec!["a\u{202e}".into()],
+        vec![" ".into()],
+        vec!["x".repeat(DocumentLimits::MAX_STATUS_BYTES + 1)],
+        vec!["same".into(); DocumentLimits::MAX_QUEUED_PREVIEWS + 1],
+    ] {
+        let mut bad = next.clone();
+        bad.queued_previews.clone_from(&items);
+        assert!(conversation_full_chunks_from_document("n", "p", 0, 7, &bad).is_err());
+        assert!(conversation_delta_from_diff("n", "p", 0, 7, &base, &bad, &BlockDelta::default()).is_err());
+        assert_invalid(
+            EnvelopePayload::ConversationFull(ConversationFull {
+                queued_previews: items.clone(),
+                ..base_full()
+            }),
+            "bad full queue",
+        );
+        assert_invalid(
+            EnvelopePayload::ConversationDelta(ConversationDelta {
+                queued_previews: items,
+                ..delta.clone()
+            }),
+            "bad delta queue",
+        );
+    }
 }
 
 #[test]
@@ -326,6 +381,7 @@ fn golden_full_payload() -> EnvelopePayload {
         has_more_above: false,
         unloaded_older_rows: 0,
         loaded_history_rows: 0,
+        queued_previews: Vec::new(),
     })
 }
 
@@ -393,6 +449,7 @@ fn conversation_messages_match_golden_bytes() {
             has_more_above: false,
             unloaded_older_rows: 0,
             loaded_history_rows: 0,
+            queued_previews: Vec::new(),
         }),
         &[
             0xf2, 0x05, 0x11, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x01, 0x28, 0x02, 0x32, 0x01, 0x01,
@@ -448,6 +505,7 @@ fn conversation_agent_sent_files_match_golden_bytes() {
             has_more_above: false,
             unloaded_older_rows: 0,
             loaded_history_rows: 0,
+            queued_previews: Vec::new(),
         }),
         &[
             0xf2, 0x05, 0x1e, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x01, 0x28, 0x02, 0x32, 0x01, 0x01,
@@ -470,6 +528,7 @@ fn conversation_agent_sent_files_match_golden_bytes() {
             has_more_above: false,
             unloaded_older_rows: 0,
             loaded_history_rows: 0,
+            queued_previews: Vec::new(),
         }),
         &[
             0xf2, 0x05, 0x13, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x01, 0x28, 0x02, 0x32, 0x01, 0x01,
@@ -494,8 +553,7 @@ fn conversation_full_splits_across_chunks_and_oversized_delta_falls_back() {
             text: "Streaming".into(),
         }),
         revision: 3,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
 
     let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 4, 42, &doc).expect("chunked full");
@@ -1036,8 +1094,7 @@ fn small_paragraph_doc(block_count: usize) -> ConversationDocument {
         blocks,
         status: Some(StatusLine { text: "Ready".into() }),
         revision: 11,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     }
 }
 
@@ -1110,6 +1167,23 @@ fn conversation_full_packs_max_blocks_in_linear_time() {
     );
 }
 
+fn assert_queue_spills_to_tail(mut pending: ConversationDocument) {
+    pending.queued_previews = vec!["same".to_owned(), "same".to_owned()];
+    let chunks = conversation_full_chunks_from_document("n1", "p1", 1, 7, &pending).expect("queue spill");
+    assert_eq!(chunks.len(), 2);
+    assert!(chunks[0].queued_previews.is_empty());
+    assert!(chunks[1].blocks.is_empty());
+    assert_eq!(chunks[1].queued_previews, pending.queued_previews);
+    assert!(
+        chunks
+            .iter()
+            .all(|chunk| chunk.encoded_len() <= MAX_CONVERSATION_MESSAGE_BYTES)
+    );
+    let mut reassembler = ConversationFullReassembler::new();
+    assert!(reassembler.push(chunks[0].clone()).expect("content").is_none());
+    assert_eq!(reassembler.push(chunks[1].clone()).expect("tail"), Some(pending));
+}
+
 #[test]
 fn conversation_full_chunk_boundaries_exact_at_size_limit() {
     // 1) Two blocks where block 2 lands on the exact MAX_CONVERSATION_MESSAGE_BYTES boundary.
@@ -1134,8 +1208,7 @@ fn conversation_full_chunk_boundaries_exact_at_size_limit() {
             text: "Boundary".into(),
         }),
         revision: 5,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
 
     // Base length >= 16_384 keeps protobuf length varints at a fixed 3 bytes when adjusting.
@@ -1150,6 +1223,8 @@ fn conversation_full_chunk_boundaries_exact_at_size_limit() {
     let exact_chunks = conversation_full_chunks_from_document("n1", "p1", 1, 7, &exact_doc).expect("exact fit");
     assert_eq!(exact_chunks.len(), 1, "exact-fit document must stay in 1 chunk");
     assert_eq!(exact_chunks[0].encoded_len(), MAX_CONVERSATION_MESSAGE_BYTES);
+
+    assert_queue_spills_to_tail(exact_doc);
 
     // 2) One byte over splits cleanly into 2 chunks and round-trips to the same document.
     let over_doc = make_two_block_doc(exact_len + 1);
@@ -1177,10 +1252,8 @@ fn conversation_full_chunk_boundaries_exact_at_size_limit() {
                 Node::Paragraph(vec![plain_inline(&"y".repeat(p3_len))]),
             ]),
         }],
-        status: None,
         revision: 6,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     let solo_probe =
         conversation_full_chunks_from_document("n1", "p1", 1, 7, &make_solo_block_doc(100_000)).expect("solo probe");
@@ -1211,10 +1284,8 @@ fn conversation_full_chunk_boundaries_exact_at_size_limit() {
     let too_many_chunks_doc = ConversationDocument {
         has_conversation_form: true,
         blocks: large_blocks,
-        status: None,
         revision: 7,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     assert!(matches!(
         conversation_full_chunks_from_document("n1", "p1", 1, 7, &too_many_chunks_doc),
@@ -1273,8 +1344,7 @@ fn three_chunk_doc_and_chunks() -> (ConversationDocument, Vec<ConversationFull>)
             .collect(),
         status: Some(StatusLine { text: "Done".into() }),
         revision: 9,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 3, 7, &doc).expect("pack");
     assert_eq!(chunks.len(), 3);
@@ -1406,6 +1476,7 @@ fn conversation_full_reassembler_enforces_chunk_byte_and_block_limits() {
         has_more_above: false,
         unloaded_older_rows: 0,
         loaded_history_rows: 0,
+        queued_previews: Vec::new(),
     };
     let c1 = ConversationFull {
         node_id: "n1".into(),
@@ -1426,6 +1497,7 @@ fn conversation_full_reassembler_enforces_chunk_byte_and_block_limits() {
         has_more_above: false,
         unloaded_older_rows: 0,
         loaded_history_rows: 0,
+        queued_previews: Vec::new(),
     };
     assert!(block_limit.push(c0).expect("chunk 0").is_none());
     let blocks_before = block_limit.buffered_blocks();
@@ -1458,7 +1530,7 @@ fn conversation_agent_sent_files_roundtrip_and_chunk_spill() {
             AssetRef::new("/home/demo/out/chart.png"),
             AssetRef::new("~/work/out/report.webp"),
         ],
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 9, &doc).expect("pack");
     assert!(chunks.len() >= 2);
@@ -1496,7 +1568,7 @@ fn conversation_agent_sent_files_roundtrip_and_chunk_spill() {
         status: Some(StatusLine { text: "Ready".into() }),
         revision: 8,
         agent_sent_files: max_sent,
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     let spill_chunks = conversation_full_chunks_from_document("n1", "p1", 0, 9, &spill_doc).expect("spill pack");
     assert!(spill_chunks.len() >= 2);
@@ -1525,6 +1597,7 @@ fn conversation_agent_sent_files_limits_and_sanitization() {
             has_more_above: false,
             unloaded_older_rows: 0,
             loaded_history_rows: 0,
+            queued_previews: Vec::new(),
         })
     };
 
@@ -1694,6 +1767,7 @@ fn older_away_client_decodes_conversation_full_and_delta_with_history_extent_fie
     full.has_more_above = true;
     full.unloaded_older_rows = 2_400;
     full.loaded_history_rows = 512;
+    full.queued_previews = vec!["keep this short".into()];
     let full_bytes = full.encode_to_vec();
     let legacy_full = LegacyConversationFull::decode(full_bytes.as_slice()).expect("legacy full decode");
     assert_eq!(legacy_full.node_id, full.node_id);
@@ -1716,6 +1790,7 @@ fn older_away_client_decodes_conversation_full_and_delta_with_history_extent_fie
         has_more_above: true,
         unloaded_older_rows: 1_888,
         loaded_history_rows: 512,
+        queued_previews: vec!["keep this short".into()],
     };
     let delta_bytes = delta.encode_to_vec();
     let legacy_delta = LegacyConversationDelta::decode(delta_bytes.as_slice()).expect("legacy delta decode");

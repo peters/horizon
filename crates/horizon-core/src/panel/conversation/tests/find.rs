@@ -279,9 +279,7 @@ fn match_never_crosses_line_break() {
                 }]),
             },
         ],
-        status: None,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     let counts = count_matches(&doc, &query, true);
     assert!(counts.blocks.is_empty());
@@ -380,9 +378,7 @@ fn per_block_limit_caps_at_max_matches() {
                 body: BlockBody::Person(vec![Node::Paragraph(vec![inline("x x x")])]),
             },
         ],
-        status: None,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
 
     let counts = count_matches(&doc, &query, true);
@@ -466,8 +462,7 @@ fn count_matches_preserves_order_sums_roles_skips_misses_and_ignores_status() {
         status: Some(StatusLine {
             text: "Working on hash".to_owned(),
         }),
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
 
     let query = FindQuery::new("hash", false).expect("valid query");
@@ -516,9 +511,7 @@ fn lane_row_find_uses_drawn_text_when_enabled_and_raw_text_when_disabled() {
         has_conversation_form: true,
         revision: 3,
         blocks: vec![agent_block.clone()],
-        status: None,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
 
     let mut lines_on = BlockLines::default();

@@ -726,10 +726,8 @@ fn brief_and_ask_sanitiser_outputs_match_across_line_breaks_bounds_and_bidi_char
                     }])]),
                 },
             ],
-            status: None,
             revision: 1,
-            agent_sent_files: Vec::new(),
-            permission_prompt: None,
+            ..ConversationDocument::default()
         };
         derive_why_summary(&doc, false)
     };

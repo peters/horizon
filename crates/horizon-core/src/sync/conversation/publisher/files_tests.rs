@@ -61,9 +61,8 @@ fn make_doc(revision: u64, embeds: Vec<Embed>, sent_files: Vec<AssetRef>) -> Arc
             id: BlockId::new(10),
             body: BlockBody::Agent(nodes),
         }],
-        status: None,
-        permission_prompt: None,
         agent_sent_files: sent_files,
+        ..ConversationDocument::default()
     })
 }
 

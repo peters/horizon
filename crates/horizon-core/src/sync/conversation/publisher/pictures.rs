@@ -268,10 +268,9 @@ mod tests {
                     fallback: "pic".into(),
                 })]),
             }],
-            status: None,
             revision: 1,
             agent_sent_files,
-            permission_prompt: None,
+            ..ConversationDocument::default()
         }
     }
 
@@ -1124,10 +1123,8 @@ mod tests {
                     fallback: "notes.txt".into(),
                 })]),
             }],
-            status: None,
             revision: 1,
-            agent_sent_files: Vec::new(),
-            permission_prompt: None,
+            ..ConversationDocument::default()
         };
         let panel = make_panel(Some(work_dir), &[], false);
         let verdict = run_home_server_verdict(&panel, &doc, None, Some(fixture.own_scope));

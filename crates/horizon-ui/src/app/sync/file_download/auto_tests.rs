@@ -42,10 +42,9 @@ fn doc_with_blocks(revision: u64, blocks: Vec<Block>, sent_files: &[&str]) -> Co
     ConversationDocument {
         has_conversation_form: true,
         blocks,
-        status: None,
         revision,
         agent_sent_files: sent_files.iter().map(|path| AssetRef::new(*path)).collect(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     }
 }
 
@@ -275,10 +274,9 @@ fn known_set_4096_bound_fails_closed_until_next_baseline() {
     let full_doc = ConversationDocument {
         has_conversation_form: true,
         blocks: vec![agent_block(1, embeds)],
-        status: None,
         revision: 1,
         agent_sent_files: sent.clone(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     let _ = tracker.observe(PanelId(1), true, true, 10, 1, Some(t0), &full_doc, t0);
 
@@ -288,10 +286,9 @@ fn known_set_4096_bound_fails_closed_until_next_baseline() {
     let next_doc = ConversationDocument {
         has_conversation_form: true,
         blocks: vec![agent_block(2, vec![file_embed("/home/demo/overflow.bin", "1 kB")])],
-        status: None,
         revision: 2,
         agent_sent_files: next_sent,
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     let out = tracker.observe(PanelId(1), true, true, 10, 1, Some(t0), &next_doc, t0);
     assert!(out.candidates.is_empty());
@@ -692,10 +689,8 @@ fn auto_save_gates_setting_off_local_panel_picture_oversize_and_cancel() {
     let base_doc = ConversationDocument {
         has_conversation_form: true,
         blocks: vec![],
-        status: None,
         revision: 1,
-        agent_sent_files: vec![],
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     let _ = downloads.observe_painted_document(panel, true, true, 1, 1, Some(now), &base_doc, now);
     let pic_doc = ConversationDocument {
@@ -710,10 +705,9 @@ fn auto_save_gates_setting_off_local_panel_picture_oversize_and_cancel() {
                 fallback: "12 kB".to_owned(),
             })]),
         }],
-        status: None,
         revision: 2,
         agent_sent_files: vec![AssetRef::new("/home/demo/chart.png")],
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     let pic_out = downloads.observe_painted_document(panel, true, true, 1, 1, Some(now), &pic_doc, now);
     assert!(pic_out.candidates.is_empty());

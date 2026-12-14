@@ -42,10 +42,8 @@ fn validate_nodes(nodes: Vec<Node>) {
             id: BlockId::new(1),
             body: BlockBody::Agent(nodes),
         }],
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     assert_eq!(doc.validate(), Ok(()));
 }

@@ -152,10 +152,8 @@ fn doc_with_blocks(blocks: Vec<Block>) -> ConversationDocument {
     ConversationDocument {
         has_conversation_form: true,
         blocks,
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     }
 }
 
@@ -425,10 +423,8 @@ fn tool_run_click_toggles_open_and_closed_and_respects_default_setting() {
                 },
             ]),
         }],
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
 
     let ctx = test_ctx();
@@ -521,8 +517,7 @@ fn status_line_is_single_line_fixed_height_pinned_below_scroll_with_ellipsis() {
             text: "Running workspace tests".to_owned(),
         }),
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
 
     let metrics = ConversationMetrics::for_view(size.x, options.zoom, ResolvedTheme::Dark);
@@ -789,8 +784,7 @@ fn unvalidated_document_that_fails_validate_renders_without_panic() {
             text: "x".repeat(DocumentLimits::MAX_TEXT_BYTES + 128),
         }),
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
 
     assert!(

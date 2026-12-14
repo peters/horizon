@@ -454,10 +454,8 @@ fn stamp_document_writes_each_embed_of_a_picture_and_no_other_embed() {
     let mut doc = Arc::new(ConversationDocument {
         has_conversation_form: true,
         blocks,
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     });
     let mut stamps = PanelPictureStamps::default();
     stamps.sync_roots(roots_variant(0), 0, now);

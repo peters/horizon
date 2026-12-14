@@ -375,12 +375,13 @@ impl RemoteConversationState {
                 combined.push(block.clone());
             }
         }
-        let document = ConversationDocument::from_parts(
+        let document = ConversationDocument::from_stream_parts(
             tail_doc.has_conversation_form,
             combined,
             tail_doc.status.clone(),
             tail_doc.revision,
             tail_doc.agent_sent_files.clone(),
+            tail_doc.queued_previews.clone(),
         );
         self.composed_doc = Some(ComposedHistory {
             document: Arc::new(document),
@@ -654,9 +655,12 @@ impl RemoteConversationState {
             &removed,
             upserts,
             next_count,
-            status,
-            next_revision,
-            next_agent_sent_files,
+            DeltaTail {
+                status,
+                next_revision,
+                next_agent_sent_files,
+                queued_previews: msg.queued_previews,
+            },
         );
 
         self.tail_has_more_above = delta_extent.0;
@@ -716,15 +720,26 @@ impl RemoteConversationState {
     }
 }
 
+struct DeltaTail {
+    status: Option<horizon_conversation::StatusLine>,
+    next_revision: u64,
+    next_agent_sent_files: Option<Vec<AssetRef>>,
+    queued_previews: Vec<String>,
+}
+
 fn apply_delta_to_doc(
     doc_arc: &mut Arc<ConversationDocument>,
     removed: &HashSet<BlockId>,
     upserts: Vec<Block>,
     next_count: usize,
-    status: Option<horizon_conversation::StatusLine>,
-    next_revision: u64,
-    next_agent_sent_files: Option<Vec<AssetRef>>,
+    tail: DeltaTail,
 ) {
+    let DeltaTail {
+        status,
+        next_revision,
+        next_agent_sent_files,
+        queued_previews,
+    } = tail;
     if let Some(doc) = Arc::get_mut(doc_arc) {
         // Exhaustive destructuring: adding a field to `ConversationDocument`
         // breaks compilation here so the wire protocol, delta semantics, and
@@ -733,6 +748,7 @@ fn apply_delta_to_doc(
             has_conversation_form: _,
             blocks,
             status: doc_status,
+            queued_previews: doc_queue,
             revision: doc_revision,
             agent_sent_files: doc_agent_sent_files,
             permission_prompt,
@@ -745,6 +761,7 @@ fn apply_delta_to_doc(
         *permission_prompt = None;
         apply_blocks_in_place(blocks, removed, upserts, next_count);
         *doc_status = status;
+        *doc_queue = queued_previews;
         *doc_revision = next_revision;
         if let Some(files) = next_agent_sent_files {
             *doc_agent_sent_files = files;
@@ -752,12 +769,13 @@ fn apply_delta_to_doc(
     } else {
         let merged = merge_blocks_cloned(&doc_arc.blocks, removed, upserts, next_count);
         let agent_sent_files = next_agent_sent_files.unwrap_or_else(|| doc_arc.agent_sent_files.clone());
-        *doc_arc = Arc::new(ConversationDocument::from_parts(
+        *doc_arc = Arc::new(ConversationDocument::from_stream_parts(
             doc_arc.has_conversation_form,
             merged,
             status,
             next_revision,
             agent_sent_files,
+            queued_previews,
         ));
     }
 }
@@ -988,6 +1006,37 @@ mod tests {
     }
 
     #[test]
+    fn pending_previews_replace_without_touching_blocks_status_or_open_snapshot() {
+        let mut rx = RemoteConversationState::new();
+        let original = ConversationDocument {
+            has_conversation_form: true,
+            blocks: vec![text_block(1, "read the chart")],
+            status: Some(StatusLine { text: "Working".into() }),
+            revision: 1,
+            queued_previews: vec!["same".into(), "same".into()],
+            ..ConversationDocument::default()
+        };
+        let full = conversation_full_chunks_from_document("n1", "p1", 0, 100, &original).expect("valid");
+        assert!(rx.apply_full(full[0].clone()).expect("full"));
+        let held = rx.document().expect("retain first snapshot");
+        let mut current = original.clone();
+        for left in [1, 0] {
+            let previous = current.clone();
+            current.revision += 1;
+            current.queued_previews.truncate(left);
+            let diff = horizon_conversation::changed_blocks(&previous, &current);
+            assert!(diff.upsert.is_empty() && diff.remove.is_empty());
+            let delta = conversation_delta_from_diff("n1", "p1", 0, 100, &previous, &current, &diff)
+                .expect("delta")
+                .expect("fits");
+            assert_eq!(delta.queued_previews.len(), left);
+            assert_eq!(rx.apply_delta(delta), Ok(DeltaApplyOutcome::Applied));
+            assert_eq!(rx.document().as_deref(), Some(&current));
+            assert_eq!(*held, original);
+        }
+    }
+
+    #[test]
     fn receiver_applies_full_deltas_detects_gap_and_handles_fallback() {
         let mut rx = RemoteConversationState::new();
         assert_eq!(rx.last_revision(), 0);
@@ -999,7 +1048,7 @@ mod tests {
             status: Some(StatusLine { text: "Working".into() }),
             revision: 1,
             agent_sent_files: vec![AssetRef::new("/home/demo/out/chart.png")],
-            permission_prompt: None,
+            ..ConversationDocument::default()
         };
         let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc1).expect("chunks");
         assert!(rx.apply_full(chunks[0].clone()).expect("apply full"));
@@ -1009,13 +1058,12 @@ mod tests {
         let doc2 = ConversationDocument {
             has_conversation_form: true,
             blocks: vec![text_block(1, "hello"), text_block(10, "done"), text_block(20, "next")],
-            status: None,
             revision: 2,
             agent_sent_files: vec![
                 AssetRef::new("/home/demo/out/chart.png"),
                 AssetRef::new("~/work/out/summary.webp"),
             ],
-            permission_prompt: None,
+            ..ConversationDocument::default()
         };
         let diff = horizon_conversation::changed_blocks(&doc1, &doc2);
         let wire_delta = conversation_delta_from_diff("n1", "p1", 0, 100, &doc1, &doc2, &diff)
@@ -1084,10 +1132,8 @@ mod tests {
         let new_epoch_doc = ConversationDocument {
             has_conversation_form: true,
             blocks: vec![text_block(1, "after restart")],
-            status: None,
             revision: 1,
-            agent_sent_files: Vec::new(),
-            permission_prompt: None,
+            ..ConversationDocument::default()
         };
         let new_chunks = conversation_full_chunks_from_document("n1", "p1", 0, 200, &new_epoch_doc).expect("chunks");
         assert!(rx.apply_full(new_chunks[0].clone()).expect("new epoch full accepted"));
@@ -1112,7 +1158,7 @@ mod tests {
             status: Some(StatusLine { text: "Ready".into() }),
             revision: 4,
             agent_sent_files: vec![AssetRef::new("/home/demo/out/multi-chunk.png")],
-            permission_prompt: None,
+            ..ConversationDocument::default()
         };
         let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc).expect("chunks");
         assert!(chunks.len() >= 2);
@@ -1156,8 +1202,7 @@ mod tests {
                 text: format!("Rev {rev}"),
             }),
             revision: rev,
-            agent_sent_files: Vec::new(),
-            permission_prompt: None,
+            ..ConversationDocument::default()
         }
     }
 
@@ -1285,10 +1330,8 @@ mod tests {
         let doc = ConversationDocument {
             has_conversation_form: true,
             blocks: vec![text_block(1, "base")],
-            status: None,
             revision: 5,
-            agent_sent_files: Vec::new(),
-            permission_prompt: None,
+            ..ConversationDocument::default()
         };
         let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc).expect("chunks");
         assert!(rx.apply_full(chunks[0].clone()).expect("commit rev 5"));
@@ -1332,10 +1375,8 @@ mod tests {
         let doc_at_limit = ConversationDocument {
             has_conversation_form: true,
             blocks: embed_blocks,
-            status: None,
             revision: 10,
-            agent_sent_files: Vec::new(),
-            permission_prompt: None,
+            ..ConversationDocument::default()
         };
         let limit_chunks = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc_at_limit).expect("chunks");
         for chunk in limit_chunks {
@@ -1352,10 +1393,8 @@ mod tests {
             &ConversationDocument {
                 has_conversation_form: true,
                 blocks: vec![],
-                status: None,
                 revision: 11,
-                agent_sent_files: Vec::new(),
-                permission_prompt: None,
+                ..ConversationDocument::default()
             },
             &BlockDelta {
                 upsert: vec![embed_block(999, 1)],
@@ -1379,10 +1418,8 @@ mod tests {
         let doc1 = ConversationDocument {
             has_conversation_form: true,
             blocks,
-            status: None,
             revision: 1,
-            agent_sent_files: Vec::new(),
-            permission_prompt: None,
+            ..ConversationDocument::default()
         };
         let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc1).expect("chunks");
         for chunk in chunks {
@@ -1402,10 +1439,8 @@ mod tests {
             let base = ConversationDocument {
                 has_conversation_form: true,
                 blocks: vec![],
-                status: None,
                 revision: rev - 1,
-                agent_sent_files: Vec::new(),
-                permission_prompt: None,
+                ..ConversationDocument::default()
             };
             let delta = conversation_delta_from_diff(
                 "n1",
@@ -1416,10 +1451,8 @@ mod tests {
                 &ConversationDocument {
                     has_conversation_form: true,
                     blocks: vec![],
-                    status: None,
                     revision: rev,
-                    agent_sent_files: Vec::new(),
-                    permission_prompt: None,
+                    ..ConversationDocument::default()
                 },
                 &BlockDelta {
                     upsert: vec![updated_tail],
@@ -1454,10 +1487,9 @@ mod tests {
         let doc1 = ConversationDocument {
             has_conversation_form: true,
             blocks: vec![text_block(1, "intro")],
-            status: None,
             revision: 1,
             agent_sent_files: vec![AssetRef::new("/home/demo/out/a.png")],
-            permission_prompt: None,
+            ..ConversationDocument::default()
         };
         let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 55, &doc1).expect("chunks");
         assert!(rx.apply_full(chunks[0].clone()).expect("full"));
@@ -1559,10 +1591,9 @@ mod tests {
                     fallback: "secret-on-away.png".into(),
                 })]),
             }],
-            status: None,
             revision: 1,
             agent_sent_files: vec![AssetRef::new(local_path_str.clone())],
-            permission_prompt: None,
+            ..ConversationDocument::default()
         };
 
         let mut rx = RemoteConversationState::new();
@@ -1600,10 +1631,8 @@ mod tests {
         ConversationDocument {
             has_conversation_form: true,
             blocks: lines.iter().map(|line| text_block(*line, "tail")).collect(),
-            status: None,
             revision,
-            agent_sent_files: Vec::new(),
-            permission_prompt: None,
+            ..ConversationDocument::default()
         }
     }
 
@@ -1832,10 +1861,8 @@ mod tests {
         let doc_r2 = ConversationDocument {
             has_conversation_form: true,
             blocks: vec![],
-            status: None,
             revision: 2,
-            agent_sent_files: Vec::new(),
-            permission_prompt: None,
+            ..ConversationDocument::default()
         };
         let chunks_r2 = conversation_full_chunks_from_document("n1", "p1", 0, 10, &doc_r2).expect("chunks r2");
         assert!(rx.apply_full(chunks_r2[0].clone()).expect("apply full r2"));
@@ -1897,10 +1924,8 @@ mod tests {
         let doc = ConversationDocument {
             has_conversation_form: true,
             blocks: vec![],
-            status: None,
             revision: 2,
-            agent_sent_files: Vec::new(),
-            permission_prompt: None,
+            ..ConversationDocument::default()
         };
         let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 10, &doc).expect("chunks");
 
