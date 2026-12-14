@@ -303,7 +303,9 @@ Chromium browser. A usual macOS installation has only Safari.
    Result: A browser panel opens.
 
 Horizon gives the `horizon-browser` MCP tools automatically to Claude Code,
-Codex and Grok panels.
+Codex and Grok panels. On a Linux host or headless `horizon home`, see
+[Linux browser WebGL on a private X11 display](guides/linux-browser-webgl.md)
+to enable WebGL 1 and WebGL 2 for local Firefox and Chromium panels.
 
 ## Connect a phone or second computer with Device Sync
 

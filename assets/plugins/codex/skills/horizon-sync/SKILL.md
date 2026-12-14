@@ -1317,3 +1317,13 @@ Mirrored browser panels use `auto` by default: Horizon sends H.264 when both the
 
 - **MCP on the home:** `browser_list` and `browser_panel` show `mirror` on each browser panel that an away device watches now: `watchers`, `picture_format` (`H.264` or `JPEG`) and, for JPEG, `reason` with the same words as `horizon home devices`. No `mirror` means that no away device watches the panel. This works on a desktop home and on `horizon home`; the status can be up to one second old.
 - **Not available:** A mirrored browser panel on an away device is not in `browser_list`, so MCP does not report the away side; use the view menu there. `horizon home devices` works only with a home that runs as `horizon home`; a desktop window home has no control socket.
+
+## Linux browser WebGL on a private X11 display
+
+On a headless Linux `horizon home`, local Firefox and Chromium panels can render WebGL 1 and WebGL 2 on an operator-supplied private X11 server without changing Horizon's own `DISPLAY` or weakening `automation_disclosure`:
+
+1. Install `xvfb`, `xauth`, and `libgl1-mesa-dri`.
+2. Create `~/.config/systemd/user/horizon-browser-x11.service` with `UMask=0077` that generates a private `0600` cookie in `~/.horizon/runtime/browser-x11.Xauthority` (escaping `$$` for systemd in `ExecStartPre`, e.g. `xauth add :97 . "$$cookie"`) and runs `Xvfb :97 -auth <path> -screen 0 1600x1000x24 -nolisten tcp`.
+3. Add `~/.config/systemd/user/horizon-home.service.d/20-browser-x11.conf` with `Wants=horizon-browser-x11.service`, `After=horizon-browser-x11.service`, `HORIZON_FIREFOX_X11_DISPLAY=:97`, `HORIZON_CHROMIUM_X11_DISPLAY=:97` (either or both), and `XAUTHORITY=<absolute-path>`.
+4. Run `systemctl --user daemon-reload`, `systemctl --user enable --now horizon-browser-x11.service`, and `systemctl --user restart horizon-home.service`.
+5. Keep `-nolisten tcp` and private `0700`/`0600` permissions; never share the X11 server across users or trust boundaries. Do not set `WAYLAND_DISPLAY`, `WAYLAND_SOCKET`, `MOZ_HEADLESS`, or non-`x11` `GDK_BACKEND` in the `horizon-home.service` environment. See `docs/guides/linux-browser-webgl.md`.

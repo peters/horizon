@@ -42,7 +42,8 @@ option before a browser starts. Let the browser report a display
 connection failure. Do not start a second browser on another display. The
 existing rollback rule still applies if a change of engine fails.
 
-See the [display trust boundary](../review/trust-boundaries/browser-display.md)
+See the [display trust boundary](../review/trust-boundaries/browser-display.md),
+the [Linux setup guide](../guides/linux-browser-webgl.md)
 and the [Linux setup and test procedure](../testing/procedures/browser-firefox-display.md).
 
 ## Verification
