@@ -2386,9 +2386,16 @@ sizes a picture from its original pixel dimensions (`original_width` x
 
 ### 8. Tool calls stay closed
 
-A run of tool calls shows as one row, `N tool calls`. A click opens the list.
-The status line tells what the agent does now. A setting shows each tool call
-as a row.
+The desktop shows one row per tool block, `N tool calls`. A click opens the
+list. The status line tells what the agent does now. A setting shows each
+tool call as a row.
+
+If the reader drops a command from a full block, its output can appear
+under the previous command. Keep up to 256 calls in each block. Finish
+the last result before the next command starts a new block at its own
+terminal line. Each call keeps up to 64 lines of output. Within a series
+of calls, only the first block supplies image paths. This keeps the
+existing limit on image discovery.
 
 ### 9. Conversation view is the default view of agent panels
 
@@ -2625,6 +2632,13 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+Run `cargo test -p horizon-conversation --test tool_run_limits`
+and [CV-23](../testing/procedures/conversation-view.md). The first 256
+calls fit in one block. Calls 257 and 513 start separate blocks.
+Each call keeps its own output in live updates and in history.
+A command without output stays empty. An image path in a continuation
+stays text.
 
 Run [CV-36](../testing/procedures/conversation-view.md) with an agent
 at work and a draft in the field. Try Enter and the disabled arrow.

@@ -751,6 +751,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   column edge, highlights by text and chevron color on hover, and ignores a
   click on the right-hand rule. Click the count label: the list opens. A second
   click closes it. With **Show tool calls** on, each call is a row.
+  1. Run `cargo test -p horizon-conversation --test tool_run_limits`
+     on a test machine. Both readers keep all commands in order for
+     255, 256, 257 and 513 calls.
+  2. In an isolated panel, print `❯ Inspect` once.
+  3. Print 257 pairs of lines. Use `● Bash(probe-001)` and
+     `  ⎿ output-001`. Increase both numbers by one for each pair.
+  4. Print `● Done.`. The desktop shows counts of 256 and 1.
+  5. Open the last group. Only `probe-257` shows `output-257`.
+  6. Open the first group. Its last call shows only `output-256`.
 - **CV-24** Watch the status line during a long turn. Result: the line stays
   in one place and the conversation does not move when its text changes.
 - **CV-25** Scroll up during a turn. Result: the view stays. **Jump to live**

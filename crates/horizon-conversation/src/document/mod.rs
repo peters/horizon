@@ -264,9 +264,19 @@ fn convert_blocks_with_sent_files(kind: AgentKind, raw: &RawDocument) -> Convert
             }
             RawBlockContent::Tool { .. } | RawBlockContent::Result { .. } => {
                 let first_id = raw_block.id;
+                let continuation = idx > 0
+                    && matches!(
+                        raw.blocks[idx - 1].content,
+                        RawBlockContent::Tool { .. } | RawBlockContent::Result { .. }
+                    );
                 let (calls, last_tool_id) = collect_tool_run(&raw.blocks, &mut idx);
                 if !calls.is_empty() {
-                    let tool_embeds = collect_tool_run_embeds(kind, &calls, &mut out.remaining_doc_embeds);
+                    // A continuation carries text only. Splitting a run must not expand image discovery.
+                    let tool_embeds = if continuation {
+                        Vec::new()
+                    } else {
+                        collect_tool_run_embeds(kind, &calls, &mut out.remaining_doc_embeds)
+                    };
                     let _ = out.push_block(first_id, BlockBody::ToolRun(calls));
                     if !tool_embeds.is_empty() {
                         let embed_nodes = tool_embeds.into_iter().map(Node::Embed).collect();
@@ -298,19 +308,21 @@ fn collect_tool_run(raw_blocks: &[crate::reader::RawBlock], idx: &mut usize) -> 
     while *idx < raw_blocks.len() {
         match &raw_blocks[*idx].content {
             RawBlockContent::Tool { name, argument, .. } => {
-                last_tool_id = raw_blocks[*idx].id;
-                if calls.len() < DocumentLimits::MAX_TOOL_CALLS_PER_RUN {
-                    calls.push(ToolCall {
-                        name: truncate_utf8(name, DocumentLimits::MAX_TEXT_BYTES).to_owned(),
-                        argument: truncate_utf8(argument, DocumentLimits::MAX_TEXT_BYTES).to_owned(),
-                        preview: Vec::new(),
-                    });
+                // Finish the last call's results before starting a new block at the next command.
+                if calls.len() == DocumentLimits::MAX_TOOL_CALLS_PER_RUN {
+                    break;
                 }
+                last_tool_id = raw_blocks[*idx].id;
+                calls.push(ToolCall {
+                    name: truncate_utf8(name, DocumentLimits::MAX_TEXT_BYTES).to_owned(),
+                    argument: truncate_utf8(argument, DocumentLimits::MAX_TEXT_BYTES).to_owned(),
+                    preview: Vec::new(),
+                });
                 *idx += 1;
             }
             RawBlockContent::Result { plain_lines, .. } => {
                 last_tool_id = raw_blocks[*idx].id;
-                if calls.is_empty() && calls.len() < DocumentLimits::MAX_TOOL_CALLS_PER_RUN {
+                if calls.is_empty() {
                     calls.push(ToolCall {
                         name: String::new(),
                         argument: String::new(),
