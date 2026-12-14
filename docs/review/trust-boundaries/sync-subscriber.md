@@ -1412,6 +1412,13 @@ The home checks identity and the hub enforces the role.
 
 ## Settings of a home
 
+Treat a remote app review as untrusted display data. Require the exact
+test version and capability. Reject malformed, oversized or inconsistent
+records before showing any decision. Keep the ticket with the current
+connection and never replay it after an error. Reinspect the same home
+before deciding again. A decision is a request to the trusted home.
+The subscriber cannot independently verify a claim about a remote app.
+
 Treat home names, snapshots and replies as untrusted. The subscriber requires
 one online node, the negotiated capability, **Full access** and the address of
 the selected home. It permits loopback and tailnet address ranges without

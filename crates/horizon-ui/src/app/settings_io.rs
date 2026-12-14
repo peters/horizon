@@ -72,7 +72,7 @@ impl HomeRequest {
         }
         SettingsReply::Home {
             job: self.job,
-            result,
+            result: Box::new(result),
             generation: self.generation,
         }
     }
@@ -113,7 +113,7 @@ pub(super) struct SavedReply {
 pub(super) enum SettingsReply {
     Home {
         job: HomeSettingsJob,
-        result: Result<HomeSettingsSnapshot, HomeSettingsOutcome>,
+        result: Box<Result<HomeSettingsSnapshot, HomeSettingsOutcome>>,
         generation: u64,
     },
     /// The save finished, and this is the YAML that describes the store now.

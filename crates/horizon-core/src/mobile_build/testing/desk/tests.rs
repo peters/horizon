@@ -1,8 +1,9 @@
 use super::*;
 use crate::mobile_build::tests::apk_project;
 use crate::remote_browser_credential::FakeCredentialStore;
+use crate::sync::home_settings::app_review;
 
-fn proposal() -> (tempfile::TempDir, Board, WorkspaceId, CredentialWorkbench, Desk) {
+pub(crate) fn proposal() -> (tempfile::TempDir, Board, WorkspaceId, CredentialWorkbench, Desk) {
     let (dir, build) = apk_project();
     let mut board = Board::new();
     let id = board.create_workspace("weather");
@@ -50,6 +51,55 @@ fn mobile_test_async_inspection_uses_the_project_without_an_account() {
     assert_eq!(result.build, expected);
     assert!(!desk.working());
     assert!(desk.review().is_none());
+}
+
+#[test]
+fn sync_home_settings_app_review_only_carries_user_facing_display_data() {
+    let (_dir, _board, _id, _credentials, desk) = proposal();
+    let mut view = desk.review().expect("review").clone();
+    assert!(view.valid());
+    let mut snapshot = horizon_sync_protocol::HomeSettingsSnapshot {
+        tests: Some(horizon_sync_protocol::HomeTestConnections {
+            version: horizon_sync_protocol::HOME_TEST_CONNECTIONS_VERSION,
+            can_review: true,
+            ..Default::default()
+        }),
+        app_review: serde_json::to_vec(&view).expect("encode"),
+        ..Default::default()
+    };
+    assert_eq!(app_review(&snapshot).expect("review").as_ref(), Some(&view));
+    snapshot.tests.as_mut().expect("tests").can_review = false;
+    assert!(app_review(&snapshot).is_err());
+    snapshot.tests.as_mut().expect("tests").can_review = true;
+    snapshot.app_review.resize(4097, b' ');
+    assert!(app_review(&snapshot).is_err());
+    snapshot.app_review = b"{}".to_vec();
+    assert!(app_review(&snapshot).is_err());
+    view.status.build.as_mut().expect("build").identifier.push('\\');
+    assert!(!view.valid());
+    let mut view = desk.review().expect("review").clone();
+    view.ticket.truncate(3);
+    assert!(!view.valid());
+    let mut view = desk.review().expect("review").clone();
+    view.status.phase = Phase::Finished;
+    assert!(!view.valid());
+    let mut record = Evidence {
+        outcome: Outcome::Visible,
+        transfer: Transfer::Uploaded,
+        release: Release::Unknown,
+        duration_seconds: None,
+        problem: None,
+    };
+    view.status.evidence = Some(record.clone());
+    assert!(!view.valid());
+    record.release = Release::Confirmed;
+    view.status.evidence = Some(record.clone());
+    assert!(view.valid());
+    view.status.reuse = true;
+    assert!(!view.valid());
+    record.transfer = Transfer::Reused;
+    view.status.evidence = Some(record);
+    assert!(view.valid());
 }
 
 #[test]

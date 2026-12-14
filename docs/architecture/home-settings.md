@@ -5,7 +5,7 @@
 | Status | Proposed on 2026-12-12 for review by the Horizon maintainers |
 | Scope | The Settings window, the embedded hub, the subscriber and the two local stores |
 | Contract | [SYNC-161 and SYNC-162](sync-contract.md#settings-of-a-home-home-settings-v1) |
-| Verification | [Home Settings](../testing/procedures/home-settings.md), HS-01 to HS-10 |
+| Verification | [Home Settings](../testing/procedures/home-settings.md), HS-01 to HS-11 |
 
 ## Context
 
@@ -81,6 +81,13 @@ Never send the request to the second home or to the local store.
 
 ### Ordering and failure
 
+A supporting home includes the current test decision or result during
+inspection. Only a Full subscriber on the direct settings channel can
+reply. The reply contains the displayed ticket and one decision. The
+user cannot change the approved request in transit. A new stage rotates
+the ticket. A lost response calls for another inspection of the same
+home. Reconnection never retries a decision.
+
 The extension uses the same direct connection and role. A grant names web,
 apps or both. The owner selects two matching test names on the home or
 supplies one account sealed for that process, revision and product selection.
@@ -144,6 +151,13 @@ store.
 | Require local administration on the home | No remote Settings writes | The owner cannot manage a headless home from the away window. |
 
 ## Verification
+
+Follow [HS-11](../testing/procedures/home-settings.md#611-hs-11--check-app-test-decisions)
+and run `sync_home_settings_app_` when the test view or decision changes.
+A Full client can read a pending proposal and decline it once. A later
+approval with the same ticket must fail. A malformed record or a view
+over 4096 bytes must not expose an approval. A home that lacks the
+capability never receives the decision.
 
 Run `sync_test_connections_distinguish_a_live_grant_from_settings_left_after_restart`
 and [TA8](../testing/procedures/test-access.md#68-ta8--check-the-destination-after-setup-a-move-or-a-restore)

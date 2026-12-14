@@ -11,6 +11,7 @@ use horizon_core::sync::home_settings::{
 use horizon_core::{
     Config,
     config_store::ConfigStore,
+    mobile_build::testing::desk::Desk,
     named_secrets::{NamedSecretVault, SecretName},
 };
 use std::path::PathBuf;
@@ -23,6 +24,8 @@ use horizon_core::remote_browser_credential::{
 use horizon_core::sync::home_settings::{HomeTestNames, TestSource};
 
 struct Home {
+    desk: Desk,
+    board: horizon_core::Board,
     credentials: CredentialWorkbench,
     service: SyncHomeService,
     config: Config,
@@ -46,6 +49,8 @@ impl Home {
             path,
             vault: NamedSecretVault::from_path(root.join("secrets/secrets.sqlite")),
             credentials: CredentialWorkbench::with_opener(Box::new(|| Ok(Box::new(FakeCredentialStore::new())))),
+            desk: Desk::default(),
+            board: horizon_core::Board::new(),
         }
     }
 
@@ -82,7 +87,9 @@ impl Home {
             if let Some(job) = self.service.take_settings_call() {
                 let job = job.with_test_connections(&self.credentials, &self.config);
                 let reply = job.execute(&mut self.config, &self.path, &self.vault);
-                if job.is_test_check() {
+                if job.is_app_view() {
+                    job.finish_app_view(reply, &self.config, &self.credentials, &mut self.desk, &self.board);
+                } else if job.is_test_check() {
                     checking = job.begin_test_check(reply, &self.config, &self.credentials);
                 } else {
                     job.finish_with_test_connections(reply, &mut self.credentials, &self.config);
@@ -96,6 +103,36 @@ impl Home {
         });
         result.expect("reply")
     }
+}
+
+#[test]
+fn sync_home_settings_app_decision_requires_a_real_ticket_and_a_current_direct_session() {
+    use horizon_core::mobile_build::testing::desk::Decision;
+    let dir = tempfile::tempdir().expect("private state");
+    let mut home = Home::new(&dir.path().join("home"));
+    let mut away = home.pair(&dir.path().join("away.sqlite"), DeviceRole::Full);
+    let snapshot = home.request(&away, None, Edit::Inspect).expect("inspect");
+    assert!(snapshot.tests.expect("extension").can_review);
+    assert!(snapshot.app_review.is_empty());
+    let action = || Edit::AppDecision {
+        ticket: "1".repeat(32),
+        decision: Decision::Allow,
+    };
+    assert_eq!(
+        away.request_home_settings(home.session(&away) + 1, Some(&snapshot), action())
+            .err(),
+        Some(Error::Changed)
+    );
+    assert_eq!(home.request(&away, Some(&snapshot), action()), Err(Error::Stale));
+    let mut legacy = snapshot;
+    legacy.tests.as_mut().expect("extension").can_review = false;
+    assert_eq!(
+        away.request_home_settings(home.session(&away), Some(&legacy), action())
+            .err(),
+        Some(Error::Unsupported)
+    );
+    assert!(!home.desk.working());
+    assert!(away.shutdown(ms(1500)));
 }
 
 #[test]
@@ -324,6 +361,14 @@ fn sync_home_settings_refuses_wrong_target_or_role_and_preserves_local_changes()
     };
     assert!(matches!(
         limited.request_home_settings(0, None, restricted),
+        Err(Error::Denied)
+    ));
+    let decision = Edit::AppDecision {
+        ticket: "1".repeat(32),
+        decision: horizon_core::mobile_build::testing::desk::Decision::Allow,
+    };
+    assert!(matches!(
+        limited.request_home_settings(0, None, decision),
         Err(Error::Denied)
     ));
     assert!(limited.shutdown(ms(1500)));

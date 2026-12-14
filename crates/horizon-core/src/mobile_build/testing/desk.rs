@@ -121,6 +121,62 @@ pub struct Review {
     pub status: Status,
 }
 
+fn valid_evidence(evidence: &Evidence, reuse: bool) -> bool {
+    if evidence.release == Release::Unknown && evidence.transfer == Transfer::Unknown {
+        return evidence.outcome == Outcome::Unknown
+            && evidence.duration_seconds.is_none()
+            && evidence.problem == Some(Problem::Unknown);
+    }
+    if matches!(evidence.transfer, Transfer::Uploaded | Transfer::Unknown) && reuse
+        || evidence.transfer == Transfer::Reused && !reuse
+        || evidence.duration_seconds.is_some() && evidence.release != Release::Confirmed
+    {
+        return false;
+    }
+    if evidence.release != Release::NoSession && matches!(evidence.transfer, Transfer::None | Transfer::Unknown) {
+        return false;
+    }
+    match evidence.outcome {
+        Outcome::Visible | Outcome::NotVisible | Outcome::Mismatch => {
+            evidence.release == Release::Confirmed && evidence.problem.is_none()
+        }
+        Outcome::NotStarted => evidence.release == Release::NoSession && evidence.problem.is_some(),
+        Outcome::Canceled => evidence.problem == Some(Problem::Canceled),
+        Outcome::Unknown => evidence.release != Release::NoSession,
+    }
+}
+
+impl Review {
+    /// Validate every display field before presenting a remote approval.
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        let status = &self.status;
+        let (Some(build), Some(check)) = (&status.build, &status.check) else {
+            return false;
+        };
+        let hex = |text: &str, length| text.len() == length && text.bytes().all(|c| c.is_ascii_hexdigit());
+        hex(&self.ticket, 32)
+            && super::super::valid_name(&build.project)
+            && super::super::valid_name(&build.identifier)
+            && build.identifier.contains('.')
+            && hex(&build.revision, 40)
+            && hex(&build.sha256, 64)
+            && (1..=512 * 1024 * 1024).contains(&build.bytes)
+            && check.valid()
+            && build.package.platform() == check.platform
+            && status.devices.is_empty()
+            && status.problem.is_none()
+            && match status.phase {
+                Phase::AwaitingApproval | Phase::Running | Phase::Stopping => status.evidence.is_none(),
+                Phase::Finished => status
+                    .evidence
+                    .as_ref()
+                    .is_some_and(|e| valid_evidence(e, status.reuse)),
+                _ => false,
+            }
+    }
+}
+
 #[derive(PartialEq, Eq)]
 struct Owner {
     local_id: String,
@@ -465,6 +521,9 @@ impl Desk {
         Ok(())
     }
 }
+
+#[cfg(test)]
+pub(crate) use tests::proposal as app_test_proposal;
 
 #[cfg(test)]
 mod tests;

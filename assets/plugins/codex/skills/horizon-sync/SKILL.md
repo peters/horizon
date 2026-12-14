@@ -383,6 +383,10 @@ horizon home join --home <host>[:<port>] --code <code> [--name <device-name>]
 
 ## Choose the computer in Settings
 
+One direct Full connection can inspect a pending app test on its chosen
+home. A lost reply requires reloading that home. Never retry a decision
+automatically or forward it to another computer.
+
 In **Settings → Home → Connections**, check the home name first. On a
 direct connection with **Full access**, choose **Connect account**. Pick a
 saved account, select websites, apps or both, and read the destination on

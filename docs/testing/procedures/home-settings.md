@@ -450,6 +450,16 @@ must still return no plan rows. Use the same profile for the UI check.
    A changed account invalidates a request. Malformed plan rows are
    refused. The ten outcomes give the same next steps on either side.
 
+### 6.11 HS-11 — Check app test decisions
+
+Run the `sync_home_settings_app_` tests on the candidate. A Full client
+can inspect an empty state but cannot create a test by supplying a ticket.
+The decision test declines a pending proposal and rejects a later
+approval for the same ticket.
+An old peer does not receive a decision. A malformed remote view must
+not produce an approval. Repeat the workspace tests in MB4 for an expired
+or changed request.
+
 ## 7. Pass criteria
 
 All tasks give the specified results. No home write falls back to local storage.

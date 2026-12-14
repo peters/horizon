@@ -1610,6 +1610,20 @@ message HomeTestConnections {
   bool web_configured = 4;
   bool app_environment = 5;
   bool can_check = 6;
+  bool can_review = 7;
+}
+
+enum HomeAppDecision {
+  HOME_APP_DECISION_UNSPECIFIED = 0;
+  HOME_APP_DECISION_ALLOW = 1;
+  HOME_APP_DECISION_DECLINE = 2;
+  HOME_APP_DECISION_STOP = 3;
+  HOME_APP_DECISION_ACKNOWLEDGE = 4;
+}
+
+message HomeAppReply {
+  string ticket = 1;
+  HomeAppDecision decision = 2;
 }
 
 // Only product, profile and counts. No service request or response text.
@@ -1652,6 +1666,7 @@ message HomeSettingsRequest {
     string remove = 8;
     HomeTestEdit tests = 9;
     bool check_tests = 10;
+    HomeAppReply app_decision = 11;
   }
 }
 
@@ -1664,6 +1679,8 @@ message HomeSettingsSnapshot {
   bool linux = 6;
   HomeTestConnections tests = 7;
   repeated HomeTestRow test_results = 8;
+  // Bounded versioned JSON. Only the mobile test review schema is accepted.
+  bytes app_review = 9;
 }
 
 enum HomeSettingsOutcome {

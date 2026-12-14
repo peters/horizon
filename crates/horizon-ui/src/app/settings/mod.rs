@@ -505,6 +505,7 @@ impl HorizonApp {
                 result,
                 generation,
             } => {
+                let result = *result;
                 if job.is_write() {
                     let adoption = self.settings_io.adopt_home_write(&self.template_config);
                     if let Some(config) = adoption.config {
@@ -520,7 +521,19 @@ impl HorizonApp {
                         self.toggle_settings();
                     }
                 } else if generation == self.settings_io.current_generation() {
-                    if job.is_test_check() {
+                    if job.is_app_view() {
+                        if self.is_shutting_down() {
+                            job.finish(Err(horizon_core::sync::home_settings::HomeSettingsOutcome::Busy));
+                        } else {
+                            job.finish_app_view(
+                                result,
+                                &self.template_config,
+                                &self.remote_browser_credentials,
+                                &mut self.browser_create_host.provider_usage.app_tests,
+                                &self.board,
+                            );
+                        }
+                    } else if job.is_test_check() {
                         let closing = self.is_shutting_down();
                         let slot = &mut self.browser_create_host.provider_usage.home_check;
                         if slot.is_some() || closing {

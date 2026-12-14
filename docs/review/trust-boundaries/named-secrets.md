@@ -100,6 +100,13 @@ The workbench checks its generation and the live call before adoption.
 Temporary grants end on withdrawal or process exit. This does not withdraw
 an existing environment binding or a value from a child process.
 
+An app test decision on this channel can consume a grant. It cannot
+read an account, select an account or update the vault. Only a Full
+subscriber on the direct connection can answer the current review.
+The host checks its settings revision and the single-use ticket against
+the current workspace and account before an upload or paid session.
+A lost reply can leave the outcome unknown. Inspect the same host again.
+
 There is no automatic copy between devices. The user must trust the home, the
 connection, and every device with **Full access**. Such a device can also
 operate a terminal or an agent on the home. The settings interface does not
