@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 use super::{CredentialLocator, CredentialWorkbench, RemoteCredentialError, RemoteCredentialStore};
+use crate::named_secrets::test_grants::{Grants, Restored};
 use crate::remote_browser_credential::validate_secret;
 
 pub const TEST_PROFILE: &str = "horizon-web-tests";
@@ -199,6 +200,52 @@ fn validate_bindings(
 }
 
 impl CredentialWorkbench {
+    pub(crate) fn restore_tests(&mut self, restored: Restored, config: &crate::Config) {
+        if self.generation() != 0 || restored.node != config.sync.effective_node_id() {
+            return;
+        }
+        self.remembered = restored.grants;
+        let (web_missing, apps_missing) = self.remembered.missing(&config.secrets.names);
+        if !web_missing
+            && let Some(account) = restored.web
+            && config.browser.remote.providers.contains_key(TEST_PROFILE)
+        {
+            // Never recreate or redirect a profile during unattended startup.
+            let _ = self.connect_tests(&mut config.browser.remote.clone(), TestScope::Websites, account);
+        }
+        if !apps_missing && let Some(account) = restored.apps {
+            self.app_test_grant = Some(account);
+            self.credentials_changed();
+        }
+    }
+
+    fn invalidate_tests(&mut self, (web, apps): (bool, bool)) {
+        if web && self.web_test_grant {
+            self.disconnect_tests(TestScope::Websites);
+        }
+        if apps && self.app_test_grant.is_some() {
+            self.disconnect_tests(TestScope::Apps);
+        }
+    }
+
+    pub(crate) fn test_secret_changed(&mut self, name: &str) {
+        self.invalidate_tests(self.remembered.uses(name));
+    }
+
+    /// Drop access before adopting a different local identity or removing a name.
+    pub fn update_test_bindings(&mut self, old: &crate::Config, new: &crate::Config) {
+        if old.sync.node_id != new.sync.node_id && old.sync.effective_node_id() != new.sync.effective_node_id() {
+            self.disconnect_tests(TestScope::Both);
+            self.remembered = Grants::default();
+        } else if old.secrets != new.secrets {
+            self.invalidate_tests(self.remembered.missing(&new.secrets.names));
+        }
+    }
+
+    pub(crate) fn web_grant_available(&self) -> bool {
+        self.web_test_grant || self.test_session_occupied() == Ok(false)
+    }
+
     pub(super) fn ensure_editable(
         &self,
         provider: &RemoteProviderProfile,
@@ -257,7 +304,7 @@ impl CredentialWorkbench {
         account: TestAccount,
     ) -> Result<(), TestConnectionError> {
         if scope.web() {
-            if !self.web_test_grant && self.test_session_occupied()? {
+            if !self.web_grant_available() {
                 return Err(TestConnectionError::Conflict);
             }
             prepare_test_profile(remote)?;

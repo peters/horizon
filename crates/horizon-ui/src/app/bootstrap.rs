@@ -284,7 +284,11 @@ fn spawn_named_secrets(config: &Config, home: &horizon_core::HorizonHome, egui_c
     let names = config.secrets.secret_names();
     let ctx = egui_ctx.clone();
     let wake = Arc::new(move || ctx.request_repaint());
-    NamedSecretWorkbench::spawn(vault, &names, Some(wake))
+    let mut workbench = NamedSecretWorkbench::spawn(vault, &names, Some(wake));
+    if !names.is_empty() {
+        workbench.restore_test_access(config.sync.effective_node_id());
+    }
+    workbench
 }
 
 pub(crate) fn configure_fonts() -> egui::FontDefinitions {

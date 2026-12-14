@@ -188,9 +188,12 @@ impl SyncSubscriber {
             {
                 return Err(HomeSettingsError::Unsupported);
             }
-            (HomeSettingsEdit::Tests { .. }, Some(s))
-                if s.tests
-                    .is_none_or(|tests| tests.version != horizon_sync_protocol::HOME_TEST_CONNECTIONS_VERSION) =>
+            (HomeSettingsEdit::Tests { source, .. }, Some(s))
+                if s.tests.is_none_or(|tests| {
+                    tests.version != horizon_sync_protocol::HOME_TEST_CONNECTIONS_VERSION
+                        || (matches!(source, crate::sync::home_settings::TestSource::Remember(_))
+                            && !tests.can_remember)
+                }) =>
             {
                 return Err(HomeSettingsError::Unsupported);
             }

@@ -1,4 +1,5 @@
 //! Configured secret-name set and published-snapshot synchronization over [`SecretStore`].
+pub(crate) mod test_grants;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

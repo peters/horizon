@@ -20,12 +20,15 @@ Older homes do not advertise the capability. A subscriber must not send
 a decision to them.
 
 The optional test connection version in a home snapshot permits a new
-action on the paired settings channel. No new transport or durable action
-exists. Both product flags cannot be false. The action accepts only
+action on the paired settings channel. Never queue a grant for delivery
+after a reconnect. Both product flags cannot be false. The action accepts only
 matching dedicated test names on the destination, a bounded sealed pair,
 or explicit withdrawal. The home checks the sealed domain, scope and
-revision. A reply contains configuration and presence flags only. An
-absent extension or unknown version disables the action on the subscriber.
+revision. A reply contains configuration, duration and presence flags only.
+An absent extension or unknown version disables the action on the subscriber.
+Persistent grants require `can_remember` and a separate `remember` source
+with dedicated matching names on the destination. A sender cannot turn a
+sealed pair into a persistent grant. An older reader sees no valid source.
 
 The `horizon-sync-protocol` crate defines the binary protobuf v2 wire schema,
 validation rules, terminal SGR sanitizer, browser and device frame and action

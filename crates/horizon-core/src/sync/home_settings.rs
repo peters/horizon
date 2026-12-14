@@ -161,6 +161,7 @@ impl HomeSettingsJob {
             return Err(Outcome::Busy);
         }
         let store = ConfigStore::resolve(path);
+        let current = |config: &Config| snapshot(config, vault, &self.key, self.tests.as_deref());
         if store
             .load()
             .map_err(|_| Outcome::Failed)?
@@ -169,19 +170,18 @@ impl HomeSettingsJob {
             return Err(Outcome::Stale);
         }
         if !self.is_write() {
-            return snapshot(config, vault, &self.key);
+            return current(config);
         }
         let mut next = config.clone();
         let action = req.action.as_ref().ok_or(Outcome::Invalid)?;
+        let mut tests = None;
         let change = if let Action::Tests(edit) = action {
             // Validate before reading the pair, then check the row versions again before adoption.
-            if req.revision != self.revision(snapshot(config, vault, &self.key)?, config)? {
+            if req.revision != self.revision(current(config)?, config)? {
                 return Err(Outcome::Stale);
             }
-            self.tests
-                .as_ref()
-                .ok_or(Outcome::Invalid)?
-                .prepare(edit, &mut next, vault, req.revision, &self.key)?;
+            let host = self.tests.as_ref().ok_or(Outcome::Invalid)?;
+            tests = Some((host, host.prepare(edit, &mut next, vault, req.revision, &self.key)?));
             None
         } else {
             prepare(&mut next, action, req.revision, &self.key)?
@@ -193,7 +193,14 @@ impl HomeSettingsJob {
         if expected.is_some() && matches!(req.action.as_ref(), Some(Action::Store(write)) if !write.replace) {
             return Err(Outcome::Stale);
         }
-        if req.revision != self.revision(snapshot(config, vault, &self.key)?, config)? {
+        let before = current(config)?;
+        if self.needs_approval() {
+            return Ok(before);
+        }
+        let fallback = tests
+            .as_ref()
+            .and_then(|(host, change)| host.accepted_snapshot(&before, change));
+        if req.revision != self.revision(before, config)? {
             return Err(Outcome::Stale);
         }
         if !self.call.active() {
@@ -202,23 +209,36 @@ impl HomeSettingsJob {
         if next != *config {
             store.save_if_current(config, &next).map_err(|_| Outcome::Failed)?;
         }
-        // Never publish a new value unless its name is durable. Restore the name set on a vault
-        // failure only if it still matches our write, so a newer local save always wins.
-        if let Some((name, value)) = change {
-            let result = vault.change_if_current(&name, expected, value.as_ref().map(|bytes| bytes.as_slice()));
-            if !matches!(result, Ok(true)) {
-                if next != *config {
-                    store.save_if_current(&next, config).map_err(|_| Outcome::Failed)?;
+        // A name or profile must be durable first. Roll it back on a vault
+        // failure only if it still matches our write, preserving newer saves.
+        let saved = if !self.call.active() {
+            Err(Outcome::Busy)
+        } else if let Some((host, grant)) = tests {
+            host.commit(vault, grant)
+        } else if let Some((name, value)) = change {
+            match vault.change_if_current(&name, expected, value.as_deref().map(Vec::as_slice)) {
+                Ok(true) => {
+                    if let Some(host) = &self.tests {
+                        host.secret_changed(name);
+                    }
+                    Ok(())
                 }
-                return Err(if result.is_ok() {
-                    Outcome::Stale
-                } else {
-                    Outcome::Failed
-                });
+                Ok(false) => Err(Outcome::Stale),
+                Err(_) => Err(Outcome::Failed),
             }
+        } else {
+            Ok(())
+        };
+        if let Err(error) = saved {
+            if next != *config {
+                store.save_if_current(&next, config).map_err(|_| Outcome::Failed)?;
+            }
+            return Err(error);
         }
         *config = next;
-        snapshot(config, vault, &self.key)
+        // A successful grant is authoritative even if re-reading the store
+        // fails. The pre-write revision forces a reload before another edit.
+        current(config).or_else(|error| fallback.ok_or(error))
     }
 }
 
@@ -279,7 +299,12 @@ fn prepare(
     Ok(None)
 }
 
-fn snapshot(config: &Config, vault: &NamedSecretVault, key: &SecretKey) -> Result<Snapshot, Outcome> {
+fn snapshot(
+    config: &Config,
+    vault: &NamedSecretVault,
+    key: &SecretKey,
+    host: Option<&testing::HostTests>,
+) -> Result<Snapshot, Outcome> {
     let agents = HomeAgentOptions {
         keep_running: config.features.keep_agents_through_restart,
         restart_updated: config.features.restart_updated_agents,
@@ -293,6 +318,15 @@ fn snapshot(config: &Config, vault: &NamedSecretVault, key: &SecretKey) -> Resul
     let mut stamp = DefaultHasher::new();
     let public_key = key.public_key().to_bytes().to_vec();
     (&public_key, agents, streaming).hash(&mut stamp);
+    // Reload must expose a stored grant even if the vault was locked at startup.
+    let tests = if let Some(host) = host {
+        let node = config.sync.effective_node_id();
+        let stored = vault.test_grants(&node)?;
+        (&node, stored.expected).hash(&mut stamp);
+        Some(host.with_duration(stored.grants.saved()))
+    } else {
+        None
+    };
     let mut secrets = Vec::with_capacity(config.secrets.names.len());
     for name in &config.secrets.names {
         let parsed = SecretName::parse(name).map_err(|_| Outcome::Invalid)?;
@@ -310,7 +344,7 @@ fn snapshot(config: &Config, vault: &NamedSecretVault, key: &SecretKey) -> Resul
         secrets,
         public_key,
         linux: cfg!(target_os = "linux"),
-        tests: None,
+        tests,
         test_results: Vec::new(),
         app_review: Vec::new(),
     })

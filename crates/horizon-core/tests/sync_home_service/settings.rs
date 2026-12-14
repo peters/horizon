@@ -1,5 +1,7 @@
 #[path = "settings/isolation.rs"]
 mod isolation;
+#[path = "settings/remember.rs"]
+mod remember;
 
 use super::{
     DeviceRole, Path, SyncHomeService, SyncNodeCatalog, SyncSubscriber, SyncSubscriberAuth, fast_home_config, ms,
@@ -91,8 +93,15 @@ impl Home {
                     job.finish_app_view(reply, &self.config, &self.credentials, &mut self.desk, &self.board);
                 } else if job.is_test_check() {
                     checking = job.begin_test_check(reply, &self.config, &self.credentials);
-                } else {
-                    job.finish_with_test_connections(reply, &mut self.credentials, &self.config);
+                } else if let Some(approved) =
+                    job.finish_with_test_connections(reply, &mut self.credentials, &self.config)
+                {
+                    let saved = approved.execute(&mut self.config, &self.path, &self.vault);
+                    assert!(
+                        approved
+                            .finish_with_test_connections(saved, &mut self.credentials, &self.config)
+                            .is_none()
+                    );
                 }
             }
             if let Some(check) = checking.take() {

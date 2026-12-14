@@ -496,6 +496,65 @@ or changed request.
    the latest status. A delayed read may wait for the slot. There
    must be no second write or decision. Remove the disposable entry.
 
+### 6.13 HS-13 — Keep access after restart
+
+Use the two private homes from HS-06 and synthetic values with no
+service access. Do not select **Check access** with these values.
+
+> **CAUTION** The next step saves a pair on a home and gives it access.
+> Check the name of the private home. Use only the test pair.
+
+1. On Office, save `QA_BROWSERSTACK_USERNAME` and
+   `QA_BROWSERSTACK_ACCESS_KEY` in **Home → Secrets**. Open
+   **Connections** and choose the Office pair. Verify that
+   **Keep access after restart** starts clear. Select both products,
+   confirm **Allow on Office** and check **Until restart** on both rows.
+
+> **CAUTION** A restart closes the panels on this home. The new
+> approval for websites stays active after a restart. Use only Office.
+
+2. Stop and start only this private home. Neither product should show
+   **Connected**. Approve apps temporarily. Use **Change access**,
+   select the Office pair and websites only, then tick the box. Check
+   the name, product and duration before confirming. Websites must show
+   **Until disconnected**. Apps must still show **Until restart**.
+
+> **CAUTION** A pairing gives the client access to Office. Use only
+> the private client. Keep its pairing code out of the recording.
+
+3. Close the client and restart Office. Verify the web session store
+   before pairing another client with
+   `sync_home_settings_remember_web_and_revoke_with_the_client_closed_between_restarts`.
+   Reopen the client. Only websites show **Connected**. Studio has
+   neither grant, even with the same names. No device or upload starts.
+
+> **CAUTION** Disconnecting ends the selected access. Make sure that
+> Office is the test home before you remove or replace an approval.
+
+4. Choose **Disconnect** on Office and confirm websites. Restart Office
+   again. No access returns. Both original names must still be present.
+   The rows show **Saved on home**. You can select the pair again.
+   Repeat with apps or both products, then replace one grant with a
+   temporary one. Only the other approval survives.
+
+> **CAUTION** The next step changes a saved value. Use the private home
+> and a test pair that no other process needs.
+
+5. Replace a saved value after a persistent grant. Verify **Needs access**.
+   Reapprove through **Change access**. Repeat with a missing value and
+   withdraw it. An inaccessible vault must fail closed. Repair access
+   on the home and choose **Reload**. Run the tests matching
+   `sync_home_settings_remember` and `sync_remember` for account,
+   profile, node, stale edit, older peer and store permission cases.
+   Change the credential generation after preparation, then between
+   acceptance and the worker write. In both cases the reply must be
+   stale. Restart and check that neither product has a saved approval.
+6. Make the window narrow and then wide. Check that the product, status
+   and duration stay visible together. Confirm that the settings export,
+   replies and logs contain no values.
+   A local pair, local keyring and typed pair have no persistent choice.
+   A limited client cannot change either duration.
+
 ## 7. Pass criteria
 
 All tasks give the specified results. No home write falls back to local storage.

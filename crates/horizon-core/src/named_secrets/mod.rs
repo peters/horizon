@@ -25,6 +25,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 mod vault;
+pub(crate) use vault::test_grants;
 mod workbench;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};

@@ -418,8 +418,11 @@ automatically or forward it to another computer.
 In **Settings → Home → Connections**, check the home name first. On a
 direct connection with **Full access**, choose **Connect account**. Pick a
 saved account, select websites, apps or both, and read the destination on
-**Allow**. The account stays available until Horizon exits on that home
-or the owner uses **Disconnect** there. Closing the window keeps the grant.
+**Allow**. Closing the window keeps access. The default is **Until restart**.
+For unattended use, the owner can select a pair already in **Home → Secrets**
+and tick **Keep access after restart**. Check **Until disconnected** for
+each selected product. A pair from the client or the entry form is always
+temporary. Replacing a grant also replaces its duration for that product.
 
 The choices include matching Horizon Secrets on either computer and a
 configured OS keyring profile on this device. Use `BROWSERSTACK_USERNAME`
@@ -429,8 +432,9 @@ profile needs the standard service URL with both Basic credentials in
 the OS store. On a device without a keyring the owner can type a pair into
 the masked form. Never ask for an access key in chat.
 
-Grants use a snapshot of the selected account. Reconnect after rotating
-the original. **Disconnect** leaves the original in place. Named secrets
+For **Needs access**, check or unlock Secrets on that home and reload.
+Use **Change access** to reapprove a replaced pair. **Disconnect** removes
+the selected approvals and leaves the original account in place. Named secrets
 can still reach new agents on their own computer through their existing
 environment policy. To keep them out of that environment, use the direct
 form or keyring. Switching homes clears the form. When the result is
@@ -438,8 +442,9 @@ unknown, reload the same home first.
 
 The test connection extension requires the current home to advertise version
 1 in its settings snapshot. A test grant can cover websites, installed apps
-or both on that home until it exits. Pairing alone grants no account. A
-restored web profile needs its own access. Keep the original account in
+or both on that home. Persistent access requires `can_remember`. Pairing
+alone grants no account. A restored web profile needs its own access.
+Keep the original account in
 place until the owner decides to remove it. Only a separate, explicit
 operation can withdraw a grant. A failed write must be checked on the same
 home. There is no agent operation to read a credential or grant access.
@@ -485,13 +490,14 @@ restore or change of account. Keep the original home intact.
    store needs its owner to unlock it on the computer that reads it.
    For a home without a working keyring, ask the owner to follow
    [Choose the computer in Settings](#choose-the-computer-in-settings).
-   A Full client can grant a saved account for this home process only.
-   **Connected** means the home holds a grant until it restarts or the
-   owner disconnects. **Setup found** alone does not confirm access.
+   A Full client can approve a saved account on the destination.
+   For **Connected**, read **Until restart** or **Until disconnected**
+   on each row. **Saved on home** means a pair is available to select.
+   Neither that label nor **Setup found** confirms plan access.
    Recheck after the grant. Never copy a keyring, export a password,
    edit the settings database or ask for a secret in chat.
 3. For websites, call `browser_provider_usage` on the same home. Check
-   the profile, sample time, free slots and queue. A temporary grant
+   the profile, sample time, free slots and queue. A managed grant
    uses `horizon-web-tests`. It does not repair other profiles. If a
    target is missing, use `browser_provider_devices`. A catalog entry
    cannot confirm capacity. A busy account needs a free slot. For an

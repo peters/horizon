@@ -1586,8 +1586,8 @@ message HomeSecretWrite {
   bytes sealed_value = 3;
 }
 
-// Test accounts are temporary grants. Only configuration and presence
-// survive in a reply. The names refer to a pair already on the home.
+// The names refer to a pair already on the home. A persistent grant
+// has a separate source so an old peer cannot accept it as temporary.
 message HomeTestNames {
   string username = 1;
   string access_key = 2;
@@ -1600,6 +1600,7 @@ message HomeTestEdit {
     HomeTestNames names = 3;
     bytes sealed_pair = 4;
     bool disconnect = 5;
+    HomeTestNames remember = 6;
   }
 }
 
@@ -1611,6 +1612,9 @@ message HomeTestConnections {
   bool app_environment = 5;
   bool can_check = 6;
   bool can_review = 7;
+  bool can_remember = 8;
+  bool web_remembered = 9;
+  bool apps_remembered = 10;
 }
 
 enum HomeAppDecision {

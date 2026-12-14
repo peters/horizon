@@ -74,7 +74,7 @@ See the [app boundary](mobile-build.md) for user decisions and evidence.
   Sharing that account with an untrusted process is not isolation. Cancellation
   withdraws waiting requests. A check that already started can finish.
 
-## Temporary access
+## Product access
 
 - Session values are process-local. Only the two approved products can
   consume a pair. The app pair cannot appear in the web profile. Connecting
@@ -87,6 +87,16 @@ See the [app boundary](mobile-build.md) for user decisions and evidence.
 - Withdrawal and clearing the session invalidate later checks. They cannot
   take back a request that has already gone to a provider. The standalone
   mobile script continues to use its own environment.
+- Only an explicit Full approval for a home pair can survive restart.
+  Bind it to that node, product and the exact saved names and versions.
+  Recheck the fixed web profile before restoring it. Never recreate the
+  profile on startup. A temporary replacement or withdrawal must clear
+  the selected references durably. A stale write cannot undo a withdrawal.
+  Preparation alone cannot create a durable grant. Check the live call
+  and credential generation after preparation and before the worker
+  commits. Never restore an approval that the home refused.
+  Local session clearing does not remove a stored approval. Use
+  **Disconnect** to withdraw access across restarts.
 
 ## Limits
 

@@ -23,13 +23,20 @@ host. An external caller needs one running host and must return to the
 project if a remote board is selected. There is no host override. An agent
 can ask before the person opens Settings.
 
-Keep temporary grants in the process that runs the test. Web uses a
+Keep resolved values in the process that runs the test. Web uses a
 dedicated profile bound to session memory at the fixed origin. Apps have
-their own pair outside browser configuration. When a temporary app grant
+their own pair outside browser configuration. When an active app grant
 is present it takes precedence over the existing host environment for the
 host check. Withdrawal never changes that environment. Keep the public
 web profile across a restart so targets can survive. Revoke its session
 values when a configuration change would share or redirect them.
+
+Only a person with Full access can choose **Keep access after restart**
+for a pair already in Horizon Secrets on the selected home. Each product
+has its own approval. The [home settings worker](home-settings.md)
+records references in that vault. Startup restores matching approvals
+into the same workbench that supports Settings, CLI and MCP checks.
+The owner must still approve an upload or paid test separately.
 
 ## Direct home settings
 

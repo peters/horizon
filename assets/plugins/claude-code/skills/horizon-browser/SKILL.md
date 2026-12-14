@@ -393,8 +393,11 @@ in Settings > Browsers.
 
 ## Provider discovery and usage
 
-A temporary web test grant uses the `horizon-web-tests` profile on the
-test computer. Only the public profile survives a restart. Check access
+A home web test grant uses the `horizon-web-tests` profile on the
+test computer. **Until restart** leaves only the public profile after
+restart. For **Until disconnected**, the owner must select a saved pair
+on the home and choose **Keep access after restart** in **Home → Connections**.
+After a rotation, the owner must approve the pair again. Check access
 before using it. When there are no configured web targets, query
 `browser_provider_devices` for that profile on the same host and use
 the catalog entry with the person's approval. An app grant is separate.
