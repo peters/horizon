@@ -528,6 +528,16 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
   punctuation. Recheck the syntax and the exact visible characters on a
   click. The name does not establish that the destination is local or
   trusted. Do not fetch a preview or follow the address automatically.
+- **One visible Markdown address.** Treat the entire reply as untrusted.
+  Only a complete, top-level, plain paragraph can add a click area for
+  the address in `[label](address)`. Require simple words in the label.
+  Reject styles and explicit links. Keep every character. Check local
+  addresses with the same rule as above. For HTTPS, require the document
+  link check, ASCII host labels, a valid port if present, and simple URL
+  characters. Exclude escapes and user information. Never join parts of
+  a destination across a space. Check the exact visible characters and
+  the address again on a click. This rule cannot create a document link,
+  an embed or an automatic action.
 - **No file or network access.** The widget opens no file, starts no process
   and makes no network request. It never mutates domain state or writes to a
   terminal.

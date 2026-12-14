@@ -5,7 +5,9 @@ use std::sync::Arc;
 use egui::epaint::text::{Glyph, PlacedRow};
 use egui::text::{ByteIndex, LayoutJob, TextFormat};
 use egui::{Color32, CursorIcon, FontId, Galley, Label, Rect, Response, Stroke, Ui, Vec2, WidgetText, pos2};
-use horizon_conversation::links::{is_allowed_link_target, is_local_address, visible_local_addresses};
+use horizon_conversation::links::{
+    is_allowed_link_target, is_visible_address, visible_local_addresses, visible_markdown_address,
+};
 use horizon_conversation::{Inline, InlineStyle};
 
 use crate::theme;
@@ -317,6 +319,7 @@ pub fn build_inlines_job(
                 char_start: char_offset,
                 char_end: char_offset + char_count,
                 url: url.to_owned(),
+                visible_address: false,
             });
         }
 
@@ -343,16 +346,17 @@ pub(super) fn with_reply_addresses(
     (mut job, mut links): (LayoutJob, Vec<LinkSpan>),
     inlines: &[Inline],
     role: horizon_core::FindRole,
+    complete: bool,
 ) -> (LayoutJob, Vec<LinkSpan>) {
     if role == horizon_core::FindRole::Agent {
-        mark_local_addresses(&mut job, &mut links, inlines);
+        mark_visible_addresses(&mut job, &mut links, inlines, complete);
     }
     (job, links)
 }
 
 // Match complete words after joining style runs. An explicit link always
 // owns its label, including when its target failed document validation.
-fn mark_local_addresses(job: &mut LayoutJob, links: &mut Vec<LinkSpan>, inlines: &[Inline]) {
+fn mark_visible_addresses(job: &mut LayoutJob, links: &mut Vec<LinkSpan>, inlines: &[Inline], complete: bool) {
     if !job.text.contains("://") {
         return;
     }
@@ -362,7 +366,10 @@ fn mark_local_addresses(job: &mut LayoutJob, links: &mut Vec<LinkSpan>, inlines:
         .zip(inlines.iter().filter(|inline| !inline.text.is_empty()))
         .filter_map(|(section, inline)| inline.link.as_ref().map(|_| &section.byte_range))
         .peekable();
+    let literal = visible_markdown_address(&job.text)
+        .filter(|_| complete && inlines.iter().all(|run| run.style.is_empty() && run.link.is_none()));
     let addresses: Vec<_> = visible_local_addresses(&job.text)
+        .chain(literal)
         .filter(|range| {
             while occupied.peek().is_some_and(|other| other.end <= ByteIndex(range.start)) {
                 occupied.next();
@@ -377,11 +384,12 @@ fn mark_local_addresses(job: &mut LayoutJob, links: &mut Vec<LinkSpan>, inlines:
     let mut char_offset = 0;
     for range in &addresses {
         char_offset += job.text[byte_offset..range.start].chars().count();
-        let end = char_offset + range.len(); // A local address is ASCII.
+        let end = char_offset + range.len(); // Visible addresses are ASCII.
         links.push(LinkSpan {
             char_start: char_offset,
             char_end: end,
             url: job.text[range.clone()].to_owned(),
+            visible_address: true,
         });
         char_offset = end;
         byte_offset = range.end;
@@ -520,8 +528,8 @@ pub fn paint_selectable_galley_with_find_reveal(
 fn link_at_local_pos(cached: &CachedTextGalley, local: Vec2) -> Option<&LinkSpan> {
     let char_index = char_index_at_local_pos(&cached.galley, local)?;
     let link = link_at_char_index(cached.links_slice(), char_index)?;
-    let allowed = is_allowed_link_target(&link.url)
-        || (is_local_address(&link.url)
+    let allowed = if link.visible_address {
+        is_visible_address(&link.url)
             && link.char_end.checked_sub(link.char_start) == Some(link.url.len())
             && cached
                 .galley
@@ -529,7 +537,10 @@ fn link_at_local_pos(cached: &CachedTextGalley, local: Vec2) -> Option<&LinkSpan
                 .chars()
                 .skip(link.char_start)
                 .take(link.url.len())
-                .eq(link.url.chars()));
+                .eq(link.url.chars())
+    } else {
+        is_allowed_link_target(&link.url)
+    };
     allowed.then_some(link)
 }
 

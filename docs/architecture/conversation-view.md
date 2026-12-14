@@ -2515,6 +2515,14 @@ short:
   that exact address. Require a single host name and an explicit port.
   Do not infer the destination from the title or a partial word. Keep
   submitted prompts under `CONV-133`.
+- On the desktop one plain reply paragraph can show
+  `[Map](http://demo-hub:8846/#plan)` or `[Guide](https://example.invalid/kart)`.
+  Keep the label, brackets, parentheses and address in the document.
+  Check the complete paragraph before the display wraps the text.
+  Only the visible address can receive the click. A heading, a quote, a
+  list item or a part of a longer paragraph cannot use this rule. A
+  terminal color can give an address the style of code. The display
+  cannot distinguish this case from inline code, so this rule skips both.
 - Text from a conversation is never a command. Only the composer writes to the
   terminal.
 
@@ -2547,6 +2555,11 @@ reply. `visible_local_address_keeps_the_title_and_shows_the_destination_once`
 checks two readers. `visible_local_address_clicks_keep_the_port_and_fragment_after_wrapping`
 checks both ends of a wrapped address. `visible_local_address_is_inert_in_prompts_and_invalid_replies`
 checks that a prompt, an invalid suffix and an explicit rejected link stay inert.
+
+Run [CV-27c](../testing/procedures/conversation-view.md) and
+`cargo nextest run -p horizon-ui -- raw_reply_address`.
+Check each character of the address in a wide and a narrow panel.
+The label, parentheses and code must give no new click action.
 
 Run [CV-32](../testing/procedures/conversation-view.md) and
 `cargo nextest run -p horizon-ui -- attachment_thumbnails sync_file_preview`.
