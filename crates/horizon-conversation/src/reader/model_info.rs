@@ -605,7 +605,7 @@ fn parse_codex_confirmation(body: &str) -> Option<ConfirmationEvidence> {
     //   `• Model changed to gpt-6 high`
     //   `Model changed to gpt-test high for this session only`
     let rest = body.strip_prefix("Model changed to ")?;
-    let trimmed = trim_spaces(rest);
+    let trimmed = trim_spaces(rest).trim_end_matches('.');
     let core = trimmed
         .strip_suffix(" for this session only")
         .map_or(trimmed, trim_spaces)
@@ -622,7 +622,7 @@ fn parse_codex_confirmation(body: &str) -> Option<ConfirmationEvidence> {
     let effort = words
         .next()
         .map(|w| w.trim_end_matches(['.', ',', ';']).to_ascii_lowercase())
-        .filter(|w| is_effort_word(w))
+        .filter(|w| is_effort_word(w) || (w == "persistent" && words.next().is_none()))
         .map(|w| sanitize_bounded(&w, MAX_EFFORT_BYTES))
         .filter(|w| !w.is_empty());
     Some(ConfirmationEvidence::ModelAndEffort { model, effort })
@@ -784,11 +784,14 @@ fn parse_codex_status_line(
         is_effort_word(&lower) || matches!(lower.as_str(), "default" | "ultrafast" | "fast")
     };
     let first_qualifier_idx = words.iter().skip(1).position(|w| is_codex_qualifier(w)).map(|i| i + 1);
-    if !has_context && first_qualifier_idx.is_none() {
-        return None;
-    }
-
-    let model_end = first_qualifier_idx.unwrap_or(1);
+    let model_end = match first_qualifier_idx {
+        Some(end) => end,
+        None if !has_context => return None,
+        // A final `persistent` can belong to a display name. As with a speed
+        // suffix, let the catalog match the longest name before reading the level.
+        None if words.last().is_some_and(|word| word.eq_ignore_ascii_case("persistent")) => words.len(),
+        None => 1,
+    };
     let model_raw = words[..model_end].join(" ");
     let effort = words[model_end..]
         .iter()

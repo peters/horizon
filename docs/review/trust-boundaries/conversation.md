@@ -1108,6 +1108,10 @@ until validated.
   bounded in length and sanitized before display, with transcript-based
   `AgentModelInUse` (`horizon_core::agent_work`) used only as a fallback when
   the screen has no model or lacks an effort level for the same catalog model.
+  A final `persistent` in a Codex status label can be part of a name.
+  Match the longest catalog name before interpreting a remaining level.
+  This reader supplies display text only. The switch runner checks
+  the requested values and confirmation separately.
   The anchored model picker popup reads only the home-driven
   `AgentModelCache` (`crates/horizon-core/src/sync/agent_models.rs`, read in
   Device Sync home mode through its lock-isolated `AgentModelReader` outside

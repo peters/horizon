@@ -1711,6 +1711,10 @@ The conversation view has a text field below the conversation.
   without an effort level), the desktop composer uses the transcript-backed
   `AgentModelInUse` value (`horizon_core::agent_work`) as a fallback; a proved
   screen value always takes precedence over an older transcript entry.
+  Keep a final `persistent` in a live status label with a context
+  indicator, even when the speed indicator disappears. A model name can
+  end in that word. The longest catalog name therefore matches first.
+  The menu can show the remaining word as a level only if that model offers it.
   `OpenCode`, `KiloCode`, `Pi`, and `Grok` have no recorded confirmation lines
   in the repository, so after a model command with no newer live footer below it
   the chip stays neutral. When a local panel has a home-driven model catalog
@@ -2582,6 +2586,12 @@ Run [CV-32](../testing/procedures/conversation-view.md) and
 `cargo nextest run -p horizon-ui -- attachment_thumbnails sync_file_preview`.
 A click on a picture tile opens the shared preview. Resize it, pan the
 picture and close it. The draft and tiles must stay in the composer.
+
+Run [CV-39c, step 5](../testing/procedures/conversation-view.md) and
+`cargo test -p horizon-core model_display` with the synthetic catalog.
+The status and confirmation keep the reported level over a prior request.
+A longer registered name keeps its final word. A level missing from the
+catalog stays unselected.
 
 Run [CV-146](../testing/procedures/conversation-view.md) and
 `cargo test -p horizon-conversation --test terminal_activity`.
