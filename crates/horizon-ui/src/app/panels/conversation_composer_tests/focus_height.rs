@@ -272,7 +272,7 @@ fn horizon_app_focus_height_short_panel_and_press_release_stability() {
             "Send",
             ComposerWidgetState::last_send_button_screen_rect,
         );
-        assert!(!take_writes(&writes).is_empty());
+        super::delivery::finish_single_submit(&ctx, &mut app, &writes);
     }
 
     // 3. Very short working panel (292 pt outer -> 200 pt body): keeps the empty field at 1 line,

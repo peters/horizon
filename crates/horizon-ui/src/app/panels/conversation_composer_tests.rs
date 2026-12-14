@@ -15,6 +15,7 @@ mod background_shell;
 mod codex_queue;
 mod composer_column;
 mod copy_selection;
+mod delivery;
 mod fallback_draft;
 mod focus_height;
 mod focus_keeps_height;
@@ -813,7 +814,7 @@ fn typing_latency_key_event_to_pty_write_is_fast_and_does_not_rebuild_conversati
         let start = Instant::now();
         let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
         let elapsed = start.elapsed();
-        assert_eq!(take_writes(&writes).len(), 1);
+        delivery::finish_single_submit(&ctx, &mut app, &writes);
         best = best.min(elapsed);
     }
     eprintln!("measured composer Enter->PTY write best-of-5 latency: {best:?}");

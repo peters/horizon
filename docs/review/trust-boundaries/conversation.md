@@ -846,6 +846,10 @@ until validated.
   wrap in bracketed paste when the terminal has `BRACKETED_PASTE` enabled, and
   schedule `\r` on `DelayedTerminalWrites` after `PROMPT_SUBMIT_ENTER_DELAY`.
   Pending delayed writes are cancelled when the panel closes or restarts.
+  A second composer send on this panel cannot insert a paste before a
+  pending Enter. The field keeps the second draft. The panel checks
+  again at dispatch. This local guard makes no claim about delivery
+  or concurrent input from another device.
 - **Kept draft after a mirrored exit (CONV-140).** The home supplies an
   untrusted fallback reason. Only `AgentExited` selects the fixed exit
   notice. The docked field still takes local text, including a key in the

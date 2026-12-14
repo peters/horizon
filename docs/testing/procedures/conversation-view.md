@@ -1261,6 +1261,23 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       block of the conversation stays the first visible block.
 - **CV-31** Send one line, then three lines. Result: in the Terminal view, the
   agent got the one line, and then the three lines as one paste.
+
+  1. Run `cargo nextest run -p horizon-ui -- conversation_composer_tests::delivery`.
+     The test clock holds the first Enter. The test receiver records the
+     bytes for each panel.
+     Result: a second send leaves the draft and its picture in the field.
+     The first message gets one Enter. A different panel can send.
+  2. In an isolated panel, use a test program that keeps its input field
+     open. Send two short messages less than 250 ms apart. Try both
+     Enter and **Send**.
+     Result: the field shows **Draft kept** for the second message.
+     Only the first message reaches the test program.
+  3. Switch to **Terminal** and back to **Conversation**.
+     Result: the second message stays in the field. No new paste
+     reaches the program.
+  4. When the agent is ready, send the draft.
+     Result: the second message gets its own paste and Enter. Repeat
+     with two equal messages. Each explicit send after the wait works.
 - **CV-32** Attach a PNG with the picker, drop a PDF on the panel and paste an
   image from the clipboard (repeat on a local panel and on an away mirror panel).
   Try an 11th file and a file above 20 MB. Result: each picture tile shows a

@@ -54,6 +54,8 @@ pub enum ComposerError {
     EmptySubmission,
     #[error("wait for the agent to finish or press Stop before sending")]
     AgentBusy,
+    #[error("Draft kept. Wait for the previous send, then try again.")]
+    SubmitInProgress,
     #[error("starting the agent")]
     AgentStarting,
     #[error("this agent ended")]
