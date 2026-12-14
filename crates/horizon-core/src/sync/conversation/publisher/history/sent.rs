@@ -1,6 +1,5 @@
-//! Positions of sent files on older pages. A live revision never includes these blocks.
-//! A position is usable only for the subscriber that received the page and while the
-//! history worker still has the same sent file at that position.
+//! File and picture positions on older pages. Require the same subscriber and
+//! the same author, embed and asset in the current history worker.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
@@ -10,6 +9,7 @@ use horizon_sync_protocol::{find_block_embed_by_index, for_each_block_embed};
 
 use super::super::{MAX_CONVERSATION_REVISION_HISTORY, SubscriberSendState};
 use super::{ConversationSource, PanelConversationState, SourceFeed};
+use crate::conversation_assets::{ConversationAssetRoots, PanelConversationAssetSource};
 
 /// The page builder can also serve the history worker's tail before there is
 /// a composed history view. Resolve embeds against that same document choice.
@@ -30,7 +30,38 @@ struct SentPosition {
     line: u64,
     index: u32,
     asset: AssetRef,
-    kind: EmbedKind,
+    origin: PageOrigin,
+}
+
+enum PageOrigin {
+    SentFile(EmbedKind),
+    PersonPicture,
+}
+
+/// A position on an older person block can only request a preview under
+/// the panel's current attachments or its own private uploads.
+pub(in super::super) struct EmbedDocument {
+    pub(in super::super) document: Arc<ConversationDocument>,
+    attachment_only: bool,
+}
+
+impl EmbedDocument {
+    pub(in super::super) fn for_file(self) -> Option<Arc<ConversationDocument>> {
+        (!self.attachment_only).then_some(self.document)
+    }
+
+    pub(in super::super) fn picture_roots(&self, source: &PanelConversationAssetSource) -> ConversationAssetRoots {
+        let roots = source.roots_for_document(&self.document);
+        if self.attachment_only {
+            return ConversationAssetRoots {
+                attached_files: roots.attached_files,
+                panel_upload: roots.panel_upload,
+                max_bytes: roots.max_bytes,
+                ..ConversationAssetRoots::default()
+            };
+        }
+        roots
+    }
 }
 
 impl SentHistory {
@@ -55,48 +86,51 @@ impl SentHistory {
         let range = first.id.line()..before;
         self.positions
             .retain(|p| p.subscriber != subscriber || !range.contains(&p.line));
-        if doc.agent_sent_files.is_empty() {
-            return;
-        }
         let sent: HashSet<_> = doc.agent_sent_files.iter().collect();
         for block in blocks {
-            if !matches!(block.body, BlockBody::Agent(_)) {
-                continue;
-            }
             for_each_block_embed(block, |index, embed| {
-                if sent.contains(&embed.asset) {
-                    // One document's embed budget per panel, shared by every subscriber.
-                    if self.positions.len() == DocumentLimits::MAX_EMBEDS_PER_DOCUMENT {
-                        self.positions.pop_front();
-                    }
-                    self.positions.push_back(SentPosition {
-                        subscriber,
-                        line: block.id.line(),
-                        index,
-                        asset: embed.asset.clone(),
-                        kind: embed.kind.clone(),
-                    });
+                let origin = match &block.body {
+                    BlockBody::Agent(_) if sent.contains(&embed.asset) => PageOrigin::SentFile(embed.kind.clone()),
+                    BlockBody::Person(_) if embed.kind == EmbedKind::Image => PageOrigin::PersonPicture,
+                    _ => return,
+                };
+                // One document's embed budget per panel, shared by every subscriber.
+                if self.positions.len() == DocumentLimits::MAX_EMBEDS_PER_DOCUMENT {
+                    self.positions.pop_front();
                 }
+                self.positions.push_back(SentPosition {
+                    subscriber,
+                    line: block.id.line(),
+                    index,
+                    asset: embed.asset.clone(),
+                    origin,
+                });
             });
         }
     }
 
-    fn matches(&self, subscriber: u64, line: u64, index: u32, doc: &ConversationDocument) -> bool {
-        let Some(position) = self
+    fn lookup(&self, subscriber: u64, line: u64, index: u32, doc: &ConversationDocument) -> Option<&PageOrigin> {
+        let position = self
             .positions
             .iter()
-            .find(|p| p.subscriber == subscriber && p.line == line && p.index == index)
-        else {
-            return false;
-        };
-        let Ok(at) = doc.blocks.binary_search_by_key(&line, |block| block.id.line()) else {
-            return false;
-        };
+            .find(|p| p.subscriber == subscriber && p.line == line && p.index == index)?;
+        let at = doc.blocks.binary_search_by_key(&line, |block| block.id.line()).ok()?;
         let block = &doc.blocks[at];
-        matches!(block.body, BlockBody::Agent(_))
-            && find_block_embed_by_index(block, index)
-                .is_some_and(|embed| embed.asset == position.asset && embed.kind == position.kind)
-            && doc.agent_sent_files.contains(&position.asset)
+        let embed = find_block_embed_by_index(block, index)?;
+        if embed.asset != position.asset {
+            return None;
+        }
+        match (&position.origin, &block.body) {
+            (PageOrigin::SentFile(kind), BlockBody::Agent(_))
+                if embed.kind == *kind && doc.agent_sent_files.contains(&position.asset) =>
+            {
+                Some(&position.origin)
+            }
+            (PageOrigin::PersonPicture, BlockBody::Person(_)) if embed.kind == EmbedKind::Image => {
+                Some(&position.origin)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -130,14 +164,17 @@ impl PanelConversationState {
         revision: u64,
         line: u64,
         index: u32,
-    ) -> Option<Arc<ConversationDocument>> {
+    ) -> Option<EmbedDocument> {
         let revision_doc = self
             .current_doc
             .as_ref()
             .filter(|d| d.revision == revision)
             .or_else(|| self.find_history(revision))?;
         if revision_doc.blocks.first().is_none_or(|first| line >= first.id.line()) {
-            return Some(Arc::clone(revision_doc));
+            return Some(EmbedDocument {
+                document: Arc::clone(revision_doc),
+                attachment_only: false,
+            });
         }
         let sub = self.subscribers.get(&subscriber)?;
         if !sub.history_bases.contains(&revision)
@@ -154,7 +191,11 @@ impl PanelConversationState {
             return None;
         }
         let doc = loaded_document(source)?;
-        history.sent.matches(subscriber, line, index, &doc).then_some(doc)
+        let origin = history.sent.lookup(subscriber, line, index, &doc)?;
+        Some(EmbedDocument {
+            document: doc,
+            attachment_only: matches!(origin, PageOrigin::PersonPicture),
+        })
     }
 }
 
@@ -191,12 +232,15 @@ mod tests {
         let mut sent = SentHistory::default();
         let original = page(0, "sky.png", EmbedKind::Image);
         sent.record(1, 8, &original.blocks, &original);
-        assert!(sent.matches(1, 0, 0, &original));
-        assert!(!sent.matches(2, 0, 0, &original));
-        assert!(!sent.matches(1, 0, 1, &original));
-        assert!(!sent.matches(1, 0, 0, &page(1, "sky.png", EmbedKind::Image)));
-        assert!(!sent.matches(1, 0, 0, &page(0, "sea.png", EmbedKind::Image)));
-        assert!(!sent.matches(1, 0, 0, &page(0, "sky.png", EmbedKind::Other("file".into()))));
+        assert!(sent.lookup(1, 0, 0, &original).is_some());
+        assert!(sent.lookup(2, 0, 0, &original).is_none());
+        assert!(sent.lookup(1, 0, 1, &original).is_none());
+        assert!(sent.lookup(1, 0, 0, &page(1, "sky.png", EmbedKind::Image)).is_none());
+        assert!(sent.lookup(1, 0, 0, &page(0, "sea.png", EmbedKind::Image)).is_none());
+        assert!(
+            sent.lookup(1, 0, 0, &page(0, "sky.png", EmbedKind::Other("file".into())))
+                .is_none()
+        );
         let mut unlisted = original.clone();
         unlisted.agent_sent_files.clear();
         let mut quoted = original.clone();
@@ -205,10 +249,39 @@ mod tests {
         };
         quoted.blocks[0].body = BlockBody::Person(nodes.clone());
         for excluded in [unlisted, quoted] {
-            assert!(!sent.matches(1, 0, 0, &excluded));
+            assert!(sent.lookup(1, 0, 0, &excluded).is_none());
             sent.record(2, 8, &excluded.blocks, &excluded);
-            assert!(!sent.matches(2, 0, 0, &original));
+            assert!(sent.lookup(2, 0, 0, &original).is_none());
         }
+    }
+
+    #[test]
+    fn sync_history_person_picture_does_not_inherit_file_rights() {
+        let mut sent = SentHistory::default();
+        let original = page(0, "sky.png", EmbedKind::Image);
+        let mut person = original.clone();
+        let BlockBody::Agent(nodes) = &original.blocks[0].body else {
+            unreachable!()
+        };
+        person.blocks[0].body = BlockBody::Person(nodes.clone());
+        // The same name is also on the list of files sent by the agent.
+        sent.record(1, 8, &person.blocks, &person);
+        assert!(matches!(sent.lookup(1, 0, 0, &person), Some(PageOrigin::PersonPicture)));
+        assert!(sent.lookup(1, 0, 0, &original).is_none());
+        let target = EmbedDocument {
+            document: Arc::new(person.clone()),
+            attachment_only: true,
+        };
+        let source = PanelConversationAssetSource::local(Some("work".into()), Vec::new());
+        let roots = target.picture_roots(&source);
+        assert_eq!(roots.agent_sent_files, Vec::<AssetRef>::new());
+        assert_eq!(roots.panel_cwd, None);
+        assert!(target.for_file().is_none());
+
+        let mut replacement = person.clone();
+        replacement.blocks[0].body = BlockBody::Person(Vec::new());
+        sent.record(1, 8, &replacement.blocks, &replacement);
+        assert!(sent.lookup(1, 0, 0, &person).is_none());
     }
 
     #[test]
@@ -223,13 +296,13 @@ mod tests {
         let mut revised = first.clone();
         revised.agent_sent_files.clear();
         sent.record(1, 8, &revised.blocks, &revised);
-        assert!(!sent.matches(1, 0, 0, &first));
-        assert!(sent.matches(1, 8, 0, &next));
-        assert!(sent.matches(2, 0, 0, &first));
+        assert!(sent.lookup(1, 0, 0, &first).is_none());
+        assert!(sent.lookup(1, 8, 0, &next).is_some());
+        assert!(sent.lookup(2, 0, 0, &first).is_some());
         sent.forget(2);
-        assert!(!sent.matches(2, 0, 0, &first));
-        assert!(!sent.matches(2, 8, 0, &next));
-        assert!(sent.matches(1, 8, 0, &next));
+        assert!(sent.lookup(2, 0, 0, &first).is_none());
+        assert!(sent.lookup(2, 8, 0, &next).is_none());
+        assert!(sent.lookup(1, 8, 0, &next).is_some());
         sent.clear();
         assert!(sent.is_empty());
     }
@@ -246,7 +319,10 @@ mod tests {
             sent.record(2, line + 1, &item.blocks, &item);
         }
         assert_eq!(sent.positions.len(), cap);
-        assert!(!sent.matches(1, 0, 0, &first));
-        assert!(sent.matches(2, last, 0, &page(last, "next.png", EmbedKind::Image)));
+        assert!(sent.lookup(1, 0, 0, &first).is_none());
+        assert!(
+            sent.lookup(2, last, 0, &page(last, "next.png", EmbedKind::Image))
+                .is_some()
+        );
     }
 }

@@ -192,6 +192,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   connection. The home checks the position again when the device requests
   the file or picture. If the page has expired, load it again. A new
   connection must load its own pages.
+  For a picture you attached, load the earlier message on that same
+  connection. A client with picture support can request its preview if
+  the panel still has the attachment or its own upload. This gives
+  no file download. An older home can leave the picture unavailable.
 - **Each away device pairs with the home itself.** The address is the MagicDNS
   name of the home and the port of `horizon home` (`8787` by default). Do not
   give an away device the address of a separate `horizon-hub` service.

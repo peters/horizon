@@ -1052,12 +1052,12 @@ loop.
   build of the old space. A request that waits at that time gets `StaleEpoch`.
   The history source is reset in place before it gets the next snapshot. The
   same reset applies when the worker did not accept a snapshot for it.
-- **Sent files on a page.** A block number, marker or name from an away
+- **Files and pictures on a page.** A block number, marker or name from an away
   device cannot authorize a read. Only after a page passes wire validation
   does the publisher record its subscriber, block line, embed index, asset
-  and kind for embeds in agent blocks listed as sent by the home. This
-  records a page prepared for that subscription. The wire has no receipt
-  proving that the device displayed the page. A replacement page revokes
+  and kind for agent-sent files and pictures in person blocks. It retains
+  the origin of each position. This records a page prepared for that
+  subscription. The wire has no receipt proving that the device displayed the page. A replacement page revokes
   the old positions in its range. A panel keeps the last 512 positions
   across all subscribers. Neither a whole page nor file bytes are pinned.
   A file or picture lookup below the first live line requires the current
@@ -1065,7 +1065,12 @@ loop.
   a live history source and a tail that still permits more history. The
   home keeps up to 16 qualifying revision numbers per subscriber and panel.
   A build skipped between sends does not qualify. The loaded document
-  must still have the same agent embed, kind and exact sent-file reference.
+  must still have the same author, embed kind and exact asset. An agent
+  file must still be listed as sent. A person picture can use only the
+  picture request with the current panel's attachments and own uploads.
+  Neither the working directory nor an agent's list grants access at that
+  position. The picture worker checks access before using cached bytes.
+  A file request for that older person position receives no bytes.
   An invalid or expired position returns `NotFound`. A fallback, clear,
   stream reset or subscription replacement invalidates the corresponding
   positions. The ordinary file and picture checks still apply. The bytes

@@ -73,7 +73,11 @@ impl ConversationPublisher {
         if state.stream_epoch != req.stream_epoch {
             return err(ConversationFileOutcome::NotFound);
         }
-        let Some(doc) = state.document_for_embed(req.subscriber_id, req.revision, req.block_id, req.embed_index) else {
+        let Some(resolved) = state.document_for_embed(req.subscriber_id, req.revision, req.block_id, req.embed_index)
+        else {
+            return err(ConversationFileOutcome::NotFound);
+        };
+        let Some(doc) = resolved.for_file() else {
             return err(ConversationFileOutcome::NotFound);
         };
         let Some(block) = doc.blocks.iter().find(|b| b.id.line() == req.block_id) else {
