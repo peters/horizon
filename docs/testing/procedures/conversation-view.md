@@ -478,6 +478,14 @@ that names the design.
      same characters. The longer line should now show. A shorter replay
      with the same literal text keeps it. The limit alone must never
      remove an ordinary introduction.
+  9. Repeat with a synchronized update. Write `ESC[?2026h`, hide the
+     cursor, move it to row four, write a counter, show the cursor
+     and write `ESC[?2026l`. Add a marked reply below it. Use carriage
+     returns to make exactly 2 MiB from the first `[` to the end.
+     Reattach to the same program. Check that the reply keeps its
+     first line and the fragment and counter remain in **Terminal**.
+     Replace the first row with a longer literal. The literal must
+     appear. Repeat with a shorter replay and with no matching end.
 
 - **CV-125** Check that rows of a restored Codex conversation are not shown
   as text of a reply (`CONV-120`):

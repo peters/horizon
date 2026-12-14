@@ -102,7 +102,10 @@ workstation. The receiver examines the block again.
   still owns its retained rows.
 - **Start of a live replay.** A full ring cannot establish a true start.
   A matching parameter tail, visible run and subsequent style change at
-  the byte boundary count as a possible cut. The client keeps a length
+  the byte boundary count as a possible cut. So does a synchronized
+  redraw missing its leading escape byte, with a matching cursor hide,
+  cursor show and end in the same 256-byte prefix. A literal in an
+  otherwise ordinary reply is insufficient. The client keeps a length
   and a non-cryptographic fingerprint for display only. Matching text
   can occur by chance. Neither that evidence nor its absence grants a
   file, a permission or an input action. The reader does no extra grid

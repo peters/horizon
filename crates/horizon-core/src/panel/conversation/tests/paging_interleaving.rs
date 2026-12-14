@@ -81,10 +81,46 @@ fn sync_holder_replay_keeps_a_partial_style_in_terminal_and_retains_later_blocks
 }
 
 #[test]
+fn sync_holder_replay_recognizes_the_start_of_a_partial_redraw() {
+    // Drop just the ESC of the first frame, as a byte ring can do.
+    let redraw = "[?2026h\x1b[?25l\x1b[4;1HWaiting for approval\x1b[5;1H4 16 29\x1b[?25h\x1b[?2026l";
+    let tail = "\x1b[?2026h\x1b[?25l\x1b[7;1H• Sorted.\x1b[?25h\x1b[?2026l";
+    let mut bytes = format!("{redraw}{tail}").into_bytes();
+    for full in [false, true] {
+        let mut terminal = make_mirror_terminal(10, 80, 128);
+        if full {
+            bytes.resize(horizon_pty_tap::frames::MAX_REPLAY_BYTES, b'\r');
+        }
+        terminal.replay_start = crate::terminal::ReplayStart::from_holder(&bytes);
+        terminal.feed_test_bytes(&bytes);
+        let local = extract_grid_snapshot(&terminal, &mut ConversationScrollTracker::default()).into_terminal_lines();
+        let home = terminal
+            .sync_handle()
+            .extract_conversation_snapshot(&mut ConversationScrollTracker::default())
+            .into_terminal_lines();
+        assert_eq!(local, home);
+        assert_eq!(local.lines[0].text, "[?2026h");
+        assert_eq!(local.lines[3].text, "Waiting for approval");
+        let doc = horizon_conversation::document::build(AgentKind::Codex, &home, None);
+        assert_eq!(doc.blocks.last().expect("marked reply").id.line(), 6);
+        assert_eq!(doc.blocks.len(), if full { 1 } else { 2 }, "full ring: {full}");
+    }
+}
+
+#[test]
 fn sync_holder_replay_matches_the_first_older_page_and_the_live_tail() {
-    let first = "2;123;47;89m moonlight\x1b[39m\r\n\r\n• Sorted.\r\n\r\n› Next\r\n\r\n• Finished.";
+    for (prefix, visible) in [
+        ("2;123;47;89m moonlight\x1b[39m", "2;123;47;89m moonlight"),
+        ("[?2026h\x1b[?25l\x1b[1;1H\x1b[?25h\x1b[?2026l", "[?2026h"),
+    ] {
+        check_first_older_page(prefix, visible);
+    }
+}
+
+fn check_first_older_page(prefix: &str, visible: &str) {
+    let first = format!("{prefix}\r\n\r\n• Sorted.\r\n\r\n› Next\r\n\r\n• Finished.");
     let mut terminal = make_mirror_terminal(3, 80, 32);
-    terminal.replay_start = replay_at_limit(first);
+    terminal.replay_start = replay_at_limit(&first);
     terminal.feed_test_bytes(first.as_bytes());
     let params = OlderPageCopyParams {
         max_logical_lines: 4,
@@ -99,7 +135,7 @@ fn sync_holder_replay_matches_the_first_older_page_and_the_live_tail() {
         };
         let (lines, rows, end) = page.into_lines_and_hrows();
         assert_eq!((rows, end), (vec![0, 1, 2, 3], 4));
-        assert_eq!(lines[0].text, "2;123;47;89m moonlight");
+        assert_eq!(lines[0].text, visible);
         let page = horizon_conversation::reader::TerminalLines { base_line: 0, lines };
         let doc = horizon_conversation::document::build(AgentKind::Codex, &page, None);
         assert_eq!(doc.blocks.len(), 1);
@@ -109,8 +145,17 @@ fn sync_holder_replay_matches_the_first_older_page_and_the_live_tail() {
 
 #[test]
 fn holder_replay_capacity_alone_does_not_hide_ordinary_text() {
+    let long_frame = format!("[?2026h\x1b[?25l\x1b[2;1H{}\x1b[?25h\x1b[?2026l", "\x1b[0m".repeat(64));
     for line in [
+        long_frame.as_str(),
         "A short introduction\x1b[0m",
+        "[?2026h",
+        "[?2026h\x1b[0m",
+        "[?2026h\x1b[?25l\x1b[?25h\x1b[?2026l",
+        "[?2026h\x1b[?25l\x1b[2;1H\x1b[?25h",
+        "[?2026h\x1b[?25l\x1b[2;1H\x1b[?2026l\x1b[?2026h\x1b[?25h\x1b[?2026l",
+        "[?2026h\x1b[?25l\x1b[2;1H\x1b[?2026h\x1b[?25h\x1b[?2026l",
+        "[?2026h\x1b[?25l\x1b[2;1H\x1b[?25h\x1b[?2026l\x1b[1;8H is a literal.",
         "151;49m under the bridge",
         "151;49m under the bridge\x1b[K",
         "151;49m under the bridge\r\nother text\x1b[0m",

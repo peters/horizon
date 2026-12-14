@@ -5,13 +5,13 @@ use alacritty_terminal::event::Event;
 use super::RuntimeTitle;
 
 /// A full holder ring may start anywhere in the output, including in an
-/// SGR sequence. Its length alone proves neither a cut nor a true start.
+/// escape sequence. Its length alone proves neither a cut nor a true start.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) enum ReplayStart {
     #[default]
     Ordinary,
     AtLimit,
-    StyleFragment {
+    ControlFragment {
         len: usize,
         stamp: u64,
     },
@@ -22,10 +22,11 @@ impl ReplayStart {
         if bytes.len() != horizon_pty_tap::frames::MAX_REPLAY_BYTES {
             return Self::Ordinary;
         }
-        let Some(fragment) = leading_style_fragment(bytes) else {
+        let prefix = &bytes[..bytes.len().min(256)];
+        let Some(fragment) = leading_style_fragment(prefix).or_else(|| leading_redraw_fragment(prefix)) else {
             return Self::AtLimit;
         };
-        Self::StyleFragment {
+        Self::ControlFragment {
             len: fragment.len(),
             stamp: stamp(fragment),
         }
@@ -38,7 +39,7 @@ impl ReplayStart {
     /// Check the worker's copy. A redraw can replace the initial content
     /// before the first snapshot or while its row is still editable.
     pub(crate) fn matches_fragment(self, line: &str) -> bool {
-        let Self::StyleFragment { len, stamp: expected } = self else {
+        let Self::ControlFragment { len, stamp: expected } = self else {
             return false;
         };
         line.len() == len && stamp(line.as_bytes()) == expected
@@ -52,10 +53,20 @@ fn stamp(bytes: &[u8]) -> u64 {
     hasher.finish()
 }
 
+/// A synchronized redraw can lose just the initial ESC. Require the cursor
+/// controls and the closing sequence in the same short frame.
+fn leading_redraw_fragment(prefix: &[u8]) -> Option<&[u8]> {
+    const START: &[u8] = b"[?2026h";
+    const SYNC: &[u8] = b"\x1b[?2026";
+    let updates = prefix.strip_prefix(START)?.strip_prefix(b"\x1b[?25l")?;
+    let end = updates.windows(SYNC.len()).position(|part| part == SYNC)?;
+    let body = updates[..end].strip_suffix(b"\x1b[?25h")?;
+    (body.starts_with(b"\x1b[") && updates.get(end + SYNC.len()) == Some(&b'l')).then_some(START)
+}
+
 /// Require a parameter tail, visible text and a second, intact style
 /// sequence. Keep only a fingerprint of that run, never the replay text.
-fn leading_style_fragment(bytes: &[u8]) -> Option<&[u8]> {
-    let prefix = &bytes[..bytes.len().min(256)];
+fn leading_style_fragment(prefix: &[u8]) -> Option<&[u8]> {
     let (run, next) = prefix.split_at(prefix.iter().position(|&b| b == 0x1b)?);
     let next = next.strip_prefix(b"\x1b[")?;
     let end = next.iter().position(|&b| b == b'm')?;
