@@ -1455,6 +1455,9 @@ for the request limits.
   A changed history generation refreshes the two bounded fingerprints of
   the visible message and its predecessor even when the tail revision
   stays the same. Recording that position requests no page.
+  If only the fraction at the top differs, the view applies the saved
+  fraction once per document. A limit on the scroll distance must not
+  cause a loop of repaints.
   It loads a gap that contains the message or lines it did not search. Local panels
   keep `ConversationSource::current()` isolated for composer cards, working
   state, `StopGuard`, and `ConversationPublisher`.

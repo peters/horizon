@@ -2551,6 +2551,10 @@ board for the run before and the run after.
   `sync_away_view_uses_a_prefetched_predecessor_after_two_restarts`
   repeats a message after a different predecessor and checks that the
   original returns to the top on the second restart.
+  Run `cargo nextest run -p horizon-ui -- sync_away_view_restores_the_fraction_when_the_message_is_already_at_the_top`.
+  This test saves a position halfway through a message.
+  An interruption puts the start of that message at the top.
+  The view must return to the saved position without user input.
   1. Open the mirror panel in Conversation view. Scroll up through at least
      two older pages. Put part of an older message above the top of the view.
      Record the number and the part that shows.

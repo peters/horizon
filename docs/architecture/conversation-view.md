@@ -1320,6 +1320,11 @@ the single S3 scroll-anchor path (`CONV-69`):
 
   Until the message arrives, the view shows the new live tail. When the
   message arrives, the view holds it at the top at the saved offset.
+  The first message on a page can already be at the top with the
+  wrong part in view. Compare the offset in thousandths of the message
+  height. If it differs, apply the saved offset once for that document.
+  A short document can limit the movement. Use the resulting position
+  on the next frame if the same message stays at the top.
   The restore ends when a retained older page holds the message because
   new output cannot remove it from that page. A scroll or a jump by the
   person also ends the restore. A new epoch keeps the same target.
@@ -3066,6 +3071,12 @@ recorded message must return to the top without input in these cases.
   an older page at the saved message. The next page brings its predecessor.
   On the second restart a later message has the same text. The view picks
   the original by its predecessor.
+- `sync_away_view_restores_the_fraction_when_the_message_is_already_at_the_top`
+  puts the start of the saved message at the top during an interruption.
+  The next two frames must return to the middle of that message.
+- `sync_away_view_finishes_the_restore_when_the_whole_transcript_fits`
+  increases the height of the panel during an interruption.
+  The view must follow the live tail and request no repaint at rest.
 - `sync_away_view_reloads_a_match_that_leaves_the_live_tail` puts the
   recorded message in the live tail. More output moves the message
   into a gap above the new tail. The view loads the message again.

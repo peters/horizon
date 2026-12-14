@@ -109,8 +109,11 @@ pub(super) fn drive(
         };
     }
     view.paging_state_mut().remote_restore = Some(restore);
+    // A replay can put the right message at the top with the wrong part visible.
+    // Correct its fraction once per document: a shorter layout can clamp the result.
+    let pin_offset = new_document && restore.position.with_fraction(output.first_visible_fraction) != restore.position;
     match restore.found {
-        Some(block_id) if output.first_visible_block != Some(block_id) => {
+        Some(block_id) if output.first_visible_block != Some(block_id) || pin_offset => {
             view.restore_reading_position(block_id, restore.position.fraction());
             if new_document {
                 ui.ctx().request_repaint();
