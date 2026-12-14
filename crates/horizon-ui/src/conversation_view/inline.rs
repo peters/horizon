@@ -1,11 +1,11 @@
-//! Styled inline span layout, `https`-only link validation, and cached galley painting.
+//! Styled inline span layout, validated links, and cached galley painting.
 
 use std::sync::Arc;
 
 use egui::epaint::text::{Glyph, PlacedRow};
-use egui::text::{LayoutJob, TextFormat};
+use egui::text::{ByteIndex, LayoutJob, TextFormat};
 use egui::{Color32, CursorIcon, FontId, Galley, Label, Rect, Response, Stroke, Ui, Vec2, WidgetText, pos2};
-use horizon_conversation::links::is_allowed_link_target;
+use horizon_conversation::links::{is_allowed_link_target, is_local_address, visible_local_addresses};
 use horizon_conversation::{Inline, InlineStyle};
 
 use crate::theme;
@@ -339,6 +339,86 @@ pub fn build_inlines_job(
     (job, links)
 }
 
+pub(super) fn with_reply_addresses(
+    (mut job, mut links): (LayoutJob, Vec<LinkSpan>),
+    inlines: &[Inline],
+    role: horizon_core::FindRole,
+) -> (LayoutJob, Vec<LinkSpan>) {
+    if role == horizon_core::FindRole::Agent {
+        mark_local_addresses(&mut job, &mut links, inlines);
+    }
+    (job, links)
+}
+
+// Match complete words after joining style runs. An explicit link always
+// owns its label, including when its target failed document validation.
+fn mark_local_addresses(job: &mut LayoutJob, links: &mut Vec<LinkSpan>, inlines: &[Inline]) {
+    if !job.text.contains("://") {
+        return;
+    }
+    let mut occupied = job
+        .sections
+        .iter()
+        .zip(inlines.iter().filter(|inline| !inline.text.is_empty()))
+        .filter_map(|(section, inline)| inline.link.as_ref().map(|_| &section.byte_range))
+        .peekable();
+    let addresses: Vec<_> = visible_local_addresses(&job.text)
+        .filter(|range| {
+            while occupied.peek().is_some_and(|other| other.end <= ByteIndex(range.start)) {
+                occupied.next();
+            }
+            occupied.peek().is_none_or(|other| other.start >= ByteIndex(range.end))
+        })
+        .collect();
+    if addresses.is_empty() {
+        return;
+    }
+    let mut byte_offset = 0;
+    let mut char_offset = 0;
+    for range in &addresses {
+        char_offset += job.text[byte_offset..range.start].chars().count();
+        let end = char_offset + range.len(); // A local address is ASCII.
+        links.push(LinkSpan {
+            char_start: char_offset,
+            char_end: end,
+            url: job.text[range.clone()].to_owned(),
+        });
+        char_offset = end;
+        byte_offset = range.end;
+    }
+    links.sort_unstable_by_key(|link| link.char_start);
+    let mut ranges = addresses
+        .into_iter()
+        .map(|r| ByteIndex(r.start)..ByteIndex(r.end))
+        .peekable();
+    for mut section in std::mem::take(&mut job.sections) {
+        while let Some(range) = ranges.peek() {
+            if range.start >= section.byte_range.end {
+                break;
+            }
+            if section.byte_range.start < range.start {
+                let mut before = section.clone();
+                before.byte_range.end = range.start;
+                job.sections.push(before);
+                section.byte_range.start = range.start;
+            }
+            let mut active = section.clone();
+            active.byte_range.end = range.end.min(section.byte_range.end);
+            active.format.color = theme::ACCENT();
+            active.format.underline = Stroke::new(1.0, active.format.color);
+            section.byte_range.start = active.byte_range.end;
+            job.sections.push(active);
+            if range.end > section.byte_range.end {
+                break;
+            }
+            ranges.next();
+        }
+        if !section.byte_range.is_empty() {
+            job.sections.push(section);
+        }
+    }
+}
+
 fn text_format_for_inline(
     style: InlineStyle,
     is_link: bool,
@@ -373,13 +453,13 @@ fn text_format_for_inline(
     fmt
 }
 
-/// Paint a cached text galley as a selectable label and return any clicked `https` link URL.
+/// Paint a cached text galley as a selectable label and return any clicked web address.
 pub fn paint_selectable_galley(ui: &mut Ui, cached: &CachedTextGalley) -> (Response, Option<String>) {
     paint_selectable_galley_with_find(ui, cached, horizon_core::FindRole::Agent, None)
 }
 
 /// Paint a cached text galley as a selectable label with optional find
-/// highlighting, returning the label response and any clicked `https` link URL.
+/// highlighting, returning the label response and any clicked web address.
 pub fn paint_selectable_galley_with_find(
     ui: &mut Ui,
     cached: &CachedTextGalley,
@@ -419,9 +499,7 @@ pub fn paint_selectable_galley_with_find_reveal(
     let mut clicked_url = None;
     if let Some(pointer_pos) = response.hover_pos() {
         let local = pointer_pos - response.rect.min;
-        if let Some(link) = link_at_local_pos(cached, local)
-            && is_allowed_link_target(&link.url)
-        {
+        if let Some(link) = link_at_local_pos(cached, local) {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             if response.clicked() {
                 clicked_url = Some(link.url.clone());
@@ -431,9 +509,7 @@ pub fn paint_selectable_galley_with_find_reveal(
         && let Some(press_pos) = ui.ctx().input(|input| input.pointer.interact_pos())
     {
         let local = press_pos - response.rect.min;
-        if let Some(link) = link_at_local_pos(cached, local)
-            && is_allowed_link_target(&link.url)
-        {
+        if let Some(link) = link_at_local_pos(cached, local) {
             clicked_url = Some(link.url.clone());
         }
     }
@@ -443,7 +519,18 @@ pub fn paint_selectable_galley_with_find_reveal(
 
 fn link_at_local_pos(cached: &CachedTextGalley, local: Vec2) -> Option<&LinkSpan> {
     let char_index = char_index_at_local_pos(&cached.galley, local)?;
-    link_at_char_index(cached.links_slice(), char_index)
+    let link = link_at_char_index(cached.links_slice(), char_index)?;
+    let allowed = is_allowed_link_target(&link.url)
+        || (is_local_address(&link.url)
+            && link.char_end.checked_sub(link.char_start) == Some(link.url.len())
+            && cached
+                .galley
+                .text()
+                .chars()
+                .skip(link.char_start)
+                .take(link.url.len())
+                .eq(link.url.chars()));
+    allowed.then_some(link)
 }
 
 /// Find the character index of the exact glyph whose rectangle contains `local`.

@@ -84,6 +84,37 @@ fn sentences_with_one_colored_word_stay_prose() {
 }
 
 #[test]
+fn visible_local_address_keeps_the_title_and_shows_the_destination_once() {
+    let body = [
+        "  See \x1b]8;;http://demo-hub:8846/#plan\x07\x1b[1mProject\x1b[0m plan\x1b]8;;\x07.",
+        "",
+        "  Open \x1b]8;;http://demo-hub:8846/#other\x07http://demo-hub:8846/#other\x1b]8;;\x07 now.",
+        "",
+        "  Read \x1b]8;;https://example.org/help\x07Help\x1b]8;;\x07 or \x1b]8;;http://other.invalid:80\x07Appendix\x1b]8;;\x07.",
+    ];
+    for (kind, marker) in KINDS {
+        let nodes = agent_nodes(kind, marker, &body);
+        let text: String = nodes
+            .iter()
+            .filter_map(|node| match node {
+                Node::Paragraph(spans) => Some(spans),
+                _ => None,
+            })
+            .flatten()
+            .map(|span| span.text.as_str())
+            .collect();
+        assert!(
+            text.contains("See Project plan (http://demo-hub:8846/#plan)."),
+            "{kind:?}: {text:?}"
+        );
+        assert_eq!(text.matches("http://demo-hub:8846/#other").count(), 1);
+        assert!(text.contains("Help or Appendix."));
+        assert!(!text.contains("other.invalid"));
+        assert_eq!(links(&nodes), ["https://example.org/help"]);
+    }
+}
+
+#[test]
 fn sentences_with_links_stay_prose_and_keep_the_links() {
     let body = [
         "  Visit \x1b]8;;https://example.org/Apples\x07\x1b[34mApples\x1b[0m\x1b]8;;\x07 in a few days.",

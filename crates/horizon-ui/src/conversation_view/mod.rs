@@ -200,7 +200,7 @@ fn frame_metrics(
 /// User interaction emitted by [`ConversationView::show`] as pure data.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConversationAction {
-    /// The person clicked an `https://` hyperlink.
+    /// The person clicked an HTTPS link or the exact text of a local web address.
     LinkClicked(String),
     /// The person clicked **Copy** on a code block; carries the exact code text.
     CopyCode { block_id: BlockId, text: String },

@@ -990,6 +990,16 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   Result: the link stays blue (`ACCENT`) with an underline (not a monospace code
   box), the parentheses stay plain and unlinked, and the inline code token uses
   the base text color on a soft tint (not blue).
+- **CV-27b** Use an isolated desktop with a test URL handler that records the
+  address without starting a browser. In a reply show an OSC 8 label
+  `Project plan` for `http://demo-hub:8846/#plan`, a literal copy of the
+  address in parentheses, and an HTTPS link. Use a narrow panel. Each local
+  address must appear once. Click the first and last letters. Each click
+  must deliver the exact address with its port and fragment. Click the
+  label, the parentheses, the same address in a submitted prompt and
+  `http://demo-hub:70000/#plan`. These clicks must deliver nothing.
+  The HTTPS link must still open its own target. Switch to **Terminal**
+  and back. The reply must keep the same text and links.
 - **CV-28** Open agent panels in the dark theme with text in the Conversation
   view so panels stay visible beside **Settings**. Open **Settings**, click
   **Light** under **Theme**, click **Save**, and close **Settings**. Switch
