@@ -303,9 +303,20 @@ Linux machine with Xvfb. Use synthetic files only.
 
 3. Hold Ctrl and click the path `/tmp/absent.png`.
 
-   Result: The window shows the same text for `absent.png`. Push Esc.
+   Result: The window shows the same text for `absent.png`.
 
-4. Hold Ctrl and click the `file://` link.
+4. Release Ctrl and move the pointer continuously for two seconds.
+5. Push Esc while you move the pointer.
+
+   Result: The window closes before you stop the pointer.
+
+6. Click in the same terminal panel.
+7. Type `input after a missing file` while you move the pointer for three seconds.
+
+   Result: The panel shows each character once, in order, as you type.
+
+8. Push Ctrl+C to clear the line.
+9. Hold Ctrl and click the `file://` link.
 
    Result: No window opens. A notice says that the link names a file on the
    home and that Horizon opens a home file only from a path that the panel
