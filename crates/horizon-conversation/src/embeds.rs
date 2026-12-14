@@ -460,7 +460,7 @@ pub(crate) fn split_agent_sent_file_line(
     if max_embeds == 0 || !is_agent_sent_file_eligible_paragraph(para) || is_list_item_line(raw_line) {
         return vec![SentFileSpan::Prose(line_start..line_end)];
     }
-    split_sent_file_spans_in_line(raw_line, max_embeds)
+    split_sent_file_spans_in_line(&para.marker_text(line_start..line_end), max_embeds)
         .into_iter()
         .map(|span| match span {
             SentFileSpan::Prose(range) => SentFileSpan::Prose((line_start + range.start)..(line_start + range.end)),

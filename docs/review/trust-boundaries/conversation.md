@@ -90,10 +90,17 @@ workstation. The receiver examines the block again.
   near the expected position newest-first and falls back only inside the copied
   parse window; if no anchor matches inside that bound (or when scrollback is
   cleared or reset while history is non-empty), tracking starts a new monotonic
-  base instead of scanning older history. A logical line above the cell cap is cut once and its remaining
-  wrapped rows are skipped without starting a new line; partially evicted
-  wrapped rows at the top of scrollback are dropped so every logical line
-  starts at a non-continuation row.
+  base instead of scanning older history. Only `WRAPLINE` joins physical
+  rows. Use at most 4,096 cells and 16 KiB per part. Only the first part
+  supplies input for speaker, prompt and control detection. The other
+  parts can supply text and styles to the same message paragraph, up to
+  the existing text and style limits. If styles fill the inline limit,
+  keep the text without the styles. Mark a cut at the text limit.
+  Mask later parts for attachment checks. Only the original text can
+  supply upload paths or sent-file markers. Accept a local image only
+  when the source offsets still match the message.
+  This rule cannot recover rows outside the bounded copy. Discard a
+  partial line at the top of scrollback if its start is gone.
   Input above a limit is cut. The reader does not panic, does not loop without
   an end and does not allocate in proportion to input above a limit.
 - **Local history start (`CONV-69`, `CONV-92`).** A terminal can clear

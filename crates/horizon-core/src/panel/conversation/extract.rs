@@ -49,7 +49,7 @@ pub const fn conversation_lock_row_budget(cols: usize) -> usize {
     }
 }
 
-/// Maximum terminal cells retained per logical line during conversation extraction.
+/// Maximum non-spacer cells in one part of a logical terminal line.
 pub const CONVERSATION_MAX_CELLS_PER_LINE: usize = ReaderLimits::MAX_CELLS_PER_LINE;
 
 /// Maximum combining characters retained per terminal cell.
@@ -167,8 +167,8 @@ impl GridSnapshot {
     }
 
     /// Convert this copied grid snapshot into logical [`TerminalLines`] outside
-    /// the terminal lock, joining `WRAPLINE`-connected rows and safely cutting
-    /// any logical line that exceeds [`CONVERSATION_MAX_CELLS_PER_LINE`].
+    /// the terminal lock. A `WRAPLINE` chain has one line ID, also when the message text
+    /// needs more than one bounded part.
     #[must_use]
     pub fn into_terminal_lines(self) -> TerminalLines {
         self.into_terminal_lines_with_hrows().lines
@@ -285,6 +285,7 @@ struct LogicalLineAccumulator {
     line_start_hrows: Vec<Option<u64>>,
     current_start_hrow: Option<u64>,
     cell_buf: Vec<TerminalCell>,
+    line: Option<TerminalLine>,
     line_cells: usize,
     line_bytes: usize,
     in_logical_line: bool,
@@ -300,6 +301,7 @@ impl LogicalLineAccumulator {
             line_start_hrows: Vec::with_capacity(cap),
             current_start_hrow: None,
             cell_buf: Vec::new(),
+            line: None,
             line_cells: 0,
             line_bytes: 0,
             in_logical_line: false,
@@ -334,49 +336,38 @@ impl LogicalLineAccumulator {
 
     fn push_row(&mut self, text: &str, row_runs: &[SnapshotRun], shared_links: &[Arc<str>], wrapped: bool) {
         self.in_logical_line = true;
-        if self.line_cells < CONVERSATION_MAX_CELLS_PER_LINE && self.line_bytes < ReaderLimits::MAX_LINE_BYTES {
-            for run in row_runs {
-                if self.line_cells >= CONVERSATION_MAX_CELLS_PER_LINE || self.line_bytes >= ReaderLimits::MAX_LINE_BYTES
-                {
-                    break;
-                }
-                let Some(raw_piece) = text.get(run.start as usize..run.end as usize) else {
-                    continue;
-                };
-                let avail_cells = CONVERSATION_MAX_CELLS_PER_LINE - self.line_cells;
-                let run_cells = usize::from(run.cells);
-                let (cell_piece, used_cells) = if run_cells <= avail_cells {
-                    (raw_piece, run_cells)
+        for run in row_runs {
+            let Some(mut piece) = text.get(run.start as usize..run.end as usize) else {
+                continue;
+            };
+            let mut cells = usize::from(run.cells);
+            while !piece.is_empty() {
+                let available = CONVERSATION_MAX_CELLS_PER_LINE - self.line_cells;
+                let prefix = if cells > available {
+                    slice_run_to_cells(piece, cells, available)
                 } else {
-                    (slice_run_to_cells(raw_piece, run_cells, avail_cells), avail_cells)
+                    piece
                 };
-                let avail_bytes = ReaderLimits::MAX_LINE_BYTES - self.line_bytes;
-                let piece = clamp_utf8_prefix(cell_piece, avail_bytes);
-                if piece.is_empty() {
-                    break;
+                let part = clamp_utf8_prefix(prefix, ReaderLimits::MAX_LINE_BYTES - self.line_bytes);
+                if !part.is_empty() {
+                    let used = if part.len() == prefix.len() {
+                        cells.min(available)
+                    } else {
+                        part.chars()
+                            .filter(|&ch| !is_combining_scalar(ch))
+                            .count()
+                            .min(cells)
+                            .min(available)
+                    };
+                    self.line_cells += used;
+                    self.line_bytes += part.len();
+                    self.cell_buf.push(styled_cell(part, run, shared_links));
+                    cells -= used;
+                    piece = &piece[part.len()..];
                 }
-
-                let (fg, fg_dim) = map_cell_color(run.fg, true);
-                let (bg, _bg_dim) = map_cell_color(run.bg, false);
-                let mut attributes = map_cell_attributes(run.flags);
-                if fg_dim {
-                    attributes.insert(CellAttributes::DIM);
+                if !piece.is_empty() {
+                    self.flush_part();
                 }
-                let link_uri = if run.link_index == 0 {
-                    None
-                } else {
-                    shared_links.get((run.link_index - 1) as usize).cloned()
-                };
-
-                self.line_cells += used_cells;
-                self.line_bytes += piece.len();
-                self.cell_buf.push(TerminalCell {
-                    text: piece.to_owned(),
-                    fg,
-                    bg,
-                    attributes,
-                    link_uri,
-                });
             }
         }
 
@@ -385,16 +376,23 @@ impl LogicalLineAccumulator {
         }
     }
 
-    fn flush_logical_line(&mut self) {
-        if self.cell_buf.is_empty() {
-            self.lines.push(TerminalLine::from_cells(&[]));
+    fn flush_part(&mut self) {
+        if let Some(line) = &mut self.line {
+            line.append_wrapped_cells(&self.cell_buf);
         } else {
-            self.lines.push(TerminalLine::from_cells(&self.cell_buf));
-            self.cell_buf.clear();
+            self.line = Some(TerminalLine::from_cells(&self.cell_buf));
         }
-        self.line_start_hrows.push(self.current_start_hrow.take());
+        self.cell_buf.clear();
         self.line_cells = 0;
         self.line_bytes = 0;
+    }
+
+    fn flush_logical_line(&mut self) {
+        self.flush_part();
+        if let Some(line) = self.line.take() {
+            self.lines.push(line);
+            self.line_start_hrows.push(self.current_start_hrow.take());
+        }
         self.in_logical_line = false;
     }
 
@@ -411,49 +409,36 @@ impl LogicalLineAccumulator {
     }
 }
 
+fn styled_cell(piece: &str, run: &SnapshotRun, shared_links: &[Arc<str>]) -> TerminalCell {
+    let (fg, fg_dim) = map_cell_color(run.fg, true);
+    let (bg, _) = map_cell_color(run.bg, false);
+    let mut attributes = map_cell_attributes(run.flags);
+    if fg_dim {
+        attributes.insert(CellAttributes::DIM);
+    }
+    TerminalCell {
+        text: piece.to_owned(),
+        fg,
+        bg,
+        attributes,
+        link_uri: run
+            .link_index
+            .checked_sub(1)
+            .and_then(|i| shared_links.get(i as usize))
+            .cloned(),
+    }
+}
+
 fn convert_standalone_row(text: &str, row_runs: &[SnapshotRun]) -> TerminalLine {
-    if row_runs.is_empty() {
-        return TerminalLine::from_cells(&[]);
-    }
-    let mut cell_buf = Vec::with_capacity(row_runs.len());
-    let mut line_cells = 0usize;
-    let mut line_bytes = 0usize;
-    for run in row_runs {
-        if line_cells >= CONVERSATION_MAX_CELLS_PER_LINE || line_bytes >= ReaderLimits::MAX_LINE_BYTES {
-            break;
-        }
-        let Some(raw_piece) = text.get(run.start as usize..run.end as usize) else {
-            continue;
-        };
-        let avail_cells = CONVERSATION_MAX_CELLS_PER_LINE - line_cells;
-        let run_cells = usize::from(run.cells);
-        let (cell_piece, used_cells) = if run_cells <= avail_cells {
-            (raw_piece, run_cells)
-        } else {
-            (slice_run_to_cells(raw_piece, run_cells, avail_cells), avail_cells)
-        };
-        let avail_bytes = ReaderLimits::MAX_LINE_BYTES - line_bytes;
-        let piece = clamp_utf8_prefix(cell_piece, avail_bytes);
-        if piece.is_empty() {
-            break;
-        }
-        let (fg, fg_dim) = map_cell_color(run.fg, true);
-        let (bg, _bg_dim) = map_cell_color(run.bg, false);
-        let mut attributes = map_cell_attributes(run.flags);
-        if fg_dim {
-            attributes.insert(CellAttributes::DIM);
-        }
-        line_cells += used_cells;
-        line_bytes += piece.len();
-        cell_buf.push(TerminalCell {
-            text: piece.to_owned(),
-            fg,
-            bg,
-            attributes,
-            link_uri: None,
-        });
-    }
-    TerminalLine::from_cells(&cell_buf)
+    // The grid copy already bounds each physical row by cells and bytes.
+    let cells: Vec<_> = row_runs
+        .iter()
+        .filter_map(|run| {
+            text.get(run.start as usize..run.end as usize)
+                .map(|piece| styled_cell(piece, run, &[]))
+        })
+        .collect();
+    TerminalLine::from_cells(&cells)
 }
 
 /// Snapshot the trailing window of `terminal` under a single bounded lock,

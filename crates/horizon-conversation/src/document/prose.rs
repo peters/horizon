@@ -30,30 +30,26 @@ pub(crate) fn person_nodes(agent: AgentKind, paragraphs: &[RawParagraph], max_em
     let mut emitted_embeds = 0usize;
 
     for para in paragraphs.iter().take(DocumentLimits::MAX_NODES_PER_CONTAINER) {
+        let marker_text = para.marker_text(0..para.text.len());
         let has_sent_marker = embed_limit > emitted_embeds
-            && para.text.contains('[')
-            && para.text.contains('(')
-            && para.text.split('\n').any(|line| {
+            && marker_text.contains('[')
+            && marker_text.contains('(')
+            && marker_text.split('\n').any(|line| {
                 embeds::split_sent_file_spans_in_line(line, embed_limit - emitted_embeds)
                     .iter()
                     .any(|seg| matches!(seg, SentFileSpan::Embed { .. }))
             });
 
         if !has_sent_marker {
-            push_person_text(
-                para,
-                0..para.text.len(),
-                &mut remaining_raw_text,
-                &mut md_blocks,
-                &mut nodes,
-            );
+            let whole = 0..para.text.len();
+            push_person_text(para, whole, &mut remaining_raw_text, &mut md_blocks, &mut nodes);
             continue;
         }
 
         // A file splits one paragraph. Keep the original byte offsets on both sides.
         let mut pending: Option<Range<usize>> = None;
         let mut line_start = 0;
-        for line in para.text.split('\n').take(DocumentLimits::MAX_NODES_PER_CONTAINER) {
+        for line in marker_text.split('\n').take(DocumentLimits::MAX_NODES_PER_CONTAINER) {
             let budget = embed_limit.saturating_sub(emitted_embeds);
             for seg in embeds::split_sent_file_spans_in_line(line, budget) {
                 match seg {
@@ -109,7 +105,7 @@ fn push_person_text(
     if !remaining_raw_text.is_empty() {
         remaining_raw_text.push('\n');
     }
-    remaining_raw_text.push_str(text);
+    remaining_raw_text.push_str(&para.marker_text(range.clone()));
     let escaped = markdown::escape(text);
     if escaped.is_empty() {
         return;
@@ -386,7 +382,7 @@ fn append_prose_with_sent_file_markers(para: &RawParagraph, nodes: &mut Vec<Node
                     idx += 1;
                 }
                 if !runs.is_empty() {
-                    push_plain_runs_with_markdown_images(&runs, &mut sections);
+                    push_plain_runs_with_markdown_images(para, &runs, &mut sections);
                 }
                 flush_md_blocks_bounded(&mut sections, nodes, budget.block, budget.doc);
             }
@@ -429,7 +425,7 @@ fn append_plain_line_with_sent_file_markers(
             }
             SentFileSpan::Embed { range, embed } => {
                 if !runs.is_empty() {
-                    push_plain_runs_with_markdown_images(runs, sections);
+                    push_plain_runs_with_markdown_images(para, runs, sections);
                     runs.clear();
                 }
                 flush_md_blocks_bounded(sections, nodes, budget.block, budget.doc);
@@ -544,7 +540,7 @@ fn format_prose_range(para: &RawParagraph, body_start: usize) -> String {
                     runs.extend(convert_runs(para.runs_in(start, end, false)));
                     idx += 1;
                 }
-                push_plain_runs_with_markdown_images(&runs, &mut sections);
+                push_plain_runs_with_markdown_images(para, &runs, &mut sections);
             }
             ClassifiedLine::ListItem { .. } => {
                 let start = idx;
@@ -898,20 +894,27 @@ fn is_closing_fence(line: &str, fence_ch: char, min_len: usize) -> bool {
 /// Rejects `asset:` and every URL scheme (`http://`, `https://`, `file://`,
 /// `data:`, etc.) as well as inline code or linked runs, leaving them escaped
 /// as ordinary text.
-fn push_plain_runs_with_markdown_images(runs: &[Inline], sections: &mut Vec<String>) {
+fn push_plain_runs_with_markdown_images(para: &RawParagraph, runs: &[Inline], sections: &mut Vec<String>) {
     let mut pending: Vec<Inline> = Vec::new();
-
+    // Only use marker offsets if converting the runs kept the original text.
+    let wrapped = para.has_wrapped_parts();
+    let exact = !wrapped || runs.iter().flat_map(|run| run.text.bytes()).eq(para.text.bytes());
+    let mut offset = 0;
     for run in runs {
-        if run.style.is_code() || run.link.is_some() || !run.text.contains("![") {
+        let start = offset;
+        offset += run.text.len();
+        if !exact || run.style.is_code() || run.link.is_some() || !run.text.contains("![") {
             pending.push(run.clone());
             continue;
         }
 
         let text = run.text.as_str();
+        let masked = wrapped.then(|| para.marker_text(start..offset));
+        let source = masked.as_deref().unwrap_or(text);
         let mut cursor = 0usize;
-        while let Some(rel_start) = text[cursor..].find("![") {
+        while let Some(rel_start) = source[cursor..].find("![") {
             let start = cursor + rel_start;
-            if let Some((end, image_md)) = parse_local_markdown_image_at(text, start) {
+            if let Some((end, image_md)) = parse_local_markdown_image_at(source, start) {
                 if start > cursor {
                     pending.push(Inline {
                         text: text[cursor..start].to_owned(),
@@ -958,7 +961,7 @@ fn flush_pending_paragraph(pending: &mut Vec<Inline>, sections: &mut Vec<String>
 fn parse_local_markdown_image_at(text: &str, start: usize) -> Option<(usize, String)> {
     let after_bang = text.get(start..)?.strip_prefix("![")?;
     let (alt, after_open_paren) = after_bang.split_once("](")?;
-    if alt.contains(['[', ']', '\n', '\r']) {
+    if alt.contains(['[', ']', '\n', '\r', '\0']) {
         return None;
     }
     let (dest_raw, after_close_paren) = after_open_paren.split_once(')')?;
