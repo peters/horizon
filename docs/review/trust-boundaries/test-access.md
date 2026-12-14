@@ -44,7 +44,16 @@ usage pool and keeps the operation off the UI thread. Upload and a
 billable session require a separate user decision for the exact check.
 Discovering devices or reading the plan grants neither permission.
 
-## Requests
+## Project requests
+
+The same private queue can request a project inspection, a phone list,
+a proposal or status. These calls have no path, key, upload control or
+approval field. The host resolves the live actor again, requires an
+eligible local workspace and checks the account and project before any
+decision. An external caller cannot fall back to the first workspace.
+See the [app boundary](mobile-build.md) for user decisions and evidence.
+
+## Capacity requests
 
 - The command and tool accept no arguments. The injected actor is bound to
   one live host. External clients require a single host. A local external

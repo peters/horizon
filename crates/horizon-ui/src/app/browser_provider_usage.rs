@@ -1,4 +1,4 @@
-//! Host bridge for read-only provider usage requests from MCP and CLI plans.
+//! Host bridge for provider usage and project test requests from MCP and CLI plans.
 //! The claim of the agents' requests runs on the coordination worker, and so
 //! does every answer, so a slow disk never stalls a frame.
 mod testing;
@@ -18,6 +18,7 @@ use super::{HorizonApp, browser_requests::actor_panel};
 
 #[derive(Default)]
 pub(super) struct UsageHostState {
+    pub(in crate::app) app_tests: horizon_core::mobile_build::testing::desk::Desk,
     pub(super) home_check: Option<horizon_core::sync::home_settings::HomeTestCheck>,
     tests: Option<testing::PendingTests>,
     pending: Vec<PendingUsage>,
@@ -91,6 +92,11 @@ impl HorizonApp {
         self.claim_provider_usage(queue, ctx);
         let mut changed = self.finish_provider_usage();
         changed |= self.check_tests(Vec::new());
+        changed |= self
+            .browser_create_host
+            .provider_usage
+            .app_tests
+            .poll(&self.board, &self.remote_browser_credentials);
         let home = &mut self.browser_create_host.provider_usage.home_check;
         if let Some(check) = home.take() {
             *home = check.poll(&self.template_config, &self.remote_browser_credentials);

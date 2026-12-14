@@ -55,3 +55,14 @@ Use the [profile and package setup](../../architecture/mobile-build.md).
    provider, phone and billable session. If authorized, verify the release
    and outcome on the provider dashboard, then check the plan again.
    Keep the app, account, recording and dashboard link private.
+
+## MB4. Workspace and consent
+
+Run the `mobile_test` tests in core and the `app_query` tests in the UI.
+Use two workspaces. Confirm that only the owner can inspect a pending
+proposal, that a different workspace cannot replace it and that the
+tool has no approval action. Repeat after changing the workspace identity
+and after expiry. Withdraw access before approval and during a launch.
+Check that the worker stops and that a confirmed release clears the old
+view. Simulate a lost worker after launch. Check that the host keeps the
+warning until the user acknowledges it.

@@ -860,13 +860,19 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 208;
-pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 347;
+pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 209;
+pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 349;
 
 /// Wall-clock hits in the G3-guarded files that are not periodic starters of
 /// ticketed work: `(file, site, hits, reason)`. A periodic starter migrates to
 /// `PeriodicGate` and leaves this table.
 pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
+    (
+        "crates/horizon-core/src/mobile_build/testing/desk.rs",
+        "impl Desk / fn poll",
+        2,
+        "elapsed time and comparison for the one-use app test approval expiry",
+    ),
     (
         "crates/horizon-ui/src/app/sync/actions/browser_start.rs",
         "impl HomeBrowserStart / fn result",

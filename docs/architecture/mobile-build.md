@@ -26,6 +26,12 @@ Opening a checked package gives a private copy of the exact bytes that
 were checked. This prevents a second read of a replaced file at the
 original path.
 
+Let the host handle one app test at a time. This keeps a proposal tied
+to the workspace that requested it and prevents concurrent charges
+through this host. Only a separate user action can authorize one run.
+This limit applies to this process. It cannot reserve the team's other
+capacity or enforce limits on a different computer.
+
 ## Project setup
 
 Commit `.horizon/app-tests.json` in the app project. For example, an
@@ -139,7 +145,37 @@ unconfirmed end requires dashboard verification before another attempt.
 Closing a named session does not prove that the account now has space.
 Other jobs can claim it. Check capacity again before the next test.
 
+## Host and project
+
+The test host owns one active job. It resolves the calling agent's
+workspace from the current board. An external caller needs an active
+local workspace. Mirrored and machine-placed projects require a caller
+on the computer with the checkout. The caller cannot supply a path.
+
+An inspection uses the project and revision. A device lookup uses the
+app account. A proposal checks both and the current capacity before asking the user.
+These operations are read-only.
+There is no grant or launch command on the agent queue. Only a separate
+user decision can run a proposal. A change to the workspace, its folder
+or the credential generation invalidates it. A decision expires after
+five minutes. A pending decision or running test cannot be overwritten.
+
+The host registers one worker at a time and publishes the latest
+state only to the same project. An unknown transfer or release requires
+a dashboard check and explicit user acknowledgment. A clean process exit
+or crash loses in-memory evidence. Check the provider before retrying an
+interrupted job.
+
 ## Verification
+
+Follow [MB4](../testing/procedures/mobile-build.md#mb4-workspace-and-consent).
+`mobile_test_async_inspection_uses_the_project_without_an_account`
+returns the selected build without opening a decision. A proposal returns
+the decision state only to its workspace. Another project sees **Busy**.
+A stale decision cannot start the worker. After an uncertain release,
+another request must wait until a person acknowledges the warning.
+`mobile_test_withdrawal_invalidates_a_pending_decision_and_stops_a_running_job`
+checks that withdrawal invalidates a proposal and cancels an active test.
 
 `cargo test -p horizon-core mobile_test` covers the launch and cleanup
 with a simulated service. Follow [MB3](../testing/procedures/mobile-build.md#mb3-one-approved-launch)
