@@ -4,6 +4,8 @@
 //! UI-independent `horizon-browser` crate. This module adapts that engine to
 //! Horizon persistence, panels, and private MCP host coordination.
 
+#[cfg(target_os = "linux")]
+mod firefox_display;
 mod handoff;
 #[doc(hidden)]
 pub mod manifest;
@@ -386,6 +388,17 @@ impl BrowserPanelState {
 
     fn start_session(&mut self, initial_url: Option<String>, remote: Option<RemoteSessionRequest>) {
         let browser = self.config.clone();
+        #[cfg(target_os = "linux")]
+        let browser = match firefox_display::launch_config(browser, remote.is_some(), |key| std::env::var_os(key)) {
+            Ok(config) => config,
+            Err(error) => {
+                self.loading = false;
+                self.status = BrowserStatus::Error {
+                    message: error.to_string(),
+                };
+                return;
+            }
+        };
         let home = crate::horizon_home::HorizonHome::resolve();
         let capture_directory = self.capture_directory(&home);
         self.frame_slot.file_chooser().register_consumer();

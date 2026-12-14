@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Browser panel graphics</title>
+<style>
+  body { margin: 3rem; font: 18px system-ui; color: #172033; background: white; }
+  section { display: inline-grid; margin-right: 2rem; gap: 1rem; }
+  canvas { border: 1px solid #637188; }
+</style>
+<h1>Browser panel graphics</h1>
+<section><strong>WebGL 1</strong><canvas id="webgl" width="160" height="160"></canvas><output id="result1"></output></section>
+<section><strong>WebGL 2</strong><canvas id="webgl2" width="160" height="160"></canvas><output id="result2"></output></section>
+<script>
+  function shader(gl, type, source) {
+    const stage = gl.createShader(type);
+    gl.shaderSource(stage, source);
+    gl.compileShader(stage);
+    if (!gl.getShaderParameter(stage, gl.COMPILE_STATUS)) throw Error("Shader failed");
+    return stage;
+  }
+
+  function triangle(canvas) {
+    const gl = canvas.getContext(canvas.id, { antialias: false, preserveDrawingBuffer: true });
+    if (!gl) return "Unavailable";
+    const program = gl.createProgram();
+    const newer = canvas.id === "webgl2";
+    const header = newer ? "#version 300 es\n" : "";
+    const vertex = (newer ? "in" : "attribute") + " vec2 position; void main(){gl_Position = vec4(position, 0., 1.);}";
+    const fragment = newer ? "out vec4 color; void main(){color = vec4(0., 0., 1., 1.);}"
+                           : "void main(){gl_FragColor = vec4(0., 1., 0., 1.);}";
+    gl.attachShader(program, shader(gl, gl.VERTEX_SHADER, header + vertex));
+    gl.attachShader(program, shader(gl, gl.FRAGMENT_SHADER, header + "precision mediump float;\n" + fragment));
+    gl.bindAttribLocation(program, 0, "position");
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return "Link failed";
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-.8, -.8, .8, -.8, 0, .8]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    const pixel = new Uint8Array(4);
+    gl.readPixels(80, 80, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    if (pixel.join(",") !== (newer ? "0,0,255,255" : "0,255,0,255")) return "Incorrect center";
+    gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    if (pixel.join(",") !== "0,0,0,255") return "Incorrect corner";
+    return !gl.isContextLost() && gl.getError() === gl.NO_ERROR ? "Pass" : "Draw failed";
+  }
+
+  for (const canvas of document.querySelectorAll("canvas")) {
+    try {
+      canvas.nextElementSibling.textContent = triangle(canvas);
+    } catch (error) {
+      canvas.nextElementSibling.textContent = error.message;
+    }
+  }
+</script>
+</html>

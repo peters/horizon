@@ -1,0 +1,35 @@
+---
+applyTo: "crates/horizon-core/src/browser/firefox_display.rs,crates/horizon-core/src/browser/mod.rs"
+---
+
+# Trust boundary of the local Firefox display
+
+[The display decision](../../architecture/browser-firefox-display.md)
+applies to a Linux host with local browser panels.
+
+## What is untrusted
+
+A page and a browser tool caller can request a page or a browser engine.
+Neither one selects an X11 server. The host operator controls the environment,
+the browser binaries, the X server and the X authority file. An incorrect
+host setting can send windows to an unintended display.
+
+## What the code guarantees
+
+- Only a local Firefox launch reads the display setting. It accepts a
+  colon and one to five decimal digits with a value at most 65535.
+  The launch uses one argument. It does not use a shell.
+- Horizon requires an absolute authority path. It does not open the file,
+  copy its contents or include the input in a validation error.
+- Firefox keeps its configured automation disclosure policy and
+  `firefox_system_access` setting. The display option does not grant
+  system access on its own. Remote sessions keep their own configuration.
+- The display does not change the browser profile or its network route.
+
+## What the code does not guarantee
+
+Horizon does not check the owner of the X server, the file permissions,
+the X cookie or the graphics driver. Other clients with access to the
+same X server can see windows and send input. Use a private display
+and a private authority file. Do not share them across trust boundaries.
+A display number alone gives no isolation.
