@@ -177,8 +177,7 @@ impl ConversationSubState {
             self.states.clear();
         } else {
             for state in self.states.values_mut() {
-                state.clear_partial_full();
-                state.clear_partial_history();
+                state.reset_connection();
             }
         }
         self.dirty = self.hub_supported && !self.desired.is_empty();
@@ -193,8 +192,7 @@ impl ConversationSubState {
         self.clear_pending_resyncs();
         self.history.reset(false, &mut self.states);
         for state in self.states.values_mut() {
-            state.clear_partial_full();
-            state.clear_partial_history();
+            state.reset_connection();
         }
     }
 
@@ -250,8 +248,7 @@ impl ConversationSubState {
                 let key = (r.node_id.clone(), r.panel_id.clone());
                 if self.sent.insert(key.clone()) {
                     let state = self.states.entry(key).or_default();
-                    let stream_epoch = state.stream_epoch();
-                    let last_revision = state.last_revision();
+                    let (stream_epoch, last_revision) = state.subscription_base();
                     out.push(EnvelopePayload::ConversationSubscribe(ConversationSubscribe {
                         node_id: r.node_id.clone(),
                         panel_id: r.panel_id.clone(),
@@ -768,6 +765,65 @@ mod tests {
             CAPABILITY_CONVERSATION_V1.to_owned(),
             CAPABILITY_CONVERSATION_EPOCH_V1.to_owned(),
         ]
+    }
+
+    #[test]
+    fn pending_previews_wait_for_the_whole_reply_on_reconnect() {
+        use horizon_sync_protocol::conversation_full_chunks_from_document;
+
+        let mut doc = make_multi_chunk_doc(7, 'n');
+        doc.queued_previews = vec!["The upper path".into(), "The upper path".into()];
+        let full = conversation_full_chunks_from_document("node-home", "pa-1", 0, 42, &doc).expect("full");
+        assert!(full.len() > 1);
+        let caps = conversation_caps();
+        let now = Instant::now();
+        let mut st = ConversationSubState::default();
+        st.connected(true, &caps, false);
+        assert!(st.set_desired(vec![PanelRef {
+            node_id: "node-home".into(),
+            panel_id: "pa-1".into(),
+        }]));
+        let _ = st.take_outbound(now);
+        for chunk in full.iter().cloned() {
+            st.apply_full(chunk, now);
+        }
+        let snapshot = |s: &ConversationSubState| s.snapshot("node-home", "pa-1").expect("held tail");
+        let held = snapshot(&st);
+        assert!(!held.needs_resync);
+
+        for explicit_disconnect in [true, false] {
+            if explicit_disconnect {
+                st.disconnected();
+            }
+            st.connected(true, &caps, false);
+            let waiting = snapshot(&st);
+            assert!(
+                waiting.needs_resync,
+                "the previous connection cannot confirm the pending list"
+            );
+            assert_eq!(waiting.status, held.status);
+            assert!(matches!(st.take_outbound(now).as_slice(),
+                [EnvelopePayload::ConversationSubscribe(sub)] if sub.last_revision == 0 && sub.stream_epoch == 0));
+            for chunk in full.iter().cloned() {
+                assert!(snapshot(&st).needs_resync);
+                st.apply_full(chunk, now);
+            }
+            let confirmed = snapshot(&st);
+            assert!(!confirmed.needs_resync);
+            assert_eq!(confirmed.status, held.status);
+            assert!(st.take_outbound(now).is_empty());
+        }
+
+        doc.queued_previews.clear();
+        doc.revision += 1;
+        for chunk in conversation_full_chunks_from_document("node-home", "pa-1", 0, 42, &doc).expect("updated") {
+            st.apply_full(chunk, now);
+        }
+        st.disconnected();
+        st.connected(true, &caps, false);
+        assert!(!snapshot(&st).needs_resync);
+        assert!(matches!(st.take_outbound(now).as_slice(),
+            [EnvelopePayload::ConversationSubscribe(sub)] if sub.last_revision == 8 && sub.stream_epoch == 42));
     }
 
     #[test]

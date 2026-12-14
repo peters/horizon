@@ -33,6 +33,13 @@ Check pending previews (`SYNC-166`).
 4. In CONVO-SYNC-02, `hub_relays_conversation_full_delta_resync_and_revoke_unsubscribe`
    forwards the duplicate lines and the replacement on the same panel.
    An older relay can drop the extra fields. Never infer delivery.
+5. Run `pending_previews_wait_for_the_whole_reply_on_reconnect`. Reconnect
+   to the same store with two identical pending lines. Keep the last
+   document visible but treat the list as stale. Check one subscription
+   with a zero base. Withhold the last chunk at the same revision and
+   check that the list is still stale. Finish the full reply and check
+   the two entries. Remove both. A new connection must now resume with
+   the saved epoch and revision. Repeat with no disconnect event.
 
 Check the other protocol results.
 
