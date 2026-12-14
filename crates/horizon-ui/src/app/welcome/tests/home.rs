@@ -174,12 +174,12 @@ fn full_access_home_page_shows_three_tiles_no_home_card_no_pickup_and_home_short
 
     let texts = frame_texts_at(&ctx, &mut app, [1200.0, 900.0]);
     assert!(
-        texts.iter().any(|t| t == "What do you want to do on Studio?"),
+        texts.iter().any(|t| t == "What do you want to build on Studio?"),
         "{texts:?}"
     );
     assert!(
         texts.iter().any(|t| {
-            t == "Studio has no workspace yet. Choose a start below. It runs on Studio, not on this computer."
+            t == "Your project files, agents and browsers stay on Studio. You can return from another device."
         }),
         "{texts:?}"
     );
@@ -195,6 +195,7 @@ fn full_access_home_page_shows_three_tiles_no_home_card_no_pickup_and_home_short
         })
         .collect();
     assert!(action_positions[0] < action_positions[1] && action_positions[1] < action_positions[2]);
+    assert!(texts.iter().any(|t| t == "Switch computer"));
     assert!(
         !texts.iter().any(|t| t == WelcomeTile::Machine.action()),
         "Machine tile must not appear on a home board: {texts:?}"
@@ -235,10 +236,7 @@ fn view_and_approve_home_page_shows_notice_sentence_and_no_tiles() {
     assert!(app.welcome_page_visible());
 
     let texts = frame_texts_at(&ctx, &mut app, [1200.0, 900.0]);
-    assert!(
-        texts.iter().any(|t| t == "What do you want to do on Studio?"),
-        "{texts:?}"
-    );
+    assert!(texts.iter().any(|t| t == "Workspaces on Studio"), "{texts:?}");
     assert!(
         texts
             .iter()

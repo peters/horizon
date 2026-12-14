@@ -19,9 +19,17 @@ workspace on that home. Wait for its summary before the panel request.
 **View & approve** gives no start actions. These rules apply to the Welcome
 start page. They do not change the selection of a workspace for other commands.
 
+Put the location above the tiles. On a new client, the button opens the
+connection form. On a paired client, it opens the existing list of homes.
+The local home status and advanced settings keep their usual routes. Only
+the existing controls can pair or change a board. Starting a project does
+not require a provider account. A location change, a theme change or a new
+size updates the page. Keyboard focus and pointer hover update the button.
+The button starts no poll or discovery while the page is idle.
+
 ## Verification
 
-Use [the Welcome procedure](../testing/procedures/welcome-page.md), W8 to W13.
+Use [the Welcome procedure](../testing/procedures/welcome-page.md), W8 to W14.
 On an empty local board, a browser opens in a visible local workspace. An
 agent can ask for a local folder. With a hidden home workspace, neither action
 sends a request to the home. A cancelled search cannot start a terminal there.

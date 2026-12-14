@@ -18,6 +18,7 @@ mod frame;
 mod home_card;
 mod home_start;
 mod layout;
+mod location;
 mod page;
 mod pickup;
 mod tiles;
@@ -71,7 +72,7 @@ const PAGE_PAD_TOP: i8 = 44;
 /// The space below the row of shortcuts, in whole points.
 const PAGE_PAD_BOTTOM: f32 = 28.0;
 /// The widest line of the text under the heading.
-const HEADING_MAX_WIDTH: f32 = 720.0;
+const HEADING_MAX_WIDTH: f32 = 500.0;
 /// The font of the heading.
 const HEADING_FONT: f32 = 28.0;
 /// The line height of the heading, as a multiple of its font size.
@@ -123,10 +124,10 @@ const KEY_RADIUS: u8 = 6;
 const KEY_FONT: f32 = 10.0;
 
 /// The heading of the page.
-pub(in crate::app) const HEADING: &str = "What do you want to do?";
+pub(in crate::app) const HEADING: &str = "What do you want to build?";
 /// The line under the heading.
-pub(in crate::app) const LEAD: &str = "Horizon is one canvas for your terminals, your agents, your browsers and your \
-                                       machines. Choose a start below, or pick up an existing conversation.";
+pub(in crate::app) const LEAD: &str = "Start with an agent on this computer, or connect to a home to use its projects, \
+                                       build tools and browsers from here.";
 /// The line that starts the row of shortcuts.
 pub(in crate::app) const SHORTCUTS_LEAD: &str = "You know Horizon already?";
 

@@ -77,6 +77,10 @@ Every HTTP upgrade header and binary WebSocket frame from a hub (`Welcome`,
 `FolderListReply`, `ProtocolError`) and every
 blob or row read back from `SyncSubscriberCache` is untrusted input.
 
+- The location button on the Welcome start page can open a form or the
+  existing list of homes. It submits no pairing data, selects no home,
+  changes no role and starts no local home. The existing controls own
+  those decisions. A remote name is display text only.
 - A hub can echo, delay or omit its heartbeat reply. The subscriber accepts one reply
   for the outstanding ping on the authenticated socket. It matches both the sequence
   and the echoed timestamp. It measures elapsed time on the local monotonic clock.

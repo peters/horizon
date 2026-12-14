@@ -116,10 +116,10 @@ fn write_target_copy(target: WelcomeTarget<'_>, heading: &mut String, lead: &mut
             ..
         } => {
             use std::fmt::Write;
-            let _ = write!(heading, "What do you want to do on {name}?");
+            let _ = write!(heading, "What do you want to build on {name}?");
             let _ = write!(
                 lead,
-                "{name} has no workspace yet. Choose a start below. It runs on {name}, not on this computer."
+                "Your project files, agents and browsers stay on {name}. You can return from another device."
             );
         }
         WelcomeTarget::Home {
@@ -128,7 +128,7 @@ fn write_target_copy(target: WelcomeTarget<'_>, heading: &mut String, lead: &mut
             ..
         } => {
             use std::fmt::Write;
-            let _ = write!(heading, "What do you want to do on {name}?");
+            let _ = write!(heading, "Workspaces on {name}");
             let _ = write!(
                 lead,
                 "{name} has no workspace yet. This device can view and approve only."
@@ -309,18 +309,14 @@ impl WelcomeMetrics {
                 + ACTION_FONT * ACTION_LINE_HEIGHT
                 + TILE_PAD
         };
-        let heading_height = if target.is_local() {
-            HEADING_FONT * HEADING_LINE_HEIGHT
-        } else {
-            let wrapped = painter.layout_job(centred_job(
-                heading,
-                &egui::FontId::proportional(HEADING_FONT),
-                theme::FG(),
-                width.max(1.0),
-                Weight::Black,
-            ));
-            wrapped.size().y.max(HEADING_FONT * HEADING_LINE_HEIGHT)
-        };
+        let wrapped = painter.layout_job(centred_job(
+            heading,
+            &egui::FontId::proportional(HEADING_FONT),
+            theme::FG(),
+            width.max(1.0),
+            Weight::Black,
+        ));
+        let heading_height = wrapped.size().y.max(HEADING_FONT * HEADING_LINE_HEIGHT);
         let lead = painter.layout(
             lead_text.to_owned(),
             egui::FontId::proportional(LEAD_FONT),
@@ -354,6 +350,7 @@ impl WelcomeMetrics {
             + heading_height
             + HEADING_GAP
             + lead_height
+            + super::location::HEIGHT
             + tiles_section_height
             + home_section_height
             + pickup_height

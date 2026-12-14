@@ -27,6 +27,12 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   sync hub (`~/.horizon/sync-home.sqlite`, mode `0600`). Each other computer is
   an **away device** that shows one home board at a time and forwards actions to
   it. Horizon never merges boards; use Git to move work between computers.
+- **Develop on a home.** On the empty local board, select **Connect to a
+  home** to open setup or **Choose a home** to use a saved home. The
+  heading names the active home. Use **Open a project** to select its
+  folder or **Develop an app** to start with an agent. No test account is
+  necessary. **Switch computer** opens the location list. To make this
+  computer a home instead, use the separate card below the local tiles.
 - **Start on the selected board.** On the empty local board, **Start with one
   agent** and **Open a browser** use a new local workspace. A paired home can
   already have workspaces. To start on that home, select it first. Its empty
