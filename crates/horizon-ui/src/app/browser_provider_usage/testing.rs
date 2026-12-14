@@ -16,6 +16,24 @@ pub(super) struct PendingTests {
 }
 
 impl HorizonApp {
+    fn app_query(&mut self, actor: &str, command: horizon_core::mobile_build::testing::desk::Command) -> Report {
+        let workspace = match self.resolve_host_caller(actor) {
+            Ok(HostCaller::Panel { workspace_id, .. }) => workspace_id,
+            Ok(HostCaller::External { workspace_id: Some(id) }) if self.board.active_workspace == Some(id) => id,
+            _ => return Report::unavailable(HostState::Unavailable),
+        };
+        let status = self.browser_create_host.provider_usage.app_tests.request(
+            &self.board,
+            workspace,
+            &self.remote_browser_credentials,
+            command,
+        );
+        Report {
+            app: Some(Box::new(status)),
+            ..Report::checked(&[])
+        }
+    }
+
     fn check_caller(&self, request: &Request) -> Result<(), HostState> {
         if self.browser_host_retiring() || request.host_instance != manifest::host_instance() {
             return Err(HostState::Unavailable);
@@ -64,6 +82,11 @@ impl HorizonApp {
         for request in requests {
             if let Err(state) = self.check_caller(&request) {
                 self.send_check(request, Report::unavailable(state));
+                continue;
+            }
+            if let Some(command) = &request.app {
+                let result = self.app_query(&request.actor, command.clone());
+                self.send_check(request, result);
                 continue;
             }
             let batch = pending.get_or_insert_with(|| PendingTests {
@@ -121,6 +144,32 @@ mod tests {
         assert_eq!(first.products, second.products);
         assert_eq!(first.products.len(), 2);
         assert!(app.board.panels.is_empty());
+    }
+
+    #[test]
+    fn app_query_resolves_the_selected_workspace_before_inspection() {
+        use horizon_core::mobile_build::testing::desk::{Command, Phase};
+        let (temp, mut app) = test_app();
+        let actor = manifest::live_host::external_actor_with_nonce("nonce001").expect("actor");
+        assert_eq!(app.app_query(&actor, Command::Status {}).state, HostState::Unavailable);
+        let owner = app.board.create_workspace("weather");
+        app.board.active_workspace = Some(owner);
+        app.board.workspace_mut(owner).expect("workspace").cwd = Some(temp.path().to_path_buf());
+        let root = app.host_manifest_root().to_path_buf();
+        let host = manifest::host_instance();
+        let req = Request::with_app(
+            &root,
+            AgentIdentity::new(&actor, Some(host)),
+            Duration::from_secs(10),
+            Some(Command::Status {}),
+        )
+        .expect("enqueue");
+        app.check_tests(Request::claim(&root, host).expect("claim"));
+        app.settle_browser_host_io();
+        let reply = req.take(&root).expect("take").expect("response");
+        assert_eq!(reply.app.expect("status").phase, Phase::Idle);
+        assert!(reply.products.is_empty());
+        assert!(app.browser_create_host.provider_usage.tests.is_none());
     }
 
     #[test]

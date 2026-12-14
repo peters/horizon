@@ -31,6 +31,17 @@ receipt. Do not select an untrusted branch as a trusted release source.
   checkout and send the verified snapshot itself. Empty or stale
   evidence must never authorize a substitute package.
 
+## Workspace decisions
+
+One host job can hold a user decision at a time. Never return the host
+ticket to a tool. An approval must match the current ticket, project,
+account generation, phase and decision lifetime. A change while running
+requests cancellation. A lost worker cannot report a confirmed release.
+Agents can neither acknowledge uncertain charges nor dismiss a warning.
+Users sharing an OS account or Full home access share the host trust
+boundary. The ticket prevents stale decisions. It does not authenticate
+the operator by itself.
+
 ## Launch worker
 
 The host must construct an approval from the user's action. A tool request

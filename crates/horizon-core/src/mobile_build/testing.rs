@@ -1,5 +1,6 @@
 //! A single, user-approved launch check. This API has no arbitrary request,
 //! service, path, driver command, text input or credential parameters.
+pub mod desk;
 mod provider;
 #[cfg(test)]
 mod tests;

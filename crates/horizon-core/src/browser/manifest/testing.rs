@@ -1,4 +1,4 @@
-//! Read-only test capability requests. A request can select no path, account,
+//! Test capacity and project requests. A request can select no path, account,
 //! network address or machine. Only the addressed live host can answer.
 use std::{
     io,
@@ -16,6 +16,7 @@ use super::queue::{
     write_private_json,
 };
 use crate::browser::remote_usage::testing::TestAccess;
+use crate::mobile_build::testing::desk::{Command, Status};
 
 /// No credentials, account names, environment variables, or machine overrides.
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
@@ -52,6 +53,8 @@ impl HostState {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Report {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<Box<Status>>,
     pub state: HostState,
     pub checked_at_millis: i64,
     pub products: Vec<TestAccess>,
@@ -61,6 +64,7 @@ impl Report {
     #[must_use]
     pub fn unavailable(state: HostState) -> Self {
         Self {
+            app: None,
             state,
             checked_at_millis: 0,
             products: Vec::new(),
@@ -70,6 +74,7 @@ impl Report {
     #[must_use]
     pub fn checked(products: &[TestAccess]) -> Self {
         Self {
+            app: None,
             state: HostState::Checked,
             checked_at_millis: now_millis(),
             products: products.to_vec(),
@@ -80,6 +85,8 @@ impl Report {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<Command>,
     id: String,
     pub actor: String,
     pub host_instance: String,
@@ -158,6 +165,20 @@ impl Request {
     /// # Errors
     /// Requires a live host identity, space in the queue and a writable private runtime directory.
     pub fn enqueue(root: &Path, identity: AgentIdentity<'_>, timeout: Duration) -> io::Result<Self> {
+        Self::with_app(root, identity, timeout, None)
+    }
+
+    /// # Errors
+    /// Requires a live host and the same bounded queue as a capacity check.
+    pub fn with_app(
+        root: &Path,
+        identity: AgentIdentity<'_>,
+        timeout: Duration,
+        app: Option<Command>,
+    ) -> io::Result<Self> {
+        if matches!(&app,Some(Command::Propose{check}) if !check.valid()) {
+            return Err(mismatch());
+        }
         validate_actor(identity.actor)?;
         let host_instance = identity
             .host_instance
@@ -171,6 +192,7 @@ impl Request {
             return Err(io::Error::from(io::ErrorKind::WouldBlock));
         }
         let request = Self {
+            app,
             id: browserctl_core::new_action_id(),
             actor: identity.actor.to_owned(),
             host_instance: host_instance.into(),

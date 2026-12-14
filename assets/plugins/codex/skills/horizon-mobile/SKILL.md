@@ -68,6 +68,12 @@ environment, upload and paid run before starting them.
 
 ## Identify a project build
 
+Use the workspace on the host that owns the checkout. The host handles
+one proposal at a time. An agent cannot approve a launch. A changed
+project, expired request or changed account requires a fresh decision.
+If the host closes during a test, inspect the provider dashboard before
+arranging another session.
+
 For a launch check, identify a stable accessibility ID on the initial
 screen. A visible element demonstrates that check only. Require a matching
 terminal session status to report a release. If the start or end is
