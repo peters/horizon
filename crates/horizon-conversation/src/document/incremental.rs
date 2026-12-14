@@ -429,6 +429,7 @@ impl IncrementalDocumentBuilder {
             && prev_doc.blocks[..middle_start_idx] == head_blocks[..]
             && prev_doc.blocks[tail_blk_idx..] == tail_doc.blocks[..]
             && prev_doc.status == tail_doc.status
+            && prev_doc.queued_previews == tail_doc.queued_previews
             && prev_doc.permission_prompt == tail_doc.permission_prompt;
         let revision = if unchanged {
             prev_doc.revision
@@ -447,6 +448,7 @@ impl IncrementalDocumentBuilder {
         embeds.extend(tail_embeds);
 
         let mut builder = ConversationDocumentBuilder::new(revision).has_conversation_form(true);
+        builder = builder.queued_previews(tail_doc.queued_previews).ok()?;
         if let Some(status) = tail_doc.status {
             builder = builder.status(status).ok()?;
         }

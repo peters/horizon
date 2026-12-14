@@ -150,8 +150,7 @@ impl HistoryPage {
         }
         self.embed_count = count_doc_embeds(&self.doc);
         if self.is_tail() {
-            self.doc.has_conversation_form = self.doc.has_conversation_form
-                && (!self.doc.blocks.is_empty() || self.doc.status.is_some() || self.doc.permission_prompt.is_some());
+            self.doc.has_conversation_form = retains_conversation(&self.doc, &self.doc.blocks);
         } else {
             self.doc.has_conversation_form = !self.doc.blocks.is_empty();
         }
@@ -180,8 +179,7 @@ impl HistoryPage {
         }
         self.embed_count = count_doc_embeds(&self.doc);
         if self.is_tail() {
-            self.doc.has_conversation_form = self.doc.has_conversation_form
-                && (!self.doc.blocks.is_empty() || self.doc.status.is_some() || self.doc.permission_prompt.is_some());
+            self.doc.has_conversation_form = retains_conversation(&self.doc, &self.doc.blocks);
         } else {
             self.doc.has_conversation_form = !self.doc.blocks.is_empty();
         }
@@ -282,6 +280,7 @@ pub fn parse_older_history_page(
         rebuild_sent_files_from_blocks(&mut doc.agent_sent_files, &sent_files_by_block);
     }
     doc.status = None;
+    doc.queued_previews.clear();
     doc.permission_prompt = None;
     doc.has_conversation_form = !doc.blocks.is_empty();
 
@@ -322,14 +321,22 @@ pub fn evict_blocks_before(doc: &ConversationDocument, min_surviving_line: u64) 
         prune_sent_files_to_blocks(&mut agent_sent_files, &blocks);
     }
     Some(ConversationDocument {
-        has_conversation_form: doc.has_conversation_form
-            && (!blocks.is_empty() || doc.status.is_some() || doc.permission_prompt.is_some()),
+        has_conversation_form: retains_conversation(doc, &blocks),
         blocks,
         status: doc.status.clone(),
+        queued_previews: doc.queued_previews.clone(),
         revision: doc.revision.saturating_add(1),
         agent_sent_files,
         permission_prompt: doc.permission_prompt.clone(),
     })
+}
+
+fn retains_conversation(doc: &ConversationDocument, blocks: &[Block]) -> bool {
+    doc.has_conversation_form
+        && (!blocks.is_empty()
+            || doc.status.is_some()
+            || doc.permission_prompt.is_some()
+            || !doc.queued_previews.is_empty())
 }
 
 fn find_clear_divider_line(blocks: &[Block]) -> Option<u64> {
@@ -428,7 +435,7 @@ mod tests {
                 link: None,
             }])]),
         };
-        let doc = ConversationDocument::from_parts(
+        let doc = ConversationDocument::from_stream_parts(
             true,
             (10..20).map(make_block).collect(),
             Some(StatusLine {
@@ -436,6 +443,7 @@ mod tests {
             }),
             3,
             Vec::new(),
+            vec!["next".into()],
         );
         assert!(evict_blocks_before(&doc, 10).is_none());
         let evicted = evict_blocks_before(&doc, 14).expect("prefix should be evicted");
@@ -443,5 +451,6 @@ mod tests {
         assert_eq!(evicted.blocks.len(), 6);
         assert_eq!(evicted.blocks[0].id, BlockId::new(14));
         assert_eq!(evicted.status, doc.status);
+        assert_eq!(evicted.queued_previews, doc.queued_previews);
     }
 }

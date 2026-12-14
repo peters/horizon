@@ -39,9 +39,7 @@ fn document() -> ConversationDocument {
             },
             reply(3, "The second reply."),
         ],
-        status: None,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     }
 }
 

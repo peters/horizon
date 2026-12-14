@@ -1054,6 +1054,12 @@ enabled.
   partial assembly state. Uniquely owned documents update in linear time
   without cloning unchanged blocks, and every committed full document is
   re-validated with `ConversationDocument::validate`.
+- **Pending previews (SYNC-166).** A validated delta replaces the entire
+  list even if it has no block updates. A full snapshot supplies only
+  the final chunk's list. Taking a snapshot for a reader or joining
+  older pages preserves the live list. Equal previews can be distinct
+  items. A missing item gives no proof of receipt or completion. Never
+  replay previews as input or feed them to a file or question opener.
 - **Screen decisions (CONV-130, SYNC-28).** A cached board or a title
   cannot authorize a decision. A fresh board on this connection must
   report the same online node, panel, permission label and active prompt

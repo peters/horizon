@@ -422,6 +422,12 @@ protocol version `2` capability `conversation-v1`.
   validation calls `horizon_conversation::is_valid_embed_path_syntax` (which
   uses `is_forbidden_asset_char` and `is_network_or_url_ref`) with no copied
   literals.
+- **Pending previews (`SYNC-166`).** The model checks up to 32 ordered
+  nonblank lines of at most 1,024 UTF-8 bytes each. It refuses controls,
+  invisible direction marks and Unicode line and paragraph separators.
+  Use the same validator on encode and decode. The final full chunk and
+  each delta include these bytes in their budgets. A preview grants no
+  input, file access or permission. Older relays may omit all previews.
 - **Per-frame size and chunking caps.** `ConversationFull` and
   `ConversationDelta` are bounded at `MAX_CONVERSATION_MESSAGE_BYTES`
   (`524_288` bytes) inside `MAX_FRAME_BYTES` (`1 MiB`), and chunked full
@@ -439,7 +445,7 @@ protocol version `2` capability `conversation-v1`.
   chunk-index, and collection-count limits before computing encoded lengths or
   allocating deduplication sets. It rejects invalid identifiers,
   `revision == 0`, `base_revision == 0`, `revision <= base_revision`, invalid
-  chunk indices, `status` or `agent_sent_files` on non-final chunks,
+  chunk indices, `status`, `queued_previews` or `agent_sent_files` on non-final chunks,
   `agent_sent_files` entries above `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT`
   (`512`) count or `DocumentLimits::MAX_ASSET_REF_BYTES` (`512`) bytes or
   failing `is_valid_embed_path_syntax` (empty, control, bidi, line-separator,

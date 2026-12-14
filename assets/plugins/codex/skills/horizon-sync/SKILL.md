@@ -153,6 +153,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   means only that label survived. **Details unavailable** means the
   program provided no usable single-line label. Open a regular tool
   group to read its calls. Reading a group sends no input.
+- **Pending messages.** Only a current home, relay and reader can carry
+  the pending list together. An older relay can drop the list while still
+  sending the rest of the conversation. The list is read-only. The absence
+  of an item cannot confirm delivery. Check the live terminal before
+  sending the same message again.
 - **An agent ended.** When the home reports an exit, the mirrored panel
   shows **Terminal · Ended** and keeps the transcript above
   **This agent ended.** A draft stays editable, and Enter leaves it in the

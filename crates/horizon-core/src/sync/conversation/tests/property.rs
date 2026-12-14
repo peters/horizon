@@ -489,10 +489,8 @@ impl PropertyHarness {
             2 => SyntheticPanelState::Doc(Arc::new(ConversationDocument {
                 has_conversation_form: false,
                 blocks: Vec::new(),
-                status: None,
                 revision: rev,
-                agent_sent_files: Vec::new(),
-                permission_prompt: None,
+                ..ConversationDocument::default()
             })),
             3 => {
                 // `agent_sent_files`-only update when current state is already a Document:
@@ -515,7 +513,7 @@ impl PropertyHarness {
                     status: rev.is_multiple_of(2).then(|| StatusLine { text: "Working".into() }),
                     revision: rev,
                     agent_sent_files,
-                    permission_prompt: None,
+                    ..ConversationDocument::default()
                 }))
             }
             _ => {
@@ -538,7 +536,7 @@ impl PropertyHarness {
                     status: rev.is_multiple_of(2).then(|| StatusLine { text: "Working".into() }),
                     revision: rev,
                     agent_sent_files,
-                    permission_prompt: None,
+                    ..ConversationDocument::default()
                 }))
             }
         };

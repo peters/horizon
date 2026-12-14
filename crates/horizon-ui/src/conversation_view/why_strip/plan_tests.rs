@@ -55,10 +55,8 @@ fn plain_doc() -> ConversationDocument {
             ),
             make_block(40, false, "Applied the patch and verified the fixtures."),
         ],
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     }
 }
 
@@ -870,10 +868,8 @@ fn finished_lane_doc() -> ConversationDocument {
                 ]),
             },
         ],
-        status: None,
         revision: 4,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     }
 }
 

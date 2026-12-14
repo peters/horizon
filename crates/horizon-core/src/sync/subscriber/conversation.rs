@@ -759,8 +759,7 @@ mod tests {
                 text: format!("Rev {rev}"),
             }),
             revision: rev,
-            agent_sent_files: Vec::new(),
-            permission_prompt: None,
+            ..ConversationDocument::default()
         }
     }
 
@@ -1109,10 +1108,8 @@ mod tests {
                     link: None,
                 }])]),
             }],
-            status: None,
             revision: rev,
-            agent_sent_files: Vec::new(),
-            permission_prompt: None,
+            ..ConversationDocument::default()
         }
     }
 
@@ -1596,10 +1593,8 @@ mod tests {
         let doc = horizon_conversation::ConversationDocument {
             has_conversation_form: true,
             blocks: Vec::new(),
-            status: None,
             revision: 1,
-            agent_sent_files: Vec::new(),
-            permission_prompt: None,
+            ..horizon_conversation::ConversationDocument::default()
         };
         let chunks = conversation_full_chunks_from_document("node-home", "pa-1", 0, 50, &doc).expect("chunks");
         st.apply_full(chunks[0].clone(), t0);
@@ -1674,10 +1669,8 @@ mod tests {
             let doc = horizon_conversation::ConversationDocument {
                 has_conversation_form: true,
                 blocks: Vec::new(),
-                status: None,
                 revision,
-                agent_sent_files: Vec::new(),
-                permission_prompt: None,
+                ..horizon_conversation::ConversationDocument::default()
             };
             conversation_full_chunks_from_document("node-home", "pa-1", 0, 50, &doc).expect("chunks")[0].clone()
         };

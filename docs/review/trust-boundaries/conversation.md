@@ -54,6 +54,11 @@ workstation. The receiver examines the block again.
   A **View & approve** device keeps the existing prompt action with
   the home’s prompt ID. The home still decides whether it applies.
 
+- **Pending lines.** `queued_previews` is bounded plain text about the live
+  tail. Keep equal lines in order. Never parse a line as an instruction,
+  attachment, prompt, link or delivered message. An older page drops all
+  live previews. Eviction of an old prefix keeps the current live list.
+
 - **Fixed limits.** The crate has one place for its limits: the lines of one
   reader pass, the blocks of one document, the bytes of one text node, the
   rows and columns of one table, the items of one list and the nesting depth.

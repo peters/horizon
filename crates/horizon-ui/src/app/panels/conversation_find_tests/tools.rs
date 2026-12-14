@@ -210,9 +210,7 @@ fn closed_tool_run_reports_no_painted_count_shows_badge_and_hides_in_code_scope(
                 }]),
             },
         ],
-        status: None,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
 
     let query = FindQuery::new("hash", false).expect("valid query");
@@ -320,9 +318,7 @@ fn open_tool_run_occurrence_order_matches_engine() {
                 },
             ]),
         }],
-        status: None,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
 
     let query = FindQuery::new("hash", false).expect("valid query");
@@ -562,9 +558,7 @@ fn find_open_change_invalidates_heights_and_closing_above_viewport_keeps_first_v
         has_conversation_form: true,
         revision: 1,
         blocks,
-        status: None,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
 
     let mut view = ConversationView::new(9);

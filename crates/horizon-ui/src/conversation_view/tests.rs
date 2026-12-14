@@ -282,10 +282,8 @@ fn streaming_update_only_relayouts_changed_tail_block() {
                 body: BlockBody::Agent(vec![Node::Paragraph(vec![plain(&format!("Stable block {i}"))])]),
             })
             .collect(),
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
 
     // Warm up two frames so scroll and heights settle.
@@ -359,10 +357,8 @@ fn tail_follow_tracks_scroll_and_jump_to_latest() {
                 ))])]),
             })
             .collect(),
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
 
     // Starts following the tail.
@@ -404,10 +400,8 @@ fn scroll_position_compensates_when_block_above_viewport_grows() {
                 body: BlockBody::Agent(vec![Node::Paragraph(vec![plain(&format!("Block {i}"))])]),
             })
             .collect(),
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
 
     let mut list = VirtualListState::default();
@@ -561,10 +555,8 @@ fn malicious_and_adversarial_content_renders_without_panic() {
                 }]),
             },
         ],
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
 
     let out = run_frame(&ctx, Vec2::new(900.0, 800.0), &mut view, &doc, options);

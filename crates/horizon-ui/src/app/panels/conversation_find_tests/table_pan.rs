@@ -69,9 +69,7 @@ fn wide_table_document() -> ConversationDocument {
             id: TABLE_BLOCK,
             body: BlockBody::Agent(vec![Node::Table { head, rows }]),
         }],
-        status: None,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     }
 }
 

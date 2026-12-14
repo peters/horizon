@@ -19,9 +19,7 @@ fn doc_with_text(revision: u64, text: &str) -> Arc<ConversationDocument> {
                 link: None,
             }])]),
         }],
-        status: None,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     })
 }
 

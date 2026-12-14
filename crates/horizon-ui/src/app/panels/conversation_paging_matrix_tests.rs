@@ -723,10 +723,8 @@ fn away_panel_without_history_capability_never_claims_start_of_conversation() {
                 link: None,
             }])]),
         }],
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     });
     let old_home_snap = horizon_core::sync::RemoteConversationSnapshot {
         status: horizon_core::sync::RemoteConversationStatus::Document(std::sync::Arc::clone(&doc)),

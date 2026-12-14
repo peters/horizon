@@ -221,9 +221,8 @@ mod tests {
                 id: BlockId::new(line),
                 body: BlockBody::Agent(vec![Node::Embed(embed)]),
             }],
-            status: None,
-            permission_prompt: None,
             agent_sent_files: vec![asset],
+            ..ConversationDocument::default()
         }
     }
 

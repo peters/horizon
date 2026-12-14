@@ -34,8 +34,7 @@ fn make_doc(blocks: Vec<Block>, revision: u64, status: Option<&str>) -> Conversa
         blocks,
         status: status.map(|s| StatusLine { text: s.to_owned() }),
         revision,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     }
 }
 

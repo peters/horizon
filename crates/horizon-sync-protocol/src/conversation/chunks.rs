@@ -9,7 +9,7 @@ use super::convert::{
 };
 use super::validate::{
     ChunkedDocumentBudget, WholeDocumentLimitFields, check_bytes, check_count, ensure, sanitize_block,
-    sanitize_conversation_full_with_stats, validate_agent_sent_files, validate_panel_ids,
+    sanitize_conversation_full_with_stats, validate_agent_sent_files, validate_panel_ids, validate_queued_previews,
 };
 use super::{MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES};
 use crate::{
@@ -20,23 +20,11 @@ use ProtocolValidationError as VErr;
 
 const CONVERSATION_FULL_CHUNK_INDEX_TAG: u32 = 5;
 const CONVERSATION_FULL_BLOCKS_TAG: u32 = 8;
-const CONVERSATION_FULL_AGENT_SENT_FILES_TAG: u32 = 11;
 const CONVERSATION_DELTA_UPSERT_BLOCKS_TAG: u32 = 7;
 
 fn encoded_block_field_len(tag: u32, block: &ConversationBlock) -> usize {
     let len = block.encoded_len();
     prost::encoding::key_len(tag) + prost::encoding::encoded_len_varint(len as u64) + len
-}
-
-fn encoded_agent_sent_files_len(files: &[String]) -> usize {
-    files.iter().fold(0usize, |acc, path| {
-        let len = path.len();
-        acc.saturating_add(
-            prost::encoding::key_len(CONVERSATION_FULL_AGENT_SENT_FILES_TAG)
-                + prost::encoding::encoded_len_varint(len as u64)
-                + len,
-        )
-    })
 }
 
 fn chunk_header_len(chunk0_header_len: usize, chunk_index: u32) -> usize {
@@ -73,6 +61,7 @@ pub fn conversation_full_chunks_from_document(
         status,
         revision,
         agent_sent_files,
+        queued_previews,
         permission_prompt,
     } = doc;
 
@@ -88,14 +77,14 @@ pub fn conversation_full_chunks_from_document(
         VErr::InvalidPayload("conversation_full.permission_prompt"),
     )?;
     check_count(blocks.len(), DocumentLimits::MAX_BLOCKS, "conversation_full.blocks")?;
+    validate_queued_previews(queued_previews)?;
     if let Some(status) = status {
         check_bytes(&status.text, DocumentLimits::MAX_STATUS_BYTES, "conversation.status")?;
     }
     let wire_agent_sent_files: Vec<String> = agent_sent_files.iter().map(|a| a.as_str().to_owned()).collect();
     validate_agent_sent_files(&wire_agent_sent_files)?;
-    let agent_sent_files_len = encoded_agent_sent_files_len(&wire_agent_sent_files);
 
-    let template = ConversationFull {
+    let mut template = ConversationFull {
         node_id: node_id.to_owned(),
         panel_id: panel_id.to_owned(),
         subscriber_id,
@@ -107,19 +96,22 @@ pub fn conversation_full_chunks_from_document(
         status: conversation_status_from_model(status.as_ref()),
         stream_epoch,
         agent_sent_files: Vec::new(),
+        queued_previews: Vec::new(),
         has_more_above: false,
         unloaded_older_rows: 0,
         loaded_history_rows: 0,
     };
     let chunk0_header_len = template.encoded_len();
+    template.agent_sent_files = wire_agent_sent_files;
+    template.queued_previews.clone_from(queued_previews);
+    let last_fields_len = template.encoded_len() - chunk0_header_len;
     ensure(
-        chunk0_header_len.saturating_add(agent_sent_files_len) <= MAX_CONVERSATION_MESSAGE_BYTES,
+        chunk0_header_len.saturating_add(last_fields_len) <= MAX_CONVERSATION_MESSAGE_BYTES,
         VErr::FieldTooLong("conversation_full", MAX_CONVERSATION_MESSAGE_BYTES),
     )?;
-    let status = template.status;
 
     let (mut chunk_blocks, last_chunk_bytes) = pack_full_blocks_into_chunks(blocks, chunk0_header_len)?;
-    if last_chunk_bytes.saturating_add(agent_sent_files_len) > MAX_CONVERSATION_MESSAGE_BYTES {
+    if last_chunk_bytes.saturating_add(last_fields_len) > MAX_CONVERSATION_MESSAGE_BYTES {
         if chunk_blocks.len() >= MAX_CONVERSATION_FULL_CHUNKS as usize {
             return Err(VErr::CountExceeded(
                 "conversation_full.chunks",
@@ -129,23 +121,13 @@ pub fn conversation_full_chunks_from_document(
         }
         let next_idx = u32::try_from(chunk_blocks.len()).unwrap_or(u32::MAX);
         ensure(
-            chunk_header_len(chunk0_header_len, next_idx).saturating_add(agent_sent_files_len)
+            chunk_header_len(chunk0_header_len, next_idx).saturating_add(last_fields_len)
                 <= MAX_CONVERSATION_MESSAGE_BYTES,
             VErr::FieldTooLong("conversation_full", MAX_CONVERSATION_MESSAGE_BYTES),
         )?;
         chunk_blocks.push(Vec::new());
     }
-    Ok(finalize_full_chunks(
-        node_id,
-        panel_id,
-        subscriber_id,
-        stream_epoch,
-        *revision,
-        *has_conversation_form,
-        chunk_blocks,
-        status,
-        wire_agent_sent_files,
-    ))
+    Ok(finalize_full_chunks(template, chunk_blocks))
 }
 
 fn pack_full_blocks_into_chunks(
@@ -205,43 +187,28 @@ fn pack_full_blocks_into_chunks(
     Ok((chunk_blocks, current_bytes))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn finalize_full_chunks(
-    node_id: &str,
-    panel_id: &str,
-    subscriber_id: u64,
-    stream_epoch: u64,
-    revision: u64,
-    has_conversation_form: bool,
+    mut template: ConversationFull,
     chunk_blocks: Vec<Vec<ConversationBlock>>,
-    mut status: Option<crate::ConversationStatusLine>,
-    mut agent_sent_files: Vec<String>,
 ) -> Vec<ConversationFull> {
     let total = u32::try_from(chunk_blocks.len()).unwrap_or(u32::MAX);
     let mut out = Vec::with_capacity(chunk_blocks.len());
+    let mut status = template.status.take();
+    let mut agent_sent_files = std::mem::take(&mut template.agent_sent_files);
+    let mut queued_previews = std::mem::take(&mut template.queued_previews);
     for (idx, blocks) in chunk_blocks.into_iter().enumerate() {
         let chunk_index = u32::try_from(idx).unwrap_or(u32::MAX);
-        let is_last = chunk_index + 1 == total;
-        let msg = ConversationFull {
-            node_id: node_id.to_owned(),
-            panel_id: panel_id.to_owned(),
-            subscriber_id,
-            revision,
+        let mut msg = ConversationFull {
             chunk_index,
             chunk_count: total,
-            has_conversation_form,
             blocks,
-            status: if is_last { status.take() } else { None },
-            stream_epoch,
-            agent_sent_files: if is_last {
-                std::mem::take(&mut agent_sent_files)
-            } else {
-                Vec::new()
-            },
-            has_more_above: false,
-            unloaded_older_rows: 0,
-            loaded_history_rows: 0,
+            ..template.clone()
         };
+        if chunk_index + 1 == total {
+            msg.status = status.take();
+            msg.agent_sent_files = std::mem::take(&mut agent_sent_files);
+            msg.queued_previews = std::mem::take(&mut queued_previews);
+        }
         debug_assert!(msg.encoded_len() <= MAX_CONVERSATION_MESSAGE_BYTES);
         out.push(msg);
     }
@@ -274,6 +241,7 @@ pub fn conversation_delta_from_diff(
         status,
         revision,
         agent_sent_files,
+        queued_previews,
         permission_prompt,
     } = new_doc;
     let base_revision = base_doc.revision;
@@ -304,6 +272,7 @@ pub fn conversation_delta_from_diff(
         DocumentLimits::MAX_BLOCKS,
         "conversation_delta.upsert_blocks",
     )?;
+    validate_queued_previews(queued_previews)?;
     if let Some(status) = status {
         check_bytes(&status.text, DocumentLimits::MAX_STATUS_BYTES, "conversation.status")?;
     }
@@ -337,6 +306,7 @@ pub fn conversation_delta_from_diff(
         status: conversation_status_from_model(status.as_ref()),
         stream_epoch,
         agent_sent_files: wire_agent_sent_files,
+        queued_previews: queued_previews.clone(),
         has_more_above: false,
         unloaded_older_rows: 0,
         loaded_history_rows: 0,
@@ -532,12 +502,13 @@ impl ConversationFullReassembler {
         if chunk.chunk_count == 1 {
             let status = conversation_status_into_model(chunk.status)?;
             let agent_sent_files = chunk.agent_sent_files.into_iter().map(AssetRef::new).collect();
-            return Ok(Some(ConversationDocument::from_parts(
+            return Ok(Some(ConversationDocument::from_stream_parts(
                 chunk.has_conversation_form,
                 converted_blocks,
                 status,
                 chunk.revision,
                 agent_sent_files,
+                chunk.queued_previews,
             )));
         }
 
@@ -564,12 +535,13 @@ impl ConversationFullReassembler {
             let agent_sent_files = chunk.agent_sent_files.into_iter().map(AssetRef::new).collect();
             self.budget.reset();
             if let Some(done) = self.active.take() {
-                return Ok(Some(ConversationDocument::from_parts(
+                return Ok(Some(ConversationDocument::from_stream_parts(
                     done.has_conversation_form,
                     done.blocks,
                     status,
                     done.revision,
                     agent_sent_files,
+                    chunk.queued_previews,
                 )));
             }
         }

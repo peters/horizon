@@ -79,10 +79,8 @@ fn doc_with_blocks(blocks: Vec<Block>) -> ConversationDocument {
     ConversationDocument {
         has_conversation_form: !blocks.is_empty(),
         blocks,
-        status: None,
         revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     }
 }
 

@@ -205,10 +205,15 @@ pub(crate) fn sanitize_conversation_full_with_stats(
     if msg.chunk_index + 1 < msg.chunk_count {
         ensure(msg.status.is_none(), VErr::InvalidPayload("conversation_full.status"))?;
         ensure(
+            msg.queued_previews.is_empty(),
+            VErr::InvalidPayload("conversation_full.queued_previews"),
+        )?;
+        ensure(
             msg.agent_sent_files.is_empty(),
             VErr::InvalidPayload("conversation_full.agent_sent_files"),
         )?;
     }
+    validate_queued_previews(&msg.queued_previews)?;
     if let Some(status) = &msg.status {
         validate_status(status)?;
     }
@@ -247,6 +252,7 @@ pub fn sanitize_conversation_delta(mut msg: ConversationDelta) -> VResult<Conver
         DocumentLimits::MAX_BLOCKS,
         "conversation_delta.upsert_blocks",
     )?;
+    validate_queued_previews(&msg.queued_previews)?;
     if let Some(status) = &msg.status {
         validate_status(status)?;
     }
@@ -268,6 +274,11 @@ pub fn sanitize_conversation_delta(mut msg: ConversationDelta) -> VResult<Conver
     msg.unloaded_older_rows = msg.unloaded_older_rows.min(super::CONVERSATION_HISTORY_MAX_ROWS);
     msg.loaded_history_rows = msg.loaded_history_rows.min(super::CONVERSATION_HISTORY_MAX_ROWS);
     Ok(msg)
+}
+
+pub(crate) fn validate_queued_previews(previews: &[String]) -> VResult {
+    horizon_conversation::model::limits::validate_queued_previews(previews)
+        .map_err(|_| VErr::InvalidPayload("conversation.queued_previews"))
 }
 
 fn validate_status(status: &ConversationStatusLine) -> VResult {

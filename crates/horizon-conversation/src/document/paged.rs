@@ -12,7 +12,7 @@
 //! order, with the exact same [`BlockId`] (`BlockId` is the absolute terminal
 //! log line where the block starts and is never renumbered), and with the same
 //! `has_conversation_form`, `status`, `permission_prompt`, and
-//! `agent_sent_files`.
+//! `agent_sent_files`. Only the tail supplies `queued_previews`.
 //!
 //! The invariant holds by construction:
 //! 1. Each older page is aligned to a `BlockBody::Person` turn boundary
@@ -492,13 +492,14 @@ impl PagedDocument {
         }
 
         let agent_sent_files = self.collect_merged_sent_files();
-        let (tail_form, status, permission_prompt) = match &self.tail {
+        let (tail_form, status, permission_prompt, queued_previews) = match &self.tail {
             Some(tail) => (
                 tail.doc.has_conversation_form,
                 tail.doc.status.clone(),
                 tail.doc.permission_prompt.clone(),
+                tail.doc.queued_previews.clone(),
             ),
-            None => (false, None, None),
+            None => (false, None, None, Vec::new()),
         };
 
         ConversationDocument {
@@ -507,6 +508,7 @@ impl PagedDocument {
             status,
             revision: self.revision.max(1),
             agent_sent_files,
+            queued_previews,
             permission_prompt,
         }
     }

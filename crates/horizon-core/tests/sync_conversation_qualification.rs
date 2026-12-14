@@ -214,8 +214,7 @@ fn doc_with(rev: u64, blocks: Vec<Block>, status: Option<&str>) -> ConversationD
         blocks,
         status: status.map(|t| StatusLine { text: t.to_owned() }),
         revision: rev,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     }
 }
 

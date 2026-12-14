@@ -44,6 +44,8 @@ impl DocumentLimits {
     pub const MAX_TABLE_ROWS: usize = 1_024;
     /// Maximum byte length of a [`StatusLine::text`].
     pub const MAX_STATUS_BYTES: usize = 1_024;
+    /// Maximum number of pending items carried on the live tail.
+    pub const MAX_QUEUED_PREVIEWS: usize = 32;
     /// Maximum byte length of an [`super::AssetRef`] or unknown embed kind name.
     pub const MAX_ASSET_REF_BYTES: usize = 512;
     /// Maximum number of [`Embed`] nodes inside a single [`Block`].
@@ -72,6 +74,10 @@ impl DocumentLimits {
 pub enum DocumentError {
     #[error("document has {count} blocks, exceeding limit of {max}")]
     TooManyBlocks { count: usize, max: usize },
+    #[error("too many pending conversation previews")]
+    TooManyQueuedPreviews,
+    #[error("pending conversation preview must be a nonblank single line")]
+    InvalidQueuedPreview,
     #[error("duplicate block id {id:?}")]
     DuplicateBlockId { id: BlockId },
     #[error("{field} length {len} bytes exceeds limit of {max} bytes")]
@@ -130,6 +136,7 @@ pub struct ConversationDocumentBuilder {
     seen_ids: HashSet<BlockId>,
     total_embeds: usize,
     status: Option<StatusLine>,
+    queued_previews: Vec<String>,
     revision: u64,
     agent_sent_files: Vec<AssetRef>,
     permission_prompt: Option<PermissionPrompt>,
@@ -161,6 +168,17 @@ impl ConversationDocumentBuilder {
     pub fn status(mut self, status: StatusLine) -> Result<Self, DocumentError> {
         validate_status(&status)?;
         self.status = Some(status);
+        Ok(self)
+    }
+
+    /// Replace the display-only queue on this live document.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DocumentError`] if a preview is invalid or the list is too long.
+    pub fn queued_previews(mut self, previews: Vec<String>) -> Result<Self, DocumentError> {
+        validate_queued_previews(&previews)?;
+        self.queued_previews = previews;
         Ok(self)
     }
 
@@ -239,6 +257,7 @@ impl ConversationDocumentBuilder {
             blocks: self.blocks,
             status: self.status,
             revision: self.revision,
+            queued_previews: self.queued_previews,
             agent_sent_files: self.agent_sent_files,
             permission_prompt: self.permission_prompt,
         }
@@ -255,6 +274,7 @@ pub(super) fn validate_document(document: &ConversationDocument) -> Result<(), D
     if let Some(status) = &document.status {
         validate_status(status)?;
     }
+    validate_queued_previews(&document.queued_previews)?;
     if let Some(prompt) = &document.permission_prompt {
         validate_permission_prompt(prompt)?;
     }
@@ -281,6 +301,28 @@ pub(super) fn validate_document(document: &ConversationDocument) -> Result<(), D
     }
     for asset in &document.agent_sent_files {
         check_text_len("agent_sent_file", asset.as_str(), DocumentLimits::MAX_ASSET_REF_BYTES)?;
+    }
+    Ok(())
+}
+
+/// Check pending preview bounds for both local documents and wire messages.
+///
+/// # Errors
+///
+/// Returns a [`DocumentError`] for a long queue, oversized line, blank or control text.
+pub fn validate_queued_previews(previews: &[String]) -> Result<(), DocumentError> {
+    if previews.len() > DocumentLimits::MAX_QUEUED_PREVIEWS {
+        return Err(DocumentError::TooManyQueuedPreviews);
+    }
+    for text in previews {
+        check_text_len("queued_preview", text, DocumentLimits::MAX_STATUS_BYTES)?;
+        if text.trim().is_empty()
+            || text.chars().any(|ch| {
+                ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') || super::is_deceptive_display_char(ch)
+            })
+        {
+            return Err(DocumentError::InvalidQueuedPreview);
+        }
     }
     Ok(())
 }
@@ -632,6 +674,56 @@ mod tests {
     }
 
     #[test]
+    fn pending_previews_do_not_create_messages_actions_or_file_access() {
+        let items = vec!["/tmp/example.png".to_owned(), "/tmp/example.png".to_owned()];
+        let doc = ConversationDocumentBuilder::new(1)
+            .has_conversation_form(true)
+            .queued_previews(items.clone())
+            .expect("valid previews")
+            .build();
+        assert_eq!(doc.queued_previews, items);
+        assert!(doc.blocks.is_empty() && doc.status.is_none() && doc.permission_prompt.is_none());
+        assert!(!doc.has_embeds() && doc.agent_sent_files.is_empty());
+        assert_eq!(doc.validate(), Ok(()));
+    }
+
+    #[test]
+    fn pending_previews_share_display_and_wire_limits() {
+        let max = DocumentLimits::MAX_QUEUED_PREVIEWS;
+        let line = "ø".repeat(DocumentLimits::MAX_STATUS_BYTES / 2);
+        let mut lines = vec![line.clone(); max];
+        assert_eq!(validate_queued_previews(&lines), Ok(()));
+        lines.push(line.clone());
+        assert_eq!(
+            validate_queued_previews(&lines),
+            Err(DocumentError::TooManyQueuedPreviews)
+        );
+        for text in [
+            "",
+            "  ",
+            "\nline",
+            "\t",
+            "a\u{2028}b",
+            "\u{2029}",
+            "a\u{202e}",
+            "a\0",
+            &format!("{line}x"),
+        ] {
+            let bad = vec![text.to_owned()];
+            assert!(
+                ConversationDocumentBuilder::new(1)
+                    .queued_previews(bad.clone())
+                    .is_err()
+            );
+            let doc = ConversationDocument {
+                queued_previews: bad,
+                ..ConversationDocument::default()
+            };
+            assert!(doc.validate().is_err());
+        }
+    }
+
+    #[test]
     fn builder_rejects_too_many_blocks() {
         let mut builder = ConversationDocumentBuilder::new(1);
         for line in 0..DocumentLimits::MAX_BLOCKS {
@@ -815,10 +907,8 @@ mod tests {
                     link: Some("HTTPS://example.com/guide".to_owned()),
                 }])]),
             }],
-            status: None,
             revision: 1,
-            agent_sent_files: Vec::new(),
-            permission_prompt: None,
+            ..ConversationDocument::default()
         };
         assert_eq!(valid_doc.validate(), Ok(()));
 
@@ -845,10 +935,8 @@ mod tests {
                         link: Some(bad.to_owned()),
                     }])]),
                 }],
-                status: None,
                 revision: 1,
-                agent_sent_files: Vec::new(),
-                permission_prompt: None,
+                ..ConversationDocument::default()
             };
             assert_eq!(
                 doc.validate(),

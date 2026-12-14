@@ -24,6 +24,10 @@ pub struct ConversationDocument {
     pub blocks: Vec<Block>,
     /// Optional trailing status line shown outside the message blocks.
     pub status: Option<StatusLine>,
+    /// One display-only preview per visible pending item, in terminal order.
+    /// Equal entries are distinct. These are neither sent blocks nor editable input.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued_previews: Vec<String>,
     /// Monotonic document revision incremented when the content changes.
     pub revision: u64,
     /// Files explicitly sent by the agent via sent-file markers in non-code,
@@ -43,7 +47,26 @@ impl ConversationDocument {
         self.blocks.iter().any(Block::is_clear_divider)
     }
 
-    /// Construct a [`ConversationDocument`] from every one of its fields.
+    /// Construct a document without pending items or a local permission prompt.
+    #[must_use]
+    pub const fn from_parts(
+        has_conversation_form: bool,
+        blocks: Vec<Block>,
+        status: Option<StatusLine>,
+        revision: u64,
+        agent_sent_files: Vec<AssetRef>,
+    ) -> Self {
+        Self::from_stream_parts(
+            has_conversation_form,
+            blocks,
+            status,
+            revision,
+            agent_sent_files,
+            Vec::new(),
+        )
+    }
+
+    /// Construct a document from the display fields allowed on the stream.
     ///
     /// Sync wire reassembly and away-side delta application use this function
     /// instead of a struct literal so that adding a field to
@@ -53,14 +76,16 @@ impl ConversationDocument {
     /// 2. how wire validation bounds and sanitizes it, and
     /// 3. whether the away side may only display it or act on it.
     #[must_use]
-    pub const fn from_parts(
+    pub const fn from_stream_parts(
         has_conversation_form: bool,
         blocks: Vec<Block>,
         status: Option<StatusLine>,
         revision: u64,
         agent_sent_files: Vec<AssetRef>,
+        queued_previews: Vec<String>,
     ) -> Self {
         Self {
+            queued_previews,
             has_conversation_form,
             blocks,
             status,

@@ -86,9 +86,7 @@ fn background_notice_tool_run_follows_same_line_rule() {
         has_conversation_form: true,
         revision: 2,
         blocks: vec![block],
-        status: None,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
     let query = FindQuery::new("hash", false).expect("valid query");
     let counts = count_matches(&doc, &query, true);
@@ -120,9 +118,7 @@ fn large_tool_run_caps_matches_at_max_matches_and_counts_in_tool_role_only() {
             id: BlockId::new(50),
             body: BlockBody::ToolRun(calls),
         }],
-        status: None,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
 
     let query = FindQuery::new("hash", false).expect("valid query");
@@ -160,9 +156,7 @@ fn closed_row_summary_text_is_not_searched() {
                 },
             ]),
         }],
-        status: None,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     };
 
     for closed_only in ["tool calls", "×2"] {

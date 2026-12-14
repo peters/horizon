@@ -52,10 +52,8 @@ fn document(revision: u64, blocks: Vec<Block>) -> ConversationDocument {
     ConversationDocument {
         has_conversation_form: true,
         blocks,
-        status: None,
         revision,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
+        ..ConversationDocument::default()
     }
 }
 
