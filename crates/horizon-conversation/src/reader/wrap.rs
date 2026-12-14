@@ -97,6 +97,25 @@ pub(crate) fn update_fence(in_fence: &mut Option<(char, usize)>, line: &str) {
     }
 }
 
+// A reply's first sentence can be the widest row in a short transcript. In
+// that case even a short fence appears to overflow the inferred width.
+fn starts_reply_fence(prev: &str, current: &str) -> bool {
+    if !current.starts_with(['`', '~'])
+        || is_col0_person_prompt(prev)
+        || strip_col0_conversation_marker(prev, false).is_none()
+    {
+        return false;
+    }
+    let mut fence = None;
+    update_fence(&mut fence, current);
+    fence.is_some_and(|(_, len)| {
+        let language = trim_spaces(&current[len..]);
+        language
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+' | b'#' | b'.'))
+    })
+}
+
 /// Per-line wrapped-continuation classification and width stability bounds
 /// computed for a terminal slice.
 #[derive(Clone, Debug, Default)]
@@ -297,6 +316,9 @@ pub(crate) fn is_wrapped_continuation(ctx: &WrapCheck<'_>, min_soft_wrap_thresho
     };
     let cur_indent = cur.bytes().take_while(|&b| b == b' ').count();
     if cur_indent != expected_indent {
+        return false;
+    }
+    if !ctx.prev_was_wrapped && starts_reply_fence(prev, cur_trimmed) {
         return false;
     }
     // Claude Code's TUI result hook uses `⎿` followed by two spaces or NBSP

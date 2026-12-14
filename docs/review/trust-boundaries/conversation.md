@@ -242,6 +242,12 @@ workstation. The receiver examines the block again.
   `open_pty` calls `alacritty_terminal::tty::setup_env()`, real Codex emits
   `BOLD | DIM` vs `BOLD`-only under `TERM=xterm` and `NO_COLOR=1`, and refuses
   `TERM=dumb`).
+  A standalone opening fence just below a reply marker row can look like
+  a continuation because the terminal width is inferred. Give the fence
+  priority only for a bare delimiter or one with a simple language tag.
+  Further words still use the wrap test. A terminal can imitate that syntax
+  and change how its own output is grouped. This grants no file access and
+  sends no input.
   Inside the body, fenced code blocks and quoted lines keep literal chrome text
   in line-format and boxed-format readers. When an unlabeled code block carries
   ANSI/SGR colors, those runs map to bounded `TokenClass` tokens capped at

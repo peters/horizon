@@ -1018,3 +1018,60 @@ fn indented_prose_with_inline_spans_does_not_confirm_code_run() {
         );
     }
 }
+
+#[test]
+fn tight_fence_after_the_widest_reply_row_keeps_the_whole_example() {
+    for (kind, question, reply) in [
+        (
+            AgentKind::Claude,
+            "❯ Check the tide chart.",
+            "⏺ This example should stay visible.",
+        ),
+        (
+            AgentKind::Codex,
+            "› Check the tide chart.",
+            "• This example should stay visible.",
+        ),
+    ] {
+        for fence in ["~~~", "```", "~~~~"] {
+            let open = format!("  {fence}text");
+            let close = format!("  {fence}");
+            let rows = [
+                question,
+                "",
+                reply,
+                &open,
+                "  Tip: Use the lower gate.",
+                "  11",
+                "  89",
+                &close,
+            ];
+            let mut inc = IncrementalDocumentBuilder::new(kind);
+            for end in 3..=rows.len() {
+                let input = TerminalLines::from_raw_lines(1, &rows[..end]);
+                let doc = build(kind, &input, None);
+                assert_eq!(inc.build(&input).blocks, doc.blocks, "stream {kind:?} {fence} {end}");
+                assert_eq!(build_paged_document(kind, &input, 2).to_document().blocks, doc.blocks);
+                let turns = agent_nodes(&doc);
+                if end == 3 {
+                    continue;
+                }
+                assert_eq!(turns.len(), 1);
+                let [Node::Paragraph(prose), Node::Code { language, text, .. }] = turns[0] else {
+                    panic!("expected prose followed by code for {kind:?} {fence}: {turns:?}");
+                };
+                assert_eq!(
+                    prose.iter().map(|s| s.text.as_str()).collect::<String>(),
+                    "This example should stay visible."
+                );
+                assert_eq!(language.as_deref(), Some("text"));
+                let code = rows[4..end.min(rows.len() - 1)]
+                    .iter()
+                    .map(|line| line.trim_start())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                assert_eq!(text, &code);
+            }
+        }
+    }
+}
