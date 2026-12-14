@@ -82,6 +82,15 @@ worker opens the box. It checks the name, add or replace intent, revision and
 value before a write. It uses the same home vault and publication rules as
 the local editor. A stale operation cannot replace a newer row version.
 
+The connection form binds the product choices and source to the selected
+home page. Only a separate confirmation starts a keyring or local vault
+read. A changed local source invalidates the form. A changed destination
+or connection discards it. Local named reads require a configured test
+pair and check both row versions before and after the read. A keyring
+source needs both OS bindings on a supported profile at the fixed endpoint.
+No field is prefilled with a stored value. A local draft never crosses on
+pairing, inspection or cancellation.
+
 Home test grants are separate from writes to the vault. On the home, only
 configured matching names ending in `BROWSERSTACK_USERNAME` and
 `BROWSERSTACK_ACCESS_KEY`, with the same optional prefix and underscore,

@@ -10,6 +10,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
+use crate::remote_browser_credential::test_access::TestAccount;
+use horizon_sync_protocol::HomeTestNames;
 use zeroize::Zeroizing;
 
 use super::{NamedSecretError, NamedSecretState, NamedSecretVault, SecretName, expect_a_publish};
@@ -21,6 +23,7 @@ const REVALIDATE_AFTER: Duration = Duration::from_secs(10);
 type WakeCallback = Arc<dyn Fn() + Send + Sync>;
 
 enum Command {
+    TestPair(HomeTestNames, Sender<Option<TestAccount>>),
     Refresh(u64, Vec<SecretName>),
     SyncNames(u64, Vec<SecretName>),
     Store(u64, SecretName, Zeroizing<Vec<u8>>),
@@ -71,6 +74,19 @@ impl fmt::Debug for NamedSecretWorkbench {
 }
 
 impl NamedSecretWorkbench {
+    /// Ask for one configured test pair on the existing worker. Dropping
+    /// the receiver discards an outstanding answer on a change of destination.
+    #[must_use]
+    pub fn test_account(&self, names: HomeTestNames) -> Receiver<Option<TestAccount>> {
+        let (tx, rx) = channel();
+        if names.is_test_pair()
+            && let Some(commands) = &self.commands
+        {
+            let _ = commands.send(Command::TestPair(names, tx));
+        }
+        rx
+    }
+
     /// Start the `"horizon-named-secrets"` worker thread for `vault` and `names`.
     ///
     /// When `names` is non-empty, announces [`expect_a_publish`] before spawning
@@ -377,6 +393,23 @@ fn state_of_failure(error: &NamedSecretError) -> NamedSecretState {
     }
 }
 
+fn read_test_account(vault: &NamedSecretVault, names: &HomeTestNames) -> Option<TestAccount> {
+    if !names.is_test_pair() {
+        return None;
+    }
+    let user = SecretName::parse(&names.username).ok()?;
+    let key = SecretName::parse(&names.access_key).ok()?;
+    let generation = vault.names_generation();
+    let configured = vault.names();
+    if !configured.contains(&user) || !configured.contains(&key) {
+        return None;
+    }
+    let versions = || Some((vault.revision(&user).ok()??, vault.revision(&key).ok()??));
+    let before = versions()?;
+    let account = TestAccount::new(vault.value(&user).ok()??, vault.value(&key).ok()??).ok()?;
+    (generation == vault.names_generation() && before == versions()?).then_some(account)
+}
+
 fn worker_loop(
     vault: &NamedSecretVault,
     commands: &Receiver<Command>,
@@ -385,6 +418,13 @@ fn worker_loop(
 ) {
     while let Ok(command) = commands.recv() {
         let event = match command {
+            Command::TestPair(names, reply) => {
+                let _ = reply.send(read_test_account(vault, &names));
+                if let Some(wake) = wake {
+                    wake();
+                }
+                continue;
+            }
             Command::Refresh(generation, asked) => Event::Refreshed {
                 generation,
                 asked,
@@ -427,5 +467,34 @@ fn worker_loop(
         if let Some(wake) = wake {
             wake();
         }
+    }
+}
+
+#[cfg(test)]
+mod test_accounts {
+    use super::*;
+
+    #[test]
+    fn sync_test_local_secrets_must_be_a_complete_configured_pair() {
+        let dir = tempfile::tempdir().expect("private store");
+        let vault = NamedSecretVault::from_path(dir.path().join("private/vault.sqlite"));
+        let user = SecretName::parse("QA_BROWSERSTACK_USERNAME").expect("user");
+        let key = SecretName::parse("QA_BROWSERSTACK_ACCESS_KEY").expect("key");
+        let pair = HomeTestNames {
+            username: user.as_str().into(),
+            access_key: key.as_str().into(),
+        };
+        vault.put(&user, b"test-user").expect("store");
+        vault.set_secret_names(&[user.clone(), key.clone()]);
+        assert!(read_test_account(&vault, &pair).is_none());
+        vault.put(&key, b"synthetic-key").expect("store");
+        assert!(read_test_account(&vault, &pair).is_some());
+        let wrong = HomeTestNames {
+            access_key: "PROD_BROWSERSTACK_ACCESS_KEY".into(),
+            ..pair.clone()
+        };
+        assert!(read_test_account(&vault, &wrong).is_none());
+        vault.set_secret_names(&[user]);
+        assert!(read_test_account(&vault, &pair).is_none());
     }
 }

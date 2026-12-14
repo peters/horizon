@@ -89,6 +89,8 @@ pub(super) fn banner(ui: &mut Ui, tab: SettingsTab, home: &super::home::HomePage
     let inactive = remote && home.unavailable();
     let title = if inactive {
         format!("Home · {name}")
+    } else if tab == SettingsTab::HomeConnections {
+        format!("Test on {name}")
     } else if remote {
         format!("Stored only on {name}")
     } else {
@@ -104,6 +106,9 @@ pub(super) fn banner(ui: &mut Ui, tab: SettingsTab, home: &super::home::HomePage
         }
         SettingsTab::HomeStreaming => "Changes save automatically. Restart the home service to apply them.",
         SettingsTab::HomeAgents => "Changes save automatically and apply to all devices connected to this home.",
+        SettingsTab::HomeConnections => {
+            "Test accounts are optional. Start a project or an agent without connecting an account."
+        }
         SettingsTab::Developer => "Network simulation is temporary. It stops when the session ends.",
         SettingsTab::RemoteBrowsers => {
             "This device manages browser profiles. Credentials can also use its OS store or the current session."

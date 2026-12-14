@@ -362,6 +362,27 @@ horizon home join --home <host>[:<port>] --code <code> [--name <device-name>]
 
 ## Choose the computer in Settings
 
+In **Settings → Home → Connections**, check the home name first. On a
+direct connection with **Full access**, choose **Connect account**. Pick a
+saved account, select websites, apps or both, and read the destination on
+**Allow**. The account stays available until Horizon exits on that home
+or the owner uses **Disconnect** there. Closing the window keeps the grant.
+
+The choices include matching Horizon Secrets on either computer and a
+configured OS keyring profile on this device. Use `BROWSERSTACK_USERNAME`
+and `BROWSERSTACK_ACCESS_KEY`, optionally with the same prefix such as
+`QA_`. Save local changes before choosing a local source. The keyring
+profile needs the standard service URL with both Basic credentials in
+the OS store. On a device without a keyring the owner can type a pair into
+the masked form. Never ask for an access key in chat.
+
+Grants use a snapshot of the selected account. Reconnect after rotating
+the original. **Disconnect** leaves the original in place. Named secrets
+can still reach new agents on their own computer through their existing
+environment policy. To keep them out of that environment, use the direct
+form or keyring. Switching homes clears the form. When the result is
+unknown, reload the same home first.
+
 The test connection extension requires the current home to advertise version
 1 in its settings snapshot. A test grant can cover websites, installed apps
 or both on that home until it exits. Pairing alone grants no account. A

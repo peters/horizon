@@ -1,16 +1,90 @@
 //! Explicit grants to this host process. The web profile uses the normal
 //! browser session store. Apps have a private pair outside all web profiles.
 
+use super::CredentialValueReply;
 use browserctl_core::remote::{
     ControlEndpoint, CredentialBinding, CredentialReference, CredentialStoreKind, RemoteAdapterKind,
     RemoteAuthentication, RemoteBrowserConfig, RemoteProviderProfile, RemoteSessionLimits,
 };
+use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 use super::{CredentialLocator, CredentialWorkbench, RemoteCredentialError, RemoteCredentialStore};
 use crate::remote_browser_credential::validate_secret;
 
 pub const TEST_PROFILE: &str = "horizon-web-tests";
+
+fn keychain_refs(profile: &RemoteProviderProfile) -> Option<(&CredentialReference, &CredentialReference)> {
+    let RemoteAuthentication::Basic {
+        username_ref,
+        password_ref,
+    } = &profile.authentication
+    else {
+        return None;
+    };
+    let slot = |reference: &CredentialReference| {
+        profile
+            .credential_bindings
+            .get(reference)
+            .filter(|binding| binding.store == CredentialStoreKind::OsKeychain)
+            .and_then(|binding| binding.slot.as_deref())
+            .filter(|value| !value.trim().is_empty())
+    };
+    (profile.adapter == RemoteAdapterKind::Browserstack
+        && profile.endpoint == ControlEndpoint::parse(TEST_HUB).ok()?
+        && username_ref != password_ref
+        && slot(username_ref)? != slot(password_ref)?)
+    .then_some((username_ref, password_ref))
+}
+
+#[must_use]
+pub fn is_test_keychain_profile(profile: &RemoteProviderProfile) -> bool {
+    keychain_refs(profile).is_some()
+}
+
+/// Read only a complete pair on a configured, fixed-service web profile.
+/// The UI can cancel by dropping this handle, including during an unlock prompt.
+pub struct SavedTestAccount {
+    name: CredentialValueReply,
+    key: CredentialValueReply,
+    user: Option<Zeroizing<Vec<u8>>>,
+    generation: u64,
+    started: Instant,
+}
+
+impl SavedTestAccount {
+    /// # Errors
+    /// Requires an eligible profile, its two OS bindings and an open worker.
+    pub fn request(
+        profile: &RemoteProviderProfile,
+        workbench: &mut CredentialWorkbench,
+    ) -> Result<Self, RemoteCredentialError> {
+        let (user, key) = keychain_refs(profile).ok_or(RemoteCredentialError::Missing)?;
+        Ok(Self {
+            name: workbench.request_value(profile, user)?,
+            key: workbench.request_value(profile, key)?,
+            user: None,
+            generation: workbench.generation(),
+            started: Instant::now(),
+        })
+    }
+
+    /// Consume the first complete result or drop the handle.
+    pub fn poll(&mut self, workbench: &CredentialWorkbench) -> Option<Result<TestAccount, RemoteCredentialError>> {
+        if self.generation != workbench.generation() || self.started.elapsed() >= Duration::from_secs(30) {
+            return Some(Err(RemoteCredentialError::Missing));
+        }
+        if self.user.is_none() {
+            match self.name.poll()? {
+                Ok(user) => self.user = Some(user),
+                Err(e) => return Some(Err(e)),
+            }
+        }
+        let key = self.key.poll()?;
+        let user = self.user.take()?;
+        Some(key.and_then(|key| TestAccount::new(user, key)))
+    }
+}
 pub(crate) const TEST_HUB: &str = "https://hub-cloud.browserstack.com/wd/hub";
 const USER: &str = "horizon.web-tests.user";
 const KEY: &str = "horizon.web-tests.key";
@@ -226,5 +300,62 @@ impl CredentialWorkbench {
 
     pub(crate) fn app_test_account(&self) -> Option<&TestAccount> {
         self.app_test_grant.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::remote_browser_credential::FakeCredentialStore;
+
+    fn read_account(locked: bool) -> Result<TestAccount, RemoteCredentialError> {
+        let mut saved = profile().expect("profile");
+        assert!(!is_test_keychain_profile(&saved));
+        for binding in saved.credential_bindings.values_mut() {
+            binding.store = CredentialStoreKind::OsKeychain;
+        }
+        assert!(!is_test_keychain_profile(&saved));
+        for (reference, binding) in &mut saved.credential_bindings {
+            binding.slot = Some(format!("remote-browser/demo/{}", reference.as_str()));
+        }
+        assert!(is_test_keychain_profile(&saved));
+        let mut wrong = saved.clone();
+        wrong.endpoint = ControlEndpoint::parse("https://grid.example.org/wd/hub").expect("endpoint");
+        assert!(!is_test_keychain_profile(&wrong));
+        let mut store = FakeCredentialStore::new();
+        for (reference, binding) in &saved.credential_bindings {
+            store
+                .put(
+                    &CredentialLocator::new(&saved.endpoint, reference, binding),
+                    reference.as_str().as_bytes(),
+                )
+                .expect("store");
+        }
+        if locked {
+            store.lock();
+        }
+        let mut workbench = CredentialWorkbench::with_opener(Box::new(move || Ok(Box::new(store))));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !workbench.keychain_available() {
+            assert!(Instant::now() < deadline);
+            workbench.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut read = SavedTestAccount::request(&saved, &mut workbench)?;
+        loop {
+            if let Some(reply) = read.poll(&workbench) {
+                return reply;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn only_a_complete_matching_os_pair_can_be_selected() {
+        let pair = read_account(false).expect("pair");
+        assert_eq!(&pair.user[..], USER.as_bytes());
+        assert_eq!(&pair.key[..], KEY.as_bytes());
+        assert!(matches!(read_account(true), Err(RemoteCredentialError::Locked)));
     }
 }

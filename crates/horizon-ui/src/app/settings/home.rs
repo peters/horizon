@@ -1,4 +1,6 @@
 //! Away Settings owns no local configuration. Only an acknowledged home reply changes the displayed settings.
+mod connections;
+
 use std::time::Duration;
 
 use egui::{Align, Layout, RichText, Ui};
@@ -23,6 +25,7 @@ pub(super) fn target(config: &Config) -> Option<&SavedHome> {
 }
 
 pub(super) struct HomePage {
+    connection: Option<connections::Form>,
     home: Option<SavedHome>,
     url: Option<String>,
     session: Option<u64>,
@@ -39,6 +42,7 @@ impl HomePage {
     pub(super) fn new(config: &Config) -> Self {
         let home = target(config).cloned();
         Self {
+            connection: None,
             url: home.as_ref().and_then(|h| h.normalized_ws_url().ok()),
             home,
             session: None,
@@ -63,6 +67,7 @@ impl HomePage {
     pub(super) fn footer(&mut self, ui: &mut Ui, tab: SettingsTab, local_edits: bool) {
         if self.session.is_some()
             && self.form.is_none()
+            && self.connection.is_none()
             && self.pending.is_none()
             && self.action.is_none()
             && widgets::secondary_button(ui, "Reload").clicked()
@@ -75,11 +80,11 @@ impl HomePage {
             "Saving"
         } else if self.pending.is_some() || self.snapshot.is_none() {
             "Loading"
-        } else if self.form.is_some() {
+        } else if self.form.is_some() || self.connection.is_some() {
             "Awaiting confirmation"
         } else if self.saved {
             "Saved"
-        } else if tab == SettingsTab::HomeSecrets {
+        } else if matches!(tab, SettingsTab::HomeSecrets | SettingsTab::HomeConnections) {
             "Connected"
         } else {
             "Autosave on"
@@ -104,6 +109,7 @@ impl HomePage {
     }
 
     pub(super) fn leave_tab(&mut self) {
+        self.connection = None;
         self.form = None;
         self.saved = false;
     }
@@ -151,8 +157,11 @@ impl HomePage {
                     self.writing = false;
                 }
                 Some(Err(error)) => self.invalidate(Some(error)),
-                None => ctx.request_repaint_after(Duration::from_millis(75)),
+                None => {}
             }
+        }
+        if self.pending.is_some() || self.connection.as_ref().is_some_and(connections::Form::reading) {
+            ctx.request_repaint_after(Duration::from_millis(75));
         }
         if tab.on_home() && self.snapshot.is_none() && self.pending.is_none() && self.error.is_none() {
             self.action = Some(Edit::Inspect);
@@ -500,6 +509,7 @@ mod tests {
         let ctx = egui::Context::default();
         assert_eq!(page.name(), Some("Studio"));
         page.session = Some(15);
+        page.connection = Some(connections::Form::default());
         page.snapshot = Some(Snapshot::default());
         page.form = Some(SecretForm {
             value: Zeroizing::new("synthetic input".to_owned()),
@@ -508,6 +518,7 @@ mod tests {
         page.update(SettingsTab::HomeSecrets, &config, None, &ctx);
         assert_eq!(page.error, Some(Error::Offline));
         assert!(page.form.is_none() && page.snapshot.is_none() && page.action.is_none());
+        assert!(page.connection.is_none());
         config.sync.homes[0].address = "127.0.0.1:9081".into();
         page.update(SettingsTab::HomeSecrets, &config, None, &ctx);
         assert_eq!(page.error, Some(Error::Changed));

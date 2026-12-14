@@ -24,6 +24,7 @@ pub(super) enum SettingsTab {
     HomeAgents,
     HomeStreaming,
     HomeSecrets,
+    HomeConnections,
 }
 
 #[derive(Clone, Copy)]
@@ -121,6 +122,13 @@ pub(super) const SECTIONS: &[SectionMeta] = &[
 
 pub(super) const HOME_SECTIONS: &[SectionMeta] = &[
     SectionMeta {
+        tab: SettingsTab::HomeConnections,
+        group: None,
+        label: "Connections",
+        lead: "Choose how this home can test websites and apps.",
+        keywords: "home hub accounts test tests credentials devices iphone android ios browserstack automate app keyring access",
+    },
+    SectionMeta {
         tab: SettingsTab::HomeAgents,
         group: None,
         label: "Agents",
@@ -145,12 +153,17 @@ pub(super) const HOME_SECTIONS: &[SectionMeta] = &[
 
 impl SettingsTab {
     pub(super) const fn on_home(self) -> bool {
-        matches!(self, Self::HomeAgents | Self::HomeSecrets | Self::HomeStreaming)
+        matches!(
+            self,
+            Self::HomeAgents | Self::HomeSecrets | Self::HomeStreaming | Self::HomeConnections
+        )
     }
 
     fn counterpart(self) -> Self {
         match self {
             Self::HomeSecrets => Self::Secrets,
+            Self::HomeConnections => Self::RemoteBrowsers,
+            Self::RemoteBrowsers => Self::HomeConnections,
             Self::HomeAgents => Self::Agents,
             Self::Secrets => Self::HomeSecrets,
             Self::Agents => Self::HomeAgents,
@@ -594,6 +607,7 @@ fn paint_section_icon(painter: &Painter, rect: Rect, tab: SettingsTab, color: Co
             painter.line_segment([pt(5.5, 18.0), pt(7.5, 20.0)], stroke);
         }
         SettingsTab::RemoteBrowsers
+        | SettingsTab::HomeConnections
         | SettingsTab::RemoteDevices
         | SettingsTab::HomeStreaming
         | SettingsTab::Developer
@@ -611,7 +625,7 @@ fn paint_remote_or_more_icon(
     pt: impl Fn(f32, f32) -> Pos2,
 ) {
     match tab {
-        SettingsTab::RemoteBrowsers => {
+        SettingsTab::RemoteBrowsers | SettingsTab::HomeConnections => {
             painter.rect_stroke(
                 Rect::from_min_max(pt(3.0, 5.0), pt(21.0, 19.0)),
                 CornerRadius::same(2),
