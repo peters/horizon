@@ -684,6 +684,15 @@ that names the design.
       tip directly below the detail or after a blank line. Expect one
       status and no extra answer each time. Check that the draft stays
       in place. Repeat in a paired panel.
+  13. Run `cargo nextest run -p horizon-conversation -- pending_previews codex_queue`.
+      Replay the two formats from `pending_previews_follow_edits_above_the_input_field`
+      in an isolated panel. Type a draft. Check **2 queued** above the
+      composer. Expand the list. Check “Blue pier” and “West harbour” in
+      order. Switch to **Terminal**. Check the original rows and the edit
+      hint in the older format. Return to **Conversation**. Check the draft.
+      Remove the edit hint. The older list must disappear. Replace the
+      list with a waiting question. Check that the question stays separate.
+      Repeat on a paired panel. No step must send input.
 
 ### 6.3 Drawing
 

@@ -260,6 +260,55 @@ fn percentage(text: &str) -> Option<u8> {
     text.parse().ok()
 }
 
+/// The tail trimmer already excluded this older widget from the reply.
+/// Read only the rows between the recognized live status and input box.
+pub(super) fn read_edit_queue(
+    state: &mut LineFormatState<'_, '_>,
+    terminal: &[TerminalLine],
+    lines: &[String],
+    status: usize,
+    end: usize,
+) {
+    if state.kind == AgentKind::Codex
+        && status + 1 == end
+        && lines.get(end + 1).is_some_and(|s| s == "• Queued follow-up inputs")
+        && let Some(entries) = edit_queue(terminal, lines, status)
+    {
+        state.builder.queued_previews = entries;
+    }
+}
+
+fn edit_queue(terminal: &[TerminalLine], lines: &[String], status: usize) -> Option<Vec<String>> {
+    let box_start = locate_codex_composer_span(terminal, lines)?.box_start;
+    let group = terminal.get(status..box_start)?;
+    let [timer, gap, _, rows @ .., hint] = group else {
+        return None;
+    };
+    let esc = lines[status].strip_suffix("esc to interrupt)")?.len();
+    let key = |line: &TerminalLine, start, end| {
+        line.runs.iter().any(|run| {
+            run.start == start
+                && run.end == end
+                && run.attributes == CellAttributes::BOLD
+                && !is_chromatic_color(run.fg)
+        })
+    };
+    if group.len() > MAX_ROWS
+        || rows.is_empty()
+        || !gap.text.trim_end_matches(' ').is_empty()
+        || group
+            .iter()
+            .any(|row| row.has_links() || full_row_band_bg(row).is_some())
+        || !super::codex_queue::is_working(terminal, lines, status, status + 1, "")
+        || !key(timer, esc, esc + "esc".len())
+        || hint.text.trim_end_matches(' ') != "    shift+← edit last queued message"
+        || !key(hint, 4, "    shift+←".len())
+    {
+        return None;
+    }
+    pending_rows(rows, true)
+}
+
 fn pending_section(rows: &[TerminalLine], header: &str) -> Option<(usize, Vec<String>)> {
     let start = rows.iter().rposition(|line| line.text.starts_with("• "))?;
     let (heading, previews) =
@@ -286,10 +335,15 @@ fn pending_section(rows: &[TerminalLine], header: &str) -> Option<(usize, Vec<St
     if label != header && !(header == NEXT && label.strip_suffix(HINT) == Some(NEXT)) {
         return None;
     }
+    Some((start, pending_rows(previews, false)?))
+}
+
+fn pending_rows(previews: &[TerminalLine], editable: bool) -> Option<Vec<String>> {
     let mut entries = Vec::new();
     let mut extra = 0;
     for line in previews {
-        if !is_all_dim(line) || line.has_links() {
+        let plain_entry = editable && !line.has_ansi() && line.text.starts_with("  ↳ ");
+        if (!plain_entry && !is_all_dim(line)) || line.has_links() {
             return None;
         }
         if let Some(text) = line.text.strip_prefix("  ↳ ") {
@@ -319,7 +373,7 @@ fn pending_section(rows: &[TerminalLine], header: &str) -> Option<(usize, Vec<St
             text.push('…');
         }
     }
-    Some((start, entries))
+    Some(entries)
 }
 
 fn compaction(rows: &[TerminalLine]) -> Option<RawStatus> {

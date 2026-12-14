@@ -77,6 +77,10 @@ workstation. The receiver examines the block again.
   A mirror must have the same current document in the same stream and
   no resync pending. Render previews as inert labels. Expanding the row
   changes only the local view. Never copy a preview into the draft.
+  The older list can have plain message rows. Require the exact edit
+  hint, both styled keys and the complete live group above the input box.
+  Reject links and full background bands. Leave question controls and
+  editing in their existing paths. A preview never sends a key.
 
 - **Fixed limits.** The crate has one place for its limits: the lines of one
   reader pass, the blocks of one document, the bytes of one text node, the
