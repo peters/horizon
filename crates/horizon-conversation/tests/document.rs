@@ -638,7 +638,7 @@ fn structured_agent_elements_build_expected_nodes() {
             symbol: "✻".to_owned(),
             text: "Working…".to_owned(),
         }),
-        permission_prompt: None,
+        ..RawDocument::default()
     };
 
     let doc = build_from_raw(&raw, None);
@@ -743,8 +743,7 @@ fn assert_block_text_node_and_nesting_limits() {
                 },
             })
             .collect(),
-        status: None,
-        permission_prompt: None,
+        ..RawDocument::default()
     };
     let blocks_doc = build_from_raw(&many_blocks, None);
     assert_eq!(blocks_doc.validate(), Ok(()));
@@ -805,8 +804,7 @@ fn assert_block_text_node_and_nesting_limits() {
                     .collect(),
             },
         }],
-        status: None,
-        permission_prompt: None,
+        ..RawDocument::default()
     };
     let nodes_doc = build_from_raw(&many_paras, None);
     assert_eq!(nodes_doc.validate(), Ok(()));
@@ -858,8 +856,7 @@ fn assert_tool_and_question_limits() {
         &RawDocument {
             has_conversation_form: true,
             blocks: tool_blocks,
-            status: None,
-            permission_prompt: None,
+            ..RawDocument::default()
         },
         None,
     );
@@ -908,8 +905,7 @@ fn assert_tool_and_question_limits() {
                 }),
             })),
         }],
-        status: None,
-        permission_prompt: None,
+        ..RawDocument::default()
     };
     let q_doc = build_from_raw(&big_question, None);
     assert_eq!(q_doc.validate(), Ok(()));
@@ -953,8 +949,7 @@ fn assert_inline_code_and_table_limits() {
                     paragraphs: vec![RawParagraph::plain(big_code_text)],
                 },
             }],
-            status: None,
-            permission_prompt: None,
+            ..RawDocument::default()
         },
         None,
     );
@@ -978,8 +973,7 @@ fn assert_inline_code_and_table_limits() {
                     paragraphs: vec![RawParagraph::plain(wide_table)],
                 },
             }],
-            status: None,
-            permission_prompt: None,
+            ..RawDocument::default()
         },
         None,
     );
@@ -1007,8 +1001,7 @@ fn assert_inline_code_and_table_limits() {
                     paragraphs: vec![RawParagraph::plain(tall_table)],
                 },
             }],
-            status: None,
-            permission_prompt: None,
+            ..RawDocument::default()
         },
         None,
     );
@@ -1168,8 +1161,7 @@ proptest! {
                 id: 10,
                 content: RawBlockContent::Person { paragraphs: raw_paras },
             }],
-            status: None,
-            permission_prompt: None,
+            ..RawDocument::default()
         };
         let doc = build_from_raw(&raw, None);
         prop_assert_eq!(doc.validate(), Ok(()));
@@ -1230,8 +1222,7 @@ proptest! {
                     paragraphs: vec![RawParagraph::plain(text)],
                 },
             }],
-            status: None,
-            permission_prompt: None,
+            ..RawDocument::default()
         };
         let doc = build_from_raw(&raw, None);
         prop_assert_eq!(doc.validate(), Ok(()));
@@ -1264,7 +1255,7 @@ proptest! {
                 symbol: "✻".to_owned(),
                 text,
             }),
-            permission_prompt: None,
+            ..RawDocument::default()
         };
         let doc = build_from_raw(&raw, None);
         prop_assert_eq!(doc.validate(), Ok(()));
@@ -1390,8 +1381,7 @@ fn document_build_clamps_embeds_to_document_limit() {
     let raw = RawDocument {
         has_conversation_form: true,
         blocks: raw_blocks,
-        status: None,
-        permission_prompt: None,
+        ..RawDocument::default()
     };
     let doc = build_from_raw(&raw, None);
     assert_eq!(doc.validate(), Ok(()));
@@ -1511,8 +1501,7 @@ fn document_build_handles_two_row_and_person_sent_markers_and_excludes_quotes_an
                 },
             },
         ],
-        status: None,
-        permission_prompt: None,
+        ..RawDocument::default()
     };
 
     let doc = build_from_raw(&raw, None);
@@ -2009,8 +1998,7 @@ fn document_build_handles_bytes_size_variants_wrapped_long_path_and_negative_con
                 is_monospace: false,
             },
         }],
-        status: None,
-        permission_prompt: None,
+        ..RawDocument::default()
     };
     let code_and_quote_doc = build_from_raw(&code_and_quote_raw, None);
     assert_eq!(code_and_quote_doc.validate(), Ok(()));

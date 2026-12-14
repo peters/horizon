@@ -58,6 +58,10 @@ workstation. The receiver examines the block again.
   tail. Keep equal lines in order. Never parse a line as an instruction,
   attachment, prompt, link or delivered message. An older page drops all
   live previews. Eviction of an old prefix keeps the current live list.
+  Accept previews only from a proved trailing section outside a code
+  fence. Escape deceptive characters, flatten line separators and bound
+  the result in bytes. Even a perfect copy of the layout proves only
+  what the terminal displays. It grants no action or delivery state.
 
 - **Fixed limits.** The crate has one place for its limits: the lines of one
   reader pass, the blocks of one document, the bytes of one text node, the

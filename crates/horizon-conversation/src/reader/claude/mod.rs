@@ -861,7 +861,7 @@ fn parse_claude_body(
             has_conversation_form: true,
             blocks,
             status: latest_status,
-            permission_prompt: None,
+            ..RawDocument::default()
         }
     };
     ClaudeBodyOutput {

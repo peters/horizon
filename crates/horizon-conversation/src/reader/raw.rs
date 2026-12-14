@@ -21,6 +21,8 @@ pub struct RawDocument {
     pub blocks: Vec<RawBlock>,
     /// Optional trailing transient status line.
     pub status: Option<RawStatus>,
+    /// Pending lines from the current input area, in display order.
+    pub queued_previews: Vec<String>,
     /// Optional trailing permission or approval prompt waiting for a decision.
     pub permission_prompt: Option<PermissionPrompt>,
 }
@@ -33,6 +35,7 @@ impl RawDocument {
             has_conversation_form: false,
             blocks: Vec::new(),
             status: None,
+            queued_previews: Vec::new(),
             permission_prompt: None,
         }
     }

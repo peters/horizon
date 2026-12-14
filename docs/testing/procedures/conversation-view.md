@@ -634,6 +634,13 @@ that names the design.
      Keep an ordinary tip, a tool result with the same prefix and both
      counters in a code sample. Check the draft after the switch.
      The `terminal_activity` tests include the exact rows and styles.
+  7. Run `cargo nextest run -p horizon-conversation --test terminal_activity -- pending`.
+     Start with two identical items in the first section and one in the
+     second. Remove them one by one while the answer and timer stay fixed.
+     Check the preview order, an unchanged held document, a revision for
+     each change and agreement between the full and incremental readers.
+     Check a wrapped item, a long Unicode item, an example inside a
+     fence, an ordinary reply and a missing input field.
   7. Repeat with both percentage labels missing. Keep the same color,
      alignment and inactive prompt. Test 41 and 59, then 2 and 8.
      Check that the reply and timer stay in place. Change one color or

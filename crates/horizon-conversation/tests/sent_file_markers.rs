@@ -291,8 +291,7 @@ fn build_container_doc(
                         is_monospace: false,
                     },
                 }],
-                status: None,
-                permission_prompt: None,
+                ..RawDocument::default()
             };
             let doc = build_from_raw(&raw, None);
             (raw, doc)
@@ -509,8 +508,7 @@ fn negative_reverse_leak_containers_never_enter_agent_sent_files() {
                 },
             },
         ],
-        status: None,
-        permission_prompt: None,
+        ..RawDocument::default()
     };
     let doc = build_from_raw(&raw, None);
     assert_eq!(doc.validate(), Ok(()));
@@ -540,8 +538,7 @@ fn assert_per_block_sent_file_limits() {
                 is_monospace: false,
             },
         }],
-        status: None,
-        permission_prompt: None,
+        ..RawDocument::default()
     };
     let doc_20 = build_from_raw(&raw_20, None);
     assert_eq!(doc_20.validate(), Ok(()));
@@ -575,8 +572,7 @@ fn assert_per_block_sent_file_limits() {
                 is_monospace: false,
             },
         }],
-        status: None,
-        permission_prompt: None,
+        ..RawDocument::default()
     };
     let doc_mixed = build_from_raw(&raw_mixed, None);
     assert_eq!(doc_mixed.validate(), Ok(()));
@@ -608,8 +604,7 @@ fn assert_same_line_and_per_document_sent_file_limits() {
                 is_monospace: false,
             },
         }],
-        status: None,
-        permission_prompt: None,
+        ..RawDocument::default()
     };
     let doc_same_line = build_from_raw(&raw_same_line, None);
     assert_eq!(doc_same_line.validate(), Ok(()));
@@ -644,8 +639,7 @@ fn assert_same_line_and_per_document_sent_file_limits() {
     let raw_doc_cap = RawDocument {
         has_conversation_form: true,
         blocks,
-        status: None,
-        permission_prompt: None,
+        ..RawDocument::default()
     };
     let doc_cap = build_from_raw(&raw_doc_cap, None);
     assert_eq!(doc_cap.validate(), Ok(()));

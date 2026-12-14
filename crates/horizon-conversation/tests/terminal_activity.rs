@@ -195,10 +195,17 @@ fn a_tip_after_the_compaction_detail_has_no_separate_code_block() {
         for ending in [String::new(), format!("\n\n{NEXT}\n{PENDING}")] {
             let frame = screen(&format!("{tail}{ending}"));
             let input = TerminalLines::from_raw_lines(0, frame.lines());
+            let mut expected = baseline.clone();
+            if !ending.is_empty() {
+                expected.queued_previews.push("Include the reef.".into());
+            }
             let doc = read(&frame);
             assert_eq!(doc.validate(), Ok(()));
-            assert_eq!(doc, baseline);
-            assert_eq!(builder.build(&input), &doc);
+            assert_eq!(doc, expected);
+            if !ending.is_empty() {
+                expected.revision += 1;
+            }
+            assert_eq!(builder.build(&input), &expected);
         }
         for example in [
             tail.replace(DETAIL, "  └ Making room to continue."),
@@ -274,7 +281,9 @@ fn hide_only_a_proved_pending_section_and_keep_the_normal_working_state() {
     let baseline = read(&screen(""));
     assert_eq!(read(&screen(&waiting)).blocks, baseline.blocks);
     let work = "• Working (4s • esc to interrupt)";
-    assert_eq!(read(&screen(&format!("{work}\n\n{waiting}"))), read(&screen(work)));
+    let mut pending = read(&screen(&format!("{work}\n\n{waiting}")));
+    assert_eq!(std::mem::take(&mut pending.queued_previews), ["Include the reef."]);
+    assert_eq!(pending, read(&screen(work)));
     for other in [
         format!("{NEXT}\n  ↳ Include the reef."),
         format!("{NEXT}\n{PENDING}\n  A printed example."),
@@ -285,11 +294,70 @@ fn hide_only_a_proved_pending_section_and_keep_the_normal_working_state() {
     ] {
         let doc = read(&screen(&other));
         assert!(replies(&doc).contains("reef"), "{doc:#?}");
+        assert!(doc.queued_previews.is_empty());
     }
     let no_composer = read(&format!("{PERSON}\n{ANSWER}\n\n{waiting}"));
     assert!(replies(&no_composer).contains("reef"));
+    assert!(no_composer.queued_previews.is_empty());
     let other_details = read(&screen(&format!("{STATUS}\n  └ Keep this reply.")));
     assert!(replies(&other_details).contains("Keep this reply."));
+}
+
+#[test]
+fn pending_previews_replace_in_order_without_changing_the_answer() {
+    let repeated = "Include the reef.";
+    let other = "Check the sand.";
+    let last = PENDING.replace(repeated, other);
+    let history = "› Show a chart\n\n• The sea is calm.\n\n".repeat(45);
+    let mut previous = None;
+    let mut builder = IncrementalDocumentBuilder::new(AgentKind::Codex);
+    let both = format!("\n\n{NEXT}\n{PENDING}\n{PENDING}\n\n{LATER}\n{last}");
+    let baseline = read(&format!("{history}{}", screen(LIVE)));
+    let mut held = None;
+    for (queue, expected, revision) in [
+        (both.clone(), vec![repeated, repeated, other], 1),
+        (both, vec![repeated, repeated, other], 1),
+        (
+            format!("\n\n{NEXT}\n{PENDING}\n\n{LATER}\n{last}"),
+            vec![repeated, other],
+            2,
+        ),
+        (format!("\n\n{LATER}\n{last}"), vec![other], 3),
+        (String::new(), vec![], 4),
+    ] {
+        let text = format!("{history}{}", screen(&format!("{LIVE}\n{TIP}{queue}")));
+        let input = TerminalLines::from_raw_lines(0, text.lines());
+        let full = build(AgentKind::Codex, &input, previous.as_ref());
+        assert_eq!(builder.build(&input), &full);
+        assert_eq!(full.queued_previews, expected);
+        assert_eq!(full.revision, revision);
+        assert_eq!(full.blocks, baseline.blocks);
+        assert_eq!(full.status, baseline.status);
+        assert_eq!(full.agent_sent_files, baseline.agent_sent_files);
+        assert!(full.permission_prompt.is_none());
+        held.get_or_insert_with(|| full.clone());
+        previous = Some(full);
+    }
+    assert_eq!(
+        held.expect("first snapshot").queued_previews,
+        [repeated, repeated, other]
+    );
+}
+
+#[test]
+fn pending_previews_keep_wrapped_words_and_fit_one_line_each() {
+    let wrapped = format!("{PENDING}\n\x1b[2m    Add the beach.\x1b[0m");
+    let long = PENDING.replace("Include the reef.", &"🌊".repeat(300));
+    let untrusted = PENDING.replace("Include the reef.", "Turn\u{202e}left\u{2028}now\u{2029}please");
+    let text = screen(&format!("{STATUS}\n{DETAIL}\n\n{NEXT}\n{wrapped}\n{long}\n{untrusted}"));
+    let doc = read(&text);
+    assert_eq!(doc.queued_previews.len(), 3);
+    assert_eq!(doc.queued_previews[0], "Include the reef. Add the beach.");
+    assert!(doc.queued_previews[1].ends_with('…'));
+    assert!(doc.queued_previews[1].len() <= 1_024);
+    assert_eq!(doc.queued_previews[2], "Turn\\u{202E}left now please");
+    assert_eq!(doc.blocks, read(&screen("")).blocks);
+    assert!(doc.status.is_some());
 }
 
 #[test]
@@ -478,6 +546,7 @@ fn the_replay_keeps_the_count_and_two_links_in_order() {
     let source = include_str!("../../../scripts/conversation-smoke/fixtures/terminal-activity.txt");
     let doc = read(&source.replace("\\x1b", "\x1b"));
     assert_eq!(doc.blocks.len(), 4, "{doc:#?}");
+    assert_eq!(doc.queued_previews, ["Include the beach."]);
     assert_eq!(
         doc.blocks[2].body,
         BlockBody::Divider("10 tool calls · Called read_chart · Earlier calls hidden".into())
@@ -526,6 +595,7 @@ fn recorded_compaction_with_pending_input_at_two_widths() {
             format!("{PERSON}\n\n{ANSWER}\n\n{status}\n{DETAIL}\n\n{heading}\n{preview}\n{rule}\n{prompt}\n{rule}");
         let doc = read(&text);
         assert_eq!(doc.blocks, read(&screen("")).blocks, "{doc:#?}");
+        assert_eq!(doc.queued_previews, ["Look at the tides."]);
         assert_eq!(
             doc.status.map(|s| s.text),
             Some(format!("Compacting context ({elapsed} • esc to {suffix}"))

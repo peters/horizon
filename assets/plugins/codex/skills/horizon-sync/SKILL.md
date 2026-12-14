@@ -157,7 +157,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   the pending list together. An older relay can drop the list while still
   sending the rest of the conversation. The list is read-only. The absence
   of an item cannot confirm delivery. Check the live terminal before
-  sending the same message again.
+  sending the same message again. The reader keeps the order and separate
+  copies of identical messages. It joins wrapped lines and marks clipped
+  text with an ellipsis. Only a complete section by the live input field
+  contributes pending text.
 - **An agent ended.** When the home reports an exit, the mirrored panel
   shows **Terminal · Ended** and keeps the transcript above
   **This agent ended.** A draft stays editable, and Enter leaves it in the

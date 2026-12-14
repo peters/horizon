@@ -2,7 +2,7 @@
 //! the count and the last label for a folded group. Do not invent calls.
 
 use super::{LineFormatState, is_all_dim};
-use crate::model::AgentKind;
+use crate::model::{AgentKind, escape_untrusted_display_text};
 use crate::reader::agent_common::codex::{is_chromatic_color, locate_codex_composer_span};
 use crate::reader::agent_common::{AGENT_TOOL_VERBS, full_row_band_bg, split_verb_arg};
 use crate::reader::common::ActiveBlock;
@@ -19,6 +19,7 @@ const MAX_ROWS: usize = 32;
 pub(super) struct LiveTail {
     pub start: usize,
     status: Option<RawStatus>,
+    queued_previews: Vec<String>,
 }
 
 impl LiveTail {
@@ -26,8 +27,13 @@ impl LiveTail {
         if kind != AgentKind::Codex || end == 0 {
             return None;
         }
+        let mut queued_previews = Vec::new();
         if let Some(start) = partial_status_bar(terminal, lines, end) {
-            return Some(Self { start, status: None });
+            return Some(Self {
+                start,
+                status: None,
+                queued_previews,
+            });
         }
         if !terminal[end - 1].text.starts_with("  ") {
             return None;
@@ -41,7 +47,9 @@ impl LiveTail {
         let mut cut = rows.len();
         // Both queues can be present at once, in this order on the way up.
         for header in [LATER, NEXT] {
-            if let Some(start) = pending_section(&rows[..cut], header) {
+            if let Some((start, mut entries)) = pending_section(&rows[..cut], header) {
+                entries.append(&mut queued_previews);
+                queued_previews = entries;
                 cut = start;
                 while cut > 0 && rows[cut - 1].text.trim().is_empty() {
                     cut -= 1;
@@ -52,7 +60,11 @@ impl LiveTail {
         if let Some(start) = tip
             && super::codex_queue::is_working(terminal, lines, start - 1, first + cut, "")
         {
-            return Some(Self { start, status: None });
+            return Some(Self {
+                start,
+                status: None,
+                queued_previews,
+            });
         }
         // While compacting, the detail and an optional gap precede the tip.
         // Consume the tip only with the complete activity above it.
@@ -67,16 +79,18 @@ impl LiveTail {
         (cut < rows.len()).then_some(Self {
             start: first + cut,
             status,
+            queued_previews,
         })
     }
 
-    pub fn finish_at(&self, idx: usize, state: &mut LineFormatState<'_, '_>) -> bool {
+    pub fn finish_at(&mut self, idx: usize, state: &mut LineFormatState<'_, '_>) -> bool {
         if self.start != idx || state.builder.active.as_ref().is_some_and(ActiveBlock::is_in_fence) {
             return false;
         }
-        if let Some(status) = &self.status {
+        state.builder.queued_previews = std::mem::take(&mut self.queued_previews);
+        if let Some(status) = self.status.take() {
             state.builder.flush();
-            state.builder.latest_status = Some(status.clone());
+            state.builder.latest_status = Some(status);
         }
         true
     }
@@ -193,7 +207,7 @@ fn percentage(text: &str) -> Option<u8> {
     text.parse().ok()
 }
 
-fn pending_section(rows: &[TerminalLine], header: &str) -> Option<usize> {
+fn pending_section(rows: &[TerminalLine], header: &str) -> Option<(usize, Vec<String>)> {
     let start = rows.iter().rposition(|line| line.text.starts_with("• "))?;
     let (heading, previews) =
         rows[start..].split_at(rows[start..].iter().position(|line| line.text.starts_with("  ↳ "))?);
@@ -219,6 +233,7 @@ fn pending_section(rows: &[TerminalLine], header: &str) -> Option<usize> {
     if label != header && !(header == NEXT && label.strip_suffix(HINT) == Some(NEXT)) {
         return None;
     }
+    let mut entries = Vec::new();
     let mut extra = 0;
     for line in previews {
         if !is_all_dim(line) || line.has_links() {
@@ -228,15 +243,30 @@ fn pending_section(rows: &[TerminalLine], header: &str) -> Option<usize> {
             if text.trim().is_empty() {
                 return None;
             }
+            entries.push(text.trim().to_owned());
             extra = 0;
         } else {
             extra += 1;
-            if !line.text.starts_with("    ") || extra > 3 || (extra == 3 && line.text.trim() != "…") {
+            let rest = line.text.strip_prefix("    ")?.trim();
+            if extra > 3 || (extra == 3 && rest != "…") {
                 return None;
+            }
+            if !rest.is_empty() {
+                let current = entries.last_mut()?;
+                current.push(' ');
+                current.push_str(rest);
             }
         }
     }
-    Some(start)
+    for text in &mut entries {
+        *text = escape_untrusted_display_text(text).replace(['\t', '\n', '\u{2028}', '\u{2029}'], " ");
+        if text.len() > ReaderLimits::MAX_STATUS_BYTES {
+            let prefix = clamp_utf8(text, ReaderLimits::MAX_STATUS_BYTES - '…'.len_utf8());
+            text.truncate(prefix.len());
+            text.push('…');
+        }
+    }
+    Some((start, entries))
 }
 
 fn compaction(rows: &[TerminalLine]) -> Option<RawStatus> {
