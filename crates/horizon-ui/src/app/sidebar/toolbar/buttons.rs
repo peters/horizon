@@ -1,6 +1,8 @@
 //! The toolbar's Menu control holding Quick Nav, Sessions, Remote Hosts, and Settings.
 use egui::{Align2, CursorIcon, FontId, Popup, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 
+use horizon_core::{ShortcutBinding, ShortcutKey, ShortcutModifiers};
+
 use crate::app::HorizonApp;
 #[cfg(target_os = "linux")]
 use crate::app::root_chrome::ROOT_TOOLBAR_CAST_WIDTH;
@@ -9,6 +11,32 @@ use crate::app::session_pickup::{MENU_DETAIL, MENU_TITLE};
 use crate::app::sidebar::rich_menu;
 use crate::app::util;
 use crate::theme;
+
+// Preserve a previous key-up and a second tap even in the same frame.
+enum MenuEscape {
+    Waiting,
+    Held,
+    Released,
+}
+
+impl MenuEscape {
+    fn keep(&mut self, event: &egui::Event) -> bool {
+        let egui::Event::Key {
+            key: egui::Key::Escape,
+            pressed,
+            ..
+        } = event
+        else {
+            return true;
+        };
+        match (&*self, *pressed) {
+            (Self::Waiting, false) | (Self::Released, _) => return true,
+            (_, true) => *self = Self::Held,
+            (Self::Held, false) => *self = Self::Released,
+        }
+        false
+    }
+}
 
 struct MenuEntry {
     /// A caption that starts a new group above this row.
@@ -113,6 +141,9 @@ impl HorizonApp {
             }
         });
         if shown.is_some() {
+            if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                self.consume_menu_escape(ui.ctx());
+            }
             button
                 .ctx
                 .memory_mut(|memory| memory.areas_mut().set_sublayer(button.layer_id, popup_layer));
@@ -120,6 +151,18 @@ impl HorizonApp {
         if let Some(action) = chosen {
             self.perform_toolbar_action(ui.ctx(), action);
         }
+    }
+
+    fn consume_menu_escape(&mut self, ctx: &egui::Context) {
+        let mut tap = MenuEscape::Waiting;
+        ctx.input_mut(|input| input.events.retain(|event| tap.keep(event)));
+        if matches!(tap, MenuEscape::Held) {
+            self.hold_navigation_key(ShortcutBinding::new(ShortcutModifiers::NONE, ShortcutKey::Escape));
+        }
+        // The canvas already copied this frame's keys for the terminal.
+        let mut copied_tap = MenuEscape::Waiting;
+        self.terminal_keyboard_events
+            .retain(|entry| copied_tap.keep(&entry.event));
     }
 
     fn toolbar_shortcut(&self, action: ToolbarAction) -> Option<String> {
@@ -195,3 +238,6 @@ fn paint_lines(painter: &egui::Painter, center: Pos2, color: egui::Color32) {
         );
     }
 }
+
+#[cfg(test)]
+mod tests;
