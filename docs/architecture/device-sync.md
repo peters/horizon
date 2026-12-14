@@ -1367,6 +1367,15 @@ a bounded list of positions from the pages it prepared for each subscriber.
 This list changes neither the live document nor its revision. Loading a page
 starts no file transfer.
 
+The same list records picture positions in person blocks. A picture
+request from either role can use a position that still matches the
+subscriber, author, block, index, image kind and exact asset on the
+loaded page. The home applies the same revision and continuity checks
+as for sent files, then restricts the picture resolver to the current
+attachments and the panel's own uploads. A working directory, a sent
+file elsewhere in the document or a cached preview cannot grant access.
+A position in a person block gives no file download.
+
 ### 19. Conversation sent-file transfer (`conversation-files-v1`)
 
 `horizon-sync-protocol` defines `CAPABILITY_CONVERSATION_FILES_V1`
@@ -1396,7 +1405,9 @@ a retained revision sent to this subscriber with earlier history available.
 A revision that the home built and skipped between sends does not qualify.
 The home requires a matching position from a successful page for that
 subscription and checks
-the loaded agent block, exact asset, kind and sent-file list again. It keeps
+the loaded agent block, exact asset, kind and sent-file list again for
+a sent file. Picture previews from person blocks use the narrower rule
+in section 18. The home keeps
 at most `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT` such positions across the
 subscribers of one panel. A missing, changed or evicted position returns
 `NotFound`. A position in the tail never falls through to an older page.

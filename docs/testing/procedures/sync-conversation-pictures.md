@@ -271,6 +271,19 @@ work as specified.
    Result: The home refuses the request with `NotAllowed`, and both Conversation
    views show `Image unavailable` with zero leaked bytes.
 
+5. Before subscribing, send a person message with three test pictures.
+   Use two explicit attachments and a complete upload for this panel.
+   Append 700 short turns. From a new subscription, load the page with
+   the pictures. Request each preview by its block and embed index.
+   Repeat with a second subscription that has only the live messages.
+
+   The first reader gets all three pictures. The second gets no bytes
+   until it loads the page. A file download at the same position returns
+   no bytes. Remove an attachment, leave the file under the launch
+   directory and retry. The cached image must no longer be served.
+   Check the same case with
+   `sync_history_attached_pictures_require_a_page_and_current_panel_access`.
+
 ## 7. Pass criteria
 
 - `CONVO-PIC-01` through `CONVO-PIC-04` pass with zero warnings.

@@ -100,10 +100,11 @@ impl ConversationPublisher {
         if state.stream_epoch != req.stream_epoch {
             return err(ConversationPictureOutcome::NotFound);
         }
-        let Some(doc) = state.document_for_embed(req.subscriber_id, req.revision, req.block_id, req.embed_index) else {
+        let Some(resolved) = state.document_for_embed(req.subscriber_id, req.revision, req.block_id, req.embed_index)
+        else {
             return err(ConversationPictureOutcome::NotFound);
         };
-        let Some(block) = doc.blocks.iter().find(|b| b.id.line() == req.block_id) else {
+        let Some(block) = resolved.document.blocks.iter().find(|b| b.id.line() == req.block_id) else {
             return err(ConversationPictureOutcome::NotFound);
         };
         let Some(embed) = find_block_embed_by_index(block, req.embed_index) else {
@@ -116,7 +117,7 @@ impl ConversationPublisher {
             return err(ConversationPictureOutcome::NotFound);
         };
         let source = effective_asset_source(self.upload_policy.as_ref(), node_id, reg);
-        let roots = source.roots_for_document(&doc);
+        let roots = resolved.picture_roots(&source);
         let asset = embed.asset.clone();
         // The decoded dimensions are a result for the stamps only if this request resolves the
         // asset under the current roots of the panel. An older revision can have other roots.

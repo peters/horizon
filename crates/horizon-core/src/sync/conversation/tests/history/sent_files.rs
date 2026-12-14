@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -49,6 +50,15 @@ fn read_picture(
     reg: &SyncPanelRegistration,
     file: &ConversationFileRequest,
 ) -> i32 {
+    read_picture_at(publisher, reg, file, 0)
+}
+
+fn read_picture_at(
+    publisher: &mut ConversationPublisher,
+    reg: &SyncPanelRegistration,
+    file: &ConversationFileRequest,
+    index: u32,
+) -> i32 {
     let request = ConversationPictureRequest {
         node_id: NODE_ID.into(),
         panel_id: PANEL.into(),
@@ -57,12 +67,13 @@ fn read_picture(
         stream_epoch: file.stream_epoch,
         revision: file.revision,
         block_id: file.block_id,
-        embed_index: 0,
+        embed_index: index,
         max_side: 128,
     };
     if let Some(EnvelopePayload::ConversationPictureChunk(chunk)) =
         publisher.handle_picture_request(NODE_ID, &request, &[reg], None)
     {
+        assert_eq!(chunk.data, Vec::<u8>::new());
         return chunk.outcome;
     }
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -72,9 +83,14 @@ fn read_picture(
         for payload in frames {
             if let EnvelopePayload::ConversationPictureChunk(chunk) = payload {
                 assert!(chunk.last);
-                assert_eq!((chunk.original_width, chunk.original_height), (3, 5));
+                if chunk.outcome != ConversationPictureOutcome::Ok as i32 {
+                    assert_eq!(chunk.data, Vec::<u8>::new());
+                    return chunk.outcome;
+                }
+                let expected = (3 + index, 5);
+                assert_eq!((chunk.original_width, chunk.original_height), expected);
                 let image = image::load_from_memory(&chunk.data).expect("decoded older picture");
-                assert_eq!((image.width(), image.height()), (3, 5));
+                assert_eq!((image.width(), image.height()), expected);
                 return chunk.outcome;
             }
         }
@@ -83,13 +99,14 @@ fn read_picture(
     panic!("no picture reply");
 }
 
-fn request_older_pdf(
+fn request_older_embed(
     publisher: &mut ConversationPublisher,
     reg: &SyncPanelRegistration,
     wake: &crate::RepaintHook,
     now: &mut Instant,
     tail: &ConversationDocument,
     epoch: u64,
+    asset: &AssetRef,
 ) -> ConversationFileRequest {
     assert_eq!(tail.agent_sent_files, Vec::<AssetRef>::new());
     let mut before = tail.blocks[0].id.line();
@@ -100,17 +117,15 @@ fn request_older_pdf(
         let page = wait_for_assembled_page(publisher, reg, wake, now);
         assert_eq!(page.outcome, ConversationHistoryOutcome::Ok);
         before = page.blocks[0].id.line();
-        let asset = AssetRef::new("tide.pdf");
         found = page
             .blocks
             .iter()
-            .find_map(|block| find_embed_index_in_block(block, &asset).map(|index| (block.id.line(), index)));
+            .find_map(|block| find_embed_index_in_block(block, asset).map(|index| (block.id.line(), index)));
         if found.is_some() || !page.has_more_above {
             break;
         }
     }
-    let (line, index) = found.expect("older page contains the PDF");
-    assert_eq!(index, 1, "picture precedes document");
+    let (line, index) = found.expect("older page contains the embed");
     ConversationFileRequest {
         node_id: NODE_ID.into(),
         panel_id: PANEL.into(),
@@ -154,7 +169,16 @@ fn sync_history_sent_files_require_a_matching_page_for_this_subscriber() {
     subscribe(&mut publisher, &reg, PANEL, READER);
     let (tail, header) = wait_for_full_document(&mut publisher, &reg, &wake, &mut now, READER);
     assert!(header.has_more_above);
-    let request = request_older_pdf(&mut publisher, &reg, &wake, &mut now, &tail, header.stream_epoch);
+    let request = request_older_embed(
+        &mut publisher,
+        &reg,
+        &wake,
+        &mut now,
+        &tail,
+        header.stream_epoch,
+        &AssetRef::new("tide.pdf"),
+    );
+    assert_eq!(request.embed_index, 1, "picture precedes document");
     let chunk = fetch(&mut publisher, &reg, &request, now);
     assert_eq!(chunk.outcome, ConversationFileOutcome::Ok as i32);
     assert_eq!(chunk.data, pdf);
@@ -217,6 +241,112 @@ fn sync_history_sent_files_require_a_matching_page_for_this_subscriber() {
     assert_eq!(
         fetch(&mut publisher, &reg, &again, now).outcome,
         ConversationFileOutcome::NotFound as i32
+    );
+    assert!(term.shutdown_with_timeout(Duration::from_secs(2)));
+}
+
+fn uploaded_path(home: &std::path::Path, panel: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::DirBuilderExt as _;
+
+    use crate::sync::panel_upload::{node_folder, panel_folder, upload_root};
+
+    let folder = upload_root(home, None)
+        .join(node_folder(NODE_ID).expect("node"))
+        .join(panel_folder(NODE_ID, panel).expect("panel"));
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&folder)
+        .expect("private uploads");
+    folder.join("11111111-1111-4111-8111-111111111111.png")
+}
+
+#[test]
+fn sync_history_attached_pictures_require_a_page_and_current_panel_access() {
+    let dir = tempfile::tempdir().expect("working directory");
+    let paths = [
+        dir.path().join("red.png"),
+        dir.path().join("green.png"),
+        uploaded_path(dir.path(), PANEL),
+        uploaded_path(dir.path(), "other"),
+    ];
+    // Distinct widths catch a request that always returns the first picture.
+    for (width, path) in (3..).zip(&paths) {
+        image::RgbaImage::from_pixel(width, 5, image::Rgba([6, 48, 96, 255]))
+            .save(path)
+            .expect("picture");
+    }
+    let names = paths.each_ref().map(|path| format!("'{}'", path.display())).join(" ");
+    let mut transcript = format!("› Forecast?\r\n\r\n• Clear.\r\n\r\n› {names}\r\n\r\n• Photos.\r\n");
+    for i in 1..=700 {
+        let _ = write!(transcript, "\r\n› Turn {i}?\r\n\r\n• Yes {i}.\r\n");
+    }
+    let mut term = spawn_transcript(dir.path(), transcript, 20_000);
+    let mut reg = SyncPanelRegistration::new(PANEL, "ws", "Tides", SyncPanelKind::Codex, Some(term.sync_handle()));
+    // Even listing the other panel's file as an attachment must not grant access.
+    let attached = vec![paths[0].clone(), paths[1].clone(), paths[3].clone()];
+    reg.conversation_assets = PanelConversationAssetSource::local(Some(dir.path().to_owned()), attached);
+    let mut publisher = ConversationPublisher::default();
+    publisher.set_upload_policy(PanelFilePolicy::new(Some(dir.path().to_owned()), None));
+    let wake: crate::RepaintHook = Arc::new(|| {});
+    let mut now = Instant::now();
+    subscribe(&mut publisher, &reg, PANEL, READER);
+    let (tail, header) = wait_for_full_document(&mut publisher, &reg, &wake, &mut now, READER);
+    assert!(header.has_more_above);
+    let asset = AssetRef::new(paths[0].to_string_lossy());
+    let request = request_older_embed(
+        &mut publisher,
+        &reg,
+        &wake,
+        &mut now,
+        &tail,
+        header.stream_epoch,
+        &asset,
+    );
+    assert_eq!(request.embed_index, 0);
+    for index in 0..3 {
+        assert_eq!(
+            read_picture_at(&mut publisher, &reg, &request, index),
+            ConversationPictureOutcome::Ok as i32
+        );
+    }
+    assert_eq!(
+        read_picture_at(&mut publisher, &reg, &request, 3),
+        ConversationPictureOutcome::NotAllowed as i32
+    );
+    assert_eq!(
+        read_picture_at(&mut publisher, &reg, &request, 4),
+        ConversationPictureOutcome::NotFound as i32
+    );
+    assert_eq!(
+        fetch(&mut publisher, &reg, &request, now).outcome,
+        ConversationFileOutcome::NotFound as i32
+    );
+
+    subscribe(&mut publisher, &reg, PANEL, 43);
+    let _ = wait_for_full_document(&mut publisher, &reg, &wake, &mut now, 43);
+    let other = ConversationFileRequest {
+        subscriber_id: 43,
+        ..request.clone()
+    };
+    assert_eq!(
+        read_picture(&mut publisher, &reg, &other),
+        ConversationPictureOutcome::NotFound as i32
+    );
+    let stale = ConversationFileRequest {
+        stream_epoch: request.stream_epoch + 1,
+        ..request.clone()
+    };
+    assert_eq!(
+        read_picture(&mut publisher, &reg, &stale),
+        ConversationPictureOutcome::NotFound as i32
+    );
+
+    // An earlier request has warmed the cache. Neither that nor the launch directory suffices.
+    reg.conversation_assets.attached_files.clear();
+    assert_eq!(
+        read_picture(&mut publisher, &reg, &request),
+        ConversationPictureOutcome::NotAllowed as i32
     );
     assert!(term.shutdown_with_timeout(Duration::from_secs(2)));
 }
