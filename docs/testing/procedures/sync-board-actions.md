@@ -138,6 +138,48 @@ before away-device UI controls use them.
    its arguments, even if the list is empty. A command in the request
    gets no additional screen option.
 
+9. Check browser startup on the selected computer (`SYNC-90`).
+
+   Use two private profiles on an isolated desktop. Use the same candidate
+   for both. Start with a new home and an empty local board. Use the default
+   browser engine. Keep its executable outside the test profiles' search paths.
+
+   > **CAUTION:** Use only the private test home. Full access lets a device
+   > start programs on the home.
+
+   Pair the test device with **Full access**. Use the
+   [private setup for the Welcome procedure](welcome-page.md).
+
+   a. Select **Open a browser** on the empty local board.
+
+      Result: The panel closes. The notice tells you to check the browser
+      on this computer. It shows no process output or local file name.
+
+   b. Select the home. Select **Open a browser** on its empty board.
+
+      Result: The away device shows a notice to check the browser on the
+      home. The local board has no new panel.
+
+   c. Put the browser executable in the search path of the home. Try
+      again. If the workspace is still open, add a browser in it.
+
+      Result: The home shows one browser panel. No failure notice appears.
+      Resize the window and fit the workspace. The panel remains visible.
+
+   d. Restart the private client. Check the home and the local board.
+
+      Result: No old launch notice appears. No second browser starts.
+
+   e. Run the tests for a slow start, a new connection and a closed panel.
+
+      ```bash
+      cargo test -p horizon-ui --bin horizon app::sync::actions::browser_start
+      cargo test -p horizon-ui --bin horizon app::browser_cleanup
+      ```
+
+      Result: A slow start confirms only creation. A later connection does
+      not get the old result. A normal exit gives no installation notice.
+
 ## Pass Criteria
 
 - Each test command exits with status `0`.

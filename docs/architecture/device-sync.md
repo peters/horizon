@@ -486,6 +486,19 @@ home's capabilities at dispatch time: when a connected home did not advertise
 `browser_engine` (and `SetBrowserEngineAction`) with `InputOutcome::Refused`
 instead of forwarding them, while `Unspecified` still reaches the home.
 
+The home creates a local browser panel before the driver starts. For a
+browser start from an away device, the home holds the result for at most
+eight seconds. A ready driver gives an empty delivery detail. An early
+failure gives a refusal with instructions for the home. If the driver
+still starts at the deadline, delivery confirms panel creation only. The
+detail tells the person to wait. The catalog publishes the browser after
+the driver is ready or the wait ends. A failed launch cannot get a viewport
+request from a mirror that hides the failure notice. The
+original panel ID, local ID, device, input sequence and configuration
+generation identify the request. Reconfiguration discards the old reply.
+The [board action procedure](../testing/procedures/sync-board-actions.md)
+checks success, failure and a slow start for `SYNC-90`.
+
 A home that advertises `panel-restart-v1` restarts the program of an agent
 panel, or connects an SSH panel again, for `RestartPanelAction` (`SYNC-124`).
 The away device sends this action for **Restart** and **Reconnect** of a mirror

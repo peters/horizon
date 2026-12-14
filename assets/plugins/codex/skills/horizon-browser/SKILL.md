@@ -10,6 +10,13 @@ not inspect Horizon runtime files, connect to raw CDP/BiDi/WebDriver endpoints,
 or invoke a browser-control CLI. If the MCP tools are unavailable, report that
 the Horizon browser MCP server is not connected.
 
+If a new browser panel closes at once, check the launch notice. Install
+or repair the named browser on the computer that runs the panel. For a
+home panel, check the home. A notice that the home is still starting the
+browser confirms panel creation only. Check `browser_list` in the same
+workspace before you open another panel. A provider session uses its own
+status and access checks.
+
 Start with `browser_list` when the panel id is unknown. If it returns no panels,
 call `browser_create`; this opens a panel in the current agent's Horizon
 workspace and returns its ready panel id once the backend is ready and, when

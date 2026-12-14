@@ -211,7 +211,7 @@ fn ordered_publishable_panels<'a>(
     for panel in board
         .panels
         .iter()
-        .filter(|p| !p.transient && p.visible && p.workspace_id == ws.id && seen.insert(p.id))
+        .filter(|p| p.workspace_id == ws.id && by_id.contains_key(&p.id) && seen.insert(p.id))
     {
         out.push(panel);
     }
@@ -326,6 +326,9 @@ impl HorizonApp {
             .panels
             .iter()
             .filter(|p| !p.transient && p.visible)
+            // A mirror sends its viewport immediately. A launch failure must
+            // not be overwritten by input to a panel that never became ready.
+            .filter(|p| !self.browser_create_host.home_starts.contains_key(&p.id))
             .map(|p| (p.id, p))
             .collect();
         let live_ws_ids: HashSet<WorkspaceId> = b.workspaces.iter().map(|ws| ws.id).collect();

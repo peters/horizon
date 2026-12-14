@@ -387,6 +387,16 @@ input.
   check reports platform support only. A missing program fails when the panel
   starts, and the panel status shows the error.
 
+## Browser launch on the home
+
+The home keeps a new browser panel out of the published catalog while an
+away device waits for the launch result. A mirror sends viewport input when
+it sees a panel. A missing target reply to that input can hide the real
+startup failure. The ordered list and the fallback list use the same set of
+visible panels. A slow start becomes visible after eight seconds. Only the
+driver can establish that the panel is ready. This delay grants no access
+to a browser or to its profile.
+
 ## Panel file transfer
 
 File bytes, type declarations, file names, extensions, lengths, sequences and paths from a peer are untrusted. The home checks the file setting and the local panel registration before file access. The home selects the panel's folder, checks the panel quota (`4 GiB`, `1024` entries), pending upload cap (`4 GiB`), and free filesystem space (at least `1 GiB` free after the file via `rustix::fs::fstatvfs`), streams each chunk directly into a temporary `.part` file without holding the file in memory, and generates a UUID file name (appending the lowercased extension of the original file name only when it is 1 to 10 ASCII letters or digits, else no extension; never placing the original file name stem or path components in the path). The upload folder (`0700`) and saved file (`0600`) are owner-only and never executable, and Horizon never opens or runs an uploaded file itself. This guarantees owner-only storage, generated names, non-executable mode, no execution by Horizon, and quota and free-space bounds; it does not guarantee safety of the content if the user or the agent in the panel opens or runs the saved file. A preview and a fetch share one root check (`resolve_panel_file_location` in `crates/horizon-core/src/sync/panel_file.rs`). A preview must name a file in the retained panel output that resolves (after symbolic links) to that panel's working folder, a complete upload of that panel, the home folder minus the refuse list of the fetch, or the user temporary folder. Relative paths resolve against that panel's working folder only, and `..` is refused on both paths. Another panel's uploads stay refused even when panels share a folder. The home opens the resolved path through `open_regular_file_confined` (`openat` with `O_NOFOLLOW` on every component) and checks that it is a user-owned regular file of an allowed type up to `20 MiB`. A refusal carries no path or file data on the wire; the reason stays in the home log only. This rule guarantees that a peer cannot read files outside those roots, in the refuse list, or in another panel's upload folder. It does not stop a paired **Full access** away device from reading any supported image or PDF file (up to `20 MiB`) below the home folder (minus the refuse list), the panel working folder, or the user temporary folder when the panel output names its path. Local programs that run as the home user can read or change these files.

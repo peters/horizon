@@ -30,6 +30,7 @@ pub(super) struct BrowserCreateHostState {
     /// write yet, for a later frame and until each request's deadline.
     pub(super) recovery_answers: super::answer_retries::RefusedAnswers<manifest::recovery::RecoveryResult>,
     pub(super) pending: Vec<PendingBrowserCreate>,
+    pub(super) home_starts: std::collections::HashMap<PanelId, super::sync::actions::HomeBrowserStart>,
     /// Slot leases queued on the coordination worker, by provider. A create
     /// counts against its provider from the moment its lease is queued: no
     /// allocation exists before the lease applies, and the create that waits
@@ -95,6 +96,9 @@ impl HorizonApp {
         self.apply_browser_host_io();
         let mut changed = self.browser_create_host.io.take_applied_news();
         changed |= self.finish_pending_browser_creates();
+        // A home must read the start result before cleanup removes the failed panel.
+        let home_start_finished = self.finish_home_browser_starts(ctx, Instant::now());
+        changed |= home_start_finished;
         if self
             .browser_create_host
             .pending
@@ -115,9 +119,11 @@ impl HorizonApp {
         // Every stamp happens once per frame, after rendering, in
         // `restamp_browser_manifests_for_placement`; the tick only requests
         // the cadence-based one by forgetting the last stamped placement.
+        if poll_due || home_start_finished {
+            changed |= self.close_ended_browser_panels();
+        }
         if poll_due {
             self.browser_create_host.last_request_poll = Some(now);
-            changed |= self.close_ended_browser_panels();
             changed |= self.poll_host_requests(ctx);
             self.stamp_browser_mirror_status();
             if self.refresh_device_mirror_status() {
