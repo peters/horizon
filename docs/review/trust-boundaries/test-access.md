@@ -46,6 +46,13 @@ Discovering devices or reading the plan grants neither permission.
 
 ## Project requests
 
+An `app_test` or `horizon app-test` request is untrusted. Decode only
+the four project actions. A proposal gives an exact phone, platform and
+accessibility ID. Neither interface accepts a decision or a raw driver
+command. No agent operation alone can transfer a file or open a session.
+Use the connected host's decision UI. The external command runs with
+the caller's local user privileges on that host.
+
 The same private queue can request a project inspection, a phone list,
 a proposal or status. These calls have no path, key, upload control or
 approval field. The host resolves the live actor again, requires an

@@ -166,7 +166,28 @@ a dashboard check and explicit user acknowledgment. A clean process exit
 or crash loses in-memory evidence. Check the provider before retrying an
 interrupted job.
 
+## Agent and terminal
+
+The `app_test` tool and `horizon app-test` command use the same host
+queue. Start with `test_capabilities` or `horizon test-capabilities`.
+Use `inspect` to check a package, `devices` for the phone list,
+`propose` for an exact decision and `status` for progress. Project
+operations are asynchronous. Use the same caller and workspace to
+check the result. A host timeout does not imply cancellation.
+
+The UI owns approval and cleanup controls. A proposal and its
+status never include the decision ticket, app handle or session ID.
+Results show the observed screen assertion and session release
+independently. See [the procedure](../testing/procedures/mobile-build.md).
+
 ## Verification
+
+Follow [MB5](../testing/procedures/mobile-build.md#mb5-request-a-check-and-read-the-result)
+with the same checkout in the command and tool. Each one reports the
+same build, full commit and digest. An offline host must return the
+offline state without a build. A malformed proposal cannot create a
+request. The test
+`app_test_has_no_approval_command_or_path_overrides` checks the input contract.
 
 Follow [MB4](../testing/procedures/mobile-build.md#mb4-workspace-and-consent).
 `mobile_test_async_inspection_uses_the_project_without_an_account`

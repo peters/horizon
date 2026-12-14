@@ -1,24 +1,28 @@
 ---
 name: horizon-mobile
 description: >-
-  Drive one app on one real phone of the BrowserStack App Automate device cloud from your own
-  shell, one step at a time. Use it when the person asks to test an app on a phone, on Android
-  or iOS, on a real device, to tap through a flow of a mobile app, or to prove what a mobile app
-  shows. Supports an external BrowserStackLocal tunnel via --local and --local-identifier. This
-  skill does not build an app, sign an app, or start a tunnel process.
+  Discover BrowserStack App Automate with test_capabilities. Use app_test on a
+  Horizon home or local project to check a test build, find an iPhone or Android
+  phone, propose one launch check and show the result. Also covers interactive
+  mobile flows with a separately configured standalone script. Does not build
+  or sign apps. Only the standalone script supports an existing local tunnel.
 ---
 
 # Horizon mobile
 
-Use this skill to run one app on one real phone and to show what happens on the
-screen. The tool `scripts/mobile_session.py` of this skill folder speaks the
-WebDriver protocol of the device cloud, so one command of your own shell is one
-step of the test.
+Start with `test_capabilities` in the project on the computer that runs
+the app test. Use the built-in `app_test` tool for an approved launch.
+It can use a temporary home grant. No key belongs in the conversation.
 
 ## Check the test account
 
-In **Settings → Home → Connections**, check the home name first. On a
-direct connection with **Full access**, choose **Connect account**. Pick a
+In **Settings → Home → Connections**, check the home name first.
+**Connected** means that the home already has a temporary grant.
+**Setup found** means that settings exist. Check access before asking
+for an account. A plan with no free slots does not need another grant.
+
+If access is missing, use a direct connection with **Full access**.
+Choose **Connect account** or **Change access**. Pick a
 saved account, select websites, apps or both, and read the destination on
 **Allow**. The account stays available until Horizon exits on that home
 or the owner uses **Disconnect** there. Closing the window keeps the grant.
@@ -68,24 +72,6 @@ environment, upload and paid run before starting them.
 
 ## Identify a project build
 
-After proposing a launch, direct the person to **App test** in the
-workspace sidebar on the same host. A Full client can use **Refresh**.
-The person checks the project, environment, commit, digest, device and
-cost. Only the person can choose **Upload and run** or **Reuse and run**.
-Respect **Decline**. **Stop test** requests cleanup. It cannot certify
-release. Check the provider dashboard if an upload or release is unknown.
-
-Use the workspace on the host that owns the checkout. The host handles
-one proposal at a time. An agent cannot approve a launch. A changed
-project, expired request or changed account requires a fresh decision.
-If the host closes during a test, inspect the provider dashboard before
-arranging another session.
-
-For a launch check, identify a stable accessibility ID on the initial
-screen. A visible element demonstrates that check only. Require a matching
-terminal session status to report a release. If the start or end is
-unknown, check the provider dashboard before arranging a new test.
-
 On a Linux or macOS test host, run `horizon app-build android` or
 `horizon app-build ios` at the project's Git root. This offline check is
 available before account setup. Read the full revision, package ID,
@@ -105,7 +91,59 @@ and trust the selected commit before requesting approval.
 A check does not upload a file or reserve a phone. Get consent to both
 for this exact build and device before starting work on a provider.
 
-## The model
+## Propose a native launch
+
+`app_test` operations are `inspect`, `devices`, `propose`, and `status`.
+The project host must be running. It handles one proposal at a time.
+Use the project agent or select the project in Horizon on that
+computer before using the commands from an external shell. The standalone
+`app-build` check instead uses the current directory and needs no host.
+For a paired project, run the commands on its home. A check on the client
+cannot use the home's account or file.
+
+1. Call `app_test` with `{"request":{"action":"inspect","platform":"ios"}}`
+   or use `horizon app-test inspect ios`. Use `android` for Android.
+2. Poll with `{"request":{"action":"status"}}` or `horizon app-test status`
+   after each command until `checking` ends. Read `host`, `status.phase`
+   and `next_step`. Stop on an unavailable host or busy project.
+3. If the app account has capacity, call
+   `{"request":{"action":"devices","platform":"ios"}}` or
+   `horizon app-test devices ios`. Use an exact name and version.
+4. Propose an element with a known accessibility ID on the first
+   screen. The ID starts with an ASCII letter or digit and contains
+   only ASCII letters, digits, dots, underscores or hyphens. Use at
+   most 128 characters. Replace the example phone and ID below.
+
+   ```json
+   {"request":{"action":"propose","check":{"platform":"ios","phone":{"name":"Demo 11","version":"17"},"accessibility_id":"welcome"}}}
+   ```
+
+   The command is `horizon app-test propose ios "Demo 11" 17 welcome`.
+   A proposal does not upload, reserve or pay. At `awaiting_approval`,
+   tell the person to check **App test** beside their conversation.
+   A Full client can use **Refresh**. The person checks the project,
+   commit, digest, environment, exact phone and cost before choosing
+   **Upload and run** or **Reuse and run**. Never enter an approval on
+   their behalf. The request expires after five minutes. A change to
+   the account or project requires a fresh decision. Respect **Decline**.
+   Leave a declined, blocked or expired request alone.
+5. After their decision, read status. Report the project, revision,
+   SHA-256, environment, package, phone, assertion, transfer, outcome
+   and release. `visible` only proves that element was displayed.
+   A confirmed release requires a terminal status on the same session.
+   **Stop test** requests cleanup. It cannot certify release. If
+   an upload, start or release is unknown, stop. Ask the owner to check
+   the provider dashboard. Do the same if the host exits during the
+   test. Never retry a paid action automatically.
+
+## Standalone interactive sessions
+
+Use the separate `scripts/mobile_session.py` workflow below for a requested
+interactive flow with its own configured account and explicit permission.
+It does not inherit host approval, the cached upload or a temporary grant.
+Do not use it to bypass a missing build, refusal or unknown result.
+
+### The model
 
 - One call of the tool does one thing and prints one JSON object. Look at it,
   decide, and call again.
@@ -116,11 +154,10 @@ for this exact build and device before starting work on a provider.
   metadata, never credentials. `stop` deletes it.
 - The tool reads `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY` from the
   environment. It never prints either of them.
-- The provider runs the phone. Horizon starts no emulator, holds no phone,
-  starts no `BrowserStackLocal` tunnel, and holds no provider credential of its
-  own.
+- The provider runs the phone. The standalone script starts no emulator
+  or tunnel. It cannot use the grant in a running Horizon host.
 
-## Preconditions
+### Script preconditions
 
 Do these before the first `start`, and stop and tell the person when one fails.
 
@@ -142,12 +179,12 @@ Do these before the first `start`, and stop and tell the person when one fails.
    when named) to `start`. This skill never downloads or spawns
    `BrowserStackLocal`.
 
-## The loop
+### Script commands
 
 Run the calls in this order. Every call answers one JSON object; a call that
 fails prints `{"error": "<text>"}` and exits 1.
 
-### 1. Find the device
+#### 1. Find the device
 
 ```
 python3 -B scripts/mobile_session.py devices --platform android
@@ -157,7 +194,7 @@ python3 -B scripts/mobile_session.py devices --platform ios --search iPhone
 Pick a device and its `os_version` from the answer. The list holds real devices
 and leaves out an emulator. Show at most 60 rows per call.
 
-### 2. Upload the app
+#### 2. Upload the app
 
 ```
 python3 -B scripts/mobile_session.py upload /path/to/app-debug.apk
@@ -167,7 +204,7 @@ The answer holds the app id, such as `bs://<id>`. An upload of a file of 100 MB
 can take a minute. Upload one app for one test run and use its id for every
 `start` of that run.
 
-### 3. Start the session
+#### 3. Start the session
 
 ```
 python3 -B scripts/mobile_session.py start --platform android \
@@ -191,7 +228,7 @@ in to the provider.
 A second `start` in one folder is refused while a session is open. That is the
 guard that keeps two sessions and two bills from one run.
 
-### 4. Look at the screen
+#### 4. Look at the screen
 
 ```
 python3 -B scripts/mobile_session.py screen
@@ -204,7 +241,7 @@ that cap. Use the rows to choose the next step. Read
 [the selectors of Android](references/android.md) or
 [the selectors of iOS](references/ios.md) when a row is not what you expect.
 
-### 5. Act
+#### 5. Act
 
 ```
 python3 -B scripts/mobile_session.py tap --text "Sign in"
@@ -223,7 +260,7 @@ python3 -B scripts/mobile_session.py screenshot step-4.png
 One command takes 0.3 to 2 seconds. Look at the screen again after each act, and
 report progress clearly between major steps.
 
-### 6. Stop the session
+#### 6. Stop the session
 
 ```
 python3 -B scripts/mobile_session.py stop --passed --reason "the form is signed in"
@@ -234,7 +271,7 @@ the state of the session, its seconds and the `recording` link of the video and
 logs. `stop` ends the session and deletes the state file. Put the `recording`
 link in your final answer.
 
-## Facts of a real session
+### Observations from standalone sessions
 
 These facts come from real runs on a Google Pixel 8 with Android 14 and on an
 iPhone 15 with iOS 17.
@@ -261,7 +298,7 @@ iPhone 15 with iOS 17.
 - **`stop` answers a `recording` link.** The link holds the video and the logs of
   the session.
 
-## Cost and clean-up
+### Cost and clean-up
 
 > **CAUTION: EACH MINUTE OF A SESSION USES THE DEVICE MINUTES OF THE ACCOUNT.**
 > Always run `stop`. A session that you leave open bills its minutes until the
@@ -278,7 +315,7 @@ iPhone 15 with iOS 17.
   ends a session 90 seconds after its last command. Say this to the person when
   you cannot run `stop`.
 
-## Evidence
+### Standalone evidence
 
 - Keep the screenshots in the folder where you run the tool, with a name that
   holds the step: `step-1-start.png`, `step-4-typed.png`.
@@ -289,7 +326,7 @@ iPhone 15 with iOS 17.
 - Keep a private app, a private account name and a token out of any file that
   you commit and out of any public issue.
 
-## What this skill does not do
+### Limits of the script
 
 - **It starts no `BrowserStackLocal` tunnel process.** `--local` and
   `--local-identifier` attach the session to a tunnel that the person already

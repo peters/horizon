@@ -66,3 +66,30 @@ and after expiry. Withdraw access before approval and during a launch.
 Check that the worker stops and that a confirmed release clears the old
 view. Simulate a lost worker after launch. Check that the host keeps the
 warning until the user acknowledges it.
+
+## MB5. Request a check and read the result
+
+1. Prepare MB1 and open its project in an isolated Horizon workspace.
+   On the same host, run `horizon test-capabilities` and
+   `horizon app-test inspect android`. Check `horizon app-test status`.
+   An offline host reports its state. An active project needs no
+   credentials to inspect its package. An agent in a different project
+   must not see the build.
+2. With the public tool list, verify `app_test` and `test_capabilities`.
+   Compare `{"request":{"action":"status"}}` with the command report.
+   Try an unknown field, path and approval. Expect rejection. Repeat
+   with a project on a paired home. The home owns the file and request.
+3. Use an isolated test account or synthetic test fixture. A missing
+   account must give a setup step. Check the physical catalog with
+   `horizon app-test devices android`. Wait for status. Use
+   `horizon app-test propose android PHONE VERSION ELEMENT` with
+   a listed phone and initial accessibility ID. Confirm that no upload
+   or session starts. Follow HS-12 and decline the request.
+
+   **CAUTION** A live check can send a package outside the project
+   and incur test charges. Use an approved test build and account only.
+
+4. Only with separate permission for a real transfer and session, use
+   MB3. Compare the final status with the device and dashboard. Confirm
+   a second decision is required to reuse the upload. Verify cleanup
+   independently and redact real evidence.

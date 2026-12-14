@@ -306,26 +306,36 @@ fn run_host_tools_if_requested() -> bool {
         print_app_build();
         return true;
     }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|command| command == "test-capabilities")
-    {
-        if std::env::args_os().len() != 2 {
+    let mut args = std::env::args_os().skip(1);
+    let input = match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("app-test") => {
+            let args = args.map(|arg| arg.into_string().ok()).collect::<Option<Vec<_>>>();
+            let Some(request) = args.as_deref().and_then(mcp::parse_app) else {
+                eprintln!(
+                    "usage: horizon app-test inspect|devices android|ios, propose android|ios PHONE VERSION ACCESSIBILITY_ID, or status"
+                );
+                std::process::exit(2);
+            };
+            Some(request)
+        }
+        Some("test-capabilities") if args.next().is_none() => None,
+        Some("test-capabilities") => {
             eprintln!("usage: horizon test-capabilities");
             std::process::exit(2);
         }
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build();
-        let output = runtime
-            .ok()
-            .and_then(|runtime| serde_json::to_string(&runtime.block_on(mcp::check_tests())).ok());
-        if let Some(json) = output {
-            println!("{json}");
-            return true;
-        }
-        eprintln!("The test check could not run.");
-        std::process::exit(1);
+        _ => return false,
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build();
+    let output = runtime.ok().and_then(|runtime| match input {
+        Some(input) => serde_json::to_string(&runtime.block_on(mcp::app_test(input))).ok(),
+        None => serde_json::to_string(&runtime.block_on(mcp::check_tests())).ok(),
+    });
+    if let Some(json) = output {
+        println!("{json}");
+        return true;
     }
-    false
+    eprintln!("The test check could not run.");
+    std::process::exit(1);
 }
 
 #[cfg(unix)]
@@ -767,6 +777,9 @@ const CLI_USAGE: &str =
        horizon [--config <path>] home [code [--view-and-approve] | devices | revoke <device> | stop | restart --drain <duration> | join <link>]
        horizon test-capabilities
        horizon app-build android|ios
+       horizon app-test inspect|devices android|ios
+       horizon app-test propose android|ios PHONE VERSION ACCESSIBILITY_ID
+       horizon app-test status
        horizon [--config <path>] --export-config [<path>]
        horizon [--config <path>] --export-remote-profile <path>
        horizon [--config <path>] --import-remote-profile <path>";

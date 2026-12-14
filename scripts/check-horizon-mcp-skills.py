@@ -17,6 +17,7 @@ OPERATIONS = [
     ('crates/horizon-core/src/browser/manifest/profile.rs', 'BrowserProfileOperation', 'horizon-browser', set(), 'browser_profile'),
     ('crates/horizon-core/src/browser/manifest/route.rs', 'RouteOperation', 'horizon-browser', set(), 'browser_route'),
     ('crates/horizon-core/src/browser/manifest/sync_sim.rs', 'SimulatedLinkOperation', 'horizon-sync', set(), 'sync_simulated_link'),
+    ('crates/horizon-core/src/mobile_build/testing/desk.rs', 'Command', 'horizon-mobile', set(), 'app_test'),
 ]
 
 
@@ -120,7 +121,7 @@ def check():
                 skill = 'horizon-browser'
             elif name == 'sync_simulated_link':
                 skill = 'horizon-sync'
-            elif name == 'test_capabilities':
+            elif name in ('test_capabilities', 'app_test'):
                 skill = 'horizon-mobile'
             if name not in documents.get(skill, ''):
                 errors.append(f'{relative}: {name} missing from {skill}')
