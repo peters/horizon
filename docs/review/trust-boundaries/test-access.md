@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/browser/remote_usage.rs,crates/horizon-core/src/browser/remote_usage/**,crates/horizon-core/src/browser/manifest/testing.rs,crates/horizon-ui/src/mcp/test_dispatch.rs,crates/horizon-ui/src/app/browser_provider_usage/testing.rs"
+applyTo: "crates/horizon-core/src/browser/remote_usage.rs,crates/horizon-core/src/browser/remote_usage/**,crates/horizon-core/src/browser/manifest/testing.rs,crates/horizon-ui/src/mcp/test_dispatch.rs,crates/horizon-ui/src/app/browser_provider_usage/testing.rs,crates/horizon-core/src/remote_browser_credential/workbench.rs,crates/horizon-core/src/remote_browser_credential/workbench/test_access.rs"
 ---
 
 # Test access and capacity
@@ -39,6 +39,20 @@ A client must discard it on a change of host, account or credential generation.
 - The private runtime directory and the OS account form the local boundary.
   Sharing that account with an untrusted process is not isolation. Cancellation
   withdraws waiting requests. A check that already started can finish.
+
+## Temporary access
+
+- Session values are process-local. Only the two approved products can
+  consume a pair. The app pair cannot appear in the web profile. Connecting
+  the two together is an explicit choice. No new environment variable,
+  launch argument, terminal text or persistent credential is created.
+- Only the exact managed web profile is reusable. Reject a name collision
+  or a shared session reference. Drop an active web grant when applying a
+  configuration that removes or changes the profile or shares a binding.
+  Leave unrelated sessions and pre-existing accounts intact.
+- Withdrawal and clearing the session invalidate later checks. They cannot
+  take back a request that has already gone to a provider. The standalone
+  mobile script continues to use its own environment.
 
 ## Limits
 

@@ -17,6 +17,7 @@ mod keyring_store;
 mod resolved;
 mod session;
 mod workbench;
+pub use workbench::test_access;
 
 use std::fmt;
 

@@ -171,7 +171,7 @@ impl TestCheck {
     /// independent of the web profiles, including when both use the same provider.
     #[must_use]
     pub fn start(config: &RemoteBrowserConfig, credentials: &CredentialWorkbench) -> Self {
-        Self::with_app(config, credentials, mobile::prepare())
+        Self::with_app(config, credentials, mobile::for_host(credentials))
     }
 
     fn with_app(

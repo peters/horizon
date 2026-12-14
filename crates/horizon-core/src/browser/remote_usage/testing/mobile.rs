@@ -9,8 +9,15 @@ use zeroize::Zeroizing;
 use super::{Access, PreparedUsage};
 use crate::remote_browser_credential::{CredentialLocator, RemoteCredentialStore, SessionCredentialStore};
 
-const HUB: &str = "https://hub-cloud.browserstack.com/wd/hub";
+use crate::remote_browser_credential::test_access::TEST_HUB as HUB;
 pub(super) const API: &str = "https://api-cloud.browserstack.com/app-automate";
+
+pub(super) fn for_host(credentials: &super::CredentialWorkbench) -> Result<PreparedUsage, Access> {
+    if let Some(account) = credentials.app_test_account() {
+        return prepare_pair(&account.user, &account.key);
+    }
+    prepare()
+}
 
 pub(super) fn prepare() -> Result<PreparedUsage, Access> {
     let get = |key| std::env::var_os(key).map(|value| Zeroizing::new(value.into_encoded_bytes()));

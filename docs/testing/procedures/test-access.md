@@ -95,6 +95,16 @@ Use the tools in the [build instructions](../../../AGENTS.md). Install
    Result: The reply shows `use_home`. It does not describe the local accounts
    as accounts on the home. Run the check in the project on the home.
 
+### 6.6 TA6 — Separate two temporary grants
+
+1. Run `cargo nextest run --locked -p horizon-core -- remote_usage::testing::tests::grants`.
+
+   Result: Each product uses the approved test account. Replacing a grant
+   invalidates a previous check. Revoking web access keeps app access. A
+   conflict leaves both accounts unchanged. A change that shares the web
+   binding removes the web grant. A new process has no temporary grants.
+   Configuration contains the profile and no account values.
+
 ## 7. Pass criteria
 
 The three clients agree for the same host. No test starts a device session.

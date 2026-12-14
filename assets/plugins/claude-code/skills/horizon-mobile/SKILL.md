@@ -17,6 +17,13 @@ step of the test.
 
 ## Check the test account
 
+The host can hold separate web and app grants until it exits. Withdrawing
+one leaves the other intact. An empty web profile after a restart needs
+access on that computer. Run the check again after a restart or change of
+account. A temporary grant does not add variables to a terminal or change
+the account of a standalone script. An existing host environment is a
+separate source and can remain available after withdrawal.
+
 For a website, iPhone, Android or native app test, call the Horizon MCP tool
 `test_capabilities` with `{}` in the project on the computer that will run
 the test. Read `host`, then each product's `access`, counts and `next_step`.

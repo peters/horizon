@@ -2,6 +2,8 @@
 //! values, and OS-store operations run on a worker thread so a locked store
 //! or an unlock prompt never stalls the render loop.
 
+pub mod test_access;
+
 use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
@@ -172,6 +174,8 @@ impl CredentialValueReply {
 
 /// Session store plus a keychain worker, with a presence cache the UI reads.
 pub struct CredentialWorkbench {
+    web_test_grant: bool,
+    app_test_grant: Option<test_access::TestAccount>,
     generation: u64,
     session: SessionCredentialStore,
     environment: EnvironmentCredentialStore,
@@ -224,6 +228,8 @@ impl CredentialWorkbench {
             .ok();
         Self {
             generation: 0,
+            web_test_grant: false,
+            app_test_grant: None,
             session: SessionCredentialStore::new(),
             environment: EnvironmentCredentialStore::new(),
             keychain: Some(KeychainLink {
@@ -367,6 +373,7 @@ impl CredentialWorkbench {
         reference: &CredentialReference,
         value: &[u8],
     ) -> Result<(), RemoteCredentialError> {
+        self.ensure_editable(profile, reference)?;
         let row = Row::new(provider, profile, reference);
         let result = Self::locator(profile, reference, CredentialStoreKind::Session).and_then(|locator| {
             self.session_rows.insert(row.clone(), locator.origin.clone());
@@ -437,6 +444,7 @@ impl CredentialWorkbench {
         profile: &RemoteProviderProfile,
         reference: &CredentialReference,
     ) -> Result<(), RemoteCredentialError> {
+        self.ensure_editable(profile, reference)?;
         let binding = profile
             .credential_bindings
             .get(reference)
@@ -485,6 +493,8 @@ impl CredentialWorkbench {
     /// Drop every session-only value, overwriting buffers first. Each
     /// reference that held one gets a cleared notice so its row agrees.
     pub fn clear_session(&mut self) {
+        self.app_test_grant = None;
+        self.web_test_grant = false;
         self.credentials_changed();
         let cleared: Vec<Row> = self
             .session_rows
@@ -509,7 +519,7 @@ impl CredentialWorkbench {
 
     #[must_use]
     pub fn session_value_count(&self) -> usize {
-        self.session.len()
+        self.session.len() + usize::from(self.app_test_grant.is_some()) * 2
     }
 
     /// Outcomes accumulated since the last call, oldest first.
@@ -520,6 +530,7 @@ impl CredentialWorkbench {
     /// Copy environment-backed bindings from the launching process into the
     /// in-memory snapshot. Missing names stay missing; captured names are kept.
     pub fn load_environment_bindings(&mut self, remote: &RemoteBrowserConfig) {
+        self.drop_changed_test_profile(remote);
         let names = remote.environment_variable_names();
         self.environment.capture_from_process(&names);
     }

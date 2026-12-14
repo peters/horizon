@@ -1,3 +1,5 @@
+mod grants;
+
 use super::*;
 use crate::remote_browser_credential::FakeCredentialStore;
 use browserctl_core::remote::{ControlEndpoint, RemoteAdapterKind};
