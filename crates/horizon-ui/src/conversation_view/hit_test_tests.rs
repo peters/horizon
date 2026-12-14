@@ -207,6 +207,7 @@ fn renderer_rejects_every_disallowed_link_class_on_hover_and_click() {
     let over_limit = format!("https://example.com/{}", "a".repeat(DocumentLimits::MAX_TEXT_BYTES));
     let bad_cases: &[(&str, &str)] = &[
         ("http scheme", "http://example.com/a"),
+        ("hidden local target", "http://demo-hub:8846/#plan"),
         ("file scheme", "file:///etc/passwd"),
         ("javascript scheme", "javascript:alert(1)"),
         ("data scheme", "data:text/html,hi"),
@@ -325,6 +326,89 @@ fn link_hit_test_matches_exact_glyph_bounds_for_hover_and_click() {
 
     let (_, end_rect) = glyph_screen_rect(origin, &galley, 12);
     h.assert_misses_link(pos2(end_rect.max.x + 12.0, end_rect.center().y), "past end of row");
+}
+
+#[test]
+fn visible_local_address_clicks_keep_the_port_and_fragment_after_wrapping() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let ctx = test_ctx();
+    let mut view = ConversationView::new(927);
+    let url = "http://demo-hub:8846/archive/project-tides/weekly#plan";
+    let prefix = "Se blå (";
+    let text = format!("{prefix}{url}). Help");
+    let doc = ConversationDocument {
+        has_conversation_form: true,
+        blocks: vec![Block {
+            id: BlockId::new(1),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![
+                plain(prefix),
+                plain(&url[..17]),
+                plain(&url[17..]),
+                plain("). "),
+                linked("Help", "https://example.org/help"),
+            ])]),
+        }],
+        status: None,
+        revision: 1,
+        agent_sent_files: Vec::new(),
+        permission_prompt: None,
+    };
+    let mut h = HitHarness {
+        ctx: &ctx,
+        size: Vec2::new(260.0, 500.0),
+        view: &mut view,
+        doc: &doc,
+        options: ConversationViewOptions::default(),
+    };
+
+    let frame = h.frame(Vec::new());
+    let (origin, galley) = find_text_galley(&frame.shapes, &text).expect("plain address");
+    let start = prefix.chars().count();
+    let end = start + url.len();
+    let (first, _) = glyph_screen_rect(origin, &galley, start);
+    let (last, _) = glyph_screen_rect(origin, &galley, end - 1);
+    assert!(last > first);
+    h.assert_link_boundary_halves(origin, &galley, start, end, url, "local address");
+    let (_, help) = glyph_screen_rect(origin, &galley, end + 3);
+    h.assert_hits_link(help.center(), "https://example.org/help", "neighboring link");
+}
+
+#[test]
+fn visible_local_address_is_inert_in_prompts_and_invalid_replies() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let ctx = test_ctx();
+    let mut view = ConversationView::new(928);
+    let address = "http://demo-hub:8846/#plan";
+    let tail = "@other";
+    let cases = [
+        BlockBody::Person(vec![Node::Paragraph(vec![plain(address)])]),
+        BlockBody::Agent(vec![Node::Paragraph(vec![plain(address), plain(tail)])]),
+        BlockBody::Agent(vec![Node::Paragraph(vec![linked(address, "file:///example")])]),
+    ];
+    for (index, body) in cases.into_iter().enumerate() {
+        let doc = ConversationDocument {
+            has_conversation_form: true,
+            blocks: vec![Block {
+                id: BlockId::new(1),
+                body,
+            }],
+            status: None,
+            revision: index as u64 + 1,
+            agent_sent_files: Vec::new(),
+            permission_prompt: None,
+        };
+        let mut h = HitHarness {
+            ctx: &ctx,
+            size: Vec2::new(760.0, 360.0),
+            view: &mut view,
+            doc: &doc,
+            options: ConversationViewOptions::default(),
+        };
+        let frame = h.frame(Vec::new());
+        let (origin, galley) = find_text_galley(&frame.shapes, address).expect("unchanged text");
+        let (_, first) = glyph_screen_rect(origin, &galley, 1);
+        h.assert_misses_link(first.center(), "ineligible address");
+    }
 }
 
 #[test]

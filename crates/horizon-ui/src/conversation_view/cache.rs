@@ -22,7 +22,7 @@ pub const DEFAULT_CACHE_CAPACITY: usize = 256;
 /// Default maximum estimated memory retained by one panel's block layout cache (8 MiB).
 pub const DEFAULT_CACHE_MAX_BYTES: usize = 8 * 1024 * 1024;
 
-/// Character-index range of an `https` hyperlink inside a laid-out galley.
+/// Character-index range of a clickable address inside a laid-out galley.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkSpan {
     pub char_start: usize,
@@ -54,6 +54,12 @@ pub const STYLE_FLAG_SINGLE_LINE_ELIDE: u32 = 1 << 4;
 pub const STYLE_FLAG_EXPANDED: u32 = 1 << 5;
 pub const STYLE_FLAG_ORDERED_LIST: u32 = 1 << 6;
 pub const STYLE_FLAG_LANE_ROWS: u32 = 1 << 7;
+
+/// A prompt can have the same text as a reply but only the reply
+/// recognizes local addresses.
+pub fn prompt_style_bits(role: horizon_core::FindRole) -> u32 {
+    u32::from(role != horizon_core::FindRole::Agent) << 24
+}
 
 /// Encode a typeface [`Weight`] into the low 3 bits of `style_flags`.
 #[must_use]

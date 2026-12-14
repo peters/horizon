@@ -10,13 +10,14 @@ use crate::typeface::Weight;
 use super::cache::{
     LayoutInputs, LayoutKeyParams, STYLE_FLAG_ORDERED_LIST, TAG_HEADING, TAG_LIST_MARKER_ORDERED,
     TAG_LIST_MARKER_UNORDERED, TAG_ORDERED_MARKER_MAX, TAG_ORDERED_MARKER_ZERO, TAG_PARAGRAPH, hash_inline_slice,
-    hash_tagged_str, hash_tagged_u64, heading_level_style_bits, list_depth_style_bits, weight_style_bits,
+    hash_tagged_str, hash_tagged_u64, heading_level_style_bits, list_depth_style_bits, prompt_style_bits,
+    weight_style_bits,
 };
 use super::code::render_code_block;
 use super::find::{FindPaint, HorizontalReveal, paint_galley_with_find};
 use super::inline::{
     GalleyPool, PARAGRAPH_CHUNK_LINES, build_inlines_job, count_inline_newlines, paint_selectable_galley_with_find,
-    split_inlines_into_line_chunks,
+    split_inlines_into_line_chunks, with_reply_addresses,
 };
 use super::lane_row::render_lane_row_candidate;
 use super::question::render_question_card;
@@ -531,11 +532,11 @@ fn shape_paragraph_chunk(
                 pixels_per_point,
                 indent: layout.indent,
                 marker_width: layout.marker_width,
-                style_flags: weight_style_bits(Weight::Regular),
+                style_flags: weight_style_bits(Weight::Regular) | prompt_style_bits(layout.find_role),
             })
         },
         || {
-            build_inlines_job(
+            let job = build_inlines_job(
                 inlines,
                 font,
                 layout.text_color,
@@ -543,7 +544,8 @@ fn shape_paragraph_chunk(
                 layout.line_height,
                 layout.wrap_width,
                 ctx.metrics,
-            )
+            );
+            with_reply_addresses(job, inlines, layout.find_role)
         },
     )
 }
@@ -590,10 +592,15 @@ fn shape_heading(
                 pixels_per_point,
                 indent: layout.indent,
                 marker_width: layout.marker_width,
-                style_flags: weight_style_bits(weight) | heading_level_style_bits(level),
+                style_flags: weight_style_bits(weight)
+                    | heading_level_style_bits(level)
+                    | prompt_style_bits(layout.find_role),
             })
         },
-        || build_inlines_job(text, &font, color, weight, heading_lh, layout.wrap_width, ctx.metrics),
+        || {
+            let job = build_inlines_job(text, &font, color, weight, heading_lh, layout.wrap_width, ctx.metrics);
+            with_reply_addresses(job, text, layout.find_role)
+        },
     )
 }
 

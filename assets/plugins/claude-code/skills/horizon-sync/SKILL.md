@@ -67,6 +67,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   they fit. A temporary fallback keeps your choice of view. When
   either side disables the flag or runs an older build without
   `conversation-v1`, Device Sync falls back to the terminal mirror automatically.
+- **Open a local page from a reply.** In a paragraph or heading, click
+  the full address, for example `http://demo-hub:8846/#plan`. The updated
+  home can show it beside the title. The address needs a single host name
+  and a port. A query string or a percent escape keeps it as text. Only
+  open a destination that you trust.
 - **A new or resumed session shows Terminal.** A full-screen program
   uses the alternate screen. The home shows **Terminal** until the program
   leaves that screen. On an updated home, a new Codex panel from an away

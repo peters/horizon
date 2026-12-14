@@ -184,7 +184,7 @@ workstation. The receiver examines the block again.
   classifies raster images; `svg` and all other extensions map to
   `EmbedKind::Other` regardless of the bracket word. A surface gets the content
   through the panel file path, which has its own boundary and its own limits.
-- **Links.** One shared rule in `horizon_conversation::links::is_allowed_link_target`
+- **Document links.** One shared rule in `horizon_conversation::links::is_allowed_link_target`
   checks every link target. A target passes only when it uses the `https`
   scheme (ASCII case-insensitive), has a non-empty host, stays within the model
   length limit, and contains no control characters (C0 or C1), no whitespace,
@@ -490,12 +490,24 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
   frame used, so the cache can exceed a bound while more than that amount is
   in view. That excess is limited to the blocks in view and the overscan band,
   and the cache goes back below both bounds when the view shrinks.
-- **Links open only on click with the shared https rule.** The renderer checks
+- **Open a document link only on a click.** The renderer checks
   each link target again with `horizon_conversation::links::is_allowed_link_target`
   before styling it as a link and before it emits `ConversationAction::LinkClicked`.
   Targets that fail the rule render as plain text and emit no action. The widget
   emits `ConversationAction::LinkClicked` as pure data only after a click on a
   glyph of that link, and the application decides how to open the URL.
+- **Visible local addresses.** In a reply paragraph or heading, the reader
+  can show the destination of a local OSC 8 link after the label as plain
+  text. The renderer can offer a click on the visible address. There is no
+  HTTP target field in the document. An explicit link owns its whole label.
+  Check the whole displayed word across style runs. Require HTTP, one ASCII
+  host label that starts with a letter, a decimal port from 1 to 65535
+  without leading zeros, and an optional path and fragment. Exclude
+  `localhost`, IDN prefixes, user information, escapes, query strings,
+  spaces within the address and invisible suffixes. Ignore surrounding
+  punctuation. Recheck the syntax and the exact visible characters on a
+  click. The name does not establish that the destination is local or
+  trusted. Do not fetch a preview or follow the address automatically.
 - **No file or network access.** The widget opens no file, starts no process
   and makes no network request. It never mutates domain state or writes to a
   terminal.
@@ -526,7 +538,7 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
 
 ## What the renderer does not guarantee
 
-- It does not validate the destination of an `https://` link after the
+- It does not validate a destination or subsequent redirects after the
   application receives `ConversationAction::LinkClicked`.
 - It does not decode or validate image bytes. The `EmbedPainter` of the
   application owns image decoding and file access.

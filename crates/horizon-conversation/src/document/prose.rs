@@ -3,16 +3,18 @@
 
 mod heading;
 mod prompt_links;
+mod reply_links;
 
 use std::collections::HashSet;
 use std::ops::Range;
 
 use crate::embeds::{self, SentFileSpan};
-use crate::markdown::parse::{allowed_https_link, truncate_utf8};
 use crate::markdown::{self, write};
 use crate::model::{AgentKind, AssetRef, CodeToken, DocumentLimits, Inline, InlineStyle, Node};
+use crate::reader::RawParagraph;
 use crate::reader::layout::{CODE_MARK, QUOTE_BAR};
-use crate::reader::{RawInlineRun, RawParagraph};
+
+use self::reply_links::convert_runs;
 
 use super::table::format_table_paragraph;
 use super::trim_embeds_recursive;
@@ -755,17 +757,6 @@ fn strip_task_marker(text: &str) -> Option<(bool, usize)> {
         }
     }
     None
-}
-
-fn convert_runs(runs: Vec<RawInlineRun>) -> Vec<Inline> {
-    runs.into_iter()
-        .take(DocumentLimits::MAX_INLINES_PER_SPAN)
-        .map(|run| Inline {
-            text: truncate_utf8(&run.text, DocumentLimits::MAX_TEXT_BYTES).to_owned(),
-            style: run.style,
-            link: run.link_uri.as_deref().and_then(allowed_https_link).map(str::to_owned),
-        })
-        .collect()
 }
 
 fn append_stripped_code(out: &mut String, text: &str) {

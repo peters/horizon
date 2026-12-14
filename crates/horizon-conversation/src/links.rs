@@ -41,6 +41,58 @@ pub fn is_allowed_link_target(target: &str) -> bool {
     !host.is_empty() && !host.starts_with('.')
 }
 
+/// A literal short host name with an explicit port. Never use this rule for
+/// a document link target. Only the exact visible text may be opened.
+#[must_use]
+pub fn is_local_address(text: &str) -> bool {
+    if text.len() > DocumentLimits::MAX_TEXT_BYTES
+        || !text.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("http://"))
+        || text.ends_with('.')
+    {
+        return false;
+    }
+    let Some((host, rest)) = text[7..].split_once(':') else {
+        return false;
+    };
+    if host.len() > 63
+        || !host.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        || host.ends_with('-')
+        || !host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        || host.eq_ignore_ascii_case("localhost")
+        || host.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("xn--"))
+    {
+        return false;
+    }
+    let (port, tail) = rest.split_at(rest.find(['/', '#']).unwrap_or(rest.len()));
+    if port.starts_with('0') || !port.bytes().all(|b| b.is_ascii_digit()) || port.parse::<u16>().is_err() {
+        return false;
+    }
+    let safe = |s: &str| s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._~/-".contains(&b));
+    match tail.split_once('#') {
+        Some((path, fragment)) => safe(path) && !fragment.is_empty() && safe(fragment),
+        None => safe(tail),
+    }
+}
+
+/// Byte ranges in the entire displayed paragraph. A change of style inside
+/// a word must not turn a rejected address into a shorter clickable one.
+pub fn visible_local_addresses(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> {
+    let spaces = [' ', '\t', '\r', '\n'];
+    let mut end = 0;
+    text.split_inclusive(spaces).filter_map(move |word| {
+        end += word.len();
+        if !word.contains(':') {
+            return None;
+        }
+        let start = word.trim_start_matches(['(', '[', '{', '"', '\'', '<', '`', '«', '“', '‘']);
+        let offset = end - start.len();
+        let value = start.trim_end_matches(spaces).trim_end_matches([
+            ')', ']', '}', '"', '\'', '>', '`', '»', '”', '’', '.', ',', ';', ':', '!', '?', '…',
+        ]);
+        is_local_address(value).then_some(offset..offset + value.len())
+    })
+}
+
 fn is_forbidden_link_char(ch: char) -> bool {
     ch.is_control()
         || ch.is_whitespace()
@@ -53,6 +105,64 @@ fn is_forbidden_link_char(ch: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visible_local_addresses_use_whole_tokens_and_preserve_case() {
+        let plan = "http://demo-hub:8846/#plan";
+        let report = "HTTP://Desk2:65535/folder/report.pdf#part_2";
+        let mixed = format!("📄 ({plan}). See https://example.org/help, then <{report}>!");
+        let values = visible_local_addresses(&mixed)
+            .map(|range| &mixed[range])
+            .collect::<Vec<_>>();
+        assert_eq!(values, [plan, report]);
+        let longest = "a".repeat(63);
+        for address in [
+            "http://a:1",
+            &format!("http://{longest}:80"),
+            "http://hub:80#part",
+            "http://desk-2:8080/a/~b-c_1/",
+        ] {
+            assert!(is_local_address(address), "{address}");
+            assert!(!is_allowed_link_target(address));
+        }
+        for word in [
+            "http://example.invalid:8846",
+            "http://localhost:80",
+            "http://XN--demo:80",
+            &format!("http://{longest}b:80"),
+            "http://127.0.0.1:80",
+            "http://2130706433:80",
+            "http://0x7f000001:80",
+            "http://[::1]:80",
+            "http://2desk:80",
+            "http://-desk:80",
+            "http://desk-:80",
+            "http://a_b:80",
+            "http://dësk:80",
+            "http://desk",
+            "http://desk:0",
+            "http://desk:080",
+            "http://desk:65536",
+            "http://desk:80.1",
+            "http://user@desk:80",
+            "http://desk:80@example.invalid",
+            "http://desk:80\\other",
+            "http://d%65sk:80",
+            "http://desk:80/%2f",
+            "http://desk:80/path?next=x",
+            "http://desk:80/#p#q",
+            "http://desk:80\u{200B}x",
+            "http://desk:80/\u{202E}abc",
+            "http://desk:80\u{00A0}@other",
+            "http://desk:80\"@other",
+            &format!("x{plan}"),
+            &format!("file:///{plan}"),
+            &format!("https://example.invalid/?to={plan}"),
+            &format!("http://bad:80/{plan}"),
+        ] {
+            assert!(visible_local_addresses(word).next().is_none(), "{word}");
+        }
+    }
 
     #[test]
     fn allowed_link_target_table() {

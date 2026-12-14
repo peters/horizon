@@ -2476,8 +2476,13 @@ short:
 - Horizon never gets an image or other content from the network because a
   conversation names it. An embed can only name a file that the panel file
   path permits.
-- A link opens only with the `https` scheme, and only when the person clicks
-  it.
+- Keep document link targets HTTPS-only. A named terminal link to a local
+  page in a reply would otherwise lose its destination. Show that local
+  address as text after the title, once per label, when the text fits.
+  A click on a complete visible local address in reply prose can open
+  that exact address. Require a single host name and an explicit port.
+  Do not infer the destination from the title or a partial word. Keep
+  submitted prompts under `CONV-133`.
 - Text from a conversation is never a command. Only the composer writes to the
   terminal.
 
@@ -2496,6 +2501,12 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+Run [CV-27b](../testing/procedures/conversation-view.md) with a synthetic
+reply. `visible_local_address_keeps_the_title_and_shows_the_destination_once`
+checks two readers. `visible_local_address_clicks_keep_the_port_and_fragment_after_wrapping`
+checks both ends of a wrapped address. `visible_local_address_is_inert_in_prompts_and_invalid_replies`
+checks that a prompt, an invalid suffix and an explicit rejected link stay inert.
 
 Run [CV-32](../testing/procedures/conversation-view.md) and
 `cargo nextest run -p horizon-ui -- attachment_thumbnails sync_file_preview`.
