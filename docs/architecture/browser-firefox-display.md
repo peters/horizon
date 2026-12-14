@@ -44,7 +44,7 @@ and the [Linux setup and test procedure](../testing/procedures/browser-firefox-d
 - Run `cargo test -p horizon-core browser::firefox_display` on Linux.
   Only local Firefox gets a display argument. Invalid settings produce
   errors without the input value.
-- Use [GL-01 to GL-04](../testing/procedures/browser-firefox-display.md#5-tasks).
+- Use [GL-01 to GL-04](../testing/procedures/browser-firefox-display.md#6-tasks).
   With a compatible driver both graphics contexts draw a triangle and
   return the correct center and corner pixels. The panel keeps the
   configured automation disclosure (`preload_fallback` by default, or
