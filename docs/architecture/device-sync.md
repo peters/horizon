@@ -387,11 +387,12 @@ page. Horizon keeps the current page visible while it prepares the next
 one. Saving and opening always use the complete file from the home.
 
 The away desktop already holds the checked file. A page turn uses those
-bytes again without a new fetch. A Sync worker starts one short-lived
-copy of Horizon to render the selected page with Hayro. This keeps PDF
-parsing and its temporary allocations out of the desktop process. The
-child reads from a pipe before any desktop startup. It receives no file
-name. It uses the fonts in the file or the bundled fallback fonts.
+bytes again without a new fetch. Once the file is ready, closing the
+source panel leaves the preview and any page request open. A Sync worker
+starts a short-lived copy of Horizon to render the page with Hayro.
+This keeps PDF parsing and its temporary allocations out of the desktop
+process. The child reads from a pipe before any desktop startup. It
+receives no file name. It uses fonts in the file or bundled fallback fonts.
 The desktop does not follow links or run document actions.
 
 A window up to 1600 physical pixels on its longer axis uses at most
@@ -402,10 +403,10 @@ detail at high zoom. A resize, pan or zoom reuses the texture.
 Only a page turn replaces it. There is no cache of previous pages.
 
 The worker checks the page count, size and exact pixel length. It
-cancels the child on close and gives it at most eight seconds for the
-exchange. The child requests OS limits on CPU, memory and core files
-before reading the input. On macOS, the address space limit includes
-the mappings in place at startup plus 640 MiB. A smaller inherited
+cancels the child when the preview closes and gives it at most eight
+seconds for the exchange. Before it reads the input, the child requests
+OS limits on CPU, memory and core files. On macOS, the address space
+limit includes the mappings in place at startup plus 640 MiB. A smaller inherited
 limit takes precedence on all platforms. See the [limits of these checks](../review/trust-boundaries/sync-subscriber.md).
 If the page cannot be rendered, the file actions stay available.
 
@@ -1634,8 +1635,9 @@ Run [FOPEN-07](../testing/procedures/sync-mirror-file-open.md#fopen-07)
 and `cargo nextest run -p horizon-ui -- file_open:: sync_pdf_page`.
 The tests named `sync_pdf_page_*` exercise both page orientations,
 the child entry point, the raster limit, invalid responses, replacement
-of the visible page and cancellation. Run the child test on Linux and
-macOS. A valid document must render both pages with the limits active.
+of the visible page, panel closure during rendering and cancellation
+when the preview closes. Run the child test on Linux and macOS.
+A valid document must render both pages with the limits active.
 Check that the private copy and the download have the same bytes as the
 PDF on the home.
 

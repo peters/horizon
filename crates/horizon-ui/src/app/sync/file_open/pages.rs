@@ -76,12 +76,14 @@ mod tests {
 
     use egui::{Color32, ColorImage, Context, Event, Key, RawInput, TextureOptions, ViewportId};
     use horizon_core::PanelId;
-    use horizon_core::sync::FetchedPanelFile;
+    use horizon_core::sync::{FetchedPanelFile, SyncDeviceRole};
     use tokio::sync::oneshot;
 
     use super::super::window::{self, Action};
     use super::super::{Preview, PreviewOrigin, PreviewState, prepare};
     use super::ReadyFile;
+    use crate::app::sync::file_upload::tests::{mirror_agent_panel, stub_subscriber};
+    use crate::app::test_support::test_app;
     use crate::pdf_page::Page;
     use crate::screenshot::PrivatePngStore;
     use crate::test_egui::DiscardTextures;
@@ -105,11 +107,11 @@ mod tests {
         ReadyFile::new(prepare(store, file, "guide.pdf", 1024).expect("private file"))
     }
 
-    fn key_action(file: ReadyFile, key: Key) -> Option<Action> {
+    fn preview(file: ReadyFile, panel_id: PanelId) -> Preview {
         let now = Instant::now();
-        let mut preview = Preview {
+        Preview {
             origin: PreviewOrigin::HomeFile,
-            panel_id: PanelId(1),
+            panel_id,
             name: "guide.pdf".into(),
             home_path: "/tmp/guide.pdf".into(),
             state: PreviewState::Ready(Box::new(file)),
@@ -117,7 +119,11 @@ mod tests {
             viewport: ViewportId::ROOT,
             opened: now,
             drawn: now,
-        };
+        }
+    }
+
+    fn key_action(file: ReadyFile, key: Key) -> Option<Action> {
+        let mut preview = preview(file, PanelId(1));
         let mut action = None;
         let mut input = RawInput::default();
         input.events.push(Event::Key {
@@ -153,6 +159,40 @@ mod tests {
         let (_send, receive) = oneshot::channel();
         loading.pages.wait_for(2, receive);
         assert_eq!(key_action(loading, Key::PageUp), None);
+    }
+
+    #[test]
+    fn sync_pdf_page_keeps_the_document_and_page_turns_when_the_source_panel_closes() {
+        let (tmp, mut app) = test_app();
+        let ctx = Context::default();
+        app.sync.pub_sub.1 = Some(stub_subscriber(&tmp, SyncDeviceRole::Full));
+        let panel = mirror_agent_panel(&mut app, "studio");
+        let file = document(&app.sync.file_opens.files);
+        app.sync.file_opens.preview = Some(preview(file, panel));
+
+        for index in 0..2 {
+            let (send, receive) = oneshot::channel();
+            let preview = app.sync.file_opens.preview.as_mut().expect("open preview");
+            let PreviewState::Ready(ready) = &mut preview.state else {
+                panic!("expected a local PDF");
+            };
+            ready.pages.wait_for(index, receive);
+            if index == 0 {
+                app.board.close_panel(panel);
+            }
+            assert!(app.board.panel(panel).is_none());
+            app.advance_mirror_file_opens(&ctx);
+            assert!(send.send(Some(page([8, 6]))).is_ok());
+            let _ = ctx
+                .run_ui(RawInput::default(), |ui| app.render_home_file_preview(ui.ctx()))
+                .discard_textures();
+            let preview = app.sync.file_opens.preview.as_ref().expect("still open");
+            let PreviewState::Ready(ready) = &preview.state else {
+                panic!("expected a local PDF");
+            };
+            assert_eq!((ready.pages.index, ready.pages.count), (index, 3));
+            assert_eq!(std::fs::read(&ready.local).expect("original"), b"%PDF-1.6\nsynthetic");
+        }
     }
 
     #[test]

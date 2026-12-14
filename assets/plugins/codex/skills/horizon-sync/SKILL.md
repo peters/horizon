@@ -1077,7 +1077,8 @@ Each page starts in **Fit**. The Linux and macOS desktop apps render
 one page at a time. Zoom uses the same raster, up to 2560 pixels on its
 longer side. For finer detail, use **Open in the PDF viewer**. If a
 page fails to load, for example in a damaged or password-protected
-file, you can still open or save the complete PDF.
+file, you can still open or save the complete PDF. Once Horizon has
+the file, you can turn pages and save it even if the home closes the panel.
 
 ## Agent models
 

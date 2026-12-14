@@ -216,12 +216,12 @@ impl HorizonApp {
         let Some(preview) = &mut opens.preview else {
             return;
         };
-        // The panel closed: the person no longer waits for its file.
+        // A ready file belongs to the preview, even while a PDF page is rendering.
         if panel_closed
-            && (matches!(
+            && matches!(
                 preview.state,
                 PreviewState::Getting(_) | PreviewState::Preparing(_) | PreviewState::DecodingLocal { .. }
-            ) || matches!(&preview.state, PreviewState::Ready(ready) if ready.pages.loading()))
+            )
         {
             if let PreviewState::DecodingLocal {
                 cancel: Some(cancel), ..

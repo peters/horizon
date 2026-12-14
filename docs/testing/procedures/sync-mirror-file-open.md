@@ -489,6 +489,21 @@ Linux machine with Xvfb. Use synthetic files only.
    message and all file actions. Esc closes the window. A new preview
    starts on page one. The steps add no user setting.
 
+6. Keep the preview open.
+
+   > **CAUTION:** PAIR ONLY WITH THE TEST HOME. Use a second isolated
+   > display and private folders. Close only the test panel.
+
+   Make two new folders, `$T/second-user` and `$T/second`. Repeat setup
+   step 4 on the second display with these folders. Use a new code,
+   node ID and device name. On that display, open the context menu of the
+   mirrored panel and select **Close on home**. Wait until the panel
+   disappears. In the first preview, push Page Down. Select
+   **Save to Downloads**.
+
+   The preview stays open and shows the wide page. The new download
+   has the same bytes as the complete file on the home.
+
 ## 7. Pass criteria
 
 - FOPEN-01 to FOPEN-07 give the results above.
