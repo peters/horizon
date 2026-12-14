@@ -25,8 +25,11 @@ workstation. The receiver examines the block again.
   checks the layout, styles and position of a pending section or a status
   near the input field. A folded tool count needs an indented dim program
   row. A program tip needs a timed status and the live input position.
-  A partial footer also needs the placeholder, layout and complementary
-  colored percentages. The reader keeps links and tool results. The
+  The compaction variant needs its exact dim detail. A partial footer
+  needs the placeholder, layout and complementary colored percentages.
+  If both labels are missing, require the working timer and tip as well.
+  A pair of single digits must total ten. This is a display heuristic.
+  The reader keeps links and tool results. The
   counters alone cannot prove activity or give access to a file.
   No label authorizes a call. A count does not supply missing tool
   data. Two colored labels can affect paragraph layout. They cannot create

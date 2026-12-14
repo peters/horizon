@@ -620,6 +620,14 @@ that names the design.
      Keep an ordinary tip, a tool result with the same prefix and both
      counters in a code sample. Check the draft after the switch.
      The `terminal_activity` tests include the exact rows and styles.
+  7. Repeat with both percentage labels missing. Keep the same color,
+     alignment and inactive prompt. Test 41 and 59, then 2 and 8.
+     Check that the reply and timer stay in place. Change one color or
+     remove the tip. The two numbers must now stay visible.
+  8. Put a tip below the dim compaction detail. Try with and without a
+     blank line between them. Check for one status below the reply and
+     no extra code block. Check a command result that starts with
+     `└ Tip:` and the same lines inside a code example. Keep both.
 
 ### 6.3 Drawing
 

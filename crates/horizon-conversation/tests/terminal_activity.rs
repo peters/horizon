@@ -126,6 +126,92 @@ fn a_redraw_with_a_partial_status_bar_keeps_the_same_reply() {
     }
 }
 
+fn redrawn_digits(a: &str, b: &str) -> String {
+    partial_footer()
+        .replace(LIVE, "• Working (12h 09m 14s • esc to interrupt)")
+        .replace(GHOST, "  Ask Codex to do anything\n")
+        .replace("65% left\x1b[0m ·", &format!("{a}\x1b[0m"))
+        .replace("35", b)
+}
+
+#[test]
+fn only_the_live_chromatic_counter_pair_can_lose_both_labels() {
+    let baseline = read(&screen("• Working (12h 09m 14s • esc to interrupt)"));
+    let mut builder = IncrementalDocumentBuilder::new(AgentKind::Codex);
+    let mut previous = None;
+    for frame in [
+        redrawn_digits("41", "59"),
+        redrawn_digits("2", "8"),
+        redrawn_digits("11", "89"),
+        redrawn_digits("11", "89").replace(TIP, "\x1b[2m  └ Tip: Use /help for commands.\x1b[0m"),
+    ] {
+        let input = TerminalLines::from_raw_lines(0, frame.lines());
+        let doc = build(AgentKind::Codex, &input, previous.as_ref());
+        assert_eq!(doc.validate(), Ok(()));
+        assert_eq!(builder.build(&input), &doc);
+        assert_eq!(doc.blocks, baseline.blocks, "{frame:?}");
+        assert_eq!(doc.status, baseline.status);
+        previous = Some(doc);
+    }
+}
+
+#[test]
+fn preserve_numbers_without_corresponding_live_controls() {
+    let pair = redrawn_digits("11", "89");
+    for (frame, right) in [
+        (redrawn_digits("11", "88"), "88"),
+        (redrawn_digits("1", "89"), "89"),
+        (redrawn_digits("2", "7"), "7"),
+        (pair.replace(TIP, "").replace("\n\n\n", "\n\n"), "89"),
+        (pair.replace(ANSWER, "• ~~~"), "89"),
+        (pair.replace("Ask Codex to do anything", "Ask about the tide"), "89"),
+        (pair.replace("  \x1b[32m89", "  \x1b[34m89"), "89"),
+        (pair.replace("  \x1b[32m89", "  89"), "89"),
+        (pair.replace("  \x1b[32m89", "  \x1b[32m89 lines"), "89"),
+        (
+            pair.replace(
+                "  \x1b[32m89",
+                "  \x1b[32m\x1b]8;;https://example.org\x0789\x1b]8;;\x07",
+            ),
+            "89",
+        ),
+        (pair.replace("                                    ", "  "), "89"),
+        (pair.replace("12h 09m 14s", "soon"), "89"),
+        (format!("{pair}\n  Another line."), "89"),
+    ] {
+        let doc = read(&frame);
+        let content = format!("{:?}", doc.blocks);
+        assert!(content.contains(right), "{frame:?}");
+    }
+}
+
+#[test]
+fn a_tip_after_the_compaction_detail_has_no_separate_code_block() {
+    let active = format!("{STATUS}\n{DETAIL}");
+    let baseline = read(&screen(&active));
+    for gap in ["\n", "\n\n"] {
+        let tail = format!("{active}{gap}{TIP}");
+        let mut builder = IncrementalDocumentBuilder::new(AgentKind::Codex);
+        for ending in [String::new(), format!("\n\n{NEXT}\n{PENDING}")] {
+            let frame = screen(&format!("{tail}{ending}"));
+            let input = TerminalLines::from_raw_lines(0, frame.lines());
+            let doc = read(&frame);
+            assert_eq!(doc.validate(), Ok(()));
+            assert_eq!(doc, baseline);
+            assert_eq!(builder.build(&input), &doc);
+        }
+        for example in [
+            tail.replace(DETAIL, "  └ Making room to continue."),
+            tail.replace("6s", "soon"),
+            tail.replace("Making room to continue.", "Output goes here."),
+            tail.replace(TIP, &format!("{TIP}\n  Another line.")),
+            format!("  ~~~\n{tail}"),
+        ] {
+            assert!(replies(&read(&screen(&example))).contains("Tip:"), "{example:?}");
+        }
+    }
+}
+
 #[test]
 fn fragments_alone_cannot_hide_a_message() {
     for frame in [

@@ -79,9 +79,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   line such as `### Next steps` as a heading. Plain examples and code
   keep the hashes. Select **Terminal** to check the original line.
 - **A tip under a live timer.** On an updated home, the timer stays
-  below the reply. Select **Terminal** to read the program tip. If a
-  partial input box lacks matching counters, the panel can keep extra
-  rows until the next update. Ordinary tips in answers stay visible.
+  below the reply, including while the program makes room for more
+  messages. Select **Terminal** to read its tip. During a redraw, two
+  colored digits can remain in place of the counters. The reader needs
+  the live tip and the empty prompt to recognize those digits. Ordinary
+  tips and numbers in answers stay visible.
 - **A recap after a pause.** On an updated home, a complete program
   recap after the time summary stays in **Terminal**. Local and away
   panels keep the original messages and the time summary. The same
