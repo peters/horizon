@@ -1,5 +1,17 @@
 # Verify one mobile test build
 
+## Context
+
+A home can hold several projects and old app packages. An agent may
+find a simulator export or an earlier build after a checkout changes.
+The person reviewing an upload needs to know which app and backend a
+phone would use before sharing it with a test service.
+
+The app project records its test identifiers and environment. Its build
+job supplies the package and, for iOS, a receipt. The home must match
+both to the selected revision without a test account or a local signing
+toolchain. The uploader depends on the same check before transfer.
+
 ## Decision
 
 Use the Git root that owns the project and the committed test profile at
@@ -105,6 +117,12 @@ current provisioning status. Trust the selected commit, receipt issuer
 and protected build settings before approving an upload.
 
 ## Verification
+
+`cargo test -p horizon-core mobile_build` accepts a matching APK and
+rejects an earlier revision. `python3 -B scripts/test_ios_build_receipt.py -v`
+checks the receipt step with a simulated signing command. A device
+export passes and a simulator export fails. Repo checks run the receipt
+tests on each pull request.
 
 Follow the [device build procedure](../testing/procedures/mobile-build.md).
 A local check returns a JSON build report on success or an error code and
