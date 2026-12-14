@@ -35,6 +35,98 @@ fn replies(doc: &ConversationDocument) -> String {
 const LIVE: &str = "• Checking labels (4s • esc to interrupt)";
 const TIP: &str = "  └ Tip: Start a message with / to autocomplete slash commands.";
 
+const TIMER: &str = "• Working (4m 20s • esc to interrupt)";
+const DIM_TIP: &str = "\x1b[2m  └ Tip: Press ? for shortcuts.\x1b[0m";
+
+#[test]
+fn a_redraw_before_the_input_box_keeps_two_answers_and_one_timer() {
+    let turns = "\x1b[1;2m› \x1b[0mNår er neste avgang?\n\n• Jeg sjekker rutetabellen.\n\n\
+                 \x1b[2m    ▸ \x1b[0m3 tool calls\n\n• Båten går klokken 10.00 og er tilbake klokken 13.00.\n\n";
+    let expected = read(&format!("{turns}{TIMER}"));
+    let mut previous = None;
+    let mut builder = IncrementalDocumentBuilder::new(AgentKind::Codex);
+    for below in ["", COMPOSER, ""] {
+        let frame = format!("{turns}{TIMER}\n{DIM_TIP}\n\n{below}");
+        let rows = frame.lines().chain(std::iter::repeat("")).take(42);
+        let input = TerminalLines::from_raw_lines_cols(0, 120, rows);
+        let doc = build(AgentKind::Codex, &input, previous.as_ref());
+        assert_eq!(doc.validate(), Ok(()));
+        assert_eq!(builder.build(&input), &doc);
+        let count = doc
+            .blocks
+            .iter()
+            .filter(|b| matches!(b.body, BlockBody::Agent(_)))
+            .count();
+        assert_eq!(count, 2, "{:?}", replies(&doc));
+        assert_eq!(doc.blocks, expected.blocks);
+        assert_eq!(doc.status.as_ref().map(|s| s.text.as_str()), TIMER.strip_prefix("• "));
+        assert!(doc.permission_prompt.is_none());
+        assert_eq!(doc.queued_previews, Vec::<String>::new());
+        previous = Some(doc);
+    }
+}
+
+#[test]
+fn a_redraw_before_the_input_box_keeps_compaction_out_of_replies() {
+    let turns = format!("{PERSON}\n\n{ANSWER}\n\n");
+    let expected = read(&screen(&format!("{STATUS}\n{DETAIL}")));
+    for tip in [String::new(), format!("\n{DIM_TIP}"), format!("\n\n{DIM_TIP}")] {
+        let frame = format!("{turns}{STATUS}\n{DETAIL}{tip}");
+        let mut builder = IncrementalDocumentBuilder::new(AgentKind::Codex);
+        for field in ["", COMPOSER, ""] {
+            let text = format!("{frame}\n\n{field}");
+            let rows = TerminalLines::from_raw_lines(0, text.lines());
+            assert_eq!(build(AgentKind::Codex, &rows, None), expected, "{text:?}");
+            assert_eq!(builder.build(&rows), &expected);
+        }
+        for example in [
+            frame.replace("6s", "soon"),
+            frame.replace("interrupt)", "interru…"),
+            frame.replace(DETAIL, "  └ Making room to continue."),
+            frame.replace(STATUS, &format!("  ~~~text\n\n{STATUS}")),
+            frame.replace(DETAIL, &format!("\x1b[44m{DETAIL}")),
+            format!("{frame}\n  Another line."),
+        ] {
+            let doc = read(&example);
+            assert!(replies(&doc).contains("Making room"), "{example:?}");
+            assert!(doc.status.is_none(), "{example:?}");
+        }
+    }
+}
+
+#[test]
+fn incomplete_activity_evidence_keeps_the_tip_and_examples() {
+    let tail = format!("{TIMER}\n{DIM_TIP}");
+    let linked = |s: &str| format!("\x1b]8;;https://example.org\x07{s}\x1b]8;;\x07");
+    for text in [
+        tail.replace(DIM_TIP, TIP),
+        tail.replace("Press", "\x1b[0mPress"),
+        tail.replace(TIMER, &format!("\x1b[44m{TIMER}\x1b[0m")),
+        tail.replace(DIM_TIP, &format!("\x1b[44m{DIM_TIP}")),
+        tail.replace(DIM_TIP, &format!("\n{DIM_TIP}")),
+        tail.replace("4m 20s", "4m 70s"),
+        tail.replace("4m 20", &"1".repeat(300)),
+        tail.replace("Working", "Ran ferry"),
+        tail.replace("Working", "Example"),
+        tail.replace("interrupt)", "interru…"),
+        tail.replace(TIMER, &linked(TIMER)),
+        tail.replace(DIM_TIP, &linked(DIM_TIP)),
+        tail.replace(TIMER, &format!("  > {TIMER}")),
+        format!("  This is an example.\n{tail}"),
+        format!("{tail}\n\x1b[2m    41\x1b[0m"),
+        format!("  ~~~text\n\n{tail}"),
+        format!("• Ran ferry\n  └ output\n  {tail}"),
+        format!("{tail}\n  Another line."),
+        format!("{tail}\n  ? for shortcuts"),
+        format!("{tail}\n\n• An answer."),
+        format!("{tail}\n\n\x1b[2mWorked for 3s\x1b[0m"),
+    ] {
+        let doc = read(&format!("{PERSON}\n\n{ANSWER}\n\n{text}"));
+        assert!(format!("{:?}", doc.blocks).contains("Tip:"), "{text:?}");
+        assert!(doc.status.is_none(), "{text:?}");
+    }
+}
+
 #[test]
 fn keep_a_live_tip_with_the_status_outside_the_reply() {
     for status in [

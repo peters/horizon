@@ -28,7 +28,9 @@ impl LiveTail {
             return None;
         }
         let mut queued_previews = Vec::new();
-        if let Some(start) = partial_status_bar(terminal, lines, end) {
+        if let Some(start) =
+            partial_status_bar(terminal, lines, end).or_else(|| activity_before_prompt(terminal, lines, end))
+        {
             return Some(Self {
                 start,
                 status: None,
@@ -131,6 +133,42 @@ fn tip_start(terminal: &[TerminalLine], lines: &[String], end: usize) -> Option<
         return None;
     }
     Some(start)
+}
+
+/// A redraw can stop after a dim tip or compaction detail, before the
+/// input field appears. A trimmed prompt, menu or question below the
+/// activity rules this out. Leave the timer for the normal status reader.
+fn activity_before_prompt(terminal: &[TerminalLine], lines: &[String], end: usize) -> Option<usize> {
+    let last = end.checked_sub(1)?;
+    if !lines[last].starts_with("  └ ") || !is_all_dim(&terminal[last]) {
+        return None;
+    }
+    let blank = |row: &TerminalLine| row.text.trim_end_matches(' ').is_empty() && !row.has_links();
+    let mut activity_end = end;
+    if tip_start(terminal, lines, end) == Some(last) {
+        activity_end = last;
+        if blank(&terminal[last.checked_sub(1)?]) {
+            activity_end -= 1;
+        }
+    }
+    let row = activity_end.checked_sub(1)?;
+    let timer = if activity_end == last
+        && lines[row]
+            .rsplit_once(" (")
+            .is_some_and(|(label, _)| matches!(label.trim_end(), "• Working" | "◦ Working"))
+        && super::codex_queue::is_working(terminal, lines, row, end, "")
+    {
+        row
+    } else {
+        let start = row.checked_sub(1)?;
+        compaction(&terminal[start..activity_end])?;
+        start
+    };
+    (blank(&terminal[timer.checked_sub(1)?])
+        && terminal[timer..end].iter().all(|row| full_row_band_bg(row).is_none())
+        && terminal[end..].iter().all(blank)
+        && super::parse_line_format_live_status(AgentKind::Codex, &lines[timer]).is_some())
+    .then_some(timer + 1)
 }
 
 /// During a redraw the prompt and the two colored counters can be all

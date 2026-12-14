@@ -668,6 +668,22 @@ that names the design.
      and verify the draft. Keep the example visible when only one rule
      changes width, when a link covers the timer or inside a code fence.
      Run `cargo nextest run -p horizon-conversation --test narrow_activity`.
+  12. Replay the two answers from
+      `a_redraw_before_the_input_box_keeps_two_answers_and_one_timer`
+      in a 120-column panel. Leave one blank row below the last answer.
+      Put `• Working (4m 20s • esc to interrupt)` in the first column.
+      Print `  └ Tip: Press ? for shortcuts.` in dim text on the next row.
+      Leave the rest of the screen empty. Switch to **Terminal** and back.
+      Expect the original rows in Terminal. In Conversation, expect two
+      answers and one timer below them. Add the input box. Check that the
+      two answers and timer stay in place. Remove the box and dim style.
+      The plain tip must now stay visible. Repeat with the timer and dim
+      tip inside a code block. Both rows must stay in the code.
+      Replace the timer and tip with `• Compacting context (6s • esc to interrupt)`
+      and the dim line `  └ Making room to continue.` Add and remove the dim
+      tip directly below the detail or after a blank line. Expect one
+      status and no extra answer each time. Check that the draft stays
+      in place. Repeat in a paired panel.
 
 ### 6.3 Drawing
 

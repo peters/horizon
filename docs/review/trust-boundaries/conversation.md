@@ -25,6 +25,14 @@ workstation. The receiver examines the block again.
   checks the layout, styles and position of a pending section or a status
   near the input field. A folded tool count needs an indented dim program
   row. A program tip needs a timed status and the live input position.
+  Before the input box appears, require a blank row and a complete
+  timer at column zero. Require a dim tip directly after `Working` or
+  the exact dim detail after `Compacting context`. Only the detail
+  can precede an optional dim tip with at most one blank row between
+  them. Reject links and message bands on the activity rows. Check the
+  original terminal rows for text below them. A later prompt or other
+  text prevents this match. The same text with the same style at this
+  position can look like a live timer. Terminal keeps all the rows.
   For a shortened hint ending in an ellipsis above a tip, require a
   known prefix of the interrupt label, equal top and bottom rules around
   the live prompt and a timer row as wide as those rules. Keep the visible
@@ -358,7 +366,8 @@ workstation. The receiver examines the block again.
   by position and positive structure in each program's live region directly
   above or below the input box, never by matching status text mid-body. Live
   status rows count only at the isolated final non-empty row directly above the
-  input box (outside code fences, quotes, answers, and tool results) matching
+  input box or at its position before the box appears (`CONV-141`).
+  They must be outside code fences, quotes, answers and tool results and match
   that program's recorded positive structure (in Claude Code, including any
   contiguous indented `⎿` or todo sub-lines under the column-0 spinner row,
   ended by a blank or column-0 row, and accepting ASCII `*` when it carries a
