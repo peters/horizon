@@ -446,7 +446,7 @@ impl HorizonApp {
             return;
         }
         self.settings_io.home_settings(
-            job,
+            job.with_test_connections(&self.remote_browser_credentials, &self.template_config),
             self.config_path.clone(),
             self.template_config.clone(),
             std::sync::Arc::clone(self.named_secrets.vault()),
@@ -478,12 +478,20 @@ impl HorizonApp {
                         // Later saves in this generation already carry the same changes.
                         self.apply_runtime_config_inner(&config, false);
                     }
-                    job.finish(result);
+                    job.finish_with_test_connections(
+                        result,
+                        &mut self.remote_browser_credentials,
+                        &self.template_config,
+                    );
                     if adoption.open_editor && !self.is_shutting_down() {
                         self.toggle_settings();
                     }
                 } else if generation == self.settings_io.current_generation() {
-                    job.finish(result);
+                    job.finish_with_test_connections(
+                        result,
+                        &mut self.remote_browser_credentials,
+                        &self.template_config,
+                    );
                 } else {
                     job.finish(Err(horizon_core::sync::home_settings::HomeSettingsOutcome::Stale));
                 }

@@ -1,4 +1,8 @@
 //! Narrow, revision-checked edits on the home. Only the settings worker opens either database.
+mod testing;
+pub use horizon_sync_protocol::{HOME_TEST_CONNECTIONS_VERSION, HomeTestConnections, HomeTestNames};
+pub use testing::TestSource;
+
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
 use std::path::Path;
@@ -25,6 +29,10 @@ use crate::{
 
 /// Unsent edits stay in RAM. The subscriber seals a value before it enters the wire codec.
 pub enum HomeSettingsEdit {
+    Tests {
+        scope: crate::remote_browser_credential::test_access::TestScope,
+        source: TestSource,
+    },
     Inspect,
     Agents(HomeAgentOptions),
     Streaming(HomeStreamingOptions),
@@ -40,6 +48,7 @@ impl HomeSettingsEdit {
     pub(super) fn seal(self, revision: u64, key: &[u8]) -> Result<Action, Outcome> {
         Ok(match self {
             Self::Inspect => Action::Inspect(true),
+            Self::Tests { scope, source } => return source.seal(scope, revision, key),
             Self::Agents(a) => Action::Agents(a),
             Self::Streaming(s) => Action::Streaming(s),
             Self::Remove(name) => Action::Remove(name.to_string()),
@@ -101,16 +110,22 @@ pub fn merge_home_settings(before: &Config, saved: &Config, local: &mut Config) 
     carry(&a.video_codec, &b.video_codec, &mut target.video_codec);
     carry(&a.max_fps, &b.max_fps, &mut target.max_fps);
     carry(&before.secrets.names, &saved.secrets.names, &mut local.secrets.names);
+    carry(
+        &before.browser.remote.providers,
+        &saved.browser.remote.providers,
+        &mut local.browser.remote.providers,
+    );
 }
 
 pub struct HomeSettingsJob {
+    tests: Option<Box<testing::HostTests>>,
     call: HomeSettingsCall,
     key: Arc<SecretKey>,
 }
 
 impl HomeSettingsJob {
     pub(super) const fn new(call: HomeSettingsCall, key: Arc<SecretKey>) -> Self {
-        Self { call, key }
+        Self { call, key, tests: None }
     }
 
     #[must_use]
@@ -143,12 +158,20 @@ impl HomeSettingsJob {
             return snapshot(config, vault, &self.key);
         }
         let mut next = config.clone();
-        let change = prepare(
-            &mut next,
-            req.action.as_ref().ok_or(Outcome::Invalid)?,
-            req.revision,
-            &self.key,
-        )?;
+        let action = req.action.as_ref().ok_or(Outcome::Invalid)?;
+        let change = if let Action::Tests(edit) = action {
+            // Validate before reading the pair, then check the row versions again before adoption.
+            if req.revision != self.revision(snapshot(config, vault, &self.key)?, config)? {
+                return Err(Outcome::Stale);
+            }
+            self.tests
+                .as_ref()
+                .ok_or(Outcome::Invalid)?
+                .prepare(edit, &mut next, vault, req.revision, &self.key)?;
+            None
+        } else {
+            prepare(&mut next, action, req.revision, &self.key)?
+        };
         let expected = match &change {
             Some((name, _)) => vault.revision(name).map_err(|_| Outcome::Failed)?,
             None => None,
@@ -156,7 +179,7 @@ impl HomeSettingsJob {
         if expected.is_some() && matches!(req.action.as_ref(), Some(Action::Store(write)) if !write.replace) {
             return Err(Outcome::Stale);
         }
-        if req.revision != snapshot(config, vault, &self.key)?.revision {
+        if req.revision != self.revision(snapshot(config, vault, &self.key)?, config)? {
             return Err(Outcome::Stale);
         }
         if !self.call.active() {
@@ -194,7 +217,7 @@ fn prepare(
     key: &SecretKey,
 ) -> Result<Option<SecretChange>, Outcome> {
     match action {
-        Action::Inspect(_) => return Err(Outcome::Invalid),
+        Action::Inspect(_) | Action::Tests(_) => return Err(Outcome::Invalid),
         Action::Agents(a) => {
             if !cfg!(target_os = "linux") && config.features.restart_updated_agents != a.restart_updated {
                 return Err(Outcome::Invalid);
@@ -271,6 +294,7 @@ fn snapshot(config: &Config, vault: &NamedSecretVault, key: &SecretKey) -> Resul
         secrets,
         public_key,
         linux: cfg!(target_os = "linux"),
+        tests: None,
     })
 }
 

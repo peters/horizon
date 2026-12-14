@@ -6,6 +6,8 @@ use crate::{
 use std::collections::HashSet;
 
 pub const CAPABILITY_HOME_SETTINGS_V1: &str = "home-settings-v1";
+pub const HOME_TEST_CONNECTIONS_VERSION: u32 = 1;
+const MAX_PAIR_BYTES: usize = 2 * MAX_HOME_SECRET_VALUE_BYTES + 128;
 pub const MAX_HOME_SECRET_NAMES: usize = 64;
 pub const MAX_HOME_SECRET_NAME_BYTES: usize = 64;
 pub const MAX_HOME_SECRET_VALUE_BYTES: usize = 16_384;
@@ -20,6 +22,34 @@ pub fn valid_home_secret_identifier(text: &str) -> bool {
         && text
             .bytes()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
+impl crate::HomeTestNames {
+    /// Only a dedicated, matching pair. A caller cannot repurpose an
+    /// unrelated secret as an account on a different service.
+    #[must_use]
+    pub fn is_test_pair(&self) -> bool {
+        let Some(prefix) = self.username.strip_suffix("BROWSERSTACK_USERNAME") else {
+            return false;
+        };
+        valid_home_secret_identifier(&self.username)
+            && valid_home_secret_identifier(&self.access_key)
+            && (prefix.is_empty() || prefix.ends_with('_'))
+            && self.access_key.strip_suffix("BROWSERSTACK_ACCESS_KEY") == Some(prefix)
+    }
+}
+
+impl crate::HomeTestEdit {
+    fn valid(&self) -> bool {
+        use crate::home_test_edit::Source;
+        (self.websites || self.apps)
+            && match &self.source {
+                Some(Source::Names(names)) => names.is_test_pair(),
+                Some(Source::SealedPair(bytes)) => (64..=MAX_PAIR_BYTES).contains(&bytes.len()),
+                Some(Source::Disconnect(true)) => true,
+                _ => false,
+            }
+    }
 }
 
 impl HomeSettingsRequest {
@@ -40,6 +70,7 @@ impl HomeSettingsRequest {
                     && (base + 1..=base + MAX_HOME_SECRET_VALUE_BYTES).contains(&s.sealed_value.len())
             }
             Some(Action::Remove(n)) => self.revision != 0 && valid_home_secret_identifier(n),
+            Some(Action::Tests(edit)) => self.revision != 0 && edit.valid(),
             _ => false,
         };
         (self.request_id > 0 && valid)
@@ -63,6 +94,7 @@ impl HomeSettingsReply {
         let mut names = HashSet::new();
         if s.revision == 0
             || s.public_key.len() != HOME_SETTINGS_KEY_BYTES
+            || s.tests.is_some_and(|tests| tests.version == 0)
             || s.agents.is_none()
             || !s
                 .streaming
@@ -128,6 +160,7 @@ mod tests {
                 present: true,
             }],
             linux: true,
+            tests: None,
         };
         let mut reply = HomeSettingsReply {
             request_id: 1,

@@ -740,6 +740,11 @@ trust boundary.
 
 ## Settings of a home
 
+The test account extension passes through the same checks as a settings
+change. The only possible recipients of a sealed pair are the selected
+home process and its own session workbench. Neither the hub nor another
+subscriber can request a value in a reply. The action cannot start a test.
+
 Only a hub in the home process offers `home-settings-v1`. A separate hub
 has no handler. A peer can send an operation without a grant or after revoke.
 The hub checks the session credential, negotiated capability, **Full access**

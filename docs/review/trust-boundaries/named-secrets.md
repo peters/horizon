@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/named_secrets/**,crates/horizon-core/src/config.rs,crates/horizon-core/src/config_store/sections.rs,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/panel/spawn.rs,crates/horizon-core/src/panel/spawn/terminal.rs,crates/horizon-ui/src/app/bootstrap.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/mod.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/settings/secrets.rs,crates/horizon-ui/src/app/settings/home.rs,crates/horizon-ui/src/app/settings_io.rs,crates/horizon-core/src/sync/home_settings.rs,crates/horizon-core/src/config_store/mod.rs,crates/horizon-ui/src/app/settings/mod.rs"
+applyTo: "crates/horizon-core/src/named_secrets/**,crates/horizon-core/src/config.rs,crates/horizon-core/src/config_store/sections.rs,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/panel/spawn.rs,crates/horizon-core/src/panel/spawn/terminal.rs,crates/horizon-ui/src/app/bootstrap.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/mod.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/settings/secrets.rs,crates/horizon-ui/src/app/settings/home.rs,crates/horizon-ui/src/app/settings/home/**,crates/horizon-ui/src/app/settings_io.rs,crates/horizon-core/src/sync/home_settings.rs,crates/horizon-core/src/sync/home_settings/**,crates/horizon-core/src/config_store/mod.rs,crates/horizon-ui/src/app/settings/mod.rs"
 ---
 
 # Trust boundary of the named secrets
@@ -81,6 +81,15 @@ seals it to the public key of the current home process. The home settings
 worker opens the box. It checks the name, add or replace intent, revision and
 value before a write. It uses the same home vault and publication rules as
 the local editor. A stale operation cannot replace a newer row version.
+
+Home test grants are separate from writes to the vault. On the home, only
+configured matching names ending in `BROWSERSTACK_USERNAME` and
+`BROWSERSTACK_ACCESS_KEY`, with the same optional prefix and underscore,
+can supply the pair. The owner can instead send a pair sealed to this
+process. No keyring is copied. The subscriber does not receive a value.
+The workbench checks its generation and the live call before adoption.
+Temporary grants end on withdrawal or process exit. This does not withdraw
+an existing environment binding or a value from a child process.
 
 There is no automatic copy between devices. The user must trust the home, the
 connection, and every device with **Full access**. Such a device can also
