@@ -2,6 +2,7 @@
 //! folder is readable. Approval and upload must use the exact checked bytes.
 mod archive;
 mod files;
+pub mod testing;
 #[cfg(test)]
 mod tests;
 

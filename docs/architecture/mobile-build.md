@@ -116,7 +116,35 @@ signature. It does not evaluate the platform certificate chain or the
 current provisioning status. Trust the selected commit, receipt issuer
 and protected build settings before approving an upload.
 
+## Approved launch checks
+
+The host can prepare a read-only list of physical devices. Its launch
+check has one assertion. A named accessibility element must be visible
+on the first screen. A request cannot enter text or navigate the app.
+The host must present the exact device, assertion, test environment,
+package digest and transfer decision before handing a decision to the worker.
+
+The worker checks the commit and package again, reads the app plan and
+checks the selected phone in the catalog. A new upload uses the private
+copy and requires free capacity before and after the transfer. Reuse
+requires the same host process, project, commit, test package, account
+generation and an unexpired handle. An expired handle cannot authorize
+a fresh transfer. A new launch always needs a new decision.
+
+The host asks to close every identified session. It checks the provider
+for a terminal status on that session. If the reply is missing or late,
+the worker retries only that read. It waits for 1, 2, 4, 8, 16 and
+30 seconds between attempts. An unknown start or an
+unconfirmed end requires dashboard verification before another attempt.
+Closing a named session does not prove that the account now has space.
+Other jobs can claim it. Check capacity again before the next test.
+
 ## Verification
+
+`cargo test -p horizon-core mobile_test` covers the launch and cleanup
+with a simulated service. Follow [MB3](../testing/procedures/mobile-build.md#mb3-one-approved-launch)
+to check that the host sends only the approved package and requires a
+matching terminal record before reporting release.
 
 `cargo test -p horizon-core mobile_build` accepts a matching APK and
 rejects an earlier revision. `python3 -B scripts/test_ios_build_receipt.py -v`
