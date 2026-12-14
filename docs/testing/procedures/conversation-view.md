@@ -1044,6 +1044,27 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   Bread must start a new outer list. Only Apples sits inside Fruit.
   The heading text may stay with Pack. Repeat on the paired away
   panel. Do the check with Claude Code and Codex.
+
+  Use the sample below in a new reply on both panels.
+
+      2024. Alpha 87
+      2026. Beta 76
+      2027. Gamma 65
+        7. Left
+        9. Right
+      0. Start
+      1. First
+      1. Again
+
+  | Step | Expected result |
+  |---|---|
+  | Compare **Terminal** and **Conversation**. | The years are 2024, 2026 and 2027. The words keep 87, 76 and 65. |
+  | Make the panel narrow. | The inner list shows 7 and 9. The last three items show 0, 1 and 1. |
+  | Make the panel wide again. | All numbers stay the same. |
+  | Add a blank line between 2024 and 2026. | Both years stay the same. |
+  | In a new reply, put `007. Tag` and `1234567890. Reference` on separate lines. | Each digit shows. |
+  | Repeat the sample in a code block. | All numbers stay in the code. |
+  | Send the sample as a message. | The message shows the original numbers. |
 - **CV-82** Open the conversation gallery at view width 936 points in dark and
   light themes and scroll to the emphasis block. Result: emphasised prose words,
   bold emphasised words, emphasised links, and emphasised words in headings,

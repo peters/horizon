@@ -705,8 +705,20 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   left of the marker. A marker to the left of the first column sets a
   new outer column. Each level keeps its column until the list leaves
   that level. At `DocumentLimits::MAX_NESTING_DEPTH`, keep deeper items
-  in the last list. Preserve a new starting number there. A marker that
-  meets the wrap test stays text in the current item.
+  in the last list. A marker that meets the wrap test stays text in
+  the current item.
+
+  In a reply, keep each printed list number at each level. This
+  includes zero. Use one list for consecutive numbers. At a gap,
+  repeat or restart, start a new list with the printed number.
+  Each list has a start number in the document and on the wire.
+  Each restart counts toward the limit on nodes per container.
+
+  Keep a marker with more than nine digits or a zero before another
+  digit as text. This keeps all digits when the list format cannot
+  show them. Keep numbers in the item text unchanged. The parser can
+  group items across blank lines. Check the printed value at each
+  item in a parsed reply list.
 - A syntax-colored code run can start at an indented line that has one code
   color and fewer than three uncolored words, for example `import math` with
   only `import` in color. Such a line is not code evidence by itself. When
@@ -2718,7 +2730,8 @@ For `CONV-123`, run
 [CV-128](../testing/procedures/conversation-view.md). Check the same reply
 on the home and on the away device. The tests cover mixed marker types,
 links, wrapped text, a first marker farther to the right than the next,
-and the limits on depth and item count.
+and the limits on depth and item count. Check consecutive numbers, a
+gap, a repeat, zero and markers that must stay text.
 
 For `CONV-115`, run
 `cargo test -p horizon-conversation --test claude_notice_spans` and

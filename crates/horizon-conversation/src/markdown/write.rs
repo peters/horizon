@@ -66,24 +66,16 @@ pub fn ordered_list<S: AsRef<str>>(start: u64, items: &[S]) -> String {
     }))
 }
 
-/// A new delimiter starts a separate `CommonMark` list, so an explicit restart
-/// survives parsing even when the previous item is also numbered.
+/// Keep each printed value for [`super::parse::reply_nodes`], including restarts.
 pub(crate) fn numbered_items<'a>(items: impl IntoIterator<Item = (u64, &'a str)>) -> String {
     let mut out = String::new();
-    let mut expected = None;
-    let mut delimiter = '.';
     for (number, item) in items {
-        if let Some(next) = expected {
+        if !out.is_empty() {
             out.push('\n');
-            if next != number {
-                out.push('\n');
-                delimiter = if delimiter == '.' { ')' } else { '.' };
-            }
         }
-        let marker = format!("{number}{delimiter} ");
+        let marker = format!("{number}. ");
         let indent = " ".repeat(marker.len());
         write_list_item(&mut out, &marker, &indent, item);
-        expected = Some(number.saturating_add(1));
     }
     out
 }

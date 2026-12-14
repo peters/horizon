@@ -1,5 +1,8 @@
 //! List structure in terminal replies (CONV-123).
 
+#[path = "list_depth/numbers.rs"]
+mod numbers;
+
 use horizon_conversation::document::{IncrementalDocumentBuilder, build};
 use horizon_conversation::model::{AgentKind, BlockBody, DocumentLimits, ListItem, Node};
 use horizon_conversation::reader::TerminalLines;

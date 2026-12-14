@@ -148,10 +148,7 @@ fn flush_md_blocks_bounded(
     let md = md_blocks.join("\n\n");
     md_blocks.clear();
     let remaining = DocumentLimits::MAX_NODES_PER_CONTAINER.saturating_sub(nodes.len());
-    let mut parsed: Vec<Node> = markdown::to_nodes(&md, &DocumentLimits)
-        .into_iter()
-        .take(remaining)
-        .collect();
+    let mut parsed: Vec<Node> = markdown::parse::reply_nodes(&md).into_iter().take(remaining).collect();
     trim_embeds_recursive(&mut parsed, block_embed_budget, doc_embed_budget);
     nodes.extend(parsed);
 }
@@ -494,6 +491,7 @@ fn format_quoted_paragraph(para: &RawParagraph, depth: usize) -> String {
 enum ListKind {
     Bullet,
     Ordered(u64),
+    Literal,
     Task,
 }
 
@@ -595,14 +593,9 @@ fn format_list_slice(para: &RawParagraph, lines: &[ClassifiedLine]) -> String {
             continue;
         };
 
-        let mut bullet_items: Vec<String> = Vec::new();
-        let mut ordered_items: Vec<String> = Vec::new();
-        let mut boundary_numbers = Vec::new();
-        let mut task_items: Vec<(bool, String)> = Vec::new();
-        let ordered_start = match group_kind {
-            ListKind::Ordered(n) => n,
-            ListKind::Bullet | ListKind::Task => 1,
-        };
+        let mut plain_items = Vec::new();
+        let mut ordered_items = Vec::new();
+        let mut task_items = Vec::new();
 
         while idx < lines.len() {
             let ClassifiedLine::ListItem {
@@ -649,26 +642,18 @@ fn format_list_slice(para: &RawParagraph, lines: &[ClassifiedLine]) -> String {
             }
 
             match kind {
-                ListKind::Bullet => bullet_items.push(item_md),
-                ListKind::Ordered(number) => {
-                    // Collapsed items can start separate numbered lists at one level.
-                    if level + 1 == DocumentLimits::MAX_NESTING_DEPTH {
-                        boundary_numbers.push(number);
-                    }
-                    ordered_items.push(item_md);
-                }
+                ListKind::Bullet | ListKind::Literal => plain_items.push(item_md),
+                ListKind::Ordered(number) => ordered_items.push((number, item_md)),
                 ListKind::Task => task_items.push((checked.unwrap_or(false), item_md)),
             }
         }
 
         let group_md = match group_kind {
-            ListKind::Bullet => write::bullet_list(&bullet_items),
-            ListKind::Ordered(_) if !boundary_numbers.is_empty() => write::numbered_items(
-                boundary_numbers
-                    .into_iter()
-                    .zip(ordered_items.iter().map(String::as_str)),
-            ),
-            ListKind::Ordered(_) => write::ordered_list(ordered_start, &ordered_items),
+            ListKind::Bullet => write::bullet_list(&plain_items),
+            ListKind::Literal => plain_items.join("\n\n"),
+            ListKind::Ordered(_) => {
+                write::numbered_items(ordered_items.iter().map(|(number, item)| (*number, item.as_str())))
+            }
             ListKind::Task => write::task_list(&task_items),
         };
         if !group_md.is_empty() {
@@ -684,6 +669,7 @@ fn same_list_family(a: ListKind, b: ListKind) -> bool {
         (a, b),
         (ListKind::Bullet, ListKind::Bullet)
             | (ListKind::Task, ListKind::Task)
+            | (ListKind::Literal, ListKind::Literal)
             | (ListKind::Ordered(_), ListKind::Ordered(_))
     )
 }
@@ -717,11 +703,18 @@ fn classify_line(para: &RawParagraph, raw_line: &str, line_start: usize, line_en
         && trimmed[digits_len..].starts_with(". ")
         && let Ok(number) = trimmed[..digits_len].parse::<u64>()
     {
+        // CommonMark accepts up to nine digits. A numeric start loses any padding.
+        // Keep these rows on the list path so they cannot introduce file actions.
+        let (kind, marker_len) = if digits_len > 9 || (digits_len > 1 && trimmed.starts_with('0')) {
+            (ListKind::Literal, 0)
+        } else {
+            (ListKind::Ordered(number), digits_len + 2)
+        };
         return ClassifiedLine::ListItem {
             indent,
-            kind: ListKind::Ordered(number),
+            kind,
             checked: None,
-            body_start: line_start + padding + digits_len + 2,
+            body_start: line_start + padding + marker_len,
             body_end: line_end,
         };
     }

@@ -199,6 +199,12 @@ workstation. The receiver examines the block again.
   indented. A heading or a hard prose row left of the item text
   prevents the next group from inheriting that item as its parent.
   A checkbox without a bullet needs a preceding item.
+  Keep the printed values of separate numbered items. A gap or a
+  repeat starts another list within the existing node limits. Use
+  only a decimal number with one to nine digits as a list start.
+  A zero before another digit or a longer number stays text. Keep
+  the file rules for those rows. A marker beyond the range of
+  `u64` remains ordinary prose.
 - **An embed names only a panel file.** An asset reference is an opaque value
   for the panel file path. It is never a URL. Embed discovery in
   `horizon_conversation::embeds` runs only on structured sources (attached file
