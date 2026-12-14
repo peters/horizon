@@ -64,7 +64,7 @@ pub fn is_local_address(text: &str) -> bool {
         return false;
     }
     let (port, tail) = rest.split_at(rest.find(['/', '#']).unwrap_or(rest.len()));
-    if port.starts_with('0') || !port.bytes().all(|b| b.is_ascii_digit()) || port.parse::<u16>().is_err() {
+    if !valid_port(port) {
         return false;
     }
     let safe = |s: &str| s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._~/-".contains(&b));
@@ -72,6 +72,55 @@ pub fn is_local_address(text: &str) -> bool {
         Some((path, fragment)) => safe(path) && !fragment.is_empty() && safe(fragment),
         None => safe(tail),
     }
+}
+
+fn valid_port(port: &str) -> bool {
+    !port.starts_with('0') && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
+}
+
+/// Addresses inferred from displayed text must be complete ASCII words.
+/// Keep the document link policy for explicit HTTPS links separate.
+#[must_use]
+pub fn is_visible_address(text: &str) -> bool {
+    if is_local_address(text) {
+        return true;
+    }
+    if !is_allowed_link_target(text)
+        || !text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b":/._~-?#&=+".contains(&b))
+    {
+        return false;
+    }
+    let rest = &text[HTTPS_SCHEME_PREFIX.len()..];
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = match authority.split_once(':') {
+        Some((host, port)) if valid_port(port) => host,
+        Some(_) => return false,
+        None => authority,
+    };
+    host.split('.').all(|label| {
+        (1..=63).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
+}
+
+/// The address alone in one literal `[label](address)` paragraph.
+/// No trimming, unescaping, joining or rewriting of the destination.
+#[must_use]
+pub fn visible_markdown_address(text: &str) -> Option<std::ops::Range<usize>> {
+    let (label, target) = text.strip_prefix('[')?.strip_suffix(')')?.split_once("](")?;
+    if !label
+        .split(' ')
+        .all(|word| !word.is_empty() && word.chars().all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_')))
+        || !is_visible_address(target)
+    {
+        return None;
+    }
+    let end = text.len() - 1;
+    Some(end - target.len()..end)
 }
 
 /// Byte ranges in the entire displayed paragraph. A change of style inside
@@ -161,6 +210,51 @@ mod tests {
             &format!("http://bad:80/{plan}"),
         ] {
             assert!(visible_local_addresses(word).next().is_none(), "{word}");
+        }
+    }
+
+    #[test]
+    fn visible_markdown_address_requires_one_literal_target() {
+        let local = "http://demo-hub:8846/#plan";
+        for url in [
+            local,
+            "https://example.invalid/kart",
+            "HTTPS://example.invalid:8443/path?q=one&n=2#plan",
+        ] {
+            let text = format!("[Se blått kart]({url})");
+            assert_eq!(visible_markdown_address(&text).map(|range| &text[range]), Some(url));
+            assert!(visible_local_addresses(&text).next().is_none());
+        }
+        for item in [
+            format!("Example [Map]({local})"),
+            format!("[Map]({local})."),
+            format!("![Map]({local})"),
+            format!("\\[Map]({local})"),
+            format!("[]({local})"),
+            format!("[Two  words]({local})"),
+            format!("[A\nB]({local})"),
+            format!("[A\u{202e}B]({local})"),
+            format!("[Map]({local} )"),
+            format!("[Map]({local}) [Map]({local})"),
+        ] {
+            assert_eq!(visible_markdown_address(&item), None, "{item}");
+        }
+        for target in [
+            "http://demo-hub:70000/#plan",
+            "http://demo-hub:8846/#p lan",
+            "http://demo-hub:8846/#plan\u{200b}",
+            "http://demo-hub:8846@other/",
+            "https://example.invalid/ka rt",
+            "https://example.invalid/\u{202e}x",
+            "https://example.invalid:70000/",
+            "https://example.invalid@other/",
+            "https://example.invalid/../(demo)",
+            "https://example.invalid/<map>",
+            "https://example.invalid\\other",
+            "file:///example",
+            "javascript:alert(1)",
+        ] {
+            assert_eq!(visible_markdown_address(&format!("[Map]({target})")), None, "{target}");
         }
     }
 

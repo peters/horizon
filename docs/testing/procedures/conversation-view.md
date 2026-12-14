@@ -1072,6 +1072,19 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   `http://demo-hub:70000/#plan`. These clicks must deliver nothing.
   The HTTPS link must still open its own target. Switch to **Terminal**
   and back. The reply must keep the same text and links.
+- **CV-27c** Use the isolated desktop and the test URL handler from
+  CV-27b. Print `[Map](http://demo-hub:8846/#plan)` and
+  `[Guide](https://example.invalid/kart)` in two separate plain reply
+  paragraphs. Use a narrow panel. Each paragraph must keep all its
+  characters. Only the address must have an underline. Click the first
+  and last characters of each address. Each click must send only that
+  exact address to the test handler. Click the labels and parentheses.
+  The handler must receive nothing. Repeat with a wide panel. Change to
+  **Terminal** and back. Check the addresses again. Repeat the check
+  with the same text in a prompt, a quote and code. Check an address
+  with a space in it. These examples must give no new click action.
+  The same restriction applies when a terminal color gives the address
+  the style of code.
 - **CV-28** Open agent panels in the dark theme with text in the Conversation
   view so panels stay visible beside **Settings**. Open **Settings**, click
   **Light** under **Theme**, click **Save**, and close **Settings**. Switch

@@ -9,8 +9,8 @@ use crate::typeface::Weight;
 
 use super::cache::{
     LayoutInputs, LayoutKeyParams, STYLE_FLAG_ORDERED_LIST, TAG_HEADING, TAG_LIST_MARKER_ORDERED,
-    TAG_LIST_MARKER_UNORDERED, TAG_ORDERED_MARKER_MAX, TAG_ORDERED_MARKER_ZERO, TAG_PARAGRAPH, hash_inline_slice,
-    hash_tagged_str, hash_tagged_u64, heading_level_style_bits, list_depth_style_bits, prompt_style_bits,
+    TAG_LIST_MARKER_UNORDERED, TAG_ORDERED_MARKER_MAX, TAG_ORDERED_MARKER_ZERO, TAG_PARAGRAPH, address_style_bits,
+    hash_inline_slice, hash_tagged_str, hash_tagged_u64, heading_level_style_bits, list_depth_style_bits,
     weight_style_bits,
 };
 use super::code::render_code_block;
@@ -333,11 +333,11 @@ fn preshape_person_text_nodes(ui: &Ui, nodes: &[Node], layout: NodeLayoutCtx, ct
                     let chunks = split_inlines_into_line_chunks(inlines, PARAGRAPH_CHUNK_LINES);
                     let start_idx = ctx.pool.miss_len();
                     for chunk in &chunks {
-                        let _ = shape_paragraph_chunk(ui, chunk, &body_font, layout, ctx);
+                        let _ = shape_paragraph_chunk(ui, chunk, &body_font, layout, ctx, false);
                     }
                     ctx.pool.set_chunk_count_at(start_idx, chunks.len());
                 } else {
-                    let _ = shape_paragraph_chunk(ui, inlines, &body_font, layout, ctx);
+                    let _ = shape_paragraph_chunk(ui, inlines, &body_font, layout, ctx, true);
                 }
             }
             Node::Heading { level, text } => {
@@ -499,12 +499,12 @@ fn render_paragraph(
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             for chunk in &chunks {
-                render_paragraph_chunk(ui, chunk, &font, layout, ctx);
+                render_paragraph_chunk(ui, chunk, &font, layout, ctx, false);
             }
         });
         ctx.pool.set_chunk_count_at(start_idx, chunks.len());
     } else {
-        render_paragraph_chunk(ui, inlines, &font, layout, ctx);
+        render_paragraph_chunk(ui, inlines, &font, layout, ctx, true);
     }
 }
 
@@ -514,7 +514,9 @@ fn shape_paragraph_chunk(
     font: &egui::FontId,
     layout: NodeLayoutCtx,
     ctx: &mut BlockRenderCtx<'_, '_, '_>,
+    whole_paragraph: bool,
 ) -> super::cache::CachedTextGalley {
+    let complete = whole_paragraph && layout.depth == 0;
     let pixels_per_point = ui.ctx().pixels_per_point();
     ctx.pool.next_or_layout_keyed(
         ui,
@@ -532,7 +534,7 @@ fn shape_paragraph_chunk(
                 pixels_per_point,
                 indent: layout.indent,
                 marker_width: layout.marker_width,
-                style_flags: weight_style_bits(Weight::Regular) | prompt_style_bits(layout.find_role),
+                style_flags: weight_style_bits(Weight::Regular) | address_style_bits(layout.find_role, complete),
             })
         },
         || {
@@ -545,7 +547,7 @@ fn shape_paragraph_chunk(
                 layout.wrap_width,
                 ctx.metrics,
             );
-            with_reply_addresses(job, inlines, layout.find_role)
+            with_reply_addresses(job, inlines, layout.find_role, complete)
         },
     )
 }
@@ -556,8 +558,9 @@ fn render_paragraph_chunk(
     font: &egui::FontId,
     layout: NodeLayoutCtx,
     ctx: &mut BlockRenderCtx<'_, '_, '_>,
+    whole_paragraph: bool,
 ) {
-    let cached = shape_paragraph_chunk(ui, inlines, font, layout, ctx);
+    let cached = shape_paragraph_chunk(ui, inlines, font, layout, ctx, whole_paragraph);
     let (_, clicked) = paint_selectable_galley_with_find(ui, &cached, layout.find_role, ctx.find.as_deref_mut());
     if let Some(url) = clicked {
         ctx.actions.push(ConversationAction::LinkClicked(url));
@@ -594,12 +597,12 @@ fn shape_heading(
                 marker_width: layout.marker_width,
                 style_flags: weight_style_bits(weight)
                     | heading_level_style_bits(level)
-                    | prompt_style_bits(layout.find_role),
+                    | address_style_bits(layout.find_role, false),
             })
         },
         || {
             let job = build_inlines_job(text, &font, color, weight, heading_lh, layout.wrap_width, ctx.metrics);
-            with_reply_addresses(job, text, layout.find_role)
+            with_reply_addresses(job, text, layout.find_role, false)
         },
     )
 }

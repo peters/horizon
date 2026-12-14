@@ -28,6 +28,8 @@ pub struct LinkSpan {
     pub char_start: usize,
     pub char_end: usize,
     pub url: String,
+    /// A target inferred from the text must still equal the displayed characters at click time.
+    pub visible_address: bool,
 }
 
 /// Cache tag constants distinguishing each layout consumer that builds a [`LayoutInputs`] key.
@@ -55,10 +57,9 @@ pub const STYLE_FLAG_EXPANDED: u32 = 1 << 5;
 pub const STYLE_FLAG_ORDERED_LIST: u32 = 1 << 6;
 pub const STYLE_FLAG_LANE_ROWS: u32 = 1 << 7;
 
-/// A prompt can have the same text as a reply but only the reply
-/// recognizes local addresses.
-pub fn prompt_style_bits(role: horizon_core::FindRole) -> u32 {
-    u32::from(role != horizon_core::FindRole::Agent) << 24
+/// Identical text in a prompt, a chunk and a complete reply can have different click areas.
+pub fn address_style_bits(role: horizon_core::FindRole, complete: bool) -> u32 {
+    (u32::from(role != horizon_core::FindRole::Agent) << 24) | (u32::from(complete) << 25)
 }
 
 /// Encode a typeface [`Weight`] into the low 3 bits of `style_flags`.

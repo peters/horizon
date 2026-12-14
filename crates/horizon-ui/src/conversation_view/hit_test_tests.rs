@@ -366,6 +366,105 @@ fn visible_local_address_clicks_keep_the_port_and_fragment_after_wrapping() {
 }
 
 #[test]
+fn raw_reply_address_hit_boxes_follow_the_complete_visible_target() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    for url in ["http://demo-hub:8846/#plan", "https://example.invalid:8443/kart#plan"] {
+        let prefix = "[Se blått kart](";
+        let text = format!("{prefix}{url})");
+        let ctx = test_ctx();
+        let mut view = ConversationView::new(929);
+        let doc = ConversationDocument {
+            has_conversation_form: true,
+            blocks: vec![Block {
+                id: BlockId::new(1),
+                body: BlockBody::Agent(vec![Node::Paragraph(vec![plain(&text)])]),
+            }],
+            revision: 1,
+            ..ConversationDocument::default()
+        };
+        for width in [195.0, 760.0] {
+            let mut h = HitHarness {
+                ctx: &ctx,
+                size: Vec2::new(width, 500.0),
+                view: &mut view,
+                doc: &doc,
+                options: ConversationViewOptions::default(),
+            };
+            let frame = h.frame(Vec::new());
+            assert_eq!(frame.output.actions, []);
+            let (origin, galley) = find_text_galley(&frame.shapes, &text).expect("unchanged reply");
+            let start = prefix.chars().count();
+            let end = start + url.len();
+            let (first, _) = glyph_screen_rect(origin, &galley, start);
+            let (last, _) = glyph_screen_rect(origin, &galley, end - 1);
+            assert_eq!(last > first, width < 200.0);
+            h.assert_link_boundary_halves(origin, &galley, start, end, url, "address");
+            for index in 0..end {
+                let (_, glyph) = glyph_screen_rect(origin, &galley, index);
+                if index < start {
+                    h.assert_misses_link(glyph.center(), "label");
+                } else {
+                    h.assert_hits_link(glyph.center(), url, "address");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn raw_reply_address_keeps_code_prompts_and_examples_inert() {
+    use horizon_conversation::InlineStyle;
+
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let ctx = test_ctx();
+    let mut view = ConversationView::new(930);
+    let url = "http://demo-hub:8846/#plan";
+    let text = format!("[Map]({url})");
+    let paragraph = Node::Paragraph(vec![plain(&text)]);
+    let mut colored = plain(url);
+    colored.style = InlineStyle::CODE;
+    let mut bold = plain(&text);
+    bold.style = InlineStyle::BOLD;
+    let multiline = format!("{}{text}", "line\n".repeat(32));
+    let cases = [
+        BlockBody::Person(vec![paragraph.clone()]),
+        BlockBody::Agent(vec![Node::Quote(vec![paragraph])]),
+        BlockBody::Agent(vec![Node::Heading {
+            level: 2,
+            text: vec![plain(&text)],
+        }]),
+        BlockBody::Agent(vec![Node::Paragraph(vec![bold])]),
+        BlockBody::Agent(vec![Node::Paragraph(vec![plain("[Map]("), colored, plain(")")])]),
+        BlockBody::Agent(vec![Node::Paragraph(vec![linked(&text, "file:///example")])]),
+        BlockBody::Agent(vec![Node::Paragraph(vec![plain(&format!("Example: {text}"))])]),
+        BlockBody::Agent(vec![Node::Paragraph(vec![plain(&multiline)])]),
+    ];
+    for (index, body) in cases.into_iter().enumerate() {
+        let doc = ConversationDocument {
+            has_conversation_form: true,
+            blocks: vec![Block {
+                id: BlockId::new(1),
+                body,
+            }],
+            revision: index as u64 + 1,
+            ..ConversationDocument::default()
+        };
+        let mut h = HitHarness {
+            ctx: &ctx,
+            size: Vec2::new(760.0, 1400.0),
+            view: &mut view,
+            doc: &doc,
+            options: ConversationViewOptions::default(),
+        };
+        let frame = h.frame(Vec::new());
+        let (origin, galley) = find_text_galley(&frame.shapes, url).expect("literal example");
+        let start = galley.text().find(url).expect("visible URL");
+        let (_, glyph) = glyph_screen_rect(origin, &galley, start);
+        h.assert_misses_link(glyph.center(), "ineligible reply");
+    }
+}
+
+#[test]
 fn visible_local_address_is_inert_in_prompts_and_invalid_replies() {
     let _guard = with_theme(ResolvedTheme::Dark);
     let ctx = test_ctx();

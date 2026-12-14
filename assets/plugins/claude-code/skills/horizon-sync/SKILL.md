@@ -86,6 +86,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   home can show it beside the title. The address needs a single host name
   and a port. A query string or a percent escape keeps it as text. Only
   open a destination that you trust.
+- **Open a visible address in a reply.** On the desktop, a reply can show
+  `[Map](http://demo-hub:8846/#plan)` as one plain paragraph. Click the
+  underlined address. The label and brackets stay as text. The same rule
+  applies to a simple HTTPS address. If the terminal color gives the
+  address the style of code, copy the address instead.
 - **A new or resumed session shows Terminal.** A full-screen program
   uses the alternate screen. The home shows **Terminal** until the program
   leaves that screen. On an updated home, a new Codex panel from an away
