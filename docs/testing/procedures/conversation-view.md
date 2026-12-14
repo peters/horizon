@@ -709,8 +709,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   list with items `1.` to `35.` in dark and light themes. Result: the 1-digit
   list keeps the default indent. The 35-item list aligns all periods cleanly
   with a clear gap after `20.` and `35.`, and no marker touches the item text.
-- **CV-21** Make the panel 2,000 points wide. Result: the text column is 720
-  points wide and in the center.
+- **CV-21** Set automatic text size. Open one turn, then a long conversation
+  with a picture, code and a table. Drag the view from 680 to 1,100, 1,680
+  and 2,400 points wide and back. The reading column measures 600, 725.5,
+  972 and 972 points respectively. Allow one point for rounding. The outline
+  and text stay centered as a group. The composer follows the text edges.
+  At 1,680 and 2,400 points, wide code and tables can use 1,080 points.
+  Keep a paragraph in view during the drag. Check both themes. Repeat at
+  80 % and 200 % text size. The column grows from 40 em to at most 54 em
+  after the outline appears. It stays within the view.
 - **CV-22** Set the canvas zoom to 50 %, 100 %, 150 % and 200 %. Result: text
   is sharp at each zoom.
 - **CV-23** Check a closed tool run row `N tool calls`. Result: the row has no
@@ -884,8 +891,8 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       view with **Start of conversation** at the top.
 - **CV-74** Open a Conversation panel and check view widths 476, 700, 740, 936
   and 1,816 points in dark and light themes. Result: the body text size is 15,
-  16, 17, 18 and 18 points; the text column is 431, 640, 680, 720 and 720
-  points wide and centered; and the composer frame matches the left and right
+  16, 17, 18 and 18 points. The text column is 431, 640, 680, 720 and 972
+  points wide. The composer frame matches the left and right
   edges of the text column within 1 point. Show a code block with a line of 80
   characters at view widths 688, 740 and 936 points: the code block has no
   sideways scroll. Drag the panel edge slowly from 600 to 900 points while
@@ -2373,7 +2380,7 @@ board for the run before and the run after.
   1816 pt at 100 % text size, and at 936 pt at 80 % text size, in dark and
   light themes. Result: at 936 and 1088 pt (100 %), no outline shows and the
   panel is pixel-identical to the base; at 1089, 1450, and 1816 pt (100 %) and
-  at 936 pt (80 %), the `Turns` outline sits 3 em to the left of the 40 em
+  at 936 pt (80 %), the `Turns` outline sits 3 em to the left of the reading
   column, the composer, status line, loading row, and **Jump to live** pill
   align to the column, and the why strip, find bar, and vertical scroll bar
   keep the full view width. Clicking or pressing `Enter` or `Space` on a row

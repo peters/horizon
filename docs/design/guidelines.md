@@ -998,7 +998,8 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   the flag off omit the strip and keep their exact layout.
 - Conversation turn outline: in wide Conversation views (at least 60.5 em wide,
   1,089 pt at 100 % text size), a 14.5 em outline sits 3 em to the left of the
-  40 em reading column, centered together with it. Header `Turns` uses the code
+  reading column. Center both as a group. The column grows from 40 to 54 em
+  with half the extra width. Header `Turns` uses the code
   header label style (`0.72 * body_size` proportional Medium, `muted_text`),
   with its top aligned to `scroll_pad_top`. Each loaded `Person` turn renders
   at `0.83 * body_size`, line height `1.45`, row gap `0.9 * body_size`, capped

@@ -8,7 +8,8 @@ use horizon_conversation::{
 };
 
 use super::style::{
-    COLUMN_EM, OUTLINE_EM, OUTLINE_GAP_EM, STAGE_MAX_EM, ViewColumns, column_bounds, text_layout, wide_layout,
+    COLUMN_EM, MAX_COLUMN_EM, OUTLINE_EM, OUTLINE_GAP_EM, STAGE_MAX_EM, ViewColumns, column_bounds, text_layout,
+    wide_layout,
 };
 use super::{ConversationView, ConversationViewOptions, HistoryExtentInput, ScrollToBlock};
 use crate::test_egui::{DiscardTextures as _, with_theme};
@@ -99,8 +100,11 @@ fn wide_layout_matches_section_1_table_and_steps() {
 
     let expected = [
         (1089.0_f32, 27.0_f32, 261.0_f32, 342.0_f32, 720.0_f32, 720.0_f32),
-        (1450.0, 207.5, 261.0, 522.5, 720.0, 900.5),
-        (1816.0, 390.5, 261.0, 705.5, 720.0, 1080.0),
+        (1100.0, 29.75, 261.0, 344.75, 725.5, 728.25),
+        (1450.0, 117.25, 261.0, 432.25, 900.5, 990.75),
+        (1680.0, 196.5, 261.0, 511.5, 972.0, 1080.0),
+        (1816.0, 264.5, 261.0, 579.5, 972.0, 1080.0),
+        (2400.0, 556.5, 261.0, 871.5, 972.0, 1080.0),
     ];
     for (w, o_left, o_w, c_left, c_w, stage_w) in expected {
         let layout = text_layout(w, 1.0);
@@ -150,20 +154,35 @@ fn wide_layout_matches_section_1_table_and_steps() {
 }
 
 #[test]
-fn wide_layout_widths_are_monotone_and_column_is_always_40_em() {
-    let mut prev: Option<super::style::WideLayout> = None;
-    for w in (1089_u16..=2400).step_by(7) {
-        let wf = f32::from(w);
-        let layout = text_layout(wf, 1.0);
-        let wide = wide_layout(wf, &layout).expect("wide above 1089");
-        assert!((wide.column_width - COLUMN_EM * layout.body_size).abs() < 1e-3);
-        assert!(wide.stage_width <= STAGE_MAX_EM * layout.body_size + 1e-3);
-        if let Some(p) = prev {
-            assert!(wide.outline_left >= p.outline_left);
-            assert!(wide.column_left >= p.column_left);
-            assert!(wide.stage_width >= p.stage_width);
+fn wide_layout_shares_extra_width_and_keeps_columns_in_bounds() {
+    for factor in [0.8, 1.0, 1.25, 1.5, 2.0] {
+        let mut prev: Option<super::style::WideLayout> = None;
+        for w in 680_u16..=3200 {
+            let width = f32::from(w);
+            let layout = text_layout(width, factor);
+            let Some(wide) = wide_layout(width, &layout) else {
+                assert!(width < 60.5 * layout.body_size);
+                continue;
+            };
+            assert_eq!(wide.column_width, layout.column_width);
+            assert!(wide.column_width >= COLUMN_EM * layout.body_size);
+            assert!(wide.column_width <= MAX_COLUMN_EM * layout.body_size);
+            assert!(wide.stage_width >= wide.column_width);
+            assert!(wide.stage_width <= STAGE_MAX_EM * layout.body_size);
+            assert!(wide.column_left + wide.stage_width <= width - layout.side_pad);
+            assert_eq!(wide.outline_left, width - wide.column_left - wide.column_width);
+            if let Some(p) = prev {
+                assert!(wide.outline_left >= p.outline_left);
+                assert!(wide.column_left >= p.column_left);
+                assert!(wide.column_width >= p.column_width);
+                assert!(wide.stage_width >= p.stage_width);
+            }
+            prev = Some(wide);
         }
-        prev = Some(wide);
+        assert_eq!(
+            prev.map(|w| w.column_width),
+            Some(MAX_COLUMN_EM * text_layout(3200.0, factor).body_size)
+        );
     }
 }
 

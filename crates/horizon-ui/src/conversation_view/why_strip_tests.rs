@@ -293,7 +293,12 @@ fn sheet_quote_box_spans_full_text_column_width_for_short_reply() {
     assert_eq!(summary.newest().expect("newest").text, "yes");
     for resolved in [ResolvedTheme::Dark, ResolvedTheme::Light] {
         let _guard = with_theme(resolved);
-        for (width, expected_col) in [(476.0_f32, 449.0_f32), (820.0_f32, 720.0_f32), (1600.0_f32, 720.0_f32)] {
+        for (width, expected_col) in [
+            (476.0_f32, 449.0_f32),
+            (820.0_f32, 720.0_f32),
+            (1450.0, 900.5),
+            (1600.0, 972.0),
+        ] {
             let mut h = StripHarness::new(vec2(width, 520.0));
             let _ = h.step(&doc, &summary, false, Vec::new(), false);
             let strip_center = h.view.why_strip().last_strip_rect().expect("strip").center();

@@ -514,7 +514,7 @@ fn sheet_switches_columns_at_700pt_content_width_and_orders_sections() {
         assert!(plan.max.y < earlier.min.y, "width {width}: Earlier must sit below Plan");
     }
 
-    // At and above 700 pt content width (774, 820, 1600 -> max_column_width 720 pt): two columns, 1 : 1.15, gap 30.
+    // At and above 700 pt content width (774 and 820 -> 720 pt, 1600 -> 972 pt): two columns, 1 : 1.15, gap 30.
     for width in [774.0_f32, 820.0, 1600.0] {
         let mut h = Harness::new(vec2(width, 640.0));
         let _ = h.open_sheet(&doc, &summary);
