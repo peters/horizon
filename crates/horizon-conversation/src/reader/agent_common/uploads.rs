@@ -1,7 +1,7 @@
 //! Recover wrapped composer uploads in the first paragraph of a person
 //! turn. Only separators added by the reader are candidates for removal.
 
-use super::{ActiveBlock, RawBlockContent, RawParagraph};
+use super::{ActiveBlock, RawBlockContent};
 use crate::embeds::{is_supported_image_extension, is_valid_embed_path_syntax};
 use crate::model::DocumentLimits;
 
@@ -35,10 +35,8 @@ impl UploadRows {
             && let RawBlockContent::Person { paragraphs } = content
             && let Some(first) = paragraphs.first_mut()
             && !first.has_links()
-            && let Some(text) = rejoin(&first.text, &self.joins)
         {
-            // Person text is literal. Do not retain obsolete style offsets.
-            *first = RawParagraph::plain(text);
+            first.rejoin_uploads(|prefix| rejoin(prefix, &self.joins));
         }
     }
 }

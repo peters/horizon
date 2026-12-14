@@ -508,6 +508,11 @@ fn hash_terminal_line(line: &TerminalLine) -> u64 {
             *h = h.wrapping_mul(PRIME);
         }
     };
+    if let Some((message, clipped)) = line.wrapped_message() {
+        // A redraw can replace only the part after the reader prefix.
+        mix(&mut h, &[u8::from(clipped)]);
+        mix(&mut h, &hash_terminal_line(message).to_le_bytes());
+    }
     mix(&mut h, &(line.text.len() as u64).to_le_bytes());
     mix(&mut h, line.text.as_bytes());
     mix(&mut h, &(line.runs.len() as u64).to_le_bytes());

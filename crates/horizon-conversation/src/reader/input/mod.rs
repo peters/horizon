@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 mod color;
 mod sgr;
+mod wrapped;
 
 use crate::DocumentLimits;
 
@@ -171,6 +172,8 @@ pub struct TerminalLine {
     has_links: bool,
     /// The source saw rows before this one, even if they are no longer in the window.
     preceded: bool,
+    /// The display copy of a long message. It never has its own continuation.
+    message: Option<Arc<wrapped::WrappedMessage>>,
 }
 
 impl TerminalLine {
@@ -198,6 +201,7 @@ impl TerminalLine {
                 has_ansi: false,
                 has_links: false,
                 preceded: false,
+                message: None,
             };
         }
         let parsed = parse_sgr_runs(clamped, None);
@@ -208,6 +212,7 @@ impl TerminalLine {
             has_ansi: true,
             has_links: parsed.has_links,
             preceded: false,
+            message: None,
         }
     }
 
@@ -227,18 +232,23 @@ impl TerminalLine {
             has_ansi,
             has_links: parsed.has_links,
             preceded: false,
+            message: None,
         }
     }
 
     /// Construct a line directly from terminal cells.
     #[must_use]
     pub fn from_cells(cells: &[TerminalCell]) -> Self {
-        let bounded = if cells.len() > ReaderLimits::MAX_CELLS_PER_LINE {
-            &cells[..ReaderLimits::MAX_CELLS_PER_LINE]
-        } else {
-            cells
-        };
-        let (text, runs, has_links) = cells_to_text_and_runs(bounded);
+        let mut text = String::new();
+        let mut runs = Vec::new();
+        let mut has_links = false;
+        append_cells(
+            &mut text,
+            &mut runs,
+            &mut has_links,
+            cells,
+            ReaderLimits::MAX_LINE_BYTES,
+        );
         let encoded = encode_runs(&text, &runs);
         let clamped_raw = clamp_utf8(&encoded, ReaderLimits::MAX_LINE_BYTES).to_owned();
         let has_ansi = clamped_raw.as_bytes().contains(&0x1B);
@@ -249,6 +259,7 @@ impl TerminalLine {
             has_ansi,
             has_links,
             preceded: false,
+            message: None,
         }
     }
 
@@ -288,10 +299,11 @@ impl TerminalLine {
                 has_ansi: false,
                 has_links: false,
                 preceded: self.preceded,
+                message: None,
             };
         }
         let byte_end = byte_end_for_cols(&self.text, max_cols);
-        if byte_end == self.text.len() {
+        if byte_end == self.text.len() && self.message.is_none() {
             return self.clone();
         }
         let text = self.text[..byte_end].to_owned();
@@ -329,6 +341,7 @@ impl TerminalLine {
             has_ansi,
             has_links,
             preceded: self.preceded,
+            message: None,
         }
     }
 }
@@ -510,21 +523,26 @@ pub(crate) fn find_line_runs<'a>(
     Some((start, &rest[..count]))
 }
 
-fn cells_to_text_and_runs(cells: &[TerminalCell]) -> (String, Vec<StyleRun>, bool) {
-    let mut text = String::new();
-    let mut runs: Vec<StyleRun> = Vec::new();
-    let mut has_links = false;
-    for cell in cells {
+// Returns true if either bound cut the input. Adjacent style runs can
+// coalesce across a part boundary, including the two ends of an OSC 8 link.
+fn append_cells(
+    text: &mut String,
+    runs: &mut Vec<StyleRun>,
+    has_links: &mut bool,
+    cells: &[TerminalCell],
+    limit: usize,
+) -> bool {
+    for cell in cells.iter().take(ReaderLimits::MAX_CELLS_PER_LINE) {
         if cell.text.is_empty() {
             continue;
         }
-        let remaining = ReaderLimits::MAX_LINE_BYTES.saturating_sub(text.len());
+        let remaining = limit.saturating_sub(text.len());
         if remaining == 0 {
-            break;
+            return true;
         }
         let piece = clamp_utf8(&cell.text, remaining);
         if piece.is_empty() {
-            break;
+            return true;
         }
         let link_uri = cell
             .link_uri
@@ -542,11 +560,9 @@ fn cells_to_text_and_runs(cells: &[TerminalCell]) -> (String, Vec<StyleRun>, boo
             && opt_arc_eq(last.link_uri.as_ref(), link_uri.as_ref())
         {
             last.end = end;
-            continue;
-        }
-        if runs.len() < ReaderLimits::MAX_RUNS_PER_LINE {
+        } else if runs.len() < ReaderLimits::MAX_RUNS_PER_LINE {
             if link_uri.is_some() {
-                has_links = true;
+                *has_links = true;
             }
             runs.push(StyleRun {
                 start,
@@ -557,8 +573,11 @@ fn cells_to_text_and_runs(cells: &[TerminalCell]) -> (String, Vec<StyleRun>, boo
                 link_uri,
             });
         }
+        if piece.len() < cell.text.len() {
+            return true;
+        }
     }
-    (text, runs, has_links)
+    cells.len() > ReaderLimits::MAX_CELLS_PER_LINE
 }
 
 /// Re-encode a parsed line's text and style runs into an ANSI escape string.

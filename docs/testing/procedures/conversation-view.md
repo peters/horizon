@@ -322,6 +322,23 @@ that names the design.
      middle, and the real table, lists, quote, and heading in the same session
      still draw as a table, lists, quote, and heading.
 
+- **CV-78a** Check long lines in messages (`CONV-12`).
+  1. Run `cargo nextest run --locked -p horizon-core wrapped_message_lines`.
+     Result: Both readers keep all 4,094, 4,095 and 27,419 characters
+     after two spaces. A line above the text limit shows a notice.
+     In a quote or next to a sent file, an image from the first part
+     stays an image. An image marker in a later part stays text.
+  2. Open the same test panel on the home and on a paired device.
+  3. Use a test program that writes one message with a long line.
+     Start the line with two spaces. Add 4,094 letters and then
+     `Harbor light` without a line break. End the message with a
+     short line.
+     Result: Each view shows `Harbor light` once in the same message.
+  4. In the local panel, open **Find**. Search for `Harbor light`.
+     Result: The count shows one match.
+  5. Close **Find**. In each view, switch to **Terminal** and back.
+     Result: The terminal rows keep the text. No extra message appears.
+
 - **CV-111** Check that rows of the Codex program are not shown as replies
   (`CONV-106`):
   1. Run `cargo nextest run --locked -p horizon-conversation --test codex_program_rows`

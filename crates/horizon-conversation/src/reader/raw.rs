@@ -120,20 +120,30 @@ pub struct RawParagraph {
     code_tokens: Vec<CodeToken>,
     list_indents: Vec<(usize, usize)>,
     list_content_column: Option<usize>,
+    /// A later part of a wrapped line may contribute text, never a file grant.
+    display_only: Vec<Range<usize>>,
 }
 
 impl RawParagraph {
     /// Create a plain paragraph with no ANSI metadata.
     #[must_use]
     pub fn plain(text: impl Into<String>) -> Self {
-        let bounded = clamp_utf8(&text.into(), ReaderLimits::MAX_TEXT_BYTES).to_owned();
+        Self::with_color(text.into(), None)
+    }
+
+    fn with_color(mut text: String, prose_color: Option<TerminalColor>) -> Self {
+        if text.len() > ReaderLimits::MAX_TEXT_BYTES {
+            text.truncate(text.floor_char_boundary(ReaderLimits::MAX_TEXT_BYTES));
+            text.shrink_to_fit();
+        }
         Self {
-            list_content_column: list_marker_display_width(&bounded),
-            text: bounded,
-            prose_color: None,
+            list_content_column: list_marker_display_width(&text),
+            text,
+            prose_color,
             spans: Vec::new(),
             code_tokens: Vec::new(),
             list_indents: Vec::new(),
+            display_only: Vec::new(),
         }
     }
 
@@ -164,6 +174,40 @@ impl RawParagraph {
         is_table: bool,
         reference: Option<TerminalColor>,
     ) -> Self {
+        // A part is text only after the reader proved the message and
+        // kept its suffix intact. Never bypass table column normalization.
+        let content = text.strip_prefix(CODE_MARK).unwrap_or(text);
+        if !is_table
+            && !content.is_empty()
+            && let Some(head) = terminal_line
+            && let Some((line, clipped)) = head.wrapped_message()
+            && head.text.trim_end().ends_with(content)
+            && let Some(tail) = line.text.strip_prefix(head.text.trim_end())
+        {
+            // Spaces trimmed at the old end are now inside the line.
+            let mut complete = text.to_owned();
+            let limit = ReaderLimits::MAX_TEXT_BYTES - if quoted { QUOTE_BAR.len_utf8() } else { 0 };
+            let tail = tail.trim_end();
+            let kept = clamp_utf8(tail, limit.saturating_sub(text.len()));
+            complete.push_str(kept);
+            let mut para = Self::from_visible_text(&complete, Some(line), quoted, false, reference);
+            let end = para.text.len();
+            para.display_only.push(end.saturating_sub(kept.len())..end);
+            if clipped || kept.len() < tail.len() {
+                para.mark_cut();
+            }
+            return para;
+        }
+        Self::from_visible_text(text, terminal_line, quoted, is_table, reference)
+    }
+
+    fn from_visible_text(
+        text: &str,
+        terminal_line: Option<&TerminalLine>,
+        quoted: bool,
+        is_table: bool,
+        reference: Option<TerminalColor>,
+    ) -> Self {
         let is_prose = !text.starts_with(CODE_MARK) && !is_table;
         let bounded_depth = if is_prose {
             clamp_nesting_depth(text, quoted)
@@ -176,10 +220,6 @@ impl RawParagraph {
             full_text.push(QUOTE_BAR);
         }
         full_text.push_str(text);
-        if full_text.len() > ReaderLimits::MAX_TEXT_BYTES {
-            let clamped_len = clamp_utf8(&full_text, ReaderLimits::MAX_TEXT_BYTES).len();
-            full_text.truncate(clamped_len);
-        }
 
         let styled = terminal_line.is_some_and(TerminalLine::has_ansi);
         let initial_prose = reference.or({
@@ -189,15 +229,7 @@ impl RawParagraph {
                 Some(TerminalColor::DefaultForeground)
             }
         });
-        let mut para = Self {
-            list_content_column: list_marker_display_width(&full_text),
-            text: full_text,
-            prose_color: initial_prose,
-            spans: Vec::new(),
-            code_tokens: Vec::new(),
-            list_indents: Vec::new(),
-        };
-
+        let mut para = Self::with_color(full_text, initial_prose);
         let Some(line) = terminal_line else {
             return para;
         };
@@ -402,9 +434,67 @@ impl RawParagraph {
             .map_or(0, |index| self.list_indents[index].1)
     }
 
+    pub(crate) fn has_wrapped_parts(&self) -> bool {
+        !self.display_only.is_empty()
+    }
+
+    /// Rejoin only known upload paths before the first display-only part.
+    /// The repair can remove separators but cannot introduce new text.
+    pub(super) fn rejoin_uploads(&mut self, repair: impl FnOnce(&str) -> Option<String>) {
+        let end = self.display_only.first().map_or(self.text.len(), |span| span.start);
+        let Some(mut text) = self.text.get(..end).and_then(repair) else {
+            return;
+        };
+        let removed = end - text.len();
+        text.push_str(&self.text[end..]);
+        let mut fixed = Self::plain(text);
+        fixed.display_only = self
+            .display_only
+            .drain(..)
+            .map(|span| span.start - removed..span.end - removed)
+            .collect();
+        *self = fixed;
+    }
+
+    /// Keep byte offsets for marker spans. A control character cannot be a
+    /// path component or complete a partial marker. Never render this copy.
+    pub(crate) fn marker_text(&self, range: Range<usize>) -> Cow<'_, str> {
+        let text = &self.text[range.clone()];
+        if !self.has_wrapped_parts() {
+            return Cow::Borrowed(text);
+        }
+        let mut bytes = text.as_bytes().to_vec();
+        for span in &self.display_only {
+            let start = span.start.max(range.start);
+            let end = span.end.min(range.end);
+            if start < end {
+                bytes[start - range.start..end - range.start].fill(0);
+            }
+        }
+        Cow::Owned(String::from_utf8(bytes).unwrap_or_else(|_| "\0".repeat(text.len())))
+    }
+
+    fn mark_cut(&mut self) {
+        const NOTICE: &str = "… [Text shortened. See Terminal.]";
+        let end = clamp_utf8(&self.text, ReaderLimits::MAX_TEXT_BYTES - NOTICE.len()).len();
+        self.text.truncate(end);
+        self.text.push_str(NOTICE);
+        for range in &mut self.display_only {
+            range.start = range.start.min(end);
+            range.end = range.end.min(end);
+        }
+        self.spans.retain(|span| span.range.end <= end);
+        self.code_tokens.retain(|token| token.range.end as usize <= end);
+    }
+
     /// Append another paragraph onto this one with `separator` between them.
     pub(crate) fn append(&mut self, other: Self, separator: &str) {
+        let wrapped = self.has_wrapped_parts() || other.has_wrapped_parts();
+        let cut = wrapped && self.text.len() + separator.len() + other.text.len() > ReaderLimits::MAX_TEXT_BYTES;
         if self.text.len() + separator.len() >= ReaderLimits::MAX_TEXT_BYTES {
+            if cut {
+                self.mark_cut();
+            }
             return;
         }
         self.text.push_str(separator);
@@ -413,6 +503,12 @@ impl RawParagraph {
         let appended = clamp_utf8(&other.text, remaining);
         self.text.push_str(appended);
         let max_end = self.text.len();
+        self.display_only.extend(
+            other
+                .display_only
+                .into_iter()
+                .map(|range| (start + range.start).min(max_end)..(start + range.end).min(max_end)),
+        );
         for span in other.spans {
             let s = start + span.range.start;
             let e = start + span.range.end;
@@ -426,6 +522,9 @@ impl RawParagraph {
             if e <= max_end {
                 self.add_code_token(s, e, tok.class);
             }
+        }
+        if cut {
+            self.mark_cut();
         }
     }
 
@@ -492,6 +591,19 @@ impl RawParagraph {
     /// Resolve inline runs over a UTF-8 byte subslice of [`Self::text`].
     #[must_use]
     pub fn runs_in(&self, slice_start: usize, slice_end: usize, verbatim: bool) -> Vec<RawInlineRun> {
+        let runs = self.collect_runs(slice_start, slice_end, verbatim);
+        if self.has_wrapped_parts() && runs.len() == ReaderLimits::MAX_INLINES_PER_SPAN {
+            // When style changes fill the budget, keep the whole line literal.
+            return vec![RawInlineRun {
+                text: self.text[slice_start..slice_end].to_owned(),
+                style: InlineStyle::NONE,
+                link_uri: None,
+            }];
+        }
+        runs
+    }
+
+    fn collect_runs(&self, slice_start: usize, slice_end: usize, verbatim: bool) -> Vec<RawInlineRun> {
         let plain_runs = |s: &str| -> Vec<RawInlineRun> {
             if verbatim {
                 vec![RawInlineRun {

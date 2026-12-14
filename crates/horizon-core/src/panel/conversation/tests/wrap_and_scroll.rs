@@ -1,3 +1,5 @@
+mod wrapped_message_lines;
+
 use std::fmt::Write as _;
 use std::fs;
 use std::time::{Duration, Instant};
@@ -248,7 +250,7 @@ fn wide_char_at_wrap_column_and_osc8_link_across_wrap_join_cleanly() {
 }
 
 #[test]
-fn logical_line_exceeding_cell_cap_is_cut_once_and_tail_is_skipped() {
+fn logical_line_exceeding_cell_cap_keeps_one_bounded_reader_prefix() {
     let terminal = make_mirror_terminal(30, 80, 1_024);
     let over_cap = format!("{}{}", "a".repeat(CONVERSATION_MAX_CELLS_PER_LINE), "Z".repeat(500));
     feed_lines(&terminal, &["before", &over_cap, "after"]);
@@ -260,7 +262,7 @@ fn logical_line_exceeding_cell_cap_is_cut_once_and_tail_is_skipped() {
     assert_eq!(
         extracted.lines.len(),
         3,
-        "tail past cell cap must be skipped, not turned into a new logical line"
+        "the continuation must keep the original logical line ID"
     );
     assert_eq!(extracted.lines[0].text, "before");
     assert_eq!(extracted.lines[1].text.len(), CONVERSATION_MAX_CELLS_PER_LINE);

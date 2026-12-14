@@ -136,6 +136,15 @@ the next word with the same column rules as the previous line.
    that has one marker at its start stays in Conversation view while it
    streams.
 
+   One terminal line can wrap across more than 4,096 cells. To keep the
+   line and block IDs stable, keep one line for all rows that the
+   terminal joins with `WRAPLINE`. Use the first bounded part for all
+   tests of the speaker, controls and status. Only after the reader
+   identifies a message, include the remaining text and styles in its
+   paragraph. Do not insert a space at a boundary between parts.
+   The same rule applies to older pages. A notice in the paragraph
+   identifies a cut at the text limit. Terminal keeps the source rows.
+
    A bounded read can start in a tool result, a reply or a prompt
    (`CONV-126`). The worker knows when the copied rows had earlier physical
    rows. The reader also knows when its own limit or a page cut removed
@@ -2571,6 +2580,11 @@ the highest and lowest RGB channels is neutral. A difference of 20 counts
 as an accent. Run `wrapped_local_commands_at_every_width_and_break_position`
 to check that a wrapped result stays out of the conversation and the
 surrounding turns remain intact.
+
+Run [CV-78a](../testing/procedures/conversation-view.md) for `CONV-12`.
+The long line must keep its full text and its place in the message.
+A marker in a later part must stay text. The check above the text limit
+must show the cut and keep the next message.
 
 Run [CV-27b](../testing/procedures/conversation-view.md) with a synthetic
 reply. `visible_local_address_keeps_the_title_and_shows_the_destination_once`
