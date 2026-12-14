@@ -145,6 +145,15 @@ store.
 
 ## Verification
 
+Run `sync_test_connections_distinguish_a_live_grant_from_settings_left_after_restart`
+and [TA8](../testing/procedures/test-access.md#68-ta8--check-the-destination-after-setup-a-move-or-a-restore)
+when the account labels or stacked setting rows change. With access to
+both products, both show **Connected**. After a restart with only the
+saved web profile, the web row shows **Setup found** and the app row
+shows **No account**. Neither can claim **Connected**. At 340 points
+the first control takes only its own row height. Both product labels
+must remain visible, as they do at 750 points.
+
 HS-08 checks the **Connections** page. It offers the selected home's
 test pair, a pair on this device, a configured local keyring account
 or a masked form. Local reads start only after the person confirms the
