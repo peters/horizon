@@ -110,6 +110,39 @@ enum SettingsAction {
 }
 
 impl HorizonApp {
+    pub(super) fn open_test_settings(&mut self, ctx: &egui::Context, local: bool) {
+        if self.settings.is_some() || self.sync.is_local_board_mode() != local {
+            return;
+        }
+        if !local && home::target(&self.template_config).is_none() {
+            self.set_welcome_notice(ctx, "Connect directly to a home to manage its test accounts.".into());
+            return;
+        }
+        // A deferred toggle remembers no destination tab. Keep this explicit
+        // request on Welcome while the settings worker replaces its snapshot.
+        if self.settings_io.is_busy() {
+            self.set_welcome_notice(ctx, "Settings are updating. Try again in a moment.".into());
+            return;
+        }
+        self.toggle_settings();
+        if let Some(editor) = self.settings.as_mut() {
+            editor.active_tab = if local {
+                SettingsTab::RemoteBrowsers
+            } else {
+                SettingsTab::HomeConnections
+            };
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_settings_target(&self) -> Option<bool> {
+        match self.settings.as_ref()?.active_tab {
+            SettingsTab::RemoteBrowsers => Some(true),
+            SettingsTab::HomeConnections => Some(false),
+            _ => None,
+        }
+    }
+
     pub(super) fn toggle_settings(&mut self) {
         if self.settings_io.defer_settings_toggle() {
             return;

@@ -27,6 +27,13 @@ not require a provider account. A location change, a theme change or a new
 size updates the page. Keyboard focus and pointer hover update the button.
 The button starts no poll or discovery while the page is idle.
 
+The test button follows the location in keyboard order. It opens the
+local browser settings or the selected home's connection page. It never
+falls back to local settings for a home. A narrow page stacks the two
+buttons. Opening the home connection page starts no plan check.
+Local browser settings can refresh usage on existing provider cards.
+Neither action starts a test or reserves a device.
+
 When no agent matches the selected computer, keep the terminal fallback.
 Use the local preset list and program search for a local start. A home
 advertises its installed agent kinds. Show the terminal choice on the
@@ -38,7 +45,7 @@ names the fallback until the person chooses a folder or cancels.
 
 ## Verification
 
-Use [the Welcome procedure](../testing/procedures/welcome-page.md), W8 to W15.
+Use [the Welcome procedure](../testing/procedures/welcome-page.md), W8 to W16.
 On an empty local board, a browser opens in a visible local workspace. An
 agent can ask for a local folder. With a hidden home workspace, neither action
 sends a request to the home. A cancelled search cannot start a terminal there.

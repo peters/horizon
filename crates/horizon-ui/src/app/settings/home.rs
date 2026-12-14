@@ -4,6 +4,7 @@ mod connections;
 use std::time::Duration;
 
 use egui::{Align, Layout, RichText, Ui};
+use horizon_core::browser::remote_usage::testing::TestAccess;
 use horizon_core::named_secrets::{MAX_NAME_CHARS, MAX_NAMED_SECRETS, SecretName, check_value};
 use horizon_core::sync::SyncSubscriber;
 use horizon_core::sync::home_settings::{
@@ -30,6 +31,7 @@ pub(super) struct HomePage {
     url: Option<String>,
     session: Option<u64>,
     snapshot: Option<Snapshot>,
+    test_rows: Vec<TestAccess>,
     pending: Option<HomeSettingsPending>,
     action: Option<Edit>,
     error: Option<Error>,
@@ -47,6 +49,7 @@ impl HomePage {
             home,
             session: None,
             snapshot: None,
+            test_rows: Vec::new(),
             pending: None,
             action: None,
             error: None,
@@ -129,6 +132,7 @@ impl HomePage {
         self.action = None;
         self.pending = None;
         self.snapshot = None;
+        self.test_rows.clear();
         self.writing = false;
         self.error = error;
     }
@@ -151,6 +155,7 @@ impl HomePage {
         if let Some(pending) = &self.pending {
             match pending.poll() {
                 Some(Ok(snapshot)) => {
+                    self.test_rows = horizon_core::sync::home_settings::test_results(&snapshot).collect();
                     self.snapshot = Some(snapshot);
                     self.pending = None;
                     self.saved = self.writing;
@@ -170,7 +175,7 @@ impl HomePage {
 
     pub(super) fn submit(&mut self, subscriber: Option<&SyncSubscriber>, ctx: &egui::Context) {
         let Some(edit) = self.action.take() else { return };
-        let writing = !matches!(edit, Edit::Inspect);
+        let writing = !matches!(edit, Edit::Inspect | Edit::CheckTests);
         self.leave_tab();
         let request = self
             .session
@@ -511,6 +516,13 @@ mod tests {
         page.session = Some(15);
         page.connection = Some(connections::Form::default());
         page.snapshot = Some(Snapshot::default());
+        page.test_rows.push(TestAccess {
+            product: horizon_core::browser::remote_usage::testing::Product::AppAutomate,
+            profile: None,
+            capacity: None,
+            access: horizon_core::browser::remote_usage::testing::Access::NotConnected,
+            web_targets: 0,
+        });
         page.form = Some(SecretForm {
             value: Zeroizing::new("synthetic input".to_owned()),
             ..SecretForm::default()
@@ -518,6 +530,7 @@ mod tests {
         page.update(SettingsTab::HomeSecrets, &config, None, &ctx);
         assert_eq!(page.error, Some(Error::Offline));
         assert!(page.form.is_none() && page.snapshot.is_none() && page.action.is_none());
+        assert!(page.test_rows.is_empty());
         assert!(page.connection.is_none());
         config.sync.homes[0].address = "127.0.0.1:9081".into();
         page.update(SettingsTab::HomeSecrets, &config, None, &ctx);

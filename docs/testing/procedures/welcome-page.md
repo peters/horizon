@@ -192,7 +192,8 @@ Give each result to the report with the task ID.
 
 1. Use Tab to move from the location button to **Open a remote terminal**.
 
-   Result: A focus ring moves from the location button to **Develop an app**,
+   A focus ring moves from the location button to
+   **Test websites and apps**, then to **Develop an app**,
    **Open a project** and **Open a remote terminal**.
 
 2. Press `Space`.
@@ -506,9 +507,28 @@ Give each result to the report with the task ID.
 
    Result: The local board shows no notice about the remote terminal.
 
+### 6.16 W16 — Find test access on the selected computer
+
+1. Select **Test websites and apps** above **Develop an app** on the
+   empty local board.
+
+   Settings opens at **This device → Browsers**. It shows
+   **Check access**. No account is necessary and no test starts.
+
+2. Close Settings. Select a saved home with an empty board and
+   **Full access**. Use Tab to select the same button. Press Enter.
+
+   **Home → Connections** names the selected home. No product
+   is granted and no test starts. The local profile stays unchanged.
+
+3. Use a narrow window. Repeat with **View & approve**.
+
+   When there is too little space, the two buttons stack.
+   The limited board offers only the location action above the tiles.
+
 ## 7. Pass criteria
 
-- Tasks W1 through W15 match their expected results with zero crashes or panics.
+- Tasks W1 through W16 match their expected results with zero crashes or panics.
 - The candidate executable digest matches `SHA256SUMS`.
 
 ## 8. Cleanup

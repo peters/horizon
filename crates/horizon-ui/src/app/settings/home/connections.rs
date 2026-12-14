@@ -1,5 +1,5 @@
 //! Explicit consent for test access on the selected home.
-use super::{Edit, HomePage, Snapshot, secrets, theme, widgets};
+use super::{Edit, HomePage, Snapshot, TestAccess, secrets, theme, widgets};
 use egui::Ui;
 use horizon_core::named_secrets::{NamedSecretState, NamedSecretWorkbench};
 use horizon_core::remote_browser_credential::{
@@ -307,6 +307,28 @@ fn test_products(ui: &mut Ui, card: &mut widgets::CardScope, status: HomeTestCon
     }
 }
 
+fn check_access(ui: &mut Ui, home: &str, can_check: bool, pending: bool, rows: &[TestAccess]) -> bool {
+    let mut check = false;
+    widgets::card(ui, "TEST ACCESS", None, |ui, card| {
+        if !can_check {
+            card.note_row(
+                ui,
+                "Update the home to check access here. You can run horizon test-capabilities on the home.",
+            );
+            return;
+        }
+        let label = if pending { "Checking…" } else { "Check access" };
+        let note = "Check websites and apps on this home. No device starts.";
+        card.setting_row(ui, home, note, None, 115., |ui| {
+            check = widgets::secondary_button(ui, label).clicked();
+        });
+        if !rows.is_empty() && !pending {
+            super::super::remote_browsers::display_test_rows(ui, card, rows.iter());
+        }
+    });
+    check
+}
+
 impl HomePage {
     pub(in crate::app::settings) fn render_connections(
         &mut self,
@@ -342,8 +364,16 @@ impl HomePage {
         }
         let mut cancel = false;
         ui.add_enabled_ui(self.pending.is_none(), |ui| {
+            if self.connection.is_none() {
+                if check_access(ui, home, status.can_check, self.pending.is_some(), &self.test_rows) {
+                    self.action = Some(Edit::CheckTests);
+                }
+                ui.add_space(12.);
+            }
             widgets::card(ui, "BROWSERSTACK", None, |ui, card| {
-                test_products(ui, card, status);
+                if self.test_rows.is_empty() || self.connection.is_some() || status.websites || status.apps {
+                    test_products(ui, card, status);
+                }
                 card.body_row(ui, |ui| {
                     if let Some(form) = self.connection.as_mut() {
                         if form.choice != Choice::Withdraw && !options.contains(&form.choice) {

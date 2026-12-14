@@ -139,6 +139,31 @@ fn setup_empty_home(role: SyncDeviceRole, online: bool) -> (tempfile::TempDir, C
 }
 
 #[test]
+fn test_link_on_home_selects_its_connection_page_and_requires_full_access() {
+    let (_tmp, mut ctx, mut app) = setup_empty_home(SyncDeviceRole::Full, true);
+    ctx.enable_accesskit();
+    app.template_config.sync.enabled = true;
+    app.template_config
+        .sync
+        .upsert_home(horizon_core::sync::SavedHome {
+            id: "studio-home".into(),
+            name: "Studio".into(),
+            address: "100.64.0.10:8787".into(),
+            role: horizon_core::sync::SyncRole::Full,
+            paired_at_ms: 1000,
+            last_used_ms: 2000,
+        })
+        .expect("home");
+    assert!(app.template_config.sync.select_active_home("studio-home", 3000));
+    assert!(super::press_named(&mut ctx, &mut app, "Test websites and apps"));
+    assert_eq!(app.test_settings_target(), Some(false));
+    assert_eq!(app.sync.test_input_record_count(), 0);
+    let (_tmp, mut ctx, mut limited) = setup_empty_home(SyncDeviceRole::ViewAndApprove, true);
+    ctx.enable_accesskit();
+    assert!(!super::press_named(&mut ctx, &mut limited, "Test websites and apps"));
+}
+
+#[test]
 fn visibility_rules_for_local_and_home_boards() {
     // Local empty board shows.
     let (_tmp_local, local_app) = tiles_app();

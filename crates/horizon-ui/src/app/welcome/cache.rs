@@ -350,7 +350,7 @@ impl WelcomeMetrics {
             + heading_height
             + HEADING_GAP
             + lead_height
-            + super::location::HEIGHT
+            + super::location::height(width, tile_count > 0)
             + tiles_section_height
             + home_section_height
             + pickup_height

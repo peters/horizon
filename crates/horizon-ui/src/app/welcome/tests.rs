@@ -669,8 +669,8 @@ fn the_keyboard_starts_the_machine_tile_that_it_reached() {
     let ctx = Context::default();
     let _ = frame_with(&ctx, &mut app, [1200.0, 900.0], Vec::new());
     let _ = frame_with(&ctx, &mut app, [1200.0, 900.0], Vec::new());
-    // The location button comes before the four tiles.
-    for _ in 0..4 {
+    // The location and test buttons come before the four tiles.
+    for _ in 0..5 {
         let _ = frame_with(&ctx, &mut app, [1200.0, 900.0], vec![key_press(egui::Key::Tab, true)]);
     }
     let _ = frame_with(&ctx, &mut app, [1200.0, 900.0], vec![key_press(egui::Key::Space, true)]);
@@ -685,6 +685,27 @@ fn the_keyboard_starts_the_machine_tile_that_it_reached() {
         app.remote_hosts_overlay.is_some(),
         "Space activated the third tile, opening Remote Hosts"
     );
+}
+
+#[test]
+fn test_link_is_reachable_above_the_actions_and_never_opens_a_panel() {
+    let (_tmp, mut app) = tiles_app();
+    app.template_config.sync.guided_setup = true;
+    let mut ctx = Context::default();
+    ctx.enable_accesskit();
+    for size in [[1500.0, 900.0], [800.0, 600.0], [525.0, 750.0]] {
+        let shapes = frame_shapes_at(&ctx, &mut app, size);
+        let (location, _) = text_shape(&shapes, "Connect to a home").expect("home");
+        let (tests, _) = text_shape(&shapes, "Test websites and apps").expect("tests");
+        assert!(
+            location.pos.x + location.galley.size().x < tests.pos.x
+                || location.pos.y + location.galley.size().y < tests.pos.y
+        );
+        assert!(tests.pos.y + tests.galley.size().y < tile_rects(&shapes)[0].top());
+    }
+    assert!(press_named(&mut ctx, &mut app, "Test websites and apps"));
+    assert_eq!(app.test_settings_target(), Some(true));
+    assert!(app.board.workspaces.is_empty() && app.board.panels.is_empty());
 }
 
 #[test]
