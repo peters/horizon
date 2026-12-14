@@ -120,6 +120,34 @@ Use the tools in the [build instructions](../../../AGENTS.md). Install
    Simulate eight seconds spent in the settings queue and one pending product.
    The reply keeps the completed web result and marks only the app result unknown.
 
+### 6.8 TA8 — Check the destination after setup, a move or a restore
+
+1. Use the private homes from [Home settings](home-settings.md) with no
+   service credentials. Follow the provider checklist in the
+   [sync skill](../../../assets/plugins/codex/skills/horizon-sync/SKILL.md#check-test-accounts-on-the-home).
+   Decline both products on the first run. Confirm that a project opens
+   and that the report marks each product as deliberately skipped.
+2. With the synthetic source only, grant both products to one home.
+   Verify **Connected** on each product and the explanation that the
+   grant ends when Horizon restarts on that home or the owner disconnects.
+   At 340 and 750 points, run
+   `sync_test_connections_distinguish_a_live_grant_from_settings_left_after_restart`.
+   Both product states fit in one card without a gap filling the viewport.
+   Check **Connections** on the other home. Neither grant follows the
+   client. Disconnect and reconnect to the first home. Only that home
+   still shows the grant. Do not contact a provider with test values.
+3. Stop that private home. Copy only its disposable, credential-free
+   settings backup to a separate private folder. Use a single home at a
+   time with that identity. Restart from the backup. Check that the web
+   profile now says **Setup found** and the app product says **No account**.
+   Neither product says **Connected**. Check access on
+   the restored home before requesting a session. Verify matching states
+   in the three clients as in TA4. The report must identify the missing
+   binding and a way to restore it. Repeat with a locked test store.
+4. If the owner has separately authorized a real session, verify only the
+   approved product and device on that home. Record the test and release
+   independently. For a read-only check, state that the session is untested.
+
 ## 7. Pass criteria
 
 The three clients agree for the same host. No test starts a device session.

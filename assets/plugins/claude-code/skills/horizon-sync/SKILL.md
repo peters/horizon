@@ -344,6 +344,10 @@ SSH and wants it to act as a headless Horizon Home (`horizon home`).
    the operating system. You can also
    [pair from a shell](#pair-an-away-device-from-a-shell).
 
+7. Ask whether the person needs remote web or app tests on this home.
+   [Check test accounts on the home](#check-test-accounts-on-the-home)
+   and include the result even if the person wants neither product.
+
 ## Pair an away device from a shell
 
 Use `horizon home join` on the away device when nobody can click **Pair &
@@ -427,6 +431,56 @@ home. There is no agent operation to read a credential or grant access.
 - These controls are in the desktop window on Linux and macOS. The automatic
   restart option for updated agents applies to a Linux home only. There is no
   new CLI or MCP operation for secret values.
+
+## Check test accounts on the home
+
+Ask whether this home needs web tests, app tests or both. A new
+project can open without either. If the person skips both products,
+record both as deliberately not set up and skip the checks below.
+The read-only check covers both products. Set up only the requested
+ones. Repeat the check on the destination after a move, restart,
+restore or change of account. Keep the original home intact.
+
+1. In the project on that home, call `test_capabilities` or run
+   `horizon test-capabilities`. A client can also use **Test websites
+   and apps → Check access**. Verify the destination first. With
+   `use_home`, move the check to the home. With an offline home, restore
+   the connection first. Never substitute an account from the client.
+2. Check BrowserStack Automate for websites and App Automate for
+   installed apps separately. If a binding is missing, report
+   `credentials_not_ready` in the setup report with the actual check
+   status, such as `credentials_missing`, and the next step. A locked
+   store needs its owner to unlock it on the computer that reads it.
+   For a home without a working keyring, ask the owner to follow
+   [Choose the computer in Settings](#choose-the-computer-in-settings).
+   A Full client can grant a saved account for this home process only.
+   **Connected** means the home holds a grant until it restarts or the
+   owner disconnects. **Setup found** alone does not confirm access.
+   Recheck after the grant. Never copy a keyring, export a password,
+   edit the settings database or ask for a secret in chat.
+3. For websites, call `browser_provider_usage` on the same home. Check
+   the profile, sample time, free slots and queue. A temporary grant
+   uses `horizon-web-tests`. It does not repair other profiles. If a
+   target is missing, use `browser_provider_devices`. A catalog entry
+   cannot confirm capacity. A busy account needs a free slot. For an
+   unknown result, check the service and repeat only the read.
+4. **Only with separate permission for a web session**, follow
+   `horizon-browser`. Call `browser_create` with the approved remote
+   `target` and omit `backend`. Verify readiness and the actual device
+   on that panel. Close it with `browser_close` even on failure. If
+   release is uncertain, use `browser_remote_allocations` with
+   `operation: list`, then `operation: reconcile` on the matching
+   retired reference only. Never switch to a direct driver.
+5. For apps, follow `horizon-mobile` to inspect the project build.
+   An upload and a phone session need the owner's explicit approval.
+   A website check never verifies a native app or gives that approval.
+
+End the report with a **Remote browser provider** line and an
+**App tests** line. Use *deliberately not set up*, *blocked* with the
+next step, *access checked, session untested*, or *set up and verified*
+with the test and confirmed release. Report a pending release separately.
+Use generic roles and product names in shared evidence. Omit addresses,
+account values, links to recordings and private project names.
 
 ## Open a workspace on the home
 
@@ -970,6 +1024,12 @@ unit files. On macOS, run
 property list. Then remove `~/.local/bin/horizon-update-agents`.
 
 ## Recovery testing
+
+After an authorized restart or restore, reconnect to the recovered home.
+[Check test accounts on the home](#check-test-accounts-on-the-home)
+before relying on any saved target. Include the two result lines with
+the other recovery evidence. A boot-only drill without a network path
+cannot verify provider access.
 
 A cloud home holds the live agent sessions of the person. Test its recovery:
 do not assume it.

@@ -155,7 +155,7 @@ impl CardScope {
                     ui.add_space(10.0);
                     let ctrl_resp = Frame::NONE.show(ui, |ui| {
                         ui.set_max_width(inner_width);
-                        ui.with_layout(Layout::left_to_right(Align::Center).with_main_wrap(true), control);
+                        ui.horizontal_wrapped(control);
                     });
                     let measured_w = ctrl_resp.response.rect.width();
                     // Only refine the remembered width when the control fits on a single line

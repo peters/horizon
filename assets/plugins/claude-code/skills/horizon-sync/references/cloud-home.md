@@ -259,6 +259,11 @@ Finally, give the person:
 - the one-step UI action: **Sync → Connect to a home → select `$NAME` → type the
   pairing code → Pair & Connect**.
 
+Once the person pairs, ask whether the cloud home needs a remote
+browser provider or app tests. [Check both products on that home](../SKILL.md#check-test-accounts-on-the-home).
+Include the two result lines in the handover even if the person
+deliberately skipped setup. Do not copy the desktop keyring to the VM.
+
 ## 7. Tear down cleanly with proof
 
 Wait for explicit confirmation before deleting the cloud home. Then:

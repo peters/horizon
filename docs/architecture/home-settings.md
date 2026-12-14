@@ -85,6 +85,12 @@ The extension uses the same direct connection and role. A grant names web,
 apps or both. The owner selects two matching test names on the home or
 supplies one account sealed for that process, revision and product selection.
 The host can also withdraw selected grants. The reply returns presence.
+**Connected** means the home holds a temporary grant. Closing the window
+does not end it. Disconnecting the product or restarting Horizon on the
+home ends it. **Setup found** means a configuration exists. The separate
+**Check access** action verifies plan access and capacity.
+On a narrow card the control wraps below the text and takes only its
+own row height. Both product states stay visible together.
 An old peer receives no new action. Nothing is queued for reconnection.
 
 The settings worker checks the source names and the revision. The revision
@@ -138,6 +144,15 @@ store.
 | Require local administration on the home | No remote Settings writes | The owner cannot manage a headless home from the away window. |
 
 ## Verification
+
+Run `sync_test_connections_distinguish_a_live_grant_from_settings_left_after_restart`
+and [TA8](../testing/procedures/test-access.md#68-ta8--check-the-destination-after-setup-a-move-or-a-restore)
+when the account labels or stacked setting rows change. With access to
+both products, both show **Connected**. After a restart with only the
+saved web profile, the web row shows **Setup found** and the app row
+shows **No account**. Neither can claim **Connected**. At 340 points
+the first control takes only its own row height. Both product labels
+must remain visible, as they do at 750 points.
 
 HS-08 checks the **Connections** page. It offers the selected home's
 test pair, a pair on this device, a configured local keyring account
