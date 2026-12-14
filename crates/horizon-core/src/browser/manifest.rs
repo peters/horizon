@@ -10,4 +10,5 @@ pub mod profile;
 mod queue;
 pub mod route;
 pub mod sync_sim;
+pub mod testing;
 pub use browserctl_control::manifest::*;

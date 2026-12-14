@@ -1,6 +1,9 @@
 //! Host bridge for read-only provider usage requests from MCP and CLI plans.
 //! The claim of the agents' requests runs on the coordination worker, and so
 //! does every answer, so a slow disk never stalls a frame.
+mod testing;
+
+use horizon_core::browser::manifest::testing::Request as TestRequest;
 use std::collections::BTreeMap;
 
 use horizon_core::browser::manifest::{
@@ -15,6 +18,7 @@ use super::{HorizonApp, browser_requests::actor_panel};
 
 #[derive(Default)]
 pub(super) struct UsageHostState {
+    tests: Option<testing::PendingTests>,
     pending: Vec<PendingUsage>,
     /// A claim of the agents' requests runs on the coordination worker.
     claiming: bool,
@@ -85,6 +89,7 @@ impl HorizonApp {
         self.browser_create_host.provider_usage.queue = queue.clone();
         self.claim_provider_usage(queue, ctx);
         let mut changed = self.finish_provider_usage();
+        changed |= self.check_tests(Vec::new());
         changed |= self.retry_host_usage_answers();
         changed
     }
@@ -100,12 +105,20 @@ impl HorizonApp {
         self.browser_create_host.provider_usage.claiming = true;
         let claiming = queue.clone();
         let host = manifest::host_instance().to_string();
+        let root = self.host_manifest_root().to_path_buf();
         self.browser_create_host.io.then_if_wake(
-            move || claim_usage(&claiming, &host),
-            |claimed| !claimed.is_empty(),
+            move || {
+                (
+                    claim_usage(&claiming, &host),
+                    TestRequest::claim(&root, &host).unwrap_or_default(),
+                )
+            },
+            |(usage, tests)| !usage.is_empty() || !tests.is_empty(),
             move |app, requests| {
                 app.browser_create_host.provider_usage.claiming = false;
-                app.dispatch_usage_requests(requests.unwrap_or_default());
+                let (usage, tests) = requests.unwrap_or_default();
+                app.check_tests(tests);
+                app.dispatch_usage_requests(usage);
                 app.finish_provider_usage();
                 // The catalog answers what the claim took on this frame, not on the next tick.
                 app.poll_provider_catalog();

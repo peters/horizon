@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 mod route_dispatch;
 mod sync_sim_dispatch;
+mod test_dispatch;
+use horizon_core::browser::manifest::testing::{Capabilities, CheckInput};
 
 use horizon_core::browser::manifest::route::{RouteOperation, RouteOutcome};
 use horizon_core::browser::manifest::sync_sim::{SimulatedLinkOperation, SimulatedLinkOutcome};
@@ -136,13 +138,7 @@ struct HorizonMcpServer {
 
 impl HorizonMcpServer {
     fn from_environment() -> Self {
-        let session_nonce = live_host::new_session_nonce();
-        let caller = McpCallerIdentity::from_env_values(
-            std::env::var("HORIZON_BROWSER_ACTOR").ok(),
-            std::env::var(PANEL_ACTOR_ENV).ok(),
-            std::env::var(HOST_INSTANCE_ENV).ok(),
-            &session_nonce,
-        );
+        let caller = current_caller();
         Self {
             browser: browserctl_mcp::HorizonBrowserMcp::from_environment(),
             caller,
@@ -151,8 +147,29 @@ impl HorizonMcpServer {
     }
 }
 
+fn current_caller() -> McpCallerIdentity {
+    McpCallerIdentity::from_env_values(
+        std::env::var("HORIZON_BROWSER_ACTOR").ok(),
+        std::env::var(PANEL_ACTOR_ENV).ok(),
+        std::env::var(HOST_INSTANCE_ENV).ok(),
+        &live_host::new_session_nonce(),
+    )
+}
+
+pub(crate) async fn check_tests() -> Capabilities {
+    test_dispatch::check(&current_caller()).await
+}
+
 #[tool_router]
 impl HorizonMcpServer {
+    #[tool(
+        name = "test_capabilities",
+        description = "Check access and capacity on the current Horizon host before testing a website, iPhone, iOS or Android app. Reports BrowserStack Automate and App Automate separately with a next step. Read-only. No upload, reservation or device session. Never provide credentials."
+    )]
+    async fn test_capabilities(&self, Parameters(_input): Parameters<CheckInput>) -> Json<Capabilities> {
+        Json(test_dispatch::check(&self.caller).await)
+    }
+
     #[tool(
         name = "cast",
         description = "Cast a Horizon panel or workspace from the calling agent's workspace, or the main Horizon window, to a discovered modern Apple TV. Linux only. Discover is asynchronous: poll status for results. One session per TV; separate TVs may cast concurrently. Sources lists typed sources and requires_user_approval. The application source shares the main window and its own dialogs, excluding the desktop and detached windows. A workspace agent can start it only after the person grants that workspace access in the Cast picker; agents cannot grant themselves access. The grant is volatile and revocable. Revoke stops agent-controlled application casts. Paired lists remembered TVs, including offline devices, without keys. Forget deletes one receiver's saved pairing and is refused while that TV has an active session. Start reuses saved pairing; poll status and immediately notify the user when state is pin_required, then submit their onscreen code with pair. If saved pairing is rejected, explicitly forget it before starting a fresh pairing. Landscape and portrait are selected at start. Set resolution to 720p, 1080p (default), or 4k; status reports the selected resolution. Higher resolution cannot restore detail absent from the visible source. Stop is receiver-specific and idempotent. Socket transmission does not prove TV display. No desktop or arbitrary application capture."
@@ -731,6 +748,7 @@ mod tests {
         "device_panel",
         "machine",
         "sync_simulated_link",
+        "test_capabilities",
     ];
 
     #[test]
@@ -757,6 +775,10 @@ mod tests {
             env!("OUT_DIR"),
             "/assets/plugins/codex/skills/horizon-sync/SKILL.md"
         ));
+        let mobile_skill = include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-mobile/SKILL.md"
+        ));
         for name in EXPECTED_TOOLS {
             assert!(server.get_tool(name).is_some(), "missing MCP tool {name}");
             let skill = match *name {
@@ -764,6 +786,7 @@ mod tests {
                 "cast" => cast_skill,
                 "machine" => machines_skill,
                 "sync_simulated_link" => sync_skill,
+                "test_capabilities" => mobile_skill,
                 _ => browser_skill,
             };
             assert!(skill.contains(name), "bundled skill missing MCP tool {name}");
@@ -785,7 +808,8 @@ mod tests {
                 "cast",
                 "device_panel",
                 "machine",
-                "sync_simulated_link"
+                "sync_simulated_link",
+                "test_capabilities"
             ]
         );
         let schemas = serde_json::to_string(&server.horizon_router.list_all()).unwrap_or_default();

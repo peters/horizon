@@ -10,6 +10,14 @@ not inspect Horizon runtime files, connect to raw CDP/BiDi/WebDriver endpoints,
 or invoke a browser-control CLI. If the MCP tools are unavailable, report that
 the Horizon browser MCP server is not connected.
 
+For a remote website or app test, first call `test_capabilities` with `{}`
+on the project's host. This read-only account check does not control a browser
+or start a session. Check `host` and the `automate` row for the web profile.
+Follow `next_step` if access or capacity is missing. Confirm the target and
+cost before a paid start. For an installed app use `app_automate` and
+`horizon-mobile`. The two products have independent access. Never ask for a
+key in the conversation.
+
 If a new browser panel closes at once, check the launch notice. Install
 or repair the named browser on the computer that runs the panel. For a
 home panel, check the home. A notice that the home is still starting the

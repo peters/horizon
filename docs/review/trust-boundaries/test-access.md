@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/browser/remote_usage.rs,crates/horizon-core/src/browser/remote_usage/**"
+applyTo: "crates/horizon-core/src/browser/remote_usage.rs,crates/horizon-core/src/browser/remote_usage/**,crates/horizon-core/src/browser/manifest/testing.rs,crates/horizon-ui/src/mcp/test_dispatch.rs,crates/horizon-ui/src/app/browser_provider_usage/testing.rs"
 ---
 
 # Test access and capacity
@@ -25,6 +25,20 @@ A client must discard it on a change of host, account or credential generation.
   the other product into a success. The agent cannot name a secret or a URL.
 - A configured provider name is a display alias. It must not be used as an
   executable command, terminal input or part of a URL.
+
+## Requests
+
+- The command and tool accept no arguments. The injected actor is bound to
+  one live host. External clients require a single host. A local external
+  caller looking at a home must check from the home instead.
+- Queue files are untrusted. Check identity, destination, request id and
+  deadline before use. Validate the actor again and discard results on a
+  board or credential change. No request specifies a file path, service
+  address, account or credential. Requests only share an in-flight check on
+  the same host. Fixed instructions come from the client.
+- The private runtime directory and the OS account form the local boundary.
+  Sharing that account with an untrusted process is not isolation. Cancellation
+  withdraws waiting requests. A check that already started can finish.
 
 ## Limits
 
