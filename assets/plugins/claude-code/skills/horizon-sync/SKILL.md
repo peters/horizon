@@ -416,6 +416,12 @@ home. There is no agent operation to read a credential or grant access.
 
 ## Open a workspace on the home
 
+A direct home can advertise a read-only check for the test account.
+Inspecting the home does not query any plan. Use `test_capabilities`
+from an agent on that home without opening Settings. Repeat the check
+after a change of account. Never act on an earlier home's results or
+treat free slots as a reservation.
+
 On a **Full access** away device, show the home board and select `+` in the
 sidebar. Enter an absolute path on the home in **New workspace on home** and
 select **Create workspace**. Leave the field empty to use the default folder.

@@ -31,6 +31,19 @@ host check. Withdrawal never changes that environment. Keep the public
 web profile across a restart so targets can survive. Revoke its session
 values when a configuration change would share or redirect them.
 
+## Direct home settings
+
+The optional `can_check` flag in the test extension enables a read-only plan request.
+Only that explicit request can start a plan lookup. The settings worker
+verifies the snapshot. The home checks the revision again before starting
+one lookup for that home. The host polls the same nonblocking test check
+as its local clients. It reserves the last two seconds of the hub's ten-second
+call for the reply. The eight seconds include the wait for the settings worker.
+The home returns completed rows and marks pending products unknown.
+On a changed account, expiry or disconnection the
+original request cannot deliver a successful result. A new inspection does
+not replay an earlier check. All other actions return no plan rows.
+
 ## Verification
 
 Use the [test access procedure](../testing/procedures/test-access.md) on
@@ -45,3 +58,5 @@ Linux or macOS with synthetic accounts.
 - TA3 rejects misplaced or expired requests. TA4 compares a direct tool
   call, a command and the Settings card. TA5 verifies that an external
   caller on a client cannot mistake the client for the selected home.
+- TA7 verifies the plan request on a direct home. A plain inspection
+  contacts no provider. An expired request cannot supply a result.

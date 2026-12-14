@@ -4,6 +4,13 @@ applyTo: "crates/horizon-sync-protocol/**"
 
 # Trust boundary of the sync protocol
 
+Only a direct subscriber with Full access and a current test snapshot
+can request a plan check. A check carries no input other than a revision.
+The home returns a bounded set of unique web profiles and one final app
+row. The state is a known error or three nonnegative counts. There is
+no network address, provider response text or account value in the
+protocol. Never send a control request to a service named by a peer.
+
 The optional test connection version in a home snapshot permits a new
 action on the paired settings channel. No new transport or durable action
 exists. Both product flags cannot be false. The action accepts only

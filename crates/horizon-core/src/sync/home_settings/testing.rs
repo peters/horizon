@@ -96,10 +96,11 @@ pub(super) struct HostTests {
 }
 
 impl HostTests {
-    fn new(credentials: &CredentialWorkbench, config: &Config) -> Self {
+    pub(super) fn new(credentials: &CredentialWorkbench, config: &Config) -> Self {
         let grants = credentials.test_connections();
         let status = HomeTestConnections {
             version: HOME_TEST_CONNECTIONS_VERSION,
+            can_check: true,
             websites: grants.websites,
             apps: grants.apps,
             web_configured: config
@@ -119,7 +120,7 @@ impl HostTests {
         }
     }
 
-    fn attach(&self, mut snapshot: Snapshot, config: &Config) -> Result<Snapshot, Outcome> {
+    pub(super) fn attach(&self, mut snapshot: Snapshot, config: &Config) -> Result<Snapshot, Outcome> {
         let mut stamp = DefaultHasher::new();
         (snapshot.revision, self.generation).hash(&mut stamp);
         serde_json::to_vec(&config.browser.remote)

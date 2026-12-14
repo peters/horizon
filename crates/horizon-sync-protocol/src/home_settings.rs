@@ -59,7 +59,7 @@ impl HomeSettingsRequest {
         validate_sync_id(&self.node_id, "home_settings.node_id")?;
         let valid = match self.action.as_ref() {
             Some(Action::Inspect(true)) => self.revision == 0,
-            Some(Action::Agents(_)) => self.revision != 0,
+            Some(Action::CheckTests(true) | Action::Agents(_)) => self.revision != 0,
             Some(Action::Streaming(v)) => {
                 self.revision != 0 && (MIN_DEVICE_FPS..=MAX_DEVICE_H264_FPS).contains(&v.max_fps)
             }
@@ -79,6 +79,41 @@ impl HomeSettingsRequest {
     }
 }
 
+fn valid_test_rows(snapshot: &crate::HomeSettingsSnapshot) -> bool {
+    use crate::{HomePlanError, home_test_row::State};
+    let rows = &snapshot.test_results;
+    if rows.is_empty() {
+        return true;
+    }
+    if !(2..=129).contains(&rows.len()) || !snapshot.tests.is_some_and(|t| t.can_check) {
+        return false;
+    }
+    let mut profiles = HashSet::new();
+    for (index, row) in rows.iter().enumerate() {
+        if row.mobile != (index + 1 == rows.len()) {
+            return false;
+        }
+        if row.mobile {
+            if !row.profile.is_empty() || row.web_targets != 0 {
+                return false;
+            }
+        } else if row.profile.len() > 256
+            || row.profile.chars().any(char::is_control)
+            || (row.profile.is_empty() && (rows.len() != 2 || row.web_targets != 0))
+            || !profiles.insert(&row.profile)
+        {
+            return false;
+        }
+        match row.state {
+            Some(State::Counts(_)) if row.mobile || !row.profile.is_empty() => {}
+            Some(State::Error(error))
+                if HomePlanError::try_from(error).is_ok_and(|e| e != HomePlanError::Unspecified) => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
 impl HomeSettingsReply {
     pub(crate) fn validate(&self) -> Result<(), Invalid> {
         let invalid = Invalid::InvalidPayload("home_settings.reply");
@@ -93,6 +128,7 @@ impl HomeSettingsReply {
         };
         let mut names = HashSet::new();
         if s.revision == 0
+            || !valid_test_rows(s)
             || s.public_key.len() != HOME_SETTINGS_KEY_BYTES
             || s.tests.is_some_and(|tests| tests.version == 0)
             || s.agents.is_none()
@@ -115,6 +151,40 @@ impl HomeSettingsReply {
 mod tests {
     use super::*;
     use crate::{HomeAgentOptions, HomeSecretStatus, HomeSecretWrite, HomeSettingsSnapshot, HomeStreamingOptions};
+
+    #[test]
+    fn sync_home_settings_plan_rows_require_unique_profiles_and_one_app_result() {
+        use crate::{HomePlanError, HomeTestConnections, HomeTestRow, home_test_row::State};
+        let row = HomeTestRow {
+            state: Some(State::Error(HomePlanError::NotConnected as i32)),
+            ..Default::default()
+        };
+        let mobile = HomeTestRow {
+            mobile: true,
+            ..row.clone()
+        };
+        let mut snapshot = HomeSettingsSnapshot {
+            tests: Some(HomeTestConnections {
+                can_check: true,
+                version: HOME_TEST_CONNECTIONS_VERSION,
+                ..Default::default()
+            }),
+            test_results: vec![row.clone(), mobile],
+            ..Default::default()
+        };
+        assert!(valid_test_rows(&snapshot));
+        snapshot.test_results[0].state = Some(State::Error(999));
+        assert!(!valid_test_rows(&snapshot));
+        let mut web = row;
+        web.profile = "qa".into();
+        snapshot.test_results[0] = web.clone();
+        snapshot.test_results.insert(0, web);
+        assert!(!valid_test_rows(&snapshot));
+        snapshot.test_results[0].profile = "second".into();
+        assert!(valid_test_rows(&snapshot));
+        snapshot.test_results.pop();
+        assert!(!valid_test_rows(&snapshot));
+    }
 
     #[test]
     fn sync_home_settings_rejects_bad_actions_and_invalid_snapshots() {
@@ -161,6 +231,7 @@ mod tests {
             }],
             linux: true,
             tests: None,
+            test_results: Vec::new(),
         };
         let mut reply = HomeSettingsReply {
             request_id: 1,

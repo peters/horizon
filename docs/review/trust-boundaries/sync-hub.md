@@ -740,6 +740,11 @@ trust boundary.
 
 ## Settings of a home
 
+Plan requests occupy the same live settings slot as other requests.
+The home rechecks the account revision before lookup and delivery.
+A second request may receive a busy response. No request waits for
+another connection or falls back to the local account.
+
 The test account extension passes through the same checks as a settings
 change. The only possible recipients of a sealed pair are the selected
 home process and its own session workbench. Neither the hub nor another
