@@ -2476,6 +2476,16 @@ cell width. Show the visible timer once, without guessing missing words.
 Keep the tip in Terminal. If the width or label does not match, leave
 the example in the conversation.
 
+The program can draw a timer before the input field. Require a blank
+row and a complete timer in the first column. For `Working`, the next
+row must be a single dim, indented tip. For `Compacting context`, the
+next row must be the dim detail `  └ Making room to continue.` A dim
+tip can follow the detail directly or after one blank row. No other
+text can follow. Check the original rows so that a hidden prompt
+cannot meet this rule. Keep a plain or wrapped tip visible without
+the field. An exact copy of the same text and style at that position
+can look like a live timer. Terminal keeps the original rows.
+
 The reader takes the pending rows in screen order, including repeated
 messages. Join the wrapped rows of one item with spaces. Limit each
 preview to 1,024 UTF-8 bytes and mark a clipped preview with an ellipsis.
@@ -2563,8 +2573,15 @@ up to three dim continuation rows from the reply. Each continuation must
 start with a word, a digit or a slash after four spaces. A timed working row
 can precede the tip directly. A timed compaction can instead have its
 dim detail and up to one blank row before the tip. Keep the timer and
-give a tool result precedence. The tip must end at the live input box or
-its pending section. For a partial box, require a blank row, a known unused
+give a tool result precedence. The tip normally ends at the live input
+box or its pending section. For a redraw before the input box appears,
+`a_redraw_before_the_input_box_keeps_two_answers_and_one_timer`
+checks for two answers and one status with and without the box.
+`a_redraw_before_the_input_box_keeps_compaction_out_of_replies`
+checks the detail with and without a dim tip.
+`incomplete_activity_evidence_keeps_the_tip_and_examples` checks
+that a plain tip, a quote and code stay visible without the box.
+For a partial box, require a blank row, a known unused
 prompt and two counters of the same color. The indented remainder and the
 used percentage must total 100. If both labels are missing, also require
 the live tip. Two single digits in those positions can total 10 when a

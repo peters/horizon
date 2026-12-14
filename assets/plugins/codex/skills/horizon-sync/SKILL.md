@@ -110,13 +110,16 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   messages. A narrow panel can shorten the interrupt hint. When its
   ellipsis aligns with both horizontal lines around the input field,
   the timer still appears once. Select **Terminal** to read its tip.
-  During a redraw, two
-  colored digits can remain in place of the counters. The reader needs
-  the live tip and the empty prompt to recognize those digits. Ordinary
-  tips and numbers in answers stay visible. A code example starting on the
-  line after the first sentence keeps its line breaks even when that
-  sentence is the widest row. Compare **Terminal** with **Conversation**
-  and copy the code from the example to check the result.
+  Before the input field appears, a complete `Working` timer can have
+  one dim tip at the end of the screen. A complete `Compacting context`
+  timer can have its dim detail and an optional dim tip there.
+  During a redraw, two colored digits can remain in place of the
+  counters. The reader needs the live tip and the empty prompt to
+  recognize those digits. Ordinary tips and numbers in answers stay
+  visible. A code example starting on the line after the first sentence
+  keeps its line breaks even when that sentence is the widest row.
+  Compare **Terminal** with **Conversation** and copy the code from the
+  example to check the result.
 - **A recap after a pause.** On an updated home, a complete program
   recap after the time summary stays in **Terminal**. Local and away
   panels keep the original messages and the time summary. The same
