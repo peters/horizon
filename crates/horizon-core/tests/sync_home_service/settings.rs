@@ -16,7 +16,14 @@ use horizon_core::{
 use std::path::PathBuf;
 use zeroize::Zeroizing;
 
+use horizon_core::remote_browser_credential::{
+    CredentialWorkbench, FakeCredentialStore,
+    test_access::{TEST_PROFILE, TestAccount, TestScope},
+};
+use horizon_core::sync::home_settings::{HomeTestNames, TestSource};
+
 struct Home {
+    credentials: CredentialWorkbench,
     service: SyncHomeService,
     config: Config,
     path: PathBuf,
@@ -38,6 +45,7 @@ impl Home {
             config,
             path,
             vault: NamedSecretVault::from_path(root.join("secrets/secrets.sqlite")),
+            credentials: CredentialWorkbench::with_opener(Box::new(|| Ok(Box::new(FakeCredentialStore::new())))),
         }
     }
 
@@ -71,14 +79,115 @@ impl Home {
         let mut result = None;
         wait_until("settings reply", || {
             if let Some(job) = self.service.take_settings_call() {
+                let job = job.with_test_connections(&self.credentials, &self.config);
                 let reply = job.execute(&mut self.config, &self.path, &self.vault);
-                job.finish(reply);
+                job.finish_with_test_connections(reply, &mut self.credentials, &self.config);
             }
             result = pending.poll();
             result.is_some()
         });
         result.expect("reply")
     }
+}
+
+#[test]
+fn sync_home_settings_test_grants_never_return_values_and_expire_with_the_workbench() {
+    let dir = tempfile::tempdir().expect("private state");
+    let mut home = Home::new(&dir.path().join("home"));
+    let mut away = home.pair(&dir.path().join("away.sqlite"), DeviceRole::Full);
+    let empty = home.request(&away, None, Edit::Inspect).expect("inspect");
+    let account = || {
+        TestAccount::new(
+            Zeroizing::new(b"demo-user".to_vec()),
+            Zeroizing::new(b"demo-key".to_vec()),
+        )
+        .expect("pair")
+    };
+    let grant = || Edit::Tests {
+        scope: TestScope::Both,
+        source: TestSource::Pair(account()),
+    };
+    let mut legacy = empty.clone();
+    legacy.tests = None;
+    assert_eq!(
+        away.request_home_settings(home.session(&away), Some(&legacy), grant())
+            .err(),
+        Some(Error::Unsupported)
+    );
+    let connected = home.request(&away, Some(&empty), grant()).expect("permitted");
+    let tests = connected.tests.expect("capability");
+    assert!(tests.apps && tests.websites && tests.web_configured);
+    assert!(!format!("{connected:?}").contains("demo-"));
+    assert!(home.config.secrets.names.is_empty());
+    assert!(home.config.browser.remote.providers.contains_key(TEST_PROFILE));
+    assert!(
+        !serde_json::to_string(&home.config.browser.remote)
+            .expect("profile")
+            .contains("demo-")
+    );
+    assert_eq!(home.request(&away, Some(&empty), grant()), Err(Error::Stale));
+    let disconnect = Edit::Tests {
+        scope: TestScope::Websites,
+        source: TestSource::Disconnect,
+    };
+    let reply = home.request(&away, Some(&connected), disconnect).expect("withdraw");
+    let tests = reply.tests.expect("capability");
+    assert!(tests.apps && !tests.websites);
+    assert_eq!(home.credentials.session_value_count(), 2);
+    home.credentials = CredentialWorkbench::with_opener(Box::new(|| Ok(Box::new(FakeCredentialStore::new()))));
+    let after = home
+        .request(&away, None, Edit::Inspect)
+        .expect("fresh")
+        .tests
+        .expect("capability");
+    assert!(after.web_configured && !after.websites && !after.apps);
+    assert!(away.shutdown(ms(1500)));
+}
+
+#[test]
+fn sync_home_settings_only_the_two_approved_home_names_can_supply_a_test_account() {
+    let dir = tempfile::tempdir().expect("private state");
+    let mut home = Home::new(&dir.path().join("home"));
+    let mut away = home.pair(&dir.path().join("away.sqlite"), DeviceRole::Full);
+    let mut snapshot = home.request(&away, None, Edit::Inspect).expect("inspect");
+    for (name, value) in [
+        ("QA_BROWSERSTACK_USERNAME", "test-user"),
+        ("QA_BROWSERSTACK_ACCESS_KEY", "test-key"),
+    ] {
+        let add = Edit::Store {
+            name: SecretName::parse(name).expect("name"),
+            replace: false,
+            value: Zeroizing::new(value.as_bytes().to_vec()),
+        };
+        snapshot = home.request(&away, Some(&snapshot), add).expect("stored");
+    }
+    let edit = |name: &str| Edit::Tests {
+        scope: TestScope::Apps,
+        source: TestSource::Home(HomeTestNames {
+            username: "QA_BROWSERSTACK_USERNAME".into(),
+            access_key: name.into(),
+        }),
+    };
+    assert_eq!(
+        home.request(&away, Some(&snapshot), edit("OTHER_ACCESS_KEY")),
+        Err(Error::Invalid)
+    );
+    let key = SecretName::parse("QA_BROWSERSTACK_ACCESS_KEY").expect("key");
+    home.vault.put(&key, b"rotated").expect("rotate");
+    assert_eq!(
+        home.request(&away, Some(&snapshot), edit("QA_BROWSERSTACK_ACCESS_KEY")),
+        Err(Error::Stale)
+    );
+    assert_eq!(home.credentials.session_value_count(), 0);
+    let current = home.request(&away, None, Edit::Inspect).expect("current");
+    let saved = home
+        .request(&away, Some(&current), edit("QA_BROWSERSTACK_ACCESS_KEY"))
+        .expect("connected");
+    assert!(home.config.browser.remote.providers.is_empty());
+    assert_eq!(home.credentials.session_value_count(), 2);
+    assert!(saved.tests.expect("tests").apps);
+    assert!(!format!("{saved:?}").contains("rotated"));
+    assert!(away.shutdown(ms(1500)));
 }
 
 #[test]
@@ -158,6 +267,14 @@ fn sync_home_settings_refuses_wrong_target_or_role_and_preserves_local_changes()
     assert_eq!(limited.home_settings_session(&url), Err(Error::Denied));
     assert!(matches!(
         limited.request_home_settings(0, None, Edit::Inspect),
+        Err(Error::Denied)
+    ));
+    let restricted = Edit::Tests {
+        scope: TestScope::Apps,
+        source: TestSource::Disconnect,
+    };
+    assert!(matches!(
+        limited.request_home_settings(0, None, restricted),
         Err(Error::Denied)
     ));
     assert!(limited.shutdown(ms(1500)));

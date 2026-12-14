@@ -368,6 +368,22 @@ unsaved marker. No log contains a value. Record counts only. A change to
 another store, a draft on the next home or access from the previous role
 is a failure.
 
+### 6.7 HS-07 — Grant access to test accounts
+
+1. Use the candidate checkout. Run
+   `cargo nextest run --locked -p horizon-core -p horizon-sync-protocol -- sync_home_settings`.
+
+   An older home, a limited connection, another home key or a changed
+   revision cannot accept the grant. The test with two named values accepts
+   only a matching test pair. No reply contains a value.
+
+2. Examine the result of
+   `sync_home_settings_test_grants_never_return_values_and_expire_with_the_workbench`.
+
+   The home can withdraw website access and keep app access. A new
+   workbench has no temporary grant. The public web profile can remain.
+   The test uses synthetic values and no device session.
+
 ## 7. Pass criteria
 
 All tasks give the specified results. No home write falls back to local storage.

@@ -174,6 +174,12 @@ impl SyncSubscriber {
             return Err(HomeSettingsError::Busy);
         }
         let (revision, key) = match (&edit, snapshot) {
+            (HomeSettingsEdit::Tests { .. }, Some(s))
+                if s.tests
+                    .is_none_or(|tests| tests.version != horizon_sync_protocol::HOME_TEST_CONNECTIONS_VERSION) =>
+            {
+                return Err(HomeSettingsError::Unsupported);
+            }
             (HomeSettingsEdit::Inspect, _) => (0, Vec::new()),
             (_, Some(s)) => (s.revision, s.public_key.clone()),
             _ => return Err(HomeSettingsError::Stale),

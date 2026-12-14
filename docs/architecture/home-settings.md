@@ -5,7 +5,7 @@
 | Status | Proposed on 2026-12-12 for review by the Horizon maintainers |
 | Scope | The Settings window, the embedded hub, the subscriber and the two local stores |
 | Contract | [SYNC-161 and SYNC-162](sync-contract.md#settings-of-a-home-home-settings-v1) |
-| Verification | [Home Settings](../testing/procedures/home-settings.md), HS-01 to HS-06 |
+| Verification | [Home Settings](../testing/procedures/home-settings.md), HS-01 to HS-07 |
 
 ## Context
 
@@ -32,6 +32,7 @@ in the menu, on the page and at the save control.
 | Away user opens **Home** with **Full access** | Home agent and video options, secret names and presence, revision and public key | No stored value returns. **Replace** starts empty. |
 | Away user confirms an add or replacement on **Home** | The new input and the resulting status | Only the home stores the new value. The away editor clears its input. |
 | Away user confirms removal on **Home** | The updated list | Only the home removes the name and value. |
+| Full subscriber confirms a test account | Product grant flags, presence and revision | The selected home can use the pair for the chosen products until withdrawal or exit. |
 | Limited device, separate hub or peer without the capability | No Settings metadata | The operation is unavailable. No local save takes its place. |
 | New local agent on either computer | Values published on its own computer | Existing processes keep their environment. The named-secret feature adds nothing to a plain shell. |
 
@@ -66,8 +67,9 @@ Never send the request to the second home or to the local store.
 2. The subscriber requires one active node, the selected home, a direct
    connection, **Full access** and `home-settings-v1`. The embedded hub
    checks the session, credential, role, capability and target independently.
-3. The settings protocol has five actions. They inspect metadata, change
-   agent options, change video options, store a secret or remove a secret.
+3. The base actions inspect metadata, change agent options, change video
+   options, store a secret or remove a secret. A home can also advertise
+   version 1 of the test connection extension in a successful snapshot.
    There is no operation to read a value or transfer the complete settings.
 4. For a store, the subscriber seals the new input to the home process
    before it encodes the frame. The sealed bytes include the revision, name
@@ -78,6 +80,20 @@ Never send the request to the second home or to the local store.
    draft and metadata. The next connection must get a new snapshot.
 
 ### Ordering and failure
+
+The extension uses the same direct connection and role. A grant names web,
+apps or both. The owner selects two matching test names on the home or
+supplies one account sealed for that process, revision and product selection.
+The host can also withdraw selected grants. The reply returns presence.
+An old peer receives no new action. Nothing is queued for reconnection.
+
+The settings worker checks the source names and the revision. The revision
+includes the provider configuration and credential generation. A web grant
+can create only the [managed web profile](test-access.md). Its public
+configuration commits before the runtime adopts the pair. Failure between
+the two steps can leave an empty profile. Reload before trying again.
+The pair stays in this process. On restart only the profile can remain.
+An existing app environment or named secret has its own lifecycle.
 
 The home checks the revision before a change. It compares the configuration
 in the write transaction and the secret row version at the value write.
@@ -122,6 +138,12 @@ store.
 | Require local administration on the home | No remote Settings writes | The owner cannot manage a headless home from the away window. |
 
 ## Verification
+
+Use HS-07 in the [home settings procedure](../testing/procedures/home-settings.md).
+`sync_home_settings_test_pair_is_bound_to_the_home_revision_and_scope`
+rejects another home, a changed revision and a wider scope. The service
+tests pair isolated profiles, check the selected names and withhold the
+values from the reply.
 
 Run these checks when a change touches either end of the boundary. Keep
 the [Device Sync checks](device-sync.md#mandatory-verification-for-changes)

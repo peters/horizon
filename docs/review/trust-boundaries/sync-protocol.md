@@ -4,6 +4,14 @@ applyTo: "crates/horizon-sync-protocol/**"
 
 # Trust boundary of the sync protocol
 
+The optional test connection version in a home snapshot permits a new
+action on the paired settings channel. No new transport or durable action
+exists. Both product flags cannot be false. The action accepts only
+matching dedicated test names on the destination, a bounded sealed pair,
+or explicit withdrawal. The home checks the sealed domain, scope and
+revision. A reply contains configuration and presence flags only. An
+absent extension or unknown version disables the action on the subscriber.
+
 The `horizon-sync-protocol` crate defines the binary protobuf v2 wire schema,
 validation rules, terminal SGR sanitizer, browser and device frame and action
 validators, board action and machine summary validators, and deterministic

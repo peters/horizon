@@ -344,6 +344,14 @@ horizon home join --home <host>[:<port>] --code <code> [--name <device-name>]
 
 ## Choose the computer in Settings
 
+The test connection extension requires the current home to advertise version
+1 in its settings snapshot. A test grant can cover websites, installed apps
+or both on that home until it exits. Pairing alone grants no account. A
+restored web profile needs its own access. Keep the original account in
+place until the owner decides to remove it. Only a separate, explicit
+operation can withdraw a grant. A failed write must be checked on the same
+home. There is no agent operation to read a credential or grant access.
+
 - **This device** changes the settings of the computer with the open window.
   The local **Secrets** page writes values to this computer immediately.
   Save the name list to keep it after restart.
