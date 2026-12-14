@@ -1,0 +1,208 @@
+use std::time::Instant;
+
+use egui::{Event, Key, Modifiers};
+use horizon_conversation::{AssetRef, ComposerAction, ComposerAttachment, ComposerError, PROMPT_SUBMIT_ENTER_DELAY};
+use horizon_core::{PanelAgentState, PanelKind, PanelView};
+
+use super::{
+    IDLE_CLAUDE_TRANSCRIPT, add_capturing_panel, app_with_flag, click_at, find_text_rect, frame, key_press,
+    key_release, stop_recovery::TestClock, take_writes, wait_for_doc,
+};
+
+/// Complete each independent trial before the test starts another send.
+pub(super) fn finish_single_submit(ctx: &egui::Context, app: &mut super::HorizonApp, writes: &super::CapturedWrites) {
+    assert_eq!(take_writes(writes).len(), 1);
+    app.poll_delayed_composer_writes_at(ctx, Instant::now() + PROMPT_SUBMIT_ENTER_DELAY);
+    assert_eq!(take_writes(writes), [b"\r".to_vec()]);
+}
+
+#[test]
+fn two_equal_submissions_before_enter_keep_the_second_draft_through_a_view_change() {
+    let (_temp, ctx, mut app) = app_with_flag(true);
+    let mut clock = TestClock::new(&ctx);
+    let (id, writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        IDLE_CLAUDE_TRANSCRIPT,
+        [40.0, 40.0],
+        [900.0, 640.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, id);
+    let paste = b"\x1b[200~Check tide\x1b[201~".to_vec();
+
+    for _ in 0..2 {
+        let _ = frame(&ctx, &mut app, vec![Event::Text("Check tide".into())]);
+        let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+        let _ = frame(&ctx, &mut app, vec![key_release(Key::Enter, Modifiers::NONE)]);
+    }
+    assert_eq!(take_writes(&writes), std::slice::from_ref(&paste));
+    assert_eq!(
+        app.panel_render_caches.conversation_composers[&id].draft.text,
+        "Check tide"
+    );
+
+    for (label, view) in [
+        ("Terminal", PanelView::Terminal),
+        ("Conversation", PanelView::Conversation),
+    ] {
+        let output = frame(&ctx, &mut app, Vec::new());
+        let tab = find_text_rect(&output, label).expect("view tab");
+        let _ = click_at(&ctx, &mut app, tab.center());
+        assert_eq!(app.board.panel(id).expect("panel").effective_view(true), view);
+        assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0]);
+    }
+    app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
+    assert_eq!(take_writes(&writes), [b"\r".to_vec()]);
+    assert!(app.delayed_composer_writes.is_empty());
+    assert_eq!(
+        app.panel_render_caches.conversation_composers[&id].draft.text,
+        "Check tide"
+    );
+
+    // A second explicit send of the same text is a separate message.
+    let _ = frame(&ctx, &mut app, Vec::new());
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
+    assert_eq!(take_writes(&writes), [paste, b"\r".to_vec()]);
+    assert!(app.panel_render_caches.conversation_composers[&id].draft.is_empty());
+}
+
+#[test]
+fn send_button_keeps_the_next_message_and_image_out_of_the_previous_paste() {
+    let (_temp, ctx, mut app) = app_with_flag(true);
+    app.minimap_visible = false;
+    app.root_viewport_stabilizer = None;
+    let mut clock = TestClock::new(&ctx);
+    let (id, writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        IDLE_CLAUDE_TRANSCRIPT,
+        [40.0, 40.0],
+        [900.0, 640.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, id);
+    let _ = frame(&ctx, &mut app, vec![Event::Text("North".into())]);
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    let _ = frame(&ctx, &mut app, vec![key_release(Key::Enter, Modifiers::NONE)]);
+    let _ = frame(&ctx, &mut app, vec![Event::Text("East".into())]);
+    let composer = app
+        .panel_render_caches
+        .conversation_composers
+        .get_mut(&id)
+        .expect("composer");
+    composer
+        .draft
+        .push_attachment(ComposerAttachment {
+            asset: AssetRef::new("route.png"),
+            name: "route.png".into(),
+            byte_size: 30,
+            is_image: true,
+            upload_percent: None,
+        })
+        .expect("attachment");
+    let draft = composer.draft.clone();
+    let expected = draft.validate_submit().expect("valid draft").initial;
+    for _ in 0..3 {
+        let _ = frame(&ctx, &mut app, Vec::new());
+    }
+    let send = app.panel_render_caches.conversation_composers[&id]
+        .last_send_button_screen_rect()
+        .expect("Send");
+    let _ = frame(&ctx, &mut app, vec![Event::PointerMoved(send.center())]);
+    let _ = click_at(&ctx, &mut app, send.center());
+    let output = frame(&ctx, &mut app, Vec::new());
+    let composer = &app.panel_render_caches.conversation_composers[&id];
+    assert_eq!(composer.draft, draft);
+    assert_eq!(composer.history.len(), 1);
+    assert_eq!(
+        composer.submit_error(),
+        Some(ComposerError::SubmitInProgress.to_string().as_str()),
+        "Send at {send:?}"
+    );
+    assert!(find_text_rect(&output, "Draft kept").is_some());
+    app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
+    assert_eq!(
+        take_writes(&writes),
+        [b"\x1b[200~North\x1b[201~".to_vec(), b"\r".to_vec()]
+    );
+    assert!(app.delayed_composer_writes.is_empty());
+
+    let _ = frame(&ctx, &mut app, Vec::new());
+    let send = app.panel_render_caches.conversation_composers[&id]
+        .last_send_button_screen_rect()
+        .expect("Send");
+    let _ = frame(&ctx, &mut app, vec![Event::PointerMoved(send.center())]);
+    let _ = click_at(&ctx, &mut app, send.center());
+    app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
+    assert_eq!(take_writes(&writes), [expected, b"\r".to_vec()]);
+    let composer = &app.panel_render_caches.conversation_composers[&id];
+    assert!(composer.draft.is_empty());
+    assert_eq!(composer.history.len(), 2);
+    assert!(composer.submit_error().is_none());
+}
+
+#[test]
+fn mirrored_panel_keeps_the_second_draft_until_an_explicit_retry() {
+    let mut pair = super::background_shell::synced_away_claude_panel();
+    let (ctx, app, id) = (&pair.away_ctx, &mut pair.away_app, pair.away_panel_id);
+    app.board.focus(id);
+    let _ = frame(ctx, app, Vec::new());
+    for text in ["North", "East"] {
+        let _ = frame(ctx, app, vec![Event::Text(text.into())]);
+        let _ = frame(ctx, app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+        let _ = frame(ctx, app, vec![key_release(Key::Enter, Modifiers::NONE)]);
+    }
+    assert!(app.delayed_composer_writes.has_pending_for_panel(id));
+    app.poll_delayed_composer_writes_at(ctx, pair.t0 + PROMPT_SUBMIT_ENTER_DELAY);
+    assert!(!app.delayed_composer_writes.has_pending_for_panel(id));
+    let composer = &app.panel_render_caches.conversation_composers[&id];
+    assert_eq!(composer.draft.text, "East");
+    assert_eq!(composer.history.len(), 1);
+    assert_eq!(
+        composer.submit_error(),
+        Some(ComposerError::SubmitInProgress.to_string().as_str())
+    );
+}
+
+#[test]
+fn dispatch_checks_the_target_panel_even_when_a_second_action_is_already_in_flight() {
+    let (_temp, ctx, mut app) = app_with_flag(true);
+    let mut clock = TestClock::new(&ctx);
+    let (first, north) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        IDLE_CLAUDE_TRANSCRIPT,
+        [36.0, 40.0],
+        [760.0, 520.0],
+    );
+    let (second, east) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        IDLE_CLAUDE_TRANSCRIPT,
+        [36.0, 626.0],
+        [760.0, 520.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, first);
+    let _ = wait_for_doc(&ctx, &mut app, second);
+    let action = |text: &str| ComposerAction::Submit {
+        text: text.into(),
+        attachments: Vec::new(),
+    };
+    app.execute_composer_actions(
+        &ctx,
+        first,
+        vec![action("North"), action("South")],
+        PanelAgentState::WaitingForInput,
+    );
+    app.execute_composer_actions(&ctx, second, vec![action("East")], PanelAgentState::WaitingForInput);
+    app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
+    assert_eq!(
+        take_writes(&north),
+        [b"\x1b[200~North\x1b[201~".to_vec(), b"\r".to_vec()]
+    );
+    assert_eq!(take_writes(&east), [b"\x1b[200~East\x1b[201~".to_vec(), b"\r".to_vec()]);
+    assert_eq!(
+        app.panel_render_caches.conversation_composers[&first].draft.text,
+        "South"
+    );
+}

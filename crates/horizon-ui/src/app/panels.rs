@@ -805,9 +805,8 @@ impl HorizonApp {
                                         model_in_use,
                                         model_change,
                                         model_read_only,
-                                        local_question_reader: (is_local
-                                            && !self.delayed_composer_writes.has_pending_for_panel(panel_id))
-                                        .then_some(conversation_worker),
+                                        local_question_reader: is_local.then_some(conversation_worker),
+                                        delayed_writes: &self.delayed_composer_writes,
                                         worker: conversation_worker,
                                         find_worker: conversation_find_worker,
                                         image_caches: conversation_image_caches,

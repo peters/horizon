@@ -335,7 +335,8 @@ impl HorizonApp {
             return;
         }
 
-        let submitted_draft = if matches!(action, ComposerAction::Submit { .. }) {
+        let submit = matches!(action, ComposerAction::Submit { .. });
+        let submitted_draft = if submit {
             self.panel_render_caches
                 .conversation_composers
                 .get_mut(&panel_id)
@@ -343,19 +344,17 @@ impl HorizonApp {
         } else {
             None
         };
-        // Opening a form while Enter is pending could submit an answer.
-        if (matches!(action, ComposerAction::OpenQueuedQuestions)
-            || (agent_state == QUEUED && matches!(action, ComposerAction::Submit { .. })))
-            && !self.can_write_to_queue(panel_id, now, current_doc.as_deref())
-        {
-            if matches!(action, ComposerAction::Submit { .. }) {
-                self.handle_refused_composer_action(
-                    panel_id,
-                    action,
-                    agent_state,
-                    submitted_draft,
-                    &ComposerError::SubmitStateChanged,
-                );
+        // A second paste or opening a form could change what the pending Enter submits.
+        let pending = submit && self.delayed_composer_writes.has_pending_for_panel(panel_id);
+        let uses_queue = matches!(action, ComposerAction::OpenQueuedQuestions) || (agent_state == QUEUED && submit);
+        if pending || (uses_queue && !self.can_write_to_queue(panel_id, now, current_doc.as_deref())) {
+            if submit {
+                let err = if pending {
+                    ComposerError::SubmitInProgress
+                } else {
+                    ComposerError::SubmitStateChanged
+                };
+                self.handle_refused_composer_action(panel_id, action, agent_state, submitted_draft, &err);
             }
             return;
         }

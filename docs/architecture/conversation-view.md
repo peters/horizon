@@ -2084,6 +2084,19 @@ A final question without a position, a cut menu or different shortcuts
 can still leave extra text in the reply. The terminal stays available
 for answering. The reader adds no buttons, input bytes or wire fields.
 
+#### One send at a time in each composer (CONV-23)
+
+The agent can put two pastes in one message if both arrive before
+the first Enter. While a composer has an Enter pending, keep the next
+message in the field. Check before the field takes the draft and
+before the panel writes a paste. This keeps the text and files together.
+It also keeps the second message out of prompt history. The person
+can edit the draft or send it again when the panel permits a send.
+
+A view change does not add a send. Each panel keeps its own deadline.
+This check ends when the scheduled key leaves the list. It does not
+confirm delivery, and it does not reserve the terminal for one device.
+
 #### Composer PTY write table
 
 One total function (`plan_composer_action_with_prompt`, with
@@ -2543,6 +2556,11 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+Run [CV-31](../testing/procedures/conversation-view.md) with a test
+receiver. The first paste gets one Enter. Until that key, a second
+attempt leaves the new draft and its picture in the field. A different
+panel can still send. A later explicit send can repeat the first text.
 
 Run `only_ansi_accents_have_color` and
 `any_two_channels_twenty_apart_are_enough` in `horizon-conversation`.

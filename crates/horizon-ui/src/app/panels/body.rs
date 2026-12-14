@@ -99,6 +99,7 @@ pub(super) struct ConversationBodyContext<'a> {
     pub(super) model_change: Option<ModelChangeState>,
     pub(super) model_read_only: bool,
     pub(super) local_question_reader: Option<&'a ConversationWorker>,
+    pub(super) delayed_writes: &'a horizon_core::DelayedTerminalWrites,
     pub(super) worker: &'a ConversationWorker,
     pub(super) find_worker: &'a ConversationFindWorker,
     pub(super) image_caches: &'a mut HashMap<PanelId, PanelConversationImageCache>,
@@ -216,6 +217,7 @@ fn show_conversation_or_fallback_body(
     mut body_context: PanelBodyContext<'_>,
 ) -> bool {
     let pointer_interactive = interactive && !body_context.pointer_blocked;
+    conv.composer.submit_pending = conv.delayed_writes.has_pending_for_panel(panel.id);
     let reply_in_bar = conv.prepare_reply_bar(ui, panel.id, &mut body_context);
     let outcome = show_conversation_body(
         ui,
@@ -265,7 +267,8 @@ fn show_conversation_or_fallback_body(
                 scroll_state.note_non_terminal_view();
             }
             let reader = conv.local_question_reader.filter(|_| {
-                is_focused
+                !conv.composer.submit_pending
+                    && is_focused
                     && pointer_interactive
                     && !conv.model_read_only
                     && !conv.model_change.as_ref().is_some_and(ModelChangeState::is_pending)
@@ -653,9 +656,8 @@ impl HorizonApp {
                                         model_in_use,
                                         model_change,
                                         model_read_only,
-                                        local_question_reader: (is_local
-                                            && !self.delayed_composer_writes.has_pending_for_panel(panel_id))
-                                        .then_some(&self.conversation_worker),
+                                        local_question_reader: is_local.then_some(&self.conversation_worker),
+                                        delayed_writes: &self.delayed_composer_writes,
                                         worker: &self.conversation_worker,
                                         find_worker: &self.conversation_find_worker,
                                         image_caches: conversation_image_caches,

@@ -165,6 +165,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   means only that label survived. **Details unavailable** means the
   program provided no usable single-line label. Open a regular tool
   group to read its calls. Reading a group sends no input.
+- **Two quick sends.** If the previous Enter is pending in the same
+  composer, **Draft kept** means the second message and its files
+  are still in the field. A view change does not send them. When
+  the agent is ready, send the draft yourself.
 - **Pending messages.** Only a current home, relay and reader can carry
   the pending list together. An older relay can drop the list while still
   sending the rest of the conversation. The list is read-only. The absence
