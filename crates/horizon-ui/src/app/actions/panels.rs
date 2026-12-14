@@ -20,6 +20,10 @@ fn normalize_new_panel_resume(options: &mut PanelOptions) {
 impl HorizonApp {
     pub(in crate::app) fn create_panel(&mut self, ctx: &egui::Context) {
         let workspace_id = self.ensure_workspace_visible(ctx);
+        self.create_default_panel_in_workspace(ctx, workspace_id);
+    }
+
+    pub(in crate::app) fn create_default_panel_in_workspace(&mut self, ctx: &egui::Context, workspace_id: WorkspaceId) {
         if self.try_remote_create_panel(workspace_id, horizon_core::PanelKind::Shell, "", None) {
             return;
         }

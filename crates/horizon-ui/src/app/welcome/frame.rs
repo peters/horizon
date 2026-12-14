@@ -14,11 +14,11 @@ use std::time::{Duration, Instant};
 use egui::Context;
 use horizon_core::session_pickup::{find_program, preset_program};
 use horizon_core::sync::{SyncBoardSummary, SyncDeviceRole};
-use horizon_core::{PanelKind, PresetConfig};
+use horizon_core::{PanelKind, PresetConfig, WorkspaceId};
 
 use super::super::HorizonApp;
 use super::super::sync::BoardViewMode;
-use super::home_start::{HomeStartStep, default_browser_preset, home_agent_start_preset, home_browser_start_preset};
+use super::home_start::{HomeStartStep, browser_start_preset, home_agent_start_preset};
 use super::{WelcomeTarget, WelcomeTile, no_agent_program, welcome_page_shows};
 
 const NOTICE_DURATION: Duration = Duration::from_secs(6);
@@ -43,10 +43,18 @@ impl HorizonApp {
         };
         match home {
             None => match tile {
-                WelcomeTile::Agents => self.start_agent_tile(ctx),
+                WelcomeTile::Agents | WelcomeTile::Browser => {
+                    // This board is empty. The global list can still contain a hidden home's workspaces.
+                    let workspace_id = self.create_workspace_visible(ctx, "Workspace 1");
+                    if tile == WelcomeTile::Agents {
+                        self.start_agent_tile(ctx, workspace_id);
+                    } else {
+                        let preset = browser_start_preset(&self.presets);
+                        self.add_panel_to_workspace(ctx, workspace_id, preset, None);
+                    }
+                }
                 WelcomeTile::Folder => self.open_new_workspace_dir_picker(ctx),
                 WelcomeTile::Machine => self.toggle_remote_hosts_overlay(ctx),
-                WelcomeTile::Browser => self.start_browser_tile(ctx),
             },
             Some((node_id, name)) => match tile {
                 WelcomeTile::Folder => {
@@ -60,7 +68,7 @@ impl HorizonApp {
                     self.start_home_workspace_then_panel(ctx, &node_id, &name, preset);
                 }
                 WelcomeTile::Browser => {
-                    let preset = home_browser_start_preset(&self.presets);
+                    let preset = browser_start_preset(&self.presets);
                     self.start_home_workspace_then_panel(ctx, &node_id, &name, preset);
                 }
                 WelcomeTile::Machine => {}
@@ -116,12 +124,11 @@ impl HorizonApp {
 
     /// Searches `PATH` on the coordination worker for the first installed agent
     /// preset, in the order of Settings -> Presets, and opens it in a workspace.
-    fn start_agent_tile(&mut self, ctx: &Context) {
+    fn start_agent_tile(&mut self, ctx: &Context, workspace_id: WorkspaceId) {
         if self.presets.is_empty() {
-            self.create_panel(ctx);
+            self.create_default_panel_in_workspace(ctx, workspace_id);
             return;
         }
-        let workspace_id = self.ensure_workspace_visible(ctx);
         let presets = self.presets.clone();
         let candidates: Vec<(usize, String)> = presets
             .iter()
@@ -148,6 +155,10 @@ impl HorizonApp {
                 installed
             },
             move |app, installed| {
+                if app.board.workspace(workspace_id).is_none() || !app.is_workspace_visible_in_board_mode(workspace_id)
+                {
+                    return;
+                }
                 let preset = if let Some(index) = installed.flatten() {
                     presets.get(index).cloned()
                 } else {
@@ -156,21 +167,10 @@ impl HorizonApp {
                 };
                 match preset {
                     Some(preset) => app.add_panel_to_workspace(&opening, workspace_id, preset, None),
-                    None => app.create_panel(&opening),
+                    None => app.create_default_panel_in_workspace(&opening, workspace_id),
                 }
             },
         );
-    }
-
-    fn start_browser_tile(&mut self, ctx: &Context) {
-        let preset = self
-            .presets
-            .iter()
-            .find(|preset| preset.kind == PanelKind::Browser)
-            .cloned()
-            .unwrap_or_else(default_browser_preset);
-        let workspace_id = self.ensure_workspace_visible(ctx);
-        self.add_panel_to_workspace(ctx, workspace_id, preset, None);
     }
 
     pub(in crate::app) fn set_welcome_notice(&mut self, ctx: &Context, message: String) {
