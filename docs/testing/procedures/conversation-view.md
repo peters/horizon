@@ -634,13 +634,6 @@ that names the design.
      Keep an ordinary tip, a tool result with the same prefix and both
      counters in a code sample. Check the draft after the switch.
      The `terminal_activity` tests include the exact rows and styles.
-  7. Run `cargo nextest run -p horizon-conversation --test terminal_activity -- pending`.
-     Start with two identical items in the first section and one in the
-     second. Remove them one by one while the answer and timer stay fixed.
-     Check the preview order, an unchanged held document, a revision for
-     each change and agreement between the full and incremental readers.
-     Check a wrapped item, a long Unicode item, an example inside a
-     fence, an ordinary reply and a missing input field.
   7. Repeat with both percentage labels missing. Keep the same color,
      alignment and inactive prompt. Test 41 and 59, then 2 and 8.
      Check that the reply and timer stay in place. Change one color or
@@ -649,6 +642,24 @@ that names the design.
      blank line between them. Check for one status below the reply and
      no extra code block. Check a command result that starts with
      `└ Tip:` and the same lines inside a code example. Keep both.
+  9. Run `cargo nextest run -p horizon-conversation --test terminal_activity -- pending`.
+     Start with two identical items in the first section and one in the
+     second. Remove them one by one while the answer and timer stay fixed.
+     Check the preview order, an unchanged held document, a revision for
+     each change and agreement between the full and incremental readers.
+     Check a wrapped item, a long Unicode item, an example inside a
+     fence, an ordinary reply and a missing input field.
+  10. Return to the fixture in step 1. In **Conversation**, look above
+     the composer for **1 queued** and “Include the beach.” Expand and
+     collapse the row. Repeat with two identical previews and a third
+     different preview. Check three numbers in order. Change the list
+     to two, one and zero without changing the reply. The row should
+     disappear. Confirm that Terminal keeps its original rows for each
+     state. Try a draft, a long address and enough entries to scroll.
+     Check that the draft survives, the address stays inert and neither
+     click nor scroll sends input. Run
+     `cargo nextest run -p horizon-ui -- pending_queue` for current and
+     stale mirrors, narrow panels, disabled clicks and empty lists.
 
 ### 6.3 Drawing
 

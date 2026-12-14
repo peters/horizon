@@ -2472,6 +2472,14 @@ and status. An empty list clears the previous one. Only the live tail can
 supply previews. The program can display part of a message or drop a row.
 The list cannot confirm delivery.
 
+In Conversation, reserve a row above the composer for the count and
+the first preview. Click the row to read the numbered list. The list
+scrolls separately and leaves space for the reply. Its text is inert.
+Opening the list does not change the draft or send anything. On a
+mirror, show the list only when the current stream still holds the
+same tail and needs no resync. Keep the list out of paged history.
+An empty queue releases the row and closes the list.
+
 A colored result sentence can end with two action labels. Use paragraph
 layout when the sentence starts with a capital letter, the labels have link
 or color evidence and a middle dot separates them. A literal command or
