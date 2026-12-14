@@ -1,6 +1,7 @@
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
 use horizon_conversation::{
-    AgentKind, AgentState, ComposerAction, ComposerError, PermissionPrompt, PermissionPromptKind,
+    AgentKind, AgentState, AssetRef, ComposerAction, ComposerAttachment, ComposerError, PermissionPrompt,
+    PermissionPromptKind,
 };
 
 use super::prompt_card::{collect_painted_texts, sample_command_prompt};
@@ -13,11 +14,21 @@ fn render_texts_and_output(
     props: &ComposerProps<'_>,
     events: Vec<Event>,
 ) -> (Vec<String>, ComposerOutput) {
+    render_at_width(ctx, state, props, events, 760.0)
+}
+
+fn render_at_width(
+    ctx: &egui::Context,
+    state: &mut ComposerWidgetState,
+    props: &ComposerProps<'_>,
+    events: Vec<Event>,
+    width: f32,
+) -> (Vec<String>, ComposerOutput) {
     let mut output = ComposerOutput::default();
     let full = ctx
         .run_ui(
             RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(760.0, 420.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 420.0))),
                 events,
                 ..Default::default()
             },
@@ -125,6 +136,112 @@ fn key_event(key: Key) -> Event {
         repeat: false,
         modifiers: Modifiers::NONE,
     }
+}
+
+#[test]
+fn disabled_send_explains_the_draft_and_release_when_idle_never_submits() {
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let mut props = ComposerProps::new("working_draft");
+    props.agent_state = AgentState::Working;
+    let render = |state: &mut ComposerWidgetState, props: &ComposerProps<'_>, events| {
+        render_at_width(&ctx, state, props, events, 476.0)
+    };
+    state.draft.set_text("North").expect("draft");
+    state
+        .draft
+        .push_attachment(ComposerAttachment {
+            asset: AssetRef::new("route.png"),
+            name: "route.png".into(),
+            byte_size: 30,
+            is_image: true,
+            upload_percent: None,
+        })
+        .expect("picture");
+    let draft = state.draft.clone();
+    state.request_focus();
+    let _ = render(&mut state, &props, Vec::new());
+    let (texts, before) = render(&mut state, &props, Vec::new());
+    assert!(before.has_focus && before.stop_button_visible);
+    assert!(texts.iter().any(|text| text == "Draft · Not queued"), "{texts:?}");
+    let target = state.last_send_button_rect().expect("disabled Send").center();
+    let mut events = primary_click_events(target);
+    let release = events.pop().expect("release");
+    let (_, pressed) = render(&mut state, &props, events);
+    assert_eq!(pressed.actions, [] as [ComposerAction; 0]);
+    let (texts, held) = render(&mut state, &props, Vec::new());
+    assert!(held.has_focus && held.stop_button_visible);
+    assert_eq!(held.actions, [] as [ComposerAction; 0]);
+    assert_eq!(
+        held.submit_error.as_deref(),
+        Some("Draft kept. Send it when the agent finishes.")
+    );
+    assert_eq!(
+        texts
+            .iter()
+            .filter(|text| *text == "Draft kept. Send it when the agent finishes.")
+            .count(),
+        1
+    );
+    assert!(texts.iter().all(|text| text != "Draft · Not queued"));
+    assert_eq!(state.draft, draft);
+    assert_eq!(state.history.len(), 0);
+
+    props.agent_state = AgentState::Idle;
+    let (_, idle) = render(&mut state, &props, Vec::new());
+    assert_eq!(idle.submit_error, None);
+    assert_eq!(idle.actions, [] as [ComposerAction; 0]);
+    let (_, released) = render(&mut state, &props, vec![release]);
+    assert_eq!(released.actions, [] as [ComposerAction; 0]);
+    assert_eq!(state.draft, draft);
+    assert_eq!(state.history.len(), 0);
+    let target = state.last_send_button_rect().expect("enabled Send").center();
+    let (_, sent) = render(&mut state, &props, primary_click_events(target));
+    assert_eq!(
+        sent.actions,
+        [ComposerAction::Submit {
+            text: draft.text,
+            attachments: vec![AssetRef::new("route.png")],
+        }]
+    );
+    assert_eq!(state.history.len(), 1);
+}
+
+#[test]
+fn release_after_a_new_press_while_working_cannot_reuse_an_old_press() {
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let mut props = ComposerProps::new("working_again");
+    state.draft.set_text("Harbour").expect("draft");
+    let _ = render_texts_and_output(&ctx, &mut state, &props, Vec::new());
+    let _ = render_texts_and_output(&ctx, &mut state, &props, Vec::new());
+
+    for next in [AgentState::Working, AgentState::Idle] {
+        let target = state.last_send_button_rect().expect("Send").center();
+        let mut press = primary_click_events(target);
+        let release = press.pop().expect("release");
+        let (_, down) = render_texts_and_output(&ctx, &mut state, &props, press);
+        assert_eq!(down.actions, [] as [ComposerAction; 0]);
+        props.agent_state = next;
+        let (_, up) = render_texts_and_output(&ctx, &mut state, &props, vec![release]);
+        assert_eq!(up.actions, [] as [ComposerAction; 0], "{next:?}");
+        assert_eq!(state.draft.text, "Harbour");
+        let _ = render_texts_and_output(&ctx, &mut state, &props, Vec::new());
+    }
+
+    // One uninterrupted pointer gesture can also span an inactive frame.
+    let target = state.last_send_button_rect().expect("Send").center();
+    let mut press = primary_click_events(target);
+    let release = press.pop().expect("release");
+    let _ = render_texts_and_output(&ctx, &mut state, &props, press);
+    for next in [AgentState::Working, AgentState::Idle] {
+        props.agent_state = next;
+        let (_, held) = render_texts_and_output(&ctx, &mut state, &props, Vec::new());
+        assert_eq!(held.actions, [] as [ComposerAction; 0]);
+    }
+    let (_, released) = render_texts_and_output(&ctx, &mut state, &props, vec![release]);
+    assert_eq!(released.actions, [] as [ComposerAction; 0]);
+    assert_eq!(state.draft.text, "Harbour");
 }
 
 #[test]
@@ -237,7 +354,7 @@ fn empty_field_never_shows_refusal_and_refused_send_clears_on_state_draft_or_sen
         options: Vec::new(),
         default_option: None,
     };
-    let refusal_busy = ComposerError::AgentBusy.to_string();
+    let refusal_busy = "Draft kept. Send it when the agent finishes.".to_owned();
 
     // 1. Empty field with no send attempt: zero refusal text in every composer state.
     let states: Vec<(&str, ComposerProps<'_>)> = vec![

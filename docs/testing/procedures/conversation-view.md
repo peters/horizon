@@ -1423,7 +1423,17 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   in Codex, check the composer with an empty field and with a multi-line draft.
   Result: when empty, the red **Stop** button (with the `Stop (Esc)` tooltip)
   replaces **Send**; when a draft exists, both the red **Stop** button and a
-  disabled **Send** button stay visible. Click **Stop**, and in a second run
+  disabled **Send** button stay visible. Include a picture and repeat
+  with a narrow panel. Look for **Draft · Not queued** where it fits.
+  Try the disabled arrow and Enter. Both explain that the draft stays
+  in the field. Check the picture and text after switching to Terminal
+  and back. In a separate run, start with the agent idle. Hold Send as
+  the agent starts work and release it. Press the disabled arrow, hold
+  it until the agent finishes and release it. The notice clears.
+  The receiver gets zero bytes across both gestures and
+  the draft stays separate from any pending list. A fresh send delivers
+  the text and picture once. Start another long turn.
+  Click **Stop**, and in a second run
   press `Esc` while the composer has focus. Result: the agent receives the
   interrupt byte (`\x1b`), the state returns to idle, the transcript shows the
   `Conversation interrupted` divider, and any draft stays in the field. In Claude Code, send a

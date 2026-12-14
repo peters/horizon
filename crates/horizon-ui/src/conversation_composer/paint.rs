@@ -577,7 +577,8 @@ fn action_row_reserved_right(props: &ActionRowProps<'_>) -> f32 {
 }
 
 fn paint_action_row_hint(ui: &mut Ui, row_width: f32, props: &ActionRowProps<'_>) {
-    if row_width < HINT_MIN_WIDTH {
+    let working_draft = props.agent_state == AgentState::Working && props.has_draft;
+    if row_width < HINT_MIN_WIDTH && !working_draft {
         return;
     }
     let Some(hint) = props.hint else {
@@ -664,17 +665,37 @@ fn press_sense() -> Sense {
 /// egui reports a click only for a press shorter than its click duration, and
 /// it drops the pressed control when that time is over. The control keeps its
 /// own held flag from the press to the release, so a long press acts too.
-fn released_on(ui: &Ui, response: &egui::Response) -> bool {
-    let held_id = response.id.with("held");
-    let (down, released) = ui.input(|input| (input.pointer.primary_down(), input.pointer.primary_released()));
-    let was_held = ui.data(|data| data.get_temp::<bool>(held_id)).unwrap_or(false);
-    let held = down && (was_held || response.is_pointer_button_down_on());
-    if held != was_held {
-        ui.data_mut(|data| data.insert_temp(held_id, held));
+fn released_on(ui: &Ui, response: &egui::Response, button: &'static str) -> bool {
+    let held_id = response.id.with(button);
+    let frame = ui.ctx().cumulative_frame_nr();
+    let (pressed, down, released) = ui.input(|i| {
+        (
+            i.pointer.primary_pressed(),
+            i.pointer.primary_down(),
+            i.pointer.primary_released(),
+        )
+    });
+    if !down && (!released || pressed) {
+        // Keyboard activation or a complete click within a single frame.
+        return response.clicked();
     }
+    // A disabled or absent control misses the release. Only an uninterrupted
+    // press on the same active button can carry through to this frame.
+    let was_held = ui.data_mut(|data| {
+        let continued = !pressed
+            && data
+                .get_temp::<u64>(held_id)
+                .is_some_and(|last| frame.abs_diff(last) <= 1);
+        if down && (continued || (pressed && response.is_pointer_button_down_on())) {
+            data.insert_temp(held_id, frame);
+        } else if continued {
+            data.remove::<u64>(held_id);
+        }
+        continued
+    });
     // `contains_pointer` reads the pointer in the layer of the control, which
     // the canvas moves and scales.
-    response.clicked() || (was_held && released && response.contains_pointer())
+    was_held && released && response.contains_pointer()
 }
 
 fn paint_send_button(ui: &mut Ui, props: &ActionRowProps<'_>, agent_working: bool) -> (bool, bool, Rect) {
@@ -702,8 +723,11 @@ fn paint_send_button(ui: &mut Ui, props: &ActionRowProps<'_>, agent_working: boo
             paint_up_arrow(painter, rect.center(), theme::FG_DIM());
         }
     }
-    let clicked = active && released_on(ui, &response);
-    let pressed = active && (response.is_pointer_button_down_on() || clicked);
+    let clicked = active && released_on(ui, &response, "send");
+    // Explain the disabled control without arming a click if the agent finishes before release.
+    let busy_press =
+        agent_working && props.enabled && response.contains_pointer() && ui.input(|i| i.pointer.primary_pressed());
+    let pressed = busy_press || (active && (response.is_pointer_button_down_on() || clicked));
     let tooltip = super::input::send_button_tooltip(active, props.enabled, props.process_life, agent_working);
     let response = if active {
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -740,7 +764,7 @@ fn paint_stop_button(ui: &mut Ui, enabled: bool) -> (bool, bool, Rect) {
             painter.rect_filled(square, CornerRadius::same(2), theme::FG_DIM());
         }
     }
-    let clicked = enabled && released_on(ui, &response);
+    let clicked = enabled && released_on(ui, &response, "stop");
     let pressed = enabled && (response.is_pointer_button_down_on() || clicked);
     let response = if enabled {
         response.on_hover_cursor(egui::CursorIcon::PointingHand)

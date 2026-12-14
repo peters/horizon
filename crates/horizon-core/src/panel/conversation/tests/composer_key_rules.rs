@@ -162,10 +162,12 @@ fn three_column_key_rule_table_matches_doc_and_write_rules() {
                     "action-row hint must not repeat card notice in {label}"
                 );
             } else {
-                assert_eq!(
-                    draft_msgs, empty_msgs,
-                    "states without option keys must keep their normal visible messages in {label}"
-                );
+                let mut expected = empty_msgs;
+                if state == PanelAgentState::Working {
+                    assert_eq!(empty_msgs.action_row_hint, Some("Agent is working · Esc interrupts"));
+                    expected.action_row_hint = Some("Draft · Not queued");
+                }
+                assert_eq!(draft_msgs, expected, "unexpected draft guidance in {label}");
             }
         }
     }

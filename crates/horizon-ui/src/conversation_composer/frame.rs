@@ -563,12 +563,13 @@ fn handle_action_row_clicks(
             );
         }
     }
-    if row_result.send_clicked && row_props.enabled {
+    let busy_press = row_result.send_pressed && panel_state == PanelAgentState::Working;
+    if (row_result.send_clicked || busy_press) && row_props.enabled {
         if model_change_pending {
             state.set_send_refusal(ComposerError::ModelSwitchInFlight.to_string(), panel_state);
-        } else if let Some(err) = panel_state.send_blocked_error() {
-            state.set_send_refusal(err.to_string(), panel_state);
-        } else {
+        } else if let Some(message) = super::input::blocked_send_message(panel_state) {
+            state.set_send_refusal(message, panel_state);
+        } else if row_result.send_clicked {
             commit_submit(state, actions);
         }
     }
