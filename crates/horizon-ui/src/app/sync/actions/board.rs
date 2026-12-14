@@ -127,20 +127,34 @@ impl HorizonApp {
     }
 
     pub(super) fn exec_create_panel(&mut self, ctx: &Context, a: &SyncCreatePanelAction) -> (SyncInputOutcome, String) {
-        let Some(ws_id) = self.resolve_local_home_workspace(&a.workspace_id) else {
-            return (SyncInputOutcome::TargetMissing, "workspace not found".into());
-        };
-        let options = match self.resolve_create_panel_options(a) {
-            Ok(options) => options,
-            Err(err) => return err,
-        };
-        match self.create_panel_with_options(options, ws_id) {
-            Ok(panel_id) => {
-                self.reveal_new_panel(ctx, ws_id, panel_id);
-                (SyncInputOutcome::Delivered, String::new())
-            }
-            Err(error) => (SyncInputOutcome::TargetMissing, error.to_string()),
+        match self.create_requested_panel(ctx, a) {
+            Ok(_) => (SyncInputOutcome::Delivered, String::new()),
+            Err(reason) => reason,
         }
+    }
+
+    pub(super) fn create_requested_panel(
+        &mut self,
+        ctx: &Context,
+        a: &SyncCreatePanelAction,
+    ) -> Result<PanelId, (SyncInputOutcome, String)> {
+        let Some(ws_id) = self.resolve_local_home_workspace(&a.workspace_id) else {
+            return Err((SyncInputOutcome::TargetMissing, "workspace not found".into()));
+        };
+        let options = self.resolve_create_panel_options(a)?;
+        let browser = options.kind == PanelKind::Browser;
+        let panel_id = self.create_panel_with_options(options, ws_id).map_err(|error| {
+            if browser {
+                (
+                    SyncInputOutcome::Refused,
+                    "Check the browser settings on the home and try again.".into(),
+                )
+            } else {
+                (SyncInputOutcome::TargetMissing, error.to_string())
+            }
+        })?;
+        self.reveal_new_panel(ctx, ws_id, panel_id);
+        Ok(panel_id)
     }
 
     pub(super) fn exec_set_browser_engine(&mut self, a: &SyncSetBrowserEngineAction) -> (SyncInputOutcome, String) {

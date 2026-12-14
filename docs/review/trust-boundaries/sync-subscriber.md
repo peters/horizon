@@ -271,6 +271,15 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   accepts a remote `BrowserHostRef` only when both `ssh_target` and `profile`
   match this computer's own locally configured `BrowserHostConfig` exactly,
   never opening SSH to untrusted targets.
+- **A browser start returns fixed instructions.** A browser driver can put
+  paths or private process output in an error. For a local browser launch
+  from an away device, the home returns a fixed message for the engine.
+  The local window uses the same rule. Do not copy the error to the notice
+  or the cleanup log. A pending launch can complete only for the original
+  device and input sequence in the same configuration generation. A panel
+  with a different local ID cannot confirm startup. After eight seconds,
+  delivery confirms creation only. An unknown result never starts a second
+  browser. This rule does not check page navigation or provider access.
 - **The view menu of a mirrored browser panel sends only an engine that the home published, and shows hub text as text.**
   `MirrorEngineOffer::from_meta` (`browser/sync_mirror.rs`) reads the untrusted
   `BrowserPanelMeta.engine` and `available_engines` of the panel. It maps only

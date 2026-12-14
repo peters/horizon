@@ -113,6 +113,45 @@ fn failed_navigation_does_not_remove_a_live_browser() {
 }
 
 #[test]
+fn failed_first_launch_explains_where_to_check_without_displaying_driver_output() {
+    let (_temp, mut app) = test_support::test_app();
+    let workspace = app.board.create_workspace("Local");
+    let id = browser(&mut app, workspace, 10, BrowserStatus::Ready, true);
+    let state = app.board.panel_mut(id).expect("panel").browser_mut().expect("browser");
+    *state = BrowserPanelState::inert();
+    state.status = BrowserStatus::Error {
+        message: "private process output".into(),
+    };
+    app.board.focus(id);
+
+    assert!(app.close_ended_browser_panels());
+
+    let text = app.sync_notice_text_for_test().expect("browser hint");
+    assert!(text.contains("Chromium") && text.contains("this computer"), "{text}");
+    assert!(!text.contains("private"));
+    assert!(app.board.panel(id).is_none());
+}
+
+#[test]
+fn normal_exit_background_panel_and_provider_failure_do_not_suggest_a_local_install() {
+    let (_temp, mut app) = test_support::test_app();
+    for (index, focused, local, code) in [(0, true, true, 0), (1, false, true, 1), (2, true, false, 1)] {
+        let workspace = app.board.create_workspace("Local");
+        let id = browser(&mut app, workspace, 50 + index, BrowserStatus::Ready, true);
+        let state = app.board.panel_mut(id).expect("panel").browser_mut().expect("browser");
+        if local {
+            *state = BrowserPanelState::inert();
+        }
+        state.status = BrowserStatus::Stopped { code: Some(code) };
+        if focused {
+            app.board.focus(id);
+        }
+        assert!(app.close_ended_browser_panels());
+        assert_eq!(app.sync_notice_text_for_test(), None);
+    }
+}
+
+#[test]
 fn pending_create_keeps_its_failure_until_the_request_is_completed() {
     let (_temp, mut app) = test_support::test_app();
     let workspace = app.board.create_workspace("Synthetic workspace");

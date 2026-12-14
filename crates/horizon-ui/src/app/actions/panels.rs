@@ -285,6 +285,13 @@ impl HorizonApp {
             options.position = add_panel_position(&self.board, workspace_id, canvas_pos);
             match self.create_panel_with_options(options, workspace_id) {
                 Ok(panel_id) => self.reveal_new_panel(ctx, workspace_id, panel_id),
+                Err(_) if preset.kind == horizon_core::PanelKind::Browser => {
+                    self.sync.set_notice(
+                        "Could not open the panel. Check the browser settings on this computer and try again.".into(),
+                        Instant::now(),
+                    );
+                    ctx.request_repaint();
+                }
                 Err(error) => tracing::error!("failed to create panel: {error}"),
             }
             self.mark_runtime_dirty();

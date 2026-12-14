@@ -3,6 +3,7 @@
 //! away-side browser engine choice of a mirrored browser panel.
 
 mod board;
+mod browser_start;
 pub(in crate::app::sync) mod fit_lease;
 mod machines;
 mod mirror_engine;
@@ -21,6 +22,7 @@ use horizon_core::sync::{
 };
 use horizon_core::{PanelId, WorkspaceId};
 
+pub(in crate::app) use self::browser_start::HomeBrowserStart;
 pub(super) use self::fit_lease::{AwayFitLease, HomeFitLease, release_away_fit_leases_with_sub};
 pub(super) use self::model_switch::{ModelSwitchJob, PendingAwayModelSwitch};
 use super::NOTICE_TTL;
@@ -57,7 +59,15 @@ impl HorizonApp {
             return changed;
         }
         for item in actions {
-            let (outcome, detail) = if let Some(SyncBoardActionKind::SetAgentModel(a)) = &item.action.action {
+            let (outcome, detail) = if let Some(SyncBoardActionKind::CreatePanel(a)) = &item.action.action
+                && a.kind == horizon_core::sync::SyncPanelKind::Browser as i32
+            {
+                let Some(result) = self.start_home_browser(ctx, &item.device_id, item.input_seq, a) else {
+                    changed = true;
+                    continue;
+                };
+                result
+            } else if let Some(SyncBoardActionKind::SetAgentModel(a)) = &item.action.action {
                 let Some(refusal) = self.start_model_switch(&item.device_id, item.input_seq, a) else {
                     changed |= self.advance_model_switches(ctx);
                     continue;
