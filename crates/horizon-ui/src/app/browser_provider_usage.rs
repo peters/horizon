@@ -18,6 +18,7 @@ use super::{HorizonApp, browser_requests::actor_panel};
 
 #[derive(Default)]
 pub(super) struct UsageHostState {
+    pub(super) home_check: Option<horizon_core::sync::home_settings::HomeTestCheck>,
     tests: Option<testing::PendingTests>,
     pending: Vec<PendingUsage>,
     /// A claim of the agents' requests runs on the coordination worker.
@@ -90,6 +91,11 @@ impl HorizonApp {
         self.claim_provider_usage(queue, ctx);
         let mut changed = self.finish_provider_usage();
         changed |= self.check_tests(Vec::new());
+        let home = &mut self.browser_create_host.provider_usage.home_check;
+        if let Some(check) = home.take() {
+            *home = check.poll(&self.template_config, &self.remote_browser_credentials);
+            changed |= home.is_none();
+        }
         changed |= self.retry_host_usage_answers();
         changed
     }

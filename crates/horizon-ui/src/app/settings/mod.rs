@@ -487,11 +487,22 @@ impl HorizonApp {
                         self.toggle_settings();
                     }
                 } else if generation == self.settings_io.current_generation() {
-                    job.finish_with_test_connections(
-                        result,
-                        &mut self.remote_browser_credentials,
-                        &self.template_config,
-                    );
+                    if job.is_test_check() {
+                        let closing = self.is_shutting_down();
+                        let slot = &mut self.browser_create_host.provider_usage.home_check;
+                        if slot.is_some() || closing {
+                            job.finish(Err(horizon_core::sync::home_settings::HomeSettingsOutcome::Busy));
+                        } else {
+                            *slot =
+                                job.begin_test_check(result, &self.template_config, &self.remote_browser_credentials);
+                        }
+                    } else {
+                        job.finish_with_test_connections(
+                            result,
+                            &mut self.remote_browser_credentials,
+                            &self.template_config,
+                        );
+                    }
                 } else {
                     job.finish(Err(horizon_core::sync::home_settings::HomeSettingsOutcome::Stale));
                 }

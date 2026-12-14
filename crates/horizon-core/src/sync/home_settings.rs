@@ -1,4 +1,6 @@
 //! Narrow, revision-checked edits on the home. Only the settings worker opens either database.
+mod check;
+pub use check::{HomeTestCheck, test_results};
 mod testing;
 pub use horizon_sync_protocol::{HOME_TEST_CONNECTIONS_VERSION, HomeTestConnections, HomeTestNames};
 pub use testing::TestSource;
@@ -29,6 +31,7 @@ use crate::{
 
 /// Unsent edits stay in RAM. The subscriber seals a value before it enters the wire codec.
 pub enum HomeSettingsEdit {
+    CheckTests,
     Tests {
         scope: crate::remote_browser_credential::test_access::TestScope,
         source: TestSource,
@@ -48,6 +51,7 @@ impl HomeSettingsEdit {
     pub(super) fn seal(self, revision: u64, key: &[u8]) -> Result<Action, Outcome> {
         Ok(match self {
             Self::Inspect => Action::Inspect(true),
+            Self::CheckTests => Action::CheckTests(true),
             Self::Tests { scope, source } => return source.seal(scope, revision, key),
             Self::Agents(a) => Action::Agents(a),
             Self::Streaming(s) => Action::Streaming(s),
@@ -130,7 +134,10 @@ impl HomeSettingsJob {
 
     #[must_use]
     pub fn is_write(&self) -> bool {
-        !matches!(self.call.request().action, Some(Action::Inspect(_)))
+        !matches!(
+            self.call.request().action,
+            Some(Action::Inspect(_) | Action::CheckTests(_))
+        )
     }
 
     pub fn finish(self, result: Result<Snapshot, Outcome>) {
@@ -217,7 +224,7 @@ fn prepare(
     key: &SecretKey,
 ) -> Result<Option<SecretChange>, Outcome> {
     match action {
-        Action::Inspect(_) | Action::Tests(_) => return Err(Outcome::Invalid),
+        Action::Inspect(_) | Action::Tests(_) | Action::CheckTests(_) => return Err(Outcome::Invalid),
         Action::Agents(a) => {
             if !cfg!(target_os = "linux") && config.features.restart_updated_agents != a.restart_updated {
                 return Err(Outcome::Invalid);
@@ -295,6 +302,7 @@ fn snapshot(config: &Config, vault: &NamedSecretVault, key: &SecretKey) -> Resul
         public_key,
         linux: cfg!(target_os = "linux"),
         tests: None,
+        test_results: Vec::new(),
     })
 }
 

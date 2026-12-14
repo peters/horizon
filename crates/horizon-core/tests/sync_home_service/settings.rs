@@ -77,17 +77,66 @@ impl Home {
             Err(Error::Busy)
         ));
         let mut result = None;
+        let mut checking = None;
         wait_until("settings reply", || {
             if let Some(job) = self.service.take_settings_call() {
                 let job = job.with_test_connections(&self.credentials, &self.config);
                 let reply = job.execute(&mut self.config, &self.path, &self.vault);
-                job.finish_with_test_connections(reply, &mut self.credentials, &self.config);
+                if job.is_test_check() {
+                    checking = job.begin_test_check(reply, &self.config, &self.credentials);
+                } else {
+                    job.finish_with_test_connections(reply, &mut self.credentials, &self.config);
+                }
+            }
+            if let Some(check) = checking.take() {
+                checking = check.poll(&self.config, &self.credentials);
             }
             result = pending.poll();
             result.is_some()
         });
         result.expect("reply")
     }
+}
+
+#[test]
+fn sync_home_settings_gets_both_plan_rows_only_by_explicit_request() {
+    use horizon_core::browser::remote_usage::testing::{Access, Product};
+
+    if std::env::var_os("BROWSERSTACK_USERNAME").is_some() || std::env::var_os("BROWSERSTACK_ACCESS_KEY").is_some() {
+        eprintln!("This fixture requires a clean environment.");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("private state");
+    let mut home = Home::new(&dir.path().join("home"));
+    let mut away = home.pair(&dir.path().join("away.sqlite"), DeviceRole::Full);
+    let initial = home.request(&away, None, Edit::Inspect).expect("snapshot");
+    assert!(initial.test_results.is_empty());
+    let mut old = initial.clone();
+    old.tests.as_mut().expect("version").can_check = false;
+    assert_eq!(
+        away.request_home_settings(home.session(&away), Some(&old), Edit::CheckTests)
+            .err(),
+        Some(Error::Unsupported)
+    );
+    let checked = home.request(&away, Some(&initial), Edit::CheckTests).expect("check");
+    assert_eq!(checked.revision, initial.revision);
+    let rows = horizon_core::sync::home_settings::test_results(&checked).collect::<Vec<_>>();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].product, Product::Automate);
+    assert_eq!(rows[1].product, Product::AppAutomate);
+    assert!(
+        rows.iter()
+            .all(|row| row.access == Access::NotConnected && row.capacity.is_none())
+    );
+    assert!(
+        home.request(&away, None, Edit::Inspect)
+            .expect("refresh")
+            .test_results
+            .is_empty()
+    );
+    home.credentials.clear_session();
+    assert_eq!(home.request(&away, Some(&checked), Edit::CheckTests), Err(Error::Stale));
+    assert!(away.shutdown(ms(1500)));
 }
 
 #[test]

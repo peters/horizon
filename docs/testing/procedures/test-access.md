@@ -105,6 +105,16 @@ Use the tools in the [build instructions](../../../AGENTS.md). Install
    binding removes the web grant. A new process has no temporary grants.
    Configuration contains the profile and no account values.
 
+### 6.7 TA7 — Check access on a different computer
+
+1. Run `cargo nextest run --locked -p horizon-core -p horizon-sync-protocol -- sync_home_settings`
+   with no provider variables in the test environment.
+
+   An explicit request returns rows for web and apps from the
+   paired home. An inspection returns no plan rows. Older peers, stale
+   accounts and invalid rows cannot supply a result. The ten outcomes
+   give the same next steps on either side.
+
 ## 7. Pass criteria
 
 The three clients agree for the same host. No test starts a device session.

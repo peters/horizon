@@ -1605,6 +1605,35 @@ message HomeTestConnections {
   bool apps = 3;
   bool web_configured = 4;
   bool app_environment = 5;
+  bool can_check = 6;
+}
+
+// Only product, profile and counts. No service request or response text.
+message HomeTestLoad {
+  uint64 running = 1;
+  uint64 allowed = 2;
+  uint64 queued = 3;
+}
+
+enum HomePlanError {
+  HOME_PLAN_ERROR_UNSPECIFIED = 0;
+  HOME_PLAN_ERROR_NOT_CONNECTED = 1;
+  HOME_PLAN_ERROR_CREDENTIALS_MISSING = 2;
+  HOME_PLAN_ERROR_LOCKED = 3;
+  HOME_PLAN_ERROR_STORE_UNAVAILABLE = 4;
+  HOME_PLAN_ERROR_DENIED = 5;
+  HOME_PLAN_ERROR_UNSUPPORTED = 6;
+  HOME_PLAN_ERROR_UNKNOWN = 7;
+}
+
+message HomeTestRow {
+  bool mobile = 1;
+  string profile = 2;
+  uint32 web_targets = 3;
+  oneof state {
+    HomePlanError error = 4;
+    HomeTestLoad counts = 5;
+  }
 }
 
 message HomeSettingsRequest {
@@ -1618,6 +1647,7 @@ message HomeSettingsRequest {
     HomeSecretWrite store = 7;
     string remove = 8;
     HomeTestEdit tests = 9;
+    bool check_tests = 10;
   }
 }
 
@@ -1629,6 +1659,7 @@ message HomeSettingsSnapshot {
   bytes public_key = 5;
   bool linux = 6;
   HomeTestConnections tests = 7;
+  repeated HomeTestRow test_results = 8;
 }
 
 enum HomeSettingsOutcome {

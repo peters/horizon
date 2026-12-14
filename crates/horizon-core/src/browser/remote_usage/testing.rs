@@ -91,7 +91,7 @@ pub struct Capacity {
 }
 
 impl Capacity {
-    fn access(self) -> Access {
+    pub(crate) fn access(self) -> Access {
         if self.allowed == 0 {
             Access::NoCapacity
         } else if self.running >= self.allowed || self.queued > 0 {
@@ -261,6 +261,12 @@ impl TestCheck {
         if spawn_usage_worker(task).is_ok() {
             self.pending.push((index, receiver));
         }
+    }
+
+    // Reserve time for the home settings reply. Pending products already
+    // carry Unknown and must not hide an answer from the other product.
+    pub(crate) fn ready_for_home(&mut self) -> bool {
+        self.poll() || self.started.elapsed() >= std::time::Duration::from_secs(8)
     }
 
     /// Returns true when every product answered or reached the shared time limit.
