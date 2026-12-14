@@ -902,25 +902,27 @@ the full document in each frame and has no block model.
 - The body text size comes from the view width in four whole-point automatic
   steps (15 points below 688 points, then 16, 17 and 18 points from 688, 731
   and 774 points) multiplied by the per-panel text size factor (80 % to 200 %,
-  rounded to half points), independent of canvas zoom. The text column is at
-  most 40 em of the body text size (at most 720 points at the automatic size).
+  rounded to half points), independent of canvas zoom. The text column starts
+  at up to 40 em of the body text size (720 points at the automatic size).
   Two layout modes come from one pure geometry source (`ViewColumns` in
   `conversation_view/style.rs`, which holds the results of `text_layout`,
   `column_bounds` and `wide_layout`). The panel body calculates that value one
   time for each frame, gives it to the composer and sends it to the view in
-  `ConversationViewOptions::columns`; the view uses it only when its width and
-  its text size are those of the view. Below 60.5 em (1,089 points
-  at 100 % text size) the text column sits in the center of the panel; at and
-  above 60.5 em a 14.5 em turn outline (`conversation_view/outline.rs`) sits
-  3 em to the left of the 40 em column and the combined 57.5 em group sits in
-  the center of the view. Premeasure, viewport paint, the loading row, the
+  `ConversationViewOptions::columns`. The view uses it only when the width
+  and text size agree. Below 60.5 em (1,089 points at 100 % text size), the
+  text column sits in the center of the panel. At 60.5 em a 14.5 em turn
+  outline (`conversation_view/outline.rs`) sits 3 em to its left. Half of the
+  extra width goes to the text column until it reaches 54 em (972 points at
+  the automatic size). Split the remaining space equally between the outer
+  margins. Code and tables can extend to the right margin up to 60 em.
+  Premeasure, viewport paint, the loading row, the
   composer, the status line, and the **Jump to live** pill all read their
   column x from that one source, while the why strip, the find bar, and the
-  vertical scroll bar keep the view width. Crossing the 60.5 em step changes
-  only x positions (zero prose relayout, zero height change). The outline
-  keeps the top and the bottom of each row (`row_spans`) for one galley key
-  and finds the current row and the first visible row by binary search, so a
-  steady frame does no work for the rows that are not on the screen.
+  vertical scroll bar keep the view width. At the 60.5 em threshold only the
+  x positions change. Reuse text layout when the wrap width stays the same.
+  The outline keeps the top and bottom of each row (`row_spans`) for one
+  galley key. A binary search finds the current row and the first visible
+  row. A steady frame skips rows outside the view.
   `ViewColumns::placed` puts the left edge of the outline and of the column
   of a wide view on whole physical pixels. An outline click and the jump
   from the why sheet use `BlockAlign::TopInset`: the top of the message
@@ -2255,7 +2257,7 @@ sizes a picture from its original pixel dimensions (`original_width` x
 `original_height`), using one shared rule:
 
 - **Inline conversation embed box:** preserve the exact aspect ratio inside the
-  centered reading column (at most 40 em of the body text size, 720 logical
+  reading column (at most 54 em of the body text size, 972 logical
   points at the automatic size), never upscale beyond `1` logical point per file
   pixel (at most `2` screen pixels per file pixel on a 2x display), and bound
   the box height to `[64, 420]` logical points (scaled by the text size of the

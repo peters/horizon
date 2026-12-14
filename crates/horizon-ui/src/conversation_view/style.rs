@@ -10,8 +10,11 @@ use horizon_conversation::TokenClass;
 
 use crate::theme::{self, ResolvedTheme};
 
-/// Reading column width in em of the body size.
+/// Baseline measure for automatic type sizes and the start of the wide layout.
 pub const COLUMN_EM: f32 = 40.0;
+
+/// Maximum line length for prose. Code and tables can use the wider stage.
+pub const MAX_COLUMN_EM: f32 = 54.0;
 
 /// Width of the turn outline in wide mode, in em of the body size.
 pub const OUTLINE_EM: f32 = 14.5;
@@ -28,6 +31,8 @@ pub const PROSE_CHAR_EM: f32 = 0.48;
 
 /// Horizontal scroll padding on each side, in em of the body size.
 pub const SIDE_PAD_EM: f32 = 1.5;
+
+const WIDE_THRESHOLD_EM: f32 = COLUMN_EM + OUTLINE_EM + OUTLINE_GAP_EM + 2.0 * SIDE_PAD_EM;
 
 /// Minimum automatic body text size in points.
 pub const AUTO_BODY_MIN: f32 = 15.0;
@@ -90,8 +95,11 @@ pub fn text_layout(view_width: f32, text_factor: f32) -> TextLayout {
     let body_size = (auto_body_size(view_width) * factor * 2.0).round() / 2.0;
     let zoom = body_size / DESIGN_BODY;
     let side_pad = SIDE_PAD_EM * body_size;
-    let max_column_width = COLUMN_EM * body_size;
     let finite_width = if view_width.is_finite() { view_width } else { 0.0 };
+    // Share the extra width between the column and the outer margins. At the
+    // outline threshold the wrap width stays fixed, so the text does not jump.
+    let extra = (finite_width - WIDE_THRESHOLD_EM * body_size).max(0.0);
+    let max_column_width = (COLUMN_EM * body_size + extra * 0.5).min(MAX_COLUMN_EM * body_size);
     let column_width = (finite_width - 2.0 * side_pad).max(80.0).min(max_column_width);
     TextLayout {
         body_size,
@@ -111,7 +119,7 @@ pub struct WideLayout {
     pub outline_width: f32,
     /// Distance from the left edge of the view to the reading column's left edge.
     pub column_left: f32,
-    /// Width of the reading column (`COLUMN_EM * body_size`, always).
+    /// Width shared by the transcript, the composer and the status line.
     pub column_width: f32,
     /// Widest block width; its left edge is `column_left`.
     pub stage_width: f32,
@@ -121,21 +129,16 @@ pub struct WideLayout {
 /// the `60.5` em step.
 #[must_use]
 pub fn wide_layout(view_width: f32, layout: &TextLayout) -> Option<WideLayout> {
-    if !view_width.is_finite() {
-        return None;
-    }
     let body_size = layout.body_size;
-    let avail = view_width - 2.0 * layout.side_pad;
-    let group = (OUTLINE_EM + OUTLINE_GAP_EM + COLUMN_EM) * body_size;
-    if avail < group {
+    if !view_width.is_finite() || view_width < WIDE_THRESHOLD_EM * body_size {
         return None;
     }
-    let free = avail - group;
     let outline_width = OUTLINE_EM * body_size;
-    let column_width = COLUMN_EM * body_size;
-    let outline_left = layout.side_pad + free * 0.5;
-    let column_left = outline_left + (OUTLINE_EM + OUTLINE_GAP_EM) * body_size;
-    let stage_width = (column_width + free * 0.5).min(STAGE_MAX_EM * body_size);
+    let outline_space = outline_width + OUTLINE_GAP_EM * body_size;
+    let column_width = layout.column_width;
+    let outline_left = (view_width - outline_space - column_width) * 0.5;
+    let column_left = outline_left + outline_space;
+    let stage_width = (view_width - column_left - layout.side_pad).min(STAGE_MAX_EM * body_size);
     Some(WideLayout {
         outline_left,
         outline_width,
@@ -646,13 +649,21 @@ mod tests {
             (700.0, 16.0, 640.0),
             (740.0, 17.0, 680.0),
             (936.0, 18.0, 720.0),
-            (1816.0, 18.0, 720.0),
+            (1089.0, 18.0, 720.0),
+            (1100.0, 18.0, 725.5),
+            (1450.0, 18.0, 900.5),
+            (1593.0, 18.0, 972.0),
+            (2400.0, 18.0, 972.0),
         ] {
             let layout = text_layout(width, 1.0);
             assert_eq!(layout.body_size, expected_body, "width={width}");
             assert_eq!(layout.zoom, expected_body / DESIGN_BODY, "width={width}");
             assert_eq!(layout.side_pad, SIDE_PAD_EM * expected_body, "width={width}");
-            assert_eq!(layout.max_column_width, COLUMN_EM * expected_body, "width={width}");
+            assert_eq!(
+                layout.max_column_width,
+                expected_col.max(COLUMN_EM * expected_body),
+                "width={width}"
+            );
             assert_eq!(layout.column_width, expected_col, "width={width}");
         }
 

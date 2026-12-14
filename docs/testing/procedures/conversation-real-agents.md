@@ -369,8 +369,9 @@ Applies to: Claude Code, Codex.
    window sizes `1024x700`, `1600x1000` and `2560x1440`, and drag one panel
    narrower and wider while it streams.
 
-   Result: The reading column stays centered and at most 720 points wide, live
-   resize reflows without jumping and both themes stay readable.
+   At automatic text size, check that the reading column grows to 972 points
+   and stays centered with the outline. Keep the same paragraph in view as
+   the lines wrap. Check that the text stays readable in both themes.
 
 ### 6.8 CRA-08: Restart and restore
 

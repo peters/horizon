@@ -1,6 +1,6 @@
 //! Virtualized egui renderer for [`horizon_conversation::ConversationDocument`].
 //!
-//! Renders structured conversation blocks in a centered 720 pt reading column
+//! Renders structured conversation blocks in a responsive reading column
 //! with per-block layout caching, follow-the-tail scrolling, same-frame scroll
 //! anchoring, text selection, and pure-data interaction outputs (the widget
 //! never mutates domain state).
