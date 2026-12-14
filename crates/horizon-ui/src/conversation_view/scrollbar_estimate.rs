@@ -113,6 +113,8 @@ pub(crate) struct RemoteReading {
     pub(crate) key: (HistoryViewKey, BlockId),
     /// Message at the top of the view, by content.
     pub(crate) position: ReadingPosition,
+    /// Latest full document at capture, only for a message in an older page.
+    pub(crate) older_page_full: Option<u64>,
 }
 
 /// Restore state armed when a new stream epoch replaces the document of a mirrored panel, or

@@ -1369,6 +1369,11 @@ or from tool output.
   `history_generation` monotonically. Stale page job results arriving after
   `/clear`, `release_outside`, a width reflow, or `reset` are dropped on both
   the worker and UI sides.
+- **Mirrored reading position.** A fallback can discard older pages
+  between frames. The view can use the full document generation to
+  resume the search for the top message. It requests validated pages
+  for the active stream. The saved position grants no access to files
+  and supplies no actions or text to the new document.
 - **Width reflow and restart invalidation.** A PTY column width change
   (`cols != prev_cols`) or a monotonic restart bumps `history_generation`,
   cancels in-flight page jobs, and drops loaded older pages so the view returns

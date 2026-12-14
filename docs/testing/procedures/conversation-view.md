@@ -2587,6 +2587,17 @@ board for the run before and the run after.
      Result: The view stays at the new live tail. The view requests no page
      when the home reports no more history. After 90 seconds the restore stops.
 
+  10. Repeat step 1. Minimize the away window. Have the test program
+      show a permission prompt, then remove it without input. Open the
+      window again. Keep the same home and session. Check the message
+      at the top and its position. Repeat with the prompt visible.
+      Print one more turn and check again. Scroll up to another message.
+
+      The same part of the recorded message must return and stay in
+      place until you scroll. Use the tests in
+      `conversation_paging_matrix_tests::restart::fallback` for zero,
+      one and ten frames with the prompt and for a scroll on return.
+
   Run `cargo nextest run -p horizon-core -- sync_history_` for two cases
   that depend on the order of the messages. An empty reply to a request
   made before the tail moved must leave the new history available. A

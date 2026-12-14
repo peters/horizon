@@ -1349,6 +1349,11 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   request per panel still applies. The view keeps the fingerprints of the message
   and its predecessor in memory, including on the frame that completes a
   restore. It never sends them to the home or writes them to a file.
+  A fallback between frames can remove the page that held the message.
+  In the same epoch, a fresh full document must have at least the saved
+  revision and still report earlier history for this search to start.
+  The view uses the receiver's full generation only to detect a change.
+  It restores no permissions, prompts or files from a previous document.
   If the message never arrives, the view stays at the live tail.
 - **Hole rule.** The receiver records the line where the loaded older pages
   end. This line is the `before_line` of the first page, limited to the first
