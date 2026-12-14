@@ -1,4 +1,6 @@
 //! Provider-wide capacity snapshots. Informational only: allocation is authoritative.
+pub mod testing;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
@@ -35,6 +37,21 @@ impl Drop for UsageWorkerPermit<'_> {
 
 pub use browserctl_core::provider_usage::{ProviderUsage, UsageError};
 use browserctl_core::provider_usage::{UsageAdapter, fetch_usage};
+
+fn spawn_usage_worker(task: impl FnOnce() + Send + 'static) -> Result<(), UsageError> {
+    let permit = UsageWorkerPermit::acquire(&USAGE_WORKERS).ok_or(UsageError::Unavailable)?;
+    // Native credential reads may outlive the caller's deadline. Retain the permit
+    // until the worker exits, without holding the allocation store lock.
+    let run = move || {
+        let _permit = permit;
+        task();
+    };
+    std::thread::Builder::new()
+        .name("remote-usage".into())
+        .spawn(run)
+        .map(|_| ())
+        .map_err(|_| UsageError::Unavailable)
+}
 
 /// One configured provider's last successful snapshot and bounded refresh worker.
 #[derive(Default)]
@@ -82,19 +99,12 @@ impl ProviderUsageMonitor {
                 return;
             }
         };
-        let Some(permit) = UsageWorkerPermit::acquire(&USAGE_WORKERS) else {
-            self.error = Some(UsageError::Unavailable);
-            return;
-        };
         let (sender, receiver) = channel();
-        match std::thread::Builder::new().name("remote-usage".into()).spawn(move || {
-            // Native credential reads may outlive the consumer's deadline. Keep
-            // their permit until the worker exits, without holding allocation locks.
-            let _permit = permit;
+        match spawn_usage_worker(move || {
             let _ = sender.send(prepared.fetch(adapter).map(|usage| (usage, Instant::now())));
         }) {
-            Ok(_) => self.pending = Some(receiver),
-            Err(_) => self.error = Some(UsageError::Unavailable),
+            Ok(()) => self.pending = Some(receiver),
+            Err(error) => self.error = Some(error),
         }
     }
 
@@ -181,12 +191,11 @@ impl PreparedUsage {
     }
 
     pub(super) fn authorization(mut self) -> Result<ProviderAuthorization, UsageError> {
-        let keychain = self
-            .keychain
-            .take()
-            .map(|open| open())
-            .transpose()
-            .map_err(|_| UsageError::Credentials)?;
+        self.resolve().map_err(|_| UsageError::Credentials)
+    }
+
+    fn resolve(&mut self) -> Result<ProviderAuthorization, RemoteCredentialError> {
+        let keychain = self.keychain.take().map(|open| open()).transpose()?;
         resolve_authorization(
             &self.profile,
             &CredentialStores {
@@ -195,8 +204,8 @@ impl PreparedUsage {
                 os_keychain: keychain.as_deref().map(|store| -> &dyn RemoteCredentialStore { store }),
             },
         )
-        .map_err(|_| UsageError::Credentials)?
-        .ok_or(UsageError::Credentials)
+        .map_err(|failure| failure.error)?
+        .ok_or(RemoteCredentialError::Missing)
     }
 
     fn fetch(self, adapter: UsageAdapter) -> Result<ProviderUsage, UsageError> {

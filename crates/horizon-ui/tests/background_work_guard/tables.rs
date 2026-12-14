@@ -328,10 +328,10 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
     (
         "crates/horizon-core/src/browser/remote_usage.rs",
-        "impl ProviderUsageMonitor / fn update",
+        "fn spawn_usage_worker",
         2,
         SpawnClass::Ticketed,
-        "remote browser provider usage worker (PR 3)",
+        "bounded provider usage worker shared by web and app capacity checks",
     ),
     (
         "crates/horizon-core/src/config/sync/identity.rs",

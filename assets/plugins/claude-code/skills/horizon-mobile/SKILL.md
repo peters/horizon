@@ -15,6 +15,16 @@ screen. The tool `scripts/mobile_session.py` of this skill folder speaks the
 WebDriver protocol of the device cloud, so one command of your own shell is one
 step of the test.
 
+## Check the test account
+
+Use Automate for websites and App Automate for a native app. The two
+products can have different accounts and different queues. A web profile
+does not authorize an app test. Capacity is a sample. It cannot reserve a
+slot or prove that the selected device is available. If access is missing,
+ask the owner to connect the account on the computer that runs the test.
+Do not ask for a key in the conversation. Get approval for the build,
+environment, upload and paid run before starting them.
+
 ## The model
 
 - One call of the tool does one thing and prints one JSON object. Look at it,
