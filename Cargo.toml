@@ -61,6 +61,7 @@ castctl-airplay = { git = "https://github.com/peters/castctl.git", rev = "cbda00
 bytemuck = { version = "1.25.2", features = ["extern_crate_alloc", "must_cast"] }
 thiserror = "2.0.20"
 tracing = "0.1.44"
+hayro = "0.10.0"
 png = "0.18.1"
 base64 = "0.23.1"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

@@ -30,6 +30,8 @@ rmcp.workspace = true
 schemars.workspace = true
 horizon-conversation.workspace = true
 horizon-core.workspace = true
+hayro.workspace = true
+rustix.workspace = true
 zeroize.workspace = true
 eframe.workspace = true
 # `bytemuck` lets VNC pixels become a texture image without a copy.
@@ -70,3 +72,4 @@ castctl-airplay.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = "0.25"
+memory-stats = "1.2.0"

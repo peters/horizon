@@ -277,9 +277,9 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 81;
-pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 145;
-pub(crate) const G2_TICKETED_EXPECTED_LEN: usize = 28;
+pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 82;
+pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 146;
+pub(crate) const G2_TICKETED_EXPECTED_LEN: usize = 29;
 
 /// Raw thread starts in all other workspace files:
 /// `(file, site, hits, class, reason)`.
@@ -850,6 +850,13 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
         2,
         SpawnClass::NotWindow,
         "native window drag-drop file transfer pool",
+    ),
+    (
+        "crates/horizon-ui/src/pdf_page.rs",
+        "impl Renderer / fn request",
+        1,
+        SpawnClass::Ticketed,
+        "current-thread runtime for PDF pipes and cancellation within a Sync work ticket",
     ),
 ];
 

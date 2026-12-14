@@ -26,6 +26,7 @@ mod mono_text;
 mod native_app;
 mod panel_zoom;
 mod pasted_path_check;
+mod pdf_page;
 mod plugin_install;
 mod primary_selection;
 mod remote_hosts_overlay;
@@ -53,12 +54,17 @@ use horizon_core::{
 use tracing_subscriber::fmt::format::FmtSpan;
 
 fn main() -> eframe::Result {
+    pdf_page::run_if_requested();
     // The agent work hook writes only to HORIZON_WORK_ROOT and must keep its
     // own exit codes, which steer the agent's turn.
     if agent_work_hook::run_if_requested() {
         return Ok(());
     }
     run_panel_holder_if_requested();
+    run_horizon()
+}
+
+fn run_horizon() -> eframe::Result {
     let mut checkpoint = std::time::Instant::now();
     init_tracing();
     // Every mode below opens files: a terminal its PTY, a browser host link the
