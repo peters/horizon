@@ -66,6 +66,8 @@ Linux machine with Xvfb. Use synthetic files only.
    import os, struct, sys, zlib
    path, width, height, noise = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4] == "noise"
    row = lambda y: os.urandom(3 * width) if noise else bytes((40, 60 + y % 160, 200)) * width
+   if sys.argv[4] == "grid":
+       row = lambda y: bytes(v for x in range(width) for v in (50 + x % 160, 60 + y % 160, 200))
    rows = b"".join(b"\0" + row(y) for y in range(height))
    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
    head = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
@@ -74,6 +76,7 @@ Linux machine with Xvfb. Use synthetic files only.
    PY
    }
    picture "$T/home-user/pictures/chart.png" 320 200 plain
+   picture "$T/home-user/pictures/tall.png" 742 1210 grid
    picture "$T/home-user/pictures/photo.png" 3000 2000 noise
    printf '\211PNG\r\n\032\nnot a picture' > "$T/home-user/pictures/broken.png"
    mkdir "$T/home-user/pictures/a-long-folder-name-for-a-path-that-does-not-fit-on-one-row-of-the-panel"
@@ -86,8 +89,9 @@ Linux machine with Xvfb. Use synthetic files only.
    chmod +x "$T/bin/xdg-open" "$T/bin/open"
    ```
 
-   Result: The folder `$T/home-user/pictures` holds five files and one
+   Result: The folder `$T/home-user/pictures` holds six files and one
    folder with a long name. `chart.png` is a picture of 320 × 200 pixels,
+   `tall.png` measures 742 × 1210 pixels,
    `photo.png` is a picture of 3000 × 2000 pixels and approximately 18 MB,
    and `broken.png` has the first bytes of a PNG file but no picture. The
    stand-in opener writes each path that it gets to `$T/opened.log`.
@@ -149,10 +153,10 @@ Linux machine with Xvfb. Use synthetic files only.
    push Enter:
 
    ```sh
-   clear; printf '~/pictures/%s\n' chart.png photo.png report.pdf broken.png notes.txt; echo '~/.ssh/hidden.png' /tmp/absent.png file:///tmp/chart.png
+   clear; printf '~/pictures/%s\n' chart.png photo.png report.pdf broken.png notes.txt tall.png; echo '~/.ssh/hidden.png' /tmp/absent.png file:///tmp/chart.png
    ```
 
-   Result: The panel shows five paths that start with `~/pictures/`, one
+   Result: The panel shows six paths that start with `~/pictures/`, one
    path on each line. The last line shows the path of `hidden.png`, the path
    `/tmp/absent.png`, which names no file, and one `file://` link. No path
    continues on a second line.
@@ -177,7 +181,7 @@ Linux machine with Xvfb. Use synthetic files only.
    **Copy the home path**. The last line says that the copy is temporary.
    `$T/opened.log` does not exist: Horizon started no program.
 
-3. Turn the mouse wheel up above the picture. Drag the picture. Then
+3. Zoom in with the wheel until the picture exceeds the body. Drag it. Then
    double-click the picture.
 
    Result: The picture becomes larger and the text shows a percentage
@@ -227,11 +231,9 @@ Linux machine with Xvfb. Use synthetic files only.
    Result: The window opens with the line `Getting the file from the home…`.
    The body can show a progress bar and a percentage of the file. Then the
    header line shows `PNG picture · 3000 × 2000 ·` and the body shows the
-   picture with a percentage below 100. The window becomes larger than the
-   window of step 2. It is at the centre of the Horizon window and its height
-   is approximately 90 % of the height of the Horizon window. The picture
-   fills the body from the top to the bottom, with a small space at the two
-   edges.
+   picture with a percentage below 100 on a 1360 × 920 screen.
+   The preview stays at the centre. It has the same size as in step 2.
+   The whole picture fits in the body with a small space at the edges.
 
 10. Make the Horizon window smaller with the window manager, then make it
     larger again.
@@ -386,9 +388,36 @@ Linux machine with Xvfb. Use synthetic files only.
    shows the refusal, closing it clears the local busy state at once, and
    typing in the panel stays responsive.
 
+<a id="fopen-06"></a>
+### 6.6 FOPEN-06 — Resize and move a picture
+
+1. Use a mirror with **Full access** and panel files on. Set the Horizon
+   window to 1360 × 920 points. Run `echo '~/pictures/tall.png'` in the
+   terminal. Hold Ctrl and click that path in the mirror. Check **Fit**.
+
+   Result: The preview measures 1224 × 828 points, with a tolerance of
+   two points for rounding. The whole picture has the proportions
+   742 to 1210. It has space on the left and right.
+
+2. Zoom in until both dimensions of the picture exceed the body.
+   Drag to each corner. Try a pinch and a two-finger scroll on a
+   trackpad if the system supplies these events.
+
+   Result: The picture follows the drag and scroll. A zoom keeps the
+   point under the pointer in place until an edge limits movement.
+   A drag stops at each edge. The board keeps its position and scale.
+
+3. Resize the window to a portrait shape and back. Double-click the
+   picture. Resize again, then leave the pointer still.
+
+   Result: The preview stays at the centre, with a margin of 5 % on
+   each side of the window. A manual zoom keeps the same scale while
+   the picture still exceeds the body. **Fit** shows the whole picture.
+   The preview stops moving. Esc closes it.
+
 ## 7. Pass criteria
 
-- FOPEN-01 to FOPEN-05 give the results above.
+- FOPEN-01 to FOPEN-06 give the results above.
 - `cargo nextest run -p horizon-terminal -p horizon-core -p horizon-ui -- sync_fetch_handle sync_file_open sync_file_preview picture_preview sync_mirror_click full_rows_join wrapped_path sync_output_search submit_open_runs_off_session_thread sync_dropped_fetch_handle sync_panel_file_scans_long_scrollback_off_session_thread`
   passes, including the sliced-scan equivalence and boundary tests
   `sync_output_search_refuses_suffix_at_long_soft_wrap_slice_cut`,

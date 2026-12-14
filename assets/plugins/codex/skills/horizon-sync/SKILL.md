@@ -1040,6 +1040,13 @@ On an away desktop, drop an image or a PDF on a mirrored terminal or agent panel
 
 On an away desktop, hold Ctrl (Cmd on macOS) and click a file path in a mirrored terminal or agent panel to open a preview of the file. Horizon gets the file from the home and shows a picture in a window; for a PDF the window shows a card without a preview. The buttons of the window save a copy to the Downloads folder, open the file with the program of the away desktop for that type, and copy the home path. The home sends a file only when panel files are on, the device has Full access, the panel shows the full path (absolute or with `~/`; a long path that an agent wrapped on 2 to 8 rows of its text also counts), the file is a PNG, JPEG, GIF, WebP or PDF of up to 20 MiB, and the file is in the home folder of the user or in the temporary folder. The home sends a file in a hidden folder, for example `~/.config/app` or the folder of a coding agent such as `~/.claude`, and an upload of the same panel. It refuses the folders of keys and passwords (for example `~/.ssh`), cloud accounts (for example `~/.aws`), browser and mail profiles, the state of Horizon and the trash, and the uploads of a different panel. The window shows the progress, or the cause when the home sends no file.
 
+The picture preview takes 90 % of the width and height of the current
+Horizon window. The picture keeps its proportions. Turn the mouse wheel
+or pinch to zoom at the pointer. Drag or use two fingers on a trackpad
+to pan. Use Ctrl or Cmd with a trackpad scroll to zoom. Double-click
+to fit the picture again. These controls also work on a picture tile
+that you open in the composer.
+
 ## Agent models
 
 A home publishes the models of Claude Code, Codex and Agy to its away devices. It reads them with `codex debug models` and `agy models`. For Claude Code it reads the model list that Claude Code keeps for its own picker, the newest `cache/model-catalog/*-cc.json` under `CLAUDE_CONFIG_DIR` or `~/.claude`: full IDs such as `claude-opus-4-6`, names with the version, descriptions, the main and the further models, tags, and the levels with their names. Without that file it publishes a fixed list of `opus`, `fable`, `sonnet` and `haiku` when `claude --version` works. The home reads the lists at start and every six hours, and the Claude Code file again within a minute after Claude Code writes a new one. If an away device shows only the four fixed Claude Code names, start Claude Code once on the home so that it writes its list. If an away device shows no models for an agent, run that command on the home in a shell: the home uses the same `PATH` as an agent panel. The hub keeps the catalogs in the `agent_models` table of `~/.horizon/sync-home.sqlite`.

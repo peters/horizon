@@ -17,6 +17,7 @@ use crate::app::HorizonApp;
 use crate::app::sync::file_upload::tests::{mirror_agent_panel, notice, stub_subscriber};
 use crate::app::test_support::test_app;
 use crate::screenshot::PrivatePngStore;
+use crate::test_egui::DiscardTextures;
 
 const HOME_IMAGE: &str = "/home/user/project/chart.png";
 const SCREEN: Vec2 = Vec2::new(1_280.0, 820.0);
@@ -427,60 +428,169 @@ fn window_rect(ctx: &Context) -> Rect {
 }
 
 #[test]
-fn sync_file_preview_window_follows_the_size_of_the_picture_and_stays_on_the_screen() {
+fn sync_file_preview_keeps_the_host_shape_on_the_first_frame_of_each_resize() {
     let (_tmp, mut app) = test_app();
     let ctx = Context::default();
-    let near = |left: Vec2, right: Vec2| (left - right).length() < 1.0;
-
-    // A small picture shows at two pixels for each pixel of the file in a window of the least size.
-    open_ready_preview(&mut app, PanelId(1), fetched(HOME_IMAGE, "image/png", png(64, 32)));
-    let texts = draw(&mut app, &ctx);
-    assert!(shows(&texts, "Fit · 200 %"), "{texts:?}");
-    let small = window_rect(&ctx);
-    assert!(near(small.size(), Vec2::new(762.0, 340.0 + CHROME_HEIGHT)), "{small:?}");
-
-    // A larger picture makes the window larger, and the window is at the centre in its first frame.
-    open_ready_preview(&mut app, PanelId(1), fetched(HOME_IMAGE, "image/png", png(1_000, 625)));
-    let mut out = ctx.run_ui(screen(SCREEN), |ui| app.render_home_file_preview(ui.ctx()));
-    out.textures_delta.clear();
-    let large = window_rect(&ctx);
-    // The body is 90 % of the screen height without the chrome, and the picture fills it less the padding.
-    let body_height = SCREEN.y * 0.9 - CHROME_HEIGHT;
-    let picture_width = 1_000.0 * (body_height - 40.0) / 625.0;
-    assert!(
-        near(
-            large.size(),
-            Vec2::new(picture_width + 42.0, body_height + CHROME_HEIGHT)
-        ),
-        "{large:?}"
-    );
-    assert!(near(large.center().to_vec2(), SCREEN / 2.0), "{large:?}");
-    let texts = draw(&mut app, &ctx);
-    assert!(shows(&texts, "Fit · 85 %"), "{texts:?}");
-
-    // On a large screen the same picture shows at two pixels for each pixel of the file.
-    let five_k = Vec2::new(5_120.0, 2_880.0);
-    for _ in 0..2 {
-        let mut out = ctx.run_ui(screen(five_k), |ui| app.render_home_file_preview(ui.ctx()));
-        out.textures_delta.clear();
+    for [width, height] in [[64, 32], [742, 1210], [1000, 625], [2400, 1600]] {
+        open_ready_preview(
+            &mut app,
+            PanelId(1),
+            fetched(HOME_IMAGE, "image/png", png(width, height)),
+        );
+        draw(&mut app, &ctx);
+        for size in [
+            Vec2::new(5120.0, 2880.0),
+            Vec2::new(800.0, 1280.0),
+            Vec2::new(800.0, 600.0),
+            Vec2::new(500.0, 420.0),
+            SCREEN,
+        ] {
+            let frame = ctx
+                .run_ui(screen(size), |ui| app.render_home_file_preview(ui.ctx()))
+                .discard_textures();
+            let window = window_rect(&ctx);
+            assert!((window.size() - size * 0.9).length() < 1.0, "{size:?} {window:?}");
+            assert!(
+                (window.center().to_vec2() - size / 2.0).length() < 1.0,
+                "{size:?} {window:?}"
+            );
+            assert_eq!(frame.platform_output.num_completed_passes, 1);
+            let image = frame
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => {
+                        Some(s.shape.visual_bounding_rect())
+                    }
+                    _ => None,
+                })
+                .expect("picture");
+            assert!(window.contains_rect(image), "{window:?} {image:?}");
+            assert!(image.height() <= window.height() - CHROME_HEIGHT - 39.0);
+            let aspect = f64::from(width) / f64::from(height);
+            assert!((f64::from(image.aspect_ratio()) - aspect).abs() < 0.001, "{image:?}");
+        }
     }
-    let window = window_rect(&ctx);
-    assert!(
-        near(window.size(), Vec2::new(2_042.0, 1_290.0 + CHROME_HEIGHT)),
-        "{window:?}"
-    );
-    assert!(near(window.center().to_vec2(), five_k / 2.0), "{window:?}");
+}
 
-    // A very large picture stays inside the screen.
-    open_ready_preview(
-        &mut app,
-        PanelId(1),
-        fetched(HOME_IMAGE, "image/png", png(2_400, 1_600)),
-    );
+#[test]
+fn sync_file_preview_reuses_the_texture_through_zoom_pan_and_reset_and_idles() {
+    use egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, TouchPhase, pos2, vec2};
+
+    let (_tmp, mut app) = test_app();
+    let ctx = Context::default();
+    open_ready_preview(&mut app, PanelId(1), fetched(HOME_IMAGE, "image/png", png(1000, 625)));
+    app.sync.file_opens.preview.as_mut().expect("preview").opened -= Duration::from_secs(2);
     draw(&mut app, &ctx);
-    let window = window_rect(&ctx);
+    let Some(PreviewState::Ready(ready)) = state(&app) else {
+        panic!("ready")
+    };
+    let texture = ready.texture.as_ref().expect("texture").id();
+    let mut frame = picture_frames(&ctx, &mut app, texture);
+    let pointer = pos2(720.0, 445.0);
+    let (fit, _) = frame(vec![Event::PointerMoved(pointer)]);
+    let (zoomed, _) = frame(vec![Event::Zoom(2.0)]);
+    let near = |a: Pos2, b: Pos2| (a - b).length() < 0.01;
     assert!(
-        Rect::from_min_size(Pos2::ZERO, SCREEN).contains_rect(window),
-        "{window:?}"
+        near(zoomed.min, pointer + 2.0 * (fit.min - pointer)),
+        "{fit:?} {zoomed:?}"
     );
+    let pan = vec2(15.25, -5.75);
+    let wheel = |source, unit, delta| Event::MouseWheel {
+        unit,
+        source,
+        delta,
+        modifiers: Modifiers::NONE,
+        phase: TouchPhase::Move,
+    };
+    let (panned, _) = frame(vec![wheel(MouseWheelSource::Trackpad, MouseWheelUnit::Point, pan)]);
+    assert!(near(panned.min, zoomed.min + pan));
+    let (inertia, _) = frame(vec![wheel(MouseWheelSource::Momentum, MouseWheelUnit::Point, pan)]);
+    assert!(near(inertia.min, panned.min + pan));
+    let (modified, _) = frame(vec![Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        source: MouseWheelSource::Trackpad,
+        delta: vec2(0.0, 40.0),
+        modifiers: Modifiers::CTRL,
+        phase: TouchPhase::Move,
+    }]);
+    assert!(modified.width() > inertia.width());
+    let click = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let end = pointer + pan;
+    frame(vec![click(pointer, true)]);
+    let tiny = vec2(1.0, -0.5);
+    let (first_pixel, _) = frame(vec![Event::PointerMoved(pointer + tiny)]);
+    assert!(near(first_pixel.min, modified.min + tiny));
+    let (dragged, _) = frame(vec![Event::PointerMoved(end)]);
+    assert!(near(dragged.min, modified.min + pan));
+    frame(vec![click(end, false)]);
+    for _ in 0..2 {
+        frame(vec![click(end, true)]);
+        frame(vec![click(end, false)]);
+    }
+    assert!(near(frame(vec![]).0.min, fit.min));
+    let (first, _) = frame(vec![wheel(
+        MouseWheelSource::Wheel,
+        MouseWheelUnit::Line,
+        vec2(0.0, 1.0),
+    )]);
+    assert!(first.width() > fit.width());
+    let mut previous = first;
+    for _ in 0..40 {
+        let (next, _) = frame(vec![]);
+        assert!(next.width() >= previous.width() - 0.01);
+        previous = next;
+    }
+    assert!(previous.width() > first.width());
+    assert!(frame(vec![]).1 > Duration::from_secs(1));
+
+    ctx.all_styles_mut(|style| style.animation_time = 0.0);
+    let (immediate, _) = frame(vec![wheel(
+        MouseWheelSource::Unknown,
+        MouseWheelUnit::Line,
+        vec2(0.0, 1.0),
+    )]);
+    assert!(immediate.width() > previous.width());
+    assert!(near(immediate.min, frame(vec![]).0.min));
+}
+
+fn picture_frames<'a>(
+    ctx: &'a Context,
+    app: &'a mut HorizonApp,
+    texture: egui::TextureId,
+) -> impl FnMut(Vec<egui::Event>) -> (Rect, Duration) + 'a {
+    let mut time = 0.0;
+    move |events| {
+        time += 1.0 / 60.0;
+        let mut out = ctx.run_ui(
+            RawInput {
+                events,
+                time: Some(time),
+                ..screen(SCREEN)
+            },
+            |ui| app.render_home_file_preview(ui.ctx()),
+        );
+        assert!(out.textures_delta.set.iter().all(|(id, _)| *id != texture));
+        assert!(!out.textures_delta.free.contains(&texture));
+        out.textures_delta.clear();
+        let image = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Mesh(m) if m.texture_id == texture => Some(m),
+                _ => None,
+            })
+            .expect("same texture");
+        assert_eq!(image.vertices.len(), 4);
+        let first = &image.vertices[0];
+        let last = &image.vertices[3];
+        let full = (last.pos - first.pos) / (last.uv - first.uv);
+        let rect = Rect::from_min_size(first.pos - first.uv.to_vec2() * full, full);
+        (rect, out.viewport_output[&ViewportId::ROOT].repaint_delay)
+    }
 }

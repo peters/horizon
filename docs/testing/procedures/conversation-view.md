@@ -1209,7 +1209,10 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   decoded thumbnail in the fixed 56 by 56 point tile with no layout shift, the
   PDF tile shows `PDF`, and the two refused files show an inline message. Click
   a picture tile outside its remove button. Result: the picture preview modal
-  opens with the full picture. Press `Esc` and then repeat with a click outside
+  shows the whole picture. Resize the window, zoom in, drag the picture
+  and double-click it. Result: the picture keeps its proportions and returns
+  to **Fit** as in [FOPEN-06](sync-mirror-file-open.md#fopen-06).
+  Press `Esc` and then repeat with a click outside
   the modal. Result: the preview closes and focus returns to the composer field
   with the draft and tiles unchanged. Click the remove button on one tile.
   Result: the tile is removed and the preview does not open. If a mount that

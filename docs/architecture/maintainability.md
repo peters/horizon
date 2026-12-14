@@ -605,8 +605,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     `sync/file_upload.rs` (its card, panel head tool and drop hint are paint
     only, in `sync/file_upload/card.rs`), the away-side fetch and preview of a
     home file that the person clicks in a mirrored panel in `sync/file_open.rs`
-    (the window in `file_open/window.rs`, the save to the Downloads folder in
-    `file_open/save.rs`; the picture decode is `horizon_core::picture`), home-side
+    (the window in `file_open/window.rs`, its dimensions in `file_open/window/size.rs`,
+    pan and zoom in `file_open/window/view.rs`, the save to Downloads in
+    `file_open/save.rs` and the picture decoder in `horizon_core::picture`), home-side
     inbound board action execution and away-side dispatch in `sync/actions/`
     (`mod.rs`, `board.rs` for remote workspace and panel create/rename/move/close
     actions, `machines.rs` for non-secret home machine publishing and remote

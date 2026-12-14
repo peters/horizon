@@ -1,19 +1,22 @@
 //! The preview window of a home file: a modal window over the board with the picture or a document card, the
 //! progress of the fetch or the cause of a refusal, and the buttons to save, open and copy.
 //!
-//! The window repaints on its own only while the fetch runs. An open preview at rest costs no frame.
+//! After a fetch, the preview repaints only for input and the short tail of a wheel gesture.
 
 mod size;
+mod view;
 
 use std::path::Path;
 use std::time::Duration;
 
 use egui::{
-    Align, Align2, Button, Color32, Context, CornerRadius, FontId, Frame, Id, Label, Layout, Margin, Modal, Order,
-    Pos2, Rect, Response, RichText, Role, Sense, Stroke, StrokeKind, TextureOptions, Ui, UiBuilder, Vec2, WidgetInfo,
+    Align, Align2, Area, Button, Color32, Context, CornerRadius, FontId, Frame, Id, Label, Layout, Margin, Modal,
+    Order, Pos2, Rect, Response, RichText, Role, Sense, Stroke, StrokeKind, TextureOptions, Ui, UiBuilder, Vec2,
+    WidgetInfo,
 };
 
-use self::size::{BODY_PADDING, WindowSize};
+use self::size::BODY_PADDING;
+pub(super) use self::view::PictureView;
 use super::{Failure, FileKind, Preview, PreviewOrigin, PreviewState, ReadyFile};
 use crate::theme::{self, ResolvedTheme};
 
@@ -33,10 +36,6 @@ const SHEEN_WIDTH: f32 = 160.0;
 const SHEEN_SECONDS: f64 = 1.1;
 const LOADING_FRAME: Duration = Duration::from_millis(32);
 const FADE_SECONDS: f32 = 0.15;
-/// The picture shows at most this many screen points for one pixel of the file.
-const MAX_SCALE: f32 = 8.0;
-const WHEEL_ZOOM: f32 = 0.002;
-
 const REFUSED_RULES: [&str; 3] = [
     "this panel showed the full path",
     "the file is a picture or a PDF, 20 MB or smaller",
@@ -53,22 +52,6 @@ pub(super) enum Action {
     Open,
     ShowFolder,
     Copy,
-}
-
-/// How the person looks at the picture: the zoom above the fitted size and the pan from the centre.
-#[derive(Clone, Copy)]
-pub(super) struct PictureView {
-    zoom: f32,
-    pan: Vec2,
-}
-
-impl Default for PictureView {
-    fn default() -> Self {
-        Self {
-            zoom: 1.0,
-            pan: Vec2::ZERO,
-        }
-    }
 }
 
 pub(super) fn show(ctx: &Context, preview: &mut Preview) -> Option<Action> {
@@ -90,7 +73,13 @@ pub(super) fn show(ctx: &Context, preview: &mut Preview) -> Option<Action> {
         reason = "the product is in 0..=158"
     )]
     let backdrop = Color32::from_black_alpha((backdrop * fade) as u8);
-    let WindowSize { width, body_height } = window_size(ctx, preview);
+    let media = match &preview.state {
+        PreviewState::Ready(ready) => ready.picture_size.is_some(),
+        PreviewState::Failed(_) => false,
+        _ => true,
+    };
+    let bounds = size::window_rect(ctx.content_rect(), media);
+    let body_height = (bounds.height() - CHROME_HEIGHT).max(1.0);
     let frame = Frame::new()
         .fill(theme::BG_ELEVATED())
         .stroke(Stroke::new(1.0, theme::BORDER_STRONG()))
@@ -99,13 +88,21 @@ pub(super) fn show(ctx: &Context, preview: &mut Preview) -> Option<Action> {
     let mut action = None;
     // The workspace toolbars and the sidebar menus draw in the tooltip order, so the window goes above them.
     let id = Id::unique(WINDOW_ID);
-    let shown_size = ctx.memory(|memory| memory.area_rect(id)).map(|rect| rect.size());
+    // Position the top left from the current host rectangle. A centre anchor uses the last frame's
+    // size and requires a second layout of the entire board during every resize.
+    let area = Area::new(id)
+        .kind(egui::UiKind::Modal)
+        .sense(Sense::hover())
+        .order(Order::Debug)
+        .fixed_pos(bounds.min)
+        .default_size(bounds.size())
+        .constrain(false);
     let modal = Modal::new(id)
-        .area(Modal::default_area(id).order(Order::Debug))
+        .area(area)
         .backdrop_color(backdrop)
         .frame(frame)
         .show(ctx, |ui| {
-            ui.set_width(width);
+            ui.set_width((bounds.width() - 2.0).max(1.0));
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             header(ui, preview, &mut action);
             rule(ui);
@@ -113,26 +110,10 @@ pub(super) fn show(ctx: &Context, preview: &mut Preview) -> Option<Action> {
             rule(ui);
             footer(ui, preview, &mut action);
         });
-    // The window keeps its place from the size of the last frame, so a new size draws it off the centre once.
-    let size = modal.response.rect.size();
-    if shown_size.is_some_and(|shown| (shown - size).length() > 0.5) {
-        ctx.request_discard("the preview window changed its size");
-        ctx.request_repaint();
-    }
     if modal.should_close() {
         action = Some(Action::Close);
     }
     action
-}
-
-/// The size of the window for the picture of the preview, or for its other states.
-fn window_size(ctx: &Context, preview: &Preview) -> WindowSize {
-    let picture = match &preview.state {
-        PreviewState::Ready(ready) => ready.picture_size.map(picture_points),
-        _ => None,
-    };
-    let max_fit = size::max_fit(ctx.pixels_per_point());
-    size::window_size(ctx.content_rect().size(), CHROME_HEIGHT, picture, max_fit)
 }
 
 #[expect(clippy::cast_precision_loss, reason = "a picture side is at most 16384 pixels")]
@@ -289,8 +270,8 @@ fn body(ui: &mut Ui, preview: &mut Preview, height: f32) {
                         .load_texture("home-file-preview", image, TextureOptions::LINEAR),
                 );
             }
-            if ready.texture.is_some() {
-                picture(ui, rect, &response, ready);
+            if let (Some(texture), Some(file)) = (&ready.texture, ready.picture_size) {
+                ready.view.show(ui, rect, &response, texture.id(), picture_points(file));
             } else {
                 document_card(ui, rect, ready.kind);
             }
@@ -329,41 +310,6 @@ fn loading(ui: &Ui, body: Rect, part: f32) {
         theme::FG_SOFT(),
     );
     ui.ctx().request_repaint_after(LOADING_FRAME);
-}
-
-/// The picture, fitted in the body. The wheel or a pinch zooms, a drag pans and a double click fits it again.
-fn picture(ui: &Ui, body: Rect, response: &Response, ready: &mut ReadyFile) {
-    let (Some(texture), Some(file)) = (&ready.texture, ready.picture_size.map(picture_points)) else {
-        return;
-    };
-    response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "The picture from the home"));
-    let fit = size::fit(body.size(), file, size::max_fit(ui.ctx().pixels_per_point()));
-    let max_zoom = (MAX_SCALE / fit).max(1.0);
-    let view = &mut ready.view;
-    if response.double_clicked() {
-        *view = PictureView::default();
-    }
-    if response.hovered() {
-        let (scroll, pinch) = ui.input(|input| (input.smooth_scroll_delta.y, input.zoom_delta()));
-        view.zoom = (view.zoom * pinch * (scroll * WHEEL_ZOOM).exp()).clamp(1.0, max_zoom);
-    }
-    view.pan += response.drag_delta();
-    let shown = file * fit * view.zoom;
-    let slack = ((shown - body.size()) * 0.5).max(Vec2::ZERO);
-    view.pan = view.pan.clamp(-slack, slack);
-    let rect = Rect::from_center_size(body.center() + view.pan, shown);
-    let painter = ui.painter().with_clip_rect(body);
-    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-    painter.image(texture.id(), rect, uv, Color32::WHITE);
-    painter.rect_stroke(rect, 0.0, Stroke::new(1.0, theme::BORDER_SUBTLE()), StrokeKind::Outside);
-    let percent = fit * view.zoom * 100.0;
-    #[expect(clippy::float_cmp, reason = "the zoom is clamped to exactly 1.0 at the fitted size")]
-    let text = if view.zoom == 1.0 {
-        format!("Fit · {percent:.0} %")
-    } else {
-        format!("{percent:.0} %")
-    };
-    chip(ui, body, text);
 }
 
 fn chip(ui: &Ui, body: Rect, text: String) {
@@ -474,17 +420,26 @@ fn footer(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
     };
     Frame::new().inner_margin(Margin::symmetric(16, EDGE)).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
+            let compact = ui.available_width() < 610.0;
+            ui.spacing_mut().item_spacing.x = if compact { 4.0 } else { 10.0 };
             ui.set_min_height(BUTTON_HEIGHT);
             if let Some(ready) = ready {
                 let idle = ready.pending.is_none();
                 if preview.origin == PreviewOrigin::HomeFile {
                     let saved = ready.saved.is_some();
-                    let save = if saved { "Saved" } else { "Save to Downloads" };
+                    let save = if saved {
+                        "Saved"
+                    } else if compact {
+                        "Save"
+                    } else {
+                        "Save to Downloads"
+                    };
                     if ui.add_enabled(idle && !saved, button(save, true)).clicked() {
                         *action = Some(Action::Save);
                     }
-                    let open = if ready.kind == FileKind::Pdf {
+                    let open = if compact {
+                        "Open"
+                    } else if ready.kind == FileKind::Pdf {
                         "Open in the PDF viewer"
                     } else {
                         "Open in the image viewer"
@@ -492,11 +447,18 @@ fn footer(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
                     if ui.add_enabled(idle, button(open, false)).clicked() {
                         *action = Some(Action::Open);
                     }
-                    if saved && ui.add_enabled(idle, button("Show in folder", false)).clicked() {
+                    if saved
+                        && ui
+                            .add_enabled(idle, button(if compact { "Folder" } else { "Show in folder" }, false))
+                            .clicked()
+                    {
                         *action = Some(Action::ShowFolder);
                     }
                 } else if ui
-                    .add_enabled(idle, button("Open in the image viewer", false))
+                    .add_enabled(
+                        idle,
+                        button(if compact { "Open" } else { "Open in the image viewer" }, false),
+                    )
                     .clicked()
                 {
                     *action = Some(Action::Open);
@@ -505,7 +467,7 @@ fn footer(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let copy = if preview.copied {
                     "Copied"
-                } else if preview.origin == PreviewOrigin::HomeFile {
+                } else if !compact && preview.origin == PreviewOrigin::HomeFile {
                     "Copy the home path"
                 } else {
                     "Copy path"
