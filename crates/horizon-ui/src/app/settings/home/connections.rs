@@ -51,7 +51,12 @@ fn pairs<'a>(names: impl Iterator<Item = &'a str>, present: impl Fn(&str) -> boo
         .collect()
 }
 
-fn sources(snapshot: &Snapshot, config: Option<&Config>, vault: &NamedSecretWorkbench) -> Vec<Choice> {
+fn sources(
+    snapshot: &Snapshot,
+    config: Option<&Config>,
+    vault: &NamedSecretWorkbench,
+    confirmed: &[HomeTestNames],
+) -> Vec<Choice> {
     let set = &snapshot.secrets;
     let home = pairs(set.iter().map(|row| row.name.as_str()), |name| {
         set.iter().any(|row| row.name == name && row.present)
@@ -60,7 +65,14 @@ fn sources(snapshot: &Snapshot, config: Option<&Config>, vault: &NamedSecretWork
     if let Some(config) = config {
         let names = &config.secrets.names;
         let local = pairs(names.iter().map(String::as_str), |name| {
-            names.iter().any(|n| n == name) && vault.state_of(name) == NamedSecretState::Present
+            names.iter().any(|n| n == name)
+                && match vault.state_of(name) {
+                    NamedSecretState::Present => true,
+                    NamedSecretState::Checking => confirmed
+                        .iter()
+                        .any(|pair| name == pair.username || name == pair.access_key),
+                    _ => false,
+                }
         });
         list.extend(local.into_iter().map(Choice::Local));
         for (alias, profile) in &config.browser.remote.providers {
@@ -81,6 +93,7 @@ enum Reading {
 #[derive(Default)]
 pub(super) struct Form {
     choice: Choice,
+    confirmed: Vec<HomeTestNames>,
     web: bool,
     apps: bool,
     user: Zeroizing<String>,
@@ -90,6 +103,28 @@ pub(super) struct Form {
 }
 
 impl Form {
+    // Keep confirmed names through the periodic refresh. The worker must
+    // still read and validate both values for each individual grant.
+    fn options(&mut self, snapshot: &Snapshot, config: Option<&Config>, vault: &NamedSecretWorkbench) -> Vec<Choice> {
+        let choices = sources(snapshot, config, vault, &self.confirmed);
+        self.confirmed.clear();
+        self.confirmed.extend(choices.iter().filter_map(|choice| match choice {
+            Choice::Local(names) => Some(names.clone()),
+            _ => None,
+        }));
+        choices
+    }
+
+    fn new(snapshot: &Snapshot, config: Option<&Config>, vault: &NamedSecretWorkbench) -> Self {
+        let mut form = Self::default();
+        form.choice = form
+            .options(snapshot, config, vault)
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        form
+    }
+
     pub(super) const fn reading(&self) -> bool {
         self.pending.is_some()
     }
@@ -297,8 +332,8 @@ impl HomePage {
         };
         credentials.poll();
         vault.poll();
-        let options = if self.connection.is_some() {
-            sources(snapshot, config, vault)
+        let options = if let Some(form) = self.connection.as_mut() {
+            form.options(snapshot, config, vault)
         } else {
             Vec::new()
         };
@@ -331,10 +366,7 @@ impl HomePage {
                             let managed = status.websites || status.apps;
                             let label = if managed { "Change access" } else { "Connect account" };
                             if widgets::primary_button(ui, label, true).clicked() {
-                                self.connection = Some(Form {
-                                    choice: sources(snapshot, config, vault).first().cloned().unwrap_or_default(),
-                                    ..Form::default()
-                                });
+                                self.connection = Some(Form::new(snapshot, config, vault));
                             }
                             if managed && widgets::secondary_button(ui, "Disconnect").clicked() {
                                 self.connection = Some(Form {
@@ -382,6 +414,62 @@ mod tests {
             .scope(),
             Some(TestScope::Apps)
         );
+    }
+
+    #[test]
+    fn sync_test_local_grant_survives_a_refresh_between_consent_and_the_reply() {
+        use horizon_core::named_secrets::{NamedSecretVault, SecretStore};
+        use horizon_core::remote_browser_credential::FakeCredentialStore;
+        use std::{
+            sync::Arc,
+            time::{Duration, Instant},
+        };
+
+        fn settle(vault: &mut NamedSecretWorkbench) {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while vault.is_busy() && Instant::now() < deadline {
+                vault.poll();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(!vault.is_busy());
+        }
+
+        let mut config = Config::default();
+        config.secrets.names = vec!["BROWSERSTACK_USERNAME".into(), "BROWSERSTACK_ACCESS_KEY".into()];
+        let names = config.secrets.secret_names();
+        let store = SecretStore::in_memory().expect("private store");
+        for name in &config.secrets.names {
+            store.write(&format!("named/{name}"), b"fixture").expect("seed");
+        }
+        let vault = Arc::new(NamedSecretVault::from_memory(store));
+        let mut bench = NamedSecretWorkbench::spawn(vault, &names, None);
+        let snapshot = Snapshot::default();
+        let mut credentials = CredentialWorkbench::with_opener(Box::new(|| Ok(Box::new(FakeCredentialStore::new()))));
+        settle(&mut bench);
+        let mut form = Form::new(&snapshot, Some(&config), &bench);
+        form.apps = true;
+        assert!(matches!(form.choice, Choice::Local(_)));
+        assert!(form.grant(&mut credentials, &bench).expect("start").is_none());
+        bench.refresh(&names);
+        assert!(form.options(&snapshot, Some(&config), &bench).contains(&form.choice));
+        assert!(form.reading());
+        assert!(!matches!(
+            Form::new(&snapshot, Some(&config), &bench).choice,
+            Choice::Local(_)
+        ));
+        settle(&mut bench);
+        let answer = form.poll(&credentials);
+        assert!(matches!(
+            form.answer(answer),
+            Some(Edit::Tests {
+                scope: TestScope::Apps,
+                source: TestSource::Pair(_)
+            })
+        ));
+        bench.vault().remove(&names[0]).expect("remove one value");
+        bench.refresh(&names);
+        settle(&mut bench);
+        assert!(!form.options(&snapshot, Some(&config), &bench).contains(&form.choice));
     }
 
     #[test]
