@@ -256,8 +256,8 @@ fn handle_submit_key(
     match rule.terminal_write {
         ComposerKeyWrite::Write => commit_submit(state, actions),
         ComposerKeyWrite::Refuse => {
-            if let Some(err) = panel_state.send_blocked_error() {
-                state.set_send_refusal(err.to_string(), panel_state);
+            if let Some(message) = super::input::blocked_send_message(panel_state) {
+                state.set_send_refusal(message, panel_state);
             }
         }
         ComposerKeyWrite::NoWrite => {}

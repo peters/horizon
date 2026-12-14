@@ -165,6 +165,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   means only that label survived. **Details unavailable** means the
   program provided no usable single-line label. Open a regular tool
   group to read its calls. Reading a group sends no input.
+- **Draft while the agent works.** The grey send arrow keeps the text
+  and files in the field. **Draft · Not queued** appears where it fits.
+  Press the arrow or Enter for an explanation. When the agent finishes,
+  send the draft yourself. Switching views leaves the draft in place.
 - **Two quick sends.** If the previous Enter is pending in the same
   composer, **Draft kept** means the second message and its files
   are still in the field. A view change does not send them. When

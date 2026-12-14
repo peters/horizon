@@ -859,6 +859,12 @@ until validated.
   pending Enter. The field keeps the second draft. The panel checks
   again at dispatch. This local guard makes no claim about delivery
   or concurrent input from another device.
+- **Draft while the agent works (CONV-28).** A press on the disabled
+  arrow can explain the local draft. It cannot issue a send, add a
+  pending item, or interrupt the agent. A later change in the reported
+  state cannot turn that press into a send on release. An earlier
+  gesture cannot arm a new press, even when the inactive button
+  missed the earlier release.
 - **Kept draft after a mirrored exit (CONV-140).** The home supplies an
   untrusted fallback reason. Only `AgentExited` selects the fixed exit
   notice. The docked field still takes local text, including a key in the

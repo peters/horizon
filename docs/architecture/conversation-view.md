@@ -1782,7 +1782,12 @@ The conversation view has a text field below the conversation.
   markers, and `AgentStatus::Idle` do not set the working state. While the
   agent works and the field is empty, the red **Stop** button (`Stop (Esc)`)
   replaces **Send**. While the agent works and a draft exists, the red **Stop**
-  button and a disabled **Send** button stay visible side by side. Clicking
+  button and a disabled **Send** button stay visible side by side.
+  Where space permits, the row shows **Draft · Not queued**. Pressing the
+  disabled arrow or Enter explains how to send later. A press on the
+  disabled arrow cannot arm a send on release. An interruption in the
+  active button's press also cancels a held gesture. The user must send
+  the draft explicitly once the panel accepts text. Clicking
   **Stop** keeps keyboard focus where it was (the composer stays focused if it
   held focus). **Stop** sends the interrupt key of the agent (`\x1b`, or `\x03`
   for Grok) and keeps any draft. One per-panel `StopGuard`, which
@@ -2556,6 +2561,11 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+Run [CV-36](../testing/procedures/conversation-view.md) with an agent
+at work and a draft in the field. Try Enter and the disabled arrow.
+Both explain why the draft stays local. Release the arrow after the agent
+finishes. Only a fresh send may reach the receiver.
 
 Run [CV-31](../testing/procedures/conversation-view.md) with a test
 receiver. The first paste gets one Enter. Until that key, a second

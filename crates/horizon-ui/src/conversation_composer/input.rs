@@ -469,6 +469,17 @@ pub(super) fn panel_agent_state(props: &ComposerProps<'_>) -> PanelAgentState {
     }
 }
 
+const WORKING_DRAFT_NOTICE: &str = "Draft kept. Send it when the agent finishes.";
+
+/// This attempt came from the field, before any paste or delayed key.
+pub(super) fn blocked_send_message(panel_state: PanelAgentState) -> Option<String> {
+    let reason = panel_state.send_blocked_error()?;
+    Some(match reason {
+        ComposerError::AgentBusy => WORKING_DRAFT_NOTICE.to_owned(),
+        _ => reason.to_string(),
+    })
+}
+
 pub(super) const fn send_button_tooltip(
     active: bool,
     enabled: bool,
@@ -484,7 +495,7 @@ pub(super) const fn send_button_tooltip(
             horizon_core::AgentProcessLife::Alive => "Send",
         }
     } else if agent_working {
-        "Agent is working; press Stop or wait to send"
+        WORKING_DRAFT_NOTICE
     } else {
         "Type a message or attach a file to send"
     }

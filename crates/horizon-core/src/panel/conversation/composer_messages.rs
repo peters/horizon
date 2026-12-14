@@ -92,6 +92,7 @@ pub const fn plan_composer_messages(
 
     let (card_notice, action_row_hint) = match state {
         PanelAgentState::WaitingForInput => (None, Some(SEND_HINT)),
+        PanelAgentState::Working if has_non_whitespace_draft => (None, Some("Draft · Not queued")),
         PanelAgentState::Working => (None, Some("Agent is working · Esc interrupts")),
         PanelAgentState::PermissionOpen(form) => match form {
             PermissionPromptForm::Parsed { .. } => {
