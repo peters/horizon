@@ -160,7 +160,12 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   sending the same message again. The reader keeps the order and separate
   copies of identical messages. It joins wrapped lines and marks clipped
   text with an ellipsis. Only a complete section by the live input field
-  contributes pending text. If a connection drops with messages in the
+  contributes pending text. Above the composer, **3 queued** means
+  the terminal shows three pending messages. Click the row to read
+  the numbered list or close it. The list scrolls separately and
+  disappears when empty. Opening it leaves the draft alone.
+
+  If a connection drops with messages in the
   list, the reader keeps the reply and waits for a new copy of the
   list from home. A conversation with no pending messages resumes
   as usual.

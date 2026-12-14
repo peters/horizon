@@ -48,6 +48,7 @@ mod composer;
 mod images;
 mod input;
 mod kept_draft;
+mod pending;
 
 use composer::{
     COMPOSER_BOTTOM_MARGIN, COMPOSER_TOP_GAP, ComposerShowInput, clamp_reserved_composer_height,
@@ -584,13 +585,29 @@ pub(super) fn show_conversation_body(
     let terminal_kbd_id = ui.make_persistent_id(("terminal", panel.id.0));
     let window_focused = ui.input(|input| input.viewport().focused.unwrap_or(true));
     let panel_active = is_focused && interactive && window_focused;
+    let queued = pending::live_previews(
+        &doc,
+        process_life == AgentProcessLife::Alive && !alternate_screen,
+        is_remote,
+        remote_snap.as_ref(),
+        remote_stream_epoch,
+    );
+    let list_rect = pending::show(
+        ui,
+        ui.scope_id()
+            .with(("pending_messages", panel.id.0, remote_stream_epoch)),
+        why_frame.list_rect,
+        &conv_columns,
+        queued,
+        conv_options.pointer_interactive,
+    );
     let find_in = FindPreShowInput::new(
         panel,
         &render_doc,
         history_generation,
         remote_stream_epoch,
         body_rect,
-        why_frame.list_rect,
+        list_rect,
         why_frame.strip_bottom_y(),
         panel_active,
         pointer_interactive,

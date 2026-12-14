@@ -62,6 +62,9 @@ workstation. The receiver examines the block again.
   fence. Escape deceptive characters, flatten line separators and bound
   the result in bytes. Even a perfect copy of the layout proves only
   what the terminal displays. It grants no action or delivery state.
+  A mirror must have the same current document in the same stream and
+  no resync pending. Render previews as inert labels. Expanding the row
+  changes only the local view. Never copy a preview into the draft.
 
 - **Fixed limits.** The crate has one place for its limits: the lines of one
   reader pass, the blocks of one document, the bytes of one text node, the
