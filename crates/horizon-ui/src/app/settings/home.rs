@@ -1,15 +1,18 @@
 //! Away Settings owns no local configuration. Only an acknowledged home reply changes the displayed settings.
 mod connections;
+pub(super) mod review;
 
 use std::time::Duration;
 
 use egui::{Align, Layout, RichText, Ui};
 use horizon_core::browser::remote_usage::testing::TestAccess;
+use horizon_core::mobile_build::testing::desk::Review;
 use horizon_core::named_secrets::{MAX_NAME_CHARS, MAX_NAMED_SECRETS, SecretName, check_value};
 use horizon_core::sync::SyncSubscriber;
 use horizon_core::sync::home_settings::{
-    HomeAgentOptions, HomeSecretStatus, HomeSettingsEdit as Edit, HomeSettingsError as Error, HomeSettingsPending,
-    HomeSettingsSnapshot as Snapshot, HomeStreamingOptions, MAX_DEVICE_H264_FPS, MIN_DEVICE_FPS,
+    HomeAgentOptions, HomeSecretStatus, HomeSettingsEdit as Edit, HomeSettingsError as Error, HomeSettingsOutcome,
+    HomeSettingsPending, HomeSettingsSnapshot as Snapshot, HomeStreamingOptions, MAX_DEVICE_H264_FPS, MIN_DEVICE_FPS,
+    app_review,
 };
 use horizon_core::{Config, SavedHome, SyncMode};
 use zeroize::Zeroizing;
@@ -32,6 +35,7 @@ pub(super) struct HomePage {
     session: Option<u64>,
     snapshot: Option<Snapshot>,
     test_rows: Vec<TestAccess>,
+    app_review: Result<Option<Box<Review>>, HomeSettingsOutcome>,
     pending: Option<HomeSettingsPending>,
     action: Option<Edit>,
     error: Option<Error>,
@@ -50,6 +54,7 @@ impl HomePage {
             session: None,
             snapshot: None,
             test_rows: Vec::new(),
+            app_review: Ok(None),
             pending: None,
             action: None,
             error: None,
@@ -133,8 +138,15 @@ impl HomePage {
         self.pending = None;
         self.snapshot = None;
         self.test_rows.clear();
+        self.app_review = Ok(None);
         self.writing = false;
         self.error = error;
+    }
+
+    fn accept_snapshot(&mut self, snapshot: Snapshot) {
+        self.test_rows = horizon_core::sync::home_settings::test_results(&snapshot).collect();
+        self.app_review = app_review(&snapshot).map(|view| view.map(Box::new));
+        self.snapshot = Some(snapshot);
     }
 
     pub(super) fn update(
@@ -155,8 +167,7 @@ impl HomePage {
         if let Some(pending) = &self.pending {
             match pending.poll() {
                 Some(Ok(snapshot)) => {
-                    self.test_rows = horizon_core::sync::home_settings::test_results(&snapshot).collect();
-                    self.snapshot = Some(snapshot);
+                    self.accept_snapshot(snapshot);
                     self.pending = None;
                     self.saved = self.writing;
                     self.writing = false;
@@ -515,7 +526,11 @@ mod tests {
         assert_eq!(page.name(), Some("Studio"));
         page.session = Some(15);
         page.connection = Some(connections::Form::default());
-        page.snapshot = Some(Snapshot::default());
+        page.accept_snapshot(Snapshot {
+            app_review: vec![0],
+            ..Default::default()
+        });
+        assert!(page.app_review.is_err());
         page.test_rows.push(TestAccess {
             product: horizon_core::browser::remote_usage::testing::Product::AppAutomate,
             profile: None,
@@ -531,6 +546,7 @@ mod tests {
         assert_eq!(page.error, Some(Error::Offline));
         assert!(page.form.is_none() && page.snapshot.is_none() && page.action.is_none());
         assert!(page.test_rows.is_empty());
+        assert_eq!(page.app_review, Ok(None));
         assert!(page.connection.is_none());
         config.sync.homes[0].address = "127.0.0.1:9081".into();
         page.update(SettingsTab::HomeSecrets, &config, None, &ctx);

@@ -5,7 +5,7 @@
 | Status | Proposed on 2026-12-12 for review by the Horizon maintainers |
 | Scope | The Settings window, the embedded hub, the subscriber and the two local stores |
 | Contract | [SYNC-161 and SYNC-162](sync-contract.md#settings-of-a-home-home-settings-v1) |
-| Verification | [Home Settings](../testing/procedures/home-settings.md), HS-01 to HS-11 |
+| Verification | [Home Settings](../testing/procedures/home-settings.md), HS-01 to HS-12 |
 
 ## Context
 
@@ -81,6 +81,17 @@ Never send the request to the second home or to the local store.
 
 ### Ordering and failure
 
+The **App test** section in the workspace sidebar opens a separate
+inspection of the selected computer. A change of computer closes the
+section. A reconnect drops the view and pending decision. A decision
+applies only to the displayed ticket. A remote **Refresh** starts a
+read and cannot repeat a decision. While this section is open and a
+test is running or stopping, it requests a fresh status every five
+seconds. It never refreshes a finished result or pending approval
+automatically. A local view reads the host directly.
+**Test account settings** opens the same account page as the Welcome link
+for this computer. Opening it does not create or approve a proposal.
+
 A supporting home includes the current test decision or result during
 inspection. Only a Full subscriber on the direct settings channel can
 reply. The reply contains the displayed ticket and one decision. The
@@ -151,6 +162,14 @@ store.
 | Require local administration on the home | No remote Settings writes | The owner cannot manage a headless home from the away window. |
 
 ## Verification
+
+Follow [HS-12](../testing/procedures/home-settings.md#612-hs-12--read-the-app-test-beside-a-conversation)
+and run the `sync_test_app_sidebar` cases. Opening the sidebar shows
+the request or an empty state for just the selected computer. A switch
+or a lost connection must hide the old decision. Holding the pointer
+over a button through a ticket change cannot approve the next request.
+The result shows the transfer and the release separately, even when the
+provider has not confirmed the end of the session.
 
 Follow [HS-11](../testing/procedures/home-settings.md#611-hs-11--check-app-test-decisions)
 and run `sync_home_settings_app_` when the test view or decision changes.

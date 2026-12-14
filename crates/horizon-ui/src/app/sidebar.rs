@@ -22,6 +22,7 @@ pub(in crate::app) use panel_rows::format_brief_tooltip;
 /// cached caption count strings, activity sort cache, and the pinned machines footer).
 #[derive(Default)]
 pub(in crate::app) struct SidebarChrome {
+    pub(super) app_test: Option<super::settings::TestSidebar>,
     pub(super) folds: fold::Folds,
     pub(super) counts: caption::Counts,
     pub(super) order: activity_order::WorkspaceOrderState,
@@ -319,6 +320,7 @@ impl HorizonApp {
             ui.add_space(4.0);
         }
 
+        self.render_test_sidebar(ui, !workspace_data.is_empty());
         ui.spacing_mut().item_spacing.y = 0.0;
         let available = ui.available_height();
         let pinned_machines = self.prepare_sidebar_machines_footer(sidebar_height, available);

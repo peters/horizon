@@ -2,6 +2,7 @@ mod bar;
 mod developer;
 mod general;
 mod home;
+pub(super) use home::review::TestSidebar;
 mod menu;
 mod presets;
 mod remote_browsers;
