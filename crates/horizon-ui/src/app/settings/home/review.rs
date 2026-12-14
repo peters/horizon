@@ -187,6 +187,19 @@ fn content(ui: &mut Ui, review: Option<&Review>) -> Option<Decision> {
 }
 
 impl TestSidebar {
+    fn pause_for_settings(&mut self, settings_open: bool) -> bool {
+        let Some(home) = self.home.as_mut().filter(|_| settings_open) else {
+            return false;
+        };
+        // Settings owns the session's single slot. Inspect afresh on return,
+        // but never forget the reply to a decision already in flight.
+        if !home.writing && (home.snapshot.is_some() || home.pending.is_some()) {
+            home.invalidate(None);
+            self.progress.gate.reset();
+        }
+        true
+    }
+
     fn remote(&mut self, ui: &mut Ui) {
         let Some(page) = &mut self.home else {
             return;
@@ -245,6 +258,10 @@ impl TestSidebar {
 impl HorizonApp {
     fn test_sidebar_panel(&mut self, ui: &mut Ui, sidebar: &mut TestSidebar, width: f32) {
         ui.spacing_mut().item_spacing.y = 4.;
+        if sidebar.pause_for_settings(self.settings.is_some()) {
+            caption(ui, "Close Settings to resume test updates.");
+            return;
+        }
         let current = if let Some(home) = &mut sidebar.home {
             home.update(
                 SettingsTab::HomeConnections,
@@ -382,6 +399,35 @@ mod tests {
         Build, Environment, Package, Platform,
         testing::{Check, Phone, desk::Status},
     };
+
+    #[test]
+    fn sync_test_app_sidebar_yields_the_home_until_settings_closes() {
+        let mut sidebar = TestSidebar {
+            home: None,
+            progress: Progress::default(),
+            notice: None,
+        };
+        assert!(!sidebar.pause_for_settings(true));
+        let mut page = HomePage::new(&horizon_core::Config::default());
+        page.snapshot = Some(super::super::Snapshot::default());
+        let mut running = proposal();
+        running.status.phase = Phase::Running;
+        page.app_review = Ok(Some(Box::new(running)));
+        sidebar.home = Some(Box::new(page));
+        assert!(!sidebar.pause_for_settings(false));
+        assert!(sidebar.pause_for_settings(true));
+        let page = sidebar.home.as_ref().expect("paused");
+        assert!(page.snapshot.is_none() && page.action.is_none());
+        assert!(matches!(page.app_review, Ok(None)));
+        assert!(sidebar.pause_for_settings(true));
+        assert!(!sidebar.pause_for_settings(false));
+        let page = sidebar.home.as_mut().expect("reopened");
+        page.snapshot = Some(super::super::Snapshot::default());
+        page.writing = true;
+        assert!(sidebar.pause_for_settings(true));
+        let page = sidebar.home.as_ref().expect("decision in flight");
+        assert!(page.writing && page.snapshot.is_some());
+    }
 
     #[test]
     fn sync_test_app_sidebar_only_refreshes_an_active_job() {

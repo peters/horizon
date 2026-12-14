@@ -89,6 +89,12 @@ read and cannot repeat a decision. While this section is open and a
 test is running or stopping, it requests a fresh status every five
 seconds. It never refreshes a finished result or pending approval
 automatically. A local view reads the host directly.
+
+Settings has priority over the remote sidebar on the single request
+slot. Opening Settings pauses the sidebar. Closing Settings fetches a
+fresh view unless a decision reply is still due. An initial read that
+could not enter the slot waits for it. Never replay a decision, save or
+plan check, or retry a refusal from the home.
 **Test account settings** opens the same account page as the Welcome link
 for this computer. Opening it does not create or approve a proposal.
 
@@ -170,6 +176,10 @@ or a lost connection must hide the old decision. Holding the pointer
 over a button through a ticket change cannot approve the next request.
 The result shows the transfer and the release separately, even when the
 provider has not confirmed the end of the session.
+During a running test, keep a home form open past a refresh interval.
+The draft must survive and save once. Close Settings and verify that
+the sidebar resumes without another click. A read already in flight
+at the switch must not make the other view unavailable.
 
 Follow [HS-11](../testing/procedures/home-settings.md#611-hs-11--check-app-test-decisions)
 and run `sync_home_settings_app_` when the test view or decision changes.

@@ -487,6 +487,15 @@ or changed request.
    explicit permission. Check **Stop test** and the provider dashboard
    before treating an uncertain result as resolved.
 
+5. On a private test home, simulate a running app test. Leave the
+   sidebar open. Open **Settings** during a refresh and enter a
+   disposable value in the home Secrets form. Wait over five seconds.
+   The sidebar pauses. The form keeps the value. Save once and check
+   that the change reached the test home. Close Settings while the
+   reply is in flight. The sidebar must resume on its own and read
+   the latest status. A delayed read may wait for the slot. There
+   must be no second write or decision. Remove the disposable entry.
+
 ## 7. Pass criteria
 
 All tasks give the specified results. No home write falls back to local storage.

@@ -187,6 +187,7 @@ impl HomePage {
     pub(super) fn submit(&mut self, subscriber: Option<&SyncSubscriber>, ctx: &egui::Context) {
         let Some(edit) = self.action.take() else { return };
         let writing = !matches!(edit, Edit::Inspect | Edit::CheckTests);
+        let initial_read = self.snapshot.is_none() && matches!(edit, Edit::Inspect);
         self.leave_tab();
         let request = self
             .session
@@ -198,6 +199,13 @@ impl HomePage {
                 self.pending = Some(pending);
                 self.error = None;
                 self.writing = writing;
+            }
+            // The other view may have closed with one request still in
+            // flight. Only an unsent initial read can wait for that slot.
+            Err(Error::Busy) if initial_read => {
+                self.error = None;
+                ctx.request_repaint_after(Duration::from_millis(100));
+                return;
             }
             Err(error) => self.invalidate(Some(error)),
         }
