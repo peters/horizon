@@ -32,13 +32,16 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `AgentKind`), its finite structural bounds (`DocumentLimits`,
   `DocumentError`, `ConversationDocumentBuilder`), the block delta helper
   (`changed_blocks`, `BlockDelta`), and the terminal reader tree under
-  `src/reader/`. `reader/input/` (`mod.rs`, `sgr.rs`) owns bounded
-  `TerminalLines` input, SGR and OSC 8 parsing, and cell encoding; `reader/raw.rs` owns the pre-Markdown
+  `src/reader/`. `reader/input/` owns bounded `TerminalLines` input, SGR and
+  OSC 8 parsing, and cell encoding. Its `color.rs` classifies terminal colors
+  for both foreground accents and background bands. The readers decide which
+  rows these colors identify. `reader/raw.rs` owns the pre-Markdown
   `RawDocument` model and inline span resolution; `reader/layout/` (`mod.rs`,
   `tables.rs`) owns frame/table normalization, code-block marking, and prose
-  color inference; `reader/wrap.rs` owns the single wrapped-continuation
-  detector (`is_wrapped_continuation`, `compute_wrap_info_with_min_width`,
-  `is_pipe_table_row`) shared across all readers and layout passes;
+  color inference. `reader/wrap.rs` measures text and the first word in
+  terminal columns. All readers and layout passes share its wrap detection
+  (`is_wrapped_continuation`, `compute_wrap_info_with_min_width`,
+  `is_pipe_table_row`).
   `reader/common.rs` owns shared line classifiers and row helpers;
   `reader/active_block.rs` owns block assembly (`ActiveBlock`, `ContinuationSink`); `reader/agent_common/` (`mod.rs`, `tail.rs`) owns the shared
   transcript builder, footer trimming, status, quote, and row-style helpers

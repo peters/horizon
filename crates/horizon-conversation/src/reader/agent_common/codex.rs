@@ -18,6 +18,7 @@
 
 use crate::AgentKind;
 use crate::reader::common::{is_border, match_local_command_model_result_prefix, trim_spaces, update_fence};
+pub(crate) use crate::reader::input::is_chromatic_color;
 use crate::reader::input::{CellAttributes, StyleRun, TerminalColor, TerminalLine};
 use crate::reader::live_status::is_live_status_line;
 use crate::reader::permission::is_prompt_option_line_in_list;
@@ -32,11 +33,6 @@ const MAX_CODEX_COMPOSER_SCAN_LINES: usize = 64;
 const MAX_CODEX_FOOTER_ROWS: usize = 6;
 const MAX_CODEX_POPUP_SCAN_LINES: usize = 28;
 const MAX_CODEX_QUEUED_SCAN_LINES: usize = 16;
-
-/// Standard xterm 6-level channel values for the 256-color 6x6x6 cube (`16..=231`).
-const XTERM_CUBE_LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
-/// Minimum RGB channel spread (`max - min`) treated as chromatic rather than neutral grey.
-const CHROMATIC_MIN_SPREAD: u8 = 20;
 
 /// Located live Codex input box at the tail of a terminal slice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -828,40 +824,4 @@ pub(crate) fn row_belongs_to_band_bg(line: &TerminalLine, band_bg: TerminalColor
     }
     let all_non_default = line.runs.iter().all(|r| r.bg != TerminalColor::DefaultBackground);
     all_non_default && line.text.chars().count() >= 20
-}
-
-pub(crate) const fn is_chromatic_color(color: TerminalColor) -> bool {
-    match color {
-        TerminalColor::Rgb(r, g, b) => is_chromatic_rgb(r, g, b),
-        TerminalColor::Ansi(index) => match index {
-            1..=6 | 9..=14 => true,
-            16..=231 => {
-                let cube = (index - 16) as usize;
-                let r = XTERM_CUBE_LEVELS[cube / 36];
-                let g = XTERM_CUBE_LEVELS[(cube / 6) % 6];
-                let b = XTERM_CUBE_LEVELS[cube % 6];
-                is_chromatic_rgb(r, g, b)
-            }
-            0 | 7 | 8 | 15 | 232..=255 => false,
-        },
-        TerminalColor::DefaultForeground | TerminalColor::DefaultBackground => false,
-    }
-}
-
-const fn is_chromatic_rgb(r: u8, g: u8, b: u8) -> bool {
-    let max = if r >= g && r >= b {
-        r
-    } else if g >= b {
-        g
-    } else {
-        b
-    };
-    let min = if r <= g && r <= b {
-        r
-    } else if g <= b {
-        g
-    } else {
-        b
-    };
-    max.saturating_sub(min) >= CHROMATIC_MIN_SPREAD
 }

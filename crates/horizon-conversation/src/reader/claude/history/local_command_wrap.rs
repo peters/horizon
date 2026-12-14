@@ -49,8 +49,9 @@
 use std::borrow::Cow;
 
 use crate::reader::common::{is_border, parse_status, trim_spaces};
-use crate::reader::input::{TerminalColor, TerminalLine, display_width};
+use crate::reader::input::{TerminalColor, TerminalLine};
 use crate::reader::layout::collapsed_tool;
+use crate::reader::wrap::{first_word_display_width, str_display_width};
 
 use super::local_commands::is_proved_claude_person_prompt_line;
 use super::position::ClaudeLinePositions;
@@ -189,10 +190,6 @@ fn is_soft_wrap_result_continuation_candidate(plain: &str, terminal_line: &Termi
     })
 }
 
-fn str_display_width(s: &str) -> usize {
-    s.chars().map(display_width).sum()
-}
-
 fn padded_echo_panel_width(plain_slice: &[String], terminal_slice: &[TerminalLine], echo_row: usize) -> Option<usize> {
     let raw_text = &terminal_slice[echo_row].text;
     if raw_text.len() <= plain_slice[echo_row].len() {
@@ -200,12 +197,6 @@ fn padded_echo_panel_width(plain_slice: &[String], terminal_slice: &[TerminalLin
     }
     let width = str_display_width(raw_text);
     (width >= MIN_PADDED_WRAP_WIDTH).then_some(width)
-}
-
-fn first_word_width(plain: &str) -> usize {
-    let trimmed = plain.trim_start_matches([' ', '\u{00A0}']);
-    let word = trimmed.split([' ', '\u{00A0}']).next().unwrap_or("");
-    str_display_width(word)
 }
 
 fn breaks_at_wrap_width(
@@ -224,7 +215,7 @@ fn breaks_at_wrap_width(
     {
         return true;
     }
-    prev_plain_w <= wrap_width && prev_plain_w + 1 + first_word_width(&plain_slice[cand_row]) > wrap_width
+    prev_plain_w <= wrap_width && prev_plain_w + 1 + first_word_display_width(&plain_slice[cand_row]) > wrap_width
 }
 
 fn all_visible_runs_accent(plain: &str, terminal_line: &TerminalLine) -> bool {
