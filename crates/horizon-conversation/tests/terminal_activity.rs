@@ -436,6 +436,98 @@ fn pending_previews_replace_in_order_without_changing_the_answer() {
     );
 }
 
+const QUEUE_STATUS: &str = "◦ Checking routes (9s • \x1b[1mesc\x1b[0m to interrupt)";
+const QUEUE_HEADER: &str = "• Queued follow-up inputs";
+const EDIT: &str = "    \x1b[1mshift+←\x1b[0m edit last queued message";
+const PIERS: &str = "  ↳ Blue pier\n  ↳ West harbour";
+
+fn editing_queue(previews: &str) -> String {
+    format!("{QUEUE_HEADER}\n{previews}\n{EDIT}\n")
+}
+
+#[test]
+fn pending_previews_follow_edits_above_the_input_field() {
+    let history = "› Show a chart\n\n• The sea is calm.\n\n".repeat(45);
+    let head = format!("{history}{ANSWER}\n\n{QUEUE_STATUS}\n\n");
+    let baseline = read(&format!("{head}{COMPOSER}"));
+    let mut previous = None;
+    let mut builder = IncrementalDocumentBuilder::new(AgentKind::Codex);
+    let current = format!("{LATER}\n\x1b[2m  ↳ Blue pier\x1b[0m\n\x1b[2m  ↳ West harbour\x1b[0m\n\n");
+    let both = ["Blue pier", "West harbour"];
+    for (queue, expected, revision) in [
+        (editing_queue(PIERS), both.to_vec(), 1),
+        (current, both.to_vec(), 1),
+        (editing_queue(PIERS), both.to_vec(), 1),
+        (
+            editing_queue(&format!("{PIERS}\n  ↳ Blue pier")),
+            vec!["Blue pier", "West harbour", "Blue pier"],
+            2,
+        ),
+        (editing_queue("  ↳ Blue pier"), vec!["Blue pier"], 3),
+        (String::new(), vec![], 4),
+    ] {
+        let frame = format!("{head}{queue}{COMPOSER}\n  ← for agents · esc to interrupt");
+        let input = TerminalLines::from_raw_lines(0, frame.lines());
+        let doc = build(AgentKind::Codex, &input, previous.as_ref());
+        assert_eq!(doc.validate(), Ok(()));
+        assert_eq!(builder.build(&input), &doc);
+        assert_eq!(doc.queued_previews, expected);
+        assert_eq!(doc.blocks, baseline.blocks);
+        assert_eq!(doc.status, baseline.status);
+        assert_eq!(doc.revision, revision);
+        assert!(doc.permission_prompt.is_none());
+        previous = Some(doc);
+    }
+}
+
+#[test]
+fn pending_previews_keep_editable_message_text_inert_and_bounded() {
+    let line = format!(
+        "  ↳ {}\n  ↳ Turn\u{202e}left\u{2028}now\n  ↳ Photo.png",
+        "🌊".repeat(300)
+    );
+    let frame = format!("{ANSWER}\n\n{QUEUE_STATUS}\n\n{}{COMPOSER}", editing_queue(&line));
+    let doc = read(&frame);
+    assert_eq!(doc.validate(), Ok(()));
+    assert_eq!(doc.queued_previews.len(), 3);
+    assert!(doc.queued_previews[0].ends_with('…'));
+    assert!(doc.queued_previews[0].len() <= 1_024);
+    assert_eq!(doc.queued_previews[1], "Turn\\u{202E}left now");
+    assert_eq!(doc.queued_previews[2], "Photo.png");
+    let baseline = read(&format!("{ANSWER}\n\n{QUEUE_STATUS}\n\n{COMPOSER}"));
+    assert_eq!(doc.blocks, baseline.blocks);
+    assert_eq!(doc.status, baseline.status);
+}
+
+#[test]
+fn pending_previews_require_the_complete_edit_controls_and_live_input() {
+    let frame = format!("{ANSWER}\n\n{QUEUE_STATUS}\n\n{}{COMPOSER}", editing_queue(PIERS));
+    assert_eq!(read(&frame).queued_previews, ["Blue pier", "West harbour"]);
+    for other in [
+        frame.replace(EDIT, "    shift+← edit last queued message"),
+        frame.replace(EDIT, "    \x1b[1mshift+←\x1b[0m to answer"),
+        frame.replace(EDIT, ""),
+        frame.replace(EDIT, "    \x1b[1;34mshift+←\x1b[0m edit last queued message"),
+        frame.replace("edit last queued message", "edit last queued message later"),
+        frame.replace(QUEUE_STATUS, "• An ordinary answer."),
+        frame.replace("\x1b[1mesc\x1b[0m", "esc"),
+        frame.replace("9s", "soon"),
+        frame.replace(QUEUE_HEADER, "  • Queued follow-up inputs"),
+        frame.replace(PIERS, "  ? 1 question"),
+        frame.replace(PIERS, "  ↳ "),
+        frame.replace(PIERS, &"  ↳ Blue pier\n".repeat(40)),
+        frame.replace(PIERS, "  ↳ Blue pier\n  Other text"),
+        frame.replace("West harbour", "\x1b]8;;https://example.invalid\x07Pier\x1b]8;;\x07"),
+        frame.replace(ANSWER, "• ~~~"),
+        frame.replace(COMPOSER, ""),
+        frame.replace(COMPOSER, &format!("  An unrelated row\n{COMPOSER}")),
+    ] {
+        let doc = read(&other);
+        assert_eq!(doc.queued_previews, Vec::<String>::new(), "{other:?}");
+        assert!(doc.permission_prompt.is_none());
+    }
+}
+
 #[test]
 fn pending_previews_keep_wrapped_words_and_fit_one_line_each() {
     let wrapped = format!("{PENDING}\n\x1b[2m    Add the beach.\x1b[0m");

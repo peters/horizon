@@ -708,6 +708,7 @@ fn parse_line_format(
             state.builder.flush();
             state.person_band_bg = None;
             state.builder.latest_status = Some(status);
+            codex_activity::read_edit_queue(&mut state, terminal_slice, plain_slice, idx, body_end);
             state.tool_has_rail = false;
             continue;
         }

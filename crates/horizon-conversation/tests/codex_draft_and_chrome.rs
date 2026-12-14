@@ -501,6 +501,10 @@ fn assert_codex_three_para_submit_and_short_draft(turn1: &str, turn2: &str) {
 fn assert_codex_queued_popups_and_overlays() {
     let queued = load_draft_fixture("codex-10-working-queued-via-tab.txt");
     let queued_doc = build(AgentKind::Codex, &queued, None);
+    assert_eq!(
+        queued_doc.queued_previews,
+        ["Queued follow-up: check whether height_m can be None."]
+    );
     assert_eq!(person_texts(&queued_doc).len(), 1);
     assert!(
         queued_doc.status.as_ref().is_some_and(|s| s.text.contains("Working")),

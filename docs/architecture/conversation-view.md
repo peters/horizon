@@ -2515,6 +2515,16 @@ cannot meet this rule. Keep a plain or wrapped tip visible without
 the field. An exact copy of the same text and style at that position
 can look like a live timer. Terminal keeps the original rows.
 
+The older `Queued follow-up inputs` widget already stays out of the
+reply. Read the message previews from those rows only after the reader
+accepts a live timer. Require a blank row, the full heading, one or more
+`  ↳ ` entries and `    shift+← edit last queued message`. The input
+box must start on the next row. Both `esc` and `shift+←` must be bold
+with a neutral color. Here an entry can have plain or dim text.
+Only dim text can continue an entry. Keep the edit control in Terminal.
+The question count and `shift+← to answer` follow the separate question
+rules.
+
 The reader takes the pending rows in screen order, including repeated
 messages. Join the wrapped rows of one item with spaces. Limit each
 preview to 1,024 UTF-8 bytes and mark a clipped preview with an ellipsis.
@@ -2624,6 +2634,9 @@ Run [CV-146](../testing/procedures/conversation-view.md) and
 `cargo test -p horizon-conversation --test terminal_activity`.
 Check that the tool count and action links remain. A pending preview
 without the input field must stay visible. See `CONV-141`.
+Use `pending_previews_follow_edits_above_the_input_field` to compare
+both queue formats. Check for the same draft and the same reply after
+the queue changes.
 
 During a live redraw, the reader can separate an indented `└ Tip:` and
 up to three dim continuation rows from the reply. Each continuation must
