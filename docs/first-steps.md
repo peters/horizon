@@ -223,6 +223,33 @@ starts `/bin/bash`. See [the platform support](platform-support.md).
 The README lists all keyboard and mouse shortcuts. A shortcut with Ctrl uses
 Cmd on macOS.
 
+## Start a project on a home
+
+Use the desktop app on Linux or macOS. The home needs the project,
+the development tools and the agent you want to use. You can start
+without a test account.
+
+1. On the **Welcome** start page, select **Connect to a home** or
+   **Choose a home**. If necessary, [pair the two computers](#connect-a-phone-or-second-computer-with-device-sync).
+   Select a home with **Full access**. Check the computer name in the toolbar.
+2. Select **Develop an app**. Choose the project folder on that home.
+   If the agent is unavailable, read the message above the project.
+   You can also use **Open a project** to start with a shell.
+3. To check a test account, select **Test websites and apps** on
+   Welcome. If the project is already open, go to **Settings → Home →
+   Connections**. Select **Check access**. Check the two products
+   separately. This check uses no phone.
+
+   **CAUTION** A grant sends the selected account to the named home.
+   Check its name and the products before you continue.
+
+4. If access is missing, select **Connect account** or **Change access**.
+   Select the saved pair and the products you need. Confirm the grant.
+   Check access again. Use **Disconnect** to withdraw temporary access.
+
+The grant ends when the home process stops. The original account stays
+in its store. Other credentials on the home can still apply.
+
 ## Open an agent panel
 
 1. Install the CLI of the agent, for example Claude Code or Codex.

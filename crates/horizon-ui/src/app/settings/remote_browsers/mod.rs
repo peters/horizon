@@ -120,36 +120,44 @@ fn test_access(ui: &mut Ui, config: &Config, workbench: &CredentialWorkbench, ch
                 scope.note_row(ui, "Checking the accounts on this computer…");
                 return;
             }
-            for row in check.rows() {
-                let mut title = row.product.label().to_owned();
-                if let Some(profile) = &row.profile {
-                    title.push_str(" · ");
-                    title.push_str(profile);
-                }
-                let (state, color) = match row.access {
-                    Access::NotConnected => ("No account", crate::theme::FG_SOFT()),
-                    Access::CredentialsMissing => ("Needs access", crate::theme::FG_SOFT()),
-                    Access::Locked => ("Locked", crate::theme::FG_SOFT()),
-                    Access::StoreUnavailable => ("No store", crate::theme::FG_SOFT()),
-                    Access::Denied => ("Access denied", crate::theme::FG_SOFT()),
-                    Access::Unsupported => ("Unsupported", crate::theme::FG_SOFT()),
-                    Access::Unknown => ("Unknown", crate::theme::FG_SOFT()),
-                    Access::NoCapacity => ("No slots", crate::theme::FG_SOFT()),
-                    Access::Busy => ("Busy", crate::theme::FG_SOFT()),
-                    Access::Available => ("Slots free", crate::theme::PALETTE_GREEN()),
-                };
-                let counts = row
-                    .capacity
-                    .map(|c| format!("{} of {} running · {} queued", c.running, c.allowed, c.queued));
-                scope.setting_row(ui, &title, row.next_step(), counts.as_deref(), 110.0, |ui| {
-                    widgets::status_tag(ui, state, color);
-                });
-            }
-            scope.note_row(
-                ui,
-                "Results are from the last check. Check again before starting a test.",
-            );
+            display_test_rows(ui, scope, check.rows().iter());
         }
     });
     checking
+}
+
+pub(super) fn display_test_rows<'a>(
+    ui: &mut Ui,
+    scope: &mut widgets::CardScope,
+    rows: impl Iterator<Item = &'a horizon_core::browser::remote_usage::testing::TestAccess>,
+) {
+    for row in rows {
+        let mut title = row.product.label().to_owned();
+        if let Some(profile) = &row.profile {
+            title.push_str(" · ");
+            title.push_str(profile);
+        }
+        let (state, color) = match row.access {
+            Access::NotConnected => ("No account", crate::theme::FG_SOFT()),
+            Access::CredentialsMissing => ("Needs access", crate::theme::FG_SOFT()),
+            Access::Locked => ("Locked", crate::theme::FG_SOFT()),
+            Access::StoreUnavailable => ("No store", crate::theme::FG_SOFT()),
+            Access::Denied => ("Access denied", crate::theme::FG_SOFT()),
+            Access::Unsupported => ("Unsupported", crate::theme::FG_SOFT()),
+            Access::Unknown => ("Unknown", crate::theme::FG_SOFT()),
+            Access::NoCapacity => ("No slots", crate::theme::FG_SOFT()),
+            Access::Busy => ("Busy", crate::theme::FG_SOFT()),
+            Access::Available => ("Slots free", crate::theme::PALETTE_GREEN()),
+        };
+        let counts = row
+            .capacity
+            .map(|c| format!("{} of {} running · {} queued", c.running, c.allowed, c.queued));
+        scope.setting_row(ui, &title, row.next_step(), counts.as_deref(), 110.0, |ui| {
+            widgets::status_tag(ui, state, color);
+        });
+    }
+    scope.note_row(
+        ui,
+        "Results are from the last check. Check again before starting a test.",
+    );
 }

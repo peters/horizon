@@ -12,7 +12,7 @@ use super::super::session_pickup::SessionPickup;
 use super::cache::WelcomeMetrics;
 use super::home_card;
 use super::layout::{ROW_GAP, TILE_GAP, page_width};
-use super::location::Location;
+use super::location::{Location, Press};
 use super::pickup as pickup_section;
 use super::pickup::PickupSectionPress;
 use super::{
@@ -92,10 +92,14 @@ impl HorizonApp {
             .unwrap_or_default()
         };
 
-        if painted.location {
-            self.open_welcome_location(ctx);
-        } else if let Some(tile) = painted.tile {
-            self.start_welcome_tile(ctx, tile);
+        match painted.location {
+            Press::Location => self.open_welcome_location(ctx),
+            Press::Tests => self.open_test_settings(ctx, target_is_local),
+            Press::None => {
+                if let Some(tile) = painted.tile {
+                    self.start_welcome_tile(ctx, tile);
+                }
+            }
         }
         if target_is_local && painted.home_card {
             self.request_local_home_from_welcome(ctx);
@@ -109,7 +113,7 @@ impl HorizonApp {
 #[derive(Default)]
 struct WelcomePagePress {
     tile: Option<WelcomeTile>,
-    location: bool,
+    location: Press,
     home_card: bool,
     pickup: Option<PickupSectionPress>,
 }
@@ -132,9 +136,9 @@ fn paint_page(
 ) -> WelcomePagePress {
     let painter = ui.painter().clone();
     let lead_bottom = paint_heading(&painter, content, heading, lead, metrics);
-    let location_pressed = location.paint(ui, content, lead_bottom);
+    let location_pressed = location.paint(ui, content, lead_bottom, !tiles.is_empty());
     let y = lead_bottom
-        + super::location::HEIGHT
+        + super::location::height(content.width(), !tiles.is_empty())
         + if tiles.is_empty() {
             0.0
         } else {

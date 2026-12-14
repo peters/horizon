@@ -33,6 +33,12 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   folder or **Develop an app** to start with an agent. No test account is
   necessary. **Switch computer** opens the location list. To make this
   computer a home instead, use the separate card below the local tiles.
+- **Test websites and apps.** The button next to the location opens
+  **This device → Browsers** on the local board. With **Full access**
+  on a paired home it opens **Home → Connections** for that home. It
+  creates no workspace, grants no access and starts no test. Choose
+  **Check access** on that page to see the two product rows. The
+  location, access and capacity must match the project host.
 - **Terminal after an agent start.** If the home has no agent that
   matches the presets, Horizon selects a terminal. Check the installed
   agent programs on that home and **Settings** → **Presets** on the

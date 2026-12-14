@@ -421,6 +421,35 @@ is a failure.
    another endpoint is absent. A narrow confirmation keeps both values
    hidden. A limited or older connection cannot open the grant form.
 
+### 6.9 HS-09 — Check the home before opening the client
+
+Follow [TA7](test-access.md#67-ta7--check-access-on-a-different-computer).
+Verify two plan rows for a new direct home. A simple settings inspection
+must still return no plan rows. Use the same profile for the UI check.
+
+### 6.10 HS-10 — Compare the two test products on the selected home
+
+1. Use two empty profiles. Omit provider variables from both environments.
+   Connect the home as in HS-08. Leave the accounts empty. Select
+   **Home → Connections**.
+
+   The header and the check identify the same home. Opening the
+   page does not query any test account.
+
+2. Select **Check access**. Run `horizon test-capabilities` in a terminal
+   on the home. Ask the agent in the same project for `test_capabilities`.
+
+   The two products have the same status on all three surfaces.
+   No device starts and no client credential is used. **Reload** clears
+   the last check.
+
+3. Use a limited role, a second home or an older home in turn. Run
+   `cargo nextest run --locked -p horizon-core -p horizon-sync-protocol -- sync_home_settings`.
+
+   A check requires the selected direct home and the capability.
+   A changed account invalidates a request. Malformed plan rows are
+   refused. The ten outcomes give the same next steps on either side.
+
 ## 7. Pass criteria
 
 All tasks give the specified results. No home write falls back to local storage.

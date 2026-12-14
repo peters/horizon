@@ -118,10 +118,10 @@ impl TestAccess {
     #[must_use]
     pub fn next_step(&self) -> &'static str {
         match self.access {
-            Access::NotConnected => "Connect an account on this computer.",
-            Access::CredentialsMissing => "Give this computer access to the selected account.",
-            Access::Locked => "Unlock the keyring on this computer, then check again.",
-            Access::StoreUnavailable => "Choose a store that is available on this computer.",
+            Access::NotConnected => "Connect an account on the computer that runs the test.",
+            Access::CredentialsMissing => "Give the test computer access to the selected account.",
+            Access::Locked => "Unlock the keyring on the test computer, then check again.",
+            Access::StoreUnavailable => "Choose a store available on the test computer.",
             Access::Denied => "Check that this account can use this product.",
             Access::Unsupported => "Check the provider and its service address.",
             Access::Unknown => "Check again. Capacity could not be verified.",
