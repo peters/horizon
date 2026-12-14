@@ -73,8 +73,7 @@ fn main() -> eframe::Result {
             std::process::exit(2);
         }
     };
-    if let Some(mode) = browser_mcp_mode() {
-        run_browser_mcp_server(mode);
+    if run_host_tools_if_requested() {
         return Ok(());
     }
 
@@ -289,6 +288,33 @@ fn run_panel_holder() -> i32 {
             1
         }
     }
+}
+
+fn run_host_tools_if_requested() -> bool {
+    if let Some(mode) = browser_mcp_mode() {
+        run_browser_mcp_server(mode);
+        return true;
+    }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|command| command == "test-capabilities")
+    {
+        if std::env::args_os().len() != 2 {
+            eprintln!("usage: horizon test-capabilities");
+            std::process::exit(2);
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build();
+        let output = runtime
+            .ok()
+            .and_then(|runtime| serde_json::to_string(&runtime.block_on(mcp::check_tests())).ok());
+        if let Some(json) = output {
+            println!("{json}");
+            return true;
+        }
+        eprintln!("The test check could not run.");
+        std::process::exit(1);
+    }
+    false
 }
 
 fn browser_mcp_mode() -> Option<BrowserMcpMode> {
@@ -704,6 +730,7 @@ fn init_tracing() {
 const CLI_USAGE: &str =
     "usage: horizon [--config <path>] [--ephemeral] [--new-session] [--blank] [--profile-ui] [--profile-ui-file <path>]
        horizon [--config <path>] home [code [--view-and-approve] | devices | revoke <device> | stop | restart --drain <duration> | join <link>]
+       horizon test-capabilities
        horizon [--config <path>] --export-config [<path>]
        horizon [--config <path>] --export-remote-profile <path>
        horizon [--config <path>] --import-remote-profile <path>";

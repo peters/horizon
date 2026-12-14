@@ -62,6 +62,7 @@ impl InputKey {
 /// and every buffer is overwritten before it goes.
 #[derive(Default)]
 pub(in crate::app::settings) struct CredentialInputs {
+    pub(super) test_check: Option<horizon_core::browser::remote_usage::testing::TestCheck>,
     values: BTreeMap<InputKey, String>,
     notices: Vec<WorkbenchNotice>,
 }

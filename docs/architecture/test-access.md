@@ -18,6 +18,11 @@ both. Bind the result to the original configuration and credential revision.
 Discard a result that outlives either. No check can reserve a slot, guarantee
 a specific phone or authorize an upload.
 
+The command, tool and Settings use the same check. A panel asks its own
+host. An external caller needs one running host and must return to the
+project if a remote board is selected. There is no host override. An agent
+can ask before the person opens Settings.
+
 ## Verification
 
 Use the [test access procedure](../testing/procedures/test-access.md) on
@@ -27,3 +32,6 @@ Linux or macOS with synthetic accounts.
   a queue and an invalid count.
 - TA2 changes the profile and credential revision. An earlier result must
   no longer match.
+- TA3 rejects misplaced or expired requests. TA4 compares a direct tool
+  call, a command and the Settings card. TA5 verifies that an external
+  caller on a client cannot mistake the client for the selected home.

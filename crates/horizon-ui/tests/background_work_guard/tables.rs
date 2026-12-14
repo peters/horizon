@@ -277,8 +277,8 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 80;
-pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 144;
+pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 81;
+pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 145;
 pub(crate) const G2_TICKETED_EXPECTED_LEN: usize = 28;
 
 /// Raw thread starts in all other workspace files:
@@ -810,6 +810,13 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
         "standalone browser MCP stdio server tokio runtime",
     ),
     (
+        "crates/horizon-ui/src/main.rs",
+        "fn run_host_tools_if_requested",
+        1,
+        SpawnClass::NotWindow,
+        "standalone test capabilities command polls on its current thread before window startup",
+    ),
+    (
         "crates/horizon-ui/src/mcp.rs",
         "fn dispatch_browser_profile_for_at",
         2,
@@ -846,8 +853,8 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 206;
-pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 344;
+pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 207;
+pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 345;
 
 /// Wall-clock hits in the G3-guarded files that are not periodic starters of
 /// ticketed work: `(file, site, hits, reason)`. A periodic starter migrates to
@@ -1254,6 +1261,12 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
         "impl HorizonApp / fn finish_provider_usage",
         1,
         "single MCP provider usage request deadline",
+    ),
+    (
+        "crates/horizon-ui/src/app/browser_provider_usage/testing.rs",
+        "impl HorizonApp / fn check_caller",
+        1,
+        "single test capabilities request deadline at admission and delivery",
     ),
     (
         "crates/horizon-ui/src/app/browser_recovery.rs",

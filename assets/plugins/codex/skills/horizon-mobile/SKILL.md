@@ -17,6 +17,19 @@ step of the test.
 
 ## Check the test account
 
+For a website, iPhone, Android or native app test, call the Horizon MCP tool
+`test_capabilities` with `{}` in the project on the computer that will run
+the test. Read `host`, then each product's `access`, counts and `next_step`.
+The command `horizon test-capabilities` gives the same read-only report in
+a terminal. Both require a running host. Neither needs Settings to be open.
+If the host is offline or ambiguous, go back to that project. Do not try a
+different computer. An empty environment on a client says nothing about a home.
+
+The check can run before the first build. It does not check the app file,
+signing, test environment or a particular device. The script below still
+requires its own pair on the computer where it runs. Never ask an agent to
+retrieve a stored key to run it.
+
 Use Automate for websites and App Automate for a native app. The two
 products can have different accounts and different queues. A web profile
 does not authorize an app test. Capacity is a sample. It cannot reserve a

@@ -22,7 +22,9 @@ They do not start a device or check a real subscription.
 
 ## 3. Safety
 
-Use the test accounts in the unit tests. Do not enter a key.
+Use the test accounts in the unit tests. Do not enter a key. Start with
+no mobile account variables. The fresh-host fixture skips its lookup if
+either variable is present.
 
 ## 4. Equipment and preconditions
 
@@ -58,10 +60,45 @@ Use the tools in the [build instructions](../../../AGENTS.md). Install
    Result: A change to a binding or a stored value makes the previous result
    invalid. The test needs no network connection to the provider.
 
+### 6.3 TA3 — Check the host
+
+1. Run `cargo nextest run --locked --workspace -- test_capabilities browser::manifest::testing`.
+
+   Result: An expired request, an unknown agent or a request for a different
+   host cannot start a lookup. A cancelled request leaves no pending work.
+
+2. Use a new private Horizon profile with no running host and no account
+   variables. Run `horizon test-capabilities`.
+
+   Result: The host is `offline`. The product list is empty.
+
+### 6.4 TA4 — Compare the three clients
+
+1. Start one Horizon host in that profile. Keep Settings closed. In the
+   same profile, run `horizon test-capabilities`. On the native Horizon MCP
+   server (`horizon --browser-mcp`, without a remote browser target),
+   find `test_capabilities` in the tool list. Call it with `{}`.
+
+   Result: Both replies show `checked`, a check time, and two separate
+   `not_connected` rows. The next step is to connect an account.
+
+2. Select **Settings**, **Browsers**, then **Check access** on this computer.
+
+   Result: The web and app rows agree with the command and tool. The page
+   opens without a network lookup. No new panel or device appears.
+
+### 6.5 TA5 — Keep the destination
+
+1. Select the board of a paired home on the client. Outside any panel, run
+   the command in the client profile.
+
+   Result: The reply shows `use_home`. It does not describe the local accounts
+   as accounts on the home. Run the check in the project on the home.
+
 ## 7. Pass criteria
 
-All tests pass. Neither test starts a device session.
+The three clients agree for the same host. No test starts a device session.
 
 ## 8. Cleanup
 
-No persistent account, build or device is necessary.
+Close the private clients and host. No persistent account, build or device is necessary.

@@ -120,8 +120,12 @@ def check():
                 skill = 'horizon-browser'
             elif name == 'sync_simulated_link':
                 skill = 'horizon-sync'
+            elif name == 'test_capabilities':
+                skill = 'horizon-mobile'
             if name not in documents.get(skill, ''):
                 errors.append(f'{relative}: {name} missing from {skill}')
+            if name == 'test_capabilities' and name not in documents.get('horizon-browser', ''):
+                errors.append(f'{relative}: {name} missing from horizon-browser')
             count += 1
     for source in SOURCES.keys() - discovered_sources:
         errors.append(f'{source}: coverage route no longer names an MCP server')

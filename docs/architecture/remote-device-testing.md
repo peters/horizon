@@ -1,5 +1,11 @@
 # Native app tests on BrowserStack
 
+> **Historical design.** [Change 2074](https://github.com/peters/horizon/pull/2074)
+> removed the runner described below. For current instructions use
+> [Horizon mobile](../../assets/plugins/codex/skills/horizon-mobile/SKILL.md).
+> Call `test_capabilities` on the project host to check access first.
+> A capacity result cannot build, sign or approve an app.
+
 A project declares its builds, matrix, backend and recipes in `AGENTS.md`.
 The MCP tools and CLI use the same native host.
 The host builds and uploads each platform once.
