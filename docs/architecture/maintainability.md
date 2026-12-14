@@ -283,7 +283,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   resume/copy actions without changing provider bindings.
 - `agent_work/` keeps restart-work evidence separate from conversation binding.
   `command.rs` verifies external executable ownership with a bounded shell probe; functions and aliases keep their ordinary launch.
-  `ledger.rs` correlates lifecycle events by prompt; `transcript.rs` reads bounded
+  `hook_input.rs` enforces the [event and picture budgets](turn-event-pictures.md)
+  before provider parsing. `ledger.rs` correlates lifecycle events by prompt.
+  `transcript.rs` reads bounded
   provider tails without retaining their content; `policy.rs` makes conservative
   restart decisions from explicit evidence. `store.rs` owns bounded, private,
   atomic metadata writes and one-shot handoff claims. The UI's internal

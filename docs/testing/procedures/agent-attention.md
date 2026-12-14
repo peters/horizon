@@ -367,6 +367,22 @@ panel.
 
    Result: No `.pending.` file remains in the health directory.
 
+#### A6a — A tool returns an inline picture
+
+1. On a fresh stand-in Codex panel, send `UserPromptSubmit` followed by
+   `PreToolUse` for `view_image`. Check that one tool is open. Return a
+   `PostToolUse` event with the same session, turn and tool IDs and a
+   `tool_response` array with one `input_image`. For `image_url` use
+   `data:application/octet-stream;base64,` followed by a base64-encoded
+   synthetic 2 MiB PNG.
+2. Check that the hook exits 0, the tool count returns to zero and the panel
+   stays **Working**. Verify that no image data or pending marker remains.
+   Run a second small tool and then `Stop`. The panel reaches **Done**.
+3. Repeat with fresh fixtures for each invalid case. Truncate the JSON,
+   exceed 1 MiB in the other fields, or return an image over 20 MiB.
+   Each call exits 1, invalidates the health marker and leaves no pending
+   marker.
+
 ### 6.7 A7 — Live registry reconciliation, fast exit, and startup drift repair
 
 1. Start the candidate with `--new-session` on the synthetic configuration.

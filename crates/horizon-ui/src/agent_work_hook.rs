@@ -12,8 +12,6 @@ use horizon_core::restart_drain::{NoticeStore, RESTART_CONTEXT};
 
 mod agy;
 
-const MAX_HOOK_BYTES: u64 = 1024 * 1024;
-
 #[derive(Debug)]
 enum HookError {
     Save(io::Error),
@@ -232,11 +230,7 @@ impl HookContext {
     }
 
     fn read_and_apply(&self, input: impl Read, now: i64) -> io::Result<Applied> {
-        let mut bytes = Vec::new();
-        input.take(MAX_HOOK_BYTES + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_HOOK_BYTES {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "hook input exceeds limit"));
-        }
+        let bytes = HookInput::read_bytes(self.kind, input)?;
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid lifecycle input");
         if self.kind == PanelKind::Agy {
             let record = self.store.read_report(&self.panel)?;
@@ -361,7 +355,7 @@ mod tests {
         assert_eq!(pending_markers(temp.path()), Vec::<String>::new());
 
         let oversized = context
-            .process(io::repeat(b' ').take(MAX_HOOK_BYTES + 1), 1)
+            .process(io::repeat(b' ').take(HookInput::MAX_BYTES + 1), 1)
             .expect_err("oversized input");
         assert_eq!(oversized.to_string(), "hook input exceeds limit");
         assert_eq!(pending_markers(temp.path()), Vec::<String>::new());
@@ -678,6 +672,51 @@ mod tests {
         assert_eq!(state(), TurnState::Working);
         assert_eq!(run("Stop", serde_json::json!({"prompt_id": "run-1"}), 3_000), None);
         assert_eq!(state(), TurnState::Finished);
+    }
+
+    #[test]
+    fn inline_image_closes_its_tool_and_keeps_the_panel_healthy() {
+        let temp = tempfile::tempdir().expect("fixture");
+        let context = HookContext {
+            root: temp.path().to_path_buf(),
+            store: WorkStore::new(temp.path()),
+            panel: "panel".into(),
+            owner: "owner".into(),
+            kind: PanelKind::Codex,
+            restored_session: None,
+        };
+        context
+            .store
+            .register_owner("panel", context.kind, "owner", Some("s1"), temp.path())
+            .expect("register");
+        let event = |name, response, at| {
+            let input = serde_json::json!({
+                "hook_event_name": name, "session_id": "s1", "turn_id": "t1",
+                "cwd": temp.path(), "transcript_path": null,
+                "tool_name": "view_image", "tool_use_id": "tool-1", "tool_response": response
+            });
+            context.process(serde_json::to_string(&input).expect("json").as_bytes(), at)
+        };
+        let open = || {
+            context
+                .store
+                .read("panel")
+                .expect("healthy")
+                .expect("record")
+                .ledger
+                .open_tool_use_count()
+        };
+        event("UserPromptSubmit", serde_json::Value::Null, 1).expect("turn");
+        event("PreToolUse", serde_json::Value::Null, 2).expect("start");
+        assert_eq!(open(), 1);
+        let image = serde_json::json!([{
+            "type": "input_image", "detail": "original",
+            "image_url": format!("data:application/octet-stream;base64,{}", "AQID".repeat(300_000))
+        }]);
+        assert_eq!(event("PostToolUse", image, 3).expect("image result"), None);
+        assert_eq!(open(), 0);
+        event("Stop", serde_json::Value::Null, 4).expect("stop");
+        assert!(pending_markers(temp.path()).is_empty());
     }
 
     #[test]

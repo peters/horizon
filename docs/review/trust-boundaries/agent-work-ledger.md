@@ -53,10 +53,18 @@ untrusted input.
 - **One panel cannot write another panel.** `HORIZON_WORK_PANEL` and
   `HORIZON_WORK_OWNER` come from the launch environment, and `valid_id` restricts
   identifiers to 1–128 ASCII alphanumeric, `-`, or `_` bytes.
-- **Inputs and records are bounded.** Hook input is capped at 1 MiB, session IDs
-  at 512 bytes with a leading ASCII alphanumeric byte
-  (`valid_observed_session_id`), and stored JSON records at `MAX_RECORD_BYTES`
-  (`262_144` bytes). Paths in hook inputs must be absolute.
+- **Inputs and records are bounded.** Lifecycle JSON is capped at 1 MiB.
+  One Codex `PostToolUse` result for `view_image` may also carry one inline
+  picture. `HookInput::read_bytes` bounds the extra bytes by the base64
+  expansion of `MAX_PICTURE_FILE_BYTES` (20 MiB before encoding). Only the
+  encoded data inside the returned `input_image` URL qualifies. The URL
+  prefix, tool arguments, other fields and whitespace still count toward
+  1 MiB. The reader drops the encoded data before the ledger parser runs.
+  It never opens a file from this result or decodes the picture. The launch,
+  session, subagent and pending-marker checks also apply to these events.
+  Session IDs have a 512-byte limit and start with an ASCII alphanumeric
+  byte (`valid_observed_session_id`). Stored JSON records have a limit of
+  `MAX_RECORD_BYTES` (`262_144` bytes). Paths in hook inputs must be absolute.
 - **Session, prompt, generation, and clock checks prevent replay.** `TurnLedger`
   refuses another `session_id` unless the launch starts a new session
   (`crates/horizon-core/src/agent_work/ledger.rs`). It accepts `SessionStart`

@@ -5,6 +5,7 @@ mod brief;
 mod command;
 mod context_use;
 mod discovery;
+mod hook_input;
 mod ledger;
 mod lifecycle;
 mod model_in_use;
