@@ -32,7 +32,7 @@ in the menu, on the page and at the save control.
 | Away user opens **Home** with **Full access** | Home agent and video options, secret names and presence, revision and public key | No stored value returns. **Replace** starts empty. |
 | Away user confirms an add or replacement on **Home** | The new input and the resulting status | Only the home stores the new value. The away editor clears its input. |
 | Away user confirms removal on **Home** | The updated list | Only the home removes the name and value. |
-| Full subscriber confirms a test account | Product grant flags, presence and revision | The selected home can use the pair for the chosen products until withdrawal or exit. |
+| Full subscriber confirms a test account | Product grant flags, duration, presence and revision | The selected home can use the pair until restart or, for an explicitly remembered home pair, until withdrawal. |
 | Limited device, separate hub or peer without the capability | No Settings metadata | The operation is unavailable. No local save takes its place. |
 | New local agent on either computer | Values published on its own computer | Existing processes keep their environment. The named-secret feature adds nothing to a plain shell. |
 
@@ -109,9 +109,13 @@ The extension uses the same direct connection and role. A grant names web,
 apps or both. The owner selects two matching test names on the home or
 supplies one account sealed for that process, revision and product selection.
 The host can also withdraw selected grants. The reply returns presence.
-**Connected** means the home holds a temporary grant. Closing the window
-does not end it. Disconnecting the product or restarting Horizon on the
-home ends it. **Setup found** means a configuration exists. The separate
+**Connected** means the home has an active grant. Closing the window
+keeps it. The product shows **Until restart** by default. A home that
+advertises `can_remember` also accepts **Keep access after restart**
+for a configured pair on that home. This gives **Until disconnected**.
+**Saved on home** means the home has matching names and both values
+are present. The product has no active grant through Connections.
+**Setup found** means a configuration exists. The separate
 **Check access** action verifies plan access and capacity.
 On a narrow card the control wraps below the text and takes only its
 own row height. Both product states stay visible together.
@@ -122,8 +126,19 @@ includes the provider configuration and credential generation. A web grant
 can create only the [managed web profile](test-access.md). Its public
 configuration commits before the runtime adopts the pair. Failure between
 the two steps can leave an empty profile. Reload before trying again.
-The pair stays in this process. On restart only the profile can remain.
-An existing app environment or named secret has its own lifecycle.
+The pair stays in this process. The protected vault has a separate
+`test-access/v1/<node>` row for approvals. Each product refers to the
+two saved names and their row versions. A conditional write replaces
+only the selected products. A temporary replacement or withdrawal
+clears those references. The edit revision includes the node and row
+version. An existing app environment or named secret has its own lifecycle.
+
+At startup the named secrets worker resolves matching, unchanged
+pairs. The desktop and headless host use the same local workbench
+before accepting settings calls. A web grant needs its original
+managed profile and unshared session slots. A missing or changed
+pair leaves **Needs access** with a way to reapprove or disconnect.
+Restoring credentials performs no plan lookup, upload or session start.
 
 The home checks the revision before a change. It compares the configuration
 in the write transaction and the secret row version at the value write.
@@ -191,8 +206,9 @@ capability never receives the decision.
 Run `sync_test_connections_distinguish_a_live_grant_from_settings_left_after_restart`
 and [TA8](../testing/procedures/test-access.md#68-ta8--check-the-destination-after-setup-a-move-or-a-restore)
 when the account labels or stacked setting rows change. With access to
-both products, both show **Connected**. After a restart with only the
-saved web profile, the web row shows **Setup found** and the app row
+both products, both show **Connected**. After a restart with a saved
+pair and no grants, both rows show **Saved on home**. With only the
+public web profile, the web row shows **Setup found** and the app row
 shows **No account**. Neither can claim **Connected**. At 340 points
 the first control takes only its own row height. Both product labels
 must remain visible, as they do at 750 points.
@@ -201,7 +217,9 @@ HS-08 checks the **Connections** page. It offers the selected home's
 test pair, a pair on this device, a configured local keyring account
 or a masked form. Local reads start only after the person confirms the
 products and home. The page discards the read handle and draft on a
-change of connection or tab. A grant copies the current pair once.
+change of connection or tab. A client-supplied pair is always temporary.
+Run [HS-13](../testing/procedures/home-settings.md#613-hs-13--keep-access-after-restart)
+for restart, replacement, recovery and withdrawal.
 
 Use HS-07 in the [home settings procedure](../testing/procedures/home-settings.md).
 `sync_home_settings_test_pair_is_bound_to_the_home_revision_and_scope`

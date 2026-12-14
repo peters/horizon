@@ -512,7 +512,8 @@ Traps:
 Before the switch, list the web profiles and targets the person needs
 and whether app tests use the same account. Keep the inventory private
 and record only presence and scope. Check settings separately from
-keyring bindings, Horizon Secrets, launch variables and temporary grants.
+keyring bindings, Horizon Secrets, launch variables and each grant's
+duration. **Until disconnected** applies to the selected home only.
 Never put those values into a recurring copy or a log. The owner can
 select the source again in **Home → Connections**. Check any other
 profile against its own binding.

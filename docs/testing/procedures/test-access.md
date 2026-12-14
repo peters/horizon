@@ -128,8 +128,9 @@ Use the tools in the [build instructions](../../../AGENTS.md). Install
    Decline both products on the first run. Confirm that a project opens
    and that the report marks each product as deliberately skipped.
 2. With the synthetic source only, grant both products to one home.
-   Verify **Connected** on each product and the explanation that the
-   grant ends when Horizon restarts on that home or the owner disconnects.
+   Leave **Keep access after restart** clear. Verify **Connected**
+   and **Until restart** on each product. Test a persistent approval
+   separately with [HS-13](home-settings.md#613-hs-13--keep-access-after-restart).
    At 340 and 750 points, run
    `sync_test_connections_distinguish_a_live_grant_from_settings_left_after_restart`.
    Both product states fit in one card without a gap filling the viewport.

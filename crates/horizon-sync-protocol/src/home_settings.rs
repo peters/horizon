@@ -45,7 +45,7 @@ impl crate::HomeTestEdit {
         use crate::home_test_edit::Source;
         (self.websites || self.apps)
             && match &self.source {
-                Some(Source::Names(names)) => names.is_test_pair(),
+                Some(Source::Names(names) | Source::Remember(names)) => names.is_test_pair(),
                 Some(Source::SealedPair(bytes)) => (64..=MAX_PAIR_BYTES).contains(&bytes.len()),
                 Some(Source::Disconnect(true)) => true,
                 _ => false,
@@ -141,7 +141,9 @@ impl HomeSettingsReply {
                 && s.tests
                     .is_none_or(|t| !t.can_review || t.version != HOME_TEST_CONNECTIONS_VERSION))
             || s.public_key.len() != HOME_SETTINGS_KEY_BYTES
-            || s.tests.is_some_and(|tests| tests.version == 0)
+            || s.tests.is_some_and(|tests| {
+                tests.version == 0 || (!tests.can_remember && (tests.web_remembered || tests.apps_remembered))
+            })
             || s.agents.is_none()
             || !s
                 .streaming
@@ -162,6 +164,26 @@ impl HomeSettingsReply {
 mod tests {
     use super::*;
     use crate::{HomeAgentOptions, HomeSecretStatus, HomeSecretWrite, HomeSettingsSnapshot, HomeStreamingOptions};
+
+    #[test]
+    fn sync_remember_requires_a_product_and_a_dedicated_matching_home_pair() {
+        use crate::{HomeTestEdit, HomeTestNames, home_test_edit::Source};
+        let valid = |websites, key: &str| {
+            HomeTestEdit {
+                websites,
+                apps: false,
+                source: Some(Source::Remember(HomeTestNames {
+                    username: "QA_BROWSERSTACK_USERNAME".into(),
+                    access_key: key.into(),
+                })),
+            }
+            .valid()
+        };
+        assert!(valid(true, "QA_BROWSERSTACK_ACCESS_KEY"));
+        assert!(!valid(false, "QA_BROWSERSTACK_ACCESS_KEY"));
+        assert!(!valid(true, "OTHER_BROWSERSTACK_ACCESS_KEY"));
+        assert!(!valid(true, "QA_PRIVATE_KEY"));
+    }
 
     #[test]
     fn sync_home_settings_plan_rows_require_unique_profiles_and_one_app_result() {
@@ -272,6 +294,27 @@ mod tests {
             outcome: Outcome::Ok as i32,
             snapshot: Some(snapshot.clone()),
         };
+        assert!(reply.validate().is_ok());
+        let tests = reply
+            .snapshot
+            .as_mut()
+            .expect("snapshot")
+            .tests
+            .insert(crate::HomeTestConnections {
+                version: HOME_TEST_CONNECTIONS_VERSION,
+                web_remembered: true,
+                ..Default::default()
+            });
+        assert!(!tests.can_remember);
+        assert!(reply.validate().is_err());
+        reply
+            .snapshot
+            .as_mut()
+            .expect("snapshot")
+            .tests
+            .as_mut()
+            .expect("tests")
+            .can_remember = true;
         assert!(reply.validate().is_ok());
         reply.outcome = Outcome::Busy as i32;
         assert!(reply.validate().is_err());

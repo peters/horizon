@@ -19,6 +19,7 @@ use super::{
     KeyringCredentialStore, RemoteCredentialError, RemoteCredentialStore, Sealed, SecretSink, SessionCredentialStore,
     readiness,
 };
+use crate::named_secrets::test_grants::Grants;
 
 /// Boxed store the worker thread owns; the allocation path borrows it later.
 pub type SharedStore = Arc<Mutex<Box<dyn RemoteCredentialStore + Send>>>;
@@ -174,6 +175,7 @@ impl CredentialValueReply {
 
 /// Session store plus a keychain worker, with a presence cache the UI reads.
 pub struct CredentialWorkbench {
+    pub(crate) remembered: Grants,
     web_test_grant: bool,
     app_test_grant: Option<test_access::TestAccount>,
     generation: u64,
@@ -228,6 +230,7 @@ impl CredentialWorkbench {
             .ok();
         Self {
             generation: 0,
+            remembered: Grants::default(),
             web_test_grant: false,
             app_test_grant: None,
             session: SessionCredentialStore::new(),

@@ -1,5 +1,7 @@
 #[path = "settings/isolation.rs"]
 mod isolation;
+#[path = "settings/remember.rs"]
+mod remember;
 
 use super::{
     DeviceRole, Path, SyncHomeService, SyncNodeCatalog, SyncSubscriber, SyncSubscriberAuth, fast_home_config, ms,

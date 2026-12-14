@@ -10,7 +10,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
-use crate::remote_browser_credential::test_access::TestAccount;
+use super::test_grants::Restored;
+use crate::remote_browser_credential::{CredentialWorkbench, test_access::TestAccount};
 use horizon_sync_protocol::HomeTestNames;
 use zeroize::Zeroizing;
 
@@ -23,6 +24,7 @@ const REVALIDATE_AFTER: Duration = Duration::from_secs(10);
 type WakeCallback = Arc<dyn Fn() + Send + Sync>;
 
 enum Command {
+    RestoreTests(String),
     TestPair(HomeTestNames, Sender<Option<TestAccount>>),
     Refresh(u64, Vec<SecretName>),
     SyncNames(u64, Vec<SecretName>),
@@ -33,6 +35,7 @@ enum Command {
 }
 
 enum Event {
+    TestAccess(Option<Box<Restored>>),
     Refreshed {
         generation: u64,
         asked: Vec<SecretName>,
@@ -52,6 +55,8 @@ enum Event {
 
 /// Non-blocking handle used by the Settings UI and application frame loop.
 pub struct NamedSecretWorkbench {
+    restored: Option<Box<Restored>>,
+    changed: BTreeSet<SecretName>,
     commands: Option<Sender<Command>>,
     events: Option<Receiver<Event>>,
     vault: Arc<NamedSecretVault>,
@@ -74,6 +79,23 @@ impl fmt::Debug for NamedSecretWorkbench {
 }
 
 impl NamedSecretWorkbench {
+    /// Ask the existing worker once at startup, even when no Settings window opens.
+    pub fn restore_test_access(&mut self, node: String) {
+        self.in_flight += 1;
+        self.send(Command::RestoreTests(node));
+    }
+
+    /// Adopt a local startup read before accepting a remote edit. A local
+    /// replacement or removal invalidates only the grants using that name.
+    pub fn apply_test_access(&mut self, credentials: &mut CredentialWorkbench, config: &crate::Config) {
+        if let Some(restored) = self.restored.take() {
+            credentials.restore_tests(*restored, config);
+        }
+        for name in std::mem::take(&mut self.changed) {
+            credentials.test_secret_changed(name.as_str());
+        }
+    }
+
     /// Ask for one configured test pair on the existing worker. Dropping
     /// the receiver discards an outstanding answer on a change of destination.
     #[must_use]
@@ -108,6 +130,8 @@ impl NamedSecretWorkbench {
             tracing::error!("cannot start named secrets worker thread: {error}");
             super::publish(BTreeMap::new());
             return Self {
+                restored: None,
+                changed: BTreeSet::new(),
                 commands: None,
                 events: None,
                 seen_vault_names: vault.names_generation(),
@@ -122,6 +146,8 @@ impl NamedSecretWorkbench {
             };
         }
         let mut bench = Self {
+            restored: None,
+            changed: BTreeSet::new(),
             commands: Some(commands),
             events: Some(events),
             seen_vault_names: vault.names_generation(),
@@ -280,7 +306,18 @@ impl NamedSecretWorkbench {
     fn apply_event(&mut self, event: Event) {
         self.in_flight = self.in_flight.saturating_sub(1);
         self.seen_vault_names = self.vault.names_generation();
+        // A later names refresh supersedes a status update, never a committed rotation.
+        if let Event::Stored {
+            name, result: Ok(()), ..
+        }
+        | Event::Deleted {
+            name, result: Ok(()), ..
+        } = &event
+        {
+            self.changed.insert(name.clone());
+        }
         match event {
+            Event::TestAccess(result) => self.restored = result,
             Event::Refreshed {
                 generation,
                 asked,
@@ -418,6 +455,7 @@ fn worker_loop(
 ) {
     while let Ok(command) = commands.recv() {
         let event = match command {
+            Command::RestoreTests(node) => Event::TestAccess(vault.restore_test_grants(node).ok().map(Box::new)),
             Command::TestPair(names, reply) => {
                 let _ = reply.send(read_test_account(vault, &names));
                 if let Some(wake) = wake {

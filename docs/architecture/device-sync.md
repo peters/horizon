@@ -1579,7 +1579,11 @@ internal publisher. A bounded channel takes the request to the home process.
 The settings worker reads the local store and the metadata of named secrets.
 The allowed changes are three agent options, the video codec, the frame rate
 limit and individual named secrets. When the home supports test connections,
-the same channel can grant or withdraw temporary access and check a plan.
+the same channel can grant or withdraw test access and check a plan.
+Access lasts until restart by default. A home advertising `can_remember`
+can keep approval for a selected pair already in that home's vault.
+Only that home reads the stored references at startup. See
+[HS-13](../testing/procedures/home-settings.md#613-hs-13--keep-access-after-restart).
 One further capability permits a decision on an existing app test. The
 reply must match its current ticket. The project and account stay under
 the control of the home. No request accepts a configuration file.

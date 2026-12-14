@@ -91,7 +91,7 @@ source needs both OS bindings on a supported profile at the fixed endpoint.
 No field is prefilled with a stored value. A local draft never crosses on
 pairing, inspection or cancellation.
 
-Home test grants are separate from writes to the vault. On the home, only
+Home test grants never change the original secret rows. On the home, only
 configured matching names ending in `BROWSERSTACK_USERNAME` and
 `BROWSERSTACK_ACCESS_KEY`, with the same optional prefix and underscore,
 can supply the pair. The owner can instead send a pair sealed to this
@@ -99,6 +99,14 @@ process. No keyring is copied. The subscriber does not receive a value.
 The workbench checks its generation and the live call before adoption.
 Temporary grants end on withdrawal or process exit. This does not withdraw
 an existing environment binding or a value from a child process.
+
+Persistent access is opt-in. The vault holds one private row per node
+outside the named namespace. The row contains only two name and version
+references per approved product. Never publish this row, export it as a
+setting, or turn a supplied pair into a saved credential. Check the
+configured names, recorded revisions and dedicated pair rule at startup.
+An unavailable vault or changed pair must not restore a grant. A local
+writer with the same OS identity controls this vault and is trusted.
 
 An app test decision on this channel can consume a grant. It cannot
 read an account, select an account or update the vault. Only a Full

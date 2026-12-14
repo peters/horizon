@@ -1,9 +1,10 @@
-//! Test connections are scoped to one home runtime. A session can send
-//! a sealed pair, select matching names here, or withdraw a previous grant.
+//! Only a matching pair already on this home can be approved across restarts.
+//! A sealed pair from a client is always limited to the current process.
 use super::{
     Action, Config, HomeSettingsJob, NamedSecretVault, Outcome, PublicKey, SecretKey, SecretName, Snapshot, Zeroizing,
 };
 use crate::browser::remote::RemoteAdapterKind;
+use crate::named_secrets::test_grants::Update;
 use crate::remote_browser_credential::{
     CredentialWorkbench,
     test_access::{TEST_PROFILE, TestAccount, TestScope, prepare_test_profile},
@@ -18,6 +19,7 @@ use std::sync::OnceLock;
 
 pub enum TestSource {
     Home(HomeTestNames),
+    Remember(HomeTestNames),
     Pair(TestAccount),
     Disconnect,
 }
@@ -35,7 +37,8 @@ impl TestSource {
         let apps = scope.apps();
         let source = match self {
             Self::Home(names) if names.is_test_pair() => Source::Names(names),
-            Self::Home(_) => return Err(Outcome::Invalid),
+            Self::Remember(names) if names.is_test_pair() => Source::Remember(names),
+            Self::Home(_) | Self::Remember(_) => return Err(Outcome::Invalid),
             Self::Disconnect => Source::Disconnect(true),
             Self::Pair(pair) => {
                 let key = PublicKey::from_slice(key).map_err(|_| Outcome::Invalid)?;
@@ -55,9 +58,11 @@ impl TestSource {
     }
 }
 
-struct Change {
+pub(super) struct Change {
+    node: String,
     scope: TestScope,
     account: Option<TestAccount>,
+    update: Update,
 }
 
 fn read_pair(names: &HomeTestNames, config: &Config, vault: &NamedSecretVault) -> Result<TestAccount, Outcome> {
@@ -89,10 +94,16 @@ fn open_pair(edit: &HomeTestEdit, sealed: &[u8], revision: u64, key: &SecretKey)
     .map_err(|_| Outcome::Invalid)
 }
 
+enum Committed {
+    Tests(Box<Change>),
+    Secret(SecretName),
+}
+
 pub(super) struct HostTests {
     generation: u64,
+    can_grant_web: bool,
     status: HomeTestConnections,
-    pending: OnceLock<Change>,
+    committed: OnceLock<Committed>,
 }
 
 impl HostTests {
@@ -102,6 +113,7 @@ impl HostTests {
             version: HOME_TEST_CONNECTIONS_VERSION,
             can_check: true,
             can_review: true,
+            can_remember: true,
             websites: grants.websites,
             apps: grants.apps,
             web_configured: config
@@ -113,11 +125,21 @@ impl HostTests {
             app_environment: ["BROWSERSTACK_USERNAME", "BROWSERSTACK_ACCESS_KEY"].iter().all(|name| {
                 std::env::var_os(name).is_some_and(|value| !Zeroizing::new(value.into_encoded_bytes()).is_empty())
             }),
+            ..Default::default()
         };
         Self {
             generation: credentials.generation(),
+            can_grant_web: credentials.web_grant_available(),
             status,
-            pending: OnceLock::new(),
+            committed: OnceLock::new(),
+        }
+    }
+
+    pub(super) fn with_duration(&self, (web_remembered, apps_remembered): (bool, bool)) -> HomeTestConnections {
+        HomeTestConnections {
+            web_remembered,
+            apps_remembered,
+            ..self.status
         }
     }
 
@@ -128,7 +150,8 @@ impl HostTests {
             .map_err(|_| Outcome::Failed)?
             .hash(&mut stamp);
         snapshot.revision = stamp.finish().max(1);
-        snapshot.tests = Some(self.status);
+        let saved = snapshot.tests.ok_or(Outcome::Invalid)?;
+        snapshot.tests = Some(self.with_duration((saved.web_remembered, saved.apps_remembered)));
         Ok(snapshot)
     }
 
@@ -139,23 +162,87 @@ impl HostTests {
         vault: &NamedSecretVault,
         revision: u64,
         key: &SecretKey,
-    ) -> Result<(), Outcome> {
+    ) -> Result<Change, Outcome> {
         let scope = match (edit.websites, edit.apps) {
             (true, true) => TestScope::Both,
             (true, false) => TestScope::Websites,
             (false, true) => TestScope::Apps,
             _ => return Err(Outcome::Invalid),
         };
-        let account = match edit.source.as_ref().ok_or(Outcome::Invalid)? {
-            Source::Names(names) => Some(read_pair(names, config, vault)?),
+        let source = edit.source.as_ref().ok_or(Outcome::Invalid)?;
+        let account = match source {
+            Source::Names(names) | Source::Remember(names) => Some(read_pair(names, config, vault)?),
             Source::SealedPair(bytes) => Some(open_pair(edit, bytes, revision, key)?),
             Source::Disconnect(true) => None,
             Source::Disconnect(false) => return Err(Outcome::Invalid),
         };
         if scope.web() && account.is_some() {
+            if !self.can_grant_web {
+                return Err(Outcome::Invalid);
+            }
             prepare_test_profile(&mut config.browser.remote).map_err(|_| Outcome::Invalid)?;
         }
-        self.pending.set(Change { scope, account }).map_err(|_| Outcome::Stale)
+        let node = config.sync.effective_node_id();
+        let remember = match source {
+            Source::Remember(names) => Some(names),
+            _ => None,
+        };
+        let update = vault.prepare_test_grants(&node, scope, remember)?;
+        Ok(Change {
+            node,
+            scope,
+            account,
+            update,
+        })
+    }
+
+    pub(super) fn commit(&self, vault: &NamedSecretVault, change: Change) -> Result<(), Outcome> {
+        vault.save_test_grants(&change.update)?;
+        self.committed
+            .set(Committed::Tests(Box::new(change)))
+            .map_err(|_| Outcome::Stale)
+    }
+
+    pub(super) fn secret_changed(&self, name: SecretName) {
+        // A successful rotation must retire the old account even if building
+        // the reply from the two databases subsequently fails.
+        let _ = self.committed.set(Committed::Secret(name));
+    }
+
+    fn adopt(self, credentials: &mut CredentialWorkbench, config: &Config, active: bool) -> Result<(), Outcome> {
+        let change = match self.committed.into_inner() {
+            None => return Ok(()),
+            Some(Committed::Secret(name)) => {
+                credentials.test_secret_changed(name.as_str());
+                return Ok(());
+            }
+            Some(Committed::Tests(change)) => *change,
+        };
+        if change.node != config.sync.effective_node_id() {
+            return Err(Outcome::Stale);
+        }
+        credentials.remembered = change.update.grants;
+        // A committed withdrawal or replacement must retire the previous
+        // account even when the reply is lost. Never install a late pair.
+        if let Some(account) = change.account {
+            if !active
+                || self.generation != credentials.generation()
+                || change.scope.web() && !config.browser.remote.providers.contains_key(TEST_PROFILE)
+            {
+                credentials.disconnect_tests(change.scope);
+                return Err(if active { Outcome::Stale } else { Outcome::Busy });
+            }
+            if credentials
+                .connect_tests(&mut config.browser.remote.clone(), change.scope, account)
+                .is_err()
+            {
+                credentials.disconnect_tests(change.scope);
+                return Err(Outcome::Invalid);
+            }
+        } else {
+            credentials.disconnect_tests(change.scope);
+        }
+        Ok(())
     }
 }
 
@@ -181,29 +268,13 @@ impl HomeSettingsJob {
         credentials: &mut CredentialWorkbench,
         config: &Config,
     ) {
-        let result = result.and_then(|snapshot| {
-            let Some(host) = self.tests else { return Ok(snapshot) };
-            if let Some(change) = host.pending.into_inner() {
-                if !self.call.active() {
-                    return Err(Outcome::Busy);
-                }
-                if host.generation != credentials.generation() {
-                    return Err(Outcome::Stale);
-                }
-                if let Some(account) = change.account {
-                    let mut remote = config.browser.remote.clone();
-                    if change.scope.web() && !remote.providers.contains_key(TEST_PROFILE) {
-                        return Err(Outcome::Stale);
-                    }
-                    credentials
-                        .connect_tests(&mut remote, change.scope, account)
-                        .map_err(|_| Outcome::Invalid)?;
-                } else {
-                    credentials.disconnect_tests(change.scope);
-                }
-            }
-            HostTests::new(credentials, config).attach(snapshot, config)
-        });
+        let result = match self.tests {
+            Some(host) => host
+                .adopt(credentials, config, self.call.active())
+                .and(result)
+                .and_then(|snapshot| HostTests::new(credentials, config).attach(snapshot, config)),
+            None => result,
+        };
         self.call.finish(result);
     }
 }

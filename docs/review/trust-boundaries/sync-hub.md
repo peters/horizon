@@ -754,6 +754,10 @@ The test account extension passes through the same checks as a settings
 change. The only possible recipients of a sealed pair are the selected
 home process and its own session workbench. Neither the hub nor another
 subscriber can request a value in a reply. The action cannot start a test.
+The home can remember a separate approval for each product only when
+the Full subscriber explicitly selects a matching pair on that home.
+Withdrawal removes the selected approval before the home confirms it.
+Connection loss never retries the change.
 
 Only a hub in the home process offers `home-settings-v1`. A separate hub
 has no handler. A peer can send an operation without a grant or after revoke.

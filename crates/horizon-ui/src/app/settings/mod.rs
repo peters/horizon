@@ -492,6 +492,8 @@ impl HorizonApp {
     /// The settings worker wakes the UI context after queuing each reply, so no
     /// periodic poll is needed while requests are in flight.
     pub(super) fn apply_settings_io(&mut self) {
+        self.named_secrets
+            .apply_test_access(&mut self.remote_browser_credentials, &self.template_config);
         while self.take_settings_reply() {}
     }
 
@@ -749,6 +751,8 @@ impl HorizonApp {
     }
 
     fn apply_runtime_config_inner(&mut self, config: &Config, bump_on_change: bool) {
+        self.remote_browser_credentials
+            .update_test_bindings(&self.template_config, config);
         if bump_on_change && self.template_config != *config {
             self.settings_io.bump_generation();
         }

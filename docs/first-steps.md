@@ -240,20 +240,28 @@ without a test account.
    Connections**. Select **Check access**. Check the two products
    separately. This check uses no phone.
 
-   If a product shows **Connected**, the home already has the account
-   until you select **Disconnect** or the home restarts. **Setup found**
-   means it has settings. **Check access** verifies the plan. If all
+   For each **Connected** product, read **Until restart** or **Until
+   disconnected**. **Saved on home** means you can select the saved
+   pair without entering it again. **Setup found** means the home has settings.
+   **Check access** verifies the plan. If all
    slots are busy, wait for a free one. You can keep developing.
 
-   **CAUTION** A grant sends the selected account to the named home.
-   Check its name and the products before you continue.
+   **CAUTION** Check the home, products and duration before approving.
+   The selected home will be able to use that account.
 
 4. If access is missing, select **Connect account** or **Change access**.
-   Select the saved pair and the products you need. Confirm the grant.
-   Check access again. Use **Disconnect** to withdraw temporary access.
+   Select the account and products. For an unattended home, select a pair
+   already saved in **Home → Secrets** and tick **Keep access after restart**.
+   Leave it clear for temporary access. A pair from your laptop or the
+   entry form is always temporary. Select **Allow** and check access again.
+   **CAUTION** Disconnecting removes access for the selected products on this home.
 
-The grant ends when the home process stops. The original account stays
-in its store. Other credentials on the home can still apply.
+5. To end access, choose **Disconnect** and confirm the products.
+   This keeps the original account in Secrets. Other credentials can
+   still apply. If you see **Needs access**, check or unlock Secrets on
+   the home, reload, then approve the account again with **Change access**.
+
+Keeping access never starts a test or approves an app upload.
 
 ## Ask the agent to test an app
 

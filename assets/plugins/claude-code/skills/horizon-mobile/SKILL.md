@@ -12,20 +12,24 @@ description: >-
 
 Start with `test_capabilities` in the project on the computer that runs
 the app test. Use the built-in `app_test` tool for an approved launch.
-It can use a temporary home grant. No key belongs in the conversation.
+It can use an approved home account. No key belongs in the conversation.
 
 ## Check the test account
 
 In **Settings → Home → Connections**, check the home name first.
-**Connected** means that the home already has a temporary grant.
+**Connected** means the home already has an active grant. Read its duration.
+**Saved on home** means the owner can select a pair without entering it again.
 **Setup found** means that settings exist. Check access before asking
 for an account. A plan with no free slots does not need another grant.
 
 If access is missing, use a direct connection with **Full access**.
 Choose **Connect account** or **Change access**. Pick a
 saved account, select websites, apps or both, and read the destination on
-**Allow**. The account stays available until Horizon exits on that home
-or the owner uses **Disconnect** there. Closing the window keeps the grant.
+**Allow**. Closing the window keeps access. The default is **Until restart**.
+For unattended use, the owner can select a pair already in **Home → Secrets**
+and tick **Keep access after restart**. Check **Until disconnected** for
+each selected product. A pair from the client or the entry form is always
+temporary. Replacing a grant also replaces its duration for that product.
 
 The choices include matching Horizon Secrets on either computer and a
 configured OS keyring profile on this device. Use `BROWSERSTACK_USERNAME`
@@ -35,17 +39,19 @@ profile needs the standard service URL with both Basic credentials in
 the OS store. On a device without a keyring the owner can type a pair into
 the masked form. Never ask for an access key in chat.
 
-Grants use a snapshot of the selected account. Reconnect after rotating
-the original. **Disconnect** leaves the original in place. Named secrets
+For **Needs access**, check or unlock Secrets on that home and reload.
+Use **Change access** to reapprove a replaced pair. **Disconnect** removes
+the selected approvals and leaves the original account in place. Named secrets
 can still reach new agents on their own computer through their existing
 environment policy. To keep them out of that environment, use the direct
 form or keyring. Switching homes clears the form. When the result is
 unknown, reload the same home first.
 
-The host can hold separate web and app grants until it exits. Withdrawing
+The host can hold separate web and app grants. Withdrawing
 one leaves the other intact. An empty web profile after a restart needs
 access on that computer. Run the check again after a restart or change of
-account. A temporary grant does not add variables to a terminal or change
+account. Keeping access never approves an upload or paid session.
+A grant does not add variables to a terminal or change
 the account of a standalone script. An existing host environment is a
 separate source and can remain available after withdrawal.
 
@@ -140,7 +146,7 @@ cannot use the home's account or file.
 
 Use the separate `scripts/mobile_session.py` workflow below for a requested
 interactive flow with its own configured account and explicit permission.
-It does not inherit host approval, the cached upload or a temporary grant.
+It does not inherit host approval, the cached upload or a home grant.
 Do not use it to bypass a missing build, refusal or unknown result.
 
 ### The model

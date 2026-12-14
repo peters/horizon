@@ -1,5 +1,5 @@
 //! Explicit consent for test access on the selected home.
-use super::{Edit, HomePage, Snapshot, TestAccess, secrets, theme, widgets};
+use super::{Edit, Error, HomePage, Snapshot, TestAccess, secrets, theme, widgets};
 use egui::Ui;
 use horizon_core::named_secrets::{NamedSecretState, NamedSecretWorkbench};
 use horizon_core::remote_browser_credential::{
@@ -38,17 +38,25 @@ impl Choice {
     }
 }
 
-fn pairs<'a>(names: impl Iterator<Item = &'a str>, present: impl Fn(&str) -> bool) -> Vec<HomeTestNames> {
-    names
-        .filter_map(|name| {
-            let prefix = name.strip_suffix("BROWSERSTACK_USERNAME")?;
-            let pair = HomeTestNames {
-                username: name.into(),
-                access_key: format!("{prefix}BROWSERSTACK_ACCESS_KEY"),
-            };
-            (pair.is_test_pair() && present(&pair.username) && present(&pair.access_key)).then_some(pair)
-        })
-        .collect()
+fn pairs<'a>(
+    names: impl Iterator<Item = &'a str>,
+    present: impl Fn(&str) -> bool,
+) -> impl Iterator<Item = HomeTestNames> {
+    names.filter_map(move |name| {
+        let prefix = name.strip_suffix("BROWSERSTACK_USERNAME")?;
+        let pair = HomeTestNames {
+            username: name.into(),
+            access_key: format!("{prefix}BROWSERSTACK_ACCESS_KEY"),
+        };
+        (pair.is_test_pair() && present(&pair.username) && present(&pair.access_key)).then_some(pair)
+    })
+}
+
+fn home_pairs(snapshot: &Snapshot) -> impl Iterator<Item = HomeTestNames> {
+    let set = &snapshot.secrets;
+    pairs(set.iter().map(|row| row.name.as_str()), move |name| {
+        set.iter().any(|row| row.name == name && row.present)
+    })
 }
 
 fn sources(
@@ -57,11 +65,7 @@ fn sources(
     vault: &NamedSecretWorkbench,
     confirmed: &[HomeTestNames],
 ) -> Vec<Choice> {
-    let set = &snapshot.secrets;
-    let home = pairs(set.iter().map(|row| row.name.as_str()), |name| {
-        set.iter().any(|row| row.name == name && row.present)
-    });
-    let mut list = home.into_iter().map(Choice::Home).collect::<Vec<_>>();
+    let mut list = home_pairs(snapshot).map(Choice::Home).collect::<Vec<_>>();
     if let Some(config) = config {
         let names = &config.secrets.names;
         let local = pairs(names.iter().map(String::as_str), |name| {
@@ -74,7 +78,7 @@ fn sources(
                     _ => false,
                 }
         });
-        list.extend(local.into_iter().map(Choice::Local));
+        list.extend(local.map(Choice::Local));
         for (alias, profile) in &config.browser.remote.providers {
             if is_test_keychain_profile(profile) {
                 list.push(Choice::Store(alias.clone(), Box::new(profile.clone())));
@@ -96,6 +100,7 @@ pub(super) struct Form {
     confirmed: Vec<HomeTestNames>,
     web: bool,
     apps: bool,
+    remember: bool,
     user: Zeroizing<String>,
     key: Zeroizing<String>,
     pending: Option<Reading>,
@@ -144,6 +149,7 @@ impl Form {
         vault: &NamedSecretWorkbench,
     ) -> Result<Option<TestSource>, RemoteCredentialError> {
         match &self.choice {
+            Choice::Home(names) if self.remember => Ok(Some(TestSource::Remember(names.clone()))),
             Choice::Home(names) => Ok(Some(TestSource::Home(names.clone()))),
             Choice::Withdraw => Ok(Some(TestSource::Disconnect)),
             Choice::Local(names) => {
@@ -214,6 +220,7 @@ impl Form {
             if ui.radio(self.choice == *source, source.label(home)).clicked() && self.choice != *source {
                 self.choice = source.clone();
                 self.error = None;
+                self.remember = false;
                 self.user = Zeroizing::default();
                 self.key = Zeroizing::default();
             }
@@ -226,44 +233,78 @@ impl Form {
         }
     }
 
+    fn lifetime(&mut self, ui: &mut Ui, status: HomeTestConnections) {
+        if status.can_remember && matches!(self.choice, Choice::Home(_)) {
+            ui.checkbox(&mut self.remember, "Keep access after restart");
+        } else {
+            self.remember = false;
+            ui.weak(if status.can_remember {
+                "For access after restart, save BROWSERSTACK_USERNAME and BROWSERSTACK_ACCESS_KEY in Home → Secrets, then select that pair."
+            } else {
+                "Update Horizon on this home to keep access after restart."
+            });
+        }
+    }
+
+    fn summary(&self, home: &str) -> String {
+        let products = match self.scope() {
+            Some(TestScope::Websites) => "websites",
+            Some(TestScope::Apps) => "iPhone and Android apps",
+            Some(TestScope::Both) => "websites and apps",
+            None => return "Select at least one product.".into(),
+        };
+        if self.choice == Choice::Withdraw {
+            return format!(
+                "Disconnect {products} on {home}? This stays in effect after restart. Saved accounts, environment variables and running tests stay unchanged."
+            );
+        }
+        let duration = if self.remember {
+            "until you disconnect"
+        } else {
+            "until Horizon restarts there"
+        };
+        format!("Allow {home} to use this account for {products} {duration}. No upload or test starts.")
+    }
+
     fn consent(&mut self, ui: &mut Ui, home: &str, status: HomeTestConnections, choices: &[Choice]) -> bool {
         let revoke = self.choice == Choice::Withdraw;
         if !revoke {
             self.choices(ui, choices, home);
         }
         ui.add_space(6.);
-        ui.add_enabled_ui(!revoke || status.websites, |ui| {
+        let web = status.websites || status.web_remembered;
+        let apps = status.apps || status.apps_remembered;
+        ui.add_enabled_ui(!revoke || web, |ui| {
             ui.checkbox(&mut self.web, "Websites · Automate");
         });
-        ui.add_enabled_ui(!revoke || status.apps, |ui| {
+        ui.add_enabled_ui(!revoke || apps, |ui| {
             ui.checkbox(&mut self.apps, "iPhone and Android apps · App Automate");
         });
-        let note = if revoke {
-            format!(
-                "Remove temporary access on {home}. Original accounts, environment variables and running tests are unchanged."
-            )
-        } else {
-            format!(
-                "Allow {home} to use this account until Horizon restarts there. Closing this window keeps access. You can disconnect here. No test starts."
-            )
-        };
-        ui.label(note);
         if !revoke {
-            if matches!(self.choice, Choice::Home(_) | Choice::Local(_)) {
+            ui.add_space(8.);
+            self.lifetime(ui, status);
+        }
+        ui.add_space(6.);
+        ui.label(self.summary(home));
+        if !revoke {
+            if self.remember {
+                ui.weak("The account stays in Home → Secrets. New agents there can still receive the original variables. Approve access again if the pair changes.");
+            } else if matches!(self.choice, Choice::Home(_) | Choice::Local(_)) {
                 ui.label("This copies the current pair once. New agents can still receive the original variables until you remove them in Secrets.");
             } else if matches!(self.choice, Choice::Store(..)) {
                 ui.label("Only this account will be copied once. The original stays in the keyring.");
             }
-            if self.web && status.websites || self.apps && status.apps {
+            if self.web && web || self.apps && apps {
                 ui.colored_label(
                     theme::FG_SOFT(),
-                    "This replaces temporary access for the selected products.",
+                    "This replaces the account and duration for the selected products only.",
                 );
             }
         }
         if let Some(error) = self.error {
             ui.colored_label(theme::PALETTE_RED(), error);
         }
+        ui.add_space(6.);
         let ready =
             self.scope().is_some() && (self.choice != Choice::Enter || !self.user.is_empty() && !self.key.is_empty());
         if revoke {
@@ -274,24 +315,38 @@ impl Form {
     }
 }
 
-fn test_products(ui: &mut Ui, card: &mut widgets::CardScope, status: HomeTestConnections) {
-    for (product, granted, existing) in [
-        ("Automate · Websites", status.websites, status.web_configured),
-        ("App Automate · iPhone and Android", status.apps, status.app_environment),
+fn managed(status: HomeTestConnections) -> bool {
+    status.websites || status.apps || status.web_remembered || status.apps_remembered
+}
+
+fn test_products(ui: &mut Ui, card: &mut widgets::CardScope, status: HomeTestConnections, saved: bool) {
+    for (product, granted, remembered, existing) in [
+        (
+            "Automate · Websites",
+            status.websites,
+            status.web_remembered,
+            status.web_configured,
+        ),
+        (
+            "App Automate · iPhone and Android",
+            status.apps,
+            status.apps_remembered,
+            status.app_environment,
+        ),
     ] {
-        let text = if granted {
-            "Connected"
-        } else if existing {
-            "Setup found"
-        } else {
-            "No account"
-        };
-        let note = if granted {
-            "Access lasts until you disconnect or Horizon restarts on this home."
-        } else if existing {
-            "Check access. This home may need the account again after a restart."
-        } else {
-            "Connect when you are ready to test."
+        let (text, note) = match (granted, remembered, existing) {
+            (true, true, _) => ("Connected", "Until disconnected · Access continues after restart."),
+            (true, false, _) => ("Connected", "Until restart · Closing this window keeps access."),
+            (false, true, _) => (
+                "Needs access",
+                "Check the account in Home → Secrets, then choose Change access or Disconnect.",
+            ),
+            (false, false, _) if saved => (
+                "Saved on home",
+                "Choose the saved account below to grant access for this product.",
+            ),
+            (false, false, true) => ("Setup found", "Check access to see whether this home can run tests."),
+            (false, false, false) => ("No account", "Connect when you are ready to test."),
         };
         card.setting_row(ui, product, note, None, 115., |ui| {
             widgets::status_tag(
@@ -339,6 +394,11 @@ impl HomePage {
     ) {
         if let Some(error) = self.error {
             ui.label(error.to_string());
+            if error == Error::Failed {
+                ui.label("If Horizon Secrets is unavailable on the home, restore access there, then choose Reload.");
+            } else if error == Error::Invalid {
+                ui.label("Check the saved pair and the web profile on this home, then choose Reload.");
+            }
             return;
         }
         let Some(snapshot) = &self.snapshot else {
@@ -371,8 +431,13 @@ impl HomePage {
                 ui.add_space(12.);
             }
             widgets::card(ui, "BROWSERSTACK", None, |ui, card| {
-                if self.test_rows.is_empty() || self.connection.is_some() || status.websites || status.apps {
-                    test_products(ui, card, status);
+                let saved = if self.connection.is_some() {
+                    options.iter().any(|source| matches!(source, Choice::Home(_)))
+                } else {
+                    home_pairs(snapshot).next().is_some()
+                };
+                if self.test_rows.is_empty() || self.connection.is_some() || managed(status) || saved {
+                    test_products(ui, card, status, saved);
                 }
                 card.body_row(ui, |ui| {
                     if let Some(form) = self.connection.as_mut() {
@@ -393,7 +458,7 @@ impl HomePage {
                         }
                     } else {
                         ui.horizontal_wrapped(|ui| {
-                            let managed = status.websites || status.apps;
+                            let managed = managed(status);
                             let label = if managed { "Change access" } else { "Connect account" };
                             if widgets::primary_button(ui, label, true).clicked() {
                                 self.connection = Some(Form::new(snapshot, config, vault));
@@ -401,8 +466,8 @@ impl HomePage {
                             if managed && widgets::secondary_button(ui, "Disconnect").clicked() {
                                 self.connection = Some(Form {
                                     choice: Choice::Withdraw,
-                                    web: status.websites,
-                                    apps: status.apps,
+                                    web: status.websites || status.web_remembered,
+                                    apps: status.apps || status.apps_remembered,
                                     ..Form::default()
                                 });
                             }
@@ -432,9 +497,21 @@ mod tests {
             "PASSWORD",
             "BROWSERSTACK_ACCESS_KEY",
         ];
-        let choices = pairs(names.into_iter(), |name| names.contains(&name));
+        let choices = pairs(names.into_iter(), |name| names.contains(&name)).collect::<Vec<_>>();
         assert_eq!(choices.len(), 1);
         assert_eq!(choices[0].username, "BROWSERSTACK_USERNAME");
+        let mut snapshot = Snapshot::default();
+        for name in names {
+            snapshot
+                .secrets
+                .push(horizon_core::sync::home_settings::HomeSecretStatus {
+                    name: name.into(),
+                    present: true,
+                });
+        }
+        assert_eq!(home_pairs(&snapshot).collect::<Vec<_>>(), choices);
+        snapshot.secrets.last_mut().expect("access key").present = false;
+        assert!(home_pairs(&snapshot).next().is_none());
         assert_eq!(Form::default().scope(), None);
         assert_eq!(
             Form {
@@ -444,6 +521,66 @@ mod tests {
             .scope(),
             Some(TestScope::Apps)
         );
+    }
+
+    #[test]
+    fn sync_test_remember_is_opt_in_for_home_pairs_and_never_grants_both_implicitly() {
+        use horizon_core::named_secrets::{NamedSecretVault, SecretStore};
+        use horizon_core::remote_browser_credential::FakeCredentialStore;
+        let names = HomeTestNames {
+            username: "QA_BROWSERSTACK_USERNAME".into(),
+            access_key: "QA_BROWSERSTACK_ACCESS_KEY".into(),
+        };
+        let vault = NamedSecretVault::from_memory(SecretStore::in_memory().expect("vault"));
+        let bench = NamedSecretWorkbench::spawn(vault.into(), &[], None);
+        let mut credentials = CredentialWorkbench::with_opener(Box::new(|| Ok(Box::new(FakeCredentialStore::new()))));
+        let mut form = Form {
+            choice: Choice::Home(names.clone()),
+            web: true,
+            ..Default::default()
+        };
+        assert!(!form.remember);
+        assert!(matches!(
+            form.grant(&mut credentials, &bench),
+            Ok(Some(TestSource::Home(_)))
+        ));
+        form.remember = true;
+        let response = form.grant(&mut credentials, &bench);
+        assert!(matches!(
+            form.answer(response),
+            Some(Edit::Tests {
+                scope: TestScope::Websites,
+                source: TestSource::Remember(_)
+            })
+        ));
+        assert!(
+            form.summary("Office")
+                .contains("Office to use this account for websites until you disconnect")
+        );
+        let supported = HomeTestConnections {
+            can_remember: true,
+            ..Default::default()
+        };
+        let ctx = Context::default();
+        for (choice, status, eligible) in [
+            (Choice::Home(names.clone()), supported, true),
+            (Choice::Local(names.clone()), supported, false),
+            (Choice::Enter, supported, false),
+            (Choice::Home(names), HomeTestConnections::default(), false),
+        ] {
+            form.choice = choice;
+            form.remember = true;
+            let out = ctx
+                .run_ui(RawInput::default(), |ui| form.lifetime(ui, status))
+                .discard_textures();
+            assert_eq!(form.remember, eligible);
+            assert_eq!(
+                out.shapes
+                    .iter()
+                    .any(|s| { matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Keep access after restart") }),
+                eligible
+            );
+        }
     }
 
     #[test]
@@ -506,7 +643,13 @@ mod tests {
     fn sync_test_connections_distinguish_a_live_grant_from_settings_left_after_restart() {
         let ctx = Context::default();
         for width in [340., 750.] {
-            for connected in [true, false] {
+            for (connected, remembered, saved) in [
+                (true, false, false),
+                (false, false, false),
+                (true, true, true),
+                (false, true, false),
+                (false, false, true),
+            ] {
                 let raw = RawInput {
                     screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(width, 850.))),
                     ..Default::default()
@@ -515,12 +658,16 @@ mod tests {
                     websites: connected,
                     apps: connected,
                     web_configured: true,
+                    can_remember: true,
+                    web_remembered: remembered,
                     ..HomeTestConnections::default()
                 };
                 let out = ctx
                     .run_ui(raw, |ui| {
                         egui::ScrollArea::vertical().show(ui, |ui| {
-                            widgets::card(ui, "BROWSERSTACK", None, |ui, card| test_products(ui, card, status));
+                            widgets::card(ui, "BROWSERSTACK", None, |ui, card| {
+                                test_products(ui, card, status, saved);
+                            });
                         });
                     })
                     .discard_textures();
@@ -533,13 +680,20 @@ mod tests {
                     })
                     .collect::<Vec<_>>()
                     .join(" ");
+                assert_eq!(managed(status), connected || remembered);
                 if connected {
                     assert_eq!(labels.matches("Connected").count(), 2, "{width} {labels}");
-                    assert!(labels.contains("Horizon restarts on this home"));
+                    assert_eq!(labels.matches("Until restart").count(), if remembered { 1 } else { 2 });
+                    assert_eq!(labels.contains("Until disconnected"), remembered);
                     assert!(!labels.contains("Setup found"));
+                } else if saved {
+                    assert_eq!(labels.matches("Saved on home").count(), 2);
+                    assert!(!labels.contains("No account") && !labels.contains("Connected"));
                 } else {
                     assert!(!labels.contains("Connected"));
-                    assert!(labels.contains("Setup found"));
+                    assert_eq!(labels.contains("Setup found"), !remembered);
+                    assert_eq!(labels.contains("Needs access"), remembered);
+                    assert_eq!(labels.contains("Home → Secrets"), remembered);
                     assert!(labels.contains("No account"));
                 }
             }
