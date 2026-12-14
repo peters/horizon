@@ -6,6 +6,14 @@ It also holds the commands that prove the state of the account.
 
 ## The two base addresses of the tool
 
+The commands in this reference describe the standalone script. The
+built-in `app_test` workflow has no endpoint or credential parameters.
+The host checks the app plan and catalog, uploads only with consent,
+tests one visible element and requests session cleanup. The report
+omits provider identifiers, account values, raw responses and links.
+A terminal provider response for that session confirms its release.
+Check the account dashboard after an unknown result.
+
 | Name | Default | Role |
 |---|---|---|
 | `HORIZON_MOBILE_HUB` | `https://hub-cloud.browserstack.com/wd/hub` | The WebDriver hub of the device |

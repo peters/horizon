@@ -1,6 +1,6 @@
 //! Horizon's stdio MCP server: composes `browserctl_mcp::HorizonBrowserMcp`
 //! (all `browser_*` tools) with Horizon's native VNC `device_panel`, Apple TV
-//! `cast`, and remote SSH/tmux `machine` tools.
+//! `cast`, remote SSH/tmux `machine`, sync, and project testing tools.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 mod route_dispatch;
 mod sync_sim_dispatch;
 mod test_dispatch;
-use horizon_core::browser::manifest::testing::{Capabilities, CheckInput};
+use horizon_core::browser::manifest::testing::{AppInput, AppReport, Capabilities, CheckInput};
+pub(crate) use test_dispatch::parse_app;
 
 use horizon_core::browser::manifest::route::{RouteOperation, RouteOutcome};
 use horizon_core::browser::manifest::sync_sim::{SimulatedLinkOperation, SimulatedLinkOutcome};
@@ -49,7 +50,7 @@ pub(crate) enum StdioServerError {
     Join(#[from] tokio::task::JoinError),
 }
 
-/// Serve Horizon's agent MCP contract (`browser_*`, `device_panel`, and `cast`) over stdio.
+/// Serve Horizon's agent tools over stdio.
 pub(crate) async fn serve_stdio() -> Result<(), StdioServerError> {
     let service = HorizonMcpServer::from_environment()
         .serve(rmcp::transport::stdio())
@@ -160,11 +161,23 @@ pub(crate) async fn check_tests() -> Capabilities {
     test_dispatch::check(&current_caller()).await
 }
 
+pub(crate) async fn app_test(input: AppInput) -> AppReport {
+    test_dispatch::app(&current_caller(), input).await
+}
+
 #[tool_router]
 impl HorizonMcpServer {
     #[tool(
+        name = "app_test",
+        description = "Inspect the current project's Android or iOS build, list physical devices, propose a launch check or poll status on this Horizon host. Use test_capabilities first. A proposal only asks the user. It never grants access, uploads or rents a device. Ask the user to review App test in the sidebar. Only they can allow one upload and paid session. Report the assertion and release independently. If either transfer or release is unknown, stop and check the dashboard."
+    )]
+    async fn app_test(&self, Parameters(input): Parameters<AppInput>) -> Json<AppReport> {
+        Json(test_dispatch::app(&self.caller, input).await)
+    }
+
+    #[tool(
         name = "test_capabilities",
-        description = "Check access and capacity on the current Horizon host before testing a website, iPhone, iOS or Android app. Reports BrowserStack Automate and App Automate separately with a next step. Read-only. No upload, reservation or device session. Never provide credentials."
+        description = "Check access and capacity on the current Horizon host before testing a website, iPhone, iOS or Android app. Reports BrowserStack Automate and App Automate separately with a next step. Read-only. No upload, reservation or device session. Never provide credentials. For native apps use app_test next to inspect the project build."
     )]
     async fn test_capabilities(&self, Parameters(_input): Parameters<CheckInput>) -> Json<Capabilities> {
         Json(test_dispatch::check(&self.caller).await)
@@ -717,6 +730,7 @@ mod tests {
     use super::*;
 
     const EXPECTED_TOOLS: &[&str] = &[
+        "app_test",
         "browser_act",
         "browser_audit",
         "browser_close",
@@ -750,6 +764,39 @@ mod tests {
         "sync_simulated_link",
         "test_capabilities",
     ];
+
+    #[test]
+    fn app_test_schema_advertises_the_project_flow_without_account_or_approval_inputs() {
+        let server = HorizonMcpServer::from_environment();
+        let discovery = server.get_tool("test_capabilities").expect("test capabilities");
+        assert!(
+            discovery
+                .description
+                .as_deref()
+                .is_some_and(|text| text.contains("app_test"))
+        );
+        let tool = server.get_tool("app_test").expect("app test");
+        let schema = serde_json::Value::Object((*tool.input_schema).clone());
+        assert_eq!(schema["type"], "object");
+        assert_eq!(schema["required"], serde_json::json!(["request"]));
+        assert_eq!(schema["additionalProperties"], false);
+        let encoded = schema.to_string();
+        for field in [
+            "inspect",
+            "devices",
+            "propose",
+            "status",
+            "accessibility_id",
+            "phone",
+            "android",
+            "ios",
+        ] {
+            assert!(encoded.contains(&format!("\"{field}\"")), "missing {field}");
+        }
+        for field in ["approve", "ticket", "credentials", "path", "endpoint", "url"] {
+            assert!(!encoded.contains(&format!("\"{field}\"")), "unexpected {field}");
+        }
+    }
 
     #[test]
     fn server_exposes_browserctl_device_panel_and_cast_contract() {
@@ -786,7 +833,7 @@ mod tests {
                 "cast" => cast_skill,
                 "machine" => machines_skill,
                 "sync_simulated_link" => sync_skill,
-                "test_capabilities" => mobile_skill,
+                "test_capabilities" | "app_test" => mobile_skill,
                 _ => browser_skill,
             };
             assert!(skill.contains(name), "bundled skill missing MCP tool {name}");
@@ -803,6 +850,7 @@ mod tests {
         assert_eq!(
             horizon_tools,
             vec![
+                "app_test",
                 "browser_profile",
                 "browser_route",
                 "cast",

@@ -23,6 +23,49 @@ use crate::mobile_build::testing::desk::{Command, Status};
 #[serde(deny_unknown_fields)]
 pub struct CheckInput {}
 
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AppInput {
+    /// Choose inspect or devices with a platform, propose with a check, or status alone.
+    #[serde(deserialize_with = "read_command")]
+    pub request: Command,
+}
+
+fn read_command<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Command, D::Error> {
+    let request = Command::deserialize(input)?;
+    if matches!(&request, Command::Propose { check } if !check.valid()) {
+        return Err(serde::de::Error::custom(
+            "Choose an exact device, OS version and accessibility ID.",
+        ));
+    }
+    Ok(request)
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct AppReport {
+    pub host: HostState,
+    pub status: Option<Box<Status>>,
+    pub next_step: String,
+}
+
+impl From<Report> for AppReport {
+    fn from(report: Report) -> Self {
+        let (host, status) = match (report.state, report.app) {
+            (HostState::Checked, Some(status)) => (HostState::Checked, Some(status)),
+            (HostState::Checked, None) => (HostState::Unavailable, None),
+            (state, _) => (state, None),
+        };
+        let next_step = status
+            .as_ref()
+            .map_or_else(|| host.next_step().to_owned(), |s| s.next_step());
+        Self {
+            host,
+            status,
+            next_step,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum HostState {
@@ -39,7 +82,9 @@ impl HostState {
     #[must_use]
     pub const fn next_step(self) -> &'static str {
         match self {
-            Self::Checked => "Check the selected product before choosing a build or a device.",
+            Self::Checked => {
+                "Check the product status. For a native app, call app_test with request.action set to inspect and request.platform set to android or ios. Or run horizon app-test inspect android or horizon app-test inspect ios."
+            }
             Self::Offline => "Open the project on a running host and check again.",
             Self::MultipleHosts => "Use a terminal or agent in the intended project.",
             Self::UseHome => "Run the check in an agent or terminal on the selected home.",
@@ -287,6 +332,31 @@ mod tests {
     use super::*;
     const HOST: &str = "0123456789abcdef0123456789abcdef";
     const OTHER: &str = "0123456789abcdef0123456789abcdee";
+
+    #[test]
+    fn app_test_requires_a_project_reply_from_the_current_host() {
+        use crate::mobile_build::testing::desk::Phase;
+        let empty = AppReport::from(Report::checked(&[]));
+        assert_eq!(empty.host, HostState::Unavailable);
+        assert!(empty.status.is_none());
+        let mut reply = Report::checked(&[]);
+        reply.app = Some(Box::new(Status {
+            phase: Phase::AwaitingApproval,
+            build: None,
+            check: None,
+            reuse: false,
+            devices: Vec::new(),
+            evidence: None,
+            problem: None,
+        }));
+        let current = AppReport::from(reply.clone());
+        assert!(current.next_step.contains("App test"));
+        assert_eq!(current.status, reply.app);
+        reply.state = HostState::AccountChanged;
+        let stale = AppReport::from(reply);
+        assert_eq!(stale.next_step, HostState::AccountChanged.next_step());
+        assert!(stale.status.is_none());
+    }
 
     #[test]
     fn only_the_addressed_host_and_caller_reach_a_check() {

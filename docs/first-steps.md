@@ -240,6 +240,11 @@ without a test account.
    Connections**. Select **Check access**. Check the two products
    separately. This check uses no phone.
 
+   If a product shows **Connected**, the home already has the account
+   until you select **Disconnect** or the home restarts. **Setup found**
+   means it has settings. **Check access** verifies the plan. If all
+   slots are busy, wait for a free one. You can keep developing.
+
    **CAUTION** A grant sends the selected account to the named home.
    Check its name and the products before you continue.
 
@@ -249,6 +254,26 @@ without a test account.
 
 The grant ends when the home process stops. The original account stays
 in its store. Other credentials on the home can still apply.
+
+## Ask the agent to test an app
+
+1. Use a project with an [Android test build or a signed iOS device build](architecture/mobile-build.md).
+   A macOS job can supply the signed build to a Linux home.
+2. Ask the agent in that project to check the build and propose a phone.
+   Give the accessibility ID of an element on the first screen. For example,
+   “Check the Android build. Propose a phone test for `home.title`.”
+3. Open **App test** beside the project. On a paired home, select
+   **Refresh**. Check the device, file, revision and test environment.
+
+   **CAUTION** Approval can upload the app and start a paid session.
+   The provider can keep the file and recording.
+
+4. Select **Decline**, **Upload and run** or **Reuse and run**.
+   **Stop test** requests an early stop. Check the result and the
+   release separately. Refresh the home view for the latest answer.
+   If a transfer or release is unknown, check the provider dashboard
+   before you authorize another test. Do the same if the host exits
+   during a run. The host keeps test status only while it runs.
 
 ## Open an agent panel
 
