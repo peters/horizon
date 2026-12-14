@@ -347,11 +347,12 @@ Give each result to the report with the task ID.
 9. Click **Develop an app**.
 
    Result: Horizon shows the notice
-   `No agent program was found on this computer (...). This is a terminal.` and
-   creates `Workspace 1`. The Welcome start page hides, and **Select terminal
-   directory** opens for the `Shell` preset instead of the absent agent preset.
+   `No agent program was found (...). This is a terminal. Install an agent here or use a home.` and
+   creates `Workspace 1`. The Welcome start page hides, and **No matching
+   agent · Choose a terminal folder** opens for the `Shell` preset. At 800 by
+   600 the heading stays visible after the notice disappears.
 
-10. Click **Skip (use default)** in **Select terminal directory**.
+10. Click **Skip (use default)** in the terminal folder picker.
 
     Result: A `Shell` panel opens in `Workspace 1`.
 
@@ -486,9 +487,28 @@ Give each result to the report with the task ID.
    Result: The heading wraps. The location button stays above the tiles.
    The first action is visible without scrolling the whole page.
 
+### 6.15 W15 — No agent matches the home
+
+1. Use the private home from W10 with a shell and no agent programs.
+   Select its empty board with Full access.
+
+   Result: The heading names the home.
+
+2. Select **Develop an app**.
+
+   Result: A terminal opens on the home. A notice identifies the terminal
+   and gives two options. Install an agent there or check **Settings** →
+   **Presets**. The notice wraps inside the sidebar. At 800 by 600 the
+   workspace list stays inside the same border. No agent starts on the client.
+
+3. Use a second empty home. Start the same action and select the local board
+   before the home sends the workspace summary.
+
+   Result: The local board shows no notice about the remote terminal.
+
 ## 7. Pass criteria
 
-- Tasks W1 through W14 match their expected results with zero crashes or panics.
+- Tasks W1 through W15 match their expected results with zero crashes or panics.
 - The candidate executable digest matches `SHA256SUMS`.
 
 ## 8. Cleanup

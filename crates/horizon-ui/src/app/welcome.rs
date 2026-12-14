@@ -232,10 +232,11 @@ fn page_step(ui: &Ui, page: f32) -> f32 {
 /// programs that Horizon looked for.
 fn no_agent_program(programs: &[String]) -> String {
     if programs.is_empty() {
-        return "No preset in the settings starts an agent program. This is a terminal.".to_owned();
+        return "No preset in the settings starts an agent. Terminal selected. Add an agent in Settings → Presets."
+            .to_owned();
     }
     format!(
-        "No agent program was found on this computer ({}). This is a terminal.",
+        "No agent program was found ({}). This is a terminal. Install an agent here or use a home.",
         programs.join(", ")
     )
 }

@@ -111,6 +111,12 @@ impl HorizonApp {
                 preset,
             } => {
                 if let Some(ws_id) = self.sync.mirror_workspace_id(&node_id, &remote_workspace_id) {
+                    if preset.kind == PanelKind::Shell && self.sync.shown_home_board() == Some(node_id.as_str()) {
+                        self.set_welcome_notice(
+                            ctx,
+                            "No matching agent on this home. Terminal selected. Install an agent there or check Settings → Presets.".into(),
+                        );
+                    }
                     let _ = self.try_remote_create_panel(ws_id, preset.kind, &preset.name, preset.command.as_deref());
                     ctx.request_repaint();
                 }
@@ -126,7 +132,11 @@ impl HorizonApp {
     /// preset, in the order of Settings -> Presets, and opens it in a workspace.
     fn start_agent_tile(&mut self, ctx: &Context, workspace_id: WorkspaceId) {
         if self.presets.is_empty() {
+            self.set_welcome_notice(ctx, no_agent_program(&[]));
             self.create_default_panel_in_workspace(ctx, workspace_id);
+            if let Some(picker) = &mut self.dir_picker {
+                picker.explain_terminal_fallback(workspace_id);
+            }
             return;
         }
         let presets = self.presets.clone();
@@ -159,7 +169,8 @@ impl HorizonApp {
                 {
                     return;
                 }
-                let preset = if let Some(index) = installed.flatten() {
+                let installed = installed.flatten();
+                let preset = if let Some(index) = installed {
                     presets.get(index).cloned()
                 } else {
                     app.set_welcome_notice(&opening, no_agent_program(&unique_programs));
@@ -168,6 +179,11 @@ impl HorizonApp {
                 match preset {
                     Some(preset) => app.add_panel_to_workspace(&opening, workspace_id, preset, None),
                     None => app.create_default_panel_in_workspace(&opening, workspace_id),
+                }
+                if installed.is_none()
+                    && let Some(picker) = &mut app.dir_picker
+                {
+                    picker.explain_terminal_fallback(workspace_id);
                 }
             },
         );

@@ -27,12 +27,23 @@ not require a provider account. A location change, a theme change or a new
 size updates the page. Keyboard focus and pointer hover update the button.
 The button starts no poll or discovery while the page is idle.
 
+When no agent matches the selected computer, keep the terminal fallback.
+Use the local preset list and program search for a local start. A home
+advertises its installed agent kinds. Show the terminal choice on the
+selected board only. A late summary from another board must not put
+setup instructions on the current board. Wrap guidance within the sidebar.
+Limit unusually long messages to six rows with the full text on hover.
+The local folder picker can cover the sidebar at a narrow width, so it
+names the fallback until the person chooses a folder or cancels.
+
 ## Verification
 
-Use [the Welcome procedure](../testing/procedures/welcome-page.md), W8 to W14.
+Use [the Welcome procedure](../testing/procedures/welcome-page.md), W8 to W15.
 On an empty local board, a browser opens in a visible local workspace. An
 agent can ask for a local folder. With a hidden home workspace, neither action
 sends a request to the home. A cancelled search cannot start a terminal there.
 
 The tests in `app::welcome::tests::home` check both board selections, the
 terminal fallback and the access limit.
+The test `sidebar_keeps_fixed_width_and_caption_at_narrow_viewport`
+checks that guidance fits without widening the list or covering a panel.

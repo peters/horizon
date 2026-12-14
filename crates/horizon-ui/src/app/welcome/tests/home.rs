@@ -78,6 +78,8 @@ fn local_agent_without_presets_opens_a_local_terminal_with_a_hidden_home() {
     let panel = &app.board.panels[0];
     assert_eq!(panel.kind, PanelKind::Shell);
     assert!(app.is_panel_visible_in_board_mode(panel.id));
+    let notice = app.attention.active_notice(Instant::now()).unwrap_or_default();
+    assert!(notice.contains("Settings → Presets"), "{notice}");
     app.close_panel(panel.id);
 }
 
@@ -302,6 +304,9 @@ fn agents_tile_creates_workspace_then_panel_when_summary_arrives() {
         2,
         "CreateWorkspace + CreatePanel sent"
     );
+    let notice = app.attention.active_notice(Instant::now()).unwrap_or_default();
+    assert!(notice.contains("No matching agent on this home"), "{notice}");
+    assert!(notice.contains("Install an agent there"), "{notice}");
     assert!(!app.sync.pending_home_start.is_pending());
     assert!(app.sync_notice_text_for_test().is_none());
 }
@@ -334,6 +339,7 @@ fn a_start_finds_its_workspace_after_the_user_leaves_the_home_board() {
         2,
         "CreatePanel sent although the window shows Local"
     );
+    assert!(app.attention.active_notice(Instant::now()).is_none());
     assert!(!app.sync.pending_home_start.is_pending());
     assert!(app.sync_notice_text_for_test().is_none());
 }
