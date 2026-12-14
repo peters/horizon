@@ -15,7 +15,7 @@ use horizon_sync_protocol::{
 };
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, Weak};
 
 pub enum TestSource {
     Home(HomeTestNames),
@@ -101,6 +101,7 @@ enum Committed {
 
 pub(super) struct HostTests {
     generation: u64,
+    approval: Option<Weak<u64>>,
     can_grant_web: bool,
     status: HomeTestConnections,
     committed: OnceLock<Committed>,
@@ -129,6 +130,7 @@ impl HostTests {
         };
         Self {
             generation: credentials.generation(),
+            approval: None,
             can_grant_web: credentials.web_grant_available(),
             status,
             committed: OnceLock::new(),
@@ -196,7 +198,21 @@ impl HostTests {
         })
     }
 
+    pub(super) fn accepted_snapshot(&self, before: &Snapshot, change: &Change) -> Option<Snapshot> {
+        self.approval.as_ref()?;
+        let mut reply = before.clone();
+        reply.tests = Some(self.with_duration(change.update.grants.saved()));
+        Some(reply)
+    }
+
     pub(super) fn commit(&self, vault: &NamedSecretVault, change: Change) -> Result<(), Outcome> {
+        if self
+            .approval
+            .as_ref()
+            .is_some_and(|generation| generation.strong_count() == 0)
+        {
+            return Err(Outcome::Stale);
+        }
         vault.save_test_grants(&change.update)?;
         self.committed
             .set(Committed::Tests(Box::new(change)))
@@ -218,8 +234,11 @@ impl HostTests {
             }
             Some(Committed::Tests(change)) => *change,
         };
+        // Once the worker has committed an approved grant, a later local
+        // change can prevent runtime installation, not reject that commit.
+        let accepted = self.approval.is_some();
         if change.node != config.sync.effective_node_id() {
-            return Err(Outcome::Stale);
+            return if accepted { Ok(()) } else { Err(Outcome::Stale) };
         }
         credentials.remembered = change.update.grants;
         // A committed withdrawal or replacement must retire the previous
@@ -230,6 +249,9 @@ impl HostTests {
                 || change.scope.web() && !config.browser.remote.providers.contains_key(TEST_PROFILE)
             {
                 credentials.disconnect_tests(change.scope);
+                if accepted {
+                    return Ok(());
+                }
                 return Err(if active { Outcome::Stale } else { Outcome::Busy });
             }
             if credentials
@@ -237,7 +259,7 @@ impl HostTests {
                 .is_err()
             {
                 credentials.disconnect_tests(change.scope);
-                return Err(Outcome::Invalid);
+                return if accepted { Ok(()) } else { Err(Outcome::Invalid) };
             }
         } else {
             credentials.disconnect_tests(change.scope);
@@ -247,6 +269,16 @@ impl HostTests {
 }
 
 impl HomeSettingsJob {
+    pub(super) fn needs_approval(&self) -> bool {
+        matches!(
+            &self.call.request().action,
+            Some(Action::Tests(HomeTestEdit {
+                source: Some(Source::Remember(_)),
+                ..
+            }))
+        ) && self.tests.as_ref().is_some_and(|host| host.approval.is_none())
+    }
+
     #[must_use]
     pub fn with_test_connections(mut self, credentials: &CredentialWorkbench, config: &Config) -> Self {
         self.tests = Some(Box::new(HostTests::new(credentials, config)));
@@ -260,14 +292,35 @@ impl HomeSettingsJob {
         }
     }
 
-    /// The settings worker never sees the live workbench. Adopt the grant
-    /// after the profile is durable and only for the same live connection.
+    /// A remembered pair needs a live decision after preparation and before
+    /// either write. Return the accepted request to the same worker once.
+    #[must_use]
     pub fn finish_with_test_connections(
-        self,
+        mut self,
         result: Result<Snapshot, Outcome>,
         credentials: &mut CredentialWorkbench,
         config: &Config,
-    ) {
+    ) -> Option<Self> {
+        if self.needs_approval() {
+            let approval = result.and_then(|snapshot| {
+                if !self.call.active() {
+                    return Err(Outcome::Busy);
+                }
+                let host = self.tests.as_mut().ok_or(Outcome::Invalid)?;
+                if host.generation != credentials.generation()
+                    || self.call.request().revision != host.attach(snapshot, config)?.revision
+                {
+                    return Err(Outcome::Stale);
+                }
+                host.approval = Some(credentials.generation_guard());
+                Ok(())
+            });
+            if let Err(error) = approval {
+                self.call.finish(Err(error));
+                return None;
+            }
+            return Some(self);
+        }
         let result = match self.tests {
             Some(host) => host
                 .adopt(credentials, config, self.call.active())
@@ -276,6 +329,7 @@ impl HomeSettingsJob {
             None => result,
         };
         self.call.finish(result);
+        None
     }
 }
 #[cfg(test)]

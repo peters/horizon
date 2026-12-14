@@ -6,7 +6,7 @@ pub mod test_access;
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -178,7 +178,7 @@ pub struct CredentialWorkbench {
     pub(crate) remembered: Grants,
     web_test_grant: bool,
     app_test_grant: Option<test_access::TestAccount>,
-    generation: u64,
+    generation: Arc<u64>,
     session: SessionCredentialStore,
     environment: EnvironmentCredentialStore,
     keychain: Option<KeychainLink>,
@@ -201,12 +201,18 @@ pub struct CredentialWorkbench {
 impl CredentialWorkbench {
     /// Nonsecret invalidation version for cached account-bound discovery.
     #[must_use]
-    pub const fn generation(&self) -> u64 {
-        self.generation
+    pub fn generation(&self) -> u64 {
+        *self.generation
+    }
+
+    pub(crate) fn generation_guard(&self) -> Weak<u64> {
+        Arc::downgrade(&self.generation)
     }
 
     fn credentials_changed(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
+        // Copy-on-write invalidates outstanding weak approvals without
+        // sharing the live credential workbench with the settings worker.
+        *Arc::make_mut(&mut self.generation) = self.generation.wrapping_add(1);
     }
 
     /// Open the platform store on a worker thread.
@@ -229,7 +235,7 @@ impl CredentialWorkbench {
             .spawn(move || worker(opener, &worker_store, &command_rx, &event_tx))
             .ok();
         Self {
-            generation: 0,
+            generation: Arc::new(0),
             remembered: Grants::default(),
             web_test_grant: false,
             app_test_grant: None,

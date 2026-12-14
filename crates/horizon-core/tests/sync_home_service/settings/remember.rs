@@ -62,6 +62,61 @@ fn restart(home: &mut Home) -> NamedSecretWorkbench {
 }
 
 #[test]
+fn sync_home_settings_remember_rejects_a_changed_generation_before_or_after_live_acceptance() {
+    for after_acceptance in [false, true] {
+        let dir = tempfile::tempdir().expect("private state");
+        let mut home = Home::new(&dir.path().join("home"));
+        let mut away = home.pair(&dir.path().join("away.sqlite"), DeviceRole::Full);
+        let initial = seed(&mut home, &away, "QA");
+        let pending = away
+            .request_home_settings(home.session(&away), Some(&initial), allow("QA", TestScope::Both))
+            .expect("request");
+        let mut next = None;
+        wait_until("home receives approval", || {
+            next = home.service.take_settings_call();
+            next.is_some()
+        });
+        let job = next
+            .expect("job")
+            .with_test_connections(&home.credentials, &home.config);
+        let prepared = job.execute(&mut home.config, &home.path, &home.vault);
+        assert!(prepared.is_ok());
+        assert!(!home.config.browser.remote.providers.contains_key(TEST_PROFILE));
+        if !after_acceptance {
+            home.credentials.clear_session();
+        }
+        let accepted = job.finish_with_test_connections(prepared, &mut home.credentials, &home.config);
+        assert_eq!(accepted.is_some(), after_acceptance);
+        if let Some(job) = accepted {
+            home.credentials.clear_session();
+            let saved = job.execute(&mut home.config, &home.path, &home.vault);
+            assert!(
+                job.finish_with_test_connections(saved, &mut home.credentials, &home.config)
+                    .is_none()
+            );
+        }
+        let mut result = None;
+        wait_until("stale reply", || {
+            result = pending.poll();
+            result.is_some()
+        });
+        assert_eq!(result, Some(Err(Error::Stale)));
+        assert!(away.shutdown(ms(1500)));
+        assert!(!home.config.browser.remote.providers.contains_key(TEST_PROFILE));
+        restart(&mut home);
+        assert_eq!(home.credentials.session_value_count(), 0);
+        let mut again = home.pair(&dir.path().join("again.sqlite"), DeviceRole::Full);
+        let state = home
+            .request(&again, None, Edit::Inspect)
+            .expect("inspect")
+            .tests
+            .expect("status");
+        assert!(!state.websites && !state.apps && !state.web_remembered && !state.apps_remembered);
+        assert!(again.shutdown(ms(1500)));
+    }
+}
+
+#[test]
 fn sync_home_settings_remember_web_and_revoke_with_the_client_closed_between_restarts() {
     let dir = tempfile::tempdir().expect("private state");
     let mut home = Home::new(&dir.path().join("home"));

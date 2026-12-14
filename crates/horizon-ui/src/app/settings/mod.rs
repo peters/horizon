@@ -515,11 +515,22 @@ impl HorizonApp {
                         // Later saves in this generation already carry the same changes.
                         self.apply_runtime_config_inner(&config, false);
                     }
-                    job.finish_with_test_connections(
+                    if let Some(approved) = job.finish_with_test_connections(
                         result,
                         &mut self.remote_browser_credentials,
                         &self.template_config,
-                    );
+                    ) {
+                        if self.is_shutting_down() {
+                            approved.finish(Err(horizon_core::sync::home_settings::HomeSettingsOutcome::Busy));
+                        } else {
+                            self.settings_io.home_settings(
+                                approved,
+                                self.config_path.clone(),
+                                self.template_config.clone(),
+                                std::sync::Arc::clone(self.named_secrets.vault()),
+                            );
+                        }
+                    }
                     if adoption.open_editor && !self.is_shutting_down() {
                         self.toggle_settings();
                     }
@@ -546,7 +557,7 @@ impl HorizonApp {
                                 job.begin_test_check(result, &self.template_config, &self.remote_browser_credentials);
                         }
                     } else {
-                        job.finish_with_test_connections(
+                        let _ = job.finish_with_test_connections(
                             result,
                             &mut self.remote_browser_credentials,
                             &self.template_config,

@@ -546,6 +546,9 @@ service access. Do not select **Check access** with these values.
    on the home and choose **Reload**. Run the tests matching
    `sync_home_settings_remember` and `sync_remember` for account,
    profile, node, stale edit, older peer and store permission cases.
+   Change the credential generation after preparation, then between
+   acceptance and the worker write. In both cases the reply must be
+   stale. Restart and check that neither product has a saved approval.
 6. Make the window narrow and then wide. Check that the product, status
    and duration stay visible together. Confirm that the settings export,
    replies and logs contain no values.

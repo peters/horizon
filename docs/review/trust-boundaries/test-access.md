@@ -92,6 +92,9 @@ See the [app boundary](mobile-build.md) for user decisions and evidence.
   Recheck the fixed web profile before restoring it. Never recreate the
   profile on startup. A temporary replacement or withdrawal must clear
   the selected references durably. A stale write cannot undo a withdrawal.
+  Preparation alone cannot create a durable grant. Check the live call
+  and credential generation after preparation and before the worker
+  commits. Never restore an approval that the home refused.
   Local session clearing does not remove a stored approval. Use
   **Disconnect** to withdraw access across restarts.
 

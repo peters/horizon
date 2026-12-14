@@ -133,6 +133,13 @@ only the selected products. A temporary replacement or withdrawal
 clears those references. The edit revision includes the node and row
 version. An existing app environment or named secret has its own lifecycle.
 
+For **Keep access after restart**, the worker first prepares the change
+without writing it. The live home checks the call, the revision and the
+credential generation. Only an accepted request goes back to the worker.
+The worker checks them again before the conditional write. A rejection
+leaves no new approval. After the write, a lost reply or a later local
+change can prevent use in this process. Reload to see the saved state.
+
 At startup the named secrets worker resolves matching, unchanged
 pairs. The desktop and headless host use the same local workbench
 before accepting settings calls. A web grant needs its original

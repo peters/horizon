@@ -193,7 +193,14 @@ impl HomeSettingsJob {
         if expected.is_some() && matches!(req.action.as_ref(), Some(Action::Store(write)) if !write.replace) {
             return Err(Outcome::Stale);
         }
-        if req.revision != self.revision(current(config)?, config)? {
+        let before = current(config)?;
+        if self.needs_approval() {
+            return Ok(before);
+        }
+        let fallback = tests
+            .as_ref()
+            .and_then(|(host, change)| host.accepted_snapshot(&before, change));
+        if req.revision != self.revision(before, config)? {
             return Err(Outcome::Stale);
         }
         if !self.call.active() {
@@ -229,7 +236,9 @@ impl HomeSettingsJob {
             return Err(error);
         }
         *config = next;
-        current(config)
+        // A successful grant is authoritative even if re-reading the store
+        // fails. The pre-write revision forces a reload before another edit.
+        current(config).or_else(|error| fallback.ok_or(error))
     }
 }
 
