@@ -384,6 +384,43 @@ is a failure.
    workbench has no temporary grant. The public web profile can remain.
    The test uses synthetic values and no device session.
 
+### 6.8 HS-08 — Connect one account on the selected home
+
+1. Select **Home → Connections**. Check the home name. Choose
+   **Connect account** and the option to enter an account. Type two
+   synthetic values. Do not query the service with synthetic credentials.
+
+   Both fields are masked. No product starts selected. The button
+   shows the home and stays disabled until you choose a product.
+
+2. Select both products and confirm. Close and reopen Settings. Choose
+   **Disconnect**, clear the check mark for apps, and confirm.
+
+   The home keeps temporary app access. Web access ends. A saved
+   profile can remain. No test starts and no secret is added to either vault.
+
+3. Use **Change access** to start a new draft. Cancel it. Repeat and leave
+   the page. Return, then repeat HS-06 with another home or a disconnect.
+
+   The draft disappears. No other home receives it. Reload the
+   original home to check an uncertain result. Restart the disposable
+   home process and reconnect. Temporary grants are gone.
+
+4. On the first home, add synthetic `QA_BROWSERSTACK_USERNAME` and
+   `QA_BROWSERSTACK_ACCESS_KEY` as in HS-02. Repeat with a different
+   prefix on this device. Open **Connections** and choose a source.
+
+   Only a matching complete pair is selectable. Each option shows
+   where the account lives. A named secret keeps its original publication
+   policy. Disconnect does not delete the source.
+
+5. Run `cargo nextest run --locked -p horizon-core -- only_a_complete_matching_os_pair_can_be_selected`
+   and `cargo nextest run --locked -p horizon-ui -- sync_test_`.
+
+   The fake locked keyring cannot provide a grant. A profile for
+   another endpoint is absent. A narrow confirmation keeps both values
+   hidden. A limited or older connection cannot open the grant form.
+
 ## 7. Pass criteria
 
 All tasks give the specified results. No home write falls back to local storage.

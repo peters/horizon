@@ -1,0 +1,420 @@
+//! Explicit consent for test access on the selected home.
+use super::{Edit, HomePage, Snapshot, secrets, theme, widgets};
+use egui::Ui;
+use horizon_core::named_secrets::{NamedSecretState, NamedSecretWorkbench};
+use horizon_core::remote_browser_credential::{
+    CredentialWorkbench, RemoteCredentialError,
+    test_access::{SavedTestAccount, TestAccount, TestScope, is_test_keychain_profile},
+};
+use horizon_core::sync::home_settings::{
+    HOME_TEST_CONNECTIONS_VERSION, HomeTestConnections, HomeTestNames, TestSource,
+};
+use horizon_core::{Config, browser::remote::RemoteProviderProfile};
+use std::sync::mpsc::{Receiver, TryRecvError};
+use zeroize::Zeroizing;
+
+#[derive(Clone, PartialEq, Default)]
+enum Choice {
+    Home(HomeTestNames),
+    Local(HomeTestNames),
+    Store(String, Box<RemoteProviderProfile>),
+    #[default]
+    Enter,
+    Withdraw,
+}
+
+impl Choice {
+    fn label(&self, home: &str) -> String {
+        match self {
+            Self::Home(names) => format!("Horizon Secrets on {home} · {} + {}", names.username, names.access_key),
+            Self::Local(names) => format!(
+                "Horizon Secrets on this device · {} + {}",
+                names.username, names.access_key
+            ),
+            Self::Store(profile, _) => format!("Keyring on this device · {profile}"),
+            Self::Enter => "Enter an account for this home".into(),
+            Self::Withdraw => "Disconnect".into(),
+        }
+    }
+}
+
+fn pairs<'a>(names: impl Iterator<Item = &'a str>, present: impl Fn(&str) -> bool) -> Vec<HomeTestNames> {
+    names
+        .filter_map(|name| {
+            let prefix = name.strip_suffix("BROWSERSTACK_USERNAME")?;
+            let pair = HomeTestNames {
+                username: name.into(),
+                access_key: format!("{prefix}BROWSERSTACK_ACCESS_KEY"),
+            };
+            (pair.is_test_pair() && present(&pair.username) && present(&pair.access_key)).then_some(pair)
+        })
+        .collect()
+}
+
+fn sources(snapshot: &Snapshot, config: Option<&Config>, vault: &NamedSecretWorkbench) -> Vec<Choice> {
+    let set = &snapshot.secrets;
+    let home = pairs(set.iter().map(|row| row.name.as_str()), |name| {
+        set.iter().any(|row| row.name == name && row.present)
+    });
+    let mut list = home.into_iter().map(Choice::Home).collect::<Vec<_>>();
+    if let Some(config) = config {
+        let names = &config.secrets.names;
+        let local = pairs(names.iter().map(String::as_str), |name| {
+            names.iter().any(|n| n == name) && vault.state_of(name) == NamedSecretState::Present
+        });
+        list.extend(local.into_iter().map(Choice::Local));
+        for (alias, profile) in &config.browser.remote.providers {
+            if is_test_keychain_profile(profile) {
+                list.push(Choice::Store(alias.clone(), Box::new(profile.clone())));
+            }
+        }
+    }
+    list.push(Choice::Enter);
+    list
+}
+
+enum Reading {
+    Keychain(SavedTestAccount),
+    Secrets(Receiver<Option<TestAccount>>, std::time::Instant),
+}
+
+#[derive(Default)]
+pub(super) struct Form {
+    choice: Choice,
+    web: bool,
+    apps: bool,
+    user: Zeroizing<String>,
+    key: Zeroizing<String>,
+    pending: Option<Reading>,
+    error: Option<&'static str>,
+}
+
+impl Form {
+    pub(super) const fn reading(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    fn scope(&self) -> Option<TestScope> {
+        match (self.web, self.apps) {
+            (true, true) => Some(TestScope::Both),
+            (true, false) => Some(TestScope::Websites),
+            (false, true) => Some(TestScope::Apps),
+            _ => None,
+        }
+    }
+
+    fn grant(
+        &mut self,
+        credentials: &mut CredentialWorkbench,
+        vault: &NamedSecretWorkbench,
+    ) -> Result<Option<TestSource>, RemoteCredentialError> {
+        match &self.choice {
+            Choice::Home(names) => Ok(Some(TestSource::Home(names.clone()))),
+            Choice::Withdraw => Ok(Some(TestSource::Disconnect)),
+            Choice::Local(names) => {
+                self.pending = Some(Reading::Secrets(
+                    vault.test_account(names.clone()),
+                    std::time::Instant::now(),
+                ));
+                Ok(None)
+            }
+            Choice::Store(_, profile) => {
+                self.pending = Some(Reading::Keychain(SavedTestAccount::request(profile, credentials)?));
+                Ok(None)
+            }
+            Choice::Enter => {
+                let take = |value: &mut Zeroizing<String>| Zeroizing::new(std::mem::take(&mut **value).into_bytes());
+                TestAccount::new(take(&mut self.user), take(&mut self.key))
+                    .map(TestSource::Pair)
+                    .map(Some)
+            }
+        }
+    }
+
+    fn poll(&mut self, credentials: &CredentialWorkbench) -> Result<Option<TestSource>, RemoteCredentialError> {
+        let result = match &mut self.pending {
+            Some(Reading::Keychain(read)) => read.poll(credentials),
+            Some(Reading::Secrets(_, started)) if started.elapsed() >= std::time::Duration::from_secs(30) => {
+                Some(Err(RemoteCredentialError::Missing))
+            }
+            Some(Reading::Secrets(rx, _)) => match rx.try_recv() {
+                Ok(Some(pair)) => Some(Ok(pair)),
+                Err(TryRecvError::Empty) => None,
+                _ => Some(Err(RemoteCredentialError::Missing)),
+            },
+            None => None,
+        };
+        if let Some(result) = result {
+            self.pending = None;
+            return result.map(TestSource::Pair).map(Some);
+        }
+        Ok(None)
+    }
+
+    fn answer(&mut self, result: Result<Option<TestSource>, RemoteCredentialError>) -> Option<Edit> {
+        match result {
+            Ok(Some(source)) => Some(Edit::Tests {
+                scope: self.scope()?,
+                source,
+            }),
+            Ok(None) => None,
+            Err(error) => {
+                self.error = Some(match error {
+                    RemoteCredentialError::Locked => "Unlock the keyring on this device and try again.",
+                    RemoteCredentialError::StoreUnavailable | RemoteCredentialError::Checking => {
+                        "The keyring on this device is unavailable. Unlock it or choose another account."
+                    }
+                    RemoteCredentialError::Missing => {
+                        "The saved account changed or is incomplete. Check the source and try again."
+                    }
+                    _ => "Check the username and access key, then try again.",
+                });
+                None
+            }
+        }
+    }
+
+    fn choices(&mut self, ui: &mut Ui, choices: &[Choice], home: &str) {
+        for source in choices {
+            if ui.radio(self.choice == *source, source.label(home)).clicked() && self.choice != *source {
+                self.choice = source.clone();
+                self.error = None;
+                self.user = Zeroizing::default();
+                self.key = Zeroizing::default();
+            }
+        }
+        if self.choice == Choice::Enter {
+            ui.label("Username");
+            secrets::value_field(ui, &mut self.user, "test-user", ui.available_width());
+            ui.label("Access key");
+            secrets::value_field(ui, &mut self.key, "test-key", ui.available_width());
+        }
+    }
+
+    fn consent(&mut self, ui: &mut Ui, home: &str, status: HomeTestConnections, choices: &[Choice]) -> bool {
+        let revoke = self.choice == Choice::Withdraw;
+        if !revoke {
+            self.choices(ui, choices, home);
+        }
+        ui.add_space(6.);
+        ui.add_enabled_ui(!revoke || status.websites, |ui| {
+            ui.checkbox(&mut self.web, "Websites · Automate");
+        });
+        ui.add_enabled_ui(!revoke || status.apps, |ui| {
+            ui.checkbox(&mut self.apps, "iPhone and Android apps · App Automate");
+        });
+        let note = if revoke {
+            format!(
+                "Remove temporary access on {home}. Original accounts, environment variables and running tests are unchanged."
+            )
+        } else {
+            format!(
+                "Allow {home} to use this account until Horizon restarts there. Closing this window keeps access. You can disconnect here. No test starts."
+            )
+        };
+        ui.label(note);
+        if !revoke {
+            if matches!(self.choice, Choice::Home(_) | Choice::Local(_)) {
+                ui.label("This copies the current pair once. New agents can still receive the original variables until you remove them in Secrets.");
+            } else if matches!(self.choice, Choice::Store(..)) {
+                ui.label("Only this account will be copied once. The original stays in the keyring.");
+            }
+            if self.web && status.websites || self.apps && status.apps {
+                ui.colored_label(
+                    theme::FG_SOFT(),
+                    "This replaces temporary access for the selected products.",
+                );
+            }
+        }
+        if let Some(error) = self.error {
+            ui.colored_label(theme::PALETTE_RED(), error);
+        }
+        let ready =
+            self.scope().is_some() && (self.choice != Choice::Enter || !self.user.is_empty() && !self.key.is_empty());
+        if revoke {
+            widgets::danger_button_enabled(ui, &format!("Disconnect on {home}"), ready).clicked()
+        } else {
+            widgets::primary_button(ui, &format!("Allow on {home}"), ready).clicked()
+        }
+    }
+}
+
+fn test_products(ui: &mut Ui, card: &mut widgets::CardScope, status: HomeTestConnections) {
+    for (product, granted, existing) in [
+        ("Automate · Websites", status.websites, status.web_configured),
+        ("App Automate · iPhone and Android", status.apps, status.app_environment),
+    ] {
+        let text = if granted {
+            "Until restart"
+        } else if existing {
+            "Setup found"
+        } else {
+            "No account"
+        };
+        let note = if granted {
+            "Access continues if you close this window. Use Disconnect to remove it."
+        } else if existing {
+            "This home has saved settings. Check access before you start a test."
+        } else {
+            "Connect when you are ready to test."
+        };
+        card.setting_row(ui, product, note, None, 115., |ui| {
+            widgets::status_tag(
+                ui,
+                text,
+                if granted {
+                    theme::PALETTE_GREEN()
+                } else {
+                    theme::FG_SOFT()
+                },
+            );
+        });
+    }
+}
+
+impl HomePage {
+    pub(in crate::app::settings) fn render_connections(
+        &mut self,
+        ui: &mut Ui,
+        config: Option<&Config>,
+        credentials: &mut CredentialWorkbench,
+        vault: &mut NamedSecretWorkbench,
+    ) {
+        if let Some(error) = self.error {
+            ui.label(error.to_string());
+            return;
+        }
+        let Some(snapshot) = &self.snapshot else {
+            ui.label("Reading settings from home…");
+            return;
+        };
+        let Some(status) = snapshot.tests.filter(|t| t.version == HOME_TEST_CONNECTIONS_VERSION) else {
+            ui.label("Update Horizon on this home and reconnect to manage test accounts.");
+            return;
+        };
+        let Some(home) = self.home.as_ref().map(|h| h.name.as_str()) else {
+            return;
+        };
+        credentials.poll();
+        vault.poll();
+        let options = if self.connection.is_some() {
+            sources(snapshot, config, vault)
+        } else {
+            Vec::new()
+        };
+        if config.is_none() {
+            ui.label("Save or discard local changes to use a saved account from this device.");
+        }
+        let mut cancel = false;
+        ui.add_enabled_ui(self.pending.is_none(), |ui| {
+            widgets::card(ui, "BROWSERSTACK", None, |ui, card| {
+                test_products(ui, card, status);
+                card.body_row(ui, |ui| {
+                    if let Some(form) = self.connection.as_mut() {
+                        if form.choice != Choice::Withdraw && !options.contains(&form.choice) {
+                            ui.label("The source changed. Cancel and select the account again.");
+                            form.pending = None;
+                        } else if form.reading() {
+                            ui.label("Waiting for the account on this device…");
+                            let response = form.poll(credentials);
+                            self.action = form.answer(response);
+                        } else if form.consent(ui, home, status, &options) {
+                            let response = form.grant(credentials, vault);
+                            self.action = form.answer(response);
+                            ui.ctx().request_repaint();
+                        }
+                        if widgets::secondary_button(ui, "Cancel").clicked() {
+                            cancel = true;
+                        }
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            let managed = status.websites || status.apps;
+                            let label = if managed { "Change access" } else { "Connect account" };
+                            if widgets::primary_button(ui, label, true).clicked() {
+                                self.connection = Some(Form {
+                                    choice: sources(snapshot, config, vault).first().cloned().unwrap_or_default(),
+                                    ..Form::default()
+                                });
+                            }
+                            if managed && widgets::secondary_button(ui, "Disconnect").clicked() {
+                                self.connection = Some(Form {
+                                    choice: Choice::Withdraw,
+                                    web: status.websites,
+                                    apps: status.apps,
+                                    ..Form::default()
+                                });
+                            }
+                        });
+                    }
+                });
+            });
+        });
+        if cancel {
+            self.connection = None;
+            self.action = None;
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_egui::DiscardTextures;
+    use egui::{Context, RawInput, Rect, Shape, pos2, vec2};
+
+    #[test]
+    fn sync_test_account_choices_require_a_matching_pair_and_explicit_scope() {
+        let names = [
+            "QA_BROWSERSTACK_USERNAME",
+            "BROWSERSTACK_USERNAME",
+            "OTHER",
+            "PASSWORD",
+            "BROWSERSTACK_ACCESS_KEY",
+        ];
+        let choices = pairs(names.into_iter(), |name| names.contains(&name));
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].username, "BROWSERSTACK_USERNAME");
+        assert_eq!(Form::default().scope(), None);
+        assert_eq!(
+            Form {
+                apps: true,
+                ..Form::default()
+            }
+            .scope(),
+            Some(TestScope::Apps)
+        );
+    }
+
+    #[test]
+    fn sync_test_confirmation_shows_the_home_and_products_and_hides_both_values() {
+        let mut form = Form {
+            user: Zeroizing::new("hidden-username".into()),
+            key: Zeroizing::new("hidden-key".into()),
+            apps: true,
+            ..Form::default()
+        };
+        let ctx = Context::default();
+        for width in [340., 750.] {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(width, 850.))),
+                ..Default::default()
+            };
+            let out = ctx
+                .run_ui(raw, |ui| {
+                    assert!(!form.consent(ui, "Studio", HomeTestConnections::default(), &[Choice::Enter]));
+                })
+                .discard_textures();
+            let labels = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    Shape::Text(t) => Some(t.galley.text()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(labels.contains("Allow on Studio"));
+            assert!(labels.contains("App Automate"));
+            assert!(!labels.contains("hidden-"));
+        }
+    }
+}

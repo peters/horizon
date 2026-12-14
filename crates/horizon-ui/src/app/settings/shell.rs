@@ -187,6 +187,15 @@ fn render_content_pane(
             .max_height(available_height)
             .auto_shrink([false, false])
             .show(ui, |ui| match editor.active_tab {
+                SettingsTab::HomeConnections => editor.home.render_connections(
+                    ui,
+                    editor
+                        .editing_config
+                        .as_ref()
+                        .filter(|_| editor.buffer == editor.original),
+                    credentials,
+                    named_secrets,
+                ),
                 tab if tab.on_home() => editor.home.render(ui, tab),
                 SettingsTab::Advanced => {
                     if yaml_editor::render(
@@ -271,6 +280,7 @@ fn render_gui_tab(
         | SettingsTab::RemoteDevices
         | SettingsTab::HomeAgents
         | SettingsTab::HomeSecrets
+        | SettingsTab::HomeConnections
         | SettingsTab::HomeStreaming => return,
     };
     if changed && let Ok(yaml) = config.to_yaml() {

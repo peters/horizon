@@ -853,8 +853,8 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 207;
-pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 345;
+pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 208;
+pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 347;
 
 /// Wall-clock hits in the G3-guarded files that are not periodic starters of
 /// ticketed work: `(file, site, hits, reason)`. A periodic starter migrates to
@@ -1717,6 +1717,12 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
         "impl HorizonApp / fn poll_session_switch",
         2,
         "bounded session-switch shutdown timeout",
+    ),
+    (
+        "crates/horizon-ui/src/app/settings/home/connections.rs",
+        "impl Form / fn poll",
+        2,
+        "elapsed time and comparison for a single user-confirmed test account read deadline",
     ),
     (
         "crates/horizon-ui/src/app/settings/remote_usage.rs",

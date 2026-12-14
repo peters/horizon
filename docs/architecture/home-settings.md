@@ -5,7 +5,7 @@
 | Status | Proposed on 2026-12-12 for review by the Horizon maintainers |
 | Scope | The Settings window, the embedded hub, the subscriber and the two local stores |
 | Contract | [SYNC-161 and SYNC-162](sync-contract.md#settings-of-a-home-home-settings-v1) |
-| Verification | [Home Settings](../testing/procedures/home-settings.md), HS-01 to HS-07 |
+| Verification | [Home Settings](../testing/procedures/home-settings.md), HS-01 to HS-08 |
 
 ## Context
 
@@ -138,6 +138,12 @@ store.
 | Require local administration on the home | No remote Settings writes | The owner cannot manage a headless home from the away window. |
 
 ## Verification
+
+HS-08 checks the **Connections** page. It offers the selected home's
+test pair, a pair on this device, a configured local keyring account
+or a masked form. Local reads start only after the person confirms the
+products and home. The page discards the read handle and draft on a
+change of connection or tab. A grant copies the current pair once.
 
 Use HS-07 in the [home settings procedure](../testing/procedures/home-settings.md).
 `sync_home_settings_test_pair_is_bound_to_the_home_revision_and_scope`
