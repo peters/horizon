@@ -635,6 +635,10 @@ home`) only when `features.conversation_view` is enabled.
   no block line for a history request. The away panel can show Terminal
   and can request history once a block supplies a line. No row count or
   status substitutes for a block line.
+  At the replay limit the home carries local evidence of a possible
+  style fragment into the live and older copies. Only the worker compares
+  the first visible run. The evidence stays on the home. It changes no
+  wire field, terminal frame, file check or input rule.
 - **Per-subscriber bounds, fairness, and rate limit.** Before allocating panel
   or subscriber state, `ConversationPublisher` enforces
   `MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER` (`64`) and

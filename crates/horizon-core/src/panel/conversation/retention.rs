@@ -152,7 +152,7 @@ impl HistoryRetention {
                 .map(|(identity, content)| RowStamp { identity, content });
             self.unverified_start |= self.reference.is_none();
         }
-        tracker.finish_snapshot(raw)
+        tracker.finish_snapshot(raw).with_replay_start(terminal.replay_start)
     }
 
     fn with_reader<R>(
@@ -164,6 +164,7 @@ impl HistoryRetention {
         read: impl FnOnce(GridRowReader<'_>) -> R,
     ) -> Option<R> {
         self.checked_generation = Some(generation);
+        self.unverified_start |= terminal.replay_start.at_limit();
         if terminal.is_synced_mirror_alt_screen() {
             return None;
         }

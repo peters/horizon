@@ -480,6 +480,7 @@ impl Terminal {
             child_start_time: Arc::new(std::sync::OnceLock::new()),
             holder: None,
             kept_through_restart: false,
+            replay_start: super::ReplayStart::Ordinary,
             rows,
             cols,
             cell_width: 8,

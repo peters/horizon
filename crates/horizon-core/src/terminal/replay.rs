@@ -4,6 +4,81 @@ use alacritty_terminal::event::Event;
 
 use super::RuntimeTitle;
 
+/// A full holder ring may start anywhere in the output, including in an
+/// SGR sequence. Its length alone proves neither a cut nor a true start.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum ReplayStart {
+    #[default]
+    Ordinary,
+    AtLimit,
+    StyleFragment {
+        len: usize,
+        stamp: u64,
+    },
+}
+
+impl ReplayStart {
+    pub(crate) fn from_holder(bytes: &[u8]) -> Self {
+        if bytes.len() != horizon_pty_tap::frames::MAX_REPLAY_BYTES {
+            return Self::Ordinary;
+        }
+        let Some(fragment) = leading_style_fragment(bytes) else {
+            return Self::AtLimit;
+        };
+        Self::StyleFragment {
+            len: fragment.len(),
+            stamp: stamp(fragment),
+        }
+    }
+
+    pub(crate) const fn at_limit(self) -> bool {
+        !matches!(self, Self::Ordinary)
+    }
+
+    /// Check the worker's copy. A redraw can replace the initial content
+    /// before the first snapshot or while its row is still editable.
+    pub(crate) fn matches_fragment(self, line: &str) -> bool {
+        let Self::StyleFragment { len, stamp: expected } = self else {
+            return false;
+        };
+        line.len() == len && stamp(line.as_bytes()) == expected
+    }
+}
+
+fn stamp(bytes: &[u8]) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut hasher = DefaultHasher::new();
+    hasher.write(bytes);
+    hasher.finish()
+}
+
+/// Require a parameter tail, visible text and a second, intact style
+/// sequence. Keep only a fingerprint of that run, never the replay text.
+fn leading_style_fragment(bytes: &[u8]) -> Option<&[u8]> {
+    let prefix = &bytes[..bytes.len().min(256)];
+    let (run, next) = prefix.split_at(prefix.iter().position(|&b| b == 0x1b)?);
+    let next = next.strip_prefix(b"\x1b[")?;
+    let end = next.iter().position(|&b| b == b'm')?;
+    if !next[..end]
+        .iter()
+        .all(|b| b.is_ascii_digit() || matches!(b, b';' | b':'))
+    {
+        return None;
+    }
+    let text = std::str::from_utf8(run).ok()?;
+    let (params, body) = text.split_once('m')?;
+    if !params.contains(';')
+        || !params.split(';').all(|part| {
+            (1..=3).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit()) && part.parse::<u8>().is_ok()
+        })
+        || body.trim().is_empty()
+        || body.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(text.trim_end_matches(' ').as_bytes())
+}
+
 #[derive(Default)]
 pub(super) struct ReplayRestoreState {
     pub(super) title: RuntimeTitle,

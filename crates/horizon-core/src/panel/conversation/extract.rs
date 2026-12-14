@@ -16,7 +16,7 @@ use horizon_conversation::reader::{CellAttributes, ReaderLimits, TerminalCell, T
 
 use super::grid_copy::{RawGridCopy, copy_bounded_grid_from_term};
 use super::scroll_tracker::{CachedRow, ConversationScrollTracker, TrackerTransition};
-use crate::terminal::{Terminal, map_cell_attributes, map_cell_color};
+use crate::terminal::{ReplayStart, Terminal, map_cell_attributes, map_cell_color};
 
 /// Maximum trailing logical terminal lines (scrollback plus screen) extracted
 /// for one conversation reader pass. Matches [`ReaderLimits::MAX_PARSED_LINES`].
@@ -91,6 +91,7 @@ pub(crate) struct ExtractedTerminalLines {
 /// [`TerminalLines`] without ever touching the [`Terminal`] or its mutex.
 #[derive(Clone, Debug)]
 pub struct GridSnapshot {
+    pub(super) replay_start: ReplayStart,
     pub(crate) alternate_screen: bool,
     pub(crate) base_line: u64,
     pub(crate) transition: TrackerTransition,
@@ -103,8 +104,15 @@ pub struct GridSnapshot {
 
 impl GridSnapshot {
     #[must_use]
+    pub(crate) fn with_replay_start(mut self, start: ReplayStart) -> Self {
+        self.replay_start = start;
+        self
+    }
+
+    #[must_use]
     pub(crate) fn alternate_screen() -> Self {
         Self {
+            replay_start: ReplayStart::Ordinary,
             alternate_screen: true,
             base_line: 0,
             transition: TrackerTransition::AlternateScreen,
@@ -124,6 +132,7 @@ impl GridSnapshot {
         min_surviving_hrow: u64,
     ) -> Self {
         Self {
+            replay_start: ReplayStart::Ordinary,
             alternate_screen: false,
             base_line,
             transition,
@@ -215,7 +224,8 @@ impl GridSnapshot {
             acc.push_row(&row.text, &row.runs, &shared_links, wrapped);
         }
 
-        let (lines, line_start_hrows) = acc.finish(self.tail_hist_start_hrow);
+        let (mut lines, line_start_hrows) = acc.finish(self.tail_hist_start_hrow);
+        mark_replay_fragment(&mut lines, self.replay_start);
         ExtractedTerminalLines {
             lines: TerminalLines {
                 base_line: self.base_line,
@@ -226,6 +236,16 @@ impl GridSnapshot {
             total_hist_rows_pushed: self.total_hist_rows_pushed,
             min_surviving_hrow: self.min_surviving_hrow,
         }
+    }
+}
+
+/// The first retained row of a replay can carry a style fragment even
+/// when it has physical row zero. Mark only the worker's copy.
+pub(super) fn mark_replay_fragment(lines: &mut [TerminalLine], start: ReplayStart) {
+    if let Some(first) = lines.first_mut()
+        && start.matches_fragment(&first.text)
+    {
+        first.mark_preceded();
     }
 }
 
@@ -444,7 +464,7 @@ pub fn extract_grid_snapshot(terminal: &Terminal, tracker: &mut ConversationScro
         return tracker.finish_snapshot(RawGridCopy::alternate_screen());
     }
     let raw = terminal.with_term_lock(|term| copy_bounded_grid_from_term(term, tracker));
-    tracker.finish_snapshot(raw)
+    tracker.finish_snapshot(raw).with_replay_start(terminal.replay_start)
 }
 
 /// Snapshot the trailing window of a locked `alacritty_terminal::Term`.
