@@ -2297,11 +2297,10 @@ sizes a picture from its original pixel dimensions (`original_width` x
   `/Library/Caches` suffix is allowed. Other breaks in the root need
   a matching root already read in this group. The path alone
   never establishes permission to open a file.
-- **Standalone picture preview window (from #2382):** size the window body to
-  the picture's own pixels at a scale of at most `2` screen pixels per file
-  pixel (`max_fit = max(2.0 / pixels_per_point, 1.0)`), cap the window at `90 %`
-  of the host window in each direction, and clamp the body aspect ratio to
-  `0.6..=2.4` so extreme pictures do not create extreme windows. Staged composer
+- **Standalone picture preview window.** The composer uses the same
+  [picture preview](device-sync.md#picture-preview-on-the-away-desktop)
+  as a file from a home. Its window has the proportions of the Horizon
+  window. The picture keeps its own proportions. Staged composer
   picture attachment tiles (fixed `56 x 56` pt, both local and away panels)
   decode center-cropped thumbnails off the UI thread through the shared
   `ConversationImageWorker` and `ConversationImageCache` with one total visual
@@ -2492,6 +2491,11 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+Run [CV-32](../testing/procedures/conversation-view.md) and
+`cargo nextest run -p horizon-ui -- attachment_thumbnails sync_file_preview`.
+A click on a picture tile opens the shared preview. Resize it, pan the
+picture and close it. The draft and tiles must stay in the composer.
 
 Run [CV-146](../testing/procedures/conversation-view.md) and
 `cargo test -p horizon-conversation --test terminal_activity`.
