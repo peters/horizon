@@ -30,7 +30,7 @@ Before=horizon-home.service
 [Service]
 Type=simple
 UMask=0077
-ExecStartPre=/bin/sh -c 'mkdir -p /home/<user>/.horizon/runtime && chmod 700 /home/<user>/.horizon/runtime && rm -f /home/<user>/.horizon/runtime/browser-x11.Xauthority && cookie=$(od -An -N16 -tx1 /dev/urandom | tr -d " \n") && /usr/bin/xauth -f /home/<user>/.horizon/runtime/browser-x11.Xauthority add :97 . "$cookie"'
+ExecStartPre=/bin/sh -c 'mkdir -p /home/<user>/.horizon/runtime && chmod 700 /home/<user>/.horizon/runtime && rm -f /home/<user>/.horizon/runtime/browser-x11.Xauthority && cookie=$$(od -An -N16 -tx1 /dev/urandom | tr -d " \n") && /usr/bin/xauth -f /home/<user>/.horizon/runtime/browser-x11.Xauthority add :97 . "$$cookie"'
 ExecStart=/usr/bin/Xvfb :97 -auth /home/<user>/.horizon/runtime/browser-x11.Xauthority -screen 0 1600x1000x24 -nolisten tcp
 Restart=on-failure
 RestartSec=2
