@@ -1566,6 +1566,23 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       same checks with a delayed reply, a simultaneous button release,
       two pictures that finish out of order, an independent panel,
       a failed save and a late reply after a timeout.
+  30. Use a test panel with a passive receiver and **Working** status.
+      Set the panel size to 320 by 320 points.
+      Set **Text size** to 200 %.
+      Paste one small picture into the message field.
+      Type `one`, `two`, `three` and `four` on separate lines with `Shift+Enter`.
+      Result: The field shows the full last line.
+  31. Drag the bottom edge to a panel height of 220 points.
+      Result: The field shows the full last line without another key.
+  32. Press Enter.
+      Result: The field keeps the text and one picture. The last line stays in view.
+  33. Increase the panel height to 320 points.
+      Scroll to the first line inside the field.
+      Decrease the panel height to 220 points.
+      Result: The field still shows the first line.
+  34. Type `x`.
+      Result: The field shows all of `fourx`. The receiver got no input.
+  35. Repeat steps 30 through 34 in both themes.
 - **CV-31** Send one line, then three lines. Result: in the Terminal view, the
   agent got the one line, and then the three lines as one paste.
 

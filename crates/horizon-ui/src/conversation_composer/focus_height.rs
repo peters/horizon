@@ -26,7 +26,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
-use egui::{Color32, FontId, Id, ScrollArea, TextEdit, Ui};
+use egui::{Align, Color32, FontId, Id, ScrollArea, TextEdit, Ui, text::CCursor, text_edit::TextEditOutput};
 use horizon_conversation::ComposerLimits;
 
 use super::card_space::{CardSpace, planned_card_space};
@@ -313,7 +313,7 @@ struct CachedDraftLines {
 /// Non-animating per-composer height cache, action-row press lock, and bounded
 /// one-shot settle guards.
 ///
-/// Holds only the last rendered heights/focus, a cached visual line count so
+/// Holds only the last rendered heights, focus and caret, a cached visual line count so
 /// pointer-only frames avoid heap allocations and text shaping, a
 /// press-to-release focus lock so the focus cue that the model picker latches
 /// is the state from before the press on the action row, and
@@ -324,6 +324,7 @@ pub(super) struct ComposerHeightState {
     initialized: bool,
     has_rendered: bool,
     last_rendered_height: f32,
+    last_caret: Option<CCursor>,
     last_focus_cue: bool,
     last_attachment_tray_height: f32,
     /// Field height that the draft asked for in the newest plan, before the
@@ -366,6 +367,7 @@ impl ComposerHeightState {
             initialized: false,
             has_rendered: false,
             last_rendered_height: 0.0,
+            last_caret: None,
             last_focus_cue: false,
             last_attachment_tray_height: 0.0,
             planned_field_want: 0.0,
@@ -428,6 +430,42 @@ impl ComposerHeightState {
     pub fn release_press_lock_if_pointer_up(&mut self, primary_down: bool) {
         if !primary_down {
             self.press_locked_focus = None;
+        }
+    }
+
+    /// A smaller field should keep the typing line in view. Leave a selection
+    /// or a draft scrolled away from that line where the person put it.
+    fn keep_caret_in_view(&mut self, ui: &Ui, edit: &TextEditOutput, height: f32) {
+        let caret = edit
+            .cursor_range
+            .filter(|range| range.is_empty() && edit.response.has_focus() && !edit.response.dragged())
+            .map(|range| range.primary);
+        let previous = std::mem::replace(&mut self.last_caret, caret);
+        let Some(caret) = caret else { return };
+        // On the first paste TextEdit can still show the empty field for one frame.
+        // Compare with its painted position when the text appears.
+        if edit.galley.text().is_empty() {
+            self.last_caret = Some(CCursor::new(0));
+            return;
+        }
+        // Shift+Enter moves the caret before TextEdit handles the frame.
+        let edited = edit.response.changed() || previous.is_some_and(|last| last != caret);
+        if !edited && (previous.is_none() || height >= self.last_rendered_height) {
+            return;
+        }
+        let row = edit.galley.pos_from_cursor(caret).translate(edit.galley_pos.to_vec2());
+        let view = ui.clip_rect();
+        let tolerance = 1.0 / ui.pixels_per_point();
+        let fits = |height| row.top() >= view.top() - tolerance && row.bottom() <= view.top() + height + tolerance;
+        if !edited && !fits(self.last_rendered_height) {
+            return;
+        }
+        // Replace the editor's padded scroll target. The usual spacing on both
+        // sides can push even a fully visible row out of a one-line field.
+        if fits(view.height()) {
+            ui.scroll_to_rect(view, None);
+        } else {
+            ui.scroll_to_rect(row, Some(Align::Center));
         }
     }
 
@@ -720,7 +758,6 @@ pub(super) fn show_multiline_field(
     let field_text = frame_layout.field_text;
     let font_id = FontId::proportional(field_text.size);
     let layout = frame_layout.field;
-    state.height.record_rendered(frame_layout);
 
     let previous_len = state.draft.text.len();
     let mut truncated = false;
@@ -728,6 +765,8 @@ pub(super) fn show_multiline_field(
 
     let scroll_output = ScrollArea::vertical()
         .id_salt((text_edit_id, "scroll"))
+        // The next drag frame must see the offset for the height just painted.
+        .animated(false)
         .min_scrolled_height(layout.height)
         .max_height(layout.height)
         .show(ui, |ui| {
@@ -779,7 +818,9 @@ pub(super) fn show_multiline_field(
                 .return_key(None)
                 .interactive(interactive);
 
-            let response = ui.add(edit);
+            let output = edit.show(ui);
+            state.height.keep_caret_in_view(ui, &output, layout.height);
+            let response = output.response;
             truncated = buffer.was_truncated();
             changed = response.changed();
             if changed || response.gained_focus() {
@@ -787,6 +828,7 @@ pub(super) fn show_multiline_field(
             }
         });
 
+    state.height.record_rendered(frame_layout);
     if changed && state.draft.text.len() != previous_len {
         state.history.reset_navigation();
     }

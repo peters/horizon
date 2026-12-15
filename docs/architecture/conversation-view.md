@@ -1769,7 +1769,18 @@ The conversation view has a text field below the conversation.
   showing all 8 lines without scrolling requires a panel body at least 613
   points tall at 15-point text (1 pixel per point) and 720 points tall at
   18-point text; shorter panels clamp at 30 % and scroll inside. A draft keeps
-  its height when focus leaves the field. The composer caches
+  its height when focus leaves the field.
+
+  In a field with focus, an edit can move the text cursor to a new line.
+  A reduction in field height can also hide a line that was in view.
+  Use the position of the cursor in the text that the field draws.
+  If the line no longer fits, center it in the field within the scroll limits.
+  The usual space above and below the cursor can cut a line in a short field.
+  Use the new position on the next frame, even during a drag.
+
+  Keep a selection or a manual scroll away from the cursor in place
+  when the field becomes shorter. A wheel turn that does not move the
+  draft has no effect on this rule. The composer caches
   the wrapped line count by text, wrap width, font size, and font atlas epoch so
   pointer-only frames do no text shaping and request no repaints, and one-frame
   dynamic card or in-frame edit settle repaints are bounded to at most one extra
@@ -3095,6 +3106,19 @@ Option text of the cards (`CONV-98`):
   gets its full height, and stays inside the body. Check:
   `app::panels::conversation_body::composer::tests::composer_area_uses_message_list_space_before_it_is_cut`.
 - Real window: `CV-39j` in
+  [the conversation view procedure](../testing/procedures/conversation-view.md).
+
+The text cursor in a short field (`CONV-51`)
+
+- Run the tests in `conversation_composer_tests::composer_column::draft_caret`.
+  They compare the full line with the visible part of the field.
+  A shorter field keeps the line in view after an edit or a refused send.
+  Check the first paste and `Shift+Enter` with room for one line.
+- Scroll to the first line with and without a text selection.
+  Check that a reduction in height keeps that line in view.
+  The next edit must show the line with the cursor.
+  The receiver must get no input.
+- For a real window, use `CV-30` in
   [the conversation view procedure](../testing/procedures/conversation-view.md).
 
 Space order of a short panel (`CONV-99`):
