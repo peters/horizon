@@ -112,6 +112,8 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   An older home can still show the first rows as a reply.
 - **Check a long list of tool calls.** The home keeps up to 256 calls
   in each block. Open the next count on the desktop to see later calls.
+  If a summary shortens a tool name, click the count to read the full name.
+  In a narrow list, the argument can start below the name.
   Each call shows only its own output. On a paired desktop, scroll up
   to load earlier groups. An updated home keeps each command once across
   pages. Two equal commands on separate lines are still two calls.

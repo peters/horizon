@@ -18,12 +18,14 @@ use super::find::{HorizontalReveal, paint_galley_with_find};
 use super::find_tool_badge::{measure_closed_tool_badge, paint_closed_tool_badge};
 use super::inline::paint_selectable_galley_with_find;
 use super::style::muted_text;
+use super::why_strip::single_line_elide_job;
 use super::{ConversationAction, exact_clicked, exact_hovered};
 use crate::mono_text::reinforce_thin_mono_glyphs_on_painter;
 
 fn cached_tool_summary_galleys(
     ui: &Ui,
     calls: &[ToolCall],
+    label_width: f32,
     ctx: &mut BlockRenderCtx<'_, '_, '_>,
 ) -> (std::sync::Arc<egui::Galley>, Option<std::sync::Arc<egui::Galley>>) {
     let body = ctx.metrics.body_size;
@@ -76,9 +78,11 @@ fn cached_tool_summary_galleys(
                 .next_or_layout(ui, || {
                     let summary_text = tool_run_summary_names(calls);
                     (
-                        egui::text::LayoutJob::single_section(
-                            summary_text,
-                            egui::TextFormat::simple(names_font, names_color),
+                        single_line_elide_job(
+                            &summary_text,
+                            (label_width - count_galley.size().x).max(0.0),
+                            &names_font,
+                            names_color,
                         ),
                         Vec::new(),
                     )
@@ -112,7 +116,12 @@ pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx
         // Keep item_spacing at zero so the pill hit rect does not bleed into the gap below.
         ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-        let (count_galley, names_galley) = cached_tool_summary_galleys(ui, calls, ctx);
+        let body = ctx.metrics.body_size;
+        let icon_w = 0.78 * body;
+        let gap = 0.5 * body;
+        // The last label can use the trailing space and half its leading gap.
+        let label_width = ctx.column_width - icon_w - 1.5 * gap;
+        let (count_galley, names_galley) = cached_tool_summary_galleys(ui, calls, label_width, ctx);
         let badge = (!ctx.tool_expanded).then(|| {
             measure_closed_tool_badge(
                 ui,
@@ -124,9 +133,6 @@ pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx
         });
         let badge = badge.flatten();
 
-        let body = ctx.metrics.body_size;
-        let icon_w = 0.78 * body;
-        let gap = 0.5 * body;
         let badge_extra = badge.as_ref().map_or(0.0, |b| gap + b.size.x);
         let natural_w = icon_w
             + gap
@@ -134,7 +140,11 @@ pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx
             + names_galley.as_ref().map_or(0.0, |g| gap + g.size().x)
             + badge_extra
             + gap;
-        let hit_w = natural_w.min(ctx.column_width);
+        let hit_w = if names_galley.as_ref().is_some_and(|g| g.elided) {
+            ctx.column_width
+        } else {
+            natural_w.min(ctx.column_width)
+        };
         let (hit_rect, hit_response) =
             ui.allocate_exact_size(Vec2::new(hit_w, ctx.metrics.tool_summary_height), Sense::click());
 
@@ -158,25 +168,9 @@ pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx
             ui.painter().galley(count_pos, count_galley.clone(), theme::FG_SOFT());
         }
 
-        if let Some(names_g) = names_galley {
-            let names_x = count_x + count_galley.size().x + gap;
-            let clip = Rect::from_min_max(
-                pos2(names_x, hit_rect.min.y),
-                pos2((hit_rect.max.x - gap - badge_extra).max(names_x), hit_rect.max.y),
-            );
-            if clip.width() > 4.0 {
-                let origin = pos2(names_x, hit_rect.center().y - names_g.size().y * 0.5);
-                let clipped_painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(clip));
-                let _ = reinforce_thin_mono_glyphs_on_painter(
-                    ui.ctx(),
-                    ui.layer_id(),
-                    &clipped_painter,
-                    origin,
-                    &names_g,
-                    muted,
-                );
-                clipped_painter.galley(origin, names_g, muted);
-            }
+        if let Some(names) = names_galley {
+            let count_end = count_x + count_galley.size().x;
+            paint_summary_names(ui, names, hit_rect, count_end, gap, badge_extra, muted);
         }
 
         if let Some(badge) = &badge {
@@ -205,6 +199,35 @@ pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx
             render_expanded_tool_list(ui, calls, ctx);
         }
     });
+}
+
+fn paint_summary_names(
+    ui: &Ui,
+    names: std::sync::Arc<egui::Galley>,
+    row: Rect,
+    count_end: f32,
+    gap: f32,
+    badge_extra: f32,
+    muted: egui::Color32,
+) {
+    // A search badge can change independently of the cached label. Keep its original clip.
+    let (left, right) = if badge_extra > 0.0 {
+        (count_end + gap, row.right() - gap - badge_extra)
+    } else {
+        let room = row.right() - count_end - names.size().x;
+        if room + 0.5 < gap * 0.5 {
+            return;
+        }
+        (count_end + room.clamp(gap * 0.5, gap), row.right())
+    };
+    if right - left <= 4.0 {
+        return;
+    }
+    let clip = Rect::from_min_max(pos2(left, row.top()), pos2(right, row.bottom()));
+    let origin = pos2(left, row.center().y - names.size().y * 0.5);
+    let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(clip));
+    let _ = reinforce_thin_mono_glyphs_on_painter(ui.ctx(), ui.layer_id(), &painter, origin, &names, muted);
+    painter.galley(origin, names, muted);
 }
 
 fn render_expanded_tool_list(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx<'_, '_, '_>) {
@@ -240,42 +263,50 @@ fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'
             ui.set_min_height((ctx.metrics.tool_row_min_height - f32::from(pad_y) * 2.0).max(16.0));
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(0.0, 3.0 * ctx.metrics.zoom);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(10.0 * ctx.metrics.zoom, 0.0);
-                    let name_font = FontId::proportional(12.5 * ctx.metrics.zoom);
-                    let name_color = theme::FG();
-                    let pixels_per_point = ui.ctx().pixels_per_point();
-                    let name_galley = ctx
-                        .pool
-                        .next_or_layout_keyed(
-                            ui,
-                            || {
-                                LayoutInputs::from_params(LayoutKeyParams {
-                                    tag: TAG_TOOL_ROW_NAME,
-                                    content_hash: hash_tagged_str(TAG_TOOL_ROW_NAME, &call.name),
-                                    wrap_width: f32::INFINITY,
-                                    font: &name_font,
-                                    line_height: 0.0,
-                                    text_color: name_color,
-                                    bg_color: theme::PANEL_BG(),
-                                    theme: ctx.metrics.theme,
-                                    zoom: ctx.metrics.zoom,
-                                    pixels_per_point,
-                                    indent: 0.0,
-                                    marker_width: 0.0,
-                                    style_flags: weight_style_bits(Weight::Semibold),
-                                })
-                            },
-                            || {
-                                let name_job = egui::text::LayoutJob::single_section(
-                                    call.name.clone(),
-                                    typeface::format(&name_font, name_color, Weight::Semibold),
-                                );
-                                (name_job, Vec::new())
-                            },
-                        )
-                        .galley;
-                    let min_name_w = (38.0 * ctx.metrics.zoom).max(name_galley.size().x);
+                let width = ui.available_width();
+                let name_font = FontId::proportional(12.5 * ctx.metrics.zoom);
+                let name_color = theme::FG();
+                let pixels_per_point = ui.ctx().pixels_per_point();
+                let name_galley = ctx
+                    .pool
+                    .next_or_layout_keyed(
+                        ui,
+                        || {
+                            LayoutInputs::from_params(LayoutKeyParams {
+                                tag: TAG_TOOL_ROW_NAME,
+                                content_hash: hash_tagged_str(TAG_TOOL_ROW_NAME, &call.name),
+                                wrap_width: width,
+                                font: &name_font,
+                                line_height: 0.0,
+                                text_color: name_color,
+                                bg_color: theme::PANEL_BG(),
+                                theme: ctx.metrics.theme,
+                                zoom: ctx.metrics.zoom,
+                                pixels_per_point,
+                                indent: 0.0,
+                                marker_width: 0.0,
+                                style_flags: weight_style_bits(Weight::Semibold),
+                            })
+                        },
+                        || {
+                            let mut name_job = egui::text::LayoutJob::single_section(
+                                call.name.clone(),
+                                typeface::format(&name_font, name_color, Weight::Semibold),
+                            );
+                            name_job.wrap.max_width = width;
+                            (name_job, Vec::new())
+                        },
+                    )
+                    .galley;
+                let min_name_w = (38.0 * ctx.metrics.zoom).max(name_galley.size().x).min(width);
+                let gap = 10.0 * ctx.metrics.zoom;
+                // Keep at least four body em for the argument beside the name.
+                let stacked = !call.argument.is_empty()
+                    && (name_galley.rows.len() > 1 || width - min_name_w - gap < 4.0 * ctx.metrics.body_size);
+                let fields = |ui: &mut Ui| {
+                    if !stacked {
+                        ui.spacing_mut().item_spacing = Vec2::new(gap, 0.0);
+                    }
                     paint_galley_with_find(
                         ui,
                         &name_galley,
@@ -312,7 +343,12 @@ fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'
                             ctx.find.as_deref_mut(),
                         );
                     }
-                });
+                };
+                if stacked {
+                    ui.vertical(fields);
+                } else {
+                    ui.horizontal(fields);
+                }
 
                 render_tool_call_preview_lines(ui, call, ctx);
             });

@@ -58,6 +58,9 @@ workstation. The receiver examines the block again.
   block supplies text only. It cannot start another scan for pictures
   or add to `agent_sent_files`. A later series after a reply has its
   own first block. The terminal text cannot prove that a command ran.
+  A long name can change the height of an open row. The desktop wraps
+  the name and the argument for display only. This gives the text no
+  permission to run a command or open a link.
 
 - **Punctuation changes layout only.** A semicolon in untrusted terminal
   text can separate clauses of a colored sentence under `CONV-134`. The

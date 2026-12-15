@@ -814,6 +814,21 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      numbers continue in order from one group to the next.
   10. Switch to **Terminal** and back to **Conversation**. Scroll up
       again. Check the same counts and command numbers.
+  11. In a new isolated panel, use the reader for the `❯` prompt.
+      Print `❯ Hi`, a blank line, `⏺ mcp__demo__list_visible_trails(show-stock)`
+      and `  ⎿  first X7`. End each line with a line break.
+      Use bold, dim text for the prompt symbol and the space after it.
+  12. Set the panel width to 320 points and the text size to 200 %.
+      Check for an ellipsis after the shortened name. Click the count.
+      Read the full name, `show-stock` and `first X7` in that order.
+      The argument starts below the name. Only vertical scrolling is necessary.
+  13. Increase the panel width to 1,100 points. Select **Auto** for the text size.
+      The name and the argument share one line. The result stays below them.
+      Keep the list open. Return to 320 points and 200 %. Check the text again.
+  14. Repeat the check in the other theme with the reader for the `›` prompt.
+      Use the same prompt style. Print `› Hi`, a blank line and
+      `• Called mcp__demo__list_visible_trails(show-stock)` with no result.
+      The same name and argument stay in view. No result appears.
 - **CV-24** Watch the status line during a long turn. Result: the line stays
   in one place and the conversation does not move when its text changes.
 - **CV-25** Scroll up during a turn. Result: the view stays. **Jump to live**
