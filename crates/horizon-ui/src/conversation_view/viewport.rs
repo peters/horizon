@@ -481,7 +481,6 @@ fn paint_static_top_row_if_visible(
         return None;
     }
     let status = status?;
-    let label = status.label();
     let (font_size, band_min_y, band_max_y) = if matches!(status, TopStatus::EarlierAvailable | TopStatus::Loading) {
         let reserve_min_y =
             f64::from(layout.content_origin_y) + f64::from(metrics.scroll_pad_top) + layout.subpixel_residual;
@@ -512,8 +511,32 @@ fn paint_static_top_row_if_visible(
         pos2(layout.column_min_x, vis_min_y as f32),
         pos2(layout.column_min_x + layout.column_width, vis_max_y as f32),
     );
-    let font = FontId::proportional(font_size);
+    let galley = top_row_galley(ui, layout, metrics, status, font_size, cached_loading_row);
+    let text_size = galley.size();
+    if layout.top_reserve > 0.0 && (galley.elided || text_size.y > vis_reserve_rect.height()) {
+        return None;
+    }
+    let text_x = layout.column_min_x + ((layout.column_width - text_size.x) * 0.5).max(0.0);
+    let text_y = vis_reserve_rect.center().y - text_size.y * 0.5;
+    let text_pos = pos2(text_x, text_y);
+    let text_rect = Rect::from_min_size(text_pos, text_size).intersect(vis_reserve_rect);
+    ui.painter()
+        .with_clip_rect(ui.clip_rect().intersect(vis_reserve_rect))
+        .galley(text_pos - galley.rect.min.to_vec2(), galley, muted_text(metrics.theme));
+    (layout.top_reserve > 0.0).then_some(text_rect)
+}
+
+fn top_row_galley(
+    ui: &Ui,
+    layout: LoadingRowLayout,
+    metrics: &ConversationMetrics,
+    status: TopStatus,
+    font_size: f32,
+    cached_loading_row: &mut Option<CachedStatusGalley>,
+) -> std::sync::Arc<egui::Galley> {
+    let label = status.label();
     let color = muted_text(metrics.theme);
+    let font = FontId::proportional(font_size);
     let context = LayoutInputs::from_params(LayoutKeyParams {
         tag: TAG_LOADING_ROW,
         content_hash: 0,
@@ -527,15 +550,20 @@ fn paint_static_top_row_if_visible(
         pixels_per_point: ui.ctx().pixels_per_point(),
         indent: 0.0,
         marker_width: 0.0,
-        style_flags: weight_style_bits(Weight::Regular) | STYLE_FLAG_SINGLE_LINE_ELIDE,
+        style_flags: weight_style_bits(Weight::Regular)
+            | if status.compact_label().is_some() {
+                STYLE_FLAG_SINGLE_LINE_ELIDE
+            } else {
+                0
+            },
     });
-    let galley = if let Some(cached) = cached_loading_row.as_ref()
+    if let Some(cached) = cached_loading_row.as_ref()
         && cached.inputs.same_layout_context(&context)
         && cached.atlas_epoch == layout.atlas_epoch
         && (cached.text == label || Some(cached.text.as_str()) == status.compact_label())
     {
         std::sync::Arc::clone(&cached.galley)
-    } else {
+    } else if let Some(short) = status.compact_label() {
         let mut shape = |text: &str| {
             let mut inputs = context;
             inputs.content_hash = hash_tagged_str(TAG_LOADING_ROW, text);
@@ -552,26 +580,52 @@ fn paint_static_top_row_if_visible(
             .0
         };
         let full = shape(label);
-        if full.elided
-            && let Some(short) = status.compact_label()
-        {
-            shape(short)
-        } else {
-            full
-        }
-    };
-    let text_size = galley.size();
-    if layout.top_reserve > 0.0 && (galley.elided || text_size.y > vis_reserve_rect.height()) {
-        return None;
+        if full.elided { shape(short) } else { full }
+    } else {
+        let bounds = Vec2::new(layout.column_width, metrics.scroll_pad_top);
+        let galley = fit_history_label(ui, label, font_size, color, bounds);
+        *cached_loading_row = Some(CachedStatusGalley {
+            text: label.to_owned(),
+            inputs: context,
+            atlas_epoch: layout.atlas_epoch,
+            galley: std::sync::Arc::clone(&galley),
+        });
+        galley
     }
-    let text_x = layout.column_min_x + ((layout.column_width - text_size.x) * 0.5).max(0.0);
-    let text_y = vis_reserve_rect.center().y - text_size.y * 0.5;
-    let text_pos = pos2(text_x, text_y);
-    let text_rect = Rect::from_min_size(text_pos, text_size).intersect(vis_reserve_rect);
-    ui.painter()
-        .with_clip_rect(ui.clip_rect().intersect(vis_reserve_rect))
-        .galley(text_pos, galley, color);
-    (layout.top_reserve > 0.0).then_some(text_rect)
+}
+
+fn fit_history_label(
+    ui: &Ui,
+    label: &str,
+    font_size: f32,
+    color: egui::Color32,
+    bounds: Vec2,
+) -> std::sync::Arc<egui::Galley> {
+    let layout = |size| {
+        let mut job = egui::text::LayoutJob::simple(label.to_owned(), FontId::proportional(size), color, bounds.x);
+        job.halign = Align::Center;
+        ui.painter().layout_job(job)
+    };
+    let fits = |galley: &egui::Galley| galley.size().x <= bounds.x && galley.size().y <= bounds.y;
+    let mut best = layout(font_size);
+    if fits(&best) {
+        return best;
+    }
+
+    // Only on a cache miss. Fit the complete label to the fixed padding, independent of how far
+    // the reader has scrolled into it. Five steps bound the cost and narrow the size interval to 1/32.
+    let (mut low, mut high) = (0.0, font_size);
+    for _ in 0..5 {
+        let size = f32::midpoint(low, high);
+        let trial = layout(size);
+        if fits(&trial) {
+            low = size;
+            best = trial;
+        } else {
+            high = size;
+        }
+    }
+    best
 }
 
 fn allocate_block_gap(

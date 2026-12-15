@@ -1500,7 +1500,9 @@ for the request limits.
   loading message. Without paging support the view offers no scroll hint.
   Both labels come from the view. Neither can start a request. The row
   reuses its cached galley without hashing the text on steady frames and
-  requests zero repaints.
+  requests zero repaints. At the oldest page, the view fits only a
+  fixed label to the top padding. The size of this text cannot change
+  the evidence of loss or the position of a message.
 - **Away-device and live-tail isolation.** Away panels issue no local page
   requests. A mirror uses the history extent from the home. A restore
   requests one page at a time while the home reports more history. The view

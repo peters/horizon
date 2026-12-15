@@ -191,3 +191,73 @@ fn fitting_page_distinguishes_available_and_pending_without_moving_the_reply() {
         );
     }
 }
+
+#[test]
+fn history_start_fits_the_top_padding_without_moving_the_reply() {
+    use super::HistoryStart::{Proven, RetainedScreen, RowsDropped, Unknown};
+
+    let mut panel = FittingPanel::new();
+    panel.ctx.set_fonts(crate::app::bootstrap::configure_fonts());
+    let mut clock = SteppedClock::new();
+    for (width, zoom, scale) in [
+        (620.0, 1.0, 1.0),
+        (320.0, 2.0, 1.0),
+        (320.0, 2.0, 0.5),
+        (320.0, 2.0, 2.0),
+        (320.0, 4.0, 1.0),
+        (180.0, 1.0, 1.0),
+        (620.0, 1.0, 1.0),
+    ] {
+        panel.ctx.set_pixels_per_point(scale);
+        let size = Vec2::new(width, 800.0);
+        let mut opts = ConversationViewOptions {
+            zoom,
+            ..Default::default()
+        };
+        let mut capture = |opts| capture_default(&panel.ctx, &mut clock, size, &mut panel.view, &panel.doc, opts);
+        for _ in 0..4 {
+            capture(opts);
+        }
+        let baseline = capture(opts);
+        let reply = find_text_rect(&baseline.shapes, "wide column").expect("reply");
+        opts.history_paging_supported = true;
+        for (start, label) in [
+            (Proven, "Start of conversation"),
+            (Unknown, "No earlier messages"),
+            (RowsDropped, "Earlier messages are no longer kept"),
+            (
+                RetainedScreen { first_new_line: 20 },
+                "Earlier messages are no longer kept",
+            ),
+        ] {
+            opts.history_start = start;
+            let frame = capture(opts);
+            let (clip, text) = frame
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(text) if text.galley.job.text == label => Some((s.clip_rect, text)),
+                    _ => None,
+                })
+                .expect("complete status");
+            let bounds = text.galley.rect.translate(text.pos.to_vec2());
+            assert!(!text.galley.elided, "{label} at {width} pt, zoom {zoom}");
+            assert!(
+                clip.contains_rect(bounds),
+                "{label} {bounds:?} outside {clip:?} at {width} pt, zoom {zoom}"
+            );
+            assert!(bounds.bottom() <= reply.top());
+            assert_eq!(find_text_rect(&frame.shapes, "wide column"), Some(reply));
+            assert!(!frame.output.request_older_history);
+        }
+        assert_idle_zero_repaints(
+            &panel.ctx,
+            &mut clock,
+            size,
+            &mut panel.view,
+            &panel.doc,
+            opts,
+            "history start",
+        );
+    }
+}
