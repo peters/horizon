@@ -424,7 +424,7 @@ pub(super) struct ActionRowProps<'a> {
     pub(super) process_life: AgentProcessLife,
     pub(super) has_draft: bool,
     pub(super) can_submit: bool,
-    pub(super) offline_notice: Option<&'static str>,
+    pub(super) submit_notice: Option<&'static str>,
     pub(super) enabled: bool,
     pub(super) slash_enabled: bool,
     pub(super) model_label: Option<&'a str>,
@@ -579,7 +579,7 @@ fn action_row_reserved_right(props: &ActionRowProps<'_>) -> f32 {
 
 fn paint_action_row_hint(ui: &mut Ui, row_width: f32, props: &ActionRowProps<'_>) {
     let working_draft = props.agent_state == AgentState::Working && props.has_draft;
-    if row_width < HINT_MIN_WIDTH && !working_draft && props.offline_notice.is_none() {
+    if row_width < HINT_MIN_WIDTH && !working_draft && props.submit_notice.is_none() {
         return;
     }
     let Some(hint) = props.hint else {
@@ -726,13 +726,13 @@ fn paint_send_button(ui: &mut Ui, props: &ActionRowProps<'_>, agent_working: boo
     }
     let clicked = active && released_on(ui, &response, "send");
     // Explain a blocked press without arming a click if the field becomes ready before release.
-    let blocked_press = (agent_working || props.offline_notice.is_some())
+    let blocked_press = (agent_working || props.submit_notice.is_some())
         && props.enabled
         && response.contains_pointer()
         && ui.input(|i| i.pointer.primary_pressed());
     let pressed = blocked_press || (active && (response.is_pointer_button_down_on() || clicked));
     let tooltip = props
-        .offline_notice
+        .submit_notice
         .unwrap_or_else(|| super::input::send_button_tooltip(active, props.enabled, props.process_life, agent_working));
     let response = if active {
         response.on_hover_cursor(egui::CursorIcon::PointingHand)

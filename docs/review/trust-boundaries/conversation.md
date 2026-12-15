@@ -925,6 +925,10 @@ until validated.
   input. An open choice form cannot register the hidden terminal as
   a paste destination. A paste already delivered to the terminal cannot
   be recalled.
+  While a source delays the reply, keep Send and Enter from submitting
+  the partial draft. Limit the hold to the receiving field. Expire a
+  stalled request after 15 seconds. Ignore a late reply. The hold
+  cannot grant write access or queue a send.
 - **No PTY write during paint.** The composer widget emits `ComposerAction`
   values as pure data. Only `HorizonApp::execute_composer_actions` writes
   planned bytes to the panel PTY after paint finishes.

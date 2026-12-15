@@ -591,7 +591,7 @@ impl HorizonApp {
 
     #[cfg(target_os = "linux")]
     pub(super) fn handle_native_image_pastes(&mut self, ctx: &Context) {
-        for paste in self.observed_keyboard_inputs.take_native_pastes() {
+        for paste in self.observed_keyboard_inputs.take_native_paste_frame(ctx) {
             if paste.draft {
                 if !self.panel_accepts_conversation_composer_drops(paste.panel) {
                     continue;

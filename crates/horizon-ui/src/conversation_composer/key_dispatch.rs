@@ -153,8 +153,9 @@ fn consume_premature_choice_key(
 impl ComposerWidgetState {
     pub(crate) fn explain_held_enter(&mut self, panel_state: PanelAgentState) {
         let reason = self
-            .offline_notice
-            .map(str::to_owned)
+            .submit_hold
+            .filter(|hold| panel_state.can_send() || matches!(hold, super::input::SubmitHold::Offline { .. }))
+            .map(|hold| hold.message().to_owned())
             .or_else(|| super::input::blocked_send_message(panel_state))
             .unwrap_or_else(|| "Draft kept. Press Enter again to send.".to_owned());
         self.set_send_refusal(reason, panel_state);

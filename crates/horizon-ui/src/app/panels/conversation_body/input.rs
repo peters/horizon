@@ -148,7 +148,11 @@ pub(super) fn claim_field_keys(ui: &Ui, composer: &mut ComposerWidgetState, nav:
         if !nav.composer_focused && (edit || enter || handoff) {
             composer.request_focus();
         }
-        let held = enter && (edit || !nav.composer_focused || (repeat && composer.waiting_for_enter_release));
+        let held = enter
+            && (edit
+                || composer.waiting_for_paste()
+                || !nav.composer_focused
+                || (repeat && composer.waiting_for_enter_release));
         composer.waiting_for_enter_release =
             input.key_down(Key::Enter) && (held || (composer.waiting_for_enter_release && !enter));
         if held {

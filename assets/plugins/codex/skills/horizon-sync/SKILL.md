@@ -223,6 +223,9 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   On Wayland, a clipboard can contain a picture and text. If the
   picture is invalid, check the text in the draft. Changing between
   the draft and the terminal cancels a paste that is still in progress.
+  If you try to send during the paste, the field keeps your draft.
+  Check the text and attachments when the paste finishes, then press
+  Send again.
 - **Draft while the agent works.** The grey send arrow keeps the text
   and files in the field. **Draft · Not queued** appears where it fits.
   Point to the arrow, press it or press Enter for the same explanation.

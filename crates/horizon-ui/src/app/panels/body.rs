@@ -189,8 +189,15 @@ pub(super) fn show_panel_body_contents(
 }
 
 impl ConversationBodyContext<'_> {
-    fn refresh_submit_state(&mut self, panel_id: PanelId) {
-        self.composer.offline_notice = self.offline_notice;
+    fn refresh_submit_state(&mut self, ctx: &egui::Context, panel_id: PanelId) {
+        #[cfg(target_os = "linux")]
+        let pasting = crate::input::ObservedKeyboardInputs::pending_native_paste(ctx, panel_id);
+        #[cfg(not(target_os = "linux"))]
+        let pasting = {
+            let _ = ctx;
+            false
+        };
+        self.composer.update_submit_hold(self.offline_notice, pasting);
         self.composer.submit_pending = self.delayed_writes.has_pending_for_panel(panel_id);
     }
 
@@ -223,7 +230,7 @@ fn show_conversation_or_fallback_body(
     mut body_context: PanelBodyContext<'_>,
 ) -> bool {
     let pointer_interactive = interactive && !body_context.pointer_blocked;
-    conv.refresh_submit_state(panel.id);
+    conv.refresh_submit_state(ui.ctx(), panel.id);
     let reply_in_bar = conv.prepare_reply_bar(ui, panel.id, &mut body_context);
     let outcome = show_conversation_body(
         ui,

@@ -2071,8 +2071,14 @@ The conversation view has a text field below the conversation.
   instead, apply it at the cursor in that field. A change between that
   field and the terminal cancels the request, even after a return.
   An open choice form keeps its ordinary input rules. Another terminal
-  panel keeps its own destination. Use CV-30 to check the two formats
-  and the input at the receiver.
+  panel keeps its own destination.
+- A file or its text alternative can arrive after the next keypress.
+  Drain the replies and check for pending reads together. Hold Send and
+  Enter on the affected field until every read finishes or is cancelled.
+  Leave the text, attachments and prompt history alone. A completed
+  read never triggers a send. A held key or pointer needs a fresh
+  press. Expire each read after 15 seconds and discard a late reply.
+  Use CV-30 to check both formats and the input at the receiver.
 - The editor handles Enter before it applies text, a paste or an input
   method commit. On the frame that takes focus for typing or applies an
   edit, a plain Enter could otherwise send the previous draft. Keep the
