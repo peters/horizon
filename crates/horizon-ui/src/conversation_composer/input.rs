@@ -469,7 +469,7 @@ pub(super) fn panel_agent_state(props: &ComposerProps<'_>) -> PanelAgentState {
     }
 }
 
-const WORKING_DRAFT_NOTICE: &str = "Draft kept. Send it when the agent finishes.";
+const WORKING_DRAFT_NOTICE: &str = "Draft kept. Not queued. Retry when Send is enabled.";
 
 /// This attempt came from the field, before any paste or delayed key.
 pub(super) fn blocked_send_message(panel_state: PanelAgentState) -> Option<String> {

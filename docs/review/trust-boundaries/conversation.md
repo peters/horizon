@@ -918,10 +918,11 @@ until validated.
   after paint cannot replace a newer draft. This check grants no
   permission and cannot detect a silent network failure. Input already
   accepted can still replay after a disconnect (SYNC-113).
-- **Draft while the agent works (CONV-28).** A press on the disabled
-  arrow can explain the local draft. It cannot issue a send, add a
-  pending item, or interrupt the agent. A later change in the reported
-  state cannot turn that press into a send on release. An earlier
+- **Draft while the agent works (CONV-28).** The tooltip on the disabled
+  arrow and the refusal for the arrow or Enter describe the local draft.
+  They make no claim about when the agent will finish. A blocked press
+  cannot send, add a pending item, or interrupt the agent. A later
+  state change cannot turn that press into a send on release. An earlier
   gesture cannot arm a new press, even when the inactive button
   missed the earlier release. If work starts after the paste and stops
   the final Enter, a fixed notice tells the person to check **Terminal**.

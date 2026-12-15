@@ -349,12 +349,9 @@ fn send_while_working_keeps_draft_with_reason_and_stop_sends_interrupt() {
         .get(&panel_id)
         .expect("composer");
     assert_eq!(composer.draft.text, "Do not lose this");
-    assert!(
-        composer
-            .submit_error()
-            .is_some_and(|msg| msg.contains("Stop") || msg.contains("finish")),
-        "expected inline refusal reason, got {:?}",
-        composer.submit_error()
+    assert_eq!(
+        composer.submit_error(),
+        Some("Draft kept. Not queued. Retry when Send is enabled.")
     );
 
     // Clear draft, then forward Escape / Ctrl+C (real Event::Copy on Linux) when empty.
