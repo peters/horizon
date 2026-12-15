@@ -275,6 +275,88 @@ mod wayland {
     }
 
     #[test]
+    fn enter_during_a_native_paste_keeps_the_draft_until_a_fresh_send() {
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        let (id, writes) = blurred_draft(&ctx, &mut app);
+        let mut clock = TestClock::new(&ctx);
+        app.panel_render_caches
+            .conversation_composers
+            .get_mut(&id)
+            .unwrap()
+            .request_focus();
+        let token = request(&ctx, &mut app);
+        assert!(app.panel_render_caches.conversation_composers[&id].has_focus(&ctx));
+        native_frame(&ctx, &mut app, vec![enter()]);
+        app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
+        assert_eq!(take_writes(&writes), Vec::<Vec<u8>>::new());
+        let field = &app.panel_render_caches.conversation_composers[&id];
+        assert_eq!(field.draft.text, "keep");
+        assert!(field.submit_error().is_some_and(|s| s.contains("paste")));
+        app.observed_keyboard_inputs.native_paste_text(token, " map".into());
+        native_frame(&ctx, &mut app, vec![]);
+        assert!(
+            app.panel_render_caches.conversation_composers[&id]
+                .submit_error()
+                .is_none()
+        );
+        let mut repeated = enter();
+        if let Event::Key { repeat, .. } = &mut repeated {
+            *repeat = true;
+        }
+        native_frame(&ctx, &mut app, vec![repeated]);
+        native_frame(&ctx, &mut app, vec![key_release(Key::Enter, Modifiers::NONE)]);
+        app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
+        assert_eq!(take_writes(&writes), Vec::<Vec<u8>>::new());
+        let field = &app.panel_render_caches.conversation_composers[&id];
+        assert_eq!(field.draft.text, "keep map");
+        assert_eq!(field.submit_error(), Some("Draft kept. Press Enter again to send."));
+        native_frame(&ctx, &mut app, vec![enter()]);
+        app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
+        assert_eq!(
+            take_writes(&writes),
+            [b"\x1b[200~keep map\x1b[201~".to_vec(), b"\r".to_vec()]
+        );
+    }
+
+    #[test]
+    fn only_a_live_native_request_for_this_field_blocks_send() {
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        let (id, writes) = blurred_draft(&ctx, &mut app);
+        let mut clock = TestClock::new(&ctx);
+        app.panel_render_caches
+            .conversation_composers
+            .get_mut(&id)
+            .unwrap()
+            .request_focus();
+        // An offline notice must not hide the need to release Enter on reconnect.
+        let field = app.panel_render_caches.conversation_composers.get_mut(&id).unwrap();
+        field.update_submit_hold(Some("Offline"), true);
+        assert!(field.waiting_for_paste());
+        field.update_submit_hold(Some("Offline"), false);
+        assert!(!field.waiting_for_paste());
+        let first = request(&ctx, &mut app);
+        let second = request(&ctx, &mut app);
+        app.observed_keyboard_inputs.cancel_native_paste_request(first);
+        native_frame(&ctx, &mut app, vec![enter()]);
+        app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
+        assert_eq!(take_writes(&writes), Vec::<Vec<u8>>::new());
+        assert_eq!(app.panel_render_caches.conversation_composers[&id].draft.text, "keep");
+        native_frame(&ctx, &mut app, vec![key_release(Key::Enter, Modifiers::NONE)]);
+        app.observed_keyboard_inputs.cancel_native_paste_request(second);
+        app.observed_keyboard_inputs.native_paste_text(first, " stale".into());
+        native_frame(&ctx, &mut app, vec![]);
+        let field = &app.panel_render_caches.conversation_composers[&id];
+        assert_eq!(field.draft.text, "keep");
+        assert!(field.submit_error().is_none());
+        native_frame(&ctx, &mut app, vec![enter()]);
+        app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
+        assert_eq!(
+            take_writes(&writes),
+            [b"\x1b[200~keep\x1b[201~".to_vec(), b"\r".to_vec()]
+        );
+    }
+
+    #[test]
     fn fallback_text_edits_the_field_and_needs_a_fresh_enter() {
         for focused in [true, false] {
             let (_temp, ctx, mut app) = app_with_flag(true);

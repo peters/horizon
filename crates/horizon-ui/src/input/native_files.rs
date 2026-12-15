@@ -28,6 +28,8 @@ pub(crate) struct NativePaste {
     pub draft: bool,
 }
 
+const NATIVE_PASTE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
 struct PasteRequest {
     panel: horizon_core::PanelId,
     viewport: egui::ViewportId,
@@ -359,7 +361,7 @@ impl ObservedKeyboardInputs {
         let mut state = self.1.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state
             .requests
-            .retain(|_, request| request.started.elapsed() < std::time::Duration::from_secs(15));
+            .retain(|_, request| request.started.elapsed() < NATIVE_PASTE_TIMEOUT);
         if state.focused_surface != Some(surface) || state.requests.len() >= 16 {
             return None;
         }
@@ -377,15 +379,23 @@ impl ObservedKeyboardInputs {
                 started: std::time::Instant::now(),
             },
         );
+        drop(state);
+        if draft {
+            self.wake_native_input();
+        }
         Some(token)
     }
 
     pub(crate) fn cancel_native_paste_request(&self, token: u64) {
-        self.1
+        let removed = self
+            .1
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .requests
             .remove(&token);
+        if removed.is_some_and(|request| request.draft) {
+            self.wake_native_input();
+        }
     }
 
     pub(crate) fn native_paste(&self, token: u64, paths: Vec<std::path::PathBuf>) {
@@ -402,16 +412,16 @@ impl ObservedKeyboardInputs {
             let Some(request) = state.requests.remove(&token) else {
                 return;
             };
-            if paths.is_empty() && text.as_ref().is_none_or(String::is_empty) {
-                return;
+            let expired = request.draft && request.started.elapsed() >= NATIVE_PASTE_TIMEOUT;
+            if !expired && (!paths.is_empty() || text.as_ref().is_some_and(|text| !text.is_empty())) {
+                state.pastes.push(NativePaste {
+                    panel: request.panel,
+                    viewport: request.viewport,
+                    draft: request.draft,
+                    paths,
+                    text,
+                });
             }
-            state.pastes.push(NativePaste {
-                panel: request.panel,
-                viewport: request.viewport,
-                draft: request.draft,
-                paths,
-                text,
-            });
             state.context.clone()
         };
         if let Some(context) = context {
@@ -419,8 +429,48 @@ impl ObservedKeyboardInputs {
         }
     }
 
+    /// Drain replies and observe requests under one lock. A completed paste
+    /// must never fall between a check for pending work and the next frame.
+    pub(crate) fn take_native_paste_frame(&self, ctx: &egui::Context) -> Vec<NativePaste> {
+        let (pastes, pending) = {
+            let mut state = self.1.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let now = std::time::Instant::now();
+            let mut pending = None;
+            state.requests.retain(|_, request| {
+                if !request.draft {
+                    return true;
+                }
+                let left = NATIVE_PASTE_TIMEOUT.saturating_sub(now.duration_since(request.started));
+                if left.is_zero() {
+                    return false;
+                }
+                // A field switch cancels every request for the previous field.
+                pending = Some((request.panel, left));
+                true
+            });
+            (std::mem::take(&mut state.pastes), pending)
+        };
+        let id = egui::Id::unique("pending_native_paste");
+        ctx.data_mut(|data| {
+            if let Some((panel, _)) = pending {
+                data.insert_temp(id, panel);
+            } else {
+                data.remove::<horizon_core::PanelId>(id);
+            }
+        });
+        if let Some((_, left)) = pending {
+            ctx.request_repaint_after(left);
+        }
+        pastes
+    }
+
+    pub(crate) fn pending_native_paste(ctx: &egui::Context, panel: horizon_core::PanelId) -> bool {
+        ctx.data(|data| data.get_temp(egui::Id::unique("pending_native_paste")) == Some(panel))
+    }
+
+    #[cfg(test)]
     pub(crate) fn take_native_pastes(&self) -> Vec<NativePaste> {
-        std::mem::take(&mut self.1.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pastes)
+        self.take_native_paste_frame(&egui::Context::default())
     }
 }
 
@@ -434,6 +484,33 @@ mod tests {
         }
         fn bytes(&self) -> Result<Vec<u8>, String> {
             Err("not read in routing test".into())
+        }
+    }
+
+    #[test]
+    fn a_late_draft_paste_cannot_restore_an_expired_request() {
+        let ctx = egui::Context::default();
+        let observed = super::ObservedKeyboardInputs::default();
+        observed.native_window_seen(10);
+        observed.native_focus(10, true);
+        let panel = horizon_core::PanelId(2);
+        let other = horizon_core::PanelId(3);
+        observed.native_recipient_publisher()(egui::ViewportId::ROOT, 1.0, Some(panel), true);
+        for drain_first in [false, true] {
+            let token = observed.native_paste_request(10).unwrap();
+            assert_eq!(observed.take_native_paste_frame(&ctx).len(), 0);
+            assert!(super::ObservedKeyboardInputs::pending_native_paste(&ctx, panel));
+            assert!(!super::ObservedKeyboardInputs::pending_native_paste(&ctx, other));
+            observed.1.lock().unwrap().requests.get_mut(&token).unwrap().started = std::time::Instant::now()
+                .checked_sub(super::NATIVE_PASTE_TIMEOUT)
+                .expect("an expired request");
+            if drain_first {
+                assert_eq!(observed.take_native_paste_frame(&ctx).len(), 0);
+                assert!(!super::ObservedKeyboardInputs::pending_native_paste(&ctx, panel));
+            }
+            observed.native_paste_text(token, "late".into());
+            assert_eq!(observed.take_native_paste_frame(&ctx).len(), 0);
+            assert!(!super::ObservedKeyboardInputs::pending_native_paste(&ctx, panel));
         }
     }
 

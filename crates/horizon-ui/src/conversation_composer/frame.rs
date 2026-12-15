@@ -564,13 +564,13 @@ fn handle_action_row_clicks(
         }
     }
     let blocked_press =
-        row_result.send_pressed && (panel_state == PanelAgentState::Working || row_props.offline_notice.is_some());
+        row_result.send_pressed && (panel_state == PanelAgentState::Working || row_props.submit_notice.is_some());
     if (row_result.send_clicked || blocked_press) && row_props.enabled {
         if model_change_pending {
             state.set_send_refusal(ComposerError::ModelSwitchInFlight.to_string(), panel_state);
         } else if let Some(message) = super::input::blocked_send_message(panel_state) {
             state.set_send_refusal(message, panel_state);
-        } else if row_result.send_clicked || row_props.offline_notice.is_some() {
+        } else if row_result.send_clicked || row_props.submit_notice.is_some() {
             commit_submit(state, actions);
         }
     }
@@ -646,17 +646,11 @@ fn build_action_row_props<'a>(
     hint: Option<&'a str>,
 ) -> ActionRowProps<'a> {
     let send_allowed = panel_state.can_send() && !props.model_change_pending;
-    let offline_notice = state.offline_notice.filter(|_| send_allowed);
-    let hint = if offline_notice.is_some() {
-        hint.map(|_| {
-            if state.draft.is_empty() {
-                "Offline"
-            } else {
-                "Offline · Not queued"
-            }
-        })
-    } else {
-        hint
+    let hold = state.submit_hold.filter(|_| send_allowed);
+    let submit_notice = hold.map(super::input::SubmitHold::message);
+    let hint = match hold {
+        Some(hold) => hint.map(|_| hold.hint(state.draft.is_empty())),
+        None => hint,
     };
     let slash_enabled =
         enabled && props.slash_popup_allowed && panel_state.allows_slash_popup() && !props.model_change_pending;
@@ -676,8 +670,8 @@ fn build_action_row_props<'a>(
         agent_state: props.agent_state,
         process_life: props.process_life,
         has_draft: !state.draft.is_empty(),
-        offline_notice,
-        can_submit: send_allowed && offline_notice.is_none() && !props.send_click_blocked && state.draft.can_submit(),
+        submit_notice,
+        can_submit: send_allowed && submit_notice.is_none() && !props.send_click_blocked && state.draft.can_submit(),
         enabled,
         slash_enabled,
         model_label: props.model_label,

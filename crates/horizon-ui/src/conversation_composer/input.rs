@@ -15,6 +15,51 @@ use horizon_core::PanelAgentState;
 
 use super::{ComposerProps, ComposerWidgetState};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SubmitHold {
+    Offline { message: &'static str, pasting: bool },
+    Pasting,
+}
+
+impl SubmitHold {
+    pub(super) const fn message(self) -> &'static str {
+        match self {
+            Self::Offline { message, .. } => message,
+            Self::Pasting => "Wait for paste. Check the draft, then send again.",
+        }
+    }
+
+    pub(super) const fn hint(self, empty: bool) -> &'static str {
+        match self {
+            Self::Offline { .. } if empty => "Offline",
+            Self::Offline { .. } => "Offline · Not queued",
+            Self::Pasting => "Pasting…",
+        }
+    }
+}
+
+impl ComposerWidgetState {
+    pub(crate) fn update_submit_hold(&mut self, offline: Option<&'static str>, pasting: bool) {
+        let hold = offline
+            .map(|message| SubmitHold::Offline { message, pasting })
+            .or(pasting.then_some(SubmitHold::Pasting));
+        if self.submit_hold == Some(SubmitHold::Pasting)
+            && self.submit_hold != hold
+            && self.submit_error() == Some(SubmitHold::Pasting.message())
+        {
+            self.clear_submit_error();
+        }
+        self.submit_hold = hold;
+    }
+
+    pub(crate) fn waiting_for_paste(&self) -> bool {
+        matches!(
+            self.submit_hold,
+            Some(SubmitHold::Pasting | SubmitHold::Offline { pasting: true, .. })
+        )
+    }
+}
+
 /// Focus-lock filter used by both the composer wrapper and the inner `TextEdit`
 /// so `Tab`/`Shift+Tab`, `Escape`, and arrow keys never trigger egui focus
 /// traversal or focus surrender while the composer is active.

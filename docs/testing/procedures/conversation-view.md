@@ -1530,6 +1530,18 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       `Ctrl+Escape` in the field. Repeat step 22 with a clipboard that
       supplies invalid PNG data and the digit `2`. Expect zero bytes
       at the receiver.
+  25. Repeat step 23 with a three-second delay. Try Enter before the
+      source replies. Expect an explanation in the field and zero
+      bytes at the receiver. Wait for the text. Expect `Bring a map`
+      and zero bytes. Press Enter again. Expect one complete message
+      and one Enter. Repeat with the Send button and a valid PNG.
+      Expect the original text, one file reference and one Enter.
+  26. Hold Enter or the Send button across the reply, then release.
+      Expect zero bytes until a fresh press. Repeat after cancelling
+      the read. The field must accept a new send with the old draft.
+      Check two pending reads on one field. Cancelling one must leave
+      the other active. Expire a read after 15 seconds. Its late reply
+      must leave the field and receiver unchanged.
 - **CV-31** Send one line, then three lines. Result: in the Terminal view, the
   agent got the one line, and then the three lines as one paste.
 
