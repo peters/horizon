@@ -2276,6 +2276,9 @@ board for the run before and the run after.
 
   Result: The local panel shows `"Start of conversation"` at the top.
   The mirror panel shows `"No earlier messages"` at the top.
+  At 320 points and **200 %**, read both labels through the last word.
+  Check that each fits above the first message. Scroll away and return
+  to the top, then widen the panel. The same words must remain visible.
 
   Use a fresh local panel with 38 rows, 120 columns and a 24,000-row
   scrollback. Write 668 numbered turns of four rows each. Let the view
@@ -2298,7 +2301,10 @@ board for the run before and the run after.
   On a local panel, let the agent write more rows than the scrollback keeps (24,000
   rows), then press `Home` until the top status does not change. Result: the
   top shows `"Earlier messages are no longer kept"` and does not show
-  `"Start of conversation"`. On the away mirror panel with
+  `"Start of conversation"`. Repeat at 320 points and **200 %**.
+  Check that **kept** is visible above the first remaining message.
+
+  On the away mirror panel with
   the agent that keeps producing output, load two or more older pages, stay in
   the older history until the agent has written more than the live tail
   holds, then scroll down to the newest loaded older block. Result: a divider

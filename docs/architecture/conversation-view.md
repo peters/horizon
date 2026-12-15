@@ -1244,7 +1244,11 @@ the single S3 scroll-anchor path (`CONV-69`):
   requests a page or requests a repaint. When no older history can load above the
   oldest loaded block and no request is pending, `viewport.rs` paints one
   cached plain static status row inside the top padding band with zero extra
-  layout height and zero idle repaints. One pure function,
+  layout height and zero idle repaints. The end of the label can tell
+  the reader whether the source lost messages. Keep the full wording
+  on a narrow panel. Wrap the text and reduce its size only as needed
+  to fit the original padding. Base the fit on the full band so the
+  text does not change size as it scrolls out of view. One pure function,
   `top_status::top_status`, selects the row from `has_more_above`,
   `loading_older` and the proof state `HistoryStart`:
   - `"Start of conversation"` shows only when the source proves that the
@@ -3180,6 +3184,12 @@ In `sync_away_page_up_after_an_update_during_paint_loads_older_history`,
 a new revision arrives before the view finishes a frame. The next `PageUp`
 must continue toward older history without a restore. Use `CV-96` and
 `CV-116` for the checks in a real window.
+
+In `history_start_fits_the_top_padding_without_moving_the_reply`,
+compare the first reply with and without a history label. All three
+labels must fit above the same reply at 320 points and 200 % text
+size. Check the full text again after widening the panel. Use
+`CV-96` to check a local panel and an away panel.
 
 For `CONV-140`, run [CV-145](../testing/procedures/conversation-view.md#67-away-devices)
 on an isolated desktop. Check a confirmed exit beside a live panel,
