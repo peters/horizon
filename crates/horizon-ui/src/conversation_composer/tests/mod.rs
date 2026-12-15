@@ -669,7 +669,7 @@ fn two_composers_do_not_leak_keys_or_text() {
     let mut state_b = ComposerWidgetState::new();
     let props_a = ComposerProps::new("panel-iso-a");
     let props_b = ComposerProps::new("panel-iso-b");
-    state_b.wants_initial_focus = false;
+    state_b.release_focus(&ctx);
 
     let _ = run_two_composers(
         &ctx,
@@ -733,7 +733,7 @@ fn two_composers_do_not_leak_ime_preedit() {
     let mut state_b = ComposerWidgetState::new();
     let props_a = ComposerProps::new("panel-ime-a");
     let props_b = ComposerProps::new("panel-ime-b");
-    state_b.wants_initial_focus = false;
+    state_b.release_focus(&ctx);
 
     let _ = run_two_composers(
         &ctx,
@@ -825,7 +825,7 @@ fn two_composers_do_not_leak_scroll() {
     let mut state_b = ComposerWidgetState::new();
     let props_a = ComposerProps::new("panel-scroll-a");
     let props_b = ComposerProps::new("panel-scroll-b");
-    state_b.wants_initial_focus = false;
+    state_b.release_focus(&ctx);
 
     let fourteen_lines = (1..=14).map(|n| format!("Line {n}")).collect::<Vec<_>>().join("\n");
     state_a.draft.set_text(fourteen_lines.clone()).expect("valid");

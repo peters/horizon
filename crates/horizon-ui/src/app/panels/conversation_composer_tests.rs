@@ -33,6 +33,7 @@ mod stop_recovery;
 mod stop_recovery_timing;
 mod stop_window;
 mod view_tab_focus;
+mod visible_field;
 
 const VIEWPORT: [f32; 2] = [1280.0, 1400.0];
 

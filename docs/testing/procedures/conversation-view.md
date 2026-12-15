@@ -1461,6 +1461,24 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Result: the field text changes size three times together with the
       conversation text, wraps again at each new size, and the first visible
       block of the conversation stays the first visible block.
+  19. Use a test panel with a passive receiver. Click the messages and
+      type `Bring a map`. Open **Details**, then type a space and paste
+      `today`. Paste a small image. Check that the field contains
+      `Bring a map today` and one tile. Switch to **Terminal** and back.
+      Expect the same draft and zero bytes at the receiver.
+  20. With the field focused, press `Ctrl+Escape` and type `R`. Expect one
+      `R` at the receiver. Select the field again and type a letter.
+      Only the draft changes. Repeat with a panel switch and a view
+      switch in place of selecting the field.
+  21. Run `cargo test --locked -p horizon-ui visible_field::` for text,
+      space, paste, image paste and input method events with Enter in
+      the same frame. Check for zero immediate and delayed input. A
+      separate Enter on a ready panel delivers one complete message.
+      While the panel works, the draft stays local.
+  22. With the waiting preview of CV-132 visible, click in the transcript
+      and type a digit. Expect it in the message field. Repeat after
+      opening a choice form. The click and typing outside the field
+      must neither choose an option nor send the digit to the terminal.
 - **CV-31** Send one line, then three lines. Result: in the Terminal view, the
   agent got the one line, and then the three lines as one paste.
 

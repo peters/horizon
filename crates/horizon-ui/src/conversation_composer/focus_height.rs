@@ -599,7 +599,7 @@ impl ComposerWidgetState {
         let frame_chrome_height = frame_margin.y + SECTION_GAP + CTRL_SIZE;
         let raw_focused = composer_focus_cue(ComposerFocusInput {
             has_focus,
-            wants_initial_focus: self.wants_initial_focus,
+            wants_initial_focus: self.wants_focus(),
             active: input.active,
             enabled: input.enabled,
         });

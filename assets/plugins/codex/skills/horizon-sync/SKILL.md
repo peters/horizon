@@ -209,6 +209,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   means only that label survived. **Details unavailable** means the
   program provided no usable single-line label. Open a regular tool
   group to read its calls. Reading a group sends no input.
+- **Typing on the desktop.** After clicking the messages or **Details**,
+  type or paste into the visible draft. If Enter arrives with the last
+  edit, check the draft and press **Send** when ready. To type directly
+  into the terminal, press **Ctrl+Escape** in the field. Click the field
+  again or change views or panels to return to the draft.
 - **Draft while the agent works.** The grey send arrow keeps the text
   and files in the field. **Draft · Not queued** appears where it fits.
   Point to the arrow, press it or press Enter for the same explanation.

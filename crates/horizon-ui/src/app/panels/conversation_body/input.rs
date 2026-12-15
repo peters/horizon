@@ -3,14 +3,17 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use egui::{PointerButton, Rect, Ui};
+use egui::{Event, Key, PointerButton, Rect, Ui};
 use horizon_conversation::ConversationDocument;
 use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::{Panel, PanelId};
 
 use super::super::super::sync::file_download::{PendingSentFileAction, find_sent_file_embed};
 use super::images::{ConversationEmbedOpener, PanelConversationImageCache, local_panel_asset_roots};
-use crate::conversation_view::{ConversationAction, EmbedOpenPolicy, classify_nav_key, embed_open_disabled_reason};
+use crate::conversation_composer::ComposerWidgetState;
+use crate::conversation_view::{
+    ConversationAction, EmbedOpenPolicy, NavKeyContext, classify_nav_key, embed_open_disabled_reason,
+};
 use crate::input::{KittyFunctionalKey, TerminalInputEvent};
 use crate::terminal_widget::open_terminal_target;
 
@@ -71,6 +74,74 @@ pub(super) fn handle_conversation_actions(
         }
     }
     sent_file_actions
+}
+
+pub(super) fn is_field_event(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Text(_)
+            | Event::Paste(_)
+            | Event::PasteImage(_)
+            | Event::Ime(_)
+            | Event::Key {
+                key: Key::Space | Key::Enter,
+                ..
+            }
+    )
+}
+
+/// Give the existing editor the original events before it handles this frame.
+/// Enter runs before the editor applies text. Never send the previous draft
+/// during focus acquisition or while the same frame can still change it.
+pub(super) fn claim_field_keys(ui: &Ui, composer: &mut ComposerWidgetState, nav: NavKeyContext) -> bool {
+    if !nav.panel_active || nav.model_picker_open || egui::Popup::is_any_open(ui.ctx()) {
+        return false;
+    }
+    // A view change can leave the other view's keyboard widget focused for
+    // this frame. Honor a pending field request without making a new one
+    // while an unrelated widget owns the keyboard.
+    if nav.other_widget_focused && !composer.wants_focus() {
+        return false;
+    }
+    ui.input_mut(|input| {
+        let mut edit = false;
+        let mut enter = false;
+        let mut handoff = false;
+        let mut repeat = false;
+        for event in &input.events {
+            match event {
+                Event::Key { pressed: false, .. } => (),
+                Event::Key {
+                    key: Key::Enter,
+                    modifiers,
+                    repeat: held,
+                    ..
+                } => {
+                    enter |= modifiers.is_none();
+                    repeat |= *held;
+                    edit |= modifiers.shift;
+                }
+                Event::Key { key, modifiers, .. } if ComposerWidgetState::is_terminal_handoff(*key, *modifiers) => {
+                    handoff = true;
+                }
+                _ => edit |= is_field_event(event),
+            }
+        }
+        if !nav.composer_focused && (edit || enter || handoff) {
+            composer.request_focus();
+        }
+        let held = enter && (edit || !nav.composer_focused || (repeat && composer.waiting_for_enter_release));
+        composer.waiting_for_enter_release =
+            input.key_down(Key::Enter) && (held || (composer.waiting_for_enter_release && !enter));
+        if held {
+            input.events.retain(|event| {
+                !matches!(event,
+                    Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if modifiers.is_none()
+                )
+            });
+        }
+        held
+    })
 }
 
 fn is_conversation_nav_terminal_event(event: &TerminalInputEvent, filter_escape: bool) -> bool {

@@ -616,25 +616,18 @@ fn details_drawer_keeps_conversation_view_keyboard_while_pointer_is_in_drawer() 
         .expect("drawer value inside conversation panel")
         .center();
 
-    // Opening via the Details button blurs the composer TextEdit, so typing while
-    // the pointer rests inside the drawer reaches the conversation panel's terminal
-    // via sync_for_conversation_view.
+    // Opening Details blurs the field. The pointer in the drawer does not divert typing.
     let _ = frame(&ctx, &mut app, vec![Event::PointerMoved(drawer_pos)]);
     let _ = take_writes(&writes);
     let _ = frame(&ctx, &mut app, vec![Event::Text("z".to_owned())]);
+    assert_eq!(take_writes(&writes), Vec::<u8>::new());
     assert_eq!(
-        take_writes(&writes),
-        b"z",
-        "typed key must reach the conversation panel terminal while the pointer is inside the Details drawer"
+        app.panel_render_caches.conversation_composers[&agent_id].draft.text,
+        "z"
     );
 
-    // When the composer has focus and the pointer rests inside the open drawer,
-    // typed text reaches the composer without losing focus.
-    if let Some(composer) = app.panel_render_caches.conversation_composers.get_mut(&agent_id) {
-        composer.request_focus();
-    }
-    let _ = frame(&ctx, &mut app, vec![Event::PointerMoved(drawer_pos)]);
     let _ = frame(&ctx, &mut app, vec![Event::Text("hi".to_owned())]);
+    assert_eq!(take_writes(&writes), Vec::<u8>::new());
     let draft_text = app
         .panel_render_caches
         .conversation_composers
@@ -642,7 +635,7 @@ fn details_drawer_keeps_conversation_view_keyboard_while_pointer_is_in_drawer() 
         .map(|composer| composer.draft.text.clone())
         .unwrap_or_default();
     assert_eq!(
-        draft_text, "hi",
+        draft_text, "zhi",
         "typed text must reach the conversation composer while the pointer is inside the Details drawer"
     );
 }

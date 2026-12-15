@@ -150,6 +150,21 @@ fn consume_premature_choice_key(
     false
 }
 
+impl ComposerWidgetState {
+    pub(crate) fn explain_held_enter(&mut self, panel_state: PanelAgentState) {
+        let reason = self
+            .offline_notice
+            .map(str::to_owned)
+            .or_else(|| super::input::blocked_send_message(panel_state))
+            .unwrap_or_else(|| "Draft kept. Press Enter again to send.".to_owned());
+        self.set_send_refusal(reason, panel_state);
+    }
+
+    pub(crate) const fn is_terminal_handoff(key: Key, modifiers: Modifiers) -> bool {
+        matches!(key, Key::Escape) && is_plain_ctrl_c_modifiers(modifiers)
+    }
+}
+
 /// Handle one pressed key event; returns `true` if focus was released and the
 /// loop should stop processing remaining events in this frame.
 fn handle_single_key_event(
@@ -161,9 +176,10 @@ fn handle_single_key_event(
     modifiers: Modifiers,
     output: &mut ComposerOutput,
 ) -> bool {
-    if key == Key::Escape && modifiers.ctrl && !modifiers.mac_cmd && !modifiers.alt && !modifiers.shift {
+    if ComposerWidgetState::is_terminal_handoff(key, modifiers) {
         consume_key_event(ctx, Key::Escape);
         state.release_focus(ctx);
+        state.focus_intent = super::FocusIntent::Terminal;
         output.focus_released = true;
         return true;
     }

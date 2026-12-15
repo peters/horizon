@@ -105,7 +105,7 @@ fn two_composers_host_offers_drop_to_one_only() {
     let props_a = ComposerProps::new("panel-a");
     let mut props_b = ComposerProps::new("panel-b");
     props_b.active = true;
-    state_b.wants_initial_focus = false;
+    state_b.release_focus(&ctx);
 
     let (init_a, init_b) = run_two_composers(
         &ctx,
@@ -288,7 +288,7 @@ fn two_composers_route_clipboard_image_paste_to_focused_only() {
     let mut state_b = ComposerWidgetState::new();
     let props_a = ComposerProps::new("panel-paste-a");
     let props_b = ComposerProps::new("panel-paste-b");
-    state_b.wants_initial_focus = false;
+    state_b.release_focus(&ctx);
 
     let (init_a, init_b) = run_two_composers(
         &ctx,

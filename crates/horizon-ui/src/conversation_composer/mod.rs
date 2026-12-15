@@ -97,6 +97,13 @@ struct ComposerInlineRefusal {
     recorded_in_state: Option<PanelAgentState>,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum FocusIntent {
+    RequestField,
+    Default,
+    Terminal,
+}
+
 /// Persistent per-panel UI state for the conversation composer widget.
 #[derive(Clone, Debug)]
 pub struct ComposerWidgetState {
@@ -124,7 +131,9 @@ pub struct ComposerWidgetState {
     /// state machine (`recovery.rs`), offered back without losing either draft.
     recovery_stash: RecoveryStash,
     ime_composing: bool,
-    wants_initial_focus: bool,
+    focus_intent: FocusIntent,
+    /// Repeats of a withheld Enter cannot make a send deliberate.
+    pub(crate) waiting_for_enter_release: bool,
     last_text_edit_id: Option<Id>,
     last_drop_rect: Option<Rect>,
     /// What the open card measured in the last frame, `None` without a card.
@@ -196,7 +205,8 @@ impl ComposerWidgetState {
             last_submitted_draft: None,
             recovery_stash: RecoveryStash::Empty,
             ime_composing: false,
-            wants_initial_focus: true,
+            focus_intent: FocusIntent::RequestField,
+            waiting_for_enter_release: false,
             last_text_edit_id: None,
             last_drop_rect: None,
             card_measure: None,
@@ -544,18 +554,22 @@ impl ComposerWidgetState {
     /// Whether the composer has a pending focus request for the next active frame.
     #[must_use]
     pub const fn wants_focus(&self) -> bool {
-        self.wants_initial_focus
+        matches!(self.focus_intent, FocusIntent::RequestField)
+    }
+
+    /// Only a deliberate keyboard handoff selects the hidden terminal.
+    pub(crate) const fn wants_terminal_keys(&self) -> bool {
+        matches!(self.focus_intent, FocusIntent::Terminal)
     }
 
     /// Ask the composer to claim keyboard focus on the next active frame.
     pub fn request_focus(&mut self) {
-        self.wants_initial_focus = true;
+        self.focus_intent = FocusIntent::RequestField;
     }
 
-    /// Surrender keyboard focus from the composer text field so the caller can
-    /// return focus to the terminal.
+    /// Surrender focus without choosing a new keyboard destination.
     pub fn release_focus(&mut self, ctx: &egui::Context) {
-        self.wants_initial_focus = false;
+        self.focus_intent = FocusIntent::Default;
         if let Some(id) = self.last_text_edit_id {
             ctx.memory_mut(|mem| mem.surrender_focus(id));
         }
@@ -822,10 +836,9 @@ fn show_with_editor(
 ) -> ComposerOutput {
     let mut output = ComposerOutput::default();
     let field_enabled = enabled || props.editing_local_draft();
-    if field_enabled && props.active && state.wants_initial_focus && !state.model_picker.is_open() {
+    if field_enabled && props.active && state.wants_focus() && !state.model_picker.is_open() {
         ui.memory_mut(|mem| mem.request_focus(text_edit_id));
         lock_composer_focus(ui, text_edit_id);
-        state.wants_initial_focus = false;
     }
 
     let panel_state = panel_agent_state(props);
@@ -851,6 +864,9 @@ fn show_with_editor(
     let tray_keys = tray_popup::tray_popup_keys(ui.ctx(), text_edit_id, props.active && !picker_was_open, enabled);
     tray_popup::close_tray_popup_on_escape(ui.ctx(), state, text_edit_id, tray_keys);
     let was_focused = ui.memory(|mem| mem.has_focus(text_edit_id));
+    if was_focused {
+        state.focus_intent = FocusIntent::Default;
+    }
     dispatch_composer_frame_keys(
         ui,
         state,

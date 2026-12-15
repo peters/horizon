@@ -451,7 +451,7 @@ pub(super) fn show_conversation_body(
     let composer_enabled = agent_state.is_live() && !reply_in_bar;
 
     if !composer_active {
-        if composer.has_focus(ui.ctx()) {
+        if composer.has_focus(ui.ctx()) || composer.wants_terminal_keys() {
             composer.release_focus(ui.ctx());
         }
         if composer.model_picker_open() {
@@ -512,6 +512,12 @@ pub(super) fn show_conversation_body(
     let (composer_inner_x_min, composer_inner_x_max) = composer_inner_horizontal_bounds(body_rect, &conv_columns);
     let question_open = matches!(agent_state, PanelAgentState::QuestionOpen(_)) && question.is_some();
     let card_open = permission_prompt.is_some() || question_open;
+    // A waiting preview leaves the ordinary field in charge. An open form owns its keys.
+    let message_field = match agent_state {
+        PanelAgentState::WaitingForInput | PanelAgentState::Working => !card_open,
+        PanelAgentState::QuestionOpen(QuestionCardForm::Queued) => queued && permission_prompt.is_none(),
+        _ => false,
+    };
     let mut planned_layout = composer.plan_frame_layout(
         ui,
         ComposerLayoutInput {
@@ -718,6 +724,18 @@ pub(super) fn show_conversation_body(
         repaint_hook,
         frame_index,
     );
+    let draft_keys =
+        composer_active && !keyboard.input_blocked && (!composer.wants_terminal_keys() || nav_ctx.composer_focused);
+    let held_enter = draft_keys
+        && message_field
+        && !sheet_was_open
+        && !conversation_view.why_strip().is_open()
+        && !find_pre.claims_keyboard()
+        && !conv_output.outline_has_focus
+        && !switch_gate.block_composer_writes
+        && !composer.question_holds_keyboard(ui.ctx())
+        && !planned_layout.card_owns_body
+        && input::claim_field_keys(ui, composer, nav_ctx);
     let composer_wanted_focus = composer.wants_focus();
     let composer_output = show_conversation_composer(
         ui,
@@ -750,6 +768,11 @@ pub(super) fn show_conversation_body(
             attachment_thumbs: &attachment_thumbs,
         },
     );
+
+    if held_enter && composer.submit_error().is_none() {
+        composer.explain_held_enter(agent_state);
+        ui.ctx().request_repaint();
+    }
 
     let why_claims_keyboard = why_frame.show_sheet_and_apply_jump(ui, conversation_view);
     // Return focus after key dispatch so the key that closes the sheet cannot submit the draft.
@@ -786,7 +809,14 @@ pub(super) fn show_conversation_body(
         && !conv_output.outline_has_focus
         && permission_prompt.is_none()
         && !switch_gate.block_composer_writes;
-    let terminal_interactive = interactive && terminal_active;
+    // The terminal reads a separate snapshot, even after a widget consumed the event.
+    let terminal_interactive = interactive
+        && terminal_active
+        && !(draft_keys
+            && keyboard
+                .keyboard_events
+                .iter()
+                .any(|key| input::is_field_event(&key.event)));
     let filtered_keyboard_events = filter_terminal_nav_key_events(keyboard.keyboard_events, find_pre.escape_consumed);
     let terminal_keyboard = match filtered_keyboard_events.as_deref() {
         Some(filtered) => TerminalKeyboardContext {

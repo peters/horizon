@@ -2049,6 +2049,19 @@ The conversation view has a text field below the conversation.
   body and the card choices follow the plan. Consequence: the draft and the staged files stay
   in the composer state while the tray is one line, so no content is lost
   when the panel becomes short.
+- In a live desktop conversation, clicking the transcript can remove the
+  caret. A new edit in that panel still belongs to the message field.
+  A preview of waiting questions also leaves that field available. An
+  open form, permission card or menu keeps its own controls. The panel
+  requests focus before the editor sees the original events. The
+  terminal has a separate copy of the input, so it must also skip those
+  events. `Ctrl+Escape` selects terminal input until the field takes focus
+  again or the person changes views or panels. The ordinary focus loss
+  from a click never selects terminal input.
+- The editor handles Enter before it applies text, a paste or an input
+  method commit. On the frame that takes focus for typing or applies an
+  edit, a plain Enter could otherwise send the previous draft. Keep the
+  draft and wait for another send. Check both receivers with CV-30.
 - When the field is empty, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent.
   When the field holds text, `Shift+Tab` and `Ctrl+C` stay local. While the
   agent works with text in the field, plain `Esc` interrupts the agent
