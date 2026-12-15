@@ -846,9 +846,14 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
 - **Bounded lock reads and worker-only composition (I2).**
   `ConversationSource::request_older_page` and `request_page_containing` copy
   raw scrollback rows under the terminal lock through one `GridRowReader`
-  bounded by `conversation_lock_row_budget(cols)`. A generation sampled before
-  the lock can miss a scroll, even when history remains at its limit. For
-  nonempty history the reader checks the tracked row's identity and content
+  bounded by `conversation_lock_row_budget(cols)`. When a burst fills the
+  tail budget with older rows still above it, the last read checks whether
+  the row above the copy wraps into it. This applies even when the previous
+  screen had no scrollback row to match. A partial first line belongs to
+  the older page, which can load it without another terminal update.
+  A generation sampled before the lock can miss a scroll, even when
+  history remains at its limit. For nonempty history the reader checks
+  the tracked row's identity and content
   under the same lock and counts the probe against the same budget. It uses
   the row's current position to locate the requested page. If the row cannot
   be verified, the copy waits for a new snapshot. Unpacking, parsing,

@@ -134,6 +134,35 @@ fn empty_then_burst_evicted_pages_all_the_way_to_oldest_turn_without_line_zero_s
 }
 
 #[test]
+fn first_wrapped_burst_pages_to_the_start_without_more_output() {
+    let worker = ConversationWorker::new();
+    let terminal = make_mirror_terminal(42, 120, 16_000);
+    let mut source = ConversationSource::new(PanelId(705), PanelKind::Claude);
+    let mut clock = Instant::now();
+
+    // The tracker knows the screen, but has no scrollback row to match yet.
+    step_update_and_settle(&mut source, &terminal, &worker, &mut clock);
+
+    let mut text = String::from("❯ First\r\n\r\n⏺ Route.\r\n");
+    let padding = "w".repeat(280);
+    for i in 1..=513 {
+        write!(text, "  {i}. station{i:04} {padding}\r\n").expect("write to string");
+    }
+    text.push_str("\r\n❯ Another\r\n\r\n⏺ Last row.\r\n  Done.");
+    terminal.feed_test_bytes(text.as_bytes());
+    step_update_and_settle(&mut source, &terminal, &worker, &mut clock);
+
+    // One update cannot hold the burst. Its row budget cuts through a three-row line.
+    let budget = conversation_lock_row_budget(120);
+    assert_eq!(source.last_tail_lock_rows_read(), budget);
+    assert!(source.has_more_history_above());
+    load_retained_start(&mut source, &terminal, &worker);
+    assert!(source.last_page_lock_rows_read() <= budget);
+    assert_contiguous_matches_one_shot("first wrapped burst", AgentKind::Claude, &terminal, &source);
+    assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
+}
+
+#[test]
 fn history_start_is_kept_until_the_scrollback_drops_rows_and_stays_lost_after_a_wipe() {
     let worker = ConversationWorker::new();
     let terminal = make_mirror_terminal(40, 120, 400);
