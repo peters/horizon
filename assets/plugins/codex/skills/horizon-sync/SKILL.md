@@ -267,10 +267,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   the terminal shows three pending messages. Click the row to read
   the numbered list or close it. The list scrolls separately and
   disappears when empty. Opening it leaves the draft alone.
-  The older **Queued follow-up inputs** list can also show pending
-  messages. Check for the timer and **edit last queued message** above
-  the input field in **Terminal**. Edit a message in Terminal. A question
-  with **to answer** uses the separate question controls.
+  For **Queued follow-up inputs**, look for the timer and the bold
+  `shift+←` or `⇧←` before **edit last queued message** above the input
+  field in **Terminal**. Edit a message in Terminal. A question with
+  **to answer** uses the separate question controls.
 
   If a connection drops with messages in the
   list, the reader keeps the reply and waits for a new copy of the

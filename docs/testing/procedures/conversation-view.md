@@ -744,9 +744,14 @@ that names the design.
       in an isolated panel. Type a draft. Check **2 queued** above the
       composer. Expand the list. Check “Blue pier” and “West harbour” in
       order. Switch to **Terminal**. Check the original rows and the edit
-      hint in the older format. Return to **Conversation**. Check the draft.
-      Remove the edit hint. The older list must disappear. Replace the
-      list with a waiting question. Check that the question stays separate.
+      hint in the follow-up list. Return to **Conversation**. Check the draft.
+      Replay `pending_previews_follow_both_edit_shortcuts_without_losing_repeats`.
+      Use bold `⇧←` and then bold `shift+←` before **edit last queued message**.
+      Expect the same list with each shortcut. Add “Blue pier” twice and
+      then “West harbour”. Check the count after each step. Expect both
+      copies in order. Remove the bold style from the shortcut or remove
+      the hint. The list must disappear. Replace the list with a waiting
+      question. Check that the question stays separate.
       Repeat on a paired panel. No step must send input.
 
 ### 6.3 Drawing

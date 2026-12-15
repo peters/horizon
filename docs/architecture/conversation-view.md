@@ -2728,12 +2728,13 @@ of the counter color. Ignore the four spaces before each continuation.
 Keep the same limit of three continuations. A link, a background band
 or a change of color leaves the example visible.
 
-The older `Queued follow-up inputs` widget already stays out of the
-reply. Read the message previews from those rows only after the reader
-accepts a live timer. Require a blank row, the full heading, one or more
-`  ↳ ` entries and `    shift+← edit last queued message`. The input
-box must start on the next row. Both `esc` and `shift+←` must be bold
-with a neutral color. Here an entry can have plain or dim text.
+The `Queued follow-up inputs` widget already stays out of the reply.
+Read the message previews only after the reader accepts a live timer.
+Require a blank row, the full heading, one or more `  ↳ ` entries and
+the edit hint. The hint starts with four spaces, then `shift+←` or
+`⇧←`, then ` edit last queued message`. Require a bold run in a neutral
+color for the exact shortcut and another for `esc` in the timer.
+The input box must start on the next row. An entry can have plain or dim text.
 Only dim text can continue an entry. Keep the edit control in Terminal.
 The question count and `shift+← to answer` follow the separate question
 rules.

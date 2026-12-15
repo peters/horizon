@@ -309,6 +309,10 @@ fn edit_queue(terminal: &[TerminalLine], lines: &[String], status: usize) -> Opt
         return None;
     };
     let esc = lines[status].strip_suffix("esc to interrupt)")?.len();
+    let shortcut = hint
+        .text
+        .trim_end_matches(' ')
+        .strip_suffix(" edit last queued message")?;
     let key = |line: &TerminalLine, start, end| {
         line.runs.iter().any(|run| {
             run.start == start
@@ -325,8 +329,8 @@ fn edit_queue(terminal: &[TerminalLine], lines: &[String], status: usize) -> Opt
             .any(|row| row.has_links() || full_row_band_bg(row).is_some())
         || !super::codex_queue::is_working(terminal, lines, status, status + 1, "")
         || !key(timer, esc, esc + "esc".len())
-        || hint.text.trim_end_matches(' ') != "    shift+← edit last queued message"
-        || !key(hint, 4, "    shift+←".len())
+        || !matches!(shortcut, "    shift+←" | "    ⇧←")
+        || !key(hint, 4, shortcut.len())
     {
         return None;
     }
