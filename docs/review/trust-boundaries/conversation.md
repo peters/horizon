@@ -40,9 +40,12 @@ workstation. The receiver examines the block again.
   The compaction variant needs its exact dim detail. A partial footer
   needs the placeholder, layout and complementary colored percentages.
   If both labels are missing, require the working timer and tip as well.
-  A pair of single digits must total ten. This is a display heuristic.
-  The reader keeps links and tool results. The
-  counters alone cannot prove activity or give access to a file.
+  A pair of single digits must total ten. For a colored continuation,
+  also require the same color across all tip text and both counters,
+  a blank row before the complete timer and a blank row before the
+  prompt. The reader keeps explicit links and tool results. An exact
+  copy of the layout and style can still match. The counters alone
+  cannot prove activity or give access to a file.
   No label authorizes a call. A count does not supply missing tool
   data. A visible last action stays in the same bounded plain divider.
   A control character or a line or paragraph separator drops the detail.

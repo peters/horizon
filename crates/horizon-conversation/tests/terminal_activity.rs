@@ -247,6 +247,107 @@ fn only_the_live_chromatic_counter_pair_can_lose_both_labels() {
     }
 }
 
+// A snapshot encodes the continuing style separately on each physical row.
+const WRAPPED: &str = "  └ Tip: \x1b[34mUse the route map to start\x1b[0m\n\x1b[34m    from the pier.\x1b[0m";
+
+fn wrapped_tip_frame() -> String {
+    redrawn_digits("11", "89")
+        .replace(ANSWER, "• First tide.\n\n• Second tide.")
+        .replace(
+            "Working (12h 09m 14s • esc",
+            "\x1b[34mWorking\x1b[0m (14h 42m 50s • \x1b[1mesc\x1b[0m",
+        )
+        .replace("\x1b[32m", "\x1b[34m")
+        .replace(TIP, WRAPPED)
+}
+
+#[test]
+fn wrapped_tip_matches_the_partial_counters_and_keeps_both_answers() {
+    let split = wrapped_tip_frame();
+    let single = split.replace("\x1b[0m\n\x1b[34m    ", " ");
+    let expected = read(&single);
+    let reply_count = expected
+        .blocks
+        .iter()
+        .filter(|b| matches!(b.body, BlockBody::Agent(_)))
+        .count();
+    assert_eq!(reply_count, 2);
+    let text = replies(&expected);
+    assert!(text.contains("First tide.") && text.contains("Second tide."));
+    assert!(!text.contains("Tip:") && !text.contains("Working"));
+    assert_eq!(
+        expected.status.as_ref().map(|s| s.text.as_str()),
+        Some("Working (14h 42m 50s • esc to interrupt)")
+    );
+    let mut builder = IncrementalDocumentBuilder::new(AgentKind::Codex);
+    let mut previous = None;
+    for frame in [
+        single.clone(),
+        split.clone(),
+        split.replace("from the pier.", "from the\x1b[0m\n    \x1b[34mpier."),
+        split.replace("11", "2").replace("89", "8"),
+        split
+            .replace("11", "81% left")
+            .replace("89", "19")
+            .replace("left\x1b[0m", "left\x1b[0m ·"),
+        split.replace("from the pier.", "/map for the ferry."),
+        split.replace("\x1b[34m", "\x1b[38;2;43;141;205m"),
+        split.replace("\x1b[34m    ", "\x1b[2m    "),
+        single,
+    ] {
+        let input = TerminalLines::from_raw_lines_cols(0, 120, frame.lines().chain(std::iter::repeat("")).take(42));
+        let doc = build(AgentKind::Codex, &input, previous.as_ref());
+        assert_eq!(doc.validate(), Ok(()));
+        assert_eq!(builder.build(&input), &doc);
+        assert_eq!(doc.blocks, expected.blocks, "{frame:?}");
+        assert_eq!(doc.status, expected.status);
+        previous = Some(doc);
+    }
+}
+
+#[test]
+fn wrapped_tip_stays_visible_without_the_complete_colored_tail() {
+    let split = wrapped_tip_frame();
+    for frame in [
+        split.replace("\x1b[34mUse", "\x1b[35mUse"),
+        split.replace("\x1b[34m    ", "\x1b[35m    "),
+        split.replace("route", "\x1b[0mroute\x1b[34m"),
+        split.replace("pier", "\x1b[35mpier"),
+        split.replace("from", "\x1b]8;;https://example.org\x07from\x1b]8;;\x07"),
+        split.replace("map", "\x1b]8;;https://example.org\x07map\x1b]8;;\x07"),
+        split.replace("89", "88"),
+        split
+            .replace("\x1b[34m11", "\x1b[35m11")
+            .replace("\x1b[34m89", "\x1b[35m89"),
+        split.replace("\x1b[34m", "\x1b[37m"),
+        split.replace(
+            "the pier.",
+            "the\x1b[0m\n\x1b[34m    ferry\x1b[0m\n\x1b[34m    to the\x1b[0m\n\x1b[34m    pier.",
+        ),
+        split.replace("\x1b[34m89", "\x1b[35m89"),
+        split.replace("to interrupt)", "to interru…"),
+        split.replace("\n\n  Ask", "\n  Ask"),
+        split.replace("  Ask Codex to do anything", "  Ask about the ferry"),
+        split.replace("Second tide.", "~~~text"),
+        split.replace("Second tide.\n\n", "Second tide.\n"),
+        split.replace("  └ Tip: ", "\x1b[45m  └ Tip: "),
+        split.replace("  └ Tip: ", "  > └ Tip: "),
+        split.replace("    from", "    > from"),
+        split.replace("    from", "    • from"),
+        format!("{split}\n\n• Another reply."),
+        split.split("\n\n  Ask").next().unwrap_or_default().to_owned(),
+        split.replace("\n\n  Ask Codex to do anything\n\n", "\n\n"),
+    ] {
+        let doc = read(&frame);
+        let text = format!("{:?}", doc.blocks);
+        assert!(
+            text.contains("Tip:") && text.contains("from") && text.contains("pier"),
+            "{frame:?}: {text}"
+        );
+        assert!(doc.status.is_none(), "{frame:?}");
+    }
+}
+
 #[test]
 fn preserve_numbers_without_corresponding_live_controls() {
     let pair = redrawn_digits("11", "89");
