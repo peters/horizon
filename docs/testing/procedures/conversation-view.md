@@ -1556,9 +1556,14 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   replaces **Send**; when a draft exists, both the red **Stop** button and a
   disabled **Send** button stay visible. Include a picture and repeat
   with a narrow panel. Look for **Draft · Not queued** where it fits.
-  Try the disabled arrow and Enter. Both explain that the draft stays
-  in the field. Check the picture and text after switching to Terminal
-  and back. In a separate run, start with the agent idle. Hold Send as
+  Check that the field has no refusal before you try to send.
+  Move the pointer over the disabled arrow. Look for the tooltip
+  **Draft kept. Not queued. Retry when Send is enabled.**
+  Press the disabled arrow. Move the pointer away. Check for the same
+  text once below the draft. Edit the draft to clear the message.
+  Press Enter. Check for the same message and no input at the receiver.
+  Check the picture and text after switching to Terminal and back.
+  In a separate run, start with the agent idle. Hold Send as
   the agent starts work and release it. Press the disabled arrow, hold
   it until the agent finishes and release it. The notice clears.
   The receiver gets zero bytes across both gestures and

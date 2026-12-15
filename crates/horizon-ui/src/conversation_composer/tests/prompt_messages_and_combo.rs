@@ -138,6 +138,34 @@ fn key_event(key: Key) -> Event {
     }
 }
 
+const EXPECTED_WORKING_NOTICE: &str = "Draft kept. Not queued. Retry when Send is enabled.";
+
+#[test]
+fn working_draft_has_the_same_notice_on_hover_and_enter_in_a_narrow_panel() {
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let mut props = ComposerProps::new("working_narrow");
+    props.agent_state = AgentState::Working;
+    state.draft.set_text("Harbour").expect("draft");
+    let draft = state.draft.clone();
+    state.request_focus();
+    let _ = render_at_width(&ctx, &mut state, &props, Vec::new(), 320.0);
+    let (texts, before) = render_at_width(&ctx, &mut state, &props, Vec::new(), 320.0);
+    assert!(before.has_focus && before.stop_button_visible);
+    assert!(before.submit_error.is_none());
+    assert!(texts.iter().all(|text| text != EXPECTED_WORKING_NOTICE));
+    assert_eq!(
+        super::super::input::send_button_tooltip(false, true, props.process_life, true),
+        EXPECTED_WORKING_NOTICE
+    );
+    let (texts, blocked) = render_at_width(&ctx, &mut state, &props, vec![key_event(Key::Enter)], 320.0);
+    assert_eq!(blocked.submit_error.as_deref(), Some(EXPECTED_WORKING_NOTICE));
+    assert_eq!(texts.iter().filter(|text| *text == EXPECTED_WORKING_NOTICE).count(), 1);
+    assert_eq!(blocked.actions, [] as [ComposerAction; 0]);
+    assert_eq!(state.draft, draft);
+    assert_eq!(state.history.len(), 0);
+}
+
 #[test]
 fn disabled_send_explains_the_draft_and_release_when_idle_never_submits() {
     let ctx = egui::Context::default();
@@ -172,17 +200,8 @@ fn disabled_send_explains_the_draft_and_release_when_idle_never_submits() {
     let (texts, held) = render(&mut state, &props, Vec::new());
     assert!(held.has_focus && held.stop_button_visible);
     assert_eq!(held.actions, [] as [ComposerAction; 0]);
-    assert_eq!(
-        held.submit_error.as_deref(),
-        Some("Draft kept. Send it when the agent finishes.")
-    );
-    assert_eq!(
-        texts
-            .iter()
-            .filter(|text| *text == "Draft kept. Send it when the agent finishes.")
-            .count(),
-        1
-    );
+    assert_eq!(held.submit_error.as_deref(), Some(EXPECTED_WORKING_NOTICE));
+    assert_eq!(texts.iter().filter(|text| *text == EXPECTED_WORKING_NOTICE).count(), 1);
     assert!(texts.iter().all(|text| text != "Draft · Not queued"));
     assert_eq!(state.draft, draft);
     assert_eq!(state.history.len(), 0);
@@ -354,7 +373,7 @@ fn empty_field_never_shows_refusal_and_refused_send_clears_on_state_draft_or_sen
         options: Vec::new(),
         default_option: None,
     };
-    let refusal_busy = "Draft kept. Send it when the agent finishes.".to_owned();
+    let refusal_busy = EXPECTED_WORKING_NOTICE.to_owned();
 
     // 1. Empty field with no send attempt: zero refusal text in every composer state.
     let states: Vec<(&str, ComposerProps<'_>)> = vec![

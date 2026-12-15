@@ -1871,8 +1871,10 @@ The conversation view has a text field below the conversation.
   agent works and the field is empty, the red **Stop** button (`Stop (Esc)`)
   replaces **Send**. While the agent works and a draft exists, the red **Stop**
   button and a disabled **Send** button stay visible side by side.
-  Where space permits, the row shows **Draft · Not queued**. Pressing the
-  disabled arrow or Enter explains how to send later. A press on the
+  Where space permits, the row shows **Draft · Not queued**. The tooltip
+  on the disabled arrow explains that the draft stays out of the queue.
+  Press the arrow or Enter to see the same explanation. Try again
+  when **Send** is enabled. A press on the
   disabled arrow cannot arm a send on release. An interruption in the
   active button's press also cancels a held gesture. The user must send
   the draft explicitly once the panel accepts text. If the panel shows
