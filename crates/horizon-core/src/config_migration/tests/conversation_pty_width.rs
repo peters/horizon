@@ -14,7 +14,7 @@ enum StoredSetting {
 fn v1_through_v17_migration_table_sets_fixed_at_v18_for_absent_follow_panel_and_fixed() {
     let dir = tempfile::tempdir().expect("temp dir");
 
-    for version in 1..CURRENT_CONFIG_VERSION {
+    for version in 1..18 {
         for stored in [StoredSetting::Absent, StoredSetting::FollowPanel, StoredSetting::Fixed] {
             let path = dir.path().join(format!("v{version}-{stored:?}.yaml"));
             let mut base = Config {
@@ -142,16 +142,18 @@ fn v18_explicit_follow_panel_stays_and_rerun_is_idempotent() {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("v18-follow-panel.yaml");
 
-    let mut v18 = Config::default();
+    let mut v18 = Config {
+        version: 18,
+        ..Config::default()
+    };
     assert_eq!(v18.version, 18);
-    assert_eq!(v18.version, CURRENT_CONFIG_VERSION);
     v18.features.conversation_pty_width = ConversationPtyWidthMode::FollowPanel;
     Config::save(&path, &v18).expect("save v18 follow_panel store");
 
     let mut in_memory = v18.clone();
     assert!(
-        !migrate_in_memory(&mut in_memory).expect("v18 skips migration"),
-        "v18 store must skip migration"
+        migrate_in_memory(&mut in_memory).expect("v18 migrates to v19"),
+        "v18 store must run the v18 -> v19 migration"
     );
     assert_eq!(
         in_memory.features.conversation_pty_width,

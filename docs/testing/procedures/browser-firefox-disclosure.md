@@ -21,8 +21,8 @@ It also tests the disclosure status on the local picker and the remote identity 
 - Use the candidate source checkout.
 - On Linux, Firefox and geckodriver must be on PATH.
 - Tasks 6.1 and 6.6 need geckodriver 0.37 or newer.
-- System access stays off unless `firefox_system_access` is true.
-- Task 6.6 sets that field to true in the fixture config.
+- `firefox_system_access` defaults to true. A settings store below version 19 migrates once to true.
+- The fixture keeps `firefox_system_access` false unless task 6.6 passes `--firefox-system-access`.
 - This procedure does not test Chromium or Safari.
 - This procedure sends one synthetic Google identifier.
 - This procedure does not send a password.
@@ -34,7 +34,7 @@ It also tests the disclosure status on the local picker and the remote identity 
 >
 > **CAUTION:** USE ONLY THE ISOLATED DESKTOP. A click on the developer desktop can change a real session.
 >
-> **CAUTION:** TASKS 6.1 AND 6.6 SET `firefox_system_access` TO TRUE. A LOCAL CLIENT THAT REACHES THAT DRIVER PORT CAN USE FIREFOX UI PRIVILEGES.
+> **CAUTION:** THE DEFAULT `firefox_system_access` IS TRUE, AND TASKS 6.1 AND 6.6 USE IT. A LOCAL CLIENT THAT REACHES THAT DRIVER PORT CAN USE FIREFOX UI PRIVILEGES.
 
 ## 4. Equipment and preconditions
 
@@ -79,13 +79,19 @@ Run tasks 6.1 through 6.5 in a checkout of `peters/browserctl` at the revision p
 
 1. Run `cargo test -p browserctl-core --lib firefox_screenshot_session_keeps_scrollbars_visible`.
 
-   Result: A minimize session does not ask for `--allow-system-access`.
+   Result: A minimize session with `firefox_system_access` false does not ask for `--allow-system-access`.
    The same session asks for that argument when `firefox_system_access` is true.
+   The default `BrowserConfig` has `firefox_system_access` true.
    A `BrowserDefault` session does not ask for that argument.
    Firefox options do not include `-remote-allow-system-access`.
    This test does not start geckodriver.
 
-2. Run `cargo test -p browserctl-core --lib older_geckodriver_can_start_without_system_access`.
+2. Run `cargo test -p browserctl-core --lib legacy_config_defaults_to_common_signal_minimization`.
+
+   Result: The default `BrowserConfig` has `firefox_system_access` true.
+   This test does not start geckodriver.
+
+3. Run `cargo test -p browserctl-core --lib older_geckodriver_can_start_without_system_access`.
 
    Result: The test passes.
    The test matches `unexpected argument '--allow-system-access'`.
@@ -249,7 +255,7 @@ Watch the isolated desktop through an external VNC viewer and drive input with
 
 - Task 6.1 reports the title `false native`.
 - Tasks 6.2 through 6.5 pass.
-- Task 6.6 starts with `browser.firefox_system_access` set to true.
+- Task 6.6 starts with `browser.firefox_system_access` set to true by `--firefox-system-access`.
 - Task 6.6 shows "Couldn't find this account".
 - Task 6.6 does not show "This browser or app may not be secure."
 - Task 6.7 shows both disclosure strings at width 720 and at width 280.

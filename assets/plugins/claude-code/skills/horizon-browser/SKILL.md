@@ -49,13 +49,12 @@ platform supports it. Read `automation_disclosure` on `browser_list` and
 `browser_panel`. In the UI, hover the local backend picker or the remote identity
 header to read the same status. `common_signals_minimized` means the native
 `navigator.webdriver` getter is still native. On Firefox that result needs
-`firefox_system_access: true` and geckodriver 0.37 or newer. The option passes
-geckodriver `--allow-system-access`. Mozilla documents that flag as full
-system access for any local client that can reach the driver port. Leave it
-false unless that privilege is acceptable. `preload_fallback` means Firefox
-installed a script getter that returns false. Sign-in pages can reject that
-getter. The default minimized Firefox session uses that fallback. Chromium
-does not install it. A remote Firefox or Chromium session reports
+the default `firefox_system_access: true` and geckodriver 0.37 or newer. The
+option passes geckodriver `--allow-system-access`. Mozilla documents that flag
+as full system access for any local client that can reach the driver port. Set
+`firefox_system_access: false` to refuse that privilege. `preload_fallback`
+means Firefox installed a script getter that returns false. Sign-in pages can
+reject that getter. Chromium does not install it. A remote Firefox or Chromium session reports
 `unsupported_by_backend` for minimization. Remote Firefox does not clear the
 native flag or install the preload. Remote Chromium does not receive the
 local automation flag. `unreported` means an older manifest omitted the
@@ -98,17 +97,18 @@ Navigation, another snapshot or query, and
 before an action when the page may have changed.
 
 A local Firefox or Chromium panel on a Linux host can use WebGL on a
-private X11 display. The host operator sets `HORIZON_FIREFOX_X11_DISPLAY`
-(for Firefox) and/or `HORIZON_CHROMIUM_X11_DISPLAY` (for Chromium) with an
-absolute `XAUTHORITY` path before the host starts. Use the usual
-`browser_create` with `backend: firefox` or `backend: chromium`. The host
-selects the display, and the panel keeps its configured
-`automation_disclosure` policy. No tool argument selects a display. A
-display does not guarantee a WebGL context. On Chromium, this mode also
-allows the SwiftShader software WebGL fallback when the X server has no
-usable GL driver. Check that the page draws its content. If the browser
-cannot open the display, report the launch error to the operator. Keep
-the person's profiles and settings intact.
+private X11 display. Local Firefox starts its own private Xvfb display when
+`Xvfb` is installed and `HORIZON_FIREFOX_X11_DISPLAY` is not set. The host
+operator can also set `HORIZON_FIREFOX_X11_DISPLAY` (for Firefox) and/or
+`HORIZON_CHROMIUM_X11_DISPLAY` (for Chromium) with an absolute `XAUTHORITY`
+path before the host starts. Use the usual `browser_create` with `backend:
+firefox` or `backend: chromium`. The host selects the display, and the panel
+keeps its configured `automation_disclosure` policy. No tool argument
+selects a display. A display does not guarantee a WebGL context. Local
+Chromium always allows the SwiftShader software WebGL fallback when the host
+has no usable GL driver. Check that the page draws its content. If the
+browser cannot open the display, report the launch error to the operator.
+Keep the person's profiles and settings intact.
 
 When the user explicitly requests another panel sharing an existing login, call
 `browser_duplicate` with the source `panel_id`. The source must be a ready local

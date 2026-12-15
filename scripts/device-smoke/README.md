@@ -68,8 +68,8 @@ of the earlier run.
 Pass `--firefox-system-access` only with the Firefox disclosure procedure. The
 flag sets `browser.backend` to `firefox` and `browser.firefox_system_access` to
 true. It also opens the Google sign-in page and the X login page. Other runs
-leave that field false. Mozilla documents the matching geckodriver flag as full
-system access for clients that reach the fixture driver port.
+keep that field false explicitly. Mozilla documents the matching geckodriver
+flag as full system access for clients that reach the fixture driver port.
 
 The harness atomically allocates an unused Xvfb display of the `--screen` size,
 disables MIT-SHM and starts its own window manager. It launches an ephemeral

@@ -1430,10 +1430,13 @@ workspaces:
     }
 
     #[test]
-    fn firefox_system_access_stays_off_unless_the_config_sets_it() {
-        let off = Config::from_yaml("browser:\n  backend: firefox\n").expect("firefox section loads");
+    fn firefox_system_access_defaults_on_and_an_explicit_false_is_kept() {
+        let default = Config::from_yaml("browser:\n  backend: firefox\n").expect("firefox section loads");
+        assert!(default.browser.firefox_system_access);
+        let off = Config::from_yaml("version: 19\nbrowser:\n  backend: firefox\n  firefox_system_access: false\n")
+            .expect("explicit opt-out loads");
         assert!(!off.browser.firefox_system_access);
-        let on = Config::from_yaml("browser:\n  backend: firefox\n  firefox_system_access: true\n")
+        let on = Config::from_yaml("version: 19\nbrowser:\n  backend: firefox\n  firefox_system_access: true\n")
             .expect("explicit system access loads");
         assert!(on.browser.firefox_system_access);
         assert_eq!(on.browser.backend, crate::browser::BackendKind::FirefoxBidi);
