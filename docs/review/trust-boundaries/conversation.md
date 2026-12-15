@@ -199,9 +199,12 @@ workstation. The receiver examines the block again.
   keep their existing treatment.
 - **List columns have a limit (`CONV-123`).** In a reply from Claude Code
   or Codex, only a separate list row can add a level. The reader keeps
-  at most one column per row within the paragraph limit. The document
-  builder uses a fixed array of `DocumentLimits::MAX_NESTING_DEPTH`
-  columns. A large indent adds at most one level. A move back to the
+  at most one column per source row within the limit of 2,000 rows.
+  A list can continue after 1,024 items in a new node under the same
+  parent. This uses one of the 1,024 slots in that parent. Only list
+  rows can continue past the paragraph row limit. Those extra items
+  cannot grant file access. The document builder uses a fixed array
+  of `DocumentLimits::MAX_NESTING_DEPTH` columns. A large indent adds at most one level. A move back to the
   left always consumes the row. At the depth limit, deeper items stay
   at that level within the existing item and text limits. The marker
   cannot change a wrapped row into a list or add a link or an embed.

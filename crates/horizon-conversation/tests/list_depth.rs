@@ -1,5 +1,7 @@
 //! List structure in terminal replies (CONV-123).
 
+#[path = "list_depth/continuation.rs"]
+mod continuation;
 #[path = "list_depth/numbers.rs"]
 mod numbers;
 
@@ -171,7 +173,7 @@ fn overdeep_rows_keep_their_text_and_the_following_paragraph() {
 }
 
 #[test]
-fn rapid_indent_changes_keep_the_bounded_prefix_in_order() {
+fn rapid_indent_changes_keep_items_in_order_across_the_limit() {
     let max = DocumentLimits::MAX_NODES_PER_CONTAINER;
     let rows: Vec<_> = (0..=max)
         .map(|i| format!("  {}- row{i}", " ".repeat([23, 0, 9, 3, 6, 0][i % 6])))
@@ -180,7 +182,7 @@ fn rapid_indent_changes_keep_the_bounded_prefix_in_order() {
     for reader in READERS {
         let tree = reply(reader, &rows);
         let flat = outline(&tree);
-        assert_eq!(flat.len(), max);
+        assert_eq!(flat.len(), max + 1);
         for (i, (_, text)) in flat.iter().enumerate() {
             assert_eq!(*text, format!("row{i}"));
         }

@@ -118,7 +118,9 @@ pub struct RawParagraph {
     prose_color: Option<TerminalColor>,
     spans: Vec<ParagraphSpan>,
     code_tokens: Vec<CodeToken>,
-    list_indents: Vec<(usize, usize)>,
+    // Byte offsets and columns fit in u32. One entry per input row stays
+    // within the storage of a single list of machine-word pairs on 64-bit hosts.
+    list_indents: Vec<(u32, u32)>,
     list_content_column: Option<usize>,
     /// A later part of a wrapped line may contribute text, never a file grant.
     display_only: Vec<Range<usize>>,
@@ -405,8 +407,11 @@ impl RawParagraph {
             return;
         };
         let start = prefix.len();
-        if self.list_indents.len() >= ReaderLimits::MAX_PARAGRAPHS_PER_BLOCK
-            || self.list_indents.last().is_some_and(|&(offset, _)| offset >= start)
+        let (Ok(offset), Ok(column)) = (u32::try_from(start), u32::try_from(indent)) else {
+            return;
+        };
+        if self.list_indents.len() >= ReaderLimits::MAX_PARSED_LINES
+            || self.list_indents.last().is_some_and(|&(last, _)| last >= offset)
         {
             return;
         }
@@ -424,14 +429,14 @@ impl RawParagraph {
         }
         self.list_content_column = Some(indent + width);
         if indent > 0 {
-            self.list_indents.push((start, indent));
+            self.list_indents.push((offset, column));
         }
     }
 
     pub(crate) fn list_indent(&self, line_start: usize) -> usize {
         self.list_indents
-            .binary_search_by_key(&line_start, |&(offset, _)| offset)
-            .map_or(0, |index| self.list_indents[index].1)
+            .binary_search_by_key(&line_start, |&(offset, _)| offset as usize)
+            .map_or(0, |index| self.list_indents[index].1 as usize)
     }
 
     pub(crate) fn has_wrapped_parts(&self) -> bool {
