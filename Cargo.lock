@@ -6184,8 +6184,7 @@ dependencies = [
 [[package]]
 name = "vte"
 version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5924018406ce0063cd67f8e008104968b74b563ee1b85dde3ed1f7cb87d3dbd"
+source = "git+https://github.com/alacritty/vte.git?rev=80d98771184e0c159f47cd899e4ba15896d3bbd0#80d98771184e0c159f47cd899e4ba15896d3bbd0"
 dependencies = [
  "arrayvec",
  "bitflags 2.13.1",

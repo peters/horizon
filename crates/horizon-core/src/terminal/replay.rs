@@ -206,6 +206,27 @@ mod tests {
     }
 
     #[test]
+    fn terminal_reads_keep_text_when_a_multibyte_character_straddles_two_reads() {
+        use alacritty_terminal::index::{Column, Line};
+        use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
+
+        // The next byte after a split 'ø' can be a whole letter before another 'ø'.
+        let text = "sjøløve og blåbær";
+        for split in 1..text.len() {
+            let (term, _events) = replay_test_term();
+            let mut terminal = term.lock();
+            let mut parser = Processor::<StdSyncHandler>::default();
+            let (first, rest) = text.as_bytes().split_at(split);
+            parser.advance(&mut *terminal, first);
+            parser.advance(&mut *terminal, rest);
+
+            let row = &terminal.grid()[Line(0)];
+            let visible: String = (0..text.chars().count()).map(|i| row[Column(i)].c).collect();
+            assert_eq!(visible, text, "split at byte {split}");
+        }
+    }
+
+    #[test]
     fn replaying_8200_kitty_keyboard_mode_pushes_keeps_terminal_alive() {
         let (term, _event_rx) = replay_test_term();
         let mut payload = Vec::with_capacity(8200 * 6 + 6);
