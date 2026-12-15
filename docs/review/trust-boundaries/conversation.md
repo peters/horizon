@@ -907,6 +907,14 @@ until validated.
 
 ## What the composer integration guarantees
 
+- **A click does not authorize terminal input.** When the active desktop
+  panel shows a message field, loss of focus alone cannot route a text,
+  paste, image paste or input method event through the hidden terminal.
+  The terminal reads a separate snapshot of the same keys. Protect that
+  path even if a widget has already handled the event. A deliberate
+  `Ctrl+Escape` handoff leaves the existing write checks in place. The
+  rule covers editor events. The separate native file transfer can
+  finish later and uses the panel recorded when the transfer started.
 - **No PTY write during paint.** The composer widget emits `ComposerAction`
   values as pure data. Only `HorizonApp::execute_composer_actions` writes
   planned bytes to the panel PTY after paint finishes.
