@@ -224,6 +224,12 @@ the next word with the same column rules as the previous line.
    is written with an escape. A property test proves that plain text in gives
    the same plain text out.
 
+   Each reader identifies the speaker and the source line. All readers
+   use `ActiveBlock::start_prose` for the first marked paragraph so a
+   table or code fence starts the same way across formats. Only an
+   unquoted reply can start a table. The first row of a prompt keeps
+   its pipe characters as text.
+
    A submitted prompt can contain an OSC 8 link (`CONV-133`). The reader
    applies the link after the Markdown step so the parser cannot change the
    target. The full label must equal the target byte for byte, and the
@@ -2715,6 +2721,11 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+Run `cargo test -p horizon-conversation --test first_paragraph`.
+A prompt keeps a 65th column and its reply stops at column 64.
+Both keep their source lines. Repeated code marks before an opening
+fence preserve the first code line and its indentation.
 
 Run [CV-20b](../testing/procedures/conversation-view.md#63-drawing)
 for `CONV-14`. At 200 % text size in a 320-point panel, keep

@@ -5,14 +5,14 @@ use super::common::{
 };
 use super::input::{ReaderLimits, TerminalColor, TerminalLine, clamp_utf8};
 use super::layout::tables::clamp_pipe_table_columns;
-use super::layout::{CODE_MARK, LayoutColors, QUOTE_BAR, TABLE_RULE};
+use super::layout::{AnswerLine, CODE_MARK, LayoutColors, QUOTE_BAR, TABLE_RULE};
 use super::program_notices::{strip_program_key_hint_plain_and_raw, strip_program_key_hint_suffix};
 use super::raw::{RawBlockContent, RawParagraph};
 use super::wrap::{is_pipe_table_row, is_standalone};
 
 /// Prepend [`CODE_MARK`] to `text` when it is not already marked.
 #[must_use]
-pub(crate) fn ensure_code_mark(text: &str) -> std::borrow::Cow<'_, str> {
+fn ensure_code_mark(text: &str) -> std::borrow::Cow<'_, str> {
     if text.starts_with(CODE_MARK) {
         std::borrow::Cow::Borrowed(text)
     } else {
@@ -60,6 +60,63 @@ impl ActiveBlock {
     #[must_use]
     pub const fn is_result(&self) -> bool {
         matches!(self, Self::Result { .. })
+    }
+
+    /// Start a marked prompt or reply. The layout pass collects reply text
+    /// before the opening fence is marked. Only the final pass reads styles.
+    #[must_use]
+    pub(super) fn start_prose(
+        is_person: bool,
+        text: &str,
+        terminal_line: &TerminalLine,
+        quoted: bool,
+        index: usize,
+        colors: &LayoutColors,
+        on_answer: &mut Option<&mut dyn FnMut(AnswerLine)>,
+    ) -> Self {
+        let is_table = !is_person && !quoted && is_pipe_table_row(text);
+        if !is_person
+            && !is_table
+            && !text.is_empty()
+            && let Some(sink) = on_answer.as_deref_mut()
+        {
+            sink(AnswerLine {
+                index,
+                text: text.to_owned(),
+                quoted,
+            });
+        }
+        let mut in_fence = None;
+        if !quoted {
+            let fence_line = if is_person {
+                text
+            } else {
+                text.trim_start_matches(CODE_MARK).trim_start_matches(' ')
+            };
+            update_fence(&mut in_fence, fence_line);
+        }
+        let role = FenceRole::from_transition(!is_person && in_fence.is_some(), false);
+        let bounded = normalize_prose_line(text, is_table, role);
+        let reference = if is_person {
+            None
+        } else {
+            colors.reference(index, quoted)
+        };
+        let source = on_answer.is_none().then_some(terminal_line);
+        let paragraph = colors
+            .linked_tables
+            .get(&index)
+            .cloned()
+            .unwrap_or_else(|| RawParagraph::new_with_kind(&bounded, source, quoted, is_table, reference));
+        Self::Prose {
+            is_person,
+            paragraphs: vec![paragraph],
+            new_para: false,
+            last_table: is_table,
+            table_rows: usize::from(is_table && bounded.as_ref() != TABLE_RULE),
+            last_len: bounded.chars().count(),
+            in_fence,
+        }
     }
 
     /// Agent prose that continues a reply from above the parse window.
