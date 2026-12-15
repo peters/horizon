@@ -473,8 +473,10 @@ impl ConversationMetrics {
     }
 
     #[must_use]
-    pub fn person_bubble_margin(&self) -> Margin {
-        Margin::symmetric(self.bubble_pad_x, self.bubble_pad_y)
+    pub fn person_bubble_margin(&self, column_width: f32) -> Margin {
+        // Both margins together use at most one eighth of the actual column before rounding.
+        let pad_x = self.bubble_pad_x.min(scale_i8(column_width / 16.0, 1.0));
+        Margin::symmetric(pad_x, self.bubble_pad_y)
     }
 
     #[must_use]

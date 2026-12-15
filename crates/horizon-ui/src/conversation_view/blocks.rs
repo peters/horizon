@@ -1,6 +1,6 @@
 //! Block and node renderers for person messages, agent prose, headings, lists, and quotes.
 
-use egui::{Align, CornerRadius, Frame, Layout, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
+use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
 use horizon_conversation::lane::is_lane_row_candidate;
 use horizon_conversation::{Block, BlockBody, BlockId, ListItem, Node};
 
@@ -43,16 +43,16 @@ pub(super) const fn can_descend_container(depth: usize) -> bool {
     depth < MAX_RENDER_DEPTH
 }
 
-/// Compute `(pad_x, inner_max_width)` for a [`BlockBody::Person`] bubble inside
+/// Compute `(margin, inner_max_width)` for a [`BlockBody::Person`] bubble inside
 /// `column_width`.
 #[must_use]
-pub(super) fn person_bubble_horizontal_metrics(column_width: f32, metrics: &ConversationMetrics) -> (f32, f32) {
+pub(super) fn person_bubble_horizontal_metrics(column_width: f32, metrics: &ConversationMetrics) -> (Margin, f32) {
     let max_bubble_width = (column_width * metrics.person_max_width_ratio)
         .max(80.0)
         .min(column_width);
-    let pad_x = f32::from(metrics.bubble_pad_x) * 2.0;
-    let inner_max_width = (max_bubble_width - pad_x).max(MIN_CONTAINER_WRAP_WIDTH);
-    (pad_x, inner_max_width)
+    let margin = metrics.person_bubble_margin(column_width);
+    let inner_max_width = (max_bubble_width - margin.sum().x).max(MIN_CONTAINER_WRAP_WIDTH);
+    (margin, inner_max_width)
 }
 
 /// Root `(nodes, wrap_width)` for any [`BlockBody`] that can hold [`Node`]s.
@@ -228,7 +228,7 @@ fn render_divider(ui: &mut Ui, label: &str, ctx: &mut BlockRenderCtx<'_, '_, '_>
 }
 
 fn render_person_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_, '_, '_>) {
-    let (_, inner_max_width) = person_bubble_horizontal_metrics(ctx.column_width, ctx.metrics);
+    let (margin, inner_max_width) = person_bubble_horizontal_metrics(ctx.column_width, ctx.metrics);
     let node_layout = NodeLayoutCtx {
         wrap_width: inner_max_width,
         text_color: theme::FG(),
@@ -247,7 +247,7 @@ fn render_person_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_,
     let frame = Frame::new()
         .fill(ConversationMetrics::person_bubble_fill())
         .corner_radius(ctx.metrics.bubble_corner_radius())
-        .inner_margin(ctx.metrics.person_bubble_margin());
+        .inner_margin(margin);
 
     if only_text_nodes {
         if let Some(hit_width) = ctx.pool.hit_remaining_max_width() {

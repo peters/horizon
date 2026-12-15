@@ -293,6 +293,69 @@ fn person_bubble_shrinks_for_short_text_caps_at_85_percent_and_has_no_border() {
     assert_eq!(view.layout_stats().misses, 0);
 }
 
+#[test]
+fn narrow_person_bubble_keeps_ordinary_words_whole_at_double_text_size() {
+    let text = "Check the warehouse inventory.";
+    let doc = ConversationDocument::from_parts(
+        true,
+        vec![Block {
+            id: BlockId::new(1),
+            body: BlockBody::Person(vec![Node::Paragraph(vec![plain(text)])]),
+        }],
+        None,
+        1,
+        Vec::new(),
+    );
+    let size = Vec2::new(320.0, 620.0);
+    let options = ConversationViewOptions {
+        zoom: 2.0,
+        ..ConversationViewOptions::default()
+    };
+    for theme in [ResolvedTheme::Dark, ResolvedTheme::Light] {
+        let _guard = with_theme(theme);
+        let ctx = test_ctx();
+        let mut view = ConversationView::new(502);
+        let (full, _) = run_view_frame(&ctx, size, Vec::new(), &mut view, &doc, options);
+        let column = view.last_layout().column_rect.expect("column");
+        let mut shapes = Vec::new();
+        collect_shapes(&full.shapes, &mut shapes);
+        let bubble = shapes
+            .iter()
+            .find_map(|s| match s {
+                Shape::Rect(r) if r.fill == ConversationMetrics::person_bubble_fill() => Some(r.rect),
+                _ => None,
+            })
+            .expect("person bubble");
+        let galley = shapes
+            .iter()
+            .find_map(|s| match s {
+                Shape::Text(t) if t.galley.text() == text => Some(&t.galley),
+                _ => None,
+            })
+            .expect("message");
+        assert!((bubble.right() - column.right()).abs() <= 1.0);
+        assert!(bubble.width() <= column.width() * 0.85 + 0.5);
+        assert!((galley.job.sections[0].format.font_id.size - 30.0).abs() < f32::EPSILON);
+        let lines: Vec<_> = galley.rows.iter().map(|row| row.text()).collect();
+        assert_eq!(lines.concat(), text);
+        assert!(lines.len() <= 4, "{lines:?} at {} pt", galley.job.wrap.max_width);
+        let words = lines.iter().flat_map(|line| line.split_whitespace());
+        assert!(words.eq(text.split_whitespace()), "{lines:?}");
+        let _ = run_view_frame(&ctx, size, Vec::new(), &mut view, &doc, options);
+        view.reset_layout_stats();
+        let _ = run_view_frame(
+            &ctx,
+            size,
+            vec![egui::Event::PointerMoved(bubble.center())],
+            &mut view,
+            &doc,
+            options,
+        );
+        assert_eq!(view.last_frame_shaped_galleys(), 0);
+        assert_eq!(view.layout_stats().misses, 0);
+    }
+}
+
 fn tool_run_test_doc(block_id: BlockId) -> ConversationDocument {
     ConversationDocument::from_parts(
         true,
