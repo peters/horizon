@@ -179,3 +179,5 @@ strip = false
 
 [patch.crates-io]
 smithay-clipboard = { path = "vendor/smithay-clipboard" }
+# Preserve text across PTY reads until a release includes the fix for vte#173.
+vte = { git = "https://github.com/alacritty/vte.git", rev = "80d98771184e0c159f47cd899e4ba15896d3bbd0" }

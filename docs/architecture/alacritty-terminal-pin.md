@@ -17,6 +17,11 @@ When `title_stack` is empty, the 4097th push panics with `removal index (is 0) s
 
 Upstream fixed this defect in `alacritty/alacritty` commit [`542147067dd016fc5f49120ef0ba605a98a4e3a7`](https://github.com/alacritty/alacritty/commit/542147067dd016fc5f49120ef0ba605a98a4e3a7) on 2026-10-16 (closing `alacritty#9071`), changing `self.title_stack.remove(0)` to `self.keyboard_mode_stack.remove(0)`. As of 2026-12-02, `0.26.0` remains the latest published release on crates.io and `v0.17.0` remains the latest upstream tag.
 
+A terminal can receive one UTF-8 character in two reads. With `vte` 0.15.0,
+the parser can then skip the next letter. For example, split `sjøløve`
+after the first byte of the first `ø`. The terminal shows `sjøøve`.
+Both the terminal and the conversation use the resulting grid.
+
 ## Decision
 
 Pin the workspace `alacritty_terminal` dependency in `Cargo.toml` to the exact upstream git revision containing the fix:
@@ -27,6 +32,26 @@ alacritty_terminal = { git = "https://github.com/alacritty/alacritty.git", rev =
 
 Locking to a full 40-character commit SHA keeps builds reproducible and avoids pulling unreviewed upstream commits.
 
+The workspace pins [the parser fix](https://github.com/alacritty/vte/commit/80d98771184e0c159f47cd899e4ba15896d3bbd0).
+This pin applies to the existing transitive dependency. It changes no
+terminal permissions or limits. Use the same parser for live and saved text.
+
 ## Removal criteria
 
 Remove the git pin and switch back to a crates.io version constraint as soon as any release of `alacritty_terminal` strictly newer than `0.26.0` (for example `0.26.1` or `0.27.0`) is published on crates.io containing commit `542147067dd016fc5f49120ef0ba605a98a4e3a7`. Keep the 8200-push replay regression tests in `crates/horizon-core/src/terminal/replay.rs` after removing the pin.
+
+Remove only the `vte` patch when a compatible release includes the fix.
+Update the lockfile. Keep the two pins independent.
+
+## Verification
+
+Run the following checks on Linux and macOS.
+
+- Run `cargo test -p horizon-core 8200`. After 8,200 mode pushes,
+  the terminal must stay alive and keep the keyboard mode.
+- Run the command below. The grid must show `sjøløve og blåbær`
+  for every split, both between letters and inside a letter.
+
+```sh
+cargo test -p horizon-core terminal_reads_keep_text_when_a_multibyte_character_straddles_two_reads
+```
