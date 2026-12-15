@@ -433,3 +433,5 @@ fn short_idle_panel_keeps_the_model_picker_available_next_to_ten_attachments() {
     assert_eq!(composer.draft, original);
     assert_eq!(super::take_writes(&writes), [] as [Vec<u8>; 0]);
 }
+
+mod draft_caret;

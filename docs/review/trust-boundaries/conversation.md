@@ -935,6 +935,10 @@ until validated.
   result into terminal input or a remote upload. Ignore results after
   expiry or removal of the field. Keep the existing size, count and
   send checks. Saving the file grants no permission to send it.
+- **The text cursor moves only the view inside the draft.** Use the
+  position in the text layout of that field. A change in the field
+  height cannot change the draft, its selection or its files.
+  It cannot send input to the terminal.
 - **No PTY write during paint.** The composer widget emits `ComposerAction`
   values as pure data. Only `HorizonApp::execute_composer_actions` writes
   planned bytes to the panel PTY after paint finishes.

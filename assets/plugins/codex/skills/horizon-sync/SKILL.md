@@ -228,6 +228,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   If you try to send during the paste, the field keeps your draft.
   Check the text and attachments when the paste finishes, then press
   Send again.
+- **Read a draft in a short panel.** When the field becomes shorter,
+  the line with the text cursor stays in view. Scroll up inside the
+  field to read an earlier line. The next edit brings the line with
+  the text cursor back into view.
 - **Draft while the agent works.** The grey send arrow keeps the text
   and files in the field. **Draft · Not queued** appears where it fits.
   Point to the arrow, press it or press Enter for the same explanation.
