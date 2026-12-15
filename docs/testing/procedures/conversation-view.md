@@ -152,6 +152,21 @@ that names the design.
   remains in **Conversation**. Repeat with plain text and a fenced example.
   Both examples keep their hashes. The program receives no input.
 
+  Check the first row of a reply in both panels at 40 and 120 terminal columns.
+
+  1. Start a reply with the complete bold text `### High tide` after the reply marker.
+     Result: the panel shows the heading **High tide**.
+  2. Print `First stop.` in plain text on the next row with two spaces on the left.
+     Result: the heading stays above the sentence without a blank source row.
+  3. Add a blank row and the numbered items `2024. Spring` and `2026. Autumn`.
+     Result: both numbers stay under the sentence in the original order.
+  4. Search for `High tide` with **Find**.
+     Result: the heading has one match.
+  5. Switch to **Terminal** and back to **Conversation**.
+     Result: **Terminal** keeps the hashes. The heading and the draft stay in **Conversation**.
+  6. Repeat with the sentence on the same row as the title.
+     Result: the paragraph keeps its hashes. The program receives no input.
+
 - **CV-17** In the checkout, run
   `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial --test footer_chrome --test claude_history --test permission_prompts --test lane_reader --test program_notices`,
   `cargo nextest run -p horizon-conversation --lib reader::timing`, and

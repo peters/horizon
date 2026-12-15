@@ -100,10 +100,7 @@ pub(crate) fn update_fence(in_fence: &mut Option<(char, usize)>, line: &str) {
 // A reply's first sentence can be the widest row in a short transcript. In
 // that case even a short fence appears to overflow the inferred width.
 fn starts_reply_fence(prev: &str, current: &str) -> bool {
-    if !current.starts_with(['`', '~'])
-        || is_col0_person_prompt(prev)
-        || strip_col0_conversation_marker(prev, false).is_none()
-    {
+    if !current.starts_with(['`', '~']) || reply_marker_body(prev).is_none() {
         return false;
     }
     let mut fence = None;
@@ -192,6 +189,13 @@ fn strip_col0_conversation_marker(plain: &str, allow_col0_prose: bool) -> Option
         }
     }
     None
+}
+
+pub(super) fn reply_marker_body(plain: &str) -> Option<&str> {
+    if is_col0_person_prompt(plain) {
+        return None;
+    }
+    strip_col0_conversation_marker(plain, false)
 }
 
 fn is_col0_person_prompt(plain: &str) -> bool {

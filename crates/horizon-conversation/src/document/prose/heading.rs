@@ -1,9 +1,8 @@
 //! A heading needs both a terminal style and a marker in agent prose.
 
-use super::{DocumentLimits, InlineStyle, RawParagraph, convert_runs, write};
+use super::{DocumentLimits, InlineStyle, Node, RawParagraph, convert_runs, write};
 
-pub(super) fn format(para: &RawParagraph) -> Option<String> {
-    let line = &para.text;
+fn parts(line: &str) -> Option<(u8, &str)> {
     if !line.starts_with('#') {
         return None;
     }
@@ -16,10 +15,52 @@ pub(super) fn format(para: &RawParagraph) -> Option<String> {
         return None;
     }
     let body = title.trim_start_matches(' ');
-    let start = line.len() - body.len();
     if body.trim().is_empty() || body.bytes().all(|b| b == b'#' || b == b' ') {
         return None;
     }
+    Some((level, body))
+}
+
+// Work on already parsed spans. Splitting before the normal limits and file
+// checks could displace the last node or reinterpret the start of the body.
+pub(super) fn separate_opening_row(para: &RawParagraph, nodes: &mut Vec<Node>) {
+    let Some(end) = para.opening_row_end else {
+        return;
+    };
+    if nodes.len() >= DocumentLimits::MAX_NODES_PER_CONTAINER || para.has_wrapped_parts() {
+        return;
+    }
+    let Some(Node::Paragraph(runs)) = nodes.first_mut() else {
+        return;
+    };
+    let [title, body, ..] = runs.as_mut_slice() else {
+        return;
+    };
+    if title.style != InlineStyle::BOLD
+        || title.link.is_some()
+        || para.text.get(..end.get()) != Some(title.text.as_str())
+        || !body.style.is_empty()
+        || body.link.is_some()
+        || !body
+            .text
+            .strip_prefix([' ', '\n'])
+            .is_some_and(|text| text.starts_with(char::is_alphabetic))
+    {
+        return;
+    }
+    let Some((level, words)) = parts(&title.text) else {
+        return;
+    };
+    title.text.drain(..title.text.len() - words.len());
+    body.text.remove(0);
+    let text = vec![runs.remove(0)];
+    nodes.insert(0, Node::Heading { level, text });
+}
+
+pub(super) fn format(para: &RawParagraph) -> Option<String> {
+    let line = &para.text;
+    let (level, body) = parts(line)?;
+    let start = line.len() - body.len();
     let bold = InlineStyle::BOLD;
     let marker = para.runs_in(0, usize::from(level), false);
     if !marker
