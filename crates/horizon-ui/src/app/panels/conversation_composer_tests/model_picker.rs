@@ -65,7 +65,7 @@ fn panel_kind_for(kind: AgentKind) -> PanelKind {
     }
 }
 
-fn catalog_for(kind: PanelKind) -> SyncAgentModelCatalog {
+pub(super) fn catalog_for(kind: PanelKind) -> SyncAgentModelCatalog {
     let sync_kind = Config::to_sync_panel_kind(kind);
     match sync_kind {
         SyncPanelKind::Claude => SyncAgentModelCatalog {

@@ -146,7 +146,7 @@ pub(super) fn show_conversation_composer(
         attachment_thumbs: input.attachment_thumbs,
     };
 
-    let composer_inner_rect = Rect::from_min_max(
+    let mut composer_inner_rect = Rect::from_min_max(
         pos2(
             input.composer_inner_x_min,
             input.composer_outer_rect.min.y + COMPOSER_TOP_GAP,
@@ -164,6 +164,15 @@ pub(super) fn show_conversation_composer(
         && composer_inner_rect.bottom() - clip_rect.top() < input.planned_layout.frame_chrome_height
     {
         clip_rect.min.y = clip_rect.max.y;
+    }
+
+    // The usual gaps still go into the reservation. A short editor can use
+    // them on the frame where a new notice arrives, never the transcript.
+    if composer_props.plain_editor(composer) {
+        composer_inner_rect.max.y = input.composer_outer_rect.bottom();
+        if input.planned_layout.predicted_composer_height > composer_inner_rect.height() {
+            composer_inner_rect.min.y = input.composer_outer_rect.top();
+        }
     }
 
     let composer_output = ui

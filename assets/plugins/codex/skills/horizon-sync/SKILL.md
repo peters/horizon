@@ -231,6 +231,9 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
 - **Draft while the agent works.** The grey send arrow keeps the text
   and files in the field. **Draft · Not queued** appears where it fits.
   Point to the arrow, press it or press Enter for the same explanation.
+  In a short panel, scroll the message if it does not fit. Click the
+  number beside the paper clip to see the files. The model button
+  can show only its arrow.
   The draft stays out of the queue. Send it yourself when **Send** is
   enabled. Switching views leaves the draft in place.
 - **Offline draft on an away desktop.** **Offline · Not queued** means

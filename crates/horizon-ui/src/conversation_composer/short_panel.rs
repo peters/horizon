@@ -6,11 +6,74 @@ use egui::{Rect, ScrollArea, Ui};
 
 use super::attachments::{AttachmentTrayResult, show_attachment_tiles};
 use super::card_space::CardMeasure;
-use super::focus_height::{AttachmentTrayLayout, ComposerFieldLayout, ComposerLayoutInput, attachment_tray_layout};
-use super::paint::{SECTION_GAP, TILE_SIZE};
+use super::focus_height::{
+    AttachmentTrayLayout, ComposerFieldLayout, ComposerFrameLayout, ComposerLayoutInput, attachment_tray_layout,
+};
+use super::paint::{CTRL_SIZE, SECTION_GAP, TILE_SIZE};
 use super::space_order::{Flex, SpaceDemand, SpacePlan, TrayMode, plan_space};
 use super::tray_line::{TRAY_LINE_HEIGHT, show_tray_line};
 use super::{AttachmentTileCacheState, ComposerAction, ComposerWidgetState};
+
+fn notice_text(text: &str) -> egui::WidgetText {
+    egui::RichText::new(text)
+        .size(11.5)
+        .color(crate::theme::PALETTE_RED())
+        .into()
+}
+
+fn inline_notice(ui: &Ui, text: &str, width: f32) -> std::sync::Arc<egui::Galley> {
+    notice_text(text).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Body)
+}
+
+/// A refusal can arrive after the parent reserved the editor. Measure it
+/// on this frame and give up padding before cutting into the action row.
+pub(super) fn fit_action_row(
+    ui: &Ui,
+    frame: &mut egui::Frame,
+    layout: &mut ComposerFrameLayout,
+    state: &ComposerWidgetState,
+    plain_editor: bool,
+    show_refusal: bool,
+) -> f32 {
+    if !plain_editor {
+        return SECTION_GAP;
+    }
+    let refusal = state.submit_error().filter(|_| show_refusal);
+    let notice_height = refusal.map_or(0.0, |text| inline_notice(ui, text, layout.wrap_width).size().y);
+    let content = layout.attachment_tray.vertical_span + layout.field.height + notice_height + CTRL_SIZE;
+    let gaps = if refusal.is_some() { 2.0 } else { 1.0 };
+    let spare = ui.available_height() - content - frame.stroke.width * 2.0;
+    if spare >= frame.inner_margin.sum().y + gaps * SECTION_GAP {
+        return SECTION_GAP;
+    }
+    let gap = (spare / (2.0 + gaps)).floor().clamp(0.0, SECTION_GAP);
+    let margin = egui::Margin::from(gap);
+    frame.inner_margin.top = margin.top;
+    frame.inner_margin.bottom = margin.bottom;
+    // The next reservation subtracts the chrome that we actually painted.
+    layout.frame_chrome_height = frame.total_margin().sum().y + gap + CTRL_SIZE;
+    gap
+}
+
+pub(super) fn show_inline_notice(ui: &mut Ui, text: &str, fit: bool) {
+    if !fit {
+        ui.label(notice_text(text));
+        return;
+    }
+    let label = inline_notice(ui, text, ui.available_width());
+    let room = (ui.available_height() - CTRL_SIZE - ui.spacing().item_spacing.y).max(0.0);
+    if label.size().y > room {
+        ScrollArea::vertical()
+            .id_salt("composer_inline_notice")
+            .min_scrolled_height(0.0)
+            .max_height(room)
+            .show(ui, |ui| ui.label(label))
+            .inner
+            .on_hover_text(text);
+    } else {
+        ui.label(label);
+    }
+}
 
 /// The field layout with the height that the space order gives to the draft.
 /// The height is a whole number of lines and at least one line.

@@ -739,6 +739,10 @@ impl<'a> ComposerProps<'a> {
         )
     }
 
+    pub(crate) fn plain_editor(&self, state: &ComposerWidgetState) -> bool {
+        !self.card_open() && !state.recovery_stash.is_some()
+    }
+
     /// Whether a permission card or a question card is open.
     #[must_use]
     pub fn card_open(&self) -> bool {
@@ -907,9 +911,10 @@ fn show_with_editor(
             props,
             text_edit_id,
             placeholder,
+            messages.show_inline_refusal,
             enabled,
             was_focused,
-            frame_layout,
+            *frame_layout,
             &mut output,
         )
     });

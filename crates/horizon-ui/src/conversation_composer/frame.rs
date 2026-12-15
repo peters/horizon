@@ -24,13 +24,12 @@ use super::paint::{
     show_question_card, show_queued_card, show_stopped_draft_banner,
 };
 use super::prompt_card::show_permission_card;
-use super::short_panel::show_planned_tray;
+use super::short_panel::{fit_action_row, show_inline_notice, show_planned_tray};
 use super::slash_popup::{handle_slash_popup_keys, show_floating_slash_popup};
 use super::space_order::TrayMode;
 use super::{
     ComposerLayoutInput, ComposerOutput, ComposerProps, ComposerWidgetState, clear_error_if_valid, commit_submit,
 };
-use crate::theme;
 
 pub(super) fn resolve_show_frame_layout(
     ui: &Ui,
@@ -345,14 +344,17 @@ pub(super) fn show_composer_frame(
     props: &ComposerProps<'_>,
     text_edit_id: Id,
     placeholder: &str,
+    show_refusal: bool,
     enabled: bool,
     was_focused: bool,
-    frame_layout: &ComposerFrameLayout,
+    mut frame_layout: ComposerFrameLayout,
     output: &mut ComposerOutput,
 ) -> Rect {
     let focused_now =
         ui.memory(|mem| mem.has_focus(text_edit_id)) || (state.model_picker.is_open() && frame_layout.focus_cue);
-    let frame = composer_container_frame(focused_now, enabled, props.file_drop_hovered);
+    let mut frame = composer_container_frame(focused_now, enabled, props.file_drop_hovered);
+    let plain_editor = props.plain_editor(state);
+    let gap = fit_action_row(ui, &mut frame, &mut frame_layout, state, plain_editor, show_refusal);
 
     let frame_resp = frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -375,6 +377,7 @@ pub(super) fn show_composer_frame(
             }
         }
 
+        ui.spacing_mut().item_spacing.y = gap;
         let draft_only = props.editing_local_draft();
         let field_enabled = enabled || draft_only;
         let field_interactive = field_enabled && !state.model_picker.is_open();
@@ -390,7 +393,7 @@ pub(super) fn show_composer_frame(
             },
             field_enabled,
             field_interactive,
-            frame_layout,
+            &frame_layout,
         );
         output.field_height = field_result.field_height;
         output.is_scrolling = field_result.is_scrolling;
@@ -413,7 +416,7 @@ pub(super) fn show_composer_frame(
         if frame_messages.show_inline_refusal
             && let Some(error_text) = state.submit_error()
         {
-            ui.label(egui::RichText::new(error_text).size(11.5).color(theme::PALETTE_RED()));
+            show_inline_notice(ui, error_text, plain_editor);
         }
 
         let mut insert_slash = false;

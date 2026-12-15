@@ -298,3 +298,138 @@ fn composer_and_column_start_on_the_same_whole_pixel_at_a_fractional_scale() {
         col_rect.min.x
     );
 }
+
+fn draft_with_pictures(
+    app: &mut super::HorizonApp,
+    ctx: &egui::Context,
+    transcript: &[u8],
+    size: [f32; 2],
+    percent: u16,
+    pictures: usize,
+) -> (super::PanelId, super::CapturedWrites) {
+    use horizon_conversation::{AssetRef, ComposerAttachment};
+
+    ctx.set_fonts(crate::app::bootstrap::configure_fonts());
+    let (id, writes) = add_capturing_panel(app, PanelKind::Claude, transcript, [40.0, 40.0], size);
+    let _ = app
+        .board
+        .panel_mut(id)
+        .expect("panel")
+        .set_conversation_text_size(ConversationTextSize::from_percent(percent));
+    let _ = super::wait_for_doc(ctx, app, id);
+    let composer = app
+        .panel_render_caches
+        .conversation_composers
+        .get_mut(&id)
+        .expect("composer");
+    composer.draft.set_text("one\ntwo\nthree\nfour").expect("draft");
+    for index in 0..pictures {
+        let name = format!("picture{index}.png");
+        composer
+            .draft
+            .push_attachment(ComposerAttachment {
+                asset: AssetRef::new(name.clone()),
+                name,
+                byte_size: 30,
+                is_image: true,
+                upload_percent: None,
+            })
+            .expect("picture");
+    }
+    composer.request_focus();
+    for _ in 0..4 {
+        let _ = super::frame(ctx, app, vec![]);
+    }
+    (id, writes)
+}
+
+#[test]
+fn short_working_panel_keeps_the_controls_inside_on_the_refusal_frame_and_afterwards() {
+    use super::{WORKING_CLAUDE_TRANSCRIPT, find_text_rect, frame, key_press, key_release, take_writes};
+    use egui::{Key, Modifiers};
+
+    for (width, height, zoom, percent, pictures) in [
+        (320.0, 220.0, 1.0, 200, 1),
+        (320.0, 220.0, 0.5, 200, 10),
+        (320.0, 236.0, 0.75, 200, 10),
+        (380.0, 236.0, 0.75, 175, 1),
+        (700.0, 480.0, 1.0, 100, 1),
+    ] {
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        app.canvas_view.set_zoom(zoom);
+        let (id, writes) = draft_with_pictures(
+            &mut app,
+            &ctx,
+            WORKING_CLAUDE_TRANSCRIPT,
+            [width, height],
+            percent,
+            pictures,
+        );
+        let original = app.panel_render_caches.conversation_composers[&id].draft.clone();
+        for tick in 0..6 {
+            let events = match tick {
+                1 => vec![key_press(Key::Enter, Modifiers::NONE)],
+                2 => vec![key_release(Key::Enter, Modifiers::NONE)],
+                _ => vec![],
+            };
+            let output = frame(&ctx, &mut app, events);
+            let composer = &app.panel_render_caches.conversation_composers[&id];
+            let body = app.terminal_body_screen_rects[&id].expand(0.5);
+            let send = composer.last_send_button_screen_rect().expect("Send");
+            let stop = composer.last_stop_button_screen_rect().expect("Stop");
+            let count = composer.last_tray_count_screen_rect();
+            for control in [send, stop].into_iter().chain(count) {
+                assert!(
+                    body.contains_rect(control),
+                    "{width} {zoom} frame {tick}: {control:?} in {body:?}"
+                );
+            }
+            if width <= 320.0 {
+                assert!(count.is_some());
+            } else if height >= 480.0 {
+                assert!(count.is_none());
+                assert_eq!(composer.last_attachment_tile_screen_rects().len(), pictures);
+            }
+            if let Some(count) = count {
+                let model = composer.last_model_chip_screen_rect().expect("model chip");
+                assert!(
+                    model.right() <= count.left() && count.right() <= stop.left(),
+                    "{width} {zoom} frame {tick}: {model:?}, {count:?}, {stop:?}, {send:?} in {body:?}"
+                );
+            }
+            assert!(composer.last_field_screen_rect().expect("draft").bottom() < stop.top());
+            assert!(stop.right() < send.left());
+            if tick > 0 {
+                assert!(find_text_rect(&output, "Draft kept. Not queued. Retry when Send is enabled.").is_some());
+            }
+            assert_eq!(composer.draft, original);
+            assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0]);
+        }
+        let composer = &app.panel_render_caches.conversation_composers[&id];
+        if let Some(count) = composer.last_tray_count_screen_rect() {
+            let _ = super::click_at(&ctx, &mut app, count.center());
+            let composer = &app.panel_render_caches.conversation_composers[&id];
+            assert!(composer.tray_popup_open());
+            assert_eq!(composer.draft, original);
+            assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0]);
+        }
+    }
+}
+
+#[test]
+fn short_idle_panel_keeps_the_model_picker_available_next_to_ten_attachments() {
+    let (_temp, ctx, mut app) = app_with_flag(true);
+    app.sync.test_agent_catalogs = vec![super::model_picker::catalog_for(PanelKind::Claude)];
+    let (id, writes) = draft_with_pictures(&mut app, &ctx, IDLE_CLAUDE_TRANSCRIPT, [320.0, 220.0], 200, 10);
+    let composer = &app.panel_render_caches.conversation_composers[&id];
+    let chip = composer.last_model_chip_screen_rect().expect("model chip");
+    let count = composer.last_tray_count_screen_rect().expect("count");
+    let send = composer.last_send_button_screen_rect().expect("send");
+    assert!(chip.right() <= count.left() && count.right() <= send.left());
+    let original = composer.draft.clone();
+    let _ = super::click_at(&ctx, &mut app, chip.center());
+    let composer = &app.panel_render_caches.conversation_composers[&id];
+    assert!(composer.model_picker_open());
+    assert_eq!(composer.draft, original);
+    assert_eq!(super::take_writes(&writes), [] as [Vec<u8>; 0]);
+}

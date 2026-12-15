@@ -1688,6 +1688,31 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   text once below the draft. Edit the draft to clear the message.
   Press Enter. Check for the same message and no input at the receiver.
   Check the picture and text after switching to Terminal and back.
+
+  Check the controls in a short panel.
+
+  1. Set the panel size to 320 by 220 points.
+  2. Set **Text size** to **200 %**.
+  3. While the test receiver shows work in progress, type four lines.
+  4. Attach one picture.
+  5. Press Enter.
+
+     Result: The refusal appears above the buttons. **Send** and **Stop**
+     stay fully visible. Neither button covers the number of attachments.
+     The receiver gets no input.
+
+  6. If the refusal does not fit, scroll it to the end.
+  7. Click the number beside the paper clip.
+
+     Result: The picture appears. The receiver gets no input.
+
+  8. Press Escape to close the pictures.
+  9. In a new panel, repeat steps 1 to 8 at 50 % canvas zoom with ten pictures.
+  10. When the receiver is idle, click the model button.
+
+     Result: The model list opens if a catalog is available. The field
+     keeps the text and all ten pictures.
+
   In a separate run, start with the agent idle. Hold Send as
   the agent starts work and release it. Press the disabled arrow, hold
   it until the agent finishes and release it. The notice clears.
