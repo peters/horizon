@@ -6,7 +6,7 @@ use crate::model::{AgentKind, escape_untrusted_display_text};
 use crate::reader::agent_common::codex::{is_chromatic_color, locate_codex_composer_span};
 use crate::reader::agent_common::{AGENT_TOOL_VERBS, full_row_band_bg, split_verb_arg};
 use crate::reader::common::ActiveBlock;
-use crate::reader::input::{CellAttributes, ReaderLimits, TerminalLine, clamp_utf8};
+use crate::reader::input::{CellAttributes, ReaderLimits, TerminalColor, TerminalLine, clamp_utf8};
 use crate::reader::raw::RawStatus;
 use crate::reader::timing::is_duration_token;
 
@@ -58,7 +58,7 @@ impl LiveTail {
                 }
             }
         }
-        let tip = tip_start(terminal, lines, first + cut).filter(|&start| start > first);
+        let tip = tip_start(terminal, lines, first + cut, None).filter(|&start| start > first);
         if let Some(start) = tip {
             let rule = &lines[composer.box_start];
             let clipped = lines[start - 1].ends_with('…');
@@ -115,24 +115,54 @@ impl LiveTail {
 
 /// A tip is part of the activity row only at the proved end of a live
 /// panel. Plain examples elsewhere must keep both lines.
-fn tip_start(terminal: &[TerminalLine], lines: &[String], end: usize) -> Option<usize> {
+fn tip_start(terminal: &[TerminalLine], lines: &[String], end: usize, counter: Option<TerminalColor>) -> Option<usize> {
+    const PREFIX: &str = "  └ Tip: ";
+    const INDENT: &str = "    ";
+    let mut all_dim = true;
     let mut start = end.checked_sub(1)?;
     for _ in 0..3 {
         let row = &terminal[start];
         // A dim tool summary or a quotation can follow an example.
         let continuation = lines[start]
-            .strip_prefix("    ")
+            .strip_prefix(INDENT)
             .is_some_and(|text| text.starts_with(char::is_alphanumeric) || text.starts_with('/'));
-        if !continuation || row.has_links() || !is_all_dim(row) {
+        if !continuation || row.has_links() {
             break;
         }
+        all_dim &= is_all_dim(row);
         start = start.checked_sub(1)?;
     }
-    let body = lines[start].strip_prefix("  └ Tip: ")?;
+    let body = lines[start].strip_prefix(PREFIX)?;
     if body.trim().is_empty() || terminal[start].has_links() {
         return None;
     }
+    if !all_dim {
+        // Only a partial footer can supply this color. The whole tip must
+        // match, so an unrelated indented line cannot extend a plain tip.
+        let color = counter?;
+        let gap = start.checked_sub(2)?;
+        if !lines[gap].is_empty() || terminal[gap].has_links() || full_row_band_bg(&terminal[gap + 1]).is_some() {
+            return None;
+        }
+        for (i, row) in terminal[start..end].iter().enumerate() {
+            let prefix = if i == 0 { PREFIX } else { INDENT };
+            let text = row.text.trim_end_matches(' ');
+            if !text.starts_with(prefix)
+                || accent_color(row, prefix.len(), text.len())? != color
+                || full_row_band_bg(row).is_some()
+            {
+                return None;
+            }
+        }
+    }
     Some(start)
+}
+
+fn accent_color(row: &TerminalLine, start: usize, end: usize) -> Option<TerminalColor> {
+    row.runs
+        .iter()
+        .find(|r| r.start <= start && r.end >= end && is_chromatic_color(r.fg))
+        .map(|r| r.fg)
 }
 
 /// A redraw can stop after a dim tip or compaction detail, before the
@@ -145,7 +175,7 @@ fn activity_before_prompt(terminal: &[TerminalLine], lines: &[String], end: usiz
     }
     let blank = |row: &TerminalLine| row.text.trim_end_matches(' ').is_empty() && !row.has_links();
     let mut activity_end = end;
-    if tip_start(terminal, lines, end) == Some(last) {
+    if tip_start(terminal, lines, end, None) == Some(last) {
         activity_end = last;
         if blank(&terminal[last.checked_sub(1)?]) {
             activity_end -= 1;
@@ -215,14 +245,8 @@ fn partial_status_bar(terminal: &[TerminalLine], lines: &[String], end: usize) -
             return None;
         }
     }
-    let color = |idx: usize, pos: usize, len: usize| {
-        terminal[idx]
-            .runs
-            .iter()
-            .find(|r| r.start <= pos && r.end >= pos + len && is_chromatic_color(r.fg))
-            .map(|r| r.fg)
-    };
-    if color(left, indent, digits.len())? != color(last, 2, n)? {
+    let counter = accent_color(&terminal[left], indent, indent + digits.len())?;
+    if counter != accent_color(&terminal[last], 2, 2 + n)? {
         return None;
     }
     let mut prompt = left.checked_sub(1)?;
@@ -244,7 +268,7 @@ fn partial_status_bar(terminal: &[TerminalLine], lines: &[String], end: usize) -
     if terminal[above].has_links() {
         return None;
     }
-    let tip = tip_start(terminal, lines, above);
+    let tip = tip_start(terminal, lines, above, Some(counter));
     if labeled.is_none() && tip.is_none() {
         return None;
     }

@@ -2701,6 +2701,15 @@ cannot meet this rule. Keep a plain or wrapped tip visible without
 the field. An exact copy of the same text and style at that position
 can look like a live timer. Terminal keeps the original rows.
 
+During a partial redraw, the program can carry the counter color
+across a line break in its tip. Accept this alternative to dim
+continuation rows only with the known empty prompt and both counters.
+Require a blank row before the complete timer and another before the
+prompt. After `└ Tip: `, each row of text must use one continuous run
+of the counter color. Ignore the four spaces before each continuation.
+Keep the same limit of three continuations. A link, a background band
+or a change of color leaves the example visible.
+
 The older `Queued follow-up inputs` widget already stays out of the
 reply. Read the message previews from those rows only after the reader
 accepts a live timer. Require a blank row, the full heading, one or more
@@ -2871,6 +2880,10 @@ used percentage must total 100. If both labels are missing, also require
 the live tip. Two single digits in those positions can total 10 when a
 redraw changes only the last digits. A number or a prompt alone cannot
 hide text. Terminal retains all of these rows.
+Run `cargo test -p horizon-conversation --test terminal_activity wrapped_tip`.
+Check that a line break in the colored tip keeps both answers and one
+timer in the full and incremental readers. Change only the color of
+the continuation or the counter sum. Check that the tip stays visible.
 
 Run [toolbar menu section 6.4](../testing/procedures/toolbar-menu.md)
 on an isolated desktop. A held Escape closes the menu and the panel

@@ -682,6 +682,17 @@ that names the design.
      alignment and inactive prompt. Test 41 and 59, then 2 and 8.
      Check that the reply and timer stay in place. Change one color or
      remove the tip. The two numbers must now stay visible.
+
+     Replay `wrapped_tip_matches_the_partial_counters_and_keeps_both_answers`
+     at 120 columns and 42 rows. After two replies and a blank row,
+     print the full timer and a tip. Color the text after `└ Tip: `
+     blue and break the line before `    from the pier.` Keep the color
+     across the break. Leave a blank row before the empty prompt and
+     another after it. Print blue 11 after 36 spaces and blue 89 after
+     two spaces on the next row. Expect two replies and one timer.
+     Check the original rows in **Terminal**. Change 89 to 88, remove
+     the gap before the prompt or change only the continuation color.
+     Each change must keep the tip visible in **Conversation**.
   8. Put a tip below the dim compaction detail. Try with and without a
      blank line between them. Check for one status below the reply and
      no extra code block. Check a command result that starts with
