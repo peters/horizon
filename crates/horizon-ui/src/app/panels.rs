@@ -786,6 +786,8 @@ impl HorizonApp {
                                     let model_read_only = remote_sync_key
                                         .as_ref()
                                         .is_some_and(|(node_id, _)| self.sync.is_remote_model_read_only(node_id));
+                                    let offline_notice =
+                                        self.sync.offline_draft_notice(panel_id, remote_sync_key.as_ref());
                                     let (remote_sync_sub, remote_brief, sent_file_downloads) =
                                         self.sync.conversation_body_downloads_parts(panel_id);
                                     let started_with =
@@ -805,6 +807,7 @@ impl HorizonApp {
                                         model_in_use,
                                         model_change,
                                         model_read_only,
+                                        offline_notice,
                                         local_question_reader: is_local.then_some(conversation_worker),
                                         delayed_writes: &self.delayed_composer_writes,
                                         worker: conversation_worker,

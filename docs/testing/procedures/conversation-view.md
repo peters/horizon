@@ -1393,6 +1393,19 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   4. When the agent is ready, send the draft.
      Result: the second message gets its own paste and Enter. Repeat
      with two equal messages. Each explicit send after the wait works.
+  5. Pair an isolated away desktop with a test home. Use a test panel
+     that counts the text and Enter keys it receives. Type a short draft.
+     Attach a small picture and wait for the home to save it.
+     Result: the picture is ready. The program has no input.
+  6. Disconnect the test home. Wait for **Offline**. Press Enter.
+     Repeat with **Send** and with text alone.
+     Result: the field keeps the draft and any ready picture. The
+     message says the draft is not queued. The program has no input.
+  7. Reconnect the test home and wait for a new reply in the panel.
+     Result: the draft stays in place. The program still has no input.
+  8. Send the draft. Send the same text again when the panel is ready.
+     Result: the program receives the text twice and two Enter keys.
+     A picture attached to the first message goes with that message only.
 - **CV-32** Attach a PNG with the picker, drop a PDF on the panel and paste an
   image from the clipboard (repeat on a local panel and on an away mirror panel).
   Try an 11th file and a file above 20 MB. Result: each picture tile shows a

@@ -106,6 +106,8 @@ pub struct ComposerWidgetState {
     pub history: PromptHistory,
     /// Snapshot of this panel's delayed writes before the field handles input.
     pub(crate) submit_pending: bool,
+    /// Reason to keep a draft when the connection to this panel's home is down.
+    pub(crate) offline_notice: Option<&'static str>,
     /// Active inline refusal or validation error displayed by the widget, if any.
     submit_error: Option<ComposerInlineRefusal>,
     /// Panel state observed on the previous composer frame, used to clear
@@ -187,6 +189,7 @@ impl ComposerWidgetState {
             draft: ComposerDraft::new(),
             history: PromptHistory::new(),
             submit_pending: false,
+            offline_notice: None,
             submit_error: None,
             last_panel_state: None,
             last_model_change_pending: false,
@@ -917,6 +920,12 @@ fn show_with_editor(
 
 pub(super) fn commit_submit(state: &mut ComposerWidgetState, actions: &mut Vec<ComposerAction>) {
     // Refuse before moving attachments or putting a draft in prompt history.
+    if let Some(notice) = state.offline_notice {
+        if let Some(panel_state) = state.last_panel_state {
+            state.set_send_refusal(notice, panel_state);
+        }
+        return;
+    }
     if state.submit_pending || actions.iter().any(|a| matches!(a, ComposerAction::Submit { .. })) {
         if let Some(panel_state) = state.last_panel_state {
             state.set_send_refusal(ComposerError::SubmitInProgress.to_string(), panel_state);

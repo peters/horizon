@@ -899,6 +899,14 @@ until validated.
   pending Enter. The field keeps the second draft. The panel checks
   again at dispatch. This local guard makes no claim about delivery
   or concurrent input from another device.
+- **New sends from an away desktop (CONV-23).** Use the live subscriber
+  and the last board summary for this panel's own home. Text in a
+  terminal or a conversation cannot establish a connection. Check
+  before taking the draft and again before dispatch. A known outage
+  leaves the draft and ready files out of the input queue. A refusal
+  after paint cannot replace a newer draft. This check grants no
+  permission and cannot detect a silent network failure. Input already
+  accepted can still replay after a disconnect (SYNC-113).
 - **Draft while the agent works (CONV-28).** A press on the disabled
   arrow can explain the local draft. It cannot issue a send, add a
   pending item, or interrupt the agent. A later change in the reported

@@ -93,8 +93,8 @@ fn image(tmp: &tempfile::TempDir) -> (std::path::PathBuf, String) {
 #[test]
 fn sync_composer_send_on_a_mirror_never_writes_a_path_of_the_away_desktop() {
     let (tmp, mut app) = test_app();
-    app.sync.pub_sub.1 = Some(stub_subscriber(&tmp, SyncDeviceRole::Full));
-    let (panel, writes) = capturing_mirror(&mut app, "studio");
+    let _home = connect_home(&tmp, &mut app);
+    let (panel, writes) = capturing_mirror(&mut app, "home-dev");
     let (path, local) = image(&tmp);
     stage_tile(&mut app, panel, &path);
 
@@ -116,8 +116,8 @@ fn sync_composer_send_on_a_mirror_never_writes_a_path_of_the_away_desktop() {
 #[test]
 fn sync_composer_send_on_a_mirror_writes_the_path_that_the_home_saved() {
     let (tmp, mut app) = test_app();
-    app.sync.pub_sub.1 = Some(stub_subscriber(&tmp, SyncDeviceRole::Full));
-    let (panel, writes) = capturing_mirror(&mut app, "studio");
+    let _home = connect_home(&tmp, &mut app);
+    let (panel, writes) = capturing_mirror(&mut app, "home-dev");
     let (path, local) = image(&tmp);
     stage_tile(&mut app, panel, &path);
 
@@ -152,6 +152,44 @@ fn sync_composer_send_on_a_mirror_writes_the_path_that_the_home_saved() {
         .clear();
     app.sync_mirror_composer_tiles();
     assert_eq!(app.sync.file_uploads.composer.saved_count(), 0);
+}
+
+#[test]
+fn sync_composer_offline_dispatch_keeps_the_saved_tile_and_newer_text() {
+    let (tmp, mut app) = test_app();
+    app.sync.pub_sub.1 = Some(stub_subscriber(&tmp, SyncDeviceRole::Full));
+    let (panel, writes) = capturing_mirror(&mut app, "studio");
+    let (path, local) = image(&tmp);
+    stage_tile(&mut app, panel, &path);
+    let mut upload = job(&app, panel, &[("screenshot.png", 24)]);
+    upload.saved.push(HOME_PATH.into());
+    app.finish_composer_upload(upload, local.clone());
+    // The field saw a live home at paint. At dispatch, only the board still says it is online.
+    for edit in [false, true] {
+        let composer = app
+            .panel_render_caches
+            .conversation_composers
+            .get_mut(&panel)
+            .expect("composer");
+        composer.draft.set_text("Old text").expect("message");
+        let mut expected = composer.draft.clone();
+        let mut actions = Vec::new();
+        crate::conversation_composer::commit_submit(composer, &mut actions);
+        assert!(composer.draft.is_empty());
+        assert_eq!(actions.len(), 1);
+        if edit {
+            expected.set_text("Newer text").expect("edit");
+            composer.draft = expected.clone();
+        }
+        app.execute_composer_actions(&Context::default(), panel, actions, PanelAgentState::WaitingForInput);
+        app.sync_mirror_composer_tiles();
+        let composer = &app.panel_render_caches.conversation_composers[&panel];
+        assert_eq!(written(&writes), "");
+        assert!(!app.delayed_composer_writes.has_pending_for_panel(panel));
+        assert_eq!(composer.draft, expected);
+        assert_eq!(app.sync.file_uploads.composer.saved_count(), 1);
+        assert!(composer.submit_error().is_some_and(|s| s.contains("not queued")));
+    }
 }
 
 #[test]
@@ -231,13 +269,10 @@ fn sync_composer_tile_on_a_local_panel_starts_no_upload() {
     assert!(app.mirror_submit_with_home_paths(panel, &action).is_none());
 }
 
-#[test]
-fn sync_composer_tile_uploads_to_a_live_home_and_reports_its_refusal() {
-    let (tmp, mut app) = test_app();
-    let ctx = Context::default();
+fn connect_home(tmp: &tempfile::TempDir, app: &mut HorizonApp) -> SyncHomeService {
     let mut home_cfg = SyncHomeConfig::new(tmp.path().join("home"), "home-dev", "Home").with_port(0);
     (home_cfg.poll_interval, home_cfg.reconnect_min) = (Duration::from_millis(15), Duration::from_millis(40));
-    let mut home = SyncHomeService::start(home_cfg).expect("home");
+    let home = SyncHomeService::start(home_cfg).expect("home");
     let code = home.create_code(SyncDeviceRole::Full).expect("code");
     let mut cfg = SyncSubscriberConfig::new(
         &home.loopback_ws_url(),
@@ -255,6 +290,14 @@ fn sync_composer_tile_uploads_to_a_live_home_and_reports_its_refusal() {
         std::thread::sleep(Duration::from_millis(15));
     }
     app.sync.pub_sub.1 = Some(sub);
+    home
+}
+
+#[test]
+fn sync_composer_tile_uploads_to_a_live_home_and_reports_its_refusal() {
+    let (tmp, mut app) = test_app();
+    let ctx = Context::default();
+    let mut home = connect_home(&tmp, &mut app);
     let (panel, writes) = capturing_mirror(&mut app, "home-dev");
     let (path, local) = image(&tmp);
     stage_tile(&mut app, panel, &path);
