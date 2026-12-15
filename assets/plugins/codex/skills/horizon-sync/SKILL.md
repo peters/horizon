@@ -86,6 +86,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   As the panel grows, the text and the message field grow together up to
   54 em. At automatic text size this is 972 points. Code and tables can
   use up to 1,080 points. Use **Text size** to adjust the reading size.
+- **Copy a reply on the desktop.** To include a complete heading or
+  paragraph, drag to the space after its last character in the text column.
+  You can also start the drag there. Use the copy shortcut with the text
+  selected. A drag across a link keeps the link closed.
 - **Open a local page from a reply.** In a paragraph or heading, click
   the full address, for example `http://demo-hub:8846/#plan`. The updated
   home can show it beside the title. The address needs a single host name

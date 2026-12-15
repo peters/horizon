@@ -349,7 +349,9 @@ fn preshape_person_text_nodes(ui: &Ui, nodes: &[Node], layout: NodeLayoutCtx, ct
 }
 
 fn render_agent_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_, '_, '_>) {
-    ui.vertical(|ui| {
+    // A drag can start or end after the last glyph. Give the label the
+    // column width for selection while keeping its pre-shaped text.
+    ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
         ui.set_width(ctx.column_width);
         ui.spacing_mut().item_spacing = Vec2::new(0.0, ctx.metrics.node_gap);
         render_nodes(
