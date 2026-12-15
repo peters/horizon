@@ -90,8 +90,10 @@ workstation. The receiver examines the block again.
   A mirror must have the same current document in the same stream and
   no resync pending. Render previews as inert labels. Expanding the row
   changes only the local view. Never copy a preview into the draft.
-  The older list can have plain message rows. Require the exact edit
-  hint, both styled keys and the complete live group above the input box.
+  The follow-up list can have plain message rows. Require the full live
+  group above the input box. Only the exact edit hint with `shift+←`
+  or `⇧←` qualifies. Both the shortcut and the timer key must be bold
+  in a neutral color.
   Reject links and full background bands. Leave question controls and
   editing in their existing paths. A preview never sends a key.
 

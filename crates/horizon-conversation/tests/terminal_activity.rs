@@ -582,6 +582,43 @@ fn pending_previews_follow_edits_above_the_input_field() {
 }
 
 #[test]
+fn pending_previews_follow_both_edit_shortcuts_without_losing_repeats() {
+    let timer = "• Working \x1b[2m(4s • \x1b[0;1mesc\x1b[0;2m to interrupt)\x1b[0m";
+    let header = "\x1b[2m• \x1b[0mQueued follow-up inputs";
+    let head = format!("{PERSON}\n\n{ANSWER}\n\n{timer}\n\n");
+    let baseline = read(&format!("{head}{COMPOSER}"));
+    let mut previous = None;
+    let mut builder = IncrementalDocumentBuilder::new(AgentKind::Codex);
+    let messages = ["Blue pier", "Blue pier", "West harbour"];
+    for (count, revision) in [(1, 1), (2, 2), (3, 3), (0, 4)] {
+        let entries = messages[..count]
+            .iter()
+            .map(|s| format!("\x1b[2m  ↳ \x1b[3m{s}\x1b[0m"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for shortcut in ["⇧←", "shift+←"] {
+            let frame = if count == 0 {
+                format!("{head}{COMPOSER}")
+            } else {
+                let edit = format!("    \x1b[1m{shortcut}\x1b[0;2m edit last queued message\x1b[0m");
+                format!("{head}{header}\n{entries}\n{edit}\n{COMPOSER}")
+            };
+            let rows = frame.lines().chain(std::iter::repeat("")).take(42);
+            let input = TerminalLines::from_raw_lines_cols(0, 120, rows);
+            let doc = build(AgentKind::Codex, &input, previous.as_ref());
+            assert_eq!(doc.validate(), Ok(()));
+            assert_eq!(builder.build(&input), &doc);
+            assert_eq!(doc.queued_previews, messages[..count], "{shortcut}");
+            assert_eq!(doc.revision, revision);
+            assert_eq!(doc.blocks, baseline.blocks);
+            assert_eq!(doc.status, baseline.status);
+            assert!(doc.permission_prompt.is_none());
+            previous = Some(doc);
+        }
+    }
+}
+
+#[test]
 fn pending_previews_keep_editable_message_text_inert_and_bounded() {
     let line = format!(
         "  ↳ {}\n  ↳ Turn\u{202e}left\u{2028}now\n  ↳ Photo.png",
@@ -607,6 +644,12 @@ fn pending_previews_require_the_complete_edit_controls_and_live_input() {
     for other in [
         frame.replace(EDIT, "    shift+← edit last queued message"),
         frame.replace(EDIT, "    \x1b[1mshift+←\x1b[0m to answer"),
+        frame.replace(EDIT, "    ⇧← edit last queued message"),
+        frame.replace(EDIT, "    ⇧\x1b[1m←\x1b[0m edit last queued message"),
+        frame.replace("shift+←", "⇧+←"),
+        frame.replace(EDIT, "    \x1b[1;34m⇧←\x1b[0m edit last queued message"),
+        frame.replace(EDIT, "   \x1b[1m⇧←\x1b[0m edit last queued message"),
+        frame.replace(EDIT, "    \x1b[1m⇧←\x1b[0m to answer"),
         frame.replace(EDIT, ""),
         frame.replace(EDIT, "    \x1b[1;34mshift+←\x1b[0m edit last queued message"),
         frame.replace("edit last queued message", "edit last queued message later"),
