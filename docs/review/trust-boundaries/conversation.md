@@ -576,6 +576,8 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
   glyph of that link, and the application decides how to open the URL.
   The space after the text in a reply line can select the end of that line.
   A click in this space or a drag across a link must never open the link.
+  Keep the click area and the text inside the panel when the canvas moves.
+  Use the visible area in screen coordinates only to find the end of a drag.
 - **Visible local addresses.** In a reply paragraph or heading, the reader
   can show the destination of a local OSC 8 link after the label as plain
   text. The renderer can offer a click on the visible address. There is no

@@ -2,7 +2,7 @@
 
 use egui::scroll_area::{ScrollBarVisibility, ScrollSource};
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Align, Color32, Frame, Label, Layout, Margin, Rect, ScrollArea, Sense, Stroke, Ui, Vec2, WidgetText, pos2};
+use egui::{Align, Color32, Frame, Layout, Margin, Rect, ScrollArea, Sense, Stroke, Ui, Vec2, pos2};
 use horizon_conversation::{BlockId, CodeToken, TokenClass};
 
 use crate::theme;
@@ -12,10 +12,9 @@ use super::cache::{
     LayoutInputs, LayoutKeyParams, TAG_CODE_BODY, TAG_CODE_COPY, TAG_CODE_LANG, hash_code_content, hash_tagged_str,
     weight_style_bits,
 };
-use super::inline::GalleyPool;
+use super::inline::{GalleyPool, paint_selectable_galley_with_find_reveal};
 use super::style::{ConversationMetrics, muted_text};
 use super::{ConversationAction, exact_clicked, exact_hovered};
-use crate::mono_text::reinforce_thin_mono_glyphs;
 
 /// Render a fenced or indented code block with header, copy button, and horizontal scroll.
 #[allow(clippy::too_many_arguments)]
@@ -95,20 +94,12 @@ pub fn render_code_block(
                     .scroll_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded)
                     .scroll_source(ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL)
                     .show(ui, |ui| {
-                        super::find::paint_galley_with_find(
+                        let _ = paint_selectable_galley_with_find_reveal(
                             ui,
-                            &cached.galley,
+                            &cached,
                             horizon_core::FindRole::Code,
                             super::find::HorizontalReveal::Center,
                             find,
-                            |ui| {
-                                let response = ui.add(
-                                    Label::new(WidgetText::Galley(std::sync::Arc::clone(&cached.galley)))
-                                        .selectable(true),
-                                );
-                                let _ = reinforce_thin_mono_glyphs(ui, response.rect.min, &cached.galley, theme::FG());
-                                (response.rect, ())
-                            },
                         );
                     });
                 paint_horizontal_overflow_cue(
@@ -189,7 +180,8 @@ fn render_code_header(
                 },
             )
             .galley;
-        header_ui.label(WidgetText::Galley(lang_galley));
+        let selectable = header_ui.style().interaction.selectable_labels;
+        let _ = super::selection::paint_label(&mut header_ui, &lang_galley, selectable);
     }
     header_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         if copy_button(ui, indent, marker_width, metrics, pool) {

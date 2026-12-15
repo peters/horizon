@@ -2081,8 +2081,14 @@ The conversation view has a text field below the conversation.
   right of the text on that line. The cursor then goes to the end of that
   line. A plain click in the extra space beyond the label’s text area
   clears the selection. The label keeps the same text and line breaks.
-  Only a click on a character of a link can open it. See `CONV-20` and
-  `CV-26`.
+  Only a click on a character of a link can open it.
+- Keep the pointer, text and visible area in screen coordinates when a
+  drag crosses labels. The canvas can move or change scale. The local
+  bottom of the panel can then appear above the pointer, which can add
+  the next line to the selection. For labels away from the pointer,
+  give the selection code the visible area in screen coordinates.
+  Keep the original panel limits for clicks and for drawing text and
+  its selection. See `CONV-20` and `CV-26`.
 - Selected text owns the copy shortcut. While text is selected in the
   transcript or in the field, the copy shortcut copies that text and Horizon
   writes zero bytes to the agent. This rule applies when the field has
@@ -2734,6 +2740,12 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+Run `cargo test -p horizon-ui clipped_selection_tests` and
+[CV-26](../testing/procedures/conversation-view.md#63-drawing).
+At 200 % text size, copy a heading and one line in both directions.
+The next line must stay outside the selection at both panel heights.
+Only a click on a link character can send the target to the application.
 
 Run `cargo test -p horizon-conversation --test first_paragraph`.
 A prompt keeps a 65th column and its reply stops at column 64.

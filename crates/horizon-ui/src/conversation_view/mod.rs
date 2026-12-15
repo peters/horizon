@@ -33,6 +33,7 @@ mod premeasure;
 mod question;
 mod scroll_anim;
 mod scrollbar_estimate;
+mod selection;
 pub mod style;
 mod table;
 mod tool_run;
@@ -45,6 +46,8 @@ pub mod why_strip;
 mod anchor_tests;
 #[cfg(test)]
 mod chunk_key_tests;
+#[cfg(test)]
+mod clipped_selection_tests;
 #[cfg(test)]
 mod contract_tests;
 #[cfg(test)]

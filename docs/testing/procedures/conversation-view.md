@@ -1208,6 +1208,28 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   7. Click the space after the link.
      The click must clear the selection. The link must stay closed during the drag and after the click.
 
+  To check the last selected line after a scroll, use a test receiver
+  that counts input bytes. Use the heading `High tide`, a paragraph
+  that says `First stop.` and a list that starts with `Spring`.
+  Include enough text below the list to let you scroll.
+
+  1. Set the panel size to 900 × 760 points at normal canvas scale.
+  2. Set **Text size** to 200 %.
+  3. Scroll to the top with all three lines in view.
+  4. Drag from the start of the heading to the space after the period on the second line.
+  5. Copy the selection.
+  6. Repeat steps 4 and 5 in the opposite direction.
+     Both copies must contain `High tide` and `First stop.`.
+     Neither copy can contain `Spring`.
+  7. Repeat steps 3 to 6 at a panel height of 825 points.
+  8. Repeat with the end of the selection just before the period.
+     Both copies must now end with `stop`.
+  9. Repeat with a link after the period and the endpoint in the space after the link.
+     Both copies must end with the link text. The link must stay closed.
+  10. Repeat steps 3 to 6 with a code block in place of the list.
+      The language name and code must stay outside the selection.
+      The receiver must get zero input bytes from all copies.
+
   Click the empty composer field. Then, without a click in the transcript,
   drag across two paragraphs of an agent answer and press the copy shortcut
   (`Ctrl+C` on Linux, `Command+C` on macOS). Result: the clipboard has the
