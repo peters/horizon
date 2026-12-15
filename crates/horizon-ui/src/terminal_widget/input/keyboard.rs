@@ -14,6 +14,7 @@ use super::super::scroll_state::{
 };
 use super::super::{PendingTerminalPathPaste, TerminalKeyboardContext};
 use crate::app::shortcuts::shortcut_event_matches;
+use crate::clipboard_image::PasteDestination;
 use crate::input::{self, TerminalInputEvent};
 #[cfg(test)]
 use crate::primary_selection::PrimarySelection;
@@ -180,9 +181,11 @@ impl KeyboardDispatch<'_, '_> {
                     *self.keyboard.input_blocked_triggered = true;
                 } else {
                     self.terminal.reset_mirror_predictor();
+                    let ctx = self.ui.ctx();
+                    let destination = PasteDestination::Terminal(ctx.viewport_id());
                     self.keyboard
                         .clipboard_images
-                        .persist(self.ui.ctx(), self.panel_id, image.clone());
+                        .persist(ctx, self.panel_id, image.clone(), destination);
                 }
             }
             egui::Event::Copy => {

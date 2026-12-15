@@ -417,7 +417,13 @@ pub(super) fn show_composer_frame(
         }
 
         let mut insert_slash = false;
-        let row_props = build_action_row_props(state, props, panel_state, enabled, frame_messages.action_row_hint);
+        // A release can share the frame with a paste. The field collects the pixels after the row.
+        let receiving_image = was_focused
+            && props.active
+            && enabled
+            && ui.input(|input| input.events.iter().any(|e| matches!(e, egui::Event::PasteImage(_))));
+        let mut row_props = build_action_row_props(state, props, panel_state, enabled, frame_messages.action_row_hint);
+        row_props.can_submit &= !receiving_image;
         let row_result = show_action_row(ui, &row_props, &mut output.actions, &mut insert_slash);
         record_action_row_geometry(ui, state, &row_result, output);
 
@@ -443,7 +449,8 @@ pub(super) fn show_composer_frame(
                 || row_result.stop_pressed
                 || row_result.send_clicked
                 || row_result.send_pressed
-                || (props.send_click_blocked && pointer_in_rect(ui, row_result.primary_button_rect)));
+                || ((props.send_click_blocked || receiving_image)
+                    && pointer_in_rect(ui, row_result.primary_button_rect)));
         if keep_focus_on_action_button {
             ui.memory_mut(|mem| mem.request_focus(text_edit_id));
             lock_composer_focus(ui, text_edit_id);

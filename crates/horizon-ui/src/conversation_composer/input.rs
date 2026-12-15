@@ -2,6 +2,7 @@
 
 use std::any::TypeId;
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 use egui::{
     Color32, ColorImage, Event, EventFilter, Id, ImeEvent, Key, Modifiers, TextBuffer, TextEdit, Ui,
@@ -38,8 +39,51 @@ impl SubmitHold {
     }
 }
 
+const IMAGE_PASTE_TIMEOUT: Duration = Duration::from_secs(15);
+
+#[derive(Clone, Debug)]
+pub(super) struct PendingImage {
+    sequence: u64,
+    deadline: Instant,
+}
+
 impl ComposerWidgetState {
+    pub(crate) fn expect_image(&mut self, ctx: &egui::Context, sequence: u64) {
+        self.image_pastes.push(PendingImage {
+            sequence,
+            deadline: Instant::now() + IMAGE_PASTE_TIMEOUT,
+        });
+        ctx.request_repaint_after(IMAGE_PASTE_TIMEOUT);
+    }
+
+    pub(crate) fn expire_image_pastes_at(&mut self, now: Instant) {
+        let count = self.image_pastes.len();
+        self.image_pastes.retain(|paste| paste.deadline > now);
+        if count != self.image_pastes.len() {
+            self.received_native_paste = true;
+            self.set_submit_error("Image paste timed out. Check the draft before sending.");
+        }
+    }
+
+    pub(crate) fn expects_image(&mut self, sequence: u64) -> bool {
+        self.expire_image_pastes_at(Instant::now());
+        self.image_pastes.iter().any(|paste| paste.sequence == sequence)
+    }
+
+    pub(crate) fn finish_image_paste(&mut self, sequence: u64) -> bool {
+        if !self.expects_image(sequence) {
+            return false;
+        }
+        self.image_pastes.retain(|paste| paste.sequence != sequence);
+        self.received_native_paste = true;
+        true
+    }
+
     pub(crate) fn update_submit_hold(&mut self, offline: Option<&'static str>, pasting: bool) {
+        if !self.image_pastes.is_empty() {
+            self.expire_image_pastes_at(Instant::now());
+        }
+        let pasting = pasting || !self.image_pastes.is_empty();
         let hold = offline
             .map(|message| SubmitHold::Offline { message, pasting })
             .or(pasting.then_some(SubmitHold::Pasting));
@@ -457,7 +501,8 @@ pub(super) fn collect_clipboard_image_pastes(
     props: &super::ComposerProps<'_>,
     actions: &mut Vec<horizon_conversation::ComposerAction>,
 ) {
-    let mut remaining_slots = ComposerLimits::MAX_ATTACHMENTS.saturating_sub(state.draft.attachments.len());
+    let used = state.draft.attachments.len() + state.image_pastes.len();
+    let mut remaining_slots = ComposerLimits::MAX_ATTACHMENTS.saturating_sub(used);
 
     for image in take_pasted_images(ui.ctx()) {
         if remaining_slots > 0 {
@@ -466,7 +511,7 @@ pub(super) fn collect_clipboard_image_pastes(
         } else {
             state.set_submit_error(
                 ComposerError::TooManyAttachments {
-                    count: state.draft.attachments.len() + 1,
+                    count: used + 1,
                     max: ComposerLimits::MAX_ATTACHMENTS,
                 }
                 .to_string(),
@@ -480,7 +525,7 @@ pub(super) fn collect_clipboard_image_pastes(
         } else {
             state.set_submit_error(
                 ComposerError::TooManyAttachments {
-                    count: state.draft.attachments.len() + 1,
+                    count: used + 1,
                     max: ComposerLimits::MAX_ATTACHMENTS,
                 }
                 .to_string(),

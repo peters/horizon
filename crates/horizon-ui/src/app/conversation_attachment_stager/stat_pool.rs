@@ -77,7 +77,7 @@ impl Default for StatLimits {
 
 pub(super) struct StatRequest {
     pub(super) panel_id: PanelId,
-    pub(super) seq: u64,
+    pub(super) seq: super::AttachmentSequence,
     pub(super) path: PathBuf,
     pub(super) repaint_ctx: Context,
 }

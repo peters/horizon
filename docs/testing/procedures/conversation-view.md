@@ -1542,6 +1542,19 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Check two pending reads on one field. Cancelling one must leave
       the other active. Expire a read after 15 seconds. Its late reply
       must leave the field and receiver unchanged.
+  27. In the field, type `Bring a map` and paste a large test image.
+      Once the image writer starts, switch to **Terminal** before the
+      file is ready. Expect zero input at a passive receiver. Return
+      to **Conversation** and check for the text and one picture.
+      Repeat on a paired panel. Expect no transfer on the switch.
+  28. Repeat without switching views. Try Enter, then in a separate
+      run try Send, while the image saves. Check for zero bytes and
+      an intact draft after the picture appears. Send once more.
+      Expect one picture reference, the text and one Enter.
+  29. Run `cargo test --locked -p horizon-ui pasted_image::` for the
+      same checks with a delayed reply, a simultaneous button release,
+      two pictures that finish out of order, an independent panel,
+      a failed save and a late reply after a timeout.
 - **CV-31** Send one line, then three lines. Result: in the Terminal view, the
   agent got the one line, and then the three lines as one paste.
 

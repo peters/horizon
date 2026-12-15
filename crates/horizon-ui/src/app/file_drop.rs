@@ -5,6 +5,7 @@ use std::time::Instant;
 use egui::{Context, Pos2, Rect};
 use horizon_core::{PanelId, PanelKind, WorkspaceId};
 
+use crate::clipboard_image::PasteDestination;
 use crate::input;
 use crate::pasted_path_check::{PastedPathSubmission, PastedTextKind};
 
@@ -580,12 +581,22 @@ impl HorizonApp {
     /// gets the file first, because a local path names nothing on its host.
     pub(super) fn apply_clipboard_image_pastes(&mut self, ctx: &Context) {
         for paste in self.clipboard_images.take_finished() {
+            let viewport = match paste.destination {
+                PasteDestination::Draft(seq) => {
+                    if let Some(field) = self.panel_render_caches.conversation_composers.get_mut(&paste.panel) {
+                        self.composer_attachments
+                            .picture_written(ctx, field, paste.panel, seq, paste.path);
+                    }
+                    continue;
+                }
+                PasteDestination::Terminal(viewport) => viewport,
+            };
             let Some(path) = paste.path else { continue };
             if self.deliver_clipboard_image_to_conversation_composer(ctx, paste.panel, path.clone()) {
                 continue;
             }
             let files = [std::sync::Arc::new(ClipboardFile(path)) as egui::DroppedFileHandle];
-            self.deliver_files_to_terminal(paste.panel, &files, paste.viewport, false);
+            self.deliver_files_to_terminal(paste.panel, &files, viewport, false);
         }
     }
 

@@ -21,11 +21,19 @@ use crate::screenshot::PrivatePngStore;
 const STORED_IMAGES: usize = 64;
 const IMAGE_DIRECTORY: &str = "horizon-pasted-images-";
 
+/// A field that accepted pixels keeps the picture across view changes.
+/// A paste from the terminal retains its original viewport.
+#[derive(Clone, Copy)]
+pub(crate) enum PasteDestination {
+    Terminal(egui::ViewportId),
+    Draft(u64),
+}
+
 /// The result of one clipboard image paste, addressed to the panel that
 /// received it. `path` is `None` when the image could not be stored.
 pub(crate) struct PastedImage {
     pub(crate) panel: PanelId,
-    pub(crate) viewport: egui::ViewportId,
+    pub(crate) destination: PasteDestination,
     pub(crate) path: Option<PathBuf>,
 }
 
@@ -49,9 +57,14 @@ impl ClipboardImages {
     }
 
     /// Store `image` for `panel` on a worker thread and wake the UI to paste it.
-    pub(crate) fn persist(&self, ctx: &egui::Context, panel: PanelId, image: Arc<ColorImage>) {
+    pub(crate) fn persist(
+        &self,
+        ctx: &egui::Context,
+        panel: PanelId,
+        image: Arc<ColorImage>,
+        destination: PasteDestination,
+    ) {
         let index = self.next_index.fetch_add(1, Ordering::Relaxed);
-        let viewport = ctx.viewport_id();
         let files = self.files.clone();
         let sender = self.sender.clone();
         let repaint_ctx = ctx.clone();
@@ -64,7 +77,7 @@ impl ClipboardImages {
                 }
                 let _ = sender.send(PastedImage {
                     panel,
-                    viewport,
+                    destination,
                     path: result.ok(),
                 });
                 repaint_ctx.request_repaint();
@@ -73,7 +86,7 @@ impl ClipboardImages {
             tracing::warn!(%error, "cannot start the clipboard image writer");
             let _ = self.sender.send(PastedImage {
                 panel,
-                viewport,
+                destination,
                 path: None,
             });
             ctx.request_repaint();
@@ -89,7 +102,7 @@ impl ClipboardImages {
 
 #[cfg(test)]
 mod tests {
-    use super::{ClipboardImages, PastedImage};
+    use super::{ClipboardImages, PasteDestination, PastedImage};
     use egui::ColorImage;
     use horizon_core::PanelId;
 
@@ -117,12 +130,13 @@ mod tests {
     fn a_pasted_image_becomes_a_readable_png_for_its_panel() {
         let ctx = egui::Context::default();
         let images = ClipboardImages::new();
-        images.persist(&ctx, PanelId(7), image());
+        images.persist(&ctx, PanelId(7), image(), PasteDestination::Terminal(ctx.viewport_id()));
 
         let finished = wait_for_paste(&images);
         assert_eq!(finished.len(), 1);
         let paste = &finished[0];
         assert_eq!(paste.panel, PanelId(7));
+        assert!(matches!(paste.destination, PasteDestination::Terminal(id) if id == ctx.viewport_id()));
         let path = paste.path.as_ref().expect("stored image");
         assert_eq!(path.extension().and_then(std::ffi::OsStr::to_str), Some("png"));
         let decoder = png::Decoder::new(std::io::BufReader::new(
@@ -139,7 +153,7 @@ mod tests {
         let ctx = egui::Context::default();
         let images = ClipboardImages::new();
         for _ in 0..3 {
-            images.persist(&ctx, PanelId(1), image());
+            images.persist(&ctx, PanelId(1), image(), PasteDestination::Terminal(ctx.viewport_id()));
         }
         let finished = wait_for_pastes(&images, 3);
         for paste in &finished {
@@ -153,10 +167,16 @@ mod tests {
         let ctx = egui::Context::default();
         let images = ClipboardImages::new();
         let oversized = ColorImage::filled([8_294_401, 1], egui::Color32::RED);
-        images.persist(&ctx, PanelId(1), std::sync::Arc::new(oversized));
+        images.persist(
+            &ctx,
+            PanelId(1),
+            std::sync::Arc::new(oversized),
+            PasteDestination::Draft(7),
+        );
 
         let finished = wait_for_paste(&images);
         assert_eq!(finished.len(), 1);
         assert!(finished[0].path.is_none());
+        assert!(matches!(finished[0].destination, PasteDestination::Draft(7)));
     }
 }
