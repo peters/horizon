@@ -98,9 +98,12 @@ impl PaintRig {
     }
 
     fn deliver_ready(&self, wire_id: u64, size: [u32; 2]) {
+        self.deliver_png(wire_id, size, make_png(16, 8, [10, 100, 200, 255]));
+    }
+
+    fn deliver_png(&self, wire_id: u64, size: [u32; 2], png: Vec<u8>) {
         let before = self.wakes.load(Ordering::Acquire);
-        self.client
-            .deliver_ready(wire_id, size, make_png(16, 8, [10, 100, 200, 255]));
+        self.client.deliver_ready(wire_id, size, png);
         wait_for_wake_count(&self.wakes, before + 2);
     }
 
@@ -128,6 +131,42 @@ fn assert_same_height(heights: &[f32], when: &str) {
         heights.iter().all(|h| (h - first).abs() < 0.01),
         "{when}: the box height must not change: {heights:?}"
     );
+}
+
+pub(super) fn check_unstamped_delivery(delay: Duration) {
+    let worker = DecodeWorker::spawn();
+    for (name, stamp) in [("zero_stamp.png", None), ("oob_stamp.png", Some([10_000, 10_000]))] {
+        let embed = picture_embed(name, stamp);
+        let mut rig = PaintRig::new(&worker, &embed, 5);
+        let initial = rig.visible_frame(&embed);
+        assert_eq!(rig.client.request_count(), 1, "{name}: initial request");
+        assert_eq!(rig.cache.known_size(&embed.asset), None, "{name}");
+
+        // A large decode exercises the remote shrink policy. Its cost must not set the arrival time.
+        let wire_id = rig.in_flight().expect("first request");
+        rig.advance(delay);
+        rig.deliver_png(wire_id, [2_000, 1_000], make_png(1_600, 800, [40, 120, 220, 255]));
+        let uploaded = rig.visible_frame(&embed);
+        assert!(rig.cache.has_uploaded_texture(&embed.asset), "{name}");
+        assert_eq!(rig.cache.known_size(&embed.asset), Some([2_000, 1_000]));
+        assert_eq!(rig.client.request_count(), 1, "{name}: after upload");
+        for _ in 0..3 {
+            rig.advance(Duration::from_millis(16));
+            assert_same_height(&[uploaded, rig.visible_frame(&embed)], name);
+            assert_eq!(rig.client.request_count(), 1, "{name}: steady state");
+        }
+        rig.hidden_frame();
+        let returned = rig.visible_frame(&embed);
+        assert!((returned - initial).abs() > 1.0, "{name}: use the known size on return");
+        assert_eq!(painted_box(rig.painted(&embed)), Some([2_000, 1_000]));
+        let expected = if delay < Duration::from_millis(120) {
+            returned
+        } else {
+            initial
+        };
+        assert_same_height(&[uploaded, expected], name);
+        assert_eq!(rig.client.request_count(), 1, "{name}: back in view");
+    }
 }
 
 /// Review round 4: an unstamped picture gets `Busy`, the wait ends, the retry is in flight.
