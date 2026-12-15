@@ -300,59 +300,12 @@ fn paint_embeds_frame(
 
 #[test]
 fn unstamped_embed_sends_exactly_one_wire_request_and_never_jumps_after_size_known() {
-    for (name, width, height) in [("zero_stamp.png", 0, 0), ("oob_stamp.png", 10_000, 10_000)] {
-        let embed = Embed {
-            kind: EmbedKind::Image,
-            asset: AssetRef::new(name),
-            width,
-            height,
-            fallback: String::new(),
-        };
-        let doc = doc_with_embeds(1, vec![embed.clone()]);
-        let client = FakePictureClient::new(4);
-        let worker = DecodeWorker::spawn();
-        let (mut cache, _doc_map, _content_states, wakes) =
-            make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc, 5, 64 * 1024 * 1024);
-        let ctx = egui::Context::default();
-        let metrics = crate::conversation_view::metrics_for_test(1.0, ResolvedTheme::Dark);
+    paint_states::check_unstamped_delivery(Duration::from_millis(119));
+}
 
-        // Frame 1: reserves default placeholder height and sends ONE wire request.
-        let h1 = paint_embeds_frame(&ctx, &mut cache, &metrics, std::slice::from_ref(&embed), 1, 600.0)[0];
-        assert_eq!(client.request_count(), 1, "{name}: initial frame must send 1 request");
-        assert_eq!(cache.known_size(&embed.asset), None, "{name}: unstamped starts unknown");
-
-        // Deliver a large image (2000x1000 original, 1600x800 encoded) so shrink hysteresis
-        // would have fired if non-budget shrinks were allowed on remote backends.
-        let png = make_png(1_600, 800, [40, 120, 220, 255]);
-        let wire_id = client.in_flight_ids()[0];
-        let before_wakes = wakes.load(Ordering::Acquire);
-        client.deliver_ready(wire_id, [2_000, 1_000], png);
-        wait_for_wake_count(&wakes, before_wakes + 2);
-
-        // Frame 2: accepts Decoded in the Probing phase, updates height once, uploads texture.
-        let h2 = paint_embeds_frame(&ctx, &mut cache, &metrics, std::slice::from_ref(&embed), 1, 600.0)[0];
-        assert!(cache.has_uploaded_texture(&embed.asset), "{name}: uploaded on frame 2");
-        assert_eq!(cache.known_size(&embed.asset), Some([2_000, 1_000]));
-        assert!(
-            (h2 - h1).abs() > 1.0,
-            "{name}: height should transition once from default placeholder ({h1}) to aspect box ({h2})"
-        );
-        assert_eq!(
-            client.request_count(),
-            1,
-            "{name}: must not send a second wire request after upload"
-        );
-
-        // Frames 3..=5: steady state must never jump layout or send another wire request.
-        for _ in 0..3 {
-            let h_steady = paint_embeds_frame(&ctx, &mut cache, &metrics, std::slice::from_ref(&embed), 1, 600.0)[0];
-            assert!(
-                (h_steady - h2).abs() < 0.01,
-                "{name}: layout jumped after first size was known ({h2} -> {h_steady})"
-            );
-            assert_eq!(client.request_count(), 1, "{name}: steady state must keep 1 request");
-        }
-    }
+#[test]
+fn late_unstamped_embed_keeps_the_visible_box_with_one_wire_request() {
+    paint_states::check_unstamped_delivery(Duration::from_millis(120));
 }
 
 #[test]

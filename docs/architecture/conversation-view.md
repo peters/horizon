@@ -2401,8 +2401,9 @@ sizes a picture from its original pixel dimensions (`original_width` x
   (`[-96, +260]` pt bounded shift). A row that keeps the standard box takes the
   box of its size only when no part of the row is on the screen, where the
   scroll anchor holds the visible lines in position (`CONV-61`), or when the
-  panel opens again. Thus no line below a visible picture row moves when the
-  state of the row changes. One total pure function (`visual_for` in
+  panel opens again. Tests of the first size use the cache clock so the time
+  spent encoding and decoding the picture cannot decide which box the reader
+  sees. One total pure function (`visual_for` in
   `image_cache/entry.rs`, with no wildcard arm) decides the painted visual for
   every `(entry state, gate phase, dimensions, motion)` combination, and gate
   scheduling derives from it. `AntiFlashDelay` is returned only while the gate
@@ -3207,12 +3208,17 @@ prompt (`approval_notice_fits_the_space_between_tabs_and_tools`).
 A change to the crate, the renderer or the capability must keep each
 requirement that has the status Pass.
 
-Picture rows have this invariant: no line below a visible picture row moves
+Once the picture box is reserved, no line below the visible row moves
 when the state of the row changes (loading, failed, arrived, retried). The
 test
 `conversation_view::picture_placeholder_tests::reserved_box::line_below_visible_picture_does_not_move_through_loading_failed_retried_and_arrived`
 proves it for a picture that failed and then arrived after a retry, and
 `CV-40` proves it in the real window.
+
+Run `cargo nextest run -p horizon-ui -- unstamped_embed` with missing and
+out-of-range dimensions. At 119 ms the first size changes the box once. At
+120 ms the box stays the same until the picture leaves the screen. Both
+cases use the known size on return and send only one picture request.
 
 Find in a wide table has this invariant: the whole current match is in the
 visible part of the table after Find goes to it, and a match that is in view
