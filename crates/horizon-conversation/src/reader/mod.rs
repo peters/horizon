@@ -96,6 +96,19 @@ pub(crate) fn read_with_stability_with_min_width(
         if held > 0 {
             doc.blocks.drain(..held);
         }
+
+        // A result at the cut belongs above the next command. Let a wider
+        // page supply its header instead of creating an extra unnamed call.
+        if let [first, next, ..] = doc.blocks.as_slice()
+            && matches!(first.content, RawBlockContent::Result { .. })
+            && matches!(next.content, RawBlockContent::Tool { .. })
+            && first.id
+                == input
+                    .base_line
+                    .saturating_add(input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES) as u64)
+        {
+            doc.blocks.remove(0);
+        }
     }
     (doc, stability)
 }

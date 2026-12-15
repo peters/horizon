@@ -139,9 +139,12 @@ workstation. The receiver examines the block again.
   earlier rows were omitted. A logical line number alone proves no such
   cut. The worker marks the copies after it releases the lock and reads
   zero extra cells. A changed start invalidates incremental reuse even when
-  all row hashes match. Before conversion, hold back only leading
-  `PreMarker` blocks at a known cut. Untrusted text cannot become a
-  continued reply merely because an earlier build displayed it as code.
+  all row hashes match. Before conversion, hold back leading
+  `PreMarker` blocks at a known cut. If the first row at that cut is a
+  result and the next block is a command, wait for the earlier page to
+  supply its header. Keep the same result at a true start.
+  Untrusted text cannot become a continued reply merely because an
+  earlier build displayed it as code.
   The builder must have seen a reply marker and matching lines of the same
   stream. Prompt bands, explicit later blocks and true starts retain their
   usual rules. A gap, a clear or a limit can prevent recovery. The terminal
@@ -1402,7 +1405,10 @@ or from tool output.
   through `PagedDocument::enforce_window` around the caller keep-range (at most
   `MAX_LOADED_HISTORY_PAGES` older pages, provisional default `16`). The live
   tail is never released, and the top of the 24,000-line scrollback stays
-  reachable page by page.
+  reachable page by page. The worker keeps at most one command start
+  per source line in each parsed history page. It sends only starts in
+  the loaded ranges to the publisher. They follow the same page window
+  and reset as the document. They give no access to the terminal or files.
 - **Away-device sync bytes unchanged.** `ConversationSource::current()` stays
   the live tail document only. `ConversationPublisher` reads the tail pipeline
   directly, so an away device receives the exact same wire bytes whether or not

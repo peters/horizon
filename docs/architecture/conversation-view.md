@@ -149,8 +149,11 @@ the next word with the same column rules as the previous line.
    (`CONV-126`). The worker knows when the copied rows had earlier physical
    rows. The reader also knows when its own limit or a page cut removed
    lines. In these cases, keep unmarked leading rows in **Terminal** until
-   the start of their block is known. A later marker proves only its own
-   block. Keep its original line number. A prompt band (`CONV-121`) and a
+   the start of their block is known. The first row can be a result
+   that comes before the next command. At a known cut, keep that result
+   in **Terminal** until the earlier page supplies the command.
+   A later marker proves only its own block. Keep its original line
+   number. A prompt band (`CONV-121`) and a
    continued reply (`CONV-100`) still identify their blocks. The reader
    looks at zero extra cells. Without evidence of a cut, it keeps ordinary
    text at the beginning even when a restart changed the line numbers.

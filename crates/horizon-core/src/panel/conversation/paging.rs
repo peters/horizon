@@ -170,6 +170,7 @@ pub enum PageRequestStatus {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PagingStatusSnapshot {
     pub(crate) loaded_ranges: Vec<LineRange>,
+    pub(crate) tool_lines: Arc<[u64]>,
     pub(crate) loaded_start_hrows: Vec<u64>,
     pub(crate) older_end_hrows: Vec<u64>,
     pub(crate) older_page_count: usize,
@@ -368,6 +369,11 @@ impl SourcePagingState {
     #[must_use]
     pub(super) fn loaded_page_ranges(&self) -> &[LineRange] {
         self.current_status().map_or(&[], |s| s.loaded_ranges.as_slice())
+    }
+
+    #[must_use]
+    pub(super) fn loaded_tool_lines(&self) -> &[u64] {
+        self.current_status().map_or(&[], |s| s.tool_lines.as_ref())
     }
 
     #[must_use]

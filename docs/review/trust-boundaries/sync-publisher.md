@@ -1088,7 +1088,11 @@ loop.
 - **Bounds on `before_line`.** A `before_line` above the first block line of
   the published live tail, or above the end of the line space, gets
   `Unavailable`. A page holds only blocks that start below `before_line`. The
-  publisher does not return live tail blocks as an older page.
+  publisher does not return live tail blocks as an older page. If the
+  last block groups commands across this line, the publisher cuts the
+  group at the first command on or after the line. It uses only the
+  worker's command lines for that history snapshot. Text from a device
+  cannot select a command. This step adds no blocks or file positions.
 - **A page joins `before_line`.** A page starts at the start of the loaded
   range that holds the line directly below `before_line`. Thus no line is
   absent between the page and `before_line`. The history source can have a gap

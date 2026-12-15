@@ -489,6 +489,11 @@ impl ConversationSource {
         self.paging.loaded_page_ranges()
     }
 
+    /// Command starts from the same worker snapshot as the loaded history.
+    pub(crate) fn loaded_tool_lines(&self) -> &[u64] {
+        self.paging.loaded_tool_lines()
+    }
+
     /// Exact grid rows read under the terminal lock during the latest tail
     /// snapshot update.
     #[must_use]

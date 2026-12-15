@@ -2,11 +2,14 @@
 
 mod sent;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use horizon_conversation::{AgentKind, CONVERSATION_HISTORY_PAGE_LINES, ConversationDocument, changed_blocks};
+use horizon_conversation::{
+    AgentKind, Block, BlockBody, CONVERSATION_HISTORY_PAGE_LINES, ConversationDocument, changed_blocks,
+};
 use horizon_sync_protocol::{
     CONVERSATION_HISTORY_MAX_ROWS, ConversationDelta, ConversationFull, ConversationHistoryOutcome,
     ConversationHistoryRequest, EnvelopePayload, conversation_delta_from_diff, conversation_full_chunks_from_document,
@@ -448,6 +451,34 @@ enum LoadedPage {
     Unsendable,
 }
 
+/// A reparse can group the first command already on the away device with
+/// earlier commands. Only the last run can straddle the requested line.
+/// Keep its first call (which can also be a result without its header) and
+/// use the worker's command starts for the rest. Never compare call text.
+fn calls_before<'a>(blocks: &'a [Block], tool_lines: &[u64], before: u64) -> Cow<'a, [Block]> {
+    let Some((last, prefix)) = blocks.split_last() else {
+        return Cow::Borrowed(blocks);
+    };
+    let BlockBody::ToolRun(calls) = &last.body else {
+        return Cow::Borrowed(blocks);
+    };
+    let after_start = tool_lines.partition_point(|&line| line <= last.id.line());
+    let Some(next) = tool_lines[after_start..].get(..calls.len().saturating_sub(1)) else {
+        return Cow::Borrowed(blocks);
+    };
+    let keep = 1 + next.partition_point(|&line| line < before);
+    if keep >= calls.len() {
+        return Cow::Borrowed(blocks);
+    }
+    let mut page = Vec::with_capacity(blocks.len());
+    page.extend_from_slice(prefix);
+    page.push(Block {
+        id: last.id,
+        body: BlockBody::ToolRun(calls[..keep].to_vec()),
+    });
+    Cow::Owned(page)
+}
+
 /// Cut one page out of the loaded history: the blocks strictly below `req.before_line`, from
 /// the start of the loaded range that holds the line directly below it. The caller checked that
 /// `before_line` is inside the line space and not above the published live tail.
@@ -521,6 +552,7 @@ fn slice_loaded_page(
     )
     .unwrap_or(CONVERSATION_HISTORY_MAX_ROWS);
 
+    let slice = calls_before(slice, source.loaded_tool_lines(), req.before_line);
     match conversation_history_page_chunks_from_blocks(
         node_id,
         panel_id,
@@ -528,13 +560,13 @@ fn slice_loaded_page(
         req.request_id,
         req.stream_epoch,
         req.before_line,
-        slice,
+        &slice,
         has_more_above,
         unloaded_above,
         page_rows,
     ) {
         Ok(chunks) => {
-            sent.record(req.subscriber_id, req.before_line, slice, &doc);
+            sent.record(req.subscriber_id, req.before_line, &slice, &doc);
             LoadedPage::Ready(
                 chunks
                     .into_iter()

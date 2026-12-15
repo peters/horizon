@@ -4,12 +4,13 @@
 use std::collections::HashSet;
 
 use crate::model::{AgentKind, AssetRef, Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, Node};
-use crate::reader::{ReaderLimits, ReaderStability, TerminalLine, TerminalLines};
+use crate::reader::{
+    RawBlockContent, RawDocument, ReaderLimits, ReaderStability, TerminalLine, TerminalLines, read_with_stability,
+    read_with_stability_for_older_page,
+};
 
 use super::{CONVERSATION_CLEARED_LABEL, LineRange, MAX_HISTORY_PAGE_LINES, PageWindowEntry};
-use crate::document::{
-    SentFilesByBlock, build_older_page_with_stability_and_sent_files, build_with_stability_and_sent_files,
-};
+use crate::document::{SentFilesByBlock, build_from_raw_with_kind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PageRole {
@@ -29,6 +30,7 @@ pub struct HistoryPage {
     pub(crate) clear_divider_line: Option<u64>,
     pub(crate) stability: ReaderStability,
     pub(crate) sent_files_by_block: SentFilesByBlock,
+    tool_lines: Vec<u64>,
 }
 
 impl HistoryPage {
@@ -78,6 +80,15 @@ impl HistoryPage {
     #[must_use]
     pub fn blocks(&self) -> &[Block] {
         &self.doc.blocks
+    }
+
+    /// Absolute command header lines in this page, excluding any trimmed rows.
+    /// The shared document groups calls and keeps only each group's first line.
+    pub fn tool_lines(&self) -> impl Iterator<Item = u64> + '_ {
+        self.tool_lines
+            .iter()
+            .copied()
+            .filter(|&line| self.range.contains_line(line))
     }
 
     /// Underlying parsed [`ConversationDocument`] for this page.
@@ -199,6 +210,13 @@ pub fn first_turn_boundary_line(doc: &ConversationDocument) -> Option<u64> {
         .map(|block| block.id.line())
 }
 
+fn tool_lines(raw: &RawDocument) -> Vec<u64> {
+    raw.blocks
+        .iter()
+        .filter_map(|block| matches!(block.content, RawBlockContent::Tool { .. }).then_some(block.id))
+        .collect()
+}
+
 /// Parse the live tail slice `tail_lines` into a [`HistoryPage`] carrying its
 /// [`ReaderStability`] metadata.
 #[must_use]
@@ -206,7 +224,8 @@ pub fn parse_tail_history_page(kind: AgentKind, tail_lines: &TerminalLines) -> H
     let slice_start = tail_lines.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
     let window_base = tail_lines.base_line.saturating_add(slice_start as u64);
     let window_end = tail_lines.base_line.saturating_add(tail_lines.lines.len() as u64);
-    let (doc, stability, sent_files_by_block) = build_with_stability_and_sent_files(kind, tail_lines, None);
+    let (raw, stability) = read_with_stability(kind, tail_lines);
+    let (doc, sent_files_by_block) = build_from_raw_with_kind(kind, &raw, None);
     let clear_divider_line = find_clear_divider_line(&doc.blocks);
     let embed_count = count_doc_embeds(&doc);
     HistoryPage {
@@ -218,6 +237,7 @@ pub fn parse_tail_history_page(kind: AgentKind, tail_lines: &TerminalLines) -> H
         clear_divider_line,
         stability,
         sent_files_by_block,
+        tool_lines: tool_lines(&raw),
     }
 }
 
@@ -256,8 +276,8 @@ pub fn parse_older_history_page(
         base_line: page_base,
         lines: combined_lines,
     };
-    let (mut doc, stability, mut sent_files_by_block) =
-        build_older_page_with_stability_and_sent_files(kind, &input, trailing_sentinel.is_some());
+    let (raw, stability) = read_with_stability_for_older_page(kind, &input, trailing_sentinel.is_some());
+    let (mut doc, mut sent_files_by_block) = build_from_raw_with_kind(kind, &raw, None);
 
     let sentinel_matched_person = trailing_sentinel.is_some()
         && doc
@@ -298,6 +318,7 @@ pub fn parse_older_history_page(
         clear_divider_line,
         stability,
         sent_files_by_block,
+        tool_lines: tool_lines(&raw),
     }
 }
 
