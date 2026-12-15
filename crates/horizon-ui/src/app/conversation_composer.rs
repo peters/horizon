@@ -34,8 +34,30 @@ use super::panels::conversation_body::{
     current_conversation_doc, current_conversation_input, live_panel_agent_state_from_board,
     queued_questions_are_current,
 };
+use super::sync::{PanelKey, SyncController};
 
 const QUEUED: PanelAgentState = PanelAgentState::QuestionOpen(QuestionCardForm::Queued);
+
+const OFFLINE_DRAFT_NOTICE: &str = "Draft not queued. Send it when connected.";
+
+impl SyncController {
+    pub(in crate::app) fn offline_draft_notice(
+        &self,
+        panel_id: PanelId,
+        key: Option<&PanelKey>,
+    ) -> Option<&'static str> {
+        let offline = match key {
+            Some((node, _)) => !self.home_node_reachable(node),
+            None => self.is_mirror_panel(panel_id),
+        };
+        offline.then_some(OFFLINE_DRAFT_NOTICE)
+    }
+
+    fn composer_submit_offline(&self, panel_id: PanelId) -> bool {
+        self.offline_draft_notice(panel_id, self.remote_panel_key(panel_id).as_ref())
+            .is_some()
+    }
+}
 
 /// Lightweight in-app file picker modal opened by the composer's `+` button.
 pub(in crate::app) struct ComposerFilePicker {
@@ -344,6 +366,11 @@ impl HorizonApp {
         } else {
             None
         };
+        // The link can drop after the field handles Enter but before we start the paste.
+        if submit && self.sync.composer_submit_offline(panel_id) {
+            self.handle_refused_composer_action(panel_id, action, agent_state, submitted_draft, OFFLINE_DRAFT_NOTICE);
+            return;
+        }
         // A second paste or opening a form could change what the pending Enter submits.
         let pending = submit && self.delayed_composer_writes.has_pending_for_panel(panel_id);
         let uses_queue = matches!(action, ComposerAction::OpenQueuedQuestions) || (agent_state == QUEUED && submit);
@@ -354,7 +381,7 @@ impl HorizonApp {
                 } else {
                     ComposerError::SubmitStateChanged
                 };
-                self.handle_refused_composer_action(panel_id, action, agent_state, submitted_draft, &err);
+                self.handle_refused_composer_action(panel_id, action, agent_state, submitted_draft, err);
             }
             return;
         }
@@ -364,7 +391,7 @@ impl HorizonApp {
             None => None,
             Some(Ok(home_action)) => Some(home_action),
             Some(Err(err)) => {
-                self.handle_refused_composer_action(panel_id, action, agent_state, submitted_draft, &err);
+                self.handle_refused_composer_action(panel_id, action, agent_state, submitted_draft, err);
                 return;
             }
         };
@@ -395,7 +422,7 @@ impl HorizonApp {
                 );
             }
             ComposerWriteOutcome::Refused(err) => {
-                self.handle_refused_composer_action(panel_id, action, agent_state, submitted_draft, &err);
+                self.handle_refused_composer_action(panel_id, action, agent_state, submitted_draft, err);
             }
             ComposerWriteOutcome::NoWrite => {}
         }
@@ -591,7 +618,7 @@ impl HorizonApp {
         action: &ComposerAction,
         agent_state: PanelAgentState,
         submitted_draft: Option<horizon_conversation::ComposerDraft>,
-        err: &ComposerError,
+        err: impl std::fmt::Display,
     ) {
         if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
             if let Some(draft) = submitted_draft {

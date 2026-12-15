@@ -2178,6 +2178,15 @@ A view change does not add a send. Each panel keeps its own deadline.
 This check ends when the scheduled key leaves the list. It does not
 confirm delivery, and it does not reserve the terminal for one device.
 
+On an away desktop, the field checks the connection and the online
+state of the home that owns the panel before it takes a draft. The
+panel checks again before it starts a send. When either check fails,
+the field keeps the text and ready files. **Offline · Not queued**
+appears where space permits. Reconnect and send the draft explicitly.
+A later loss of connection can still affect delivery. Terminal input
+and input already accepted for delivery keep their
+[replay rules](device-sync.md#4-terminal-grid-export).
+
 #### Composer PTY write table
 
 One total function (`plan_composer_action_with_prompt`, with

@@ -98,6 +98,7 @@ pub(super) struct ConversationBodyContext<'a> {
     pub(super) model_in_use: Option<AgentModelInUse>,
     pub(super) model_change: Option<ModelChangeState>,
     pub(super) model_read_only: bool,
+    pub(super) offline_notice: Option<&'static str>,
     pub(super) local_question_reader: Option<&'a ConversationWorker>,
     pub(super) delayed_writes: &'a horizon_core::DelayedTerminalWrites,
     pub(super) worker: &'a ConversationWorker,
@@ -188,6 +189,11 @@ pub(super) fn show_panel_body_contents(
 }
 
 impl ConversationBodyContext<'_> {
+    fn refresh_submit_state(&mut self, panel_id: PanelId) {
+        self.composer.offline_notice = self.offline_notice;
+        self.composer.submit_pending = self.delayed_writes.has_pending_for_panel(panel_id);
+    }
+
     fn prepare_reply_bar(&mut self, ui: &egui::Ui, panel_id: PanelId, body: &mut PanelBodyContext<'_>) -> bool {
         if self.remote_sync.is_none() {
             return false;
@@ -217,7 +223,7 @@ fn show_conversation_or_fallback_body(
     mut body_context: PanelBodyContext<'_>,
 ) -> bool {
     let pointer_interactive = interactive && !body_context.pointer_blocked;
-    conv.composer.submit_pending = conv.delayed_writes.has_pending_for_panel(panel.id);
+    conv.refresh_submit_state(panel.id);
     let reply_in_bar = conv.prepare_reply_bar(ui, panel.id, &mut body_context);
     let outcome = show_conversation_body(
         ui,
@@ -627,6 +633,8 @@ impl HorizonApp {
                                     let model_read_only = remote_sync_key
                                         .as_ref()
                                         .is_some_and(|(node_id, _)| self.sync.is_remote_model_read_only(node_id));
+                                    let offline_notice =
+                                        self.sync.offline_draft_notice(panel_id, remote_sync_key.as_ref());
                                     let (remote_sync_sub, remote_brief, sent_file_downloads) =
                                         self.sync.conversation_body_downloads_parts(panel_id);
                                     let started_with =
@@ -656,6 +664,7 @@ impl HorizonApp {
                                         model_in_use,
                                         model_change,
                                         model_read_only,
+                                        offline_notice,
                                         local_question_reader: is_local.then_some(&self.conversation_worker),
                                         delayed_writes: &self.delayed_composer_writes,
                                         worker: &self.conversation_worker,

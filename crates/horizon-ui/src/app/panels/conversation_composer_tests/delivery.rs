@@ -142,6 +142,76 @@ fn send_button_keeps_the_next_message_and_image_out_of_the_previous_paste() {
 }
 
 #[test]
+fn sync_composer_waits_for_its_own_home_through_enter_and_a_held_click() {
+    let mut pair = super::background_shell::synced_away_claude_panel();
+    let (ctx, app, id) = (&pair.away_ctx, &mut pair.away_app, pair.away_panel_id);
+    app.board.focus(id);
+    let _ = frame(ctx, app, Vec::new());
+    let _ = frame(ctx, app, vec![Event::Text("East".into())]);
+    let (node, _) = app.sync.remote_panel_key(id).expect("mirror");
+    let sub = app.sync.subscriber().expect("connected");
+    let before = app.sync.test_input_record_count();
+    let live = sub.board_summary().expect("summary");
+    let mut offline = live.clone();
+    let home = offline.nodes.iter_mut().find(|n| n.node_id == node).expect("target");
+    let mut other = home.clone();
+    other.node_id = "another-home".into();
+    home.online = false;
+    offline.nodes.push(other);
+    app.sync.set_cached_summary_for_test(offline);
+    assert!(app.sync.home_node_reachable("another-home"));
+    assert!(!app.sync.home_node_reachable(&node));
+
+    // Draw without pulling a new summary from the live subscriber.
+    let draw = |app: &mut super::HorizonApp, events| {
+        let mut input = super::raw_input(super::VIEWPORT, None);
+        input.events = events;
+        let mut out = ctx.run_ui(input, |ui| {
+            let events = ui.input(|i| i.events.clone());
+            app.terminal_keyboard_events = app.terminal_events_for_viewport(ui.ctx(), &events);
+            app.render_panels(ui.ctx());
+        });
+        out.textures_delta.clear();
+        out
+    };
+    let out = draw(app, Vec::new());
+    assert!(find_text_rect(&out, "Offline · Not queued").is_some());
+    assert!(find_text_rect(&out, "Enter sends").is_none());
+    let _ = draw(app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    let _ = draw(app, vec![key_release(Key::Enter, Modifiers::NONE)]);
+    let composer = &app.panel_render_caches.conversation_composers[&id];
+    assert!(composer.submit_error().is_some_and(|s| s.contains("not queued")));
+    assert_eq!(composer.draft.text, "East");
+    assert_eq!(composer.history.len(), 0);
+
+    let pos = composer.last_send_button_screen_rect().expect("Send").center();
+    let press = |pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let _ = draw(app, vec![Event::PointerMoved(pos)]);
+    let _ = draw(app, vec![press(true)]);
+    app.sync.set_cached_summary_for_test(live);
+    assert!(app.sync.home_node_reachable(&node));
+    let _ = draw(app, Vec::new());
+    let _ = draw(app, vec![press(false)]);
+    assert_eq!(app.sync.test_input_record_count(), before);
+    assert!(!app.delayed_composer_writes.has_pending_for_panel(id));
+    assert_eq!(app.panel_render_caches.conversation_composers[&id].draft.text, "East");
+
+    // Only a new click on the same button can submit the saved text.
+    let _ = draw(app, vec![press(true)]);
+    let _ = draw(app, vec![press(false)]);
+    assert!(app.delayed_composer_writes.has_pending_for_panel(id));
+    app.poll_delayed_composer_writes_at(ctx, pair.t0 + PROMPT_SUBMIT_ENTER_DELAY);
+    assert_eq!(app.sync.test_input_record_count(), before + 2);
+    assert_eq!(app.panel_render_caches.conversation_composers[&id].history.len(), 1);
+    assert!(app.panel_render_caches.conversation_composers[&id].draft.is_empty());
+}
+
+#[test]
 fn mirrored_panel_keeps_the_second_draft_until_an_explicit_retry() {
     let mut pair = super::background_shell::synced_away_claude_panel();
     let (ctx, app, id) = (&pair.away_ctx, &mut pair.away_app, pair.away_panel_id);

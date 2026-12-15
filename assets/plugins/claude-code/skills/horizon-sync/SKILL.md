@@ -203,6 +203,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   and files in the field. **Draft · Not queued** appears where it fits.
   Press the arrow or Enter for an explanation. When the agent finishes,
   send the draft yourself. Switching views leaves the draft in place.
+- **Offline draft on an away desktop.** **Offline · Not queued** means
+  the draft and any ready files stay in the field. Reconnect and send
+  the draft yourself. If the connection failed after a send, check
+  the terminal before you repeat the message.
 - **Two quick sends.** If the previous Enter is pending in the same
   composer, **Draft kept** means the second message and its files
   are still in the field. A view change does not send them. When
