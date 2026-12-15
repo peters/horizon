@@ -21,7 +21,10 @@ fn short_tail(blank_rows: usize) -> AwayMirrorFixture {
 }
 
 fn load_short_page() -> AwayMirrorFixture {
-    let mut fx = short_tail(908);
+    load_prefix(short_tail(908))
+}
+
+fn load_prefix(mut fx: AwayMirrorFixture) -> AwayMirrorFixture {
     let tail = snapshot(&fx);
     assert!(tail.has_more_above && tail.history_document.is_none());
     drive_input_to_top(
@@ -58,6 +61,104 @@ fn assert_loaded_prefix(fx: &mut AwayMirrorFixture, tail: &RemoteConversationSna
     assert!(stable.history_document.is_some());
     assert_eq!(stable.history_generation, loaded.history_generation);
     assert!(view(fx).is_following_tail() && view(fx).last_jump_to_live_rect().is_none());
+}
+
+fn group_position(fx: &mut AwayMirrorFixture, label: &str) -> egui::Pos2 {
+    let output = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+    let text = super::text_shapes(&output)
+        .into_iter()
+        .find(|row| row.galley.text().contains(label))
+        .unwrap_or_else(|| panic!("missing {label}"));
+    let rect = egui::Rect::from_min_size(text.pos, text.galley.size());
+    assert!(
+        view(fx).last_scroll_rect().contains_rect(rect),
+        "{label} is fully visible"
+    );
+    rect.center()
+}
+
+fn click_group(fx: &mut AwayMirrorFixture, pos: egui::Pos2) {
+    for pressed in [true, false] {
+        let button = Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let _ = step_panels_only(
+            &fx.ctx,
+            &mut fx.app,
+            &mut fx.clock,
+            vec![Event::PointerMoved(pos), button],
+        );
+    }
+    let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, vec![Event::PointerGone]);
+}
+
+fn load_aisles(replies: usize) -> AwayMirrorFixture {
+    use std::fmt::Write as _;
+
+    // Keep the entire group on one older page. Only the final answer is in the live tail.
+    let mut replay = String::from("\r\n❯ Check the warehouse inventory.\r\n\r\n");
+    for n in 0..replies {
+        write!(replay, "● Ordinary reply {n}.\r\n\r\n").expect("write fixture");
+    }
+    for i in 1..=24 {
+        write!(replay, "● Bash(check-aisle-{i:02})\r\n  ⎿  Aisle {i:02} is clear.\r\n").expect("write fixture");
+    }
+    replay.push_str(&"\r\n".repeat(908));
+    replay.push_str("\r\n● Sorted.\r\n");
+    load_prefix(setup_away_with_replay(replay.into_bytes()))
+}
+
+#[test]
+fn sync_away_opening_a_group_near_the_lower_edge_keeps_the_first_command_in_view() {
+    let mut fx = load_aisles(4);
+    let summary = group_position(&mut fx, "24 tool calls");
+    assert!(summary.y > view(&fx).last_scroll_rect().center().y);
+    click_group(&mut fx, summary);
+    let open = group_position(&mut fx, "24 tool calls");
+    assert!(open.y < summary.y);
+    group_position(&mut fx, "check-aisle-01");
+    group_position(&mut fx, "Aisle 01 is clear.");
+    ctrl_end(&mut fx);
+    assert_returns_to_tail(&mut fx);
+}
+
+#[test]
+fn sync_away_a_group_that_still_fits_keeps_following() {
+    let mut fx = load_short_page();
+    let summary = group_position(&mut fx, "1 tool call");
+    click_group(&mut fx, summary);
+    group_position(&mut fx, "show-stock");
+    assert_steady_zero_repaints(&fx.ctx, &mut fx.app, &mut fx.clock, "short open group");
+    assert!(view(&fx).is_following_tail() && view(&fx).last_jump_to_live_rect().is_none());
+}
+
+#[test]
+fn sync_away_opening_a_group_on_a_fitting_page_keeps_its_first_command() {
+    let mut fx = load_aisles(0);
+    let before = snapshot(&fx);
+    let summary = group_position(&mut fx, "24 tool calls");
+    click_group(&mut fx, summary);
+
+    let opened = snapshot(&fx);
+    assert_eq!(opened.history_generation, before.history_generation);
+    assert!(opened.history_document.is_some() && !opened.loading_older);
+    assert!(!view(&fx).is_following_tail());
+    group_position(&mut fx, "check-aisle-01");
+    group_position(&mut fx, "Aisle 01 is clear.");
+    assert_steady_zero_repaints(&fx.ctx, &mut fx.app, &mut fx.clock, "open group");
+    let open = group_position(&mut fx, "24 tool calls");
+    assert!((open.y - summary.y).abs() <= 0.5);
+    assert!(view(&fx).last_jump_to_live_rect().is_some());
+
+    click_group(&mut fx, open);
+    assert_steady_zero_repaints(&fx.ctx, &mut fx.app, &mut fx.clock, "closed group");
+    assert_eq!(snapshot(&fx).history_generation, before.history_generation);
+    assert!(view(&fx).is_following_tail());
+    ctrl_end(&mut fx);
+    assert_returns_to_tail(&mut fx);
 }
 
 fn assert_returns_to_tail(fx: &mut AwayMirrorFixture) {

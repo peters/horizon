@@ -924,6 +924,20 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: The panel shows the last reply again.
   10. Repeat the first four steps on a local panel. The page stays in
       view with **Start of conversation** at the top.
+  11. Repeat steps 1 to 4 with 24 tool calls in one group.
+      Number the commands from 01 to 24.
+  12. On the away desktop, select **24 tool calls** once.
+      Result: The header stays in place. Command 01 and its result stay in view.
+      The panel shows **Jump to live**. The loading row stays out of view.
+  13. Scroll through the commands. Scroll back to the header and close the group.
+      Result: The request and reply stay in view. **Jump to live** goes away.
+  14. Open the group again. Select **Jump to live**.
+      Result: The view returns to the last reply.
+  15. Use nine short replies before the 24 calls. Omit the blank rows.
+      Adjust the panel height to put the closed group near the bottom.
+  16. Open the group.
+      Result: The header moves up. The view shows command 01 and its result.
+      None of these actions sends input to the test program.
 - **CV-74** Open a Conversation panel and check view widths 476, 700, 740, 936
   and 1,816 points in dark and light themes. Result: the body text size is 15,
   16, 17, 18 and 18 points. The text column is 431, 640, 680, 720 and 972

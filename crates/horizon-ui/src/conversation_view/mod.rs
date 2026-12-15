@@ -734,14 +734,6 @@ impl ConversationView {
         );
         embed_painter.end_frame();
 
-        if options.pointer_interactive {
-            self.apply_pointer_tool_run_toggles(
-                &actions,
-                doc,
-                options.expand_tool_runs_by_default,
-                metrics.scroll_pad_top,
-            );
-        }
         self.virtual_list.flush_offsets(metrics.block_gap);
         let user_scroll_delta = pass_out.actual_scroll_y - pass_out.painted_y;
         self.virtual_list.finish_scroll_frame(ScrollFrameFinish {
@@ -774,6 +766,24 @@ impl ConversationView {
             options,
             &metrics,
         );
+        // Paging describes the frame we painted. Arm the new reading position only
+        // after the collapsed layout has finished deciding whether it fits.
+        let output = self.build_view_output(
+            actions,
+            pass_out.visible_block_count,
+            &metrics,
+            viewport_height,
+            outline_has_focus,
+            jumping_to_latest,
+        );
+        if options.pointer_interactive {
+            self.apply_pointer_tool_run_toggles(
+                &output.actions,
+                doc,
+                options.expand_tool_runs_by_default,
+                metrics.scroll_pad_top,
+            );
+        }
         if needs_same_frame_discard && pass_index == 0 {
             ui.ctx().request_discard("conversation scroll anchor");
         } else if self.virtual_list.has_pending_scroll() {
@@ -791,14 +801,7 @@ impl ConversationView {
         #[cfg(not(test))]
         let _ = (pass_out.first_column_rect, chrome);
 
-        self.build_view_output(
-            actions,
-            pass_out.visible_block_count,
-            &metrics,
-            viewport_height,
-            outline_has_focus,
-            jumping_to_latest,
-        )
+        output
     }
 
     fn apply_pointer_tool_run_toggles(
@@ -820,6 +823,9 @@ impl ConversationView {
                         self.find_open_tool_run = None;
                     }
                     self.toggle_tool_run_choice(*block_id, doc);
+                }
+                if *expanded {
+                    self.virtual_list.hold_opened_group(*block_id, scroll_pad_top);
                 }
                 self.virtual_list.invalidate_block_height(*block_id, scroll_pad_top);
             }

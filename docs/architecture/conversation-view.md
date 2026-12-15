@@ -2387,8 +2387,10 @@ sizes a picture from its original pixel dimensions (`original_width` x
 ### 8. Tool calls stay closed
 
 The desktop shows one row per tool block, `N tool calls`. A click opens the
-list. The status line tells what the agent does now. A setting shows each
-tool call as a row.
+list. At the live end, the view keeps the first command in sight.
+If the group is low in the panel, the view moves its header up to make room.
+The view follows the latest reply again when the list fits or you return to live.
+The status line tells what the agent does now. A setting shows each tool call as a row.
 
 If the reader drops a command from a full block, its output can appear
 under the previous command. Keep up to 256 calls in each block. Finish
