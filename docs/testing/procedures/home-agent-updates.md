@@ -35,8 +35,10 @@ an older program.
 ## 4. Equipment and preconditions
 
 - A Linux home and a macOS home that you can open in a shell.
-- At least one of `claude`, `codex` and `agy` installed on each home. On macOS,
-  one agent installed as a Homebrew cask, if possible.
+- At least one of `claude`, `codex`, `agy` and `pi` installed on each home. On
+  macOS, one agent installed as a Homebrew cask, if possible.
+- For AU-5: a Linux home with a managed Pi install
+  (`~/.pi/agent/install/current-version` exists) and Node.js.
 - At least one running agent panel on each home.
 
 ## 5. Setup
@@ -109,6 +111,50 @@ an older program.
 
    Result: the count is `0` for that agent.
 
+### 6.5 AU-5 — Pi and its Node.js
+
+1. Run the script once with no `node` on `PATH` and no
+   `pi-node/current` folder:
+
+   ```sh
+   env -i HOME="$(mktemp -d)" PATH="$(dirname "$(command -v pi)"):/usr/bin:/bin" \
+     HORIZON_UPDATE_AGENTS=pi XDG_STATE_HOME="$(mktemp -d)" horizon-update-agents
+   ```
+
+   Result: the output has the line `pi skipped: no node on PATH or in
+   pi-node/current`, and the exit status is `0`.
+
+2. Do the steps in "Node.js for Pi" of the skill, then run
+   `systemctl --user start horizon-update-agents.service`.
+
+   Result: the journal shows `pi (pi update --all --no-approve) ok`.
+
+3. Start a stand-in Pi process: a copy of `/bin/sh` with the name `pi` and a
+   test install folder. Use a folder of your own, not `~/.pi`:
+
+   ```sh
+   d=$(mktemp -d); mkdir -p "$d/bin" "$d/install"
+   cp "$(readlink -f /bin/sh)" "$d/bin/pi"
+   echo 1.0.0 >"$d/install/current-version"
+   touch -d '-1 hour' "$d/install/current-version"
+   PI_MANAGED_INSTALL_ROOT="$d/install" "$d/bin/pi" -c 'sleep 300; :' &
+   HORIZON_UPDATE_AGENTS=pi XDG_STATE_HOME="$d" horizon-update-agents --status
+   ```
+
+   Result: the stand-in counts as running, and the count `on an older
+   program` does not include it.
+
+4. Run `touch -d '+60 sec' "$d/install/current-version"`, then run the
+   `--status` command again.
+
+   Result: the count `on an older program` is one more than in step 3.
+   Stop the stand-in with `kill %1`.
+
+5. Find a Pi panel that started after the last `pi update`.
+
+   Result: `horizon-update-agents --status` does not count its process as
+   `on an older program`.
+
 ## 7. Pass criteria
 
 - AU-1, AU-2 and AU-3 pass on the applicable platform.
@@ -116,6 +162,9 @@ an older program.
 - AU-4 counts each process whose executable shows as `(deleted)`, and each
   process of a native agent whose executable differs from the current file.
   It does not count a process of a script install that runs the current file.
+- AU-5 skips Pi without `node` and does not fail. It counts a managed Pi
+  process only when `install/current-version` changed after the process
+  started.
 
 ## 8. Cleanup
 

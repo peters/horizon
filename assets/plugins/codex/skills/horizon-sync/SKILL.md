@@ -341,7 +341,7 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
 | Change an unlock partner of an encrypted cloud home, back it up, or test a restore | Follow steps 5, 9 and 10 of [move-home](references/move-home.md) |
 | Make sure that the person can get back to a cloud home after the loss of a laptop, a phone or the rescue computer (keys, sign-ins, paper copy, recovery contact) | Follow [Recovery of access](#recovery-of-access) below |
 | Test that a cloud home comes back after a restart, a lost disk, a bad update or a lost device, or prepare a planned absence | Follow [Recovery testing](#recovery-testing) below |
-| Update the coding agent programs (Claude Code, Codex, Agy) of a home each night, or find agent panels that run an older program | Follow [Keep the agent programs up to date](#keep-the-agent-programs-up-to-date) below |
+| Update the coding agent programs (Claude Code, Codex, Agy, Pi) of a home each night, or find agent panels that run an older program | Follow [Keep the agent programs up to date](#keep-the-agent-programs-up-to-date) below |
 
 ## Set up an existing machine as a home
 
@@ -869,9 +869,15 @@ Ask the person first if the home is a computer that they also use as a desktop.
 The update script does these steps:
 
 - It runs the update command of each installed agent: `claude update`,
-  `codex update` and `agy update`. When the agent is a Homebrew cask (its file
-  is under `Caskroom`), it runs `brew upgrade --cask <cask>`. An agent that is
-  not installed is skipped. Set `HORIZON_UPDATE_AGENTS` to change the list.
+  `codex update`, `agy update` and `pi update --all --no-approve`. For Pi,
+  `--all` also updates the installed Pi extensions, and `--no-approve` does
+  not trust the project files of the folder where the script runs. When the
+  agent is a Homebrew cask (its file is under `Caskroom`), it runs
+  `brew upgrade --cask <cask>`. An agent that is not installed is skipped. Set
+  `HORIZON_UPDATE_AGENTS` to change the list.
+- Pi is a Node.js program. When the script finds no `node`, it skips Pi with
+  the message `pi skipped: no node` and does not fail. See
+  [Node.js for Pi](#nodejs-for-pi).
 - It writes the version before and after each update to its output (the
   journal on Linux, the log file on macOS).
 - It counts the agent processes that still run an older program and writes
@@ -884,6 +890,14 @@ The update script does these steps:
   npm install that runs `node`, or when a launch path no longer names a
   file, only `(deleted)` counts, so the script can count too few processes
   but not too many.
+- A Pi process runs `node` and has the name `pi`. A managed Pi install keeps
+  each release in its own folder under `~/.pi/agent/install/releases`, so no
+  file shows as `(deleted)`. A Pi process is on an older release when
+  `install/current-version` changed more than one second after the process
+  started. The script finds the install folder in the
+  `PI_MANAGED_INSTALL_ROOT` variable of the process, which the Pi launcher
+  sets. An update of the Pi extensions alone does not count. On macOS a Pi
+  process can show as `node`, and then the script does not count it.
 - It does not restart the home or an agent. A running agent keeps its old
   program until its panel restarts.
 
@@ -896,13 +910,13 @@ mkdir -p "$HOME/.local/bin"
 cat > "$HOME/.local/bin/horizon-update-agents" <<'SCRIPT'
 #!/usr/bin/env bash
 # Updates the coding agent programs of a Horizon home (Claude Code, Codex,
-# Agy) and reports the agent processes that still run an older program.
+# Agy, Pi) and reports the agent processes that still run an older program.
 #   horizon-update-agents            # updates, then reports
 #   horizon-update-agents --status   # reports only, changes nothing
 # It never restarts the home or an agent.
 set -uo pipefail
 
-AGENTS=${HORIZON_UPDATE_AGENTS:-"claude codex agy"}
+AGENTS=${HORIZON_UPDATE_AGENTS:-"claude codex agy pi"}
 STATE=${XDG_STATE_HOME:-$HOME/.local/state}/horizon-agent-updates
 mode=update
 case "${1:-}" in
@@ -930,6 +944,8 @@ version() {  # the --version line, or the resolved file when that does not answe
 }
 update_command() {  # $1 = agent; a Homebrew cask updates through brew
   local resolved cask
+  # Pi updates itself and its installed extensions with one command.
+  [ "$1" = pi ] && { echo "pi update --all --no-approve"; return; }
   resolved=$(readlink -f "$(command -v "$1")")
   case "$resolved" in
     */Caskroom/*)
@@ -937,6 +953,12 @@ update_command() {  # $1 = agent; a Homebrew cask updates through brew
       echo "brew upgrade --cask $cask" ;;
     *) echo "$1 update" ;;
   esac
+}
+no_node() {  # $1 = agent; Pi runs on node, from PATH or the folder of its launcher
+  [ "$1" = pi ] || return 1
+  command -v node >/dev/null && return 1
+  [ -x "${XDG_DATA_HOME:-$HOME/.local/share}/pi-node/current/bin/node" ] && return 1
+  return 0
 }
 executable_of() {  # $1 = pid
   if [ -e "/proc/$1/exe" ]; then readlink "/proc/$1/exe"
@@ -947,6 +969,10 @@ failed=0
 if [ "$mode" = update ]; then
   for agent in $AGENTS; do
     command -v "$agent" >/dev/null || continue
+    if no_node "$agent"; then
+      printf '%s %s skipped: no node on PATH or in pi-node/current\n' "$(now)" "$agent"
+      continue
+    fi
     before=$(version "$agent")
     command=$(update_command "$agent")
     # shellcheck disable=SC2086  # the command is two or four plain words
@@ -975,6 +1001,38 @@ launch_file() {  # $1 = pid, $2 = the current file of the agent command
   return 0
 }
 
+# The seconds since a process started, from the [[dd-]hh:]mm:ss of ps.
+elapsed() {  # $1 = pid
+  local etime days=0 h=0 m s
+  etime=$(ps -o etime= -p "$1" 2>/dev/null | tr -d ' ')
+  [ -n "$etime" ] || return 1
+  case "$etime" in *-*) days=${etime%%-*}; etime=${etime#*-} ;; esac
+  case "$etime" in
+    *:*:*) IFS=: read -r h m s <<<"$etime" ;;
+    *) IFS=: read -r m s <<<"$etime" ;;
+  esac
+  echo $(( ((10#$days * 24 + 10#$h) * 60 + 10#$m) * 60 + 10#$s ))
+}
+
+# A managed Pi install keeps each release in its own folder and writes the
+# active one to install/current-version, so an old release is never
+# "(deleted)". A Pi process is on an older release when that file changed
+# more than one second after the process started. The install folder is in
+# PI_MANAGED_INSTALL_ROOT, which the Pi launcher sets; without /proc it is
+# the folder of the launcher ($2 = <agent folder>/bin/pi).
+pi_release_changed() {  # $1 = pid, $2 = the current file of the pi command
+  local root="" changed age
+  if [ -r "/proc/$1/environ" ]; then
+    root=$(tr '\0' '\n' <"/proc/$1/environ" | sed -n 's/^PI_MANAGED_INSTALL_ROOT=//p' | head -n1)
+  elif [ ! -d /proc ]; then
+    root=${2%/bin/pi}/install
+  fi
+  case "$root" in /*) ;; *) return 1 ;; esac
+  changed=$(date -r "$root/current-version" +%s 2>/dev/null) || return 1
+  age=$(elapsed "$1") || return 1
+  [ "$changed" -gt $(( $(date +%s) - age + 1 )) ]
+}
+
 # An agent process is stale when the kernel shows its executable as
 # "(deleted)" (the file was replaced in place), or, for a native agent, when
 # its executable is not the file that its launch name resolves to now (a new
@@ -990,6 +1048,9 @@ for agent in $AGENTS; do
     exe=$(executable_of "$pid") || continue
     [ -n "$exe" ] || continue
     total=$((total + 1))
+    if [ "$agent" = pi ] && pi_release_changed "$pid" "$current"; then
+      stale=$((stale + 1)); continue
+    fi
     launch=$(launch_file "$pid" "$current")
     case "$exe" in
       *" (deleted)") stale=$((stale + 1)) ;;
@@ -1044,6 +1105,27 @@ systemctl --user enable --now horizon-update-agents.timer
 Add each directory that holds an agent command to `PATH` in the service, if
 it is not in the list. The timer needs linger, as `horizon-home.service` does
 (step 3 of the setup).
+
+### Node.js for Pi
+
+The Pi launcher (`~/.pi/agent/bin/pi`) starts a Node.js program, and
+`pi update` runs `npm`. The service `PATH` has no version manager such as
+`nvm`, so the update cannot find `node` there. The launcher puts
+`${XDG_DATA_HOME:-~/.local/share}/pi-node/current/bin` first on `PATH` when
+that folder holds `node`. If Pi installed its own Node.js, that folder is
+already there. If `node` comes from another folder, link that Node.js
+installation once, and only if the link does not exist:
+
+```sh
+node_root=$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")
+pi_node=${XDG_DATA_HOME:-$HOME/.local/share}/pi-node
+[ -e "$pi_node/current" ] || { mkdir -p "$pi_node" && ln -s "$node_root" "$pi_node/current"; }
+"$pi_node/current/bin/node" --version
+```
+
+The link names one Node.js version. If you remove that version (for example
+with `nvm uninstall`), the script writes `pi skipped: no node` until you link
+another version.
 
 ### Run it each night on macOS
 

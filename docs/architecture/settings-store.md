@@ -131,7 +131,13 @@ restarts a local agent panel whose agent program was updated on disk. Each
 minute, a worker thread reads `/proc` for the agent process under each agent
 panel. A process is on an older program when the kernel shows its executable as
 `(deleted)`, or when its launch name now resolves to another native program. A
-launch name that resolves to a script counts only as `(deleted)`. Horizon
+launch name that resolves to a script counts only as `(deleted)`. A managed
+Pi install keeps each release in its own folder, so a Pi process is also on an
+older program when the `current-version` file in the folder of its
+`PI_MANAGED_INSTALL_ROOT` variable changed more than one second after the
+process started. Only the process of a Pi panel gets this check, because child
+programs inherit the variable (see
+[the agent update ADR](agent-updates.md)). Horizon
 restarts the panel through the normal panel restart, which resumes the same
 conversation, when the agent has been idle or done for two minutes, the panel
 is not focused, and no planned restart of the home waits. A panel restarts
