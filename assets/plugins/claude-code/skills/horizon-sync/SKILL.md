@@ -211,6 +211,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   composer, **Draft kept** means the second message and its files
   are still in the field. A view change does not send them. When
   the agent is ready, send the draft yourself.
+- **Final Enter canceled.** The agent was working when the final
+  Enter was due. Check **Terminal** before you try again. The text can already
+  be there. The composer keeps any new draft and its files. It does
+  not send the message again on its own.
 - **Pending messages.** Only a current home, relay and reader can carry
   the pending list together. An older relay can drop the list while still
   sending the rest of the conversation. The list is read-only. The absence

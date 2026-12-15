@@ -1863,9 +1863,14 @@ The conversation view has a text field below the conversation.
   disabled arrow or Enter explains how to send later. A press on the
   disabled arrow cannot arm a send on release. An interruption in the
   active button's press also cancels a held gesture. The user must send
-  the draft explicitly once the panel accepts text. Clicking
-  **Stop** keeps keyboard focus where it was (the composer stays focused if it
-  held focus). **Stop** sends the interrupt key of the agent (`\x1b`, or `\x03`
+  the draft explicitly once the panel accepts text. If the panel shows
+  `Working` when the final Enter is due after a paste, the desktop
+  cancels that Enter. The refusal tells the person to check **Terminal**.
+  The paste can already be in the terminal. The composer restores the
+  first draft and its files only if the field is empty. A new draft
+  stays in the field. The desktop does not retry the send.
+  Clicking **Stop** keeps keyboard focus where it was (the composer
+  stays focused if it held focus). **Stop** sends the interrupt key of the agent (`\x1b`, or `\x03`
   for Grok) and keeps any draft. One per-panel `StopGuard`, which
   `ConversationSource` in `horizon-core` owns, holds the record of the last
   Stop: the last interrupt-like key (the **Stop** control, `Esc`, or `Ctrl+C`)

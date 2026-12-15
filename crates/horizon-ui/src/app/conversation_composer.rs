@@ -714,12 +714,7 @@ impl HorizonApp {
                     if self.has_pending_model_switch(panel_id) {
                         let live_state = live_panel_agent_state_from_board(&self.board, &self.sync, panel_id, now);
                         if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
-                            let reason = ComposerError::ModelSwitchInFlight.to_string();
-                            if let Some(state) = live_state {
-                                composer.set_send_refusal(reason, state);
-                            } else {
-                                composer.set_submit_error(reason);
-                            }
+                            composer.set_canceled_enter(&ComposerError::ModelSwitchInFlight, live_state);
                         }
                         ctx.request_repaint();
                     } else if let Some(panel) = self.board.panel_mut(panel_id) {
@@ -733,11 +728,7 @@ impl HorizonApp {
                         if let Some(draft) = restore_draft {
                             composer.restore_draft_if_empty(draft);
                         }
-                        if let Some(state) = live_state {
-                            composer.set_send_refusal(reason.to_string(), state);
-                        } else {
-                            composer.set_submit_error(reason.to_string());
-                        }
+                        composer.set_canceled_enter(&reason, live_state);
                     }
                     ctx.request_repaint();
                 }
