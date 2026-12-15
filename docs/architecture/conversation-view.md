@@ -1944,6 +1944,19 @@ The conversation view has a text field below the conversation.
   5. The choices of an open card, down to one choice. They scroll as one list
      with a scrollbar that is always visible while the list scrolls.
 
+  A refusal can arrive after the panel reserves the height of the field.
+  In a field without a card or a recovery banner, Horizon measures the
+  refusal at the current width in the same frame. The vertical gaps and
+  margins can decrease to keep the action row in the body. If the message
+  still does not fit, it scrolls above the buttons. The draft keeps its
+  text size and at least one line.
+
+  In the action row, Horizon reserves space for the paper clip and the
+  actual number of attachments before it sets the width of the model
+  button. If necessary, the gaps decrease and only the arrow of the model
+  button stays visible. Its tooltip and the rules for model selection
+  stay the same.
+
   An open card has four parts. The title is one line: a title that is too
   long ends with an ellipsis. The body and the choices are the two parts that
   scroll. The buttons below the choices and the note of the card keep their
@@ -3082,6 +3095,14 @@ Space order of a short panel (`CONV-99`):
   240 to 120 points. The tray shows the tiles, then one line, then the number
   in the action row, and the tiles come back in a tall body. Check:
   `conversation_composer::tests::space_order::short_panel_keeps_the_action_row_inside_and_always_shows_the_attachments`.
+- Boundary case: press Enter while the agent works in a panel of
+  320 by 220 points. The refusal appears above **Stop** and **Send**.
+  The buttons do not cover the number of attachments. A click on the
+  number opens the tiles without a write to the terminal. Check
+  `app::panels::conversation_composer_tests::composer_column::short_working_panel_keeps_the_controls_inside_on_the_refusal_frame_and_afterwards`.
+- Normal case: when the agent is idle, the small model button opens
+  the list next to the number of attachments. Check
+  `app::panels::conversation_composer_tests::composer_column::short_idle_panel_keeps_the_model_picker_available_next_to_ten_attachments`.
 - Normal case: a click on the number in the action row opens the popup
   inside the window, a typed key goes to the draft, one removal leaves one
   tile and the number, and the last removal closes the popup. Check:

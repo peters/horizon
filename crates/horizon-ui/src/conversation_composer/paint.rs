@@ -17,7 +17,7 @@ use super::card_space::{
 use super::choice_confirm::ChoiceMark;
 use super::model_picker::{ModelChipPaintOptions, paint_model_chip, parse_fallback_chip};
 use super::question_option::{OptionLook, show_question_option};
-use super::tray_line::show_tray_count;
+use super::tray_line::{compact_count_width, show_tray_count};
 use crate::theme;
 use crate::typeface::{Weight, format as typeface_format};
 
@@ -478,7 +478,8 @@ pub(super) fn show_action_row(
     let mut slash_button_rect = None;
     let mut tray_count = None;
     let row_resp = ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
+        let count_width = compact_count_width(ui, props.attachment_count);
+        let reserved_right = reserve_right_buttons(ui, props, row_width, count_width);
 
         let (attach_hit, _) = paint_icon_square_button(ui, "Attach file", props.enabled, |painter, rect, color| {
             paint_plus_icon(painter, rect.center(), 4.5, color);
@@ -504,7 +505,9 @@ pub(super) fn show_action_row(
             *insert_slash = true;
         }
 
-        if let Some((clicked, rect)) = show_action_row_model_chip(ui, props) {
+        let chip_width =
+            (ui.available_width() - reserved_right - count_width).max(if count_width > 0.0 { CTRL_SIZE } else { 48.0 });
+        if let Some((clicked, rect)) = show_action_row_model_chip(ui, props, chip_width) {
             model_chip_rect = Some(rect);
             if clicked {
                 model_clicked = true;
@@ -515,11 +518,11 @@ pub(super) fn show_action_row(
         tray_count = show_tray_count(
             ui,
             props.attachment_count,
-            ui.available_width() - action_row_reserved_right(props),
+            ui.available_width() - reserved_right,
             props.enabled,
         );
         if tray_count.is_none() {
-            paint_action_row_hint(ui, row_width, props);
+            paint_action_row_hint(ui, row_width, reserved_right, props);
         }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -568,16 +571,25 @@ pub(super) fn show_action_row(
     }
 }
 
-/// Width that the buttons at the right end of the action row use.
-fn action_row_reserved_right(props: &ActionRowProps<'_>) -> f32 {
-    if props.agent_state == AgentState::Working && props.has_draft {
-        SEND_WIDTH * 2.0 + 18.0
+fn reserve_right_buttons(ui: &mut Ui, props: &ActionRowProps<'_>, row_width: f32, count_width: f32) -> f32 {
+    let buttons = if props.agent_state == AgentState::Working && props.has_draft {
+        2.0
     } else {
-        SEND_WIDTH + 12.0
-    }
+        1.0
+    };
+    // Keep one square each for Attach, Commands and Model. Leave room
+    // for the count before the right-to-left group places its buttons.
+    let spare = row_width - 3.0 * CTRL_SIZE - count_width - buttons * SEND_WIDTH;
+    let gap = if count_width > 0.0 {
+        (spare / (3.0 + buttons)).floor().clamp(0.0, 6.0)
+    } else {
+        6.0
+    };
+    ui.spacing_mut().item_spacing.x = gap;
+    buttons * SEND_WIDTH + (buttons + 1.0) * gap
 }
 
-fn paint_action_row_hint(ui: &mut Ui, row_width: f32, props: &ActionRowProps<'_>) {
+fn paint_action_row_hint(ui: &mut Ui, row_width: f32, reserved_right: f32, props: &ActionRowProps<'_>) {
     let working_draft = props.agent_state == AgentState::Working && props.has_draft;
     if row_width < HINT_MIN_WIDTH && !working_draft && props.submit_notice.is_none() {
         return;
@@ -585,7 +597,6 @@ fn paint_action_row_hint(ui: &mut Ui, row_width: f32, props: &ActionRowProps<'_>
     let Some(hint) = props.hint else {
         return;
     };
-    let reserved_right = action_row_reserved_right(props);
     let hint_galley = ui
         .painter()
         .layout_no_wrap(hint.to_owned(), FontId::proportional(11.5), theme::FG_DIM());
@@ -603,7 +614,7 @@ fn paint_action_row_hint(ui: &mut Ui, row_width: f32, props: &ActionRowProps<'_>
     }
 }
 
-fn show_action_row_model_chip(ui: &mut Ui, props: &ActionRowProps<'_>) -> Option<(bool, Rect)> {
+fn show_action_row_model_chip(ui: &mut Ui, props: &ActionRowProps<'_>, max_width: f32) -> Option<(bool, Rect)> {
     let fallback_chip = props
         .model_label
         .filter(|label| !label.is_empty())
@@ -620,7 +631,7 @@ fn show_action_row_model_chip(ui: &mut Ui, props: &ActionRowProps<'_>) -> Option
             enabled: props.model_enabled,
             muted: props.model_muted,
             disabled_reason: props.model_disabled_reason,
-            reserve_two_right_buttons: props.agent_state == AgentState::Working && props.has_draft,
+            max_width,
         },
     ))
 }

@@ -12,6 +12,21 @@ pub(super) const TRAY_LINE_HEIGHT: f32 = 18.0;
 const COUNT_ICON_WIDTH: f32 = 14.0;
 const COUNT_FONT_SIZE: f32 = 11.5;
 
+pub(super) fn compact_count_width(ui: &Ui, count: usize) -> f32 {
+    if count == 0 {
+        0.0
+    } else {
+        count_width(ui, count.to_string())
+    }
+}
+
+fn count_width(ui: &Ui, text: String) -> f32 {
+    let number = ui
+        .painter()
+        .layout_no_wrap(text, FontId::proportional(COUNT_FONT_SIZE), theme::FG_SOFT());
+    COUNT_ICON_WIDTH + 4.0 + number.size().x
+}
+
 /// Text of the tray line for `count` attachments. `open` is true while the
 /// tiles are open below the line.
 #[must_use]
@@ -57,21 +72,16 @@ pub(super) fn show_tray_count(ui: &mut Ui, count: usize, max_width: f32, enabled
     }
     let label = tray_line_label(count, false);
     let font = FontId::proportional(COUNT_FONT_SIZE);
-    let words = ui
-        .painter()
-        .layout_no_wrap(label.clone(), font.clone(), theme::FG_SOFT());
-    let text = if COUNT_ICON_WIDTH + 4.0 + words.size().x + 8.0 <= max_width {
-        label.clone()
+    let words = count_width(ui, label.clone());
+    let (text, width) = if words + 8.0 <= max_width {
+        (label.clone(), words)
     } else {
-        count.to_string()
+        (count.to_string(), compact_count_width(ui, count))
     };
-    let text_width = ui
-        .painter()
-        .layout_no_wrap(text.clone(), font.clone(), theme::FG_SOFT())
-        .size()
-        .x;
-    ui.add_space(4.0);
-    let (rect, response) = ui.allocate_exact_size(vec2(COUNT_ICON_WIDTH + 4.0 + text_width, CTRL_SIZE), Sense::click());
+    if width + 4.0 <= max_width {
+        ui.add_space(4.0);
+    }
+    let (rect, response) = ui.allocate_exact_size(vec2(width, CTRL_SIZE), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &label));
     if ui.is_rect_visible(rect) {
         let color = count_color(&response);

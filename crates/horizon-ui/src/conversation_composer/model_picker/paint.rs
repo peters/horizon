@@ -17,7 +17,6 @@ const ROW_MIN_HEIGHT: f32 = 38.0;
 const LINK_CARD_HEIGHT: f32 = 40.0;
 const CHIP_HEIGHT: f32 = 28.0;
 const CHIP_RADIUS: u8 = 8;
-const RIGHT_ACTION_WIDTH: f32 = 34.0;
 
 fn single_line_job(max_width: f32) -> LayoutJob {
     LayoutJob {
@@ -143,7 +142,7 @@ pub(in crate::conversation_composer) struct ModelChipPaintOptions<'a> {
     pub(in crate::conversation_composer) enabled: bool,
     pub(in crate::conversation_composer) muted: bool,
     pub(in crate::conversation_composer) disabled_reason: Option<&'a str>,
-    pub(in crate::conversation_composer) reserve_two_right_buttons: bool,
+    pub(in crate::conversation_composer) max_width: f32,
 }
 
 pub(in crate::conversation_composer) fn paint_model_chip(
@@ -155,16 +154,16 @@ pub(in crate::conversation_composer) fn paint_model_chip(
     let interactive = clickable && enabled;
 
     let extra_w = if clickable { 30.0 } else { 18.0 };
-    let reserved_right = if opts.reserve_two_right_buttons {
-        RIGHT_ACTION_WIDTH * 2.0 + 18.0
-    } else {
-        RIGHT_ACTION_WIDTH + 12.0
-    };
-    let max_chip_w = (ui.available_width() - reserved_right).max(48.0);
+    let max_chip_w = opts.max_width;
     let max_text_w = (max_chip_w - extra_w).max(12.0);
     let (job, model_color, effort_color) = build_model_chip_job(opts.chip, enabled, opts.muted, max_text_w);
     let galley = ui.painter().layout_job(job);
-    let width = (galley.size().x + extra_w).min(max_chip_w);
+    let arrow_only = clickable && max_chip_w < extra_w + 12.0;
+    let width = if arrow_only {
+        CHIP_HEIGHT
+    } else {
+        (galley.size().x + extra_w).min(max_chip_w)
+    };
     let sense = if interactive { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(width, CHIP_HEIGHT), sense);
     if ui.is_rect_visible(rect) {
@@ -181,22 +180,25 @@ pub(in crate::conversation_composer) fn paint_model_chip(
             Stroke::new(1.0, theme::BORDER_SUBTLE()),
             StrokeKind::Inside,
         );
-        let text_right = if clickable {
-            rect.right() - 20.0
-        } else {
-            rect.right() - 8.0
-        };
-        let text_clip = Rect::from_min_max(
-            pos2(rect.left() + 8.0, rect.top()),
-            pos2(text_right.max(rect.left() + 8.0), rect.bottom()),
-        );
-        painter.with_clip_rect(ui.clip_rect().intersect(text_clip)).galley(
-            pos2(rect.left() + 9.0, rect.center().y - galley.size().y * 0.5),
-            galley,
-            model_color,
-        );
+        if !arrow_only {
+            let text_right = rect.right() - if clickable { 20.0 } else { 8.0 };
+            let text_clip = Rect::from_min_max(
+                pos2(rect.left() + 8.0, rect.top()),
+                pos2(text_right.max(rect.left() + 8.0), rect.bottom()),
+            );
+            painter.with_clip_rect(ui.clip_rect().intersect(text_clip)).galley(
+                pos2(rect.left() + 9.0, rect.center().y - galley.size().y * 0.5),
+                galley,
+                model_color,
+            );
+        }
         if clickable {
-            paint_down_chevron(painter, pos2(rect.right() - 12.0, rect.center().y), effort_color);
+            let center = if arrow_only {
+                rect.center()
+            } else {
+                pos2(rect.right() - 12.0, rect.center().y)
+            };
+            paint_down_chevron(painter, center, effort_color);
         }
     }
     let clicked = interactive && response.clicked();
