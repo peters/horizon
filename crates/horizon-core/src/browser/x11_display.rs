@@ -71,6 +71,13 @@ pub(super) fn launch_config(
             browser.headless = false;
             browser.x11_display = Some(format!(":{number}"));
             browser.extra_args.insert(0, "--ozone-platform=x11".to_string());
+            if !browser
+                .extra_args
+                .iter()
+                .any(|argument| argument == "--enable-unsafe-swiftshader")
+            {
+                browser.extra_args.insert(1, "--enable-unsafe-swiftshader".to_string());
+            }
             Ok(browser)
         }
         BackendKind::SafariWebDriver => Ok(browser),
@@ -185,7 +192,10 @@ mod tests {
         let launch = launch_config(saved.clone(), false, chromium_host)?;
         assert!(!launch.headless);
         assert_eq!(launch.x11_display.as_deref(), Some(":98"));
-        assert_eq!(launch.extra_args, ["--ozone-platform=x11", "--lang=en-US"]);
+        assert_eq!(
+            launch.extra_args,
+            ["--ozone-platform=x11", "--enable-unsafe-swiftshader", "--lang=en-US"]
+        );
         assert_eq!(launch.automation_disclosure, saved.automation_disclosure);
         assert_eq!(launch_config(saved.clone(), false, chromium_host)?, launch);
         assert_eq!(launch_config(saved.clone(), false, |_| None)?, saved);
@@ -197,6 +207,26 @@ mod tests {
             };
             assert_eq!(launch_config(other.clone(), false, chromium_host)?, other);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_local_chromium_launch_keeps_one_swiftshader_fallback_argument() -> Result<(), DisplayError> {
+        let mut config = chromium();
+        config.extra_args.push("--enable-unsafe-swiftshader".to_string());
+        let launch = launch_config(config, false, chromium_host)?;
+        assert_eq!(
+            launch.extra_args,
+            ["--ozone-platform=x11", "--lang=en-US", "--enable-unsafe-swiftshader"]
+        );
+        assert_eq!(
+            launch
+                .extra_args
+                .iter()
+                .filter(|argument| *argument == "--enable-unsafe-swiftshader")
+                .count(),
+            1
+        );
         Ok(())
     }
 
