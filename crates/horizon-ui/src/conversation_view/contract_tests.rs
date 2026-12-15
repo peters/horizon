@@ -1,3 +1,5 @@
+mod tool_details;
+
 use egui::epaint::{ClippedShape, Shape};
 use egui::{
     Context, Event, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect, TouchPhase, Vec2,

@@ -2448,6 +2448,12 @@ If the group is low in the panel, the view moves its header up to make room.
 The view follows the latest reply again when the list fits or you return to live.
 The status line tells what the agent does now. A setting shows each tool call as a row.
 
+The desktop measures a tool name in the space inside the open row.
+A long name wraps. Put the argument below the name if the name wraps
+or if less than 4 em remain for the argument. This keeps both texts
+in the reading column. A short row can keep the argument beside the
+name. The summary can shorten the names with an ellipsis.
+
 If the reader drops a command from a full block, its output can appear
 under the previous command. Keep up to 256 calls in each block. Finish
 the last result before the next command starts a new block at its own
