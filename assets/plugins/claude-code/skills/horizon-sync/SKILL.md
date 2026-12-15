@@ -147,6 +147,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   active prompt. Each field keeps its own draft. With **View & approve**,
   use **Reply** in either view. This role cannot type into the terminal
   or open waiting questions with **Answer**.
+- **The first long reply wraps across many rows.** Scroll up in
+  **Conversation** on the local or paired desktop. If the home received
+  the reply all at once, an older home can leave **Loading earlier
+  messages…** on screen. An updated home can load the earlier lines
+  without waiting for another message.
 - **Find on a mirror panel.** Find searches the loaded conversation.
   Scroll up to load older messages. The bar can show **Older messages
   are not searched** or **Older not searched**. The notice stays if

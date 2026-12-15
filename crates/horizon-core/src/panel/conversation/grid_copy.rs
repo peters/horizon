@@ -485,7 +485,9 @@ fn copy_steady_state(
         if reader.remaining() == 0 {
             break;
         }
-        if reader.remaining() == 1 && dist < hist && prev_anchor.is_some() {
+        // The first burst can cut a wrapped line before we have a row anchor.
+        // Reserve the last read to check the row above the copied slice.
+        if reader.remaining() == 1 && dist < hist {
             if let Some(row) = reader.read_history_row(dist) {
                 if dist == 1 {
                     new_row_anchor = Some((row_ptr_token(row, cols), row_content_hash(row, cols, grid_cols)));

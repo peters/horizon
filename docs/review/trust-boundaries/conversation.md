@@ -97,7 +97,11 @@ workstation. The receiver examines the block again.
   `CONVERSATION_MAX_LOCK_CELLS` (100,000) grid cells (`conversation_lock_row_budget`)
   under the terminal lock on each update, regardless of scrollback history size,
   and drops the lock before hashing anchors, matching column-resize reflows, or
-  joining `WRAPLINE`-connected rows into logical lines. It enforces the same
+  joining `WRAPLINE`-connected rows into logical lines. Even on the first
+  burst, use the same row budget to check whether the copied history starts
+  inside a wrapped line. Leave that fragment for the older page and keep
+  the check that rejects a page ending inside a line. The extraction layer
+  enforces the same
   logical-line window (`CONVERSATION_PARSE_WINDOW`, 2,000 lines), cell,
   combining-mark, and link-byte limits plus a snapshot link-table cap, a
   bounded scrollback row cache (`CONVERSATION_MAX_SNAPSHOT_ROWS`), and a

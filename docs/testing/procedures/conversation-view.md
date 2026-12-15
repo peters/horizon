@@ -248,6 +248,16 @@ that names the design.
   `history_generation`. Deterministic random interleavings, `/clear` at every
   distance from the tail, and page-by-page replay of all manifest recordings
   match one-shot `document::build` with monotonic `HistoryViewKey` pairs.
+  Open an empty local or paired desktop panel with 120 columns and 42 rows.
+  Allow at least 16,000 history rows.
+  Print two questions and their replies in one update.
+  Use 513 numbered lines of about 300 characters each in the first reply.
+  Use two short lines in the last reply.
+  Leave the terminal idle.
+  Scroll up to the first question.
+  Result: The loading row clears. All 513 entries appear once in order,
+  including the entry that spans the copy boundary.
+  Repeat with the panel first opened after the output.
 - **CV-77** Check that live drafts, popups, overlays, queued inputs, and footers
   never become turns in Codex or Claude Code, and that submitted multi-paragraph
   prompts stay one complete person turn in every color mode (`CONV-73`):
