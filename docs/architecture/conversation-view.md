@@ -987,6 +987,11 @@ the full document in each frame and has no block model.
   the earlier block when that gap is smaller. The code text is
   0.78 em of the body text size, so a code line of 80 characters fits in a
   column of 40 em.
+- The person bubble stays on the right and uses up to 85 % of the text
+  column. Each side has 0.95 em of inner space or one sixteenth of the
+  column width, whichever is less. Round this distance to the nearest
+  whole point. The view uses this space when it measures and draws the
+  text. A word wider than the text area can still use several lines.
 - Ordered lists widen their marker column to fit multi-digit numbers (`10.`,
   `100.`) with a fixed clear gap after the period while 1-digit lists keep the
   default indent. Colored OSC 8 hyperlinks stay proportional prose links
@@ -2696,6 +2701,10 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+Run [CV-20b](../testing/procedures/conversation-view.md#63-drawing)
+for `CONV-14`. At 200 % text size in a 320-point panel, keep
+`warehouse` and `inventory.` whole. Copy the sentence after it wraps.
 
 Run `cargo test -p horizon-conversation --test tool_run_limits`
 and [CV-23](../testing/procedures/conversation-view.md). The first 256

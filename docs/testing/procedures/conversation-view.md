@@ -762,6 +762,22 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   list with items `1.` to `35.` in dark and light themes. Result: the 1-digit
   list keeps the default indent. The 35-item list aligns all periods cleanly
   with a clear gap after `20.` and `35.`, and no marker touches the item text.
+- **CV-20b** Open a test conversation on the desktop in each theme.
+  1. Send `Check the warehouse inventory.` to the test program.
+  2. Set the canvas zoom to 100 %.
+  3. Set **Text size** to 200 %.
+  4. Set the panel width to 320 points.
+     Result: The person bubble stays on the right. It uses at most 85 % of
+     the column. Each word stays on one line. The period stays with
+     `inventory`. The message takes at most four lines.
+  5. Select the message from the first letter through the period.
+  6. Copy the selection.
+     Result: The copy has the same text and spaces, with no extra line breaks.
+  7. Increase the panel width to 680 points.
+  8. Return to 320 points.
+     Result: The same words stay together at 320 points.
+  9. Set **Text size** to **Auto**.
+     Result: The bubble fits the message. A long word can use several lines.
 - **CV-21** Set automatic text size. Open one turn, then a long conversation
   with a picture, code and a table. Drag the view from 680 to 1,100, 1,680
   and 2,400 points wide and back. The reading column measures 600, 725.5,

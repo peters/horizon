@@ -551,6 +551,56 @@ fn wrapped_link_hit_test_spans_two_rows_without_bleeding_into_neighbors() {
 }
 
 #[test]
+fn narrow_person_bubble_keeps_wrapped_link_boundaries_and_long_words() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let ctx = test_ctx();
+    let mut view = ConversationView::new(415);
+    let url = "https://example.com/manual";
+    let prefix = "See (";
+    let suffix = ") ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let doc = ConversationDocument::from_parts(
+        true,
+        vec![Block {
+            id: BlockId::new(1),
+            body: BlockBody::Person(vec![Node::Paragraph(vec![
+                plain(prefix),
+                linked(url, url),
+                plain(suffix),
+            ])]),
+        }],
+        None,
+        1,
+        Vec::new(),
+    );
+    let mut h = HitHarness {
+        ctx: &ctx,
+        size: Vec2::new(320.0, 900.0),
+        view: &mut view,
+        doc: &doc,
+        options: ConversationViewOptions {
+            zoom: 2.0,
+            ..ConversationViewOptions::default()
+        },
+    };
+    let frame = h.frame(Vec::new());
+    let (origin, galley) = find_text_galley(&frame.shapes, url).expect("message");
+    let start = prefix.chars().count();
+    let end = start + url.chars().count();
+    let (first, _) = glyph_screen_rect(origin, &galley, start);
+    let (last, _) = glyph_screen_rect(origin, &galley, end - 1);
+    assert!(first < last);
+    let text = galley.rows.iter().map(|row| row.text()).collect::<String>();
+    assert_eq!(text, format!("{prefix}{url}{suffix}"));
+    assert!(
+        galley
+            .rows
+            .iter()
+            .all(|row| row.size.x <= galley.job.wrap.max_width + 1.0)
+    );
+    h.assert_link_boundary_halves(origin, &galley, start, end, url, "narrow bubble");
+}
+
+#[test]
 fn table_cell_and_list_item_link_hit_tests_are_exact() {
     let _guard = with_theme(ResolvedTheme::Dark);
     let ctx = test_ctx();
