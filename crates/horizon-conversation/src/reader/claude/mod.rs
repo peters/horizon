@@ -6,6 +6,7 @@ pub(crate) mod history;
 mod input_box;
 mod marker;
 mod notice_span;
+mod pending;
 mod question;
 
 pub(crate) use marker::detect_marker;
@@ -44,6 +45,7 @@ pub(crate) use input_box::{drop_input_box_end, input_box_span};
 use question::extract_trailing_question;
 
 const MAX_RESULT_HOOK_INDENT: usize = 2;
+const REPARSED_TAIL_LINES: usize = MAX_INPUT_BOX_SCAN_LINES + 4;
 
 pub(crate) enum ClaudeMarker {
     Person(String),
@@ -123,6 +125,11 @@ pub(crate) fn read_with_stability_with_min_width(
     let claude_tail_busy = trailing_question.is_none()
         && trailing_permission.is_none()
         && has_claude_interrupt_footer(&plain_slice, terminal_slice, body_end);
+    let queued = if trailing_question.is_none() && trailing_permission.is_none() && open_reply.is_none() {
+        pending::take(&mut plain_slice, terminal_slice, &positions, body_end, claude_tail_busy)
+    } else {
+        None
+    };
     let prepass = preprocess_claude_history(&mut plain_slice, terminal_slice, &positions, body_end);
     let unstripped_menu_start = strip_embedded_prompt_menus(&mut plain_slice, body_end);
     promote_indented_tool_calls(&mut plain_slice, body_end);
@@ -148,6 +155,9 @@ pub(crate) fn read_with_stability_with_min_width(
             )
         },
     );
+    if let Some(previews) = queued {
+        body_out.doc.queued_previews = previews;
+    }
     apply_claude_tail_busy(&mut body_out.doc, claude_tail_busy);
     let perm_start = trailing_permission.as_ref().map(|(start, _)| *start);
     if let Some((_, prompt)) = trailing_permission {
@@ -236,9 +246,7 @@ fn build_claude_stability(
     layout: crate::reader::stability::LayoutStability,
 ) -> ReaderStability {
     let mut stability = ReaderStability {
-        stable_before_line: Some(
-            window_base.saturating_add(body_end.saturating_sub(MAX_INPUT_BOX_SCAN_LINES + 4) as u64),
-        ),
+        stable_before_line: Some(window_base.saturating_add(body_end.saturating_sub(REPARSED_TAIL_LINES) as u64)),
         layout,
         invalidates_prefix: prepass.clear_divider_idx.is_some()
             || !prepass.compacted_divider_indices.is_empty()

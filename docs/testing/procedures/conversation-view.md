@@ -753,6 +753,19 @@ that names the design.
       the hint. The list must disappear. Replace the list with a waiting
       question. Check that the question stays separate.
       Repeat on a paired panel. No step must send input.
+  14. Run `cargo nextest run -p horizon-conversation --test pending_messages`.
+      Use the rows from `the_queue_keeps_identical_messages_until_their_echoes_arrive`
+      in an isolated panel with 120 columns. Type a separate draft.
+      Add “Blue pier” twice. Add “West harbour” once. Check **3 queued**.
+      Open the list. Check the order and both copies of “Blue pier”.
+      The conversation must have one person message and no tool call.
+      Add the two paragraphs from `live_previews_do_not_take_reply_text_or_the_current_draft`.
+      Check both paragraphs. Remove the spinner. Keep the interrupt hint.
+      Check the three messages in the list. Switch to **Terminal**. Check the original
+      prompts and the **Queued** control. Return to **Conversation**.
+      Check the draft. Replace the queue with the submitted messages
+      and final answer. Check all three messages. The list must disappear.
+      Check that the test program received no input.
 
 ### 6.3 Drawing
 

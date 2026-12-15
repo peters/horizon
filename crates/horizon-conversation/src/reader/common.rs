@@ -2,9 +2,20 @@
 //! used across conversation readers.
 
 pub(crate) use super::active_block::ActiveBlock;
-use super::input::{TerminalLine, advance_escape};
+use super::input::{ReaderLimits, TerminalLine, advance_escape, clamp_utf8};
 use super::wrap::WrapInfo;
 pub(crate) use super::wrap::update_fence;
+
+/// Keep a single display line. A visible prefix may also end at a row break.
+pub(crate) fn pending_preview(text: &str, clipped: bool) -> String {
+    let mut text = crate::model::escape_untrusted_display_text(text).replace(['\t', '\n', '\u{2028}', '\u{2029}'], " ");
+    if clipped || text.len() > ReaderLimits::MAX_STATUS_BYTES {
+        let prefix = clamp_utf8(&text, ReaderLimits::MAX_STATUS_BYTES - '…'.len_utf8());
+        text.truncate(prefix.len());
+        text.push('…');
+    }
+    text
+}
 
 /// Maximum number of characters kept in a tool argument preview before `…`.
 pub(crate) const MAX_TOOL_ARGUMENT_CHARS: usize = 60;

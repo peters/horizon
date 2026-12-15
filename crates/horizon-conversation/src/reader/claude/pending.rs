@@ -1,0 +1,308 @@
+//! Recognize a live queue before the history pass can merge identical prompts.
+
+use super::history::{ClaudeLinePosition, ClaudeLinePositions, all_visible_runs_match, run_at_byte};
+use super::input_box::input_box_span;
+use crate::DocumentLimits;
+use crate::reader::agent_common::full_row_band_bg;
+use crate::reader::common::pending_preview;
+use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine, is_chromatic_color};
+use crate::reader::live_status::parse_claude_live_status;
+use crate::reader::wrap::str_display_width;
+
+use TerminalColor::{Ansi, DefaultBackground, DefaultForeground, Rgb};
+
+const FIELD: &str = "❯\u{a0}";
+
+// Color roles change together. In particular only the dark indexed palette
+// dims the hook and field marker, never the prompts on the band.
+struct Palette {
+    band: TerminalColor,
+    muted: TerminalColor,
+    sent: TerminalColor,
+    rule: TerminalColor,
+    hint: CellAttributes,
+}
+
+const DARK: Palette = Palette {
+    band: Rgb(55, 55, 55),
+    muted: Rgb(153, 153, 153),
+    sent: Rgb(255, 255, 255),
+    rule: Rgb(136, 136, 136),
+    hint: CellAttributes::NONE,
+};
+const LIGHT: Palette = Palette {
+    band: Rgb(240, 240, 240),
+    muted: Rgb(102, 102, 102),
+    sent: Rgb(0, 0, 0),
+    rule: Rgb(138, 138, 138),
+    hint: CellAttributes::NONE,
+};
+const PALETTES: [Palette; 5] = [
+    DARK,
+    LIGHT,
+    Palette {
+        band: Rgb(220, 220, 220),
+        ..LIGHT
+    },
+    Palette {
+        band: Ansi(8),
+        muted: Ansi(7),
+        sent: Ansi(15),
+        rule: Ansi(7),
+        hint: CellAttributes::DIM,
+    },
+    Palette {
+        band: Ansi(7),
+        muted: Ansi(8),
+        sent: Ansi(0),
+        rule: Ansi(7),
+        hint: CellAttributes::NONE,
+    },
+];
+
+struct Queue<'a> {
+    rows: &'a [TerminalLine],
+    positions: &'a ClaudeLinePositions,
+    colors: &'static Palette,
+    width: usize,
+    floor: usize,
+    has_spinner: bool,
+}
+
+pub(super) fn take(
+    lines: &mut [String],
+    rows: &[TerminalLine],
+    positions: &ClaudeLinePositions,
+    end: usize,
+    interrupt: bool,
+) -> Option<Vec<String>> {
+    let control = |idx: usize| {
+        matches!(
+            lines[idx].as_str(),
+            "  ⎿  Queued · ctrl+enter to send now" | "  ⎿  Queued · ctrl+x ctrl+s to send now"
+        )
+    };
+    let last = end.checked_sub(1)?;
+    let hook = if control(last) {
+        last
+    } else {
+        last.checked_sub(2).filter(|&i| control(i))?
+    };
+    let band = full_row_band_bg(&rows[hook.checked_sub(1)?])?;
+    let colors = PALETTES.iter().find(|p| p.band == band)?;
+    let (upper, lower) = input_box_span(lines, rows)?;
+    // Only the reparsed tail can supply previews. A cut through the group
+    // must not publish just its last entries or turn the hook into a receipt.
+    let queue = Queue {
+        rows,
+        positions,
+        colors,
+        has_spinner: hook != last,
+        width: str_display_width(&lines[upper]),
+        floor: end.saturating_sub(super::REPARSED_TAIL_LINES),
+    };
+    if upper != end + 1 || lower != upper + 2 || !queue.live_controls(lines, hook, upper, interrupt) {
+        return None;
+    }
+    let (first, previews) = queue.entries(lines, hook)?;
+    for line in &mut lines[first..=hook] {
+        line.clear();
+    }
+    Some(previews)
+}
+
+impl Queue<'_> {
+    fn entries(&self, lines: &[String], hook: usize) -> Option<(usize, Vec<String>)> {
+        let mut previews = Vec::new();
+        let mut at = hook.checked_sub(1)?;
+        let mut wrapped = false;
+        while at >= self.floor && self.band(at) {
+            let line = &lines[at];
+            let row = &self.rows[at];
+            if let Some(text) = line.strip_prefix("❯ ") {
+                if !paint(row, 0, line.len(), self.colors.muted) {
+                    break;
+                }
+                if text.trim().is_empty()
+                    || text.starts_with('/')
+                    || previews.len() == DocumentLimits::MAX_QUEUED_PREVIEWS
+                {
+                    return None;
+                }
+                // The same padding occurs after a whole word and inside a word.
+                previews.push(pending_preview(text, wrapped));
+                wrapped = false;
+                at = self.previous(at)?;
+            } else if line.starts_with("  ")
+                && paint(row, 0, 2, DefaultForeground)
+                && paint(row, 2, line.len(), self.colors.muted)
+            {
+                wrapped = true;
+                at = at.checked_sub(1)?;
+            } else {
+                return None;
+            }
+        }
+        if wrapped || previews.is_empty() || at < self.floor {
+            return None;
+        }
+        let first = at + 2;
+        let sent = self.sent_before(lines, at)?;
+        if self.positions.open_fence_start_before(sent).is_some()
+            || self.positions.open_fence_start_before(first).is_some()
+            || self.positions.overridden_fence_start_before(sent).is_some()
+            || self.rows[sent..]
+                .iter()
+                .any(|row| row.has_links() || row.wrapped_message().is_some())
+        {
+            return None;
+        }
+        previews.reverse();
+        Some((first, previews))
+    }
+
+    fn previous(&self, at: usize) -> Option<usize> {
+        let prev = at.checked_sub(2)?;
+        self.rows[prev + 1].text.is_empty().then_some(prev)
+    }
+
+    fn band(&self, at: usize) -> bool {
+        let row = &self.rows[at];
+        // Indexed white (7) is a normal foreground outside this exact palette.
+        // Match it here only on the complete band, outside code, tools and controls.
+        let prompt = match self.positions.at(at) {
+            ClaudeLinePosition::PersonMessage => true,
+            ClaudeLinePosition::LeadingPreamble | ClaudeLinePosition::TurnBoundary | ClaudeLinePosition::AgentProse => {
+                self.colors.band == Ansi(8)
+            }
+            _ => false,
+        };
+        prompt
+            && str_display_width(&row.text) == self.width
+            && row
+                .runs
+                .iter()
+                .all(|run| run.bg == self.colors.band && run.attributes.is_empty())
+    }
+
+    // A reply can start to stream between the submitted prompt and the queue.
+    // Keep the reply, including the frame that has just its marker.
+    fn sent_before(&self, lines: &[String], mut at: usize) -> Option<usize> {
+        if !self.band(at) && (self.positions.at(at) == ClaudeLinePosition::AgentProse || lines[at] == "⏺") {
+            while at > self.floor
+                && self.positions.at(at) == ClaudeLinePosition::AgentProse
+                && (lines[at].is_empty() || lines[at].starts_with("  "))
+            {
+                at -= 1;
+            }
+            if !((self.has_spinner && lines[at] == "⏺")
+                || (lines[at].starts_with("⏺ ") && self.positions.at(at) == ClaudeLinePosition::AgentProse))
+                || !paint(&self.rows[at], 0, "⏺".len(), self.colors.sent)
+                || self.rows[at].runs.first()?.bg != DefaultBackground
+            {
+                return None;
+            }
+            at = self.previous(at)?;
+        } else if !self.has_spinner {
+            // During a streamed reply the spinner can disappear. The full
+            // field and interrupt hint then need a reply with visible text.
+            return None;
+        }
+        // Several echoes can arrive together before the next reply.
+        loop {
+            let row = &self.rows[at];
+            if at < self.floor
+                || lines[at].starts_with("❯ /")
+                || !lines[at].starts_with("❯ ")
+                || !self.band(at)
+                || !paint(row, 0, "❯ ".len(), self.colors.muted)
+                || !paint(row, "❯ ".len(), lines[at].len(), self.colors.sent)
+            {
+                return None;
+            }
+            if at > 0 && full_row_band_bg(&self.rows[at - 1]).is_some() {
+                return None;
+            }
+            let Some(prior) = self.previous(at).filter(|&i| full_row_band_bg(&self.rows[i]).is_some()) else {
+                return Some(at);
+            };
+            at = prior;
+        }
+    }
+
+    fn live_controls(&self, lines: &[String], hook: usize, upper: usize, interrupt: bool) -> bool {
+        let Some(footer) = lines.get(upper + 3) else {
+            return false;
+        };
+        let spinner = hook + 2;
+        let colors = self.colors;
+        let [label] = self.rows[hook].runs.as_slice() else {
+            return false;
+        };
+        if !lines[hook + 1].is_empty()
+            || !lines[upper - 1].is_empty()
+            || label.fg != colors.muted
+            || label.attributes != colors.hint
+            || self.has_spinner
+                && (parse_claude_live_status(&lines[spinner]).is_none() || !self.spinner_matches(spinner))
+            || lines[upper] != lines[upper + 2]
+            || !lines[upper].chars().all(|ch| ch == '─')
+            || ![upper, upper + 2]
+                .into_iter()
+                .all(|i| paint(&self.rows[i], 0, lines[i].len(), colors.rule))
+            || self.rows[hook..=upper + 2]
+                .iter()
+                .flat_map(|r| &r.runs)
+                .any(|run| run.bg != DefaultBackground)
+            || lines[upper + 4..].iter().any(|s| !s.is_empty())
+        {
+            return false;
+        }
+        let active = interrupt && footer.starts_with("  ⏵⏵ ") && footer.ends_with(" · esc to interrupt");
+        if !self.has_spinner && !active {
+            return false;
+        }
+        let field = &self.rows[upper + 1];
+        let [prompt, body, tail] = field.runs.as_slice() else {
+            return false;
+        };
+        if !field.text.starts_with(FIELD)
+            || prompt.end != FIELD.len()
+            || prompt.fg != colors.muted
+            || prompt.attributes != colors.hint
+            || body.fg != DefaultForeground
+            || tail.fg != DefaultForeground
+        {
+            return false;
+        }
+        if body.attributes == CellAttributes::INVERSE {
+            return interrupt
+                && body.end == FIELD.len() + 1
+                && tail.attributes == CellAttributes::DIM
+                && field.text == "❯\u{a0}Press up to edit queued messages";
+        }
+        body.attributes.is_empty()
+            && tail.attributes == CellAttributes::INVERSE
+            && field.text.get(tail.start..) == Some(" ")
+            && field
+                .text
+                .get(body.start..body.end)
+                .is_some_and(|text| !text.trim().is_empty())
+            && (active || (footer.starts_with("  ⏵⏵ ") && footer.ends_with(" (shift+tab to cycle)")))
+    }
+
+    fn spinner_matches(&self, at: usize) -> bool {
+        let row = &self.rows[at];
+        let Some((_, name)) = row.text.split_once(' ') else {
+            return false;
+        };
+        let name = name.trim_start();
+        let end = row.text.len() - name.len() + name.find(char::is_whitespace).unwrap_or(name.len());
+        all_visible_runs_match(row, 0, end, |r| is_chromatic_color(r.fg) && r.attributes.is_empty())
+    }
+}
+
+fn paint(row: &TerminalLine, start: usize, end: usize, fg: TerminalColor) -> bool {
+    run_at_byte(row, start)
+        .is_some_and(|run| run.start == start && run.end >= end && run.fg == fg && run.attributes.is_empty())
+}

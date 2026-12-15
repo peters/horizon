@@ -1,0 +1,375 @@
+//! Pending messages on the prompt band are previews until a reply arrives (CONV-141).
+
+use std::fmt::Write;
+
+use horizon_conversation::document::build;
+use horizon_conversation::reader::TerminalLines;
+use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, DocumentLimits, IncrementalDocumentBuilder};
+
+const BAND: &str = "\x1b[48;2;55;55;55m";
+const MUTED: &str = "\x1b[38;2;153;153;153m";
+const WHITE: &str = "\x1b[38;2;255;255;255m";
+const BORDER: &str = "\x1b[38;2;136;136;136m";
+const SPINNER: &str = "\x1b[38;2;215;119;87m✢ Mulling…\x1b[0m";
+const HOOK: &str = "  ⎿  Queued · ctrl+enter to send now";
+const EDIT: &str = "\x1b[7mP\x1b[0;2mress up to edit queued messages\x1b[0m";
+const DRAFT: &str = "Another draft\x1b[7m \x1b[0m";
+const BUSY: &str = "  ⏵⏵ auto mode on · esc to interrupt";
+const PROMPT: &str = "Map the trail";
+const NO_PREVIEWS: [String; 0] = [];
+const ITEMS: [&str; 3] = ["Blue pier", "Blue pier", "West harbour"];
+
+fn band(width: usize, text: &str, sent: bool) -> String {
+    let color = if sent { WHITE } else { "" };
+    let padding = " ".repeat(width - 2 - text.replace('\u{202e}', "").chars().count());
+    format!("{BAND}{MUTED}❯ {color}{text}\x1b[39m{padding}\x1b[0m")
+}
+
+fn frame(width: usize, before: &str, waiting: &[&str]) -> String {
+    let mut group = waiting
+        .iter()
+        .map(|text| band(width, text, false))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    if !group.is_empty() {
+        write!(group, "\n{MUTED}{HOOK}\x1b[0m\n\n").expect("write hook");
+    }
+    let rule = format!("{BORDER}{}\x1b[0m", "─".repeat(width));
+    format!("{before}\n\n{group}{SPINNER}\n\n{rule}\n{MUTED}❯\u{a0}\x1b[0m{EDIT}\n{rule}\n{BUSY}")
+}
+
+fn read(text: &str) -> ConversationDocument {
+    let doc = build(AgentKind::Claude, &TerminalLines::from_raw_lines(0, text.lines()), None);
+    assert_eq!(doc.validate(), Ok(()));
+    doc
+}
+
+#[test]
+fn the_queue_keeps_identical_messages_until_their_echoes_arrive() {
+    for width in [48, 60, 80, 120, 160] {
+        let prompt = band(width, PROMPT, true);
+        let baseline = read(&frame(width, &prompt, &[]));
+        assert_eq!(baseline.blocks.len(), 1);
+        assert!(baseline.status.is_some());
+        let mut previous = None;
+        let mut builder = IncrementalDocumentBuilder::new(AgentKind::Claude);
+        for count in [1, 2, 3, 3] {
+            let frame = frame(width, &prompt, &ITEMS[..count]);
+            let rows = frame.lines().chain(std::iter::repeat("")).take(42);
+            let input = TerminalLines::from_raw_lines_cols(0, width, rows);
+            let full = build(AgentKind::Claude, &input, previous.as_ref());
+            assert_eq!(builder.build(&input), &full);
+            assert_eq!(full.queued_previews, ITEMS[..count]);
+            assert_eq!(full.revision, count as u64);
+            assert_eq!(full.blocks, baseline.blocks);
+            assert_eq!(full.status, baseline.status);
+            assert_eq!(full.validate(), Ok(()));
+            previous = Some(full);
+        }
+        let echoes = ITEMS.map(|item| band(width, item, true)).join("\n\n");
+        let text = format!("{prompt}\n\n⏺ First answer.\n\n{echoes}\n\n⏺ Final answer.");
+        let input = TerminalLines::from_raw_lines(0, text.lines());
+        let full = build(AgentKind::Claude, &input, previous.as_ref());
+        assert_eq!(builder.build(&input), &full);
+        assert_eq!(full.queued_previews, NO_PREVIEWS);
+        assert_eq!(full.blocks.len(), 6);
+        for (i, block) in full.blocks.iter().enumerate() {
+            if i == 1 || i == 5 {
+                assert!(matches!(block.body, BlockBody::Agent(_)));
+            } else {
+                assert!(matches!(block.body, BlockBody::Person(_)));
+            }
+        }
+        for (block, item) in full.blocks[2..5].iter().zip(ITEMS) {
+            assert!(format!("{block:?}").contains(item));
+        }
+    }
+}
+
+#[test]
+fn live_previews_do_not_take_reply_text_or_the_current_draft() {
+    let prompt = band(120, PROMPT, true);
+    for answer in ["", "\n\n⏺", "\n\n⏺ There is a pier.\n\n  The pier is open."] {
+        let before = format!("{prompt}{}", answer.replace('⏺', &format!("{WHITE}⏺\x1b[0m")));
+        let baseline = read(&frame(120, &before, &[]));
+        let queued = frame(120, &before, &ITEMS);
+        for text in [
+            queued.replace("ctrl+enter", "ctrl+x ctrl+s"),
+            queued
+                .replace(EDIT, DRAFT)
+                .replace(BUSY, "  ⏵⏵ auto mode on (shift+tab to cycle)"),
+            queued.replace("✢ Mulling…", "· Quantumizing… (7s · ↓ 4 tokens)"),
+            queued.replace("215;119;87m✢ Mulling", "230;115;102m· Brewing"),
+            queued.replace("✢ Mulling…", "·\x1b[0m \x1b[38;2;215;119;87mMulling…"),
+        ] {
+            let doc = read(&text);
+            assert_eq!(doc.queued_previews, ITEMS);
+            assert_eq!(doc.blocks, baseline.blocks);
+            assert!(doc.permission_prompt.is_none());
+            assert!(doc.status.is_some());
+            if answer.ends_with('.') {
+                assert!(format!("{:?}", doc.blocks).contains("The pier is open."));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_wrapped_preview_never_invents_word_breaks_or_a_second_message() {
+    let first = "a".repeat(77);
+    let next = format!("{BAND}  {MUTED}{}\x1b[39m \x1b[0m", "b".repeat(77));
+    let end = format!("{BAND}  {MUTED}{}\x1b[39m{}\x1b[0m", "c".repeat(45), " ".repeat(33));
+    let frame = frame(80, &band(80, PROMPT, true), &[&first, ITEMS[2]]);
+    let whole = frame.replace(
+        &band(80, &first, false),
+        &format!("{}\n{next}\n{end}", band(80, &first, false)),
+    );
+    let doc = read(&whole);
+    assert_eq!(doc.queued_previews, [format!("{first}…"), ITEMS[2].to_owned()]);
+    assert_eq!(doc.blocks.len(), 1);
+    for broken in [
+        whole.replace(&next, "  ordinary answer text"),
+        whole.replace(&next, &next.replace(MUTED, WHITE)),
+        whole.replace(&band(80, &first, false), ""),
+        whole.replace(&end, "  More of the reply."),
+    ] {
+        assert_eq!(read(&broken).queued_previews, NO_PREVIEWS);
+    }
+}
+
+#[test]
+fn incomplete_or_quoted_controls_do_not_hide_messages() {
+    let prompt = band(80, PROMPT, true);
+    let queued = frame(80, &prompt, &ITEMS);
+    let first = band(80, ITEMS[0], false);
+    let rule = format!("{BORDER}{}\x1b[0m", "─".repeat(80));
+    for unclear in [
+        queued.replace(&prompt, ""),
+        queued.replacen(&prompt, "⏺ An ordinary answer.", 1),
+        queued.replace(&prompt, &format!("⏺ Example:\n\n  \x60\x60\x60text\n{prompt}")),
+        format!("⏺ Example:\n\n  \x60\x60\x60text\n{queued}\n  \x60\x60\x60"),
+        queued.replace(HOOK, "  ⎿  Queued · press a key"),
+        queued.replace(HOOK, ""),
+        queued.replace(SPINNER, "✢ Mulling…"),
+        queued.replace(SPINNER, "\x1b[38;2;215;119;87m✢\x1b[0m  Mulling…"),
+        queued.replace(&rule, ""),
+        queued.replace(BUSY, "  ? for shortcuts"),
+        queued.replace(BUSY, ""),
+        queued.replace(&format!("{MUTED}{HOOK}"), &format!("{WHITE}{HOOK}")),
+        queued.replace(&format!("{SPINNER}\n\n"), ""),
+        queued.replace(&format!("{MUTED}❯\u{a0}"), &format!("{WHITE}❯\u{a0}")),
+        queued.replace(&format!("{MUTED}❯ {WHITE}"), &format!("{MUTED}❯ {MUTED}")),
+        queued.replace(EDIT, "Press up to edit queued messages"),
+        queued.replace(EDIT, "1. Still a question"),
+        queued.replace(&first, &first.replace(MUTED, WHITE)),
+        queued.replacen(&first, &first.replace(BAND, ""), 1),
+        queued.replace(ITEMS[0], "\x1b]8;;https://example.org\x07Blue pier\x1b]8;;\x07"),
+        queued.replace(&format!("\n\n{first}"), &format!("\n{first}")),
+        queued.replace(&format!("\n{MUTED}{HOOK}"), &format!("\n\n{MUTED}{HOOK}")),
+        queued.replace(BAND, ""),
+        queued.replace(ITEMS[0], "/compact "),
+        queued.replacen(&first, &band(79, ITEMS[0], false), 1),
+        queued.replace(&prompt, &format!("{prompt}\n\n{WHITE}⏺\x1b[0m \x60\x60\x60text")),
+        queued.replace(&band(80, ITEMS[2], false), &band(80, ITEMS[2], true)),
+        format!("{queued}\n\n⏺ The reply continues."),
+    ] {
+        let doc = read(&unclear);
+        assert_eq!(doc.queued_previews, NO_PREVIEWS, "{unclear}");
+        assert!(format!("{:?}", doc.blocks).contains(ITEMS[2]), "{unclear}");
+    }
+}
+
+#[test]
+fn preview_limits_apply_to_whole_groups_and_escape_direction_changes() {
+    let prompt = band(80, PROMPT, true);
+    let entries = [ITEMS[2]; DocumentLimits::MAX_QUEUED_PREVIEWS];
+    assert_eq!(read(&frame(80, &prompt, &entries)).queued_previews, entries);
+    let extra = [ITEMS[2]; DocumentLimits::MAX_QUEUED_PREVIEWS + 1];
+    assert_eq!(read(&frame(80, &prompt, &extra)).queued_previews, NO_PREVIEWS);
+    let escaped = read(&frame(80, &prompt, &["East\u{202e}west"]));
+    assert_eq!(escaped.queued_previews, ["East\\u{202E}west"]);
+    let long = read(&frame(
+        160,
+        &band(160, PROMPT, true),
+        &["a\u{202e}".repeat(140).as_str()],
+    ));
+    assert_eq!(long.queued_previews.len(), 1);
+    assert!(long.queued_previews[0].ends_with('…'));
+    assert!(long.queued_previews[0].len() <= DocumentLimits::MAX_STATUS_BYTES);
+}
+
+#[test]
+fn the_current_question_or_permission_keeps_its_own_role() {
+    let before = frame(80, &band(80, PROMPT, true), &ITEMS);
+    let (body, _) = before.split_once(BORDER).expect("input box");
+    let card = read(&format!(
+        "{body}─────────────────────────────\n  Ask · Area\n\n  Where to start?\n  ❯ 1. Pier\n    2. Reef\n    3. Type something else\n\n  ↑/↓ to navigate · Enter to select · Esc to cancel"
+    ));
+    assert_eq!(card.queued_previews, NO_PREVIEWS);
+    assert!(matches!(
+        card.blocks.last().map(|b| &b.body),
+        Some(BlockBody::Question(_))
+    ));
+    let permission = read(&format!(
+        "{body}Bash command\n\n  echo tide\n  Show tide\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel · Tab to amend"
+    ));
+    assert_eq!(permission.queued_previews, NO_PREVIEWS);
+    assert!(permission.permission_prompt.is_some());
+}
+
+#[test]
+fn the_next_queue_keeps_all_three_submitted_prompts() {
+    let echoes = ITEMS.map(|item| band(120, item, true)).join("\n\n");
+    let before = format!(
+        "{}\n\n{WHITE}⏺\x1b[0m First answer.\n\n\n\n{echoes}",
+        band(120, PROMPT, true)
+    );
+    let full = read(&frame(120, &before, &["North bay"]));
+    assert_eq!(full.queued_previews, ["North bay"]);
+    assert_eq!(full.blocks.len(), 5);
+    assert_eq!(full.blocks, read(&frame(120, &before, &[])).blocks);
+    for (block, item) in full.blocks[2..].iter().zip(ITEMS) {
+        assert!(matches!(block.body, BlockBody::Person(_)));
+        assert!(format!("{block:?}").contains(item));
+    }
+
+    let mixed = before.replacen(&band(120, ITEMS[0], true), &band(120, ITEMS[0], false), 1);
+    assert_eq!(read(&frame(120, &mixed, &["North bay"])).queued_previews, NO_PREVIEWS);
+    let done = read(&format!(
+        "{before}\n\n⏺ Second answer.\n\n{}\n\n⏺ Final answer.",
+        band(120, "North bay", true)
+    ));
+    assert_eq!(done.queued_previews, NO_PREVIEWS);
+    assert_eq!(done.blocks.len(), 8);
+    assert_eq!(done.blocks[..5], full.blocks);
+}
+
+#[test]
+fn a_cut_queue_or_a_soft_wrap_does_not_publish_a_suffix() {
+    use horizon_conversation::reader::{CellAttributes, TerminalCell, TerminalColor};
+
+    let frame = frame(80, &band(80, PROMPT, true), &ITEMS);
+    for cut in [1_usize, 2, 4, 6] {
+        let mut input = TerminalLines::from_raw_lines(cut as u64, frame.lines().skip(cut));
+        input.lines[0].mark_preceded();
+        let doc = build(AgentKind::Claude, &input, None);
+        assert_eq!(doc.queued_previews, NO_PREVIEWS);
+        assert!(format!("{:?}", doc.blocks).contains(ITEMS[2]));
+    }
+    let mut input = TerminalLines::from_raw_lines(0, frame.lines());
+    input.lines[2].append_wrapped_cells(&[TerminalCell {
+        text: "more".into(),
+        fg: TerminalColor::DefaultForeground,
+        bg: TerminalColor::DefaultBackground,
+        attributes: CellAttributes::NONE,
+        link_uri: None,
+    }]);
+    let doc = build(AgentKind::Claude, &input, None);
+    assert_eq!(doc.queued_previews, NO_PREVIEWS);
+    assert!(format!("{:?}", doc.blocks).contains("more"));
+}
+
+#[test]
+fn the_colors_of_the_whole_group_must_match() {
+    let before = format!("{}\n\n{WHITE}⏺\x1b[0m The pier is open.", band(120, PROMPT, true));
+    let dark = frame(120, &before, &ITEMS);
+    let light = dark
+        .replace("55;55;55m", "240;240;240m")
+        .replace("153;153;153m", "102;102;102m")
+        .replace("255;255;255m", "0;0;0m")
+        .replace("136;136;136m", "138;138;138m");
+    let indexed = dark
+        .replace(BAND, "\x1b[47m")
+        .replace(MUTED, "\x1b[90m")
+        .replace(WHITE, "\x1b[30m")
+        .replace(BORDER, "\x1b[37m")
+        .replace("38;2;215;119;87m✢ Mulling", "91m✢ Mu\x1b[93mll\x1b[91ming");
+    let reverse = dark
+        .replace(BAND, "\x1b[100m")
+        .replace(WHITE, "\x1b[97m")
+        .replace(BORDER, "\x1b[37m")
+        .replace(&format!("{MUTED}{HOOK}"), &format!("\x1b[2;37m{HOOK}"))
+        .replace(&format!("{MUTED}❯\u{a0}"), "\x1b[2;37m❯\u{a0}")
+        .replace(MUTED, "\x1b[37m")
+        .replace("38;2;215;119;87m✢ Mulling", "91m✢ Mu\x1b[93mll\x1b[91ming");
+    let orange = |s: &str| {
+        s.replace(
+            "215;119;87m✢ Mulling",
+            "255;153;51m✢ Mu\x1b[38;2;255;183;101mll\x1b[38;2;255;153;51ming",
+        )
+    };
+    let dark_orange = orange(&dark);
+    let light_orange = orange(&light).replace("240;240;240m", "220;220;220m");
+    for frame in [&dark, &light, &indexed, &reverse, &dark_orange, &light_orange] {
+        let doc = read(frame);
+        assert_eq!(doc.queued_previews, ITEMS, "{frame}");
+        assert_eq!(doc.blocks.len(), 2);
+        assert!(format!("{:?}", doc.blocks).contains("The pier is open."));
+        let draft = frame
+            .replace(EDIT, DRAFT)
+            .replace(BUSY, "  ⏵⏵ auto mode on (shift+tab to cycle)");
+        assert_eq!(read(&draft).queued_previews, ITEMS);
+    }
+    for mixed in [
+        dark.replace(BORDER, "\x1b[38;2;138;138;138m"),
+        light.replace("102;102;102m", "153;153;153m"),
+        light_orange.replace("220;220;220m", "55;55;55m"),
+        dark_orange.replace("255;183;101m", "153;153;153m"),
+        indexed.replace("91m✢", "97m✢"),
+        indexed.replace("93mll", "90mll"),
+        reverse.replace("[2;37m", "[37m"),
+    ] {
+        assert_eq!(read(&mixed).queued_previews, NO_PREVIEWS);
+    }
+}
+
+#[test]
+fn a_streamed_answer_can_have_the_edit_and_interrupt_hints_without_a_spinner() {
+    let prompt = band(120, PROMPT, true);
+    let reply = format!("{prompt}\n\n{WHITE}⏺\x1b[0m There is a pier.\n\n  The pier is open.");
+    let stream = |head: &str, items: &[&str]| {
+        frame(120, head, items)
+            .replace(&format!("{SPINNER}\n\n"), "")
+            .replace(BUSY, "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt")
+    };
+    let text = stream(&reply, &ITEMS);
+    let doc = read(&text);
+    let expected = read(&stream(&reply, &[]));
+    assert_eq!(doc.queued_previews, ITEMS);
+    assert_eq!(doc.blocks, expected.blocks);
+    assert_eq!(doc.status, expected.status);
+    assert!(doc.status.is_some());
+    assert_eq!(read(&text.replace(EDIT, DRAFT)), doc);
+    for weak in [
+        stream(&prompt, &ITEMS),
+        stream(&format!("{prompt}\n\n{WHITE}⏺\x1b[0m"), &ITEMS),
+        text.replace(" · esc to interrupt", ""),
+        text.replace(EDIT, "Another draft"),
+        text.replace(EDIT, DRAFT).replace(" · esc to interrupt", ""),
+        text.replace(&format!("\n\n{BORDER}"), &format!("\n{BORDER}")),
+    ] {
+        let doc = read(&weak);
+        assert_eq!(doc.queued_previews, NO_PREVIEWS, "{weak}");
+        assert!(format!("{:?}", doc.blocks).contains(ITEMS[2]));
+    }
+}
+
+#[test]
+fn the_queue_can_change_below_a_reused_history_prefix() {
+    let history = (0..60)
+        .map(|n| format!("{}\n\n⏺ Reply {n}.", band(80, &format!("Chapter {n}"), true)))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let prompt = format!("{history}\n\n{}", band(80, PROMPT, true));
+    let mut previous = None;
+    let mut builder = IncrementalDocumentBuilder::new(AgentKind::Claude);
+    for count in [0, 1, 2, 3, 1, 0] {
+        let text = frame(80, &prompt, &ITEMS[..count]);
+        let input = TerminalLines::from_raw_lines_cols(0, 80, text.lines());
+        let full = build(AgentKind::Claude, &input, previous.as_ref());
+        assert_eq!(builder.build(&input), &full);
+        assert_eq!(full.queued_previews, ITEMS[..count]);
+        assert_eq!(full.blocks.len(), 121);
+        previous = Some(full);
+    }
+}

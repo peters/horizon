@@ -2739,8 +2739,30 @@ Only dim text can continue an entry. Keep the edit control in Terminal.
 The question count and `shift+← to answer` follow the separate question
 rules.
 
+For a program with a background band on each person prompt, read the
+queue before the history pass can remove repeated rows. Require a
+submitted prompt with the usual text color. A reply marker or reply
+paragraphs can follow it. Keep the reply. Each pending prompt and its
+text must have the same muted color as the next **Queued** control.
+Require a blank row between messages.
+
+Match the background band, the prompt and message colors and both
+borders to one known palette. Only the dark indexed palette dims
+the control and the field marker. The spinner can change color as
+it moves. Its symbol and first word must have a color.
+
+The control has a hook and the key hint `ctrl+enter` or `ctrl+x ctrl+s`
+with `to send now`. Require a complete input box. Check the cursor
+on the edit hint and the interrupt hint below the box.
+A separate draft can replace the edit hint. In that case, require
+its cursor and the mode control. Without the spinner, also require
+reply text and an active interrupt hint for either field.
+Keep the usual interpretation if the evidence is incomplete.
+
 The reader takes the pending rows in screen order, including repeated
-messages. Join the wrapped rows of one item with spaces. Limit each
+messages. In the prompt band, a break can divide a word. Show only the
+first row with an ellipsis if the item continues. In the other formats,
+join the wrapped rows of one item with spaces. Limit each
 preview to 1,024 UTF-8 bytes and mark a clipped preview with an ellipsis.
 When only the list changes, publish a new revision with the same blocks
 and status. An empty list clears the previous one. Only the live tail can
