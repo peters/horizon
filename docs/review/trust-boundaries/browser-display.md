@@ -27,6 +27,11 @@ host setting can send windows to an unintended display.
   policy and `firefox_system_access` setting. The display option does not
   grant system access on its own. Remote sessions keep their own
   configuration.
+- A local Chromium launch in this mode adds `--enable-unsafe-swiftshader`
+  once when `browser.extra_args` does not contain it. This permits
+  SwiftShader software WebGL when the X server has no usable GL driver.
+  The host operator chooses this mode; headless Chromium, Firefox, Safari
+  and remote sessions do not get the switch.
 - The display does not change the browser profile or its network route.
 
 ## What the code does not guarantee
@@ -35,4 +40,6 @@ Horizon does not check the owner of the X server, the file permissions,
 the X cookie or the graphics driver. Other clients with access to the
 same X server can see windows and send input. Use a private display
 and a private authority file. Do not share them across trust boundaries.
-A display number alone gives no isolation.
+A display number alone gives no isolation. SwiftShader software rendering
+is slower and has a larger attack surface than the host's hardware or
+Mesa GL driver.

@@ -4,13 +4,16 @@ Headless Firefox on Linux cannot create WebGL contexts in many builds, and
 headless Chromium can fall back to SwiftShader instead of using an X11
 graphics driver. On a Linux host (including a headless `horizon home`), you
 can give local Firefox and/or Chromium panels a private X11 display without
-changing Horizon's own `DISPLAY` or saved settings.
+changing Horizon's own `DISPLAY` or saved settings. For Chromium, Horizon
+also adds `--enable-unsafe-swiftshader` so that WebGL works on a display
+without a usable hardware or Mesa GL driver.
 
 ## Prerequisites
 
 - Linux host running Horizon (`horizon home` or desktop Horizon).
 - `xvfb`, `xauth`, and a Mesa or hardware OpenGL driver (`libgl1-mesa-dri`
-  on Debian/Ubuntu).
+  on Debian/Ubuntu). Without a GL driver, Chromium can still draw WebGL
+  with its SwiftShader fallback.
 
 ```bash
 sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri
@@ -76,6 +79,19 @@ systemctl --user restart horizon-home.service
 - **Automation disclosure stays intact:** Both Firefox and Chromium keep
   their configured `automation_disclosure` policy (`navigator.webdriver`
   stays `false` by default) and `firefox_system_access` setting.
+- **Firefox sign-in disclosure:** By default Firefox uses `preload_fallback`,
+  where `navigator.webdriver` is a script getter that returns `false`. Some
+  sign-in pages reject that getter. With `geckodriver` 0.37 or newer, set
+  `browser.firefox_system_access: true`. Horizon then starts `geckodriver`
+  with `--allow-system-access`, clears the native automation flags and
+  reports `common_signals_minimized`. This grants local clients that reach
+  the driver port Firefox UI privileges, so enable it only when needed.
+- **Chromium software fallback:** With `HORIZON_CHROMIUM_X11_DISPLAY`,
+  Horizon adds `--enable-unsafe-swiftshader` once to the Chromium launch
+  when `browser.extra_args` does not set it. Chromium uses hardware or
+  Mesa GL when available, and SwiftShader software WebGL when the display
+  has no usable GL driver. SwiftShader is slower and has a larger attack
+  surface; enable this mode only for local panels that need WebGL.
 - **Conflicting environment or arguments:** Horizon refuses to start the
   browser if `XAUTHORITY` is missing or relative, if `WAYLAND_DISPLAY` or
   `WAYLAND_SOCKET` (or `MOZ_HEADLESS` / non-`x11` `GDK_BACKEND` for Firefox)

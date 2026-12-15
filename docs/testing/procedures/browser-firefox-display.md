@@ -17,7 +17,7 @@ This procedure proves that local Firefox and Chromium panels on Linux draw WebGL
 ## 2. Applicability
 
 - Candidate: Linux builds of `horizon` from the branch under test.
-- Platforms: Linux hosts with local Firefox, `geckodriver`, `Xvfb`, `xauth`, and a Mesa or hardware OpenGL driver.
+- Platforms: Linux hosts with local Firefox, `geckodriver`, `Xvfb`, `xauth`, and a Mesa or hardware OpenGL driver, or no usable GL driver to exercise the Chromium SwiftShader fallback.
 - This procedure does not test: macOS, Windows, or remote browser targets.
 
 ## 3. Safety
@@ -103,7 +103,7 @@ This procedure proves that local Firefox and Chromium panels on Linux draw WebGL
 
 2. Start the Horizon host with `HORIZON_CHROMIUM_X11_DISPLAY=:<num>` and `XAUTHORITY=<absolute-path>`, open a local Chromium panel to `webgl.html`, read `#result1`, `#result2`, `navigator.webdriver`, and `automation_disclosure`, then close the panel.
 
-   Result: Chromium renders WebGL 1 and WebGL 2 (`Pass`/`Pass`) on the private X11 display, `navigator.webdriver` is `false`, and `automation_disclosure` is `common_signals_minimized`.
+   Result: Chromium renders WebGL 1 and WebGL 2 (`Pass`/`Pass`) on the private X11 display, through the Mesa or hardware GL driver when available or the SwiftShader fallback when the display has no usable GL driver. `navigator.webdriver` is `false`, and `automation_disclosure` is `common_signals_minimized`.
 
 3. Repeat the three failure environments (`nonlocal.invalid:84`, missing `XAUTHORITY`, `:61240`) with `HORIZON_CHROMIUM_X11_DISPLAY` and call `browser_create` with `backend: chromium`.
 
@@ -118,7 +118,7 @@ This procedure proves that local Firefox and Chromium panels on Linux draw WebGL
 - GL-01: Firefox launches headless without `HORIZON_FIREFOX_X11_DISPLAY`, `navigator.webdriver` is `false`, and no panel remains open after close.
 - GL-02: Both WebGL 1 (`#result1`) and WebGL 2 (`#result2`) report `Pass` before and after reload (a run where only one context reports `Pass` fails). `navigator.webdriver` is `false` and `automation_disclosure` is `preload_fallback` with default settings. Step 5 (`firefox_system_access: true`, `automation_disclosure: common_signals_minimized`, native getter) is required when `geckodriver` 0.37 or newer is installed and is skipped only on older `geckodriver`.
 - GL-03: All three failure cases (`invalid`, `noauth`, `absent`) for `HORIZON_FIREFOX_X11_DISPLAY` return `backend_start_failed`, never echo `nonlocal.invalid`, and leave zero panels open.
-- GL-04: Chromium ignores an invalid `HORIZON_FIREFOX_X11_DISPLAY`, renders WebGL 1 and WebGL 2 (`Pass`/`Pass`) with `navigator.webdriver` equal to `false` and `automation_disclosure: common_signals_minimized` on a valid `HORIZON_CHROMIUM_X11_DISPLAY`, refuses all three invalid/unauthorized/absent `HORIZON_CHROMIUM_X11_DISPLAY` cases with `backend_start_failed` and zero open panels, and a restart without either variable restores headless launch behavior.
+- GL-04: Chromium ignores an invalid `HORIZON_FIREFOX_X11_DISPLAY`, renders WebGL 1 and WebGL 2 (`Pass`/`Pass`) with `navigator.webdriver` equal to `false` and `automation_disclosure: common_signals_minimized` on a valid `HORIZON_CHROMIUM_X11_DISPLAY` (with hardware or Mesa GL, or with the SwiftShader fallback on a display without a usable GL driver), refuses all three invalid/unauthorized/absent `HORIZON_CHROMIUM_X11_DISPLAY` cases with `backend_start_failed` and zero open panels, and a restart without either variable restores headless launch behavior.
 
 ## 8. Cleanup
 
