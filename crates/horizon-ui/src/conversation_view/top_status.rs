@@ -34,7 +34,9 @@ impl HistoryStart {
 /// The status row at the top of the conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TopStatus {
-    /// Older history remains above or a load is in flight.
+    /// The reader can scroll up for the previous page.
+    EarlierAvailable,
+    /// An older page request is pending.
     Loading,
     /// The first loaded line is the true start of the conversation.
     StartOfConversation,
@@ -49,10 +51,19 @@ impl TopStatus {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
+            Self::EarlierAvailable => "Scroll up for earlier messages",
             Self::Loading => "Loading earlier messages…",
             Self::StartOfConversation => "Start of conversation",
             Self::EarlierNotKept => "Earlier messages are no longer kept",
             Self::NoEarlier => "No earlier messages",
+        }
+    }
+
+    pub(super) const fn compact_label(self) -> Option<&'static str> {
+        match self {
+            Self::EarlierAvailable => Some("Scroll up"),
+            Self::Loading => Some("Loading…"),
+            _ => None,
         }
     }
 }
@@ -78,10 +89,16 @@ pub struct TopStatusInput {
 /// the true start.
 #[must_use]
 pub const fn top_status(input: TopStatusInput) -> Option<TopStatus> {
-    if input.has_more_above || input.loading_older {
+    if !input.paging_supported {
+        return None;
+    }
+    if input.loading_older {
         return Some(TopStatus::Loading);
     }
-    if !input.paging_supported || input.is_empty {
+    if input.has_more_above {
+        return Some(TopStatus::EarlierAvailable);
+    }
+    if input.is_empty {
         return None;
     }
     Some(match input.start {
@@ -104,7 +121,7 @@ mod tests {
     };
 
     #[test]
-    fn top_status_shows_loading_while_history_remains_or_loads() {
+    fn top_status_distinguishes_available_and_pending_history() {
         for start in [HistoryStart::Proven, HistoryStart::RowsDropped, HistoryStart::Unknown] {
             let more = TopStatusInput {
                 has_more_above: true,
@@ -116,8 +133,22 @@ mod tests {
                 start,
                 ..AT_TOP
             };
-            assert_eq!(top_status(more), Some(TopStatus::Loading));
+            assert_eq!(top_status(more), Some(TopStatus::EarlierAvailable));
             assert_eq!(top_status(loading), Some(TopStatus::Loading));
+            assert_eq!(
+                top_status(TopStatusInput {
+                    loading_older: true,
+                    ..more
+                }),
+                Some(TopStatus::Loading)
+            );
+            assert_eq!(
+                top_status(TopStatusInput {
+                    paging_supported: false,
+                    ..more
+                }),
+                None
+            );
         }
     }
 

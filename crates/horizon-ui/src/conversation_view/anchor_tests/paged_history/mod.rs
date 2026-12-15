@@ -138,6 +138,7 @@ fn viewport_straddling_top_reserve_and_first_block_stays_exact_px_on_page_arriva
 
     let tail_doc = make_doc(make_uniform_blocks(500, 80, 2), 1);
     let mut opts = ConversationViewOptions {
+        history_paging_supported: true,
         history: HistoryExtentInput {
             history_generation: 0,
             loaded_rows: 300,
@@ -204,6 +205,7 @@ fn viewport_inside_unloaded_reserve_and_at_top_parks_for_incoming_pages() {
 
     let tail_doc = make_doc(make_uniform_blocks(1000, 60, 2), 1);
     let mut opts = ConversationViewOptions {
+        history_paging_supported: true,
         history: HistoryExtentInput {
             history_generation: 0,
             loaded_rows: 240,
@@ -224,7 +226,13 @@ fn viewport_inside_unloaded_reserve_and_at_top_parks_for_incoming_pages() {
     assert_eq!(at_top.output.visible_line_range, None);
     assert!(at_top.output.request_older_history);
     assert!(view.last_loading_row_rect().is_some());
-    assert!(find_text_rect(&at_top.shapes, LOADING_EARLIER_LABEL).is_some());
+    assert!(find_text_rect(&at_top.shapes, "Scroll up for earlier messages").is_some());
+    assert!(find_text_rect(&at_top.shapes, LOADING_EARLIER_LABEL).is_none());
+    opts.history.loading_older = true;
+    let pending = capture_default(&ctx, &mut clock, size, &mut view, &tail_doc, opts);
+    assert_eq!(pending.output.visible_block_count, 0);
+    assert!(find_text_rect(&pending.shapes, LOADING_EARLIER_LABEL).is_some());
+    assert!(find_text_rect(&pending.shapes, "Scroll up").is_none());
     assert_idle_zero_repaints(&ctx, &mut clock, size, &mut view, &tail_doc, opts, "parked_at_top");
 
     // Intermediate page arrives while still more above: scroll stays parked at 0.0.
@@ -515,6 +523,7 @@ fn assert_short_reserve_case(
     let tail_doc = make_doc(make_uniform_blocks(500, 80, 2), 1);
     let mut opts = ConversationViewOptions {
         zoom,
+        history_paging_supported: true,
         history: HistoryExtentInput {
             history_generation: 0,
             loaded_rows: loaded_initial,

@@ -920,7 +920,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   `cargo test --locked -p horizon-ui wheel_over_unloaded_top_reserve`. Result:
   scrolling loaded content stays live without blocking; each arriving older page
   moves zero visible pixels; wheel scrolling over the unloaded top reserve never
-  pans the canvas; the static loading row paints inside the top reserve without
+  pans the canvas; the static history row paints inside the top reserve without
   overlapping blocks or requesting idle repaints; dragging the thumb to the top
   reaches Turn 1 on both cycles; returning to live bottom releases older pages
   and scrolling back reloads them; `VmRSS` reaches a plateau between cycles; and
@@ -931,13 +931,14 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   1. On the home, use a test panel with 120 columns and 40 rows.
   2. Use test output with one request, one tool call, 908 blank rows and one short reply.
   3. On the away device, open **Conversation** in a panel tall enough
-     for the loading row and the reply. Wait for the panel to settle.
+     for the history row and the reply. Leave the panel idle for five seconds.
+     The panel shows **Scroll up for earlier messages**. No request starts.
      The first message stays outside the panel until you scroll up.
   4. Scroll up once over the messages.
      Result: The request, tool call and reply stay visible after the page arrives.
-     The panel shows **No earlier messages**. The loading row stays out of view.
+     The panel shows **No earlier messages**. Neither the hint nor the loading message remains.
   5. With focus on the messages, press **Ctrl+End**.
-     Result: The view returns to the live reply.
+     The live reply and **Scroll up for earlier messages** appear again.
   6. Scroll up again.
      Result: The first message stays visible again.
   7. On the home, add enough replies to fill the panel.
@@ -2232,9 +2233,13 @@ board for the run before and the run after.
   move to the top of loaded content by scrollbar drag, mouse wheel, `Home`, and
   `PageUp`. Result: each input loads older history once through the single
   scroll-position trigger path, loaded content never waits for the network, the
-  view keeps its anchor when older blocks arrive, the top shows
-  `"Loading earlier messages…"` while older history remains or loads, and
-  steady frames after loading request zero repaints.
+  view keeps its anchor when older blocks arrive and steady frames request
+  zero repaints. If the panel can fetch another page, the top shows
+  **Scroll up for earlier messages** until a request starts. Delay one reply
+  on the paired test home. While it is pending, the top shows
+  **Loading earlier messages…**. A quick reply can arrive between frames.
+  Set the text size to **200 %**. Make the panel 320 points wide.
+  Check that **Scroll up** and **Loading…** fit on one line above the reply.
 
   On the mirror panel, press `PageUp` repeatedly while the agent writes
   new lines. Do not stop between updates.

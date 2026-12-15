@@ -194,11 +194,12 @@ fn rule_c_column_loading_status_and_jump_pill_share_column_x_in_wide_mode() {
     let doc = make_doc(16, 1);
     let size = vec2(1816.0, 720.0);
     let options = ConversationViewOptions {
+        history_paging_supported: true,
         history: HistoryExtentInput {
             unloaded_older_rows: 400,
             loaded_rows: 200,
             has_more_above: true,
-            loading_older: false,
+            loading_older: true,
             history_generation: 1,
         },
         ..ConversationViewOptions::default()

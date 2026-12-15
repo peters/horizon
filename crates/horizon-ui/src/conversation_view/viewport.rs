@@ -257,8 +257,11 @@ impl ConversationView {
             atlas_epoch,
         };
 
+        let loading_row_rect =
+            self.paint_top_indicator_row(ui, loading_layout, metrics, options, doc.blocks.is_empty());
         if visible.is_empty() {
-            return self.render_empty_visible_viewport(ui, full_w, loaded_height, frame, loading_layout, metrics);
+            self.cache.trim_to_budget(frame);
+            return Self::render_empty_viewport(ui, full_w, loaded_height, top_reserve, metrics, loading_row_rect);
         }
 
         let slot_top_spacer = self
@@ -276,10 +279,6 @@ impl ConversationView {
         if combined_top > 0.0 {
             ui.allocate_exact_size(Vec2::new(full_w, combined_top), Sense::hover());
         }
-        let loading_row_rect =
-            self.paint_top_indicator_row(ui, loading_layout, metrics, options, doc.blocks.is_empty());
-        #[cfg(not(test))]
-        let _ = loading_row_rect;
 
         let mut rendered_any = false;
         let mut any_height_changed = false;
@@ -340,29 +339,25 @@ impl ConversationView {
         }
     }
 
-    fn render_empty_visible_viewport(
-        &mut self,
+    fn render_empty_viewport(
         ui: &mut Ui,
         full_w: f32,
         loaded_height: f32,
-        frame: u64,
-        loading_layout: LoadingRowLayout,
+        top_reserve: f32,
         metrics: &ConversationMetrics,
+        loading_row_rect: Option<Rect>,
     ) -> ViewportRenderOutcome {
         #[allow(clippy::cast_possible_truncation)]
         let full_content_h = (f64::from(metrics.scroll_pad_top)
-            + f64::from(loading_layout.top_reserve)
+            + f64::from(top_reserve)
             + f64::from(loaded_height)
             + f64::from(metrics.scroll_pad_bottom))
         .max(0.0) as f32;
         if full_content_h > 0.0 {
             ui.allocate_exact_size(Vec2::new(full_w, full_content_h), Sense::hover());
         }
-        let loading_row_rect =
-            paint_static_loading_row_if_visible(ui, loading_layout, metrics, None, &mut self.cached_loading_row);
         #[cfg(not(test))]
         let _ = loading_row_rect;
-        self.cache.trim_to_budget(frame);
         ViewportRenderOutcome {
             visible_count: 0,
             any_height_changed: false,
@@ -380,7 +375,7 @@ impl ConversationView {
         options: ConversationViewOptions,
         is_empty: bool,
     ) -> Option<Rect> {
-        paint_static_loading_row_if_visible(
+        paint_static_top_row_if_visible(
             ui,
             loading_layout,
             metrics,
@@ -473,11 +468,9 @@ impl ConversationView {
     }
 }
 
-/// Paint the plain static loading indicator inside the visible slice of the
-/// top reserve (or the row that [`top_status`] selects inside the top padding
-/// band when no older history can load) without adding layout height,
-/// requesting repaints, or shaping text on steady frames.
-fn paint_static_loading_row_if_visible(
+/// Keep the status in the visible reserve or the top padding. It has no
+/// layout height of its own and requests no repaint.
+fn paint_static_top_row_if_visible(
     ui: &Ui,
     layout: LoadingRowLayout,
     metrics: &ConversationMetrics,
@@ -487,21 +480,20 @@ fn paint_static_loading_row_if_visible(
     if layout.column_width <= 8.0 {
         return None;
     }
-    let (label, font_size, band_min_y, band_max_y) = if layout.top_reserve > 0.0 {
+    let status = status?;
+    let label = status.label();
+    let (font_size, band_min_y, band_max_y) = if matches!(status, TopStatus::EarlierAvailable | TopStatus::Loading) {
         let reserve_min_y =
             f64::from(layout.content_origin_y) + f64::from(metrics.scroll_pad_top) + layout.subpixel_residual;
+        // Leave six em for the short label even in a narrow, highly zoomed panel.
         (
-            TopStatus::Loading.label(),
-            12.5 * metrics.zoom,
+            (12.5 * metrics.zoom).min(layout.column_width / 6.0),
             reserve_min_y,
             reserve_min_y + f64::from(layout.top_reserve),
         )
-    } else if let Some(status) = status.filter(|status| *status != TopStatus::Loading)
-        && metrics.scroll_pad_top >= 8.0
-    {
+    } else if metrics.scroll_pad_top >= 8.0 {
         let pad_min_y = f64::from(layout.content_origin_y) + layout.subpixel_residual;
         (
-            status.label(),
             11.5 * metrics.zoom,
             pad_min_y,
             pad_min_y + f64::from(metrics.scroll_pad_top),
@@ -540,25 +532,38 @@ fn paint_static_loading_row_if_visible(
     let galley = if let Some(cached) = cached_loading_row.as_ref()
         && cached.inputs.same_layout_context(&context)
         && cached.atlas_epoch == layout.atlas_epoch
-        && cached.text == label
+        && (cached.text == label || Some(cached.text.as_str()) == status.compact_label())
     {
         std::sync::Arc::clone(&cached.galley)
     } else {
-        let mut inputs = context;
-        inputs.content_hash = hash_tagged_str(TAG_LOADING_ROW, label);
-        lookup_or_layout_status_galley(
-            ui,
-            label,
-            layout.column_width,
-            &font,
-            color,
-            inputs,
-            layout.atlas_epoch,
-            cached_loading_row,
-        )
-        .0
+        let mut shape = |text: &str| {
+            let mut inputs = context;
+            inputs.content_hash = hash_tagged_str(TAG_LOADING_ROW, text);
+            lookup_or_layout_status_galley(
+                ui,
+                text,
+                layout.column_width,
+                &font,
+                color,
+                inputs,
+                layout.atlas_epoch,
+                cached_loading_row,
+            )
+            .0
+        };
+        let full = shape(label);
+        if full.elided
+            && let Some(short) = status.compact_label()
+        {
+            shape(short)
+        } else {
+            full
+        }
     };
     let text_size = galley.size();
+    if layout.top_reserve > 0.0 && (galley.elided || text_size.y > vis_reserve_rect.height()) {
+        return None;
+    }
     let text_x = layout.column_min_x + ((layout.column_width - text_size.x) * 0.5).max(0.0);
     let text_y = vis_reserve_rect.center().y - text_size.y * 0.5;
     let text_pos = pos2(text_x, text_y);

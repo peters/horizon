@@ -1472,15 +1472,18 @@ for the request limits.
   `MAX_REFLOW_RESTORE_STEPS` (`64`) worker steps and cancels immediately on user
   scroll or return to live bottom.
 - **Short page on an away panel.** An untrusted transcript can have
-  many physical rows and few visible messages. When the loading row
+  many physical rows and few visible messages. When the history row
   fits, an upward scroll can request one page. Idle frames cannot start
   a request or repeat one while it is pending. Use the measured height
   and the validated page extent to keep a complete page above the live
   tail. A gap, a pending request or a live jump prevents this exception.
   The page limit and the live document stay the same.
-- **No animation or idle repaint loop.** The static `"Loading earlier messages…"`
-  row reuses one `LayoutInputs`-keyed cached galley without calling the content
-  hasher on steady frames and requests zero repaints.
+- **Static history status.** The source can report more rows without a pending
+  request. Only a pending request, including a scheduled retry, can show a
+  loading message. Without paging support the view offers no scroll hint.
+  Both labels come from the view. Neither can start a request. The row
+  reuses its cached galley without hashing the text on steady frames and
+  requests zero repaints.
 - **Away-device and live-tail isolation.** Away panels issue no local page
   requests. A mirror uses the history extent from the home. A restore
   requests one page at a time while the home reports more history. The view
@@ -1504,8 +1507,7 @@ for the request limits.
 - A home without `conversation-history-v1` supplies only the live tail.
   A mirror cannot restore a message that the home no longer has. The view
   stops the search after 90 seconds.
-- Rich loading skeleton states and animation pacing belong to a later change;
-  this layer draws only a plain static loading row.
+- This layer draws a static history row. It does not animate a wait.
 
 ## Untrusted: terminal text and agent brief goal in the session why strip
 
