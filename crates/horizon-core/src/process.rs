@@ -88,6 +88,22 @@ pub(crate) fn linux_start_time(pid: u32) -> Option<u64> {
         .ok()
 }
 
+/// The boot time of this computer in seconds after the Unix epoch, from
+/// `/proc/stat`.
+#[cfg(target_os = "linux")]
+pub(crate) fn linux_boot_time_secs() -> Option<i64> {
+    let contents = std::fs::read_to_string("/proc/stat").ok()?;
+    parse_linux_btime_secs(&contents)
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn parse_linux_btime_secs(proc_stat: &str) -> Option<i64> {
+    proc_stat.lines().find_map(|line| {
+        let rest = line.strip_prefix("btime ")?;
+        rest.split_whitespace().next()?.parse::<i64>().ok().filter(|&v| v > 0)
+    })
+}
+
 /// The start time of `pid` as a value that fills itself: `/proc` on Linux, and
 /// one thread on the systems that run `ps`, so the caller of a frame only reads
 /// the value later.

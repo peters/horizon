@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+#[cfg(target_os = "linux")]
+use crate::process::linux_boot_time_secs;
+
 const MAX_REGISTRY_ENTRIES: usize = 4096;
 const MAX_REGISTRY_ENTRY_BYTES: u64 = 64 * 1024;
 const MAX_PROCESS_TREE_DEPTH: usize = 16;
@@ -515,20 +518,6 @@ fn find_owning_probe_root(
 }
 
 #[cfg(target_os = "linux")]
-fn linux_boot_time_secs() -> Option<i64> {
-    let contents = std::fs::read_to_string("/proc/stat").ok()?;
-    parse_linux_btime_secs(&contents)
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn parse_linux_btime_secs(proc_stat: &str) -> Option<i64> {
-    proc_stat.lines().find_map(|line| {
-        let rest = line.strip_prefix("btime ")?;
-        rest.split_whitespace().next()?.parse::<i64>().ok().filter(|&v| v > 0)
-    })
-}
-
-#[cfg(target_os = "linux")]
 fn linux_process_tree_stat(pid: u32, btime_secs: Option<i64>) -> Option<ProcessTreeStat> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     parse_linux_proc_stat_with_btime(&stat, btime_secs)
@@ -651,10 +640,11 @@ mod tests {
 
     use super::{
         LiveClaudePanelProbe, LivePanelProcess, ProcessTreeStat, claude_session_transcript_exists_in,
-        collect_live_session_ids, collect_verified_live_session_ids, parse_linux_btime_secs, parse_linux_proc_stat,
+        collect_live_session_ids, collect_verified_live_session_ids, parse_linux_proc_stat,
         parse_linux_proc_stat_with_btime, parse_ps_etime_millis, parse_ps_stat_table,
         resolve_live_panel_sessions_from_dir,
     };
+    use crate::process::parse_linux_btime_secs;
 
     fn write_entry(dir: &std::path::Path, name: &str, contents: &str) {
         std::fs::write(dir.join(name), contents).expect("write registry entry");

@@ -1,4 +1,4 @@
-use super::{ProcessTimes, environment_value, first_argument, process_name, process_times};
+use super::{ProcessTimes, environment_value, first_argument, process_name, process_times, started_before_change};
 
 #[test]
 fn the_process_name_keeps_fifteen_bytes() {
@@ -36,6 +36,19 @@ fn the_process_times_count_from_the_last_parenthesis() {
     assert_eq!(process_times("no parenthesis"), None);
 }
 
+#[test]
+fn only_a_change_two_seconds_after_the_start_counts() {
+    // Boot at 1000 s, start 5.5 s later (550 ticks): the start reads as 1005.
+    assert!(!started_before_change(1_000, 550, 1_004), "a change before the start");
+    assert!(
+        !started_before_change(1_000, 550, 1_005),
+        "a change in the start second"
+    );
+    assert!(!started_before_change(1_000, 550, 1_006), "a change within the margin");
+    assert!(started_before_change(1_000, 550, 1_007), "a change two seconds later");
+    assert!(!started_before_change(u64::MAX, u64::MAX, u64::MAX), "no overflow");
+}
+
 #[cfg(target_os = "linux")]
 mod processes {
     use std::fs;
@@ -44,7 +57,7 @@ mod processes {
     use std::os::unix::process::CommandExt;
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
-    use std::time::{Duration, Instant};
+    use std::time::{Duration, Instant, SystemTime};
 
     use tempfile::TempDir;
 
@@ -79,12 +92,18 @@ mod processes {
     /// thread that forks while another test writes a program file can make
     /// `exec` fail with "text file busy", so the start is tried again.
     fn start(program: &Path, name: &str, path: &Path) -> Agent {
+        start_with(program, name, path, &[])
+    }
+
+    /// As [`start`], with more variables in the environment of the agent.
+    fn start_with(program: &Path, name: &str, path: &Path, variables: &[(&str, &Path)]) -> Agent {
         let deadline = Instant::now() + Duration::from_secs(30);
         let mut child = loop {
             match Command::new(program)
                 .arg0(name)
                 .args(["-c", "printf R; read _"])
                 .env("PATH", search_path(path))
+                .envs(variables.iter().copied())
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
@@ -198,5 +217,57 @@ mod processes {
         assert!(activity.start_time > 0);
         assert!(!activity.child_work, "the stand-in runs no child");
         assert_eq!(probe_for(agent.0.id(), "claude").activity(), None, "another name");
+    }
+
+    /// A managed Pi install with `current-version`, changed at `changed`.
+    fn pi_install(root: &Path, changed: SystemTime) {
+        fs::create_dir_all(root).expect("install folder");
+        let file = root.join("current-version");
+        fs::write(&file, "1.0.0\n").expect("current-version");
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .and_then(|file| file.set_modified(changed))
+            .expect("change time");
+    }
+
+    #[test]
+    fn a_new_managed_pi_release_makes_the_running_pi_outdated() {
+        let temp = TempDir::new().expect("temp dir");
+        let (bin, root) = (temp.path().join("bin"), temp.path().join("install"));
+        let program = bin.join("pi");
+        install(&program);
+        pi_install(&root, SystemTime::now() - Duration::from_secs(3_600));
+        let agent = start_with(&program, "pi", &bin, &[("PI_MANAGED_INSTALL_ROOT", &root)]);
+        let probe = probe_for(agent.0.id(), "pi");
+        assert_eq!(probe.outdated_program(), None, "the release is older than the process");
+
+        pi_install(&root, SystemTime::now() + Duration::from_secs(60));
+        let outdated = probe.outdated_program().expect("outdated after the new release");
+        assert_eq!(outdated.pid, agent.0.id());
+        assert_eq!(outdated.executable, fs::canonicalize(&program).expect("program"));
+    }
+
+    #[test]
+    fn a_new_release_counts_only_for_a_managed_pi() {
+        let temp = TempDir::new().expect("temp dir");
+        let (bin, root) = (temp.path().join("bin"), temp.path().join("install"));
+        pi_install(&root, SystemTime::now() + Duration::from_secs(60));
+        install(&bin.join("pi"));
+        install(&bin.join("agent"));
+
+        let unmanaged = start(&bin.join("pi"), "pi", &bin);
+        assert_eq!(
+            probe_for(unmanaged.0.id(), "pi").outdated_program(),
+            None,
+            "no install variable"
+        );
+
+        let other = start_with(&bin.join("agent"), "agent", &bin, &[("PI_MANAGED_INSTALL_ROOT", &root)]);
+        assert_eq!(
+            probe_for(other.0.id(), "agent").outdated_program(),
+            None,
+            "not a Pi panel"
+        );
     }
 }

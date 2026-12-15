@@ -1,11 +1,12 @@
 //! Agent programs that were updated on disk while an agent panel still runs
 //! the old program.
 //!
-//! An update of an agent (`claude update`, `codex update`, `agy update`, or the
-//! nightly `horizon-update-agents` timer of the horizon-sync skill) replaces
-//! the program file. A running agent keeps its old program until its panel
-//! restarts. [`AgentUpdateProbe::of`] names the process of one agent panel and
-//! reads only memory, so the UI thread can call it.
+//! An update of an agent (`claude update`, `codex update`, `agy update`,
+//! `pi update`, or the nightly `horizon-update-agents` timer of the
+//! horizon-sync skill) replaces the program file or activates a new release.
+//! A running agent keeps its old program until its panel restarts.
+//! [`AgentUpdateProbe::of`] names the process of one agent panel and reads only
+//! memory, so the UI thread can call it.
 //! [`AgentUpdateProbe::outdated_program`] reads `/proc` and must run on a
 //! worker thread.
 //!
@@ -16,6 +17,13 @@
 //! resolves to a script (`#!`, for example an npm install that runs `node`)
 //! counts only as `(deleted)`, so a probe can miss an update but does not
 //! report one that did not occur. Linux only: other systems report nothing.
+//!
+//! Pi runs as `node` and names its process `pi`. A managed Pi install keeps
+//! each release in its own folder, so no file shows as `(deleted)`. Its
+//! launcher sets `PI_MANAGED_INSTALL_ROOT`, and `pi update` writes the new
+//! release name to `current-version` in that folder. A `pi` process of a Pi
+//! panel is on an older release when that file changed after the process
+//! started.
 //!
 //! [`AgentUpdateProbe::activity`] samples the agent process for a panel whose
 //! agent reports background work, and [`QuietWatch`] decides from those
@@ -28,6 +36,17 @@ pub use quiet::QuietWatch;
 use std::path::PathBuf;
 
 use crate::{Panel, PanelId, agent_definition};
+
+/// The variable that the launcher of a managed Pi install sets to its install
+/// folder.
+#[cfg(target_os = "linux")]
+const PI_INSTALL_ROOT_VARIABLE: &str = "PI_MANAGED_INSTALL_ROOT";
+/// The file in the install folder that names the active Pi release.
+#[cfg(target_os = "linux")]
+const PI_CURRENT_VERSION_FILE: &str = "current-version";
+/// The kernel counts process times in `USER_HZ` ticks, 100 a second on Linux.
+#[cfg(any(target_os = "linux", test))]
+const USER_HZ: u64 = 100;
 
 /// A local agent panel whose agent process a worker can inspect.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,6 +158,22 @@ fn process_times(stat: &str) -> Option<ProcessTimes> {
     })
 }
 
+/// Whether a process that started `start_ticks` after the boot at `boot_secs`
+/// started before a file changed at `changed_secs`. The boot time counts in
+/// whole seconds and the change time is cut to whole seconds, so a change less
+/// than two seconds after the start does not count: a probe can miss an update
+/// but does not report one that did not occur.
+#[cfg(any(target_os = "linux", test))]
+fn started_before_change(boot_secs: u64, start_ticks: u64, changed_secs: u64) -> bool {
+    boot_secs.saturating_add(start_ticks / USER_HZ).saturating_add(1) < changed_secs
+}
+
+/// Whether `program` is the command of a Pi panel.
+#[cfg(target_os = "linux")]
+fn is_pi(program: &str) -> bool {
+    agent_definition(crate::PanelKind::Pi).is_some_and(|definition| definition.default_command == program)
+}
+
 /// The kernel keeps at most 15 bytes of a process name.
 #[cfg(any(target_os = "linux", test))]
 fn process_name(program: &str) -> &str {
@@ -172,10 +207,12 @@ mod linux {
     use std::io::Read;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
+    use std::time::UNIX_EPOCH;
 
     use super::{
-        AgentActivity, AgentUpdateProbe, OutdatedProgram, ProcessTimes, environment_value, first_argument,
-        process_name, process_times,
+        AgentActivity, AgentUpdateProbe, OutdatedProgram, PI_CURRENT_VERSION_FILE, PI_INSTALL_ROOT_VARIABLE,
+        ProcessTimes, USER_HZ, environment_value, first_argument, is_pi, process_name, process_times,
+        started_before_change,
     };
 
     /// The most processes that one probe reads under the panel process.
@@ -183,12 +220,12 @@ mod linux {
     /// The deepest level under the panel process that one probe reads.
     const MAX_DEPTH: usize = 6;
     /// A child that starts this long after the agent is work of the agent,
-    /// not a server that started with it. The kernel counts in `USER_HZ`
-    /// ticks, 100 a second on Linux.
-    const CHILD_WORK_AFTER_TICKS: u64 = 30 * 100;
+    /// not a server that started with it.
+    const CHILD_WORK_AFTER_TICKS: u64 = 30 * USER_HZ;
 
     pub(super) fn outdated_program(probe: &AgentUpdateProbe) -> Option<OutdatedProgram> {
-        agent_processes(probe)?.into_iter().find_map(judge)
+        let pi = is_pi(probe.program);
+        agent_processes(probe)?.into_iter().find_map(|pid| judge(pid, pi))
     }
 
     pub(super) fn activity(probe: &AgentUpdateProbe) -> Option<AgentActivity> {
@@ -227,9 +264,10 @@ mod linux {
         process_times(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
     }
 
-    fn judge(pid: u32) -> Option<OutdatedProgram> {
+    /// `pi` is true for the agent process of a Pi panel.
+    fn judge(pid: u32, pi: bool) -> Option<OutdatedProgram> {
         let executable = fs::read_link(format!("/proc/{pid}/exe")).ok()?;
-        if executable.to_string_lossy().ends_with(" (deleted)") {
+        if executable.to_string_lossy().ends_with(" (deleted)") || (pi && pi_release_changed(pid)) {
             return Some(OutdatedProgram { pid, executable });
         }
         let current = launch_file(pid)?;
@@ -237,6 +275,29 @@ mod linux {
             return None;
         }
         Some(OutdatedProgram { pid, executable })
+    }
+
+    /// Whether the active release of the managed Pi install of `pid` changed
+    /// after `pid` started. A process without the install variable, or with a
+    /// relative install folder, is not a managed Pi and does not count.
+    fn pi_release_changed(pid: u32) -> bool {
+        let changed_after_start = || {
+            let environ = fs::read(format!("/proc/{pid}/environ")).ok()?;
+            let root = Path::new(environment_value(&environ, PI_INSTALL_ROOT_VARIABLE)?);
+            if !root.is_absolute() {
+                return None;
+            }
+            let changed = fs::metadata(root.join(PI_CURRENT_VERSION_FILE))
+                .ok()?
+                .modified()
+                .ok()?
+                .duration_since(UNIX_EPOCH)
+                .ok()?
+                .as_secs();
+            let boot = u64::try_from(crate::process::linux_boot_time_secs()?).ok()?;
+            Some(started_before_change(boot, read_times(pid)?.start_time, changed))
+        };
+        changed_after_start().unwrap_or(false)
     }
 
     /// The file that the launch name of `pid` resolves to now, with the
