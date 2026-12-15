@@ -722,9 +722,16 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   printed number. A child of item 1,024 stays under that item.
   The reader can keep one column per source row within its limit
   of 2,000 rows. The block still has room for only 1,024 top-level
-  nodes. For example, an introduction and 1,025 separate items that
-  all start with `1.` leave room for the first 1,023 items. Each
-  repeated number starts a new list.
+  nodes. If another plain numbered list needs a slot, use the last
+  slot for plain text. Put each item on a separate line with its
+  printed number. For example, after an introduction and 1,025 items
+  that all start with `1.`, the first 1,022 items keep their lists.
+  The last three items share one paragraph. Keep the last list intact
+  if no new list follows. Only plain, flat lists can start this
+  paragraph. Keep simple closing lines after a blank line. Stop
+  at links, styled text, nested items or the text limit. As on
+  other full pages, further groups may be absent from the reply.
+  Use Terminal to check for more text.
 
   Keep a marker with more than nine digits or a zero before another
   digit as text. This keeps all digits when the list format cannot

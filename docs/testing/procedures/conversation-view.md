@@ -1097,6 +1097,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   Both rows must show in order just before the new message.
   Repeat with all 1,025 rows inside a parent item. Keep the last
   two items at the same indent. Put the next item at the parent level.
+
+  Repeat the flat list with `1.` before every station. Keep the
+  introduction. Find `station1024` and `station1025` again. Each
+  search must give one match. Check that the last three stations
+  each start with `1.` and appear once, in order, on separate
+  lines. Add a blank line and `Landing.` to the same reply. Both
+  the closing line and the next message must remain in order.
+  Check that a link, code or a task in the next list cannot
+  extend the plain text or add a new action in that slot.
 - **CV-82** Open the conversation gallery at view width 936 points in dark and
   light themes and scroll to the emphasis block. Result: emphasised prose words,
   bold emphasised words, emphasised links, and emphasised words in headings,

@@ -149,7 +149,7 @@ fn flush_md_blocks_bounded(
     let md = md_blocks.join("\n\n");
     md_blocks.clear();
     let remaining = DocumentLimits::MAX_NODES_PER_CONTAINER.saturating_sub(nodes.len());
-    let mut parsed: Vec<Node> = markdown::parse::reply_nodes(&md).into_iter().take(remaining).collect();
+    let mut parsed = markdown::parse::reply_nodes(&md, remaining);
     trim_embeds_recursive(&mut parsed, block_embed_budget, doc_embed_budget);
     nodes.extend(parsed);
 }

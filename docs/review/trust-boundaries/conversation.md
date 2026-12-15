@@ -218,6 +218,13 @@ workstation. The receiver examines the block again.
   A zero before another digit or a longer number stays text. Keep
   the file rules for those rows. A marker beyond the range of
   `u64` remains ordinary prose.
+  If another numbered list exceeds the space left at the top level of
+  a reply, the last slot can hold plain text. Use only consecutive,
+  complete lists of single plain lines. Plain closing paragraphs can
+  extend the same text. Stop at links, addresses with `://`, styles,
+  tasks, embeds, child nodes or the existing text limit.
+  Preserve earlier complete groups. Never parse the new text as
+  Markdown, a file marker or an action. This adds no file grants.
 - **An embed names only a panel file.** An asset reference is an opaque value
   for the panel file path. It is never a URL. Embed discovery in
   `horizon_conversation::embeds` runs only on structured sources (attached file
