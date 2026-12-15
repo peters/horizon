@@ -101,14 +101,19 @@ fn cached_tool_summary_galleys(
 /// A standalone background command or task completion notice is drawn as a quiet
 /// one-line row with the look of the tool group row (the label and its result,
 /// with failure in [`theme::PALETTE_RED`]).
-pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx<'_, '_, '_>) {
+pub fn render_tool_run(
+    ui: &mut Ui,
+    calls: &[ToolCall],
+    ctx: &mut BlockRenderCtx<'_, '_, '_>,
+    opening: Option<&mut f32>,
+) {
     if !ctx.tool_expanded
         && let Some(fp) = ctx.find.as_deref_mut()
     {
         fp.suppress_painted_count_for_active_block();
     }
     if calls.len() == 1 && is_background_notice_tool_call(&calls[0]) {
-        render_background_notice_row(ui, &calls[0], ctx);
+        render_background_notice_row(ui, &calls[0], ctx, opening);
         return;
     }
     ui.vertical(|ui| {
@@ -196,7 +201,7 @@ pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx
         // Expanded tool call list (subtract 2 px for the 1 px left+right frame stroke).
         if ctx.tool_expanded && !calls.is_empty() {
             ui.add_space(6.0 * ctx.metrics.zoom);
-            render_expanded_tool_list(ui, calls, ctx);
+            render_expanded_tool_list(ui, calls, ctx, opening);
         }
     });
 }
@@ -230,7 +235,12 @@ fn paint_summary_names(
     painter.galley(origin, names, muted);
 }
 
-fn render_expanded_tool_list(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx<'_, '_, '_>) {
+fn render_expanded_tool_list(
+    ui: &mut Ui,
+    calls: &[ToolCall],
+    ctx: &mut BlockRenderCtx<'_, '_, '_>,
+    mut opening: Option<&mut f32>,
+) {
     let inner_width = (ctx.column_width - 2.0).max(40.0);
     let list_frame = Frame::new()
         .fill(theme::PANEL_BG())
@@ -249,12 +259,25 @@ fn render_expanded_tool_list(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRen
                     Stroke::new(1.0, theme::BORDER_SUBTLE()),
                 );
             }
-            render_tool_call_row(ui, call, ctx);
+            render_tool_call_row(ui, call, ctx, opening.take());
         }
     });
 }
 
-fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'_, '_, '_>) {
+fn include_first_line(bottom: Option<&mut f32>, y: f32, galley: &egui::Galley) {
+    if let Some(bottom) = bottom
+        && let Some(row) = galley.rows.first()
+    {
+        *bottom = bottom.max(y + row.pos.y + row.visuals.mesh_bounds.bottom());
+    }
+}
+
+fn render_tool_call_row(
+    ui: &mut Ui,
+    call: &ToolCall,
+    ctx: &mut BlockRenderCtx<'_, '_, '_>,
+    mut opening: Option<&mut f32>,
+) {
     let pad_x = super::style::scale_i8(12.0, ctx.metrics.zoom);
     let pad_y = super::style::scale_i8(6.0, ctx.metrics.zoom);
     Frame::new()
@@ -316,6 +339,7 @@ fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'
                         |ui| {
                             let (name_rect, _) =
                                 ui.allocate_exact_size(Vec2::new(min_name_w, name_galley.size().y), Sense::hover());
+                            include_first_line(opening.as_deref_mut(), name_rect.top(), &name_galley);
                             ui.painter()
                                 .galley(name_rect.min, std::sync::Arc::clone(&name_galley), theme::FG());
                             (name_rect, ())
@@ -336,12 +360,13 @@ fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'
                             job.wrap.max_width = arg_w;
                             (job, Vec::new())
                         });
-                        paint_selectable_galley_with_find(
+                        let (arg, _) = paint_selectable_galley_with_find(
                             ui,
                             &arg_cached,
                             horizon_core::FindRole::Tool,
                             ctx.find.as_deref_mut(),
                         );
+                        include_first_line(opening.as_deref_mut(), arg.rect.top(), &arg_cached.galley);
                     }
                 };
                 if stacked {
@@ -350,12 +375,17 @@ fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'
                     ui.horizontal(fields);
                 }
 
-                render_tool_call_preview_lines(ui, call, ctx);
+                render_tool_call_preview_lines(ui, call, ctx, opening);
             });
         });
 }
 
-fn render_tool_call_preview_lines(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'_, '_, '_>) {
+fn render_tool_call_preview_lines(
+    ui: &mut Ui,
+    call: &ToolCall,
+    ctx: &mut BlockRenderCtx<'_, '_, '_>,
+    mut opening: Option<&mut f32>,
+) {
     let failure_notice = is_background_notice_tool_call(call) && is_background_notice_failure(call);
     for line in &call.preview {
         let preview_w = (ui.available_width() - 12.0 * ctx.metrics.zoom).max(40.0);
@@ -378,7 +408,9 @@ fn render_tool_call_preview_lines(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockR
         });
         ui.horizontal(|ui| {
             ui.add_space(12.0 * ctx.metrics.zoom);
-            paint_selectable_galley_with_find(ui, &cached, horizon_core::FindRole::Tool, ctx.find.as_deref_mut());
+            let (response, _) =
+                paint_selectable_galley_with_find(ui, &cached, horizon_core::FindRole::Tool, ctx.find.as_deref_mut());
+            include_first_line(opening.take(), response.rect.top(), &cached.galley);
         });
     }
 }
@@ -426,7 +458,12 @@ fn cached_background_notice_galleys(
     (label_galley, result_galley)
 }
 
-fn render_background_notice_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'_, '_, '_>) {
+fn render_background_notice_row(
+    ui: &mut Ui,
+    call: &ToolCall,
+    ctx: &mut BlockRenderCtx<'_, '_, '_>,
+    opening: Option<&mut f32>,
+) {
     ui.vertical(|ui| {
         ui.set_max_width(ctx.column_width);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
@@ -525,7 +562,7 @@ fn render_background_notice_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRen
 
         if ctx.tool_expanded {
             ui.add_space(6.0 * ctx.metrics.zoom);
-            render_expanded_tool_list(ui, std::slice::from_ref(call), ctx);
+            render_expanded_tool_list(ui, std::slice::from_ref(call), ctx, opening);
         }
     });
 }

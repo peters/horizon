@@ -2,8 +2,8 @@ use egui::{Rect, Ui, pos2};
 use horizon_conversation::{BlockId, ConversationDocument};
 
 use super::chrome::{
-    JUMP_TO_LIVE_STRIP_HEIGHT, TranscriptScrollIntent, classify_transcript_scroll_intent, paint_jump_to_live_strip,
-    paint_status_line,
+    JUMP_DIVIDER_WIDTH, JUMP_TO_LIVE_STRIP_HEIGHT, TranscriptScrollIntent, classify_transcript_scroll_intent,
+    paint_jump_to_live_strip, paint_status_line,
 };
 use super::style::ConversationMetrics;
 use super::viewport::{block_layout_cache_key, scroll_viewport_height};
@@ -77,10 +77,7 @@ impl ConversationView {
         } else {
             0.0
         };
-        let base_scroll_rect = Rect::from_min_max(
-            full_rect.min,
-            pos2(full_rect.max.x, (full_rect.max.y - status_height).max(full_rect.min.y)),
-        );
+        let (base_scroll_rect, _, _) = split_view_rects(full_rect, 0.0, status_height);
         let was_following_tail = self.virtual_list.is_following_tail();
         let executing_explicit_jump = self.virtual_list.take_pending_explicit_jump();
         let smooth_delta_y = ui.input(egui::InputState::smooth_scroll_delta).y;
@@ -152,6 +149,9 @@ impl ConversationView {
             metrics.scroll_pad_top,
         );
 
+        // Opening a group can make a short page scrollable. Measure it before
+        // allocating Jump to live so the first frame uses the final viewport.
+        let opening = self.measure_opening_group(ui, base_scroll_rect.width(), doc, options, metrics, embed_painter);
         let can_scroll_base =
             self.virtual_list.total_height() + content_pad_y > base_viewport_height + metrics.tail_threshold;
         let jump_strip_height =
@@ -162,6 +162,10 @@ impl ConversationView {
                 0.0
             };
         let (scroll_rect, jump_strip_rect, status_rect) = split_view_rects(full_rect, jump_strip_height, status_height);
+        if let Some(bottom) = opening {
+            self.virtual_list
+                .reveal_opened_group(bottom, visible_text_height(scroll_rect, jump_strip_rect));
+        }
         self.prepare_outline_for_frame(ui, doc, scroll_rect, options, metrics);
         FrameRects {
             scroll_rect,
@@ -228,6 +232,12 @@ impl ConversationView {
             status_elided,
         }
     }
+}
+
+fn visible_text_height(scroll: Rect, jump_strip: Option<Rect>) -> f32 {
+    // The divider is centered on the upper edge of the strip.
+    let edge = jump_strip.map_or(0.0, |_| JUMP_DIVIDER_WIDTH * 0.5);
+    scroll_viewport_height(scroll) - edge
 }
 
 fn split_view_rects(full_rect: Rect, jump_strip_height: f32, status_height: f32) -> (Rect, Option<Rect>, Rect) {

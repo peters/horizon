@@ -145,7 +145,9 @@ impl VirtualListState {
         };
         let loaded_origin = self.loaded_origin_y(scroll_pad_top);
         let offset = match mode {
-            AnchorRestoreMode::ExactPx => loaded_origin + f64::from(slot.y_start) + f64::from(anchor.within_px),
+            AnchorRestoreMode::ExactPx | AnchorRestoreMode::OpeningGroup => {
+                loaded_origin + f64::from(slot.y_start) + f64::from(anchor.within_px)
+            }
             AnchorRestoreMode::Fraction => {
                 if anchor.within_px < 0.0 {
                     if self.top_reserve_height() <= 0.0 && slot.y_start <= 0.0 && anchor.within_px < -1.0 {

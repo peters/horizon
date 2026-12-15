@@ -56,6 +56,8 @@ pub struct ScrollAnchor {
 pub enum AnchorRestoreMode {
     /// Preserve `within_px` exactly so the anchor block stays at the same screen pixel.
     ExactPx,
+    /// Keep the clicked header in place until the first expanded row is measured.
+    OpeningGroup,
     /// Scale by `within_fraction * slot.height` across a layout-context change.
     Fraction,
 }

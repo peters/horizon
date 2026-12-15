@@ -1022,15 +1022,32 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   15. Use nine short replies before the 24 calls. Omit the blank rows.
       Adjust the panel height to put the closed group near the bottom.
   16. Open the group.
-      Result: The header moves up. The view shows command 01 and its result.
+      If necessary, the header moves up to show command 01 and its first result line.
   17. Repeat steps 15 and 16 on a local panel at the live end.
-      Result: The header moves up. Command 01 and its result stay in view.
+      If necessary, the header moves up. Command 01 and its first result line stay in view.
   18. On the local panel, use one request, one tool call and one reply.
   19. Open the group.
       Result: The full list fits. The panel does not show **Jump to live**.
   20. Add 25 short replies from the test program.
       Result: The view follows the last reply.
       None of these actions sends input to the test program.
+  21. In a new local panel, print 320 short requests and replies.
+      Use the `❯` prompt and the format in **CV-23**, steps 2 to 4.
+  22. Print one request, 24 calls with short results, then one short reply.
+  23. Set the panel size to 520 by 480 points. Use the normal text size.
+  24. Type four short lines in the input field. Use **Shift+Enter** between lines.
+  25. Select **24 tool calls** once. Check the first command and its first result line.
+      Both must be visible above **Jump to live**. The four lines stay in the field.
+  26. Close the group. Return to live. Scroll up until the count is near the bottom.
+  27. Select the count again. Check the same two lines. Select the first command.
+  28. Print a new reply. Switch to **Terminal**, then back to **Conversation**.
+      The open group and the four lines in the field must stay in view.
+  29. Print 12 more short replies. Close the group.
+      Scroll until the count is in the middle of the list.
+  30. Open the group. The count must stay in place if both lines fit.
+  31. Repeat steps 21 to 30 with the `›` prompt from **CV-23**, step 14.
+      Print `• Ran station-01` and `  └ outcome-01`. Increase both numbers for each call.
+  32. Repeat both cases with an empty input field. No action sends input to the test program.
 - **CV-74** Open a Conversation panel and check view widths 476, 700, 740, 936
   and 1,816 points in dark and light themes. Result: the body text size is 15,
   16, 17, 18 and 18 points. The text column is 431, 640, 680, 720 and 972

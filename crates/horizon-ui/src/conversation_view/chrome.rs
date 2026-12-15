@@ -21,6 +21,7 @@ pub(super) const JUMP_TO_LIVE_LABEL: &str = "Jump to live";
 /// Dedicated vertical strip height (at 100 % zoom) reserved for the
 /// `Jump to live` control so it never overlaps the last visible transcript line.
 pub(super) const JUMP_TO_LIVE_STRIP_HEIGHT: f32 = 36.0;
+pub(super) const JUMP_DIVIDER_WIDTH: f32 = 1.0;
 
 /// Classification of egui's frame scroll delta (`InputState::smooth_scroll_delta`)
 /// over the conversation transcript viewport.
@@ -129,7 +130,7 @@ pub(super) fn paint_jump_to_live_strip(ui: &mut Ui, strip_rect: Rect, metrics: &
             pos2(strip_rect.min.x, strip_rect.min.y),
             pos2(strip_rect.max.x, strip_rect.min.y),
         ],
-        Stroke::new(1.0, theme::alpha(theme::BORDER_SUBTLE(), 160)),
+        Stroke::new(JUMP_DIVIDER_WIDTH, theme::alpha(theme::BORDER_SUBTLE(), 160)),
     );
 
     let font = FontId::proportional(12.0 * metrics.zoom);

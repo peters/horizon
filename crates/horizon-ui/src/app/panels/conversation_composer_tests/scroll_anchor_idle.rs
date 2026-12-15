@@ -132,3 +132,116 @@ fn scroll_anchor_transitions_settle_to_zero_idle_repaints() {
         "after jump_to_latest",
     );
 }
+
+fn visible_text(output: &egui::FullOutput, label: &str) -> egui::Rect {
+    output
+        .shapes
+        .iter()
+        .find_map(|s| {
+            let mut rows = Vec::new();
+            super::collect_shape_texts(&s.shape, &mut rows);
+            rows.into_iter()
+                .find(|(text, rect)| text.contains(label) && s.clip_rect.contains_rect(*rect))
+                .map(|(_, rect)| rect)
+        })
+        .unwrap_or_else(|| panic!("missing or clipped {label}"))
+}
+
+fn open_group_after_wheel(wheel: f32, trailing: &str) {
+    use super::{click_at, frame, take_writes};
+    use egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, vec2};
+
+    let mut transcript = long_synthetic_transcript();
+    transcript.push_str("❯ Show stations\r\n\r\n");
+    for i in 1..=24 {
+        let _ = write!(transcript, "● Bash(station-{i:02})\r\n  ⎿ outcome-{i:02}\r\n");
+    }
+    let _ = write!(transcript, "● Done.\r\n\r\n{trailing}");
+    let (_temp, ctx, mut app) = quiet_conversation_app();
+    ctx.set_fonts(crate::app::bootstrap::configure_fonts());
+    app.sidebar_visible = false;
+    let (id, writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        transcript.as_bytes(),
+        [40.0; 2],
+        [520.0, 480.0],
+    );
+    wait_for_panels_settled(&ctx, &mut app, &[id]);
+    let draft = "one\ntwo\nthree\nfour";
+    let editor = app.panel_render_caches.conversation_composers.get_mut(&id).unwrap();
+    editor.draft.set_text(draft).unwrap();
+    editor.request_focus();
+    let mut output = frame(&ctx, &mut app, vec![]);
+    for _ in 0..4 {
+        output = frame(&ctx, &mut app, vec![]);
+    }
+    let label = "24 tool calls";
+    if wheel > 0.0 {
+        let pos = visible_text(&output, label).center();
+        let _ = frame(
+            &ctx,
+            &mut app,
+            vec![
+                Event::PointerMoved(pos),
+                Event::MouseWheel {
+                    source: MouseWheelSource::Unknown,
+                    unit: MouseWheelUnit::Point,
+                    delta: vec2(0.0, wheel),
+                    modifiers: Modifiers::NONE,
+                    phase: TouchPhase::Move,
+                },
+            ],
+        );
+        for _ in 0..30 {
+            output = frame(&ctx, &mut app, vec![]);
+        }
+    }
+    assert_eq!(
+        app.panel_render_caches.conversation_views[&id].is_following_tail(),
+        wheel == 0.0
+    );
+    let before = visible_text(&output, label);
+    let _ = click_at(&ctx, &mut app, before.center());
+    let first = frame(&ctx, &mut app, vec![Event::PointerGone]);
+    let opened = visible_text(&first, label);
+    visible_text(&first, "station-01");
+    visible_text(&first, "outcome-01");
+    if trailing.is_empty() {
+        assert!(opened.top() < before.top());
+    } else {
+        assert!((opened.top() - before.top()).abs() <= 0.5);
+    }
+    let mut clock = ctx.input(|i| i.time) + 1.0;
+    for _ in 0..4 {
+        let _ = run_idle_step(&ctx, &mut app, &mut clock, false);
+    }
+    assert_idle_steps_quiet(
+        &ctx,
+        &mut app,
+        &mut clock,
+        false,
+        8,
+        Duration::from_millis(900),
+        "open group",
+    );
+    let settled = frame(&ctx, &mut app, vec![]);
+    assert!((visible_text(&settled, label).top() - opened.top()).abs() <= 0.5);
+    assert_eq!(app.panel_render_caches.conversation_composers[&id].draft.text, draft);
+    assert_eq!(take_writes(&writes), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn opening_a_group_over_a_draft_keeps_the_first_result_above_jump_to_live() {
+    open_group_after_wheel(0.0, "");
+}
+
+#[test]
+fn opening_a_group_after_scrolling_reveals_its_first_command_and_result() {
+    open_group_after_wheel(9.25, "");
+}
+
+#[test]
+fn opening_a_group_with_space_below_keeps_it_in_place() {
+    open_group_after_wheel(0.0, "● Next.\r\n\r\n● Last.\r\n\r\n");
+}
