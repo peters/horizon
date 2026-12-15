@@ -9,7 +9,7 @@ use super::card_space::CardMeasure;
 use super::focus_height::{
     AttachmentTrayLayout, ComposerFieldLayout, ComposerFrameLayout, ComposerLayoutInput, attachment_tray_layout,
 };
-use super::paint::{CTRL_SIZE, SECTION_GAP, TILE_SIZE};
+use super::paint::{COMPOSER_MARGIN, CTRL_SIZE, SECTION_GAP, TILE_SIZE};
 use super::space_order::{Flex, SpaceDemand, SpacePlan, TrayMode, plan_space};
 use super::tray_line::{TRAY_LINE_HEIGHT, show_tray_line};
 use super::{AttachmentTileCacheState, ComposerAction, ComposerWidgetState};
@@ -23,6 +23,20 @@ fn notice_text(text: &str) -> egui::WidgetText {
 
 fn inline_notice(ui: &Ui, text: &str, width: f32) -> std::sync::Arc<egui::Galley> {
     notice_text(text).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Body)
+}
+
+impl ComposerFrameLayout {
+    fn notice_height(&self, ui: &Ui, refusal: Option<&str>) -> Option<f32> {
+        refusal.map(|text| inline_notice(ui, text, self.wrap_width).size().y)
+    }
+
+    /// Keep the full frame until a refusal arrives. Then protect the measured
+    /// notice and allow only the padding that `fit_action_row` can give back.
+    pub(crate) fn minimum_editor_height(&self, ui: &Ui, refusal: Option<&str>) -> f32 {
+        let padding = COMPOSER_MARGIN.sum().y + SECTION_GAP;
+        let frame = self.frame_chrome_height - padding + self.notice_height(ui, refusal).unwrap_or(padding);
+        frame + self.attachment_tray.vertical_span + self.field.height
+    }
 }
 
 /// A refusal can arrive after the parent reserved the editor. Measure it
@@ -39,7 +53,7 @@ pub(super) fn fit_action_row(
         return SECTION_GAP;
     }
     let refusal = state.submit_error().filter(|_| show_refusal);
-    let notice_height = refusal.map_or(0.0, |text| inline_notice(ui, text, layout.wrap_width).size().y);
+    let notice_height = layout.notice_height(ui, refusal).unwrap_or(0.0);
     let content = layout.attachment_tray.vertical_span + layout.field.height + notice_height + CTRL_SIZE;
     let gaps = if refusal.is_some() { 2.0 } else { 1.0 };
     let spare = ui.available_height() - content - frame.stroke.width * 2.0;

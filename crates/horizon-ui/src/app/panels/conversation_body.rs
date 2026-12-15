@@ -548,11 +548,32 @@ pub(super) fn show_conversation_body(
             body_rect.height(),
         )
     };
-    let split_y = (body_rect.max.y - reserved_h).max(body_rect.min.y);
+    let sheet_was_open = conversation_view.why_strip().is_open();
+    let mut split_y = (body_rect.max.y - reserved_h).max(body_rect.min.y);
+    if message_field
+        && question.is_none()
+        && !reply_in_bar
+        && !composer.recovery_stash().is_some()
+        && !sheet_was_open
+        && !find_state.is_open()
+        && why_goal.resolved_summary.is_some()
+    {
+        // Leave room for accents and descenders in the 13-point quote.
+        const SUMMARY_LINE: f32 = 18.0;
+        let room = split_y - super::layout::panel_head_band_top(body_rect);
+        if room < SUMMARY_LINE {
+            let needed = (SUMMARY_LINE - room).min(COMPOSER_BOTTOM_MARGIN);
+            let minimum = planned_layout.minimum_editor_height(ui, composer.submit_error());
+            // A new notice can exceed the current estimate. Let the editor settle first.
+            if minimum <= planned_layout.predicted_composer_height {
+                let height = clamp_reserved_composer_height((reserved_h - needed).max(minimum), body_rect.height());
+                split_y = body_rect.max.y - height;
+            }
+        }
+    }
 
     let conv_rect = Rect::from_min_max(body_rect.min, pos2(body_rect.max.x, split_y));
     let composer_outer_rect = Rect::from_min_max(pos2(body_rect.min.x, split_y), body_rect.max);
-    let sheet_was_open = conversation_view.why_strip().is_open();
     let why_frame = show_why_strip_row(
         ui,
         panel,
