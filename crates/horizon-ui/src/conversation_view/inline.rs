@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use egui::epaint::text::{Glyph, PlacedRow};
 use egui::text::{ByteIndex, LayoutJob, TextFormat};
-use egui::{Color32, CursorIcon, FontId, Galley, Label, Rect, Response, Stroke, Ui, Vec2, WidgetText, pos2};
+use egui::{Color32, CursorIcon, FontId, Galley, Rect, Response, Stroke, Ui, Vec2, pos2};
 use horizon_conversation::links::{
     is_allowed_link_target, is_visible_address, visible_local_addresses, visible_markdown_address,
 };
@@ -503,7 +503,7 @@ pub fn paint_selectable_galley_with_find_reveal(
 ) -> (Response, Option<String>) {
     let response = super::find::paint_galley_with_find(ui, &cached.galley, role, horizontal_reveal, find, |ui| {
         let selectable = !clicked_reply_margin(ui, &cached.galley, role);
-        let resp = ui.add(Label::new(WidgetText::Galley(Arc::clone(&cached.galley))).selectable(selectable));
+        let resp = super::selection::paint_label(ui, &cached.galley, selectable);
         if cached
             .galley
             .job
