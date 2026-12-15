@@ -5,7 +5,8 @@ use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, Conv
 
 use crate::test_egui::DiscardTextures as _;
 
-use super::anchor_tests::find_text_rect;
+use super::anchor_tests::{SteppedClock, assert_idle_zero_repaints, capture_default, find_text_rect};
+use super::tests::find_painted_galley;
 use super::{ConversationView, ConversationViewOptions, ConversationViewOutput, HistoryExtentInput};
 
 struct FittingPanel {
@@ -137,5 +138,56 @@ fn one_upward_scroll_waits_for_the_page_but_an_explicit_jump_ends_the_wait() {
         panel.options.history.loading_older = false;
         let idle = panel.step(Vec::new());
         assert!(idle.is_at_bottom && !idle.request_older_history);
+    }
+}
+
+#[test]
+fn fitting_page_distinguishes_available_and_pending_without_moving_the_reply() {
+    let mut panel = FittingPanel::new();
+    panel.ctx.set_fonts(crate::app::bootstrap::configure_fonts());
+    let mut clock = SteppedClock::new();
+    let full = ("Scroll up for earlier messages", "Loading earlier messages…");
+    let short = ("Scroll up", "Loading…");
+    for (width, zoom, (available, loading)) in [
+        (620.0, 1.0, full),
+        (180.0, 1.0, short),
+        (320.0, 4.0, short),
+        (620.0, 1.0, full),
+    ] {
+        let size = Vec2::new(width, 800.0);
+        let mut opts = panel.options;
+        opts.zoom = zoom;
+        let mut capture = |opts| capture_default(&panel.ctx, &mut clock, size, &mut panel.view, &panel.doc, opts);
+        for _ in 0..4 {
+            capture(opts);
+        }
+        let idle = capture(opts);
+        assert!(idle.output.is_at_bottom && !idle.output.request_older_history);
+        let position = find_text_rect(&idle.shapes, "wide column").expect("reply").top();
+        for (pending, expected, absent) in [
+            (false, available, "Loading"),
+            (true, loading, "Scroll up"),
+            (false, available, "Loading"),
+        ] {
+            opts.history.loading_older = pending;
+            let frame = capture(opts);
+            let galley = find_painted_galley(&frame.shapes, expected).expect("top row");
+            assert_eq!(galley.job.text, expected);
+            assert!(!galley.elided, "clipped status at {width} pt, zoom {zoom}");
+            assert!(find_text_rect(&frame.shapes, absent).is_none());
+            assert!(!frame.output.request_older_history);
+            let reply = find_text_rect(&frame.shapes, "wide column").expect("reply");
+            assert!(find_text_rect(&frame.shapes, expected).expect("status").bottom() <= reply.top());
+            assert_eq!(reply.top().to_bits(), position.to_bits());
+        }
+        assert_idle_zero_repaints(
+            &panel.ctx,
+            &mut clock,
+            size,
+            &mut panel.view,
+            &panel.doc,
+            opts,
+            "available",
+        );
     }
 }

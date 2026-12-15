@@ -643,7 +643,7 @@ fn local_and_mirrored_all_four_scroll_inputs_load_older_idle_and_streaming() {
 }
 
 #[test]
-fn top_indicator_shows_loading_while_pending_and_start_of_conversation_at_top() {
+fn top_indicator_shows_history_available_before_request_and_proven_start_after_loading() {
     let (_temp, ctx, mut app, panel_id) = setup_paged_app(260, 120);
     app.sidebar_visible = false;
     if let Some(p) = app.board.panel_mut(panel_id) {
@@ -662,12 +662,11 @@ fn top_indicator_shows_loading_while_pending_and_start_of_conversation_at_top() 
         .get_mut(&panel_id)
         .expect("view")
         .set_scroll_offset_y(0.0);
-    let while_loading = step_panels_only(&ctx, &mut app, &mut clock, Vec::new());
-    let loading_texts = collect_output_texts(&while_loading);
-    assert!(
-        loading_texts.iter().any(|t| t.contains("Loading earlier messages")),
-        "top reserve must show loading sign while older history remains or loads (got {loading_texts:?})"
-    );
+    // The panel schedules the request after painting this frame.
+    let before_request = step_panels_only(&ctx, &mut app, &mut clock, Vec::new());
+    let texts = collect_output_texts(&before_request);
+    assert!(texts.iter().any(|t| t == "Scroll up for earlier messages"), "{texts:?}");
+    assert!(texts.iter().all(|t| !t.contains("Loading earlier messages")));
 
     scroll_to_top_and_wait_for_all_pages(&ctx, &mut app, panel_id, &mut clock, 1);
     settle_paged_app(&ctx, &mut app, panel_id, &mut clock);

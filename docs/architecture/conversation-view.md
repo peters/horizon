@@ -1212,7 +1212,7 @@ the single S3 scroll-anchor path (`CONV-69`):
   key document syncs on `(doc.revision, history_generation)` so older-page loads
   and releases always refresh slots and embeds even when `tail_revision` does
   not change.
-- **Unloaded top reserve, static loading row, and start-of-conversation row.**
+- **Unloaded top reserve and status row.**
   `HistoryScrollbarEstimate` estimates unloaded height from loaded physical rows
   (`loaded_history_rows` and `unloaded_older_rows` from one atomic
   `PagingStatusSnapshot` on local panels or from the synced history extent on
@@ -1220,10 +1220,16 @@ the single S3 scroll-anchor path (`CONV-69`):
   recalibrates on layout changes, uses smoothed density calibration
   (`CALIBRATION_SMOOTHING_ALPHA = 0.08`), and caps unloaded height at
   `MAX_UNLOADED_SPACER_HEIGHT = 4_000_000.0` so 24,000 rows at 4x zoom do not
-  clip. When the unloaded top reserve intersects the viewport (or a page request
-  is pending), `viewport.rs` paints a cached plain static
-  `"Loading earlier messages…"` row with zero animation loop, zero overlap with
-  blocks, and zero idle repaints. When no older history can load above the
+  clip. In the visible part of this space, `viewport.rs` paints one static row,
+  even when no message is in view. The reserve sets the position. It cannot
+  tell whether the panel has requested a page. When paging is available,
+  `top_status` selects `"Scroll up for earlier messages"` if there is another
+  page and `"Loading earlier messages…"` while a request is pending. This
+  includes the wait for a retry on a mirror. A request can finish between
+  frames. A narrow column uses `"Scroll up"` or `"Loading…"` if the full
+  text would be cut off. If the visible space is too low for the text,
+  the view hides the row. The cached row never covers a block, animates,
+  requests a page or requests a repaint. When no older history can load above the
   oldest loaded block and no request is pending, `viewport.rs` paints one
   cached plain static status row inside the top padding band with zero extra
   layout height and zero idle repaints. One pure function,
@@ -1376,7 +1382,7 @@ the single S3 scroll-anchor path (`CONV-69`):
   not record a position from the older document against the new revision.
   This keeps a live update from interrupting `PageUp` (`CONV-92`).
 - **Short history (`CONV-138`).** Many blank rows can put the first
-  message outside the live tail. If the reply and the loading row both
+  message outside the live tail. If the reply and the history row both
   fit, a local or away panel waits for an upward scroll over the messages.
   A wheel or trackpad gesture that moves a code block sideways stays in
   that block. The view requests one page and waits for it. A jump to

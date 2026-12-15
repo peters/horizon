@@ -166,8 +166,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   the submitted request can look like a tool result. On a current home,
   **Conversation** keeps the request once and **Terminal** keeps the
   original notice. An older home can still show an unnamed tool call.
-- **A short conversation on the away device.** Scroll up to load older
-  messages. If the full conversation fits, the first message stays visible.
+- **A short conversation on the away device.** When the desktop shows
+  **Scroll up for earlier messages**, scroll up over the messages to load a page.
+  **Loading earlier messages…** means a request is pending.
+  A narrow panel can show **Scroll up** or **Loading…**.
+  If the full conversation fits, the first message stays visible.
   On the desktop, select a tool count to read the first command.
   If the list needs more space, the view waits there for you.
   With focus on the messages, press **Ctrl+End** to go back to live.
