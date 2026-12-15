@@ -218,6 +218,9 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   edit, check the draft and press **Send** when ready. To type directly
   into the terminal, press **Ctrl+Escape** in the field. Click the field
   again or change views or panels to return to the draft.
+  On Wayland, a clipboard can contain a picture and text. If the
+  picture is invalid, check the text in the draft. Changing between
+  the draft and the terminal cancels a paste that is still in progress.
 - **Draft while the agent works.** The grey send arrow keeps the text
   and files in the field. **Draft · Not queued** appears where it fits.
   Point to the arrow, press it or press Enter for the same explanation.

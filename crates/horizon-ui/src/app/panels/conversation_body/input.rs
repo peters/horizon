@@ -90,6 +90,24 @@ pub(super) fn is_field_event(event: &Event) -> bool {
     )
 }
 
+/// After a click in the messages the terminal widget can own focus.
+/// Keep a native transfer in the field or let a card handle ordinary paste.
+#[cfg(target_os = "linux")]
+pub(super) fn native_field_target(ctx: &egui::Context, panel: PanelId, available: bool) {
+    let target = egui::Id::unique(("native_image_paste_target", ctx.viewport_id()));
+    ctx.data_mut(|data| {
+        if data.get_temp::<bool>(egui::Id::unique("native_wayland_input")) != Some(true) {
+            return;
+        }
+        if available {
+            // The widget target and its draft owner share an ID but have distinct types.
+            data.insert_temp(target, Some(panel));
+        } else {
+            data.remove::<(PanelId, egui::Id)>(target);
+        }
+    });
+}
+
 /// Give the existing editor the original events before it handles this frame.
 /// Enter runs before the editor applies text. Never send the previous draft
 /// during focus acquisition or while the same frame can still change it.
@@ -104,7 +122,7 @@ pub(super) fn claim_field_keys(ui: &Ui, composer: &mut ComposerWidgetState, nav:
         return false;
     }
     ui.input_mut(|input| {
-        let mut edit = false;
+        let mut edit = std::mem::take(&mut composer.received_native_paste);
         let mut enter = false;
         let mut handoff = false;
         let mut repeat = false;

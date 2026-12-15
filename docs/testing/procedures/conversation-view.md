@@ -1491,6 +1491,23 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       and type a digit. Expect it in the message field. Repeat after
       opening a choice form. The click and typing outside the field
       must neither choose an option nor send the digit to the terminal.
+  23. On an isolated Wayland desktop, use the passive receiver of step 19.
+      Use a test clipboard source that offers two formats together.
+      Give it `map` in `text/plain;charset=utf-8` without a line break.
+      Supply invalid PNG data for `image/png`. Type `Bring a ` and press
+      `Ctrl+V`. Expect `Bring a map` in the field and zero receiver bytes.
+      Press Enter once. Expect one message and one Enter. Repeat after
+      a click in the messages. Repeat with a valid PNG. Expect one
+      attachment and the original text before you send.
+  24. Delay the clipboard response by two seconds. Change to **Terminal**
+      before the response. Expect zero receiver bytes and an unchanged
+      draft. Repeat with a return to **Conversation** before the response.
+      Repeat from **Terminal** to **Conversation**. Then stay in
+      **Terminal** and paste the invalid PNG with text. Expect only
+      `map` at the receiver and no Enter. Check the same text after
+      `Ctrl+Escape` in the field. Repeat step 22 with a clipboard that
+      supplies invalid PNG data and the digit `2`. Expect zero bytes
+      at the receiver.
 - **CV-31** Send one line, then three lines. Result: in the Terminal view, the
   agent got the one line, and then the three lines as one paste.
 

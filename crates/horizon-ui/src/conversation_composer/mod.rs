@@ -134,6 +134,8 @@ pub struct ComposerWidgetState {
     focus_intent: FocusIntent,
     /// Repeats of a withheld Enter cannot make a send deliberate.
     pub(crate) waiting_for_enter_release: bool,
+    /// The transfer completed before the field received this frame's key events.
+    pub(crate) received_native_paste: bool,
     last_text_edit_id: Option<Id>,
     last_drop_rect: Option<Rect>,
     /// What the open card measured in the last frame, `None` without a card.
@@ -207,6 +209,7 @@ impl ComposerWidgetState {
             ime_composing: false,
             focus_intent: FocusIntent::RequestField,
             waiting_for_enter_release: false,
+            received_native_paste: false,
             last_text_edit_id: None,
             last_drop_rect: None,
             card_measure: None,
