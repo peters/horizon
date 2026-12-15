@@ -52,6 +52,24 @@ impl VirtualListState {
         ScrollToBlock::Scheduled
     }
 
+    /// Opening a group at the live end is a reading action. Keep its header in place
+    /// unless it needs more room below it to show the first command.
+    pub fn hold_opened_group(&mut self, block_id: BlockId, scroll_pad_top: f32) {
+        if !self.follow_tail {
+            return;
+        }
+        let Some(y) = self.slot_y_start(block_id) else {
+            return;
+        };
+        let height = self.last_viewport_height.unwrap_or(0.0);
+        let top = self.loaded_origin_y(scroll_pad_top) + f64::from(y);
+        if top > f64::from(self.scroll_offset_y) + 0.5 * f64::from(height) {
+            let _ = self.scroll_to_block_offset(block_id, 0.0);
+        } else {
+            self.pin_offset_via_anchor(self.scroll_offset_y, height, scroll_pad_top);
+        }
+    }
+
     /// Pin the scroll position so that the part `fraction` of the height of
     /// `block_id` is above the top of the viewport, and stop following the
     /// tail.
