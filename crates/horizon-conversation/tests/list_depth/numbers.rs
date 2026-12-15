@@ -1,7 +1,7 @@
 //! Printed numbers in reply lists (CONV-123).
 
-use horizon_conversation::document::{IncrementalDocumentBuilder, build};
-use horizon_conversation::model::{AssetRef, BlockBody, DocumentLimits, Node};
+use horizon_conversation::document::{IncrementalDocumentBuilder, build, build_paged_document};
+use horizon_conversation::model::{AgentKind, AssetRef, BlockBody, DocumentLimits, Node};
 use horizon_conversation::reader::TerminalLines;
 
 use super::{READERS, outline, reply};
@@ -213,20 +213,90 @@ fn padded_and_large_markers_keep_existing_file_eligibility() {
 }
 
 #[test]
-fn repeated_starts_keep_the_bounded_prefix() {
-    let count = DocumentLimits::MAX_NODES_PER_CONTAINER;
-    let rows: Vec<_> = (0..=count).map(|i| format!("  1. Entry {i}")).collect();
-    let rows: Vec<_> = rows.iter().map(String::as_str).collect();
-    for reader in READERS {
-        let nodes = reply(reader, &rows);
-        // Each repeated number needs a separate list. The introduction uses one root slot.
-        assert_eq!(nodes.len(), count);
-        assert_eq!(numbered_runs(&nodes), vec![(1, 1); count - 1]);
-        let items = outline(&nodes);
-        assert_eq!(items.len(), count - 1);
-        for (i, (_, text)) in items.iter().enumerate() {
-            assert_eq!(*text, format!("Entry {i}"));
+fn repeated_starts_keep_the_bounded_prefix_and_the_last_items() {
+    const LIMIT: usize = DocumentLimits::MAX_NODES_PER_CONTAINER;
+    for (kind, question, intro, next, done) in [
+        (AgentKind::Claude, "❯ First", "⏺ Intro", "❯ Another", "⏺ Done."),
+        (AgentKind::Codex, "› First", "• Intro", "› Another", "• Done."),
+    ] {
+        let rows: Vec<_> = (0..=LIMIT).map(|i| format!("  1. Entry {i}")).collect();
+        let mut lines = vec![question, "", intro, ""];
+        lines.extend(rows.iter().map(String::as_str));
+        let mut builder = IncrementalDocumentBuilder::new(kind);
+        for count in [LIMIT - 1, LIMIT, LIMIT + 1, LIMIT - 1, LIMIT + 1] {
+            let input = TerminalLines::from_raw_lines_cols(0, 120, lines[..4 + count].iter().copied());
+            let doc = builder.build(&input);
+            assert_eq!(doc.validate(), Ok(()));
+            assert_eq!(doc.blocks.len(), 2);
+            let BlockBody::Agent(nodes) = &doc.blocks[1].body else {
+                panic!("expected the original reply");
+            };
+            assert_eq!(nodes.len(), LIMIT);
+            let kept = if count < LIMIT { count } else { LIMIT - 2 };
+            let runs = numbered_runs(nodes);
+            assert_eq!(runs.len(), kept);
+            assert!(runs.iter().all(|run| *run == (1, 1)));
+            let items = outline(nodes);
+            assert_eq!(items.len(), kept);
+            for (i, (level, body)) in items.into_iter().enumerate() {
+                assert_eq!(level, 0);
+                assert_eq!(body, format!("Entry {i}"));
+            }
+            if kept < count {
+                let Node::Paragraph(tail) = &nodes[kept + 1] else {
+                    panic!("expected a literal tail");
+                };
+                assert_eq!(tail.len(), 1);
+                assert!(tail[0].link.is_none() && tail[0].style.is_empty());
+                let expected: Vec<_> = rows[kept..count].iter().map(|row| row.trim()).collect();
+                assert_eq!(tail[0].text, expected.join("\n"));
+            }
         }
+        lines.extend(["", "  Landing.", "", next, "", done, ""]);
+        let input = TerminalLines::from_raw_lines_cols(0, 120, lines);
+        let doc = build(kind, &input, None);
+        assert_eq!(doc.blocks.len(), 4);
+        assert_eq!(doc.blocks[1].id.line(), 2);
+        assert_eq!(doc.blocks[2].id.line(), (LIMIT + 8) as u64);
+        let BlockBody::Agent(nodes) = &doc.blocks[1].body else {
+            panic!("expected the original reply");
+        };
+        let Some(Node::Paragraph(runs)) = nodes.last() else {
+            panic!("expected the literal ending");
+        };
+        let expected: Vec<_> = rows[LIMIT - 2..].iter().map(|row| row.trim()).collect();
+        assert_eq!(runs[0].text, format!("{}\n\nLanding.", expected.join("\n")));
+        assert_eq!(builder.build(&input).blocks, doc.blocks);
+        assert_eq!(build_paged_document(kind, &input, 512).to_document().blocks, doc.blocks);
+    }
+}
+
+#[test]
+fn a_numbered_tail_uses_only_free_space_and_keeps_file_markers_literal() {
+    const LIMIT: usize = DocumentLimits::MAX_NODES_PER_CONTAINER;
+    let repeated = vec!["  0. Twin"; LIMIT - 2];
+    for (kind, question, answer) in READERS {
+        let mut lines = vec![question, "", answer, "", "  › [file] ~/sample/before.pdf (3 bytes)"];
+        lines.extend_from_slice(&repeated);
+        lines.extend(["  0. Twin", "  999999999. › [file] ~/sample/later.pdf (3 bytes)"]);
+        let doc = build(kind, &TerminalLines::from_raw_lines_cols(0, 120, lines), None);
+        assert_eq!(doc.validate(), Ok(()));
+        assert_eq!(
+            doc.agent_sent_files.iter().map(AssetRef::as_str).collect::<Vec<_>>(),
+            ["~/sample/before.pdf"]
+        );
+        let BlockBody::Agent(nodes) = &doc.blocks[1].body else {
+            panic!("expected the original reply");
+        };
+        assert_eq!(nodes.len(), LIMIT);
+        let Some(Node::Paragraph(runs)) = nodes.last() else {
+            panic!("expected numbered text");
+        };
+        assert_eq!(
+            runs[0].text,
+            "0. Twin\n0. Twin\n999999999. › [file] ~/sample/later.pdf (3 bytes)"
+        );
+        assert!(runs[0].link.is_none());
     }
 }
 

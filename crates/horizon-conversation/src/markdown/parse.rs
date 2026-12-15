@@ -1,6 +1,9 @@
 //! Bounded `CommonMark`/GFM parser from Markdown text into conversation [`Node`]s.
 
+mod root;
+
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use root::RootNodes;
 
 use crate::embeds;
 use crate::highlight;
@@ -21,20 +24,20 @@ use crate::model::{DocumentLimits, Inline, InlineStyle, ListItem, Node};
 /// - Code blocks receive syntax/diff tokens via [`crate::highlight::tokens`].
 #[must_use]
 pub fn to_nodes(markdown: &str, _limits: &DocumentLimits) -> Vec<Node> {
-    parse(markdown, false)
+    parse(markdown, None)
 }
 
 /// Only generated reply lists carry numbers from a rendered terminal.
-pub(crate) fn reply_nodes(markdown: &str) -> Vec<Node> {
-    parse(markdown, true)
+pub(crate) fn reply_nodes(markdown: &str, remaining: usize) -> Vec<Node> {
+    parse(markdown, Some(remaining))
 }
 
-fn parse(markdown: &str, keep_numbers: bool) -> Vec<Node> {
+fn parse(markdown: &str, reply_space: Option<usize>) -> Vec<Node> {
     let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let parser = Parser::new_ext(markdown, options);
-    let mut builder = MarkdownBuilder::new();
+    let mut builder = MarkdownBuilder::new(reply_space);
     for (event, range) in parser.into_offset_iter() {
-        if keep_numbers && matches!(event, Event::Start(Tag::Item)) {
+        if reply_space.is_some() && matches!(event, Event::Start(Tag::Item)) {
             builder.continue_reply_list(&markdown[range]);
         }
         builder.handle_event(event);
@@ -43,7 +46,7 @@ fn parse(markdown: &str, keep_numbers: bool) -> Vec<Node> {
 }
 
 enum Container {
-    Root(Vec<Node>),
+    Root(RootNodes),
     Quote(Vec<Node>),
     List {
         ordered: bool,
@@ -221,9 +224,9 @@ struct MarkdownBuilder {
 }
 
 impl MarkdownBuilder {
-    fn new() -> Self {
+    fn new(reply_space: Option<usize>) -> Self {
         Self {
-            containers: vec![Container::Root(Vec::new())],
+            containers: vec![Container::Root(RootNodes::new(reply_space))],
             nest_actions: Vec::new(),
             nesting_depth: 0,
             leaf: None,
@@ -244,7 +247,7 @@ impl MarkdownBuilder {
             }
         }
         match self.containers.pop() {
-            Some(Container::Root(nodes)) => nodes,
+            Some(Container::Root(root)) => root.finish(),
             _ => Vec::new(),
         }
     }
@@ -643,7 +646,8 @@ impl MarkdownBuilder {
 
     fn push_node(&mut self, node: Node) {
         match self.containers.last_mut() {
-            Some(Container::Root(nodes) | Container::Quote(nodes) | Container::ListItem { nodes, .. }) => {
+            Some(Container::Root(root)) => root.push(node),
+            Some(Container::Quote(nodes) | Container::ListItem { nodes, .. }) => {
                 if nodes.len() < DocumentLimits::MAX_NODES_PER_CONTAINER {
                     nodes.push(node);
                 }

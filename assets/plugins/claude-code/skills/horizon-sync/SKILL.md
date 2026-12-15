@@ -165,8 +165,13 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   or a separate line to the left of the item text ends that list
   before the next indented group. A checked box under an item stays
   checked. A wrapped row stays in its item. A current home keeps
-  each printed number, including zero and repeated numbers. An older
-  home can replace a number with the next number in the list.
+  each printed number, including zero and repeated numbers. If a
+  long list repeats numbers, the last items can appear as plain
+  text. Each item keeps its number and its own line.
+  If the reply also has links, code or other formatting near the
+  end, check Terminal for more text.
+  An older home can replace a number with the next number in the
+  list or leave out the last items.
 - **Stop before a reply.** In Claude Code, a stop notice directly below
   the submitted request can look like a tool result. On a current home,
   **Conversation** keeps the request once and **Terminal** keeps the
