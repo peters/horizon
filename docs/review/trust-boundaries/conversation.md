@@ -923,7 +923,10 @@ until validated.
   pending item, or interrupt the agent. A later change in the reported
   state cannot turn that press into a send on release. An earlier
   gesture cannot arm a new press, even when the inactive button
-  missed the earlier release.
+  missed the earlier release. If work starts after the paste and stops
+  the final Enter, a fixed notice tells the person to check **Terminal**.
+  This notice cannot confirm delivery or cause a retry. The composer
+  never replaces a newer draft or its files with the first draft.
 - **Kept draft after a mirrored exit (CONV-140).** The home supplies an
   untrusted fallback reason. Only `AgentExited` selects the fixed exit
   notice. The docked field still takes local text, including a key in the

@@ -480,6 +480,21 @@ pub(super) fn blocked_send_message(panel_state: PanelAgentState) -> Option<Strin
     })
 }
 
+impl ComposerWidgetState {
+    /// The initial paste was requested before the delayed Enter was canceled.
+    pub(crate) fn set_canceled_enter(&mut self, reason: &ComposerError, panel_state: Option<PanelAgentState>) {
+        let message = match reason {
+            ComposerError::AgentBusy => "Final Enter canceled. Check Terminal before retrying.".to_owned(),
+            _ => reason.to_string(),
+        };
+        if let Some(state) = panel_state {
+            self.set_send_refusal(message, state);
+        } else {
+            self.set_submit_error(message);
+        }
+    }
+}
+
 pub(super) const fn send_button_tooltip(
     active: bool,
     enabled: bool,

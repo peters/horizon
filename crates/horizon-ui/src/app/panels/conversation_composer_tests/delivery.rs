@@ -17,6 +17,85 @@ pub(super) fn finish_single_submit(ctx: &egui::Context, app: &mut super::Horizon
 }
 
 #[test]
+fn work_after_paste_cancels_the_final_enter_and_keeps_the_current_draft() {
+    use super::stop_recovery::{empty_claude_screen, feed_screen, working_claude_screen};
+    use super::wait_for_conversation;
+
+    for next in [false, true] {
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        let mut clock = TestClock::new(&ctx);
+        let (id, writes) = add_capturing_panel(
+            &mut app,
+            PanelKind::Claude,
+            empty_claude_screen(),
+            [40.0, 40.0],
+            [440.0, 460.0],
+        );
+        let _ = wait_for_doc(&ctx, &mut app, id);
+        let draft_message = |app: &mut super::HorizonApp, name: &str| {
+            let _ = frame(&ctx, app, vec![Event::Text(name.into())]);
+            let draft = &mut app
+                .panel_render_caches
+                .conversation_composers
+                .get_mut(&id)
+                .expect("composer")
+                .draft;
+            assert_eq!(draft.text, name);
+            draft
+                .push_attachment(ComposerAttachment {
+                    asset: AssetRef::new(format!("{name}.png")),
+                    name: format!("{name}.png"),
+                    byte_size: 30,
+                    is_image: true,
+                    upload_percent: None,
+                })
+                .expect("attachment");
+            draft.clone()
+        };
+        let original = draft_message(&mut app, "North");
+        let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+        let _ = frame(&ctx, &mut app, vec![key_release(Key::Enter, Modifiers::NONE)]);
+        assert_eq!(take_writes(&writes), [b"\x1b[200~North.png North\x1b[201~".to_vec()]);
+        let expected = if next {
+            draft_message(&mut app, "East")
+        } else {
+            original
+        };
+
+        feed_screen(&app, id, working_claude_screen());
+        let _ = wait_for_conversation(&ctx, &mut app, id, "working", |conv| {
+            conv.current().is_some_and(|doc| {
+                doc.status
+                    .as_ref()
+                    .is_some_and(horizon_conversation::StatusLine::is_active_work)
+            })
+        });
+        assert!(app.delayed_composer_writes.has_pending_for_panel(id));
+        app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
+        let output = frame(&ctx, &mut app, Vec::new());
+        assert!(!app.delayed_composer_writes.has_pending_for_panel(id));
+        let composer = &app.panel_render_caches.conversation_composers[&id];
+        assert_eq!(composer.draft, expected);
+        assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0]);
+        assert!(
+            find_text_rect(&output, "Final Enter canceled. Check Terminal before retrying.").is_some(),
+            "expected the canceled Enter notice, got {:?}",
+            composer.submit_error()
+        );
+
+        feed_screen(&app, id, empty_claude_screen());
+        let _ = wait_for_conversation(&ctx, &mut app, id, "idle", |conv| {
+            conv.current().is_some_and(|doc| doc.status.is_none())
+        });
+        app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
+        let composer = &app.panel_render_caches.conversation_composers[&id];
+        assert!(composer.submit_error().is_none());
+        assert_eq!(composer.draft, expected);
+        assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0]);
+    }
+}
+
+#[test]
 fn two_equal_submissions_before_enter_keep_the_second_draft_through_a_view_change() {
     let (_temp, ctx, mut app) = app_with_flag(true);
     let mut clock = TestClock::new(&ctx);

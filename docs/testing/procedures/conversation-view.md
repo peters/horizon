@@ -1548,7 +1548,19 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   it until the agent finishes and release it. The notice clears.
   The receiver gets zero bytes across both gestures and
   the draft stays separate from any pending list. A fresh send delivers
-  the text and picture once. Start another long turn.
+  the text and picture once.
+  On a separate test panel, use a receiver that records each input.
+  Have it show a working status immediately after the first paste.
+  Send one line with a picture from an idle panel. Check for **Final
+  Enter canceled. Check Terminal before retrying.** and the original
+  draft with its picture. Use a test clock for the next run
+  (`cargo nextest run -p horizon-ui -- work_after_paste_cancels_the_final_enter`).
+  If a new draft and picture are in the field before the 250 ms delay
+  ends, only that draft and picture stay in the field. Switch to **Terminal** and
+  back. Let the receiver show an idle prompt. The notice clears.
+  In each run the receiver records one paste and no Enter. Check the
+  notice in a short, narrow panel and in a wide panel.
+  Start another long turn.
   Click **Stop**, and in a second run
   press `Esc` while the composer has focus. Result: the agent receives the
   interrupt byte (`\x1b`), the state returns to idle, the transcript shows the
