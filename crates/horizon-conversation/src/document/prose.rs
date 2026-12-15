@@ -251,6 +251,7 @@ pub(crate) fn agent_nodes(
         &mut block_embed_budget,
         remaining_doc_embeds,
     );
+    heading::separate_opening_row(&paragraphs[0], &mut nodes);
     AgentNodesResult { nodes, sent_files }
 }
 

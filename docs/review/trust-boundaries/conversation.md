@@ -175,7 +175,12 @@ workstation. The receiver examines the block again.
   the same bold style as a title. This can change the layout of a single
   prose paragraph. The marker must have no link or code style. The normal
   inline filter and Markdown writer still handle title text and links.
-  A heading gives no access to a file and cannot create an input action.
+  If plain text follows the first row of a reply, the reader must
+  have a separate row boundary. A change of style alone is insufficient.
+  The builder can move one complete bold span without a link into a
+  heading after all file checks. It does not parse the text again.
+  A full block keeps its original nodes. A heading gives no access
+  to a file and cannot create an input action.
 - **Wrapped continuation rows stay in their parent block (`reader/wrap.rs`).**
   Block kind is decided at the row where a block starts. One function
   (`is_wrapped_continuation`) checks non-blank continuity, exact continuation

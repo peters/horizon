@@ -240,6 +240,9 @@ impl ActiveBlock {
                     *table_rows += 1;
                 }
             }
+            if is_wrapped && last.opening_row_end.is_some_and(|end| end.get() == last.text.len()) {
+                last.opening_row_end = None;
+            }
             let use_newline = should_join_with_newline(
                 last,
                 text,

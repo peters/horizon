@@ -120,8 +120,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   counter can have less history after a restart. Scrolling cannot
   recover bytes that expired.
 - **Headings in answers.** An updated home can show a separate bold
-  line such as `### Next steps` as a heading. Plain examples and code
-  keep the hashes. Select **Terminal** to check the original line.
+  line such as `### Next steps` as a heading. At the start of a reply,
+  plain text can follow on the next line without a blank line.
+  Plain examples and code keep the hashes. Select **Terminal** to
+  check the original line.
 - **A tip under a live timer.** On an updated home, the timer stays
   below the reply, including while the program makes room for more
   messages. A narrow panel can shorten the interrupt hint. When its

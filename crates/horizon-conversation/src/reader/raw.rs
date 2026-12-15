@@ -1,6 +1,7 @@
 //! Raw reader document types produced before Markdown conversion.
 
 use std::borrow::Cow;
+use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -10,7 +11,7 @@ use super::input::{
     CellAttributes, ReaderLimits, StyleRun, TerminalColor, TerminalLine, clamp_utf8, find_line_runs, opt_arc_eq,
 };
 use super::layout::{CODE_MARK, QUOTE_BAR, preferred_prose_color, prose_word_starts_runs};
-use super::wrap::{is_pipe_table_row, list_marker_display_width};
+use super::wrap::{is_pipe_table_row, list_marker_display_width, reply_marker_body};
 
 /// Raw conversation document emitted by a terminal reader pass.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -115,6 +116,8 @@ struct ParagraphSpan {
 pub struct RawParagraph {
     /// Visible text (with optional leading quote bar or code marker).
     pub text: String,
+    /// End of a marked opening row. A wrapped continuation cancels this boundary.
+    pub(crate) opening_row_end: Option<NonZeroUsize>,
     prose_color: Option<TerminalColor>,
     spans: Vec<ParagraphSpan>,
     code_tokens: Vec<CodeToken>,
@@ -141,6 +144,7 @@ impl RawParagraph {
         Self {
             list_content_column: list_marker_display_width(&text),
             text,
+            opening_row_end: None,
             prose_color,
             spans: Vec::new(),
             code_tokens: Vec::new(),
@@ -243,6 +247,12 @@ impl RawParagraph {
         let Some((match_start, runs)) = find_line_runs(content, line, None) else {
             return para;
         };
+        if text.starts_with('#')
+            && !line.has_links()
+            && reply_marker_body(&line.text).is_some_and(|body| body.trim_end() == text)
+        {
+            para.opening_row_end = NonZeroUsize::new(text.len());
+        }
         let match_end = match_start + content.len();
         let prefix = para.text.len().saturating_sub(content.len());
         if is_code {
