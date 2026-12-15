@@ -37,7 +37,8 @@ fn drop_image_on_mirror(synced: &mut SyncedAway) {
 /// number of composer tiles that the mirror had after a frame.
 fn most_tiles_until_the_home_refuses(synced: &mut SyncedAway) -> usize {
     let deadline = Instant::now() + Duration::from_secs(15);
-    let mut most = 0;
+    // The drop frame can already have a tile. The next frame can remove it on a fast refusal.
+    let mut most = tile_count(&synced.away_app, synced.away_panel_id);
     loop {
         let _ = frame(&synced.home_ctx, &mut synced.home_app, Vec::new());
         let out = frame(&synced.away_ctx, &mut synced.away_app, Vec::new());

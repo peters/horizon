@@ -1684,6 +1684,10 @@ Run [FDROP-07](../testing/procedures/sync-mirror-file-drop.md#67-fdrop-07---atta
 with a home and an away desktop. Run
 `cargo nextest run -p horizon-ui -- sync_composer sync_drop_on_a_mirror` for the automated checks.
 
+Count tiles from the frame that handles the drop. When the home refuses the upload,
+the next frame can already have removed the tile. The count must reach one in
+Conversation view and return to zero on refusal. It must stay at zero in Terminal view.
+
 | Rule | Expected result | Regression test |
 |---|---|---|
 | Let the view decide the place of a drop (`SYNC-93`) | A file dropped on a mirrored panel in the Conversation view becomes one tile in the composer tray. The same drop in the Terminal view stages no tile and uses the upload that types the saved paths. | `sync_drop_on_a_mirror_in_conversation_view_stages_a_tile`, `sync_drop_on_a_mirror_in_terminal_view_stages_no_tile` |
