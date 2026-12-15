@@ -724,9 +724,9 @@ pub(super) fn show_conversation_body(
         repaint_hook,
         frame_index,
     );
-    let draft_keys =
-        composer_active && !keyboard.input_blocked && (!composer.wants_terminal_keys() || nav_ctx.composer_focused);
-    let held_enter = draft_keys
+    let editor_active = composer_active && !keyboard.input_blocked;
+    let draft_keys = editor_active && (!composer.wants_terminal_keys() || nav_ctx.composer_focused);
+    let field_available = editor_active
         && message_field
         && !sheet_was_open
         && !conversation_view.why_strip().is_open()
@@ -734,8 +734,8 @@ pub(super) fn show_conversation_body(
         && !conv_output.outline_has_focus
         && !switch_gate.block_composer_writes
         && !composer.question_holds_keyboard(ui.ctx())
-        && !planned_layout.card_owns_body
-        && input::claim_field_keys(ui, composer, nav_ctx);
+        && !planned_layout.card_owns_body;
+    let held_enter = field_available && draft_keys && input::claim_field_keys(ui, composer, nav_ctx);
     let composer_wanted_focus = composer.wants_focus();
     let composer_output = show_conversation_composer(
         ui,
@@ -854,6 +854,14 @@ pub(super) fn show_conversation_body(
         composer_has_panel_focus,
         find_pre.bar_has_focus,
     );
+    #[cfg(target_os = "linux")]
+    if is_focused && !composer.wants_terminal_keys() {
+        input::native_field_target(
+            ui.ctx(),
+            panel.id,
+            field_available && !composer_output.model_picker_active && !why_claims_keyboard,
+        );
+    }
 
     ConversationBodyOutcome::Rendered {
         clicked: clicked || why_frame.press_in_ui() || find_pre.clicked_bar,

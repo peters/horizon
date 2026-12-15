@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-core/src/sync/agent_model_switch.rs,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/conversation_body/**,crates/horizon-ui/src/app/panels/conversation_paging.rs,crates/horizon-ui/src/app/panels/conversation_paging/**,crates/horizon-ui/src/app/panels/conversation_paging_tests.rs,crates/horizon-ui/src/app/panels/conversation_why.rs,crates/horizon-ui/src/app/panels/conversation_why/**,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/sync/actions/model_switch.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-ui/src/terminal_widget/input/keyboard.rs,crates/horizon-core/src/sync/conversation/**"
+applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-core/src/sync/agent_model_switch.rs,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/conversation_body/**,crates/horizon-ui/src/app/panels/conversation_paging.rs,crates/horizon-ui/src/app/panels/conversation_paging/**,crates/horizon-ui/src/app/panels/conversation_paging_tests.rs,crates/horizon-ui/src/app/panels/conversation_why.rs,crates/horizon-ui/src/app/panels/conversation_why/**,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/sync/actions/model_switch.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-ui/src/input/native_files.rs,crates/horizon-ui/src/terminal_widget/input/keyboard.rs,crates/horizon-core/src/sync/conversation/**"
 ---
 
 # Trust boundary of the conversation reader and renderer
@@ -914,9 +914,17 @@ until validated.
   paste, image paste or input method event through the hidden terminal.
   The terminal reads a separate snapshot of the same keys. Protect that
   path even if a widget has already handled the event. A deliberate
-  `Ctrl+Escape` handoff leaves the existing write checks in place. The
-  rule covers editor events. The separate native file transfer can
-  finish later and uses the panel recorded when the transfer started.
+  `Ctrl+Escape` handoff leaves the existing write checks in place.
+- **A Wayland paste keeps its destination.** A clipboard source can
+  supply unusable file data with plain text and delay either format.
+  Record the panel and the input destination before reading the data.
+  Deliver a file to the draft only through the usual attachment checks.
+  A text result for that field can only edit the draft within its byte
+  limit. Discard a pending field result when the destination changes.
+  Discard an earlier terminal result when that panel returns to field
+  input. An open choice form cannot register the hidden terminal as
+  a paste destination. A paste already delivered to the terminal cannot
+  be recalled.
 - **No PTY write during paint.** The composer widget emits `ComposerAction`
   values as pure data. Only `HorizonApp::execute_composer_actions` writes
   planned bytes to the panel PTY after paint finishes.

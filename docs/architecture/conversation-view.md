@@ -2064,6 +2064,15 @@ The conversation view has a text field below the conversation.
   events. `Ctrl+Escape` selects terminal input until the field takes focus
   again or the person changes views or panels. The ordinary focus loss
   from a click never selects terminal input.
+- A Wayland clipboard can offer an image or a file list with plain
+  text. The transfer can finish after the paste key event. Record
+  whether the active field owns the paste when the request starts.
+  Keep a valid file as an attachment. If the transfer returns text
+  instead, apply it at the cursor in that field. A change between that
+  field and the terminal cancels the request, even after a return.
+  An open choice form keeps its ordinary input rules. Another terminal
+  panel keeps its own destination. Use CV-30 to check the two formats
+  and the input at the receiver.
 - The editor handles Enter before it applies text, a paste or an input
   method commit. On the frame that takes focus for typing or applies an
   edit, a plain Enter could otherwise send the previous draft. Keep the

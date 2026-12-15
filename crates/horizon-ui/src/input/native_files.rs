@@ -6,6 +6,7 @@ pub(super) struct NativeFileInputs {
     reset_worker: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     cancel_persistence: Option<std::sync::Arc<dyn Fn(u64) + Send + Sync>>,
     focused_surface: Option<u64>,
+    draft_target: Option<horizon_core::PanelId>,
     wayland: bool,
     drops: std::collections::VecDeque<NativeDrop>,
     viewports: std::collections::HashMap<egui::ViewportId, u64>,
@@ -24,11 +25,13 @@ pub(crate) struct NativePaste {
     pub viewport: egui::ViewportId,
     pub paths: Vec<std::path::PathBuf>,
     pub text: Option<String>,
+    pub draft: bool,
 }
 
 struct PasteRequest {
     panel: horizon_core::PanelId,
     viewport: egui::ViewportId,
+    draft: bool,
     started: std::time::Instant,
 }
 
@@ -50,6 +53,19 @@ impl egui::DroppedFile for NativeDroppedFile {
     }
 }
 
+impl NativeFileInputs {
+    fn set_draft_target(&mut self, target: Option<horizon_core::PanelId>) {
+        if self.draft_target != target {
+            // A switch and a return must not revive the first request.
+            let keep_terminal = |panel| target != Some(panel);
+            self.requests
+                .retain(|_, request| !request.draft && keep_terminal(request.panel));
+            self.pastes.retain(|paste| !paste.draft && keep_terminal(paste.panel));
+            self.draft_target = target;
+        }
+    }
+}
+
 impl ObservedKeyboardInputs {
     #[cfg(target_os = "linux")]
     pub(crate) fn native_worker_resetter(&self, reset: impl Fn() + Send + Sync + 'static) {
@@ -66,6 +82,7 @@ impl ObservedKeyboardInputs {
             state.requests.clear();
             state.pastes.clear();
             state.drops.clear();
+            state.draft_target = None;
             let surfaces: Vec<_> = state.windows.keys().copied().collect();
             state.pending_drag_cancellations.extend(surfaces);
             for window in state.windows.values_mut() {
@@ -222,28 +239,29 @@ impl ObservedKeyboardInputs {
 
     pub(crate) fn native_focus(&self, surface: u64, focused: bool) {
         let mut state = self.1.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if focused {
-            state.focused_surface = Some(surface);
-        } else {
-            if state.focused_surface == Some(surface) {
-                state.focused_surface = None;
-            }
-            if let Some(window) = state.windows.get_mut(&surface) {
-                window.1 = None;
-            }
+        let was_focused = state.focused_surface == Some(surface);
+        if was_focused != focused {
+            state.set_draft_target(None);
+            state.focused_surface = focused.then_some(surface);
+        }
+        if (!focused || !was_focused)
+            && let Some(window) = state.windows.get_mut(&surface)
+        {
+            window.1 = None;
         }
     }
 
     pub(crate) fn native_recipient_publisher(
         &self,
-    ) -> impl Fn(egui::ViewportId, f64, Option<horizon_core::PanelId>) + Send + Sync + 'static {
+    ) -> impl Fn(egui::ViewportId, f64, Option<horizon_core::PanelId>, bool) + Send + Sync + 'static {
         // egui owns this callback; a strong observer would make a cycle through
         // the repaint context stored in NativeFileInputs.
         let weak = std::sync::Arc::downgrade(&self.1);
-        move |viewport, scale, target| {
+        move |viewport, scale, target, draft| {
             if let Some(state) = weak.upgrade() {
                 let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 if let Some(surface) = state.focused_surface {
+                    state.set_draft_target(target.filter(|_| draft));
                     state.windows.insert(surface, (scale, target.map(|target| target.0)));
                     state.viewports.insert(viewport, surface);
                 }
@@ -332,6 +350,7 @@ impl ObservedKeyboardInputs {
         state.viewports.retain(|_, window| *window != surface);
         state.drops.retain(|drop| drop.surface != surface);
         if state.focused_surface == Some(surface) {
+            state.set_draft_target(None);
             state.focused_surface = None;
         }
     }
@@ -341,18 +360,20 @@ impl ObservedKeyboardInputs {
         state
             .requests
             .retain(|_, request| request.started.elapsed() < std::time::Duration::from_secs(15));
-        if state.requests.len() >= 16 {
+        if state.focused_surface != Some(surface) || state.requests.len() >= 16 {
             return None;
         }
         let panel = horizon_core::PanelId(state.windows.get(&surface)?.1?);
         let viewport = *state.viewports.iter().find(|(_, window)| **window == surface)?.0;
         state.next_request = state.next_request.checked_add(1)?;
         let token = state.next_request;
+        let draft = state.draft_target == Some(panel);
         state.requests.insert(
             token,
             PasteRequest {
                 panel,
                 viewport,
+                draft,
                 started: std::time::Instant::now(),
             },
         );
@@ -387,6 +408,7 @@ impl ObservedKeyboardInputs {
             state.pastes.push(NativePaste {
                 panel: request.panel,
                 viewport: request.viewport,
+                draft: request.draft,
                 paths,
                 text,
             });
@@ -421,11 +443,16 @@ mod tests {
         observed.native_window_seen(10);
         observed.native_window_seen(20);
         observed.native_focus(10, true);
-        observed.native_recipient_publisher()(egui::ViewportId::ROOT, 1.5, Some(horizon_core::PanelId(2)));
+        observed.native_recipient_publisher()(egui::ViewportId::ROOT, 1.5, Some(horizon_core::PanelId(2)), false);
         let token = observed.native_paste_request(10).unwrap();
         observed.native_focus(10, false);
         observed.native_focus(20, true);
-        observed.native_recipient_publisher()(egui::ViewportId::from_hash_of(20), 2.0, Some(horizon_core::PanelId(3)));
+        observed.native_recipient_publisher()(
+            egui::ViewportId::from_hash_of(20),
+            2.0,
+            Some(horizon_core::PanelId(3)),
+            false,
+        );
         assert_eq!(observed.native_window(10), Some((1.5, None)));
         assert_eq!(observed.native_window(20), Some((2.0, Some(3))));
         observed.native_paste(token, vec![std::path::PathBuf::from("/tmp/image.png")]);
@@ -444,12 +471,12 @@ mod tests {
         let child = egui::ViewportId::from_hash_of("detached");
         observed.native_window_seen(20);
         observed.native_focus(20, true);
-        observed.native_recipient_publisher()(child, 1.0, Some(horizon_core::PanelId(3)));
+        observed.native_recipient_publisher()(child, 1.0, Some(horizon_core::PanelId(3)), false);
         let token = observed.native_paste_request(20).unwrap();
         observed.forget_native_window(20);
         observed.native_window_seen(10);
         observed.native_focus(10, true);
-        observed.native_recipient_publisher()(egui::ViewportId::ROOT, 1.0, Some(horizon_core::PanelId(4)));
+        observed.native_recipient_publisher()(egui::ViewportId::ROOT, 1.0, Some(horizon_core::PanelId(4)), false);
         observed.native_paste(token, vec![std::path::PathBuf::from("/tmp/image.png")]);
         let paste = observed.take_native_pastes().pop().unwrap();
         assert_eq!(paste.panel, horizon_core::PanelId(3));
@@ -458,11 +485,43 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_change_drops_pending_and_completed_pastes_even_after_a_return() {
+        let observed = super::ObservedKeyboardInputs::default();
+        observed.native_window_seen(10);
+        let publish = observed.native_recipient_publisher();
+        let select = |panel| publish(egui::ViewportId::ROOT, 1.0, Some(horizon_core::PanelId(panel)), true);
+        for change_window in [false, true] {
+            observed.native_focus(10, true);
+            select(1);
+            let pending = observed.native_paste_request(10).unwrap();
+            let ready = observed.native_paste_request(10).unwrap();
+            observed.native_paste_text(ready, "map".into());
+            if change_window {
+                observed.native_focus(20, true);
+                assert!(observed.native_paste_request(10).is_none());
+                observed.native_focus(10, true);
+                assert!(observed.native_paste_request(10).is_none());
+            } else {
+                select(2);
+            }
+            select(1);
+            observed.native_paste_text(pending, "stale".into());
+            assert!(observed.take_native_pastes().is_empty());
+            let fresh = observed.native_paste_request(10).unwrap();
+            observed.native_paste_text(fresh, "fresh".into());
+            let received = observed.take_native_pastes();
+            assert_eq!(received.len(), 1);
+            assert!(received[0].draft);
+            assert_eq!(received[0].text.as_deref(), Some("fresh"));
+        }
+    }
+
+    #[test]
     fn cancelled_and_reset_requests_cannot_deliver_later() {
         let observed = super::ObservedKeyboardInputs::default();
         observed.native_window_seen(10);
         observed.native_focus(10, true);
-        observed.native_recipient_publisher()(egui::ViewportId::ROOT, 1.0, Some(horizon_core::PanelId(2)));
+        observed.native_recipient_publisher()(egui::ViewportId::ROOT, 1.0, Some(horizon_core::PanelId(2)), false);
         let token = observed.native_paste_request(10).unwrap();
         observed.cancel_native_paste_request(token);
         observed.native_paste(token, vec![std::path::PathBuf::from("/tmp/image.png")]);
@@ -484,7 +543,7 @@ mod tests {
         context.on_end_pass(
             "test native recipient",
             std::sync::Arc::new(move |_| {
-                publish(egui::ViewportId::ROOT, 1.0, None);
+                publish(egui::ViewportId::ROOT, 1.0, None, false);
             }),
         );
         drop(observed);
@@ -527,7 +586,7 @@ mod tests {
         let observed = super::ObservedKeyboardInputs::default();
         observed.native_window_seen(10);
         observed.native_focus(10, true);
-        observed.native_recipient_publisher()(egui::ViewportId::ROOT, 1.0, Some(horizon_core::PanelId(2)));
+        observed.native_recipient_publisher()(egui::ViewportId::ROOT, 1.0, Some(horizon_core::PanelId(2)), false);
         let token = observed.native_paste_request(10).unwrap();
         observed.native_paste_text(token, "same-offer text".into());
         let paste = observed.take_native_pastes().pop().unwrap();
@@ -678,7 +737,7 @@ mod tests {
         for (surface, viewport) in [(10, egui::ViewportId::ROOT), (20, child)] {
             observed.native_window_seen(surface);
             observed.native_focus(surface, true);
-            observed.native_recipient_publisher()(viewport, 1.0, Some(horizon_core::PanelId(surface)));
+            observed.native_recipient_publisher()(viewport, 1.0, Some(horizon_core::PanelId(surface)), false);
             ctx.input_mut_for(viewport, |input| {
                 input.raw.hovered_files.push(egui::HoveredFile::default());
                 input

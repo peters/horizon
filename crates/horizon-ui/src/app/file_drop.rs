@@ -592,7 +592,26 @@ impl HorizonApp {
     #[cfg(target_os = "linux")]
     pub(super) fn handle_native_image_pastes(&mut self, ctx: &Context) {
         for paste in self.observed_keyboard_inputs.take_native_pastes() {
-            if let Some(text) = paste.text {
+            if paste.draft {
+                if !self.panel_accepts_conversation_composer_drops(paste.panel) {
+                    continue;
+                }
+                if self.sync.is_mirror_input_blocked(paste.panel) {
+                    self.sync.show_view_and_approve_notice();
+                    continue;
+                }
+                let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&paste.panel) else {
+                    continue;
+                };
+                if composer.wants_terminal_keys() {
+                    continue;
+                }
+                composer.received_native_paste = true;
+                if let Some(text) = paste.text {
+                    composer.paste_native_text(ctx, &text);
+                    continue;
+                }
+            } else if let Some(text) = paste.text {
                 self.route_or_paste_text(ctx, paste.panel, paste.viewport, PastedTextKind::NativeText, &text);
                 continue;
             }
@@ -601,7 +620,7 @@ impl HorizonApp {
                 .into_iter()
                 .map(|path| std::sync::Arc::new(ClipboardFile(path)) as egui::DroppedFileHandle)
                 .collect();
-            if self.deliver_files_to_conversation_composer(ctx, paste.panel, &files, false) {
+            if self.deliver_files_to_conversation_composer(ctx, paste.panel, &files, false) || paste.draft {
                 continue;
             }
             self.deliver_files_to_terminal(paste.panel, &files, paste.viewport, false);
@@ -820,7 +839,7 @@ mod tests {
         observed.set_wayland_backend(true);
         observed.native_window_seen(10);
         observed.native_focus(10, true);
-        observed.native_recipient_publisher()(egui::ViewportId::ROOT, 1.0, None);
+        observed.native_recipient_publisher()(egui::ViewportId::ROOT, 1.0, None, false);
         let tokens: Vec<_> = paths
             .iter()
             .map(|path| {

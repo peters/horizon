@@ -225,3 +225,176 @@ fn first_digit_beside_a_waiting_preview_edits_the_message_without_opening_the_fo
     assert_eq!(take_writes(&writes), Vec::<Vec<u8>>::new());
     assert_eq!(app.panel_render_caches.conversation_composers[&id].draft.text, "2");
 }
+
+// The native selection worker is specific to Linux.
+#[cfg(target_os = "linux")]
+mod wayland {
+    use super::super::{HorizonApp, VIEWPORT, raw_input, run_app_frame_with_input};
+    use super::*;
+
+    fn native_frame(ctx: &egui::Context, app: &mut HorizonApp, events: Vec<Event>) {
+        let mut input = raw_input(VIEWPORT, None);
+        input.events = events;
+        eframe::App::raw_input_hook(app, ctx, &mut input);
+        let _ = run_app_frame_with_input(ctx, app, input);
+    }
+
+    fn request(ctx: &egui::Context, app: &mut HorizonApp) -> u64 {
+        app.observed_keyboard_inputs.set_wayland_backend(true);
+        app.observed_keyboard_inputs.native_window_seen(10);
+        app.observed_keyboard_inputs.native_focus(10, true);
+        native_frame(ctx, app, vec![]);
+        app.observed_keyboard_inputs
+            .native_paste_request(10)
+            .expect("focused recipient")
+    }
+
+    #[test]
+    fn a_choice_card_does_not_send_a_native_text_fallback() {
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        let ansi = super::super::QUESTION_MULTI_FIXTURE.replace('\n', "\r\n");
+        let (id, writes) = add_capturing_panel(
+            &mut app,
+            PanelKind::Claude,
+            ansi.as_bytes(),
+            [40.0, 40.0],
+            [760.0, 680.0],
+        );
+        let _ = wait_for_doc(&ctx, &mut app, id);
+        blur(&ctx, &mut app, id);
+        let _ = take_writes(&writes);
+        let observed = app.observed_keyboard_inputs.clone();
+        observed.set_wayland_backend(true);
+        observed.native_window_seen(10);
+        observed.native_focus(10, true);
+        native_frame(&ctx, &mut app, vec![]);
+        assert!(observed.native_paste_request(10).is_none());
+        native_frame(&ctx, &mut app, vec![Event::Paste("2".into())]);
+        assert_eq!(take_writes(&writes), Vec::<Vec<u8>>::new());
+        assert!(app.panel_render_caches.conversation_composers[&id].draft.is_empty());
+    }
+
+    #[test]
+    fn fallback_text_edits_the_field_and_needs_a_fresh_enter() {
+        for focused in [true, false] {
+            let (_temp, ctx, mut app) = app_with_flag(true);
+            let mut clock = TestClock::new(&ctx);
+            let (id, writes) = blurred_draft(&ctx, &mut app);
+            if focused {
+                app.panel_render_caches
+                    .conversation_composers
+                    .get_mut(&id)
+                    .unwrap()
+                    .request_focus();
+            }
+            let token = request(&ctx, &mut app);
+            app.observed_keyboard_inputs.native_paste_text(token, " map".into());
+            native_frame(&ctx, &mut app, vec![enter()]);
+            native_frame(&ctx, &mut app, vec![key_release(Key::Enter, Modifiers::NONE)]);
+            app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
+            assert_eq!(take_writes(&writes), Vec::<Vec<u8>>::new(), "focused {focused}");
+            let field = &app.panel_render_caches.conversation_composers[&id];
+            assert_eq!(field.draft.text, "keep map");
+            assert!(field.has_focus(&ctx));
+            native_frame(&ctx, &mut app, vec![enter()]);
+            app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
+            assert_eq!(
+                take_writes(&writes),
+                [b"\x1b[200~keep map\x1b[201~".to_vec(), b"\r".to_vec()]
+            );
+        }
+    }
+
+    #[test]
+    fn text_replaces_only_the_selection_and_keeps_staged_files() {
+        use egui::text::{CCursor, CCursorRange};
+
+        let (temp, ctx, mut app) = app_with_flag(true);
+        let (id, writes) = blurred_draft(&ctx, &mut app);
+        let file = temp.path().join("map.txt");
+        std::fs::write(&file, "sample").unwrap();
+        let token = request(&ctx, &mut app);
+        app.observed_keyboard_inputs.native_paste(token, vec![file]);
+        native_frame(&ctx, &mut app, vec![enter()]);
+        native_frame(&ctx, &mut app, vec![key_release(Key::Enter, Modifiers::NONE)]);
+        wait_for_attachment_count(&ctx, &mut app, id, 1);
+        let field = app.panel_render_caches.conversation_composers.get_mut(&id).unwrap();
+        field.draft.text = "一 trail 三".into();
+        field.request_focus();
+        let token = request(&ctx, &mut app);
+        let editor = ctx.memory(egui::Memory::focused).unwrap();
+        let mut state = egui::TextEdit::load_state(&ctx, editor).unwrap();
+        state
+            .cursor
+            .set_char_range(Some(CCursorRange::two(CCursor::new(2), CCursor::new(7))));
+        state.store(&ctx, editor);
+        app.observed_keyboard_inputs.native_paste_text(token, "二".into());
+        native_frame(&ctx, &mut app, vec![]);
+        let field = &app.panel_render_caches.conversation_composers[&id];
+        assert_eq!(field.draft.text, "一 二 三");
+        assert_eq!(field.draft.attachments.len(), 1);
+        assert_eq!(take_writes(&writes), Vec::<Vec<u8>>::new());
+    }
+
+    #[test]
+    fn a_late_file_or_text_cannot_follow_a_view_switch() {
+        for back in [false, true] {
+            let (temp, ctx, mut app) = app_with_flag(true);
+            let (id, writes) = blurred_draft(&ctx, &mut app);
+            let file = temp.path().join("map.txt");
+            std::fs::write(&file, "sample").unwrap();
+            let text = request(&ctx, &mut app);
+            let attachment = app.observed_keyboard_inputs.native_paste_request(10).unwrap();
+            app.toggle_focused_panel_conversation_view(&ctx);
+            native_frame(&ctx, &mut app, vec![]);
+            if back {
+                app.toggle_focused_panel_conversation_view(&ctx);
+                native_frame(&ctx, &mut app, vec![]);
+            }
+            app.observed_keyboard_inputs.native_paste_text(text, "change".into());
+            app.observed_keyboard_inputs.native_paste(attachment, vec![file]);
+            native_frame(&ctx, &mut app, vec![]);
+            assert_eq!(take_writes(&writes), Vec::<Vec<u8>>::new(), "back {back}");
+            let draft = &app.panel_render_caches.conversation_composers[&id].draft;
+            assert_eq!(draft.text, "keep");
+            assert_eq!(draft.attachments.len(), 0);
+        }
+    }
+
+    #[test]
+    fn a_terminal_reply_cannot_reach_the_hidden_terminal_after_returning_to_the_field() {
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        let (id, writes) = blurred_draft(&ctx, &mut app);
+        app.toggle_focused_panel_conversation_view(&ctx);
+        let token = request(&ctx, &mut app);
+        app.toggle_focused_panel_conversation_view(&ctx);
+        native_frame(&ctx, &mut app, vec![]);
+        app.observed_keyboard_inputs.native_paste_text(token, "map".into());
+        native_frame(&ctx, &mut app, vec![]);
+        assert_eq!(take_writes(&writes), Vec::<Vec<u8>>::new());
+        assert_eq!(app.panel_render_caches.conversation_composers[&id].draft.text, "keep");
+    }
+
+    #[test]
+    fn deliberate_terminal_paste_still_writes_once() {
+        for switch_view in [true, false] {
+            let (_temp, ctx, mut app) = app_with_flag(true);
+            let (id, writes) = blurred_draft(&ctx, &mut app);
+            if switch_view {
+                app.toggle_focused_panel_conversation_view(&ctx);
+            } else {
+                let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::CTRL)]);
+                let _ = frame(&ctx, &mut app, vec![key_release(Key::Escape, Modifiers::CTRL)]);
+            }
+            let token = request(&ctx, &mut app);
+            app.observed_keyboard_inputs.native_paste_text(token, "map".into());
+            native_frame(&ctx, &mut app, vec![]);
+            assert_eq!(
+                take_writes(&writes),
+                [b"\x1b[200~map\x1b[201~".to_vec()],
+                "terminal {switch_view}"
+            );
+            assert_eq!(app.panel_render_caches.conversation_composers[&id].draft.text, "keep");
+        }
+    }
+}

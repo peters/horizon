@@ -313,11 +313,40 @@ pub(super) fn cursor_line_flags(ctx: &egui::Context, id: Id, text: &str) -> (boo
     (!before.contains('\n'), !after.contains('\n'), Some(idx))
 }
 
+#[cfg(target_os = "linux")]
+impl ComposerWidgetState {
+    /// A native offer can return plain text after the editor's key event.
+    /// Keep the edit local to this field, including its cursor and selection.
+    pub(crate) fn paste_native_text(&mut self, ctx: &egui::Context, text: &str) {
+        let Some(id) = self.last_text_edit_id else { return };
+        if !self.accepts_input || self.ime_composing || self.card_owned_body || self.model_picker.is_open() {
+            return;
+        }
+        match insert_at_cursor(ctx, id, self, None, text) {
+            Ok(()) => {
+                self.request_focus();
+                super::clear_error_if_valid(self);
+            }
+            Err(error) => self.set_submit_error(error.to_string()),
+        }
+    }
+}
+
 pub(super) fn insert_newline_at_cursor(
     ctx: &egui::Context,
     id: Id,
     state: &mut ComposerWidgetState,
     cursor_char_idx: Option<usize>,
+) -> Result<(), ComposerError> {
+    insert_at_cursor(ctx, id, state, cursor_char_idx, "\n")
+}
+
+fn insert_at_cursor(
+    ctx: &egui::Context,
+    id: Id,
+    state: &mut ComposerWidgetState,
+    cursor_char_idx: Option<usize>,
+    text: &str,
 ) -> Result<(), ComposerError> {
     let char_count = state.draft.text.chars().count();
     let (start_char, end_char) = TextEdit::load_state(ctx, id)
@@ -337,20 +366,25 @@ pub(super) fn insert_newline_at_cursor(
     let start_byte = char_to_byte_index(&state.draft.text, start_char);
     let end_byte = char_to_byte_index(&state.draft.text, end_char);
     let removed_bytes = end_byte.saturating_sub(start_byte);
-    let next_len = state.draft.text.len().saturating_sub(removed_bytes).saturating_add(1);
+    let next_len = state
+        .draft
+        .text
+        .len()
+        .saturating_sub(removed_bytes)
+        .saturating_add(text.len());
     if next_len > ComposerLimits::MAX_DRAFT_BYTES {
         return Err(ComposerError::DraftTooLong {
             len: next_len,
             max: ComposerLimits::MAX_DRAFT_BYTES,
         });
     }
-    state.draft.text.replace_range(start_byte..end_byte, "\n");
+    state.draft.text.replace_range(start_byte..end_byte, text);
     state.history.reset_navigation();
 
     if let Some(mut edit_state) = TextEdit::load_state(ctx, id) {
         edit_state
             .cursor
-            .set_char_range(Some(CCursorRange::one(CCursor::new(start_char + 1))));
+            .set_char_range(Some(CCursorRange::one(CCursor::new(start_char + text.chars().count()))));
         edit_state.store(ctx, id);
     }
     Ok(())

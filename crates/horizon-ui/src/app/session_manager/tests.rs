@@ -199,7 +199,7 @@ fn session_switch_cancels_native_input_before_panel_ids_are_reused() {
 
     input.native_window_seen(10);
     input.native_focus(10, true);
-    input.native_recipient_publisher()(egui::ViewportId::ROOT, 1.0, Some(horizon_core::PanelId(1)));
+    input.native_recipient_publisher()(egui::ViewportId::ROOT, 1.0, Some(horizon_core::PanelId(1)), false);
     let queued = input.native_paste_request(10).expect("queued request");
     let pending = input.native_paste_request(10).expect("pending request");
     input.native_paste(queued, vec![std::path::PathBuf::from("/tmp/old.txt")]);

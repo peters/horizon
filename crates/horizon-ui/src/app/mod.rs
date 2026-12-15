@@ -624,11 +624,12 @@ impl eframe::App for HorizonApp {
                     "native image paste recipient",
                     std::sync::Arc::new(move |ctx| {
                         let viewport = ctx.viewport_id();
-                        let target = ctx.data_mut(|data| {
+                        let (target, draft) = ctx.data_mut(|data| {
                             let id = egui::Id::unique(("native_image_paste_target", viewport));
                             let target = data.get_temp::<(PanelId, egui::Id)>(id);
                             data.remove::<(PanelId, egui::Id)>(id);
-                            target
+                            let draft = data.remove_temp::<Option<PanelId>>(id).flatten();
+                            (target, draft)
                         });
                         if ctx.input(|input| input.focused) {
                             let target = target
@@ -638,7 +639,7 @@ impl eframe::App for HorizonApp {
                                 })
                                 .map(|(panel, _)| panel);
                             let scale = ctx.input(|input| input.viewport().native_pixels_per_point.unwrap_or(1.0));
-                            publish_target(viewport, f64::from(scale), target);
+                            publish_target(viewport, f64::from(scale), target, target.is_some() && target == draft);
                         }
                     }),
                 );
