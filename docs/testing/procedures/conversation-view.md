@@ -937,6 +937,13 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Adjust the panel height to put the closed group near the bottom.
   16. Open the group.
       Result: The header moves up. The view shows command 01 and its result.
+  17. Repeat steps 15 and 16 on a local panel at the live end.
+      Result: The header moves up. Command 01 and its result stay in view.
+  18. On the local panel, use one request, one tool call and one reply.
+  19. Open the group.
+      Result: The full list fits. The panel does not show **Jump to live**.
+  20. Add 25 short replies from the test program.
+      Result: The view follows the last reply.
       None of these actions sends input to the test program.
 - **CV-74** Open a Conversation panel and check view widths 476, 700, 740, 936
   and 1,816 points in dark and light themes. Result: the body text size is 15,
