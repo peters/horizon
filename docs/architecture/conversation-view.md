@@ -2079,6 +2079,14 @@ The conversation view has a text field below the conversation.
   read never triggers a send. A held key or pointer needs a fresh
   press. Expire each read after 15 seconds and discard a late reply.
   Use CV-30 to check both formats and the input at the receiver.
+- Once the desktop field receives pixels, it owns the picture. The
+  image writer and the file size check can both finish after a switch
+  to Terminal. Reserve a place in the draft before starting the write.
+  Match both replies to that reservation, even when pictures finish
+  out of order. Never choose a new destination when the file is ready.
+  Keep Send and Enter on hold for that draft through both steps. Report
+  a failed save or a 15 second timeout and ignore a late reply. Check
+  the draft and the terminal receiver separately with CV-30.
 - The editor handles Enter before it applies text, a paste or an input
   method commit. On the frame that takes focus for typing or applies an
   edit, a plain Enter could otherwise send the previous draft. Keep the

@@ -20,28 +20,23 @@ use horizon_core::PanelId;
 use self::stat_pool::{AttachmentStatFn, StatLimits, StatPool, StatRequest};
 use crate::conversation_composer::ComposerWidgetState;
 
+#[derive(Clone, Copy)]
+enum AttachmentSequence {
+    File(u64),
+    PastedImage(u64),
+}
+
 /// Result of off-UI-thread attachment sizing for one dropped or picked file.
 pub(in crate::app) struct StagedAttachmentResult {
     pub(in crate::app) panel_id: PanelId,
-    seq: u64,
+    seq: AttachmentSequence,
     path: PathBuf,
     outcome: Result<usize, String>,
 }
 
+#[derive(Default)]
 struct PanelAttachmentOrder {
-    next_seq: u64,
     committed_seqs: Vec<u64>,
-}
-
-impl Default for PanelAttachmentOrder {
-    fn default() -> Self {
-        Self {
-            // Start at 1 so pre-existing attachments pushed outside the stager
-            // can safely sit at sentinel sequence 0 before any enqueued file.
-            next_seq: 1,
-            committed_seqs: Vec::new(),
-        }
-    }
 }
 
 fn validate_attachment_file(path: &Path) -> Result<usize, String> {
@@ -61,11 +56,12 @@ fn validate_attachment_file(path: &Path) -> Result<usize, String> {
 /// The stats run on the threads of [`stat_pool`], where a stat that hangs
 /// costs only itself: it loses its worker slot after a short grace period and
 /// is reported as not readable at a deadline. Order is decided on the UI
-/// thread at enqueue time via per-panel sequence numbers: a finished
+/// thread at enqueue time via sequence numbers: a finished
 /// attachment is inserted into its reserved sequence slot without waiting on
 /// unfinished earlier files.
 pub(in crate::app) struct ComposerAttachmentStager {
     pool: Arc<StatPool>,
+    next_seq: u64,
     panel_order: HashMap<PanelId, PanelAttachmentOrder>,
     rx: Receiver<StagedAttachmentResult>,
 }
@@ -79,20 +75,49 @@ impl ComposerAttachmentStager {
         let (tx, rx) = mpsc::channel();
         Self {
             pool: StatPool::new(stat_fn, limits, tx),
+            next_seq: 1,
             panel_order: HashMap::new(),
             rx,
         }
     }
 
-    fn allocate_seq(&mut self, panel_id: PanelId) -> u64 {
-        let order = self.panel_order.entry(panel_id).or_default();
-        let seq = order.next_seq;
-        order.next_seq = order.next_seq.saturating_add(1);
+    // Zero precedes every staged file. Do not reuse a pending picture's
+    // sequence when a panel goes away and another one gets its ID.
+    fn allocate_seq(&mut self) -> u64 {
+        let seq = self.next_seq;
+        self.next_seq = seq.saturating_add(1);
         seq
     }
 
+    pub(in crate::app) fn reserve_image(&mut self, ctx: &Context, state: &mut ComposerWidgetState) -> u64 {
+        let seq = self.allocate_seq();
+        state.expect_image(ctx, seq);
+        seq
+    }
+
+    pub(in crate::app) fn picture_written(
+        &self,
+        ctx: &Context,
+        state: &mut ComposerWidgetState,
+        panel_id: PanelId,
+        seq: u64,
+        path: Option<PathBuf>,
+    ) {
+        if let Some(path) = path {
+            if state.expects_image(seq) {
+                self.check(ctx, panel_id, path, AttachmentSequence::PastedImage(seq));
+            }
+        } else if state.finish_image_paste(seq) {
+            state.set_submit_error("Could not save the pasted image. Check the draft before sending.");
+        }
+    }
+
     pub(in crate::app) fn enqueue(&mut self, ctx: &Context, panel_id: PanelId, path: PathBuf) {
-        let seq = self.allocate_seq(panel_id);
+        let seq = self.allocate_seq();
+        self.check(ctx, panel_id, path, AttachmentSequence::File(seq));
+    }
+
+    fn check(&self, ctx: &Context, panel_id: PanelId, path: PathBuf, seq: AttachmentSequence) {
         stat_pool::submit(
             &self.pool,
             StatRequest {
@@ -109,9 +134,14 @@ impl ComposerAttachmentStager {
     }
 
     pub(in crate::app) fn apply_result(&mut self, result: StagedAttachmentResult, state: &mut ComposerWidgetState) {
+        let seq = match result.seq {
+            AttachmentSequence::File(seq) => seq,
+            AttachmentSequence::PastedImage(seq) if state.finish_image_paste(seq) => seq,
+            AttachmentSequence::PastedImage(_) => return,
+        };
         match result.outcome {
             Ok(byte_size) => {
-                let _ = self.stage_at_seq(result.panel_id, result.seq, state, &result.path, byte_size);
+                let _ = self.stage_at_seq(result.panel_id, seq, state, &result.path, byte_size);
             }
             Err(message) => {
                 state.set_submit_error(message);
@@ -126,7 +156,7 @@ impl ComposerAttachmentStager {
         path: &Path,
         byte_size: usize,
     ) -> Result<(), ComposerError> {
-        let seq = self.allocate_seq(panel_id);
+        let seq = self.allocate_seq();
         self.stage_at_seq(panel_id, seq, state, path, byte_size)
     }
 

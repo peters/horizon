@@ -222,7 +222,9 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   again or change views or panels to return to the draft.
   On Wayland, a clipboard can contain a picture and text. If the
   picture is invalid, check the text in the draft. Changing between
-  the draft and the terminal cancels a paste that is still in progress.
+  the draft and the terminal cancels a pending clipboard read.
+  Once the field has the picture, you can switch to **Terminal** and
+  back while it saves. The picture stays with the draft.
   If you try to send during the paste, the field keeps your draft.
   Check the text and attachments when the paste finishes, then press
   Send again.

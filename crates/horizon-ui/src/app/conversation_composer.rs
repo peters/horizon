@@ -21,6 +21,7 @@ use horizon_core::{
     plan_composer_action_with_gate, strip_bracketed_paste, user_home_dir,
 };
 
+use crate::clipboard_image::PasteDestination;
 use crate::conversation_composer::{ComposerWidgetState, DroppedFileOffer};
 use crate::dir_picker::{PickerEmptyState, PickerModalAction, PickerModalConfig, PickerModalState};
 use crate::terminal_widget::stop_guard_now;
@@ -660,8 +661,12 @@ impl HorizonApp {
     fn handle_composer_attach_action(&mut self, ctx: &Context, panel_id: PanelId, data: ImageAttachmentData) {
         match data {
             ImageAttachmentData::Rgba { width, height, pixels } => {
-                if let Some(image) = rgba_to_color_image(width, height, &pixels) {
-                    self.clipboard_images.persist(ctx, panel_id, image);
+                if let Some(image) = rgba_to_color_image(width, height, &pixels)
+                    && let Some(field) = self.panel_render_caches.conversation_composers.get_mut(&panel_id)
+                {
+                    let seq = self.composer_attachments.reserve_image(ctx, field);
+                    self.clipboard_images
+                        .persist(ctx, panel_id, image, PasteDestination::Draft(seq));
                 }
             }
             ImageAttachmentData::DroppedPath { path } => {

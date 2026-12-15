@@ -26,6 +26,7 @@ mod model_picker;
 mod model_picker_focus;
 mod model_switch_gate;
 mod nav_keys;
+mod pasted_image;
 mod permission_card;
 mod scroll_anchor_idle;
 mod stop_guard_matrix;
