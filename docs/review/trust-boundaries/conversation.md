@@ -571,6 +571,8 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
   Targets that fail the rule render as plain text and emit no action. The widget
   emits `ConversationAction::LinkClicked` as pure data only after a click on a
   glyph of that link, and the application decides how to open the URL.
+  The space after the text in a reply line can select the end of that line.
+  A click in this space or a drag across a link must never open the link.
 - **Visible local addresses.** In a reply paragraph or heading, the reader
   can show the destination of a local OSC 8 link after the label as plain
   text. The renderer can offer a click on the visible address. There is no

@@ -2046,6 +2046,13 @@ The conversation view has a text field below the conversation.
   text in the field, plain `Esc` cancels or closes it and keeps the draft.
   While the agent is idle with text in the field, plain `Esc` does nothing and
   writes zero bytes.
+- In a reply, the label of a top-level heading or paragraph uses the full
+  text column for selection. A drag can start or end in the space to the
+  right of the text on that line. The cursor then goes to the end of that
+  line. A plain click in the extra space beyond the label’s text area
+  clears the selection. The label keeps the same text and line breaks.
+  Only a click on a character of a link can open it. See `CONV-20` and
+  `CV-26`.
 - Selected text owns the copy shortcut. While text is selected in the
   transcript or in the field, the copy shortcut copies that text and Horizon
   writes zero bytes to the agent. This rule applies when the field has

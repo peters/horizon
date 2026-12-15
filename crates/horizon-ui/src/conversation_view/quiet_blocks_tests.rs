@@ -88,46 +88,26 @@ fn click_point(
 fn drag_select_and_copy(
     ctx: &Context,
     size: Vec2,
-    rect: Rect,
+    [start, end]: [Pos2; 2],
     view: &mut ConversationView,
     doc: &ConversationDocument,
     options: ConversationViewOptions,
 ) -> Vec<String> {
-    let y = rect.center().y;
-    let start = pos2(rect.min.x + 1.0, y);
-    let end = pos2(rect.max.x - 1.0, y);
-    let _ = run_view_frame(
-        ctx,
-        size,
-        vec![
-            egui::Event::PointerMoved(start),
-            egui::Event::PointerButton {
-                pos: start,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ],
-        view,
-        doc,
-        options,
-    );
-    let _ = run_view_frame(ctx, size, vec![egui::Event::PointerMoved(end)], view, doc, options);
-    let _ = run_view_frame(
-        ctx,
-        size,
-        vec![egui::Event::PointerButton {
-            pos: end,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        }],
-        view,
-        doc,
-        options,
-    );
-    let (copy_out, _) = run_view_frame(ctx, size, vec![egui::Event::Copy], view, doc, options);
-    copy_out
+    let mut frame = |events| {
+        let (full, output) = run_view_frame(ctx, size, events, view, doc, options);
+        assert!(output.actions.is_empty(), "selection must not trigger an action");
+        full
+    };
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(vec![egui::Event::PointerMoved(start), button(start, true)]);
+    frame(vec![egui::Event::PointerMoved(end)]);
+    frame(vec![button(end, false)]);
+    frame(vec![egui::Event::Copy])
         .platform_output
         .commands
         .into_iter()
@@ -136,6 +116,16 @@ fn drag_select_and_copy(
             _ => None,
         })
         .collect()
+}
+
+fn painted_text_rect(shapes: &[&Shape], needle: &str) -> Rect {
+    shapes
+        .iter()
+        .find_map(|s| match s {
+            Shape::Text(t) if t.galley.job.text.contains(needle) => Some(Rect::from_min_size(t.pos, t.galley.size())),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing painted text '{needle}'"))
 }
 
 fn run_view_frame(
@@ -705,29 +695,83 @@ fn selection_and_copy_work_for_inline_code_table_cell_and_bubble() {
     let mut shapes = Vec::new();
     collect_shapes(&frame.shapes, &mut shapes);
 
-    let find_rect = |needle: &str| -> Rect {
-        shapes
-            .iter()
-            .find_map(|s| match s {
-                Shape::Text(t) if t.galley.job.text.contains(needle) => {
-                    Some(Rect::from_min_size(t.pos, t.galley.size()))
-                }
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("missing painted text '{needle}'"))
-    };
-
     for (needle, expected) in [
         ("Short prompt", "Short"),
         ("join_soft_wraps", "join_soft"),
         ("200 columns", "200"),
     ] {
-        let rect = find_rect(needle);
-        let copied = drag_select_and_copy(&ctx, size, rect, &mut view, &doc, options);
+        let rect = painted_text_rect(&shapes, needle);
+        let start = pos2(rect.left() + 1.0, rect.center().y);
+        let end = pos2(rect.right() - 1.0, rect.center().y);
+        let copied = drag_select_and_copy(&ctx, size, [start, end], &mut view, &doc, options);
         assert!(
             copied.iter().any(|text| text.contains(expected)),
             "expected selection across '{needle}' to copy '{expected}', got {copied:?}"
         );
+    }
+}
+
+#[test]
+fn reply_selection_includes_the_last_line_when_dragging_past_its_text_in_either_direction() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let options = ConversationViewOptions::default();
+    let url = "https://example.org/tide";
+    for reverse in [false, true] {
+        for (width, first, last, expected) in [
+            (
+                430.0,
+                Node::Heading {
+                    level: 3,
+                    text: vec![plain("High tide")],
+                },
+                Node::Paragraph(vec![plain("First stop.")]),
+                "High tide\nFirst stop.",
+            ),
+            (
+                1280.0,
+                Node::Paragraph(vec![plain("High tide")]),
+                Node::Paragraph(vec![super::tests::linked(url, url)]),
+                "High tide\nhttps://example.org/tide",
+            ),
+        ] {
+            let ctx = test_ctx();
+            let size = Vec2::new(width, 420.0);
+            let mut view = ConversationView::new(507);
+            let doc = ConversationDocument::from_parts(
+                true,
+                vec![Block {
+                    id: BlockId::new(1),
+                    body: BlockBody::Agent(vec![first, last, Node::Paragraph(vec![plain("Next stop.")])]),
+                }],
+                None,
+                1,
+                Vec::new(),
+            );
+            let (frame, _) = run_view_frame(&ctx, size, Vec::new(), &mut view, &doc, options);
+            let mut shapes = Vec::new();
+            collect_shapes(&frame.shapes, &mut shapes);
+            let first = painted_text_rect(&shapes, "High tide");
+            let last = painted_text_rect(&shapes, expected.lines().next_back().expect("last line"));
+            let start = pos2(first.left() + 1.0, first.center().y);
+            let past = pos2(last.right() + 40.0, last.center().y);
+            assert!(view.last_layout().column_rect.expect("column").contains(past));
+            let points = if reverse { [past, start] } else { [start, past] };
+            let copied = drag_select_and_copy(&ctx, size, points, &mut view, &doc, options);
+            assert_eq!(copied, [expected], "width {width}, reverse {reverse}");
+            assert!(
+                click_point(&ctx, size, past, &mut view, &doc, options).is_empty(),
+                "a click in the space after the text must not open a link"
+            );
+            let (after, _) = run_view_frame(&ctx, size, vec![egui::Event::Copy], &mut view, &doc, options);
+            assert!(
+                !after
+                    .platform_output
+                    .commands
+                    .iter()
+                    .any(|cmd| matches!(cmd, egui::OutputCommand::CopyText(_))),
+                "a click after the text clears the selection"
+            );
+        }
     }
 }
 

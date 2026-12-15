@@ -1165,6 +1165,18 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-26** Select text from one block into the next and copy it. Click
   **Copy** on a code block. Result: the clipboard has the selected text, then
   the code only.
+
+  1. In a narrow panel, find a short heading with a paragraph below it.
+  2. Drag from the first character of the heading to the space after the paragraph.
+     Keep the pointer inside the text column on the last line.
+  3. Copy the selection.
+  4. Repeat the drag in the opposite direction.
+  5. Copy the selection again.
+     Both copies must include the heading and the paragraph through the last character.
+  6. In a wide panel, repeat with two paragraphs and a link at the end of the second paragraph.
+  7. Click the space after the link.
+     The click must clear the selection. The link must stay closed during the drag and after the click.
+
   Click the empty composer field. Then, without a click in the transcript,
   drag across two paragraphs of an agent answer and press the copy shortcut
   (`Ctrl+C` on Linux, `Command+C` on macOS). Result: the clipboard has the
