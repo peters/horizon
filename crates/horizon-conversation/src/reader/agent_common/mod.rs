@@ -9,14 +9,12 @@ use std::collections::BTreeMap;
 
 use crate::reader::OpenReply;
 use crate::reader::common::{
-    ActiveBlock, PrefixCut, PrefixKind, cut_line_prefix, ensure_code_mark, strip_left, trim_spaces, truncate_argument,
-    update_fence,
+    ActiveBlock, PrefixCut, PrefixKind, cut_line_prefix, strip_left, trim_spaces, truncate_argument,
 };
 use crate::reader::input::{
     CellAttributes, ReaderLimits, TerminalColor, TerminalLine, clamp_utf8, display_width, is_zero_width,
 };
-use crate::reader::layout::tables::clamp_pipe_table_columns;
-use crate::reader::layout::{AnswerLine, LayoutColors, QUOTE_BAR, TABLE_RULE};
+use crate::reader::layout::{AnswerLine, LayoutColors, QUOTE_BAR};
 use crate::reader::raw::{RawBlock, RawBlockContent, RawDocument, RawParagraph, RawStatus};
 use crate::reader::wrap::{WrapInfo, is_pipe_table_row};
 
@@ -155,64 +153,15 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
         self.saw_marker = true;
         self.active_start = line_no;
         let index = usize::try_from(line_no.saturating_sub(self.window_base)).unwrap_or(0);
-        let is_table = !is_person && !quoted && is_pipe_table_row(text);
-        let bounded = if is_table {
-            clamp_pipe_table_columns(text)
-        } else {
-            std::borrow::Cow::Borrowed(text)
-        };
-        if !is_person
-            && let Some(sink) = self.on_answer.as_deref_mut()
-            && !bounded.is_empty()
-            && !is_table
-        {
-            sink(AnswerLine {
-                index,
-                text: bounded.clone().into_owned(),
-                quoted,
-            });
-        }
-        let reference = if is_person {
-            None
-        } else {
-            self.colors.reference(index, quoted)
-        };
-        let line_for_para = if self.on_answer.is_none() {
-            Some(terminal_line)
-        } else {
-            None
-        };
-        let mut in_fence = None;
-        if !quoted {
-            let fence_line = if is_person {
-                bounded.as_ref()
-            } else {
-                bounded.as_ref().trim_start_matches('\u{2063}').trim_start_matches(' ')
-            };
-            update_fence(&mut in_fence, fence_line);
-        }
-        let para_text = if !is_person && in_fence.is_some() {
-            ensure_code_mark(bounded.as_ref())
-        } else {
-            std::borrow::Cow::Borrowed(bounded.as_ref())
-        };
-        let paragraph = self
-            .colors
-            .linked_tables
-            .get(&index)
-            .cloned()
-            .unwrap_or_else(|| RawParagraph::new_with_kind(&para_text, line_for_para, quoted, is_table, reference));
-        let last_table = is_table;
-        let table_rows = usize::from(last_table && bounded.as_ref() != TABLE_RULE);
-        self.active = Some(ActiveBlock::Prose {
+        self.active = Some(ActiveBlock::start_prose(
             is_person,
-            paragraphs: vec![paragraph],
-            new_para: false,
-            last_table,
-            table_rows,
-            last_len: para_text.chars().count(),
-            in_fence,
-        });
+            text,
+            terminal_line,
+            quoted,
+            index,
+            self.colors,
+            &mut self.on_answer,
+        ));
     }
 
     /// Append a recognized title without interpreting its accent as inline code.

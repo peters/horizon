@@ -15,12 +15,11 @@ use std::ops::Range;
 
 use crate::model::{AgentKind, PermissionPrompt, PermissionPromptKind};
 use crate::reader::common::{
-    ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, ensure_code_mark, is_border,
-    is_empty_prompt_line, is_hint_line, skip_leading_banner, trim_right, trim_spaces, update_fence,
+    ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, is_border, is_empty_prompt_line, is_hint_line,
+    skip_leading_banner, trim_right, trim_spaces,
 };
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
-use crate::reader::layout::tables::clamp_pipe_table_columns;
-use crate::reader::layout::{AnswerLine, LayoutColors, TABLE_RULE, collapsed_tool, mark_layout};
+use crate::reader::layout::{AnswerLine, LayoutColors, collapsed_tool, mark_layout};
 use crate::reader::live_status::{claude_live_status_span, has_claude_interrupt_footer};
 use crate::reader::permission::{
     extract_trailing_permission_with_claude_positions, is_prompt_option_line_in_list, permission_tail_lookback_start,
@@ -32,7 +31,6 @@ use crate::reader::program_notices::{
 };
 use crate::reader::raw::{RawBlock, RawBlockContent, RawDocument, RawParagraph, RawQuestionState, RawStatus};
 use crate::reader::stability::{ReaderStability, TurnDedupKey};
-use crate::reader::wrap::is_pipe_table_row;
 use crate::reader::{OpenReply, ParseWindow};
 
 pub(crate) use blank_marker::is_known_tool_name;
@@ -489,11 +487,13 @@ impl ClaudeParserState {
         self.latest_status = None;
         self.latest_status_idx = None;
         self.active_start_line = line_no;
-        let line_for_para = if on_answer.is_none() { Some(terminal_line) } else { None };
+        let mut prose = |is_person, text: &str| {
+            ActiveBlock::start_prose(is_person, text, terminal_line, false, idx, ctx.colors, on_answer)
+        };
         match marker {
             ClaudeMarker::Person(text) => {
                 self.active_is_bare_local_echo = ctx.prepass.is_orphan_bare_local_command_echo(idx);
-                self.start_prose(true, &text, idx, line_for_para, ctx);
+                self.active = Some(prose(true, &text));
             }
             ClaudeMarker::Agent(text)
                 if text.chars().count() <= 40
@@ -507,23 +507,7 @@ impl ClaudeParserState {
                 });
             }
             ClaudeMarker::Agent(text) => {
-                let is_table = is_pipe_table_row(&text);
-                let bounded_text = if is_table {
-                    clamp_pipe_table_columns(&text)
-                } else {
-                    std::borrow::Cow::Borrowed(text.as_str())
-                };
-                if let Some(sink) = on_answer.as_deref_mut()
-                    && !bounded_text.is_empty()
-                    && !is_table
-                {
-                    sink(AnswerLine {
-                        index: idx,
-                        text: bounded_text.clone().into_owned(),
-                        quoted: false,
-                    });
-                }
-                self.start_prose(false, &bounded_text, idx, line_for_para, ctx);
+                self.active = Some(prose(false, &text));
             }
             ClaudeMarker::Tool { name, arg, closed } => {
                 self.active = Some(ActiveBlock::Tool { name, arg, closed });
@@ -546,53 +530,6 @@ impl ClaudeParserState {
             }
             ClaudeMarker::Status { .. } => {}
         }
-    }
-
-    fn start_prose(
-        &mut self,
-        is_person: bool,
-        text: &str,
-        idx: usize,
-        terminal_line: Option<&TerminalLine>,
-        ctx: &ClaudeBodyCtx<'_>,
-    ) {
-        let is_table = !is_person && is_pipe_table_row(text);
-        let bounded = if is_table {
-            clamp_pipe_table_columns(text)
-        } else {
-            std::borrow::Cow::Borrowed(text)
-        };
-        let mut in_fence = None;
-        let fence_line = if is_person {
-            bounded.as_ref()
-        } else {
-            bounded.as_ref().trim_start_matches('\u{2063}').trim_start_matches(' ')
-        };
-        update_fence(&mut in_fence, fence_line);
-        let para_text = if !is_person && in_fence.is_some() {
-            ensure_code_mark(bounded.as_ref())
-        } else {
-            std::borrow::Cow::Borrowed(bounded.as_ref())
-        };
-        let reference = if is_person { None } else { ctx.colors.prose };
-        let paragraph = ctx
-            .colors
-            .linked_tables
-            .get(&idx)
-            .cloned()
-            .unwrap_or_else(|| RawParagraph::new_with_kind(&para_text, terminal_line, false, is_table, reference));
-        let last_table = is_table;
-        let table_rows = usize::from(last_table && bounded.as_ref() != TABLE_RULE);
-        let last_len = para_text.chars().count();
-        self.active = Some(ActiveBlock::Prose {
-            is_person,
-            paragraphs: vec![paragraph],
-            new_para: false,
-            last_table,
-            table_rows,
-            last_len,
-            in_fence,
-        });
     }
 
     fn apply_non_marker(

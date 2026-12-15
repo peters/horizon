@@ -1,7 +1,7 @@
 //! Shared line classification, active-block assembly, and normalization helpers
 //! used across conversation readers.
 
-pub(crate) use super::active_block::{ActiveBlock, ensure_code_mark};
+pub(crate) use super::active_block::ActiveBlock;
 use super::input::{TerminalLine, advance_escape};
 use super::wrap::WrapInfo;
 pub(crate) use super::wrap::update_fence;
