@@ -1441,6 +1441,19 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Result: The sheet closes. The draft and the text cursor are in the composer.
   15. Repeat the test at a width of 936 points.
   16. Do the test in the dark theme and the light theme.
+  17. Start a stand-in agent with a person message of `Åge by pøyl.` and an active task.
+  18. At 100 % board zoom, set the text size to 200 %.
+  19. Type a four-line draft and paste an image.
+  20. Resize the panel to 320 by 220 points. Press Enter while the agent works.
+      Result: The closed **WHY** strip shows the full height of the quote.
+      Check the ring above `Å` and the part of `g` below the line.
+      The field shows the draft and the refusal. The image count, **Stop**
+      and **Send** stay in view. The agent gets no input.
+  21. Open **WHY** and click the up arrow.
+  22. Type one letter.
+      Result: The quote stays in view. The letter appears in the draft.
+      The image stays with the draft. The agent gets no input.
+  23. Repeat steps 17 to 22 with 100 % text size in the other theme.
 
 ### 6.4 Composer
 

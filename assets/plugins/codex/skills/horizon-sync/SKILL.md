@@ -234,6 +234,8 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   the line with the text cursor stays in view. Scroll up inside the
   field to read an earlier line. The next edit brings the line with
   the text cursor back into view.
+  In short panels the **WHY** strip uses spare space below the field
+  to show the quote. If the quote still does not fit, click **WHY**.
 - **Draft while the agent works.** The grey send arrow keeps the text
   and files in the field. **Draft · Not queued** appears where it fits.
   Point to the arrow, press it or press Enter for the same explanation.

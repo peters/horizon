@@ -434,4 +434,65 @@ fn short_idle_panel_keeps_the_model_picker_available_next_to_ten_attachments() {
     assert_eq!(super::take_writes(&writes), [] as [Vec<u8>; 0]);
 }
 
+#[test]
+fn short_working_panel_keeps_the_closed_summary_legible_through_a_refusal() {
+    use super::{frame, key_press, key_release, take_writes};
+    use egui::{Key, Modifiers, Shape};
+
+    let quote = "Åge by pøyl.";
+    let transcript = format!("\x1b[?2004h❯ {quote}\r\n\r\n⏺ Checking the map.\r\n✽ Working... (esc to interrupt)\r\n");
+    for (width, height, zoom, percent, pictures) in [
+        (320.0, 260.0, 0.5, 200, 1),
+        (320.0, 220.0, 1.0, 200, 1),
+        (380.0, 236.0, 1.0, 175, 0),
+        (320.0, 220.0, 1.5, 100, 1),
+    ] {
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        app.canvas_view.set_zoom(zoom);
+        let (id, writes) = draft_with_pictures(
+            &mut app,
+            &ctx,
+            transcript.as_bytes(),
+            [width, height],
+            percent,
+            pictures,
+        );
+        let original = app.panel_render_caches.conversation_composers[&id].draft.clone();
+        for tick in 0..6 {
+            let events = match tick {
+                1 => vec![key_press(Key::Enter, Modifiers::NONE)],
+                2 => vec![key_release(Key::Enter, Modifiers::NONE)],
+                _ => vec![],
+            };
+            let output = frame(&ctx, &mut app, events);
+            let why = app.panel_render_caches.conversation_views[&id].why_strip();
+            let strip = why.last_strip_screen_rect().expect("closed summary");
+            let (ink, clip) = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text().contains(quote) => {
+                        let ink = t.visual_bounding_rect();
+                        strip.contains(ink.center()).then_some((ink, s.clip_rect))
+                    }
+                    _ => None,
+                })
+                .expect("quoted text in the summary");
+            assert!(clip.contains_rect(ink), "{zoom} frame {tick}: {ink:?} in {clip:?}");
+            let composer = &app.panel_render_caches.conversation_composers[&id];
+            assert!(strip.bottom() <= composer.last_field_screen_rect().expect("draft").top());
+            if tick > 0 {
+                let refusal = composer.submit_error().expect("refusal");
+                assert!(output.shapes.iter().any(|s| matches!(
+                    &s.shape,
+                    Shape::Text(t) if t.galley.text() == refusal && s.clip_rect.contains_rect(t.visual_bounding_rect())
+                )));
+            }
+            assert!(composer.has_focus(&ctx));
+            assert_eq!(composer.draft, original);
+        }
+        assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0]);
+    }
+}
+
 mod draft_caret;

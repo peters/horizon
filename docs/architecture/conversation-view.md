@@ -1488,6 +1488,13 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   show no link style and do nothing. Strip and sheet galleys cache by summary
   revision, width, zoom, theme, and font atlas epoch so hover and idle frames
   do zero text layout and request zero repaints.
+- **Closed strip in a short panel (`CONV-66`, `CONV-99`).** The quote uses
+  a 13-point font. Allow 18 points for a line with accents and descenders.
+  If the strip has less space, use only the necessary part of the spare
+  bottom margin of the composer. Keep the planned field, tray and action
+  row. The open sheet, **Find**, cards and recovery banner keep their space.
+  If the margin is insufficient, the strip can still be shorter than a line.
+  Click **WHY** to read the complete quote.
 - **Sheet in a short panel (`CONV-103`).** The composer can use all the
   space for the transcript. The sheet uses the panel body to set its height.
   It starts below the fixed strip and ends at or above the bottom of the
@@ -3060,8 +3067,13 @@ Compare incremental reads with a full read after each change.
    and macOS
    ([the 2026-12-08 cross-machine report](../testing/reports/2026-12-08-sync-conversation-cross-machine.md)).
 
-The **WHY** sheet in a short panel (`CONV-103`)
+The **WHY** strip and sheet in a short panel (`CONV-66`, `CONV-103`)
 
+- Set the text size to 200 % in a 320 by 220 point panel. Stage an image
+  and press Enter while the agent works. The quote fits before the refusal,
+  on its first frame and on later frames. The field keeps focus and the
+  draft stays in place. See
+  `short_working_panel_keeps_the_closed_summary_legible_through_a_refusal`.
 - At a height of 640 points, the sheet opens below the strip. A long list
   scrolls inside the sheet. The strip and the transcript stay in place.
   See `why_sheet_scrolls_inside_the_body_and_returns_focus_on_close`.
