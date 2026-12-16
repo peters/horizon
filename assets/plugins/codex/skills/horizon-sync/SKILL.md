@@ -261,12 +261,23 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   sending the rest of the conversation. The list is read-only. The absence
   of an item cannot confirm delivery. Check the live terminal before
   sending the same message again. The reader keeps the order and separate
-  copies of identical messages. It joins wrapped lines and marks clipped
-  text with an ellipsis. Only a complete section by the live input field
+  copies of identical messages. It marks clipped text with an ellipsis.
+  Only a complete section by the live input field
   contributes pending text. Above the composer, **3 queued** means
   the terminal shows three pending messages. Click the row to read
   the numbered list or close it. The list scrolls separately and
   disappears when empty. Opening it leaves the draft alone.
+  In **Terminal**, muted prompts above **Queued** can also supply the
+  list. In a narrow panel the effort shortcut can appear on the next
+  row below the field. Check that the symbol matches the effort level,
+  for example **◐ medium** or **● high**.
+  A separate draft can stay in the input field during a reply.
+  When checking a draft in automatic mode, use one color for
+  the whole mode label. In the dark indexed palette the hints
+  and effort shortcut are dim.
+  At 39 columns the mode label can appear without its shortcut
+  while typing. For these prompts, a preview with an ellipsis can show only
+  the first row. Check **Terminal** for the rest of the message.
   For **Queued follow-up inputs**, look for the timer and the bold
   `shift+←` or `⇧←` before **edit last queued message** above the input
   field in **Terminal**. Edit a message in Terminal. A question with

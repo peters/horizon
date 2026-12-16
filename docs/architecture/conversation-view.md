@@ -2739,8 +2739,63 @@ Only dim text can continue an entry. Keep the edit control in Terminal.
 The question count and `shift+← to answer` follow the separate question
 rules.
 
+For a program with a background band on each person prompt, read the
+queue before the history pass can remove repeated rows. Require a
+submitted prompt with the usual text color. A reply marker or reply
+paragraphs can follow it. Keep the reply. Each pending prompt and its
+text must have the same muted color as the next **Queued** control.
+Require a blank row between messages.
+
+Match the background band, the prompt and message colors and both
+borders to one known palette. Check the mode label in the same
+palette when it confirms the queue. The two dark themes share a
+band and use different yellows. The whole label must use one of
+them. The muted text can include plain spaces. Only the dark
+indexed palette dims the queue control, field marker, mode hints
+and effort shortcut. The label itself stays bright. The spinner can
+change color as it moves. Its symbol and first word must have a color.
+
+The control has a hook and the key hint `ctrl+enter` or `ctrl+x ctrl+s`
+with `to send now`. Require a complete input box. Check the cursor
+on the edit hint. All letters after the cursor must be dim. Spaces
+between words can be plain. Check the interrupt hint below the box.
+With a spinner, an ellipsis can follow the last letter of the interrupt
+hint on a verified mode row. An incomplete word does not qualify.
+The muted effort control can share the row with the interrupt and
+navigation hints or appear on the next row. Require the exact pair
+**○ low**, **◐ medium**, **● high**, **◉ xhigh** or **◈ max**
+followed by **· /effort**. A mismatched symbol and name keep the
+usual reading. Check the colored mode label, the hints and the control's
+alignment two columns from the right edge. On one row, require
+at least one space between the hints and the control.
+No other row can follow.
+The checks for clipped hints and for a draft without an interrupt
+hint use the **auto mode on** layout. Other mode labels can leave
+the prompts in the conversation as ordinary text.
+Above a separate effort row, the first row can show the short or
+long automatic mode label. The program can cut its navigation hint to fit.
+Accept a prefix only if the full line would overflow, the entire
+`esc to interrupt` label remains and the ellipsis ends at the same
+two-column margin. The ellipsis can touch the end of the label.
+Without a spinner, require visible reply text. The clipped label
+can confirm the queue without changing the working state.
+A quoted example stays in the reply.
+
+A separate draft can replace the edit hint. In that case, require
+its cursor and the mode control. Without the spinner, require reply
+text as well. If the interrupt hint disappears while typing, verify
+the full colored **auto mode on** label and its muted mode shortcut.
+At 39 columns the full control falls one column short of its right
+margin. Only there, accept the complete colored label without the
+shortcut. Still require the draft, its cursor and either a spinning
+status or visible reply text.
+Leave the independent working state unchanged.
+Keep the usual interpretation if the evidence is incomplete.
+
 The reader takes the pending rows in screen order, including repeated
-messages. Join the wrapped rows of one item with spaces. Limit each
+messages. In the prompt band, a break can divide a word. Show only the
+first row with an ellipsis if the item continues. In the other formats,
+join the wrapped rows of one item with spaces. Limit each
 preview to 1,024 UTF-8 bytes and mark a clipped preview with an ellipsis.
 When only the list changes, publish a new revision with the same blocks
 and status. An empty list clears the previous one. Only the live tail can

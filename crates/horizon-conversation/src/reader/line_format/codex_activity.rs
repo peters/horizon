@@ -2,7 +2,7 @@
 //! the count and the last label for a folded group. Do not invent calls.
 
 use super::{LineFormatState, is_all_dim};
-use crate::model::{AgentKind, escape_untrusted_display_text};
+use crate::model::AgentKind;
 use crate::reader::agent_common::codex::{is_chromatic_color, locate_codex_composer_span};
 use crate::reader::agent_common::{AGENT_TOOL_VERBS, full_row_band_bg, split_verb_arg};
 use crate::reader::common::ActiveBlock;
@@ -394,12 +394,7 @@ fn pending_rows(previews: &[TerminalLine], editable: bool) -> Option<Vec<String>
         }
     }
     for text in &mut entries {
-        *text = escape_untrusted_display_text(text).replace(['\t', '\n', '\u{2028}', '\u{2029}'], " ");
-        if text.len() > ReaderLimits::MAX_STATUS_BYTES {
-            let prefix = clamp_utf8(text, ReaderLimits::MAX_STATUS_BYTES - '…'.len_utf8());
-            text.truncate(prefix.len());
-            text.push('…');
-        }
+        *text = crate::reader::common::pending_preview(text, false);
     }
     Some(entries)
 }

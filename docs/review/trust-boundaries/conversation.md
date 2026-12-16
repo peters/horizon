@@ -97,6 +97,30 @@ workstation. The receiver examines the block again.
   Reject links and full background bands. Leave question controls and
   editing in their existing paths. A preview never sends a key.
 
+  In the separate prompt format, require a background band on each
+  message. Keep the submitted prompt and any reply before the muted
+  group. Require the exact queue control, both input borders, the cursor
+  and the footer. Match the fixed colors to one palette. When the
+  mode control confirms the queue, reject mixed label colors and
+  check the muted style on both rows. A plain space between dim
+  words in a hint does not change its role. Without
+  a spinner, require reply text and the interrupt hint. A typed draft
+  with its cursor can use the exact colored mode control instead.
+  Only at 39 columns can that label omit the shortcut. Require the
+  spinning status or visible reply text in either case.
+  The muted effort shortcut must pair the symbol with its observed
+  level on either row. Only that shortcut can occupy the next row.
+  Verify its right margin and the mode and navigation hints above it.
+  A cut above this row must match a known prefix through the full
+  interrupt label. The ellipsis must end at that same margin and the
+  full hint must exceed the space. A clipped hint can confirm a queue
+  during a visible reply. It cannot change the working state.
+  Keep the fence and style checks.
+  Reject a link, a partial group or a change of style inside the message.
+  The same row break can occur inside a word or between words. Show the
+  first row with an ellipsis.
+  A preview cannot change the active draft or the permission to send.
+
 - **Fixed limits.** The crate has one place for its limits: the lines of one
   reader pass, the blocks of one document, the bytes of one text node, the
   rows and columns of one table, the items of one list and the nesting depth.

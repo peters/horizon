@@ -753,6 +753,63 @@ that names the design.
       the hint. The list must disappear. Replace the list with a waiting
       question. Check that the question stays separate.
       Repeat on a paired panel. No step must send input.
+  14. Run `cargo nextest run -p horizon-conversation --test pending_messages`.
+      Use the rows from `the_queue_keeps_identical_messages_until_their_echoes_arrive`
+      in an isolated panel with 120 columns. Type a separate draft.
+      Add “Blue pier” twice. Add “West harbour” once. Check **3 queued**.
+      Open the list. Check the order and both copies of “Blue pier”.
+      The conversation must have one person message and no tool call.
+      Add the two paragraphs from `live_previews_do_not_take_reply_text_or_the_current_draft`.
+      Check both paragraphs. Remove the spinner. Keep the interrupt hint.
+      Check the three messages in the list. Start again with one message.
+      Leave the spaces between the dim words of the edit hint plain.
+      Check the first preview, then two identical entries. Turn one word
+      plain. Expect no list. Restore the original colors. Use the
+      **auto mode on** layout for the clipped hint and draft tests
+      below. Other layouts can keep the prompts as ordinary text.
+      Try each of the six palettes in `pending_messages` at 39, 60 and
+      120 columns. Use the spinner at 39. At 60 and 120, use two
+      reply paragraphs without a spinner. Check one, two and three
+      previews. Type a separate draft into the terminal and clear it.
+      Check both copies, the third message, the reply and the draft
+      in **Conversation**. In the dark indexed palette, dim the hints
+      and effort shortcut. Keep the label bright. Without the spinner,
+      change the color of one label word or the dim style of one hint
+      word. Expect ordinary text and no list.
+      At 48, 60 and 80 columns, put the muted **◐ medium · /effort** control on the
+      next row. At 60 columns, keep the spinner and end the first row
+      with **esc to interrupt…**. Leave two columns to the right of
+      each row. Check one preview and then two. Start a reply with
+      two paragraphs. Remove the spinner. Expect the same list and
+      both paragraphs. Remove the reply text and keep its marker.
+      Expect no list. At 72 columns, repeat with **← for age…**.
+      At 92 columns the effort control still needs a second row.
+      At 93 and 94 columns the controls fit on one row with one
+      and two spaces between them.
+      Repeat at 60 and 120 columns with **○ low**, **◐ medium**,
+      **● high**, **◉ xhigh** and **◈ max** before **· /effort**.
+      Keep the right margin at two columns. With two paragraphs and
+      no spinner, check one preview and then two. Check that the reply
+      stays intact. Swap only the symbol. Expect no list and keep the
+      message text visible.
+      With three messages at 39 columns, type into the terminal
+      field. Leave only the colored **⏵⏵ auto mode on** below the
+      box. Check the same three previews with the spinner and then
+      with two paragraphs in its place. Remove the cursor or the
+      color. Expect no list. At 38 and 40 columns the short label
+      alone cannot confirm the list either.
+      Move the effort control one space to the left or quote the
+      60-column example in a code block.
+      The reader must keep the original messages in each case.
+      During a reply, replace the hint with a draft and cursor. Leave
+      only the colored mode and its shortcut below the field. Check
+      that the reply, list and draft stay separate. Remove the color
+      from the mode label. The list must disappear.
+      Switch to **Terminal**. Check the original
+      prompts and the **Queued** control. Return to **Conversation**.
+      Check the draft. Replace the queue with the submitted messages
+      and final answer. Check all three messages. The list must disappear.
+      Check that the test program received no input.
 
 ### 6.3 Drawing
 
