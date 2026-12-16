@@ -393,7 +393,19 @@ impl Terminal {
         self.output_wake.unread()
     }
 
+    /// Write input from an agent, the conversation composer or another program path. On a Sync mirror the home
+    /// classifies the bytes, so a composer paste keeps its guard.
     pub fn write_input(&self, bytes: &[u8]) {
+        self.write_input_as(bytes, super::MirrorInputKind::Classified);
+    }
+
+    /// Write bytes that the user typed or pasted in the Terminal view. On a Sync mirror the home writes them as
+    /// direct terminal input, also while an agent shows a screen that the composer cannot answer.
+    pub fn write_terminal_input(&self, bytes: &[u8]) {
+        self.write_input_as(bytes, super::MirrorInputKind::DirectTerminal);
+    }
+
+    fn write_input_as(&self, bytes: &[u8], kind: super::MirrorInputKind) {
         if let Some(buffer) = &self.pending_start_input {
             if !bytes.is_empty() {
                 let mut pending = buffer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -405,7 +417,7 @@ impl Terminal {
             return;
         }
         if let Some(mirror) = &self.sync_mirror {
-            mirror.forward_input(bytes);
+            mirror.forward_input(bytes, kind);
             return;
         }
         self.work_continuation.note_input(bytes);

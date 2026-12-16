@@ -66,12 +66,14 @@ fn add_capturing_panel(
     let (terminal, handle) = Terminal::spawn_synced_mirror(40, 120, 2000);
     let writes: CapturedWrites = Arc::new(Mutex::new(Vec::new()));
     let sink_writes = Arc::clone(&writes);
-    handle.set_input_sink(Some(Arc::new(move |bytes: &[u8]| {
-        sink_writes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(bytes.to_vec());
-    })));
+    handle.set_input_sink(Some(Arc::new(
+        move |bytes: &[u8], _: horizon_core::sync::MirrorInputKind| {
+            sink_writes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(bytes.to_vec());
+        },
+    )));
     terminal.feed_static_bytes(replay);
     let next_id = app.board.panels.iter().map(|p| p.id.0).max().unwrap_or(0) + 1;
     let panel_id = PanelId(next_id);

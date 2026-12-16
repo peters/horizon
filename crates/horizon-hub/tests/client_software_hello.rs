@@ -270,6 +270,7 @@ fn run_request_table(
     send(
         &mut ws,
         EnvelopePayload::ClientInput(ClientInput {
+            direct_terminal_input: false,
             device_id: device_id.into(),
             input_seq: 1,
             target_node_id: "home-1".into(),

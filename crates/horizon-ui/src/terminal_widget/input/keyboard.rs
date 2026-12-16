@@ -276,7 +276,7 @@ impl KeyboardDispatch<'_, '_> {
         self.terminal.reset_mirror_predictor();
         let bytes = input::paste_bytes(text, self.mode, true);
         if !bytes.is_empty() {
-            self.terminal.write_input(&bytes);
+            self.terminal.write_terminal_input(&bytes);
             self.wrote_pty_input = true;
         }
         false
@@ -423,7 +423,7 @@ fn write_or_block(
         *input_blocked_triggered = true;
         false
     } else {
-        terminal.write_input(bytes);
+        terminal.write_terminal_input(bytes);
         true
     }
 }
@@ -1203,9 +1203,11 @@ mod tests {
         let sent = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
         let sent_sink = Arc::clone(&sent);
         let (term, handle) = Terminal::spawn_synced_mirror(5, 40, 1_000);
-        handle.set_input_sink(Some(Arc::new(move |bytes: &[u8]| {
-            sent_sink.lock().expect("sent lock").push(bytes.to_vec());
-        })));
+        handle.set_input_sink(Some(Arc::new(
+            move |bytes: &[u8], _: horizon_core::sync::MirrorInputKind| {
+                sent_sink.lock().expect("sent lock").push(bytes.to_vec());
+            },
+        )));
         let mut state = SyncPanelMirrorState::new("home", "p1");
         let lines: Vec<String> = (1..=30).map(|idx| format!("line-{idx:02}")).collect();
         let _ = state.apply_line_log_batch(&SyncLineLogBatch {
@@ -1290,9 +1292,11 @@ mod tests {
         let sent = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
         let sent_sink = Arc::clone(&sent);
         let (term, handle) = Terminal::spawn_synced_mirror(24, 80, 100);
-        handle.set_input_sink(Some(Arc::new(move |bytes: &[u8]| {
-            sent_sink.lock().expect("sent lock").push(bytes.to_vec());
-        })));
+        handle.set_input_sink(Some(Arc::new(
+            move |bytes: &[u8], _: horizon_core::sync::MirrorInputKind| {
+                sent_sink.lock().expect("sent lock").push(bytes.to_vec());
+            },
+        )));
         let mut panel = Panel::from_content(
             PanelId(2),
             WorkspaceId(1),
@@ -1346,6 +1350,79 @@ mod tests {
         assert!(
             sent.lock().expect("sent lock").is_empty(),
             "neither the path nor trailing Enter may reach the PTY before the file check"
+        );
+    }
+
+    #[test]
+    fn sync_terminal_view_paste_and_enter_forward_as_direct_terminal_input() {
+        use std::sync::{Arc, Mutex};
+
+        use super::{Panel, PanelKind, PrimarySelection, TerminalKeyboardContext, handle_terminal_keyboard_input};
+        use crate::clipboard_image::ClipboardImages;
+        use crate::test_egui::DiscardTextures as _;
+        use horizon_core::sync::MirrorInputKind;
+        use horizon_core::{PanelContent, PanelId, Terminal, WorkspaceId};
+
+        let sent = Arc::new(Mutex::new(Vec::<(Vec<u8>, MirrorInputKind)>::new()));
+        let sent_sink = Arc::clone(&sent);
+        let (term, handle) = Terminal::spawn_synced_mirror(24, 80, 100);
+        handle.set_input_sink(Some(Arc::new(move |bytes: &[u8], kind: MirrorInputKind| {
+            sent_sink.lock().expect("sent lock").push((bytes.to_vec(), kind));
+        })));
+        let mut panel = Panel::from_content(
+            PanelId(3),
+            WorkspaceId(1),
+            PanelKind::Shell,
+            PanelContent::Terminal(term),
+        );
+
+        let ctx = egui::Context::default();
+        let primary_selection = PrimarySelection::default();
+        let clipboard_images = ClipboardImages::new();
+        let events = [
+            TerminalInputEvent {
+                event: Event::Paste("code#state".to_owned()),
+                key_without_modifiers_text: None,
+                observed_key: None,
+            },
+            key_event(Key::Enter, Some(Key::Enter), None, true, false, Modifiers::NONE),
+        ];
+        let _ = ctx
+            .run_ui(egui::RawInput::default(), |ui| {
+                let mut reconnect_requested = false;
+                let mut blocked_triggered = false;
+                let mut keyboard = TerminalKeyboardContext {
+                    keyboard_events: &events,
+                    primary_selection: &primary_selection,
+                    clipboard_images: &clipboard_images,
+                    local_ssh_reconnect_enabled: false,
+                    reconnect_requested: &mut reconnect_requested,
+                    input_blocked: false,
+                    input_blocked_triggered: &mut blocked_triggered,
+                    predictive_echo_now: None,
+                    pasted_path_out: None,
+                };
+                handle_terminal_keyboard_input(
+                    ui,
+                    egui::Id::unique("terminal-view-paste"),
+                    &mut panel,
+                    &mut keyboard,
+                    None,
+                    None,
+                );
+            })
+            .discard_textures();
+
+        let sent = sent.lock().expect("sent lock");
+        let bytes: Vec<u8> = sent.iter().flat_map(|(bytes, _)| bytes.iter().copied()).collect();
+        assert!(
+            bytes.windows(10).any(|w| w == b"code#state"),
+            "the paste reaches the home: {bytes:?}"
+        );
+        assert_eq!(bytes.last(), Some(&b'\r'), "Enter follows the paste");
+        assert!(
+            sent.iter().all(|(_, kind)| *kind == MirrorInputKind::DirectTerminal),
+            "Terminal-view input must not get the composer paste guard on the home"
         );
     }
 }

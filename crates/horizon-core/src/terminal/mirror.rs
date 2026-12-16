@@ -25,7 +25,16 @@ type TermArc = Arc<FairMutex<Term<TerminalEventProxy>>>;
 type WakeArc = Arc<OutputWakeState>;
 type MirrorMeta = (u16, u16, bool, bool);
 type SinkLock = Mutex<Option<SyncMirrorInputSink>>;
-pub type SyncMirrorInputSink = Arc<dyn Fn(&[u8]) + Send + Sync>;
+pub type SyncMirrorInputSink = Arc<dyn Fn(&[u8], MirrorInputKind) + Send + Sync>;
+
+/// How the home classifies bytes that a mirror sends to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MirrorInputKind {
+    /// The home classifies the bytes. A bracketed paste and its paired Enter get the composer paste guard.
+    Classified,
+    /// The user typed or pasted the bytes in the Terminal view. The home writes them as direct terminal input.
+    DirectTerminal,
+}
 pub(crate) type WeakMirrorHandle = Weak<SyncMirrorShared>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -421,12 +430,12 @@ impl SyncMirrorHandle {
         *lock_unpoison(&self.0.input_sink) = sink;
     }
 
-    pub(super) fn forward_input(&self, bytes: &[u8]) {
+    pub(super) fn forward_input(&self, bytes: &[u8], kind: MirrorInputKind) {
         if let Some(cb) = (!bytes.is_empty())
             .then(|| lock_unpoison(&self.0.input_sink).clone())
             .flatten()
         {
-            cb(bytes);
+            cb(bytes, kind);
         }
     }
 }

@@ -1308,7 +1308,13 @@ until validated.
   with zero PTY bytes while a permission prompt is open. Direct terminal input
   (option keys, bare Enter not paired with a paste, Escape, arrow keys, and
   typed characters in the terminal mirror) and hook-based `PromptAction`
-  decisions retain their existing keys. A screen decision without a hook
+  decisions retain their existing keys. `RawBytes` with
+  `ClientInput.direct_terminal_input` (`SYNC-167`) came from typing or a
+  paste in the Terminal view of a Full mirror: the home writes it as direct
+  terminal input and does not pair a later Enter with it. The mark gives no
+  role or prompt authority. The protocol clears it on other payloads.
+  Unmarked input, from the composer, the phone or an older peer, keeps the
+  byte classification. A screen decision without a hook
   needs a live matching proof (`CONV-130`) and a single-use ID. It sends
   only the one-time confirmation or final refusal digit, with no Enter.
 - **Stop restored-prompt recovery and non-empty input-field guard.** The

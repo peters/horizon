@@ -94,6 +94,7 @@ fn send_board_action(ws: &mut ClientWs, device_id: &str, input_seq: u64, action:
     send_payload(
         ws,
         EnvelopePayload::ClientInput(ClientInput {
+            direct_terminal_input: false,
             device_id: device_id.into(),
             input_seq,
             target_node_id: "node-home".into(),

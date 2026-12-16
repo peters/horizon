@@ -722,6 +722,7 @@ mod tests {
     use crate::sync::subscriber::simulated_link::SimulatedLinkRequest;
     use crate::sync::subscriber::{SharedSub, SubscriberMem, enqueue_mem_raw_chunks};
     use crate::sync::{SyncSubscriberAuth, SyncSubscriberConfig};
+    use crate::terminal::MirrorInputKind;
     use crate::{OutputWake, Terminal};
 
     fn loopback_ws_pair() -> (WebSocket<TcpStream>, WebSocket<TcpStream>) {
@@ -1003,7 +1004,16 @@ mod tests {
             &client_ws,
             (0..QUEUED_PAYLOADS).map(|idx| single_line_batch(idx, &format!("catchup-{idx:02}"))),
         );
-        assert!(enqueue_mem_raw_chunks(&shared, ("home-a", "p-1"), b"k", DEFAULT_INPUT_TTL_MS).is_ok());
+        assert!(
+            enqueue_mem_raw_chunks(
+                &shared,
+                ("home-a", "p-1"),
+                b"k",
+                DEFAULT_INPUT_TTL_MS,
+                MirrorInputKind::Classified
+            )
+            .is_ok()
+        );
         assert!(shared.is_input_pending());
 
         let (mut rx, mut last_sweep) = (Instant::now(), Instant::now());
@@ -1082,7 +1092,16 @@ mod tests {
 
         for idx in 0..QUEUED_PAYLOADS {
             let key = b'a' + u8::try_from(idx).expect("u8");
-            assert!(enqueue_mem_raw_chunks(ctx.2, ("home-a", "p-1"), &[key], DEFAULT_INPUT_TTL_MS).is_ok());
+            assert!(
+                enqueue_mem_raw_chunks(
+                    ctx.2,
+                    ("home-a", "p-1"),
+                    &[key],
+                    DEFAULT_INPUT_TTL_MS,
+                    MirrorInputKind::Classified
+                )
+                .is_ok()
+            );
 
             let (in_ok, hit_would_block) = read_inbound(&mut ctx, &video_rt, &mut rx);
             assert!(in_ok);

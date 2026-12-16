@@ -36,8 +36,8 @@ pub(crate) use self::ansi_export::{
 pub use self::ansi_export::{SyncInputObserver, SyncTerminalHandle};
 use self::events::PendingClipboard;
 pub use self::events::{ClipboardTarget, ClipboardWrite};
+pub use self::mirror::{MirrorInputKind, SyncMirrorHandle, SyncMirrorInputSink};
 pub(crate) use self::mirror::{MirrorStateStamp, MirrorUpdate, MirrorUpdateOutcome, WeakMirrorHandle};
-pub use self::mirror::{SyncMirrorHandle, SyncMirrorInputSink};
 pub(crate) use self::replay::ReplayStart;
 use self::replay::{ReplayRestoreState, drain_replay_events};
 pub use self::resize::{

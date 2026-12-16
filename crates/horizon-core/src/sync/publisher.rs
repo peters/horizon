@@ -1,3 +1,5 @@
+#[cfg(all(test, unix))]
+mod direct_input_tests;
 mod panel_input;
 mod pictures;
 mod session;

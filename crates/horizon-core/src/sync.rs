@@ -143,7 +143,7 @@ pub use crate::config::{
     DeviceMirrorConfig, DeviceMirrorVideoCodec, MAX_SAVED_HOMES, SavedHome, SyncMode, SyncRole, normalize_home_ws_url,
 };
 pub use crate::device::{SyncDeviceActionSink, SyncDeviceMirrorHandle};
-pub use crate::terminal::{SyncMirrorHandle, SyncMirrorInputSink};
+pub use crate::terminal::{MirrorInputKind, SyncMirrorHandle, SyncMirrorInputSink};
 pub use horizon_netsim::{
     CustomLinkParams, DirectionMeasurement, LinkMeasurements, LinkSpec, NetworkProfile, ProfileName,
 };

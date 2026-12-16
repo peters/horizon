@@ -833,6 +833,10 @@ message ClientInput {
     BoardAction board_action = 10;
     DeviceAction device_action = 11;
   }
+  // Set by an away device for raw_bytes that the user typed or pasted in the Terminal view of a mirror. The home
+  // writes such bytes as direct terminal input and does not apply the conversation-composer paste guard to them.
+  // Unset (older clients, composer writes) keeps the home's byte classification. Ignored for other payloads.
+  bool direct_terminal_input = 12;
 }
 
 // Durable hub watermark acknowledging receipt up to `acked_input_seq` for `device_id`.

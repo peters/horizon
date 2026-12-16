@@ -39,9 +39,11 @@ fn setup(app: &mut HorizonApp) -> (PanelId, Arc<Mutex<Vec<u8>>>) {
     let (terminal, mirror) = Terminal::spawn_synced_mirror(30, 120, 1000);
     let writes = Arc::new(Mutex::new(Vec::new()));
     let output = Arc::clone(&writes);
-    mirror.set_input_sink(Some(Arc::new(move |bytes: &[u8]| {
-        output.lock().expect("writes").extend_from_slice(bytes);
-    })));
+    mirror.set_input_sink(Some(Arc::new(
+        move |bytes: &[u8], _: horizon_core::sync::MirrorInputKind| {
+            output.lock().expect("writes").extend_from_slice(bytes);
+        },
+    )));
     let id = PanelId(132);
     let mut panel = Panel::from_content(id, workspace, PanelKind::Codex, PanelContent::Terminal(terminal));
     panel.terminal_title = "[ ! ] Action Required | Badge".into();
