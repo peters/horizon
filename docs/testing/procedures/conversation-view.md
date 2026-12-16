@@ -937,6 +937,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   scroll, a tool card, a picture and a table, and scroll vertically with the
   wheel. Focus a second panel, hover the first panel without a click and
   scroll vertically. Result: the first panel transcript scrolls in each case.
+  With the second panel at the last reply, scroll up over the first panel
+  and immediately press **F11**. Keep the pointer over the text. The
+  second panel must fill the window and stay at the last reply. **Jump to
+  live** must appear only after you scroll up in the second panel.
+  On a trackpad, repeat while keeping your fingers down. Continue the
+  same gesture after **F11**. The second panel must still show the last
+  reply. Lift your fingers and start a new gesture to scroll it. Scroll
+  with the wheel, press **F11** again and immediately scroll over the
+  first panel. Its transcript must respond to the first wheel step.
 - **CV-25c** Scroll up at the top limit, scroll down at the bottom limit, and
   scroll while a Conversation panel is loading its first document. Hold `Ctrl`
   and turn the wheel over the transcript. Result: plain wheel input never pans

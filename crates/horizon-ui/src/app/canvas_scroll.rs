@@ -1,5 +1,5 @@
 use egui::{Context, Event, Id, InputOptions, InputState, Modifiers, MouseWheelUnit, TouchPhase, Vec2};
-use horizon_core::PanelId;
+use horizon_core::{ConversationFallback, Panel, PanelId, PanelView};
 
 use crate::input::TerminalInputEvent;
 
@@ -331,16 +331,39 @@ pub(super) fn route_canvas_scroll(
     routing
 }
 
+pub(super) fn conversation_owns_scroll(panel: &Panel, enabled: bool) -> bool {
+    panel.effective_view(enabled) == PanelView::Conversation
+        && panel
+            .conversation()
+            .fallback_reason()
+            .is_none_or(|reason| reason == ConversationFallback::NotBuiltYet)
+}
+
 /// Suppressed viewports discard canvas ownership and easing. Phased contacts stay
 /// rejected until an observed boundary, including boundaries handled here while
 /// a dialog or fullscreen view bypasses normal canvas input.
 pub(super) fn reset_canvas_scroll(ctx: &Context) {
+    suspend_canvas_scroll(ctx, None);
+}
+
+pub(super) fn suspend_canvas_scroll(ctx: &Context, conversation: Option<PanelId>) {
     let viewport = ctx.viewport_id();
     let boundary = ctx.input(|input| last_wheel_boundary(&input.raw.events));
     ctx.data_mut(|data| {
-        data.remove::<PanelWheelScroll>(Id::unique(("panel_wheel_scroll", viewport)));
-        data.get_temp_mut_or_default::<ScrollGesture>(Id::unique(("canvas_scroll_gesture", viewport)))
-            .reject_contact(boundary);
+        let gesture = data.get_temp_mut_or_default::<ScrollGesture>(Id::unique(("canvas_scroll_gesture", viewport)));
+        if let Some(panel) = conversation {
+            // Only a phased contact on this panel can continue in full screen.
+            // Let the router handle new boundaries in event order.
+            if !gesture.has_touch_phase
+                || gesture.owner != Some(ScrollTarget::Panel(panel))
+                || gesture.canvas_owned == Some(true)
+            {
+                gesture.reject_contact(None);
+            }
+        } else {
+            gesture.reject_contact(boundary);
+            data.remove::<PanelWheelScroll>(Id::unique(("panel_wheel_scroll", viewport)));
+        }
         let zoom = data.get_temp_mut_or_default::<WheelZoom>(Id::unique(("canvas_wheel_zoom", viewport)));
         zoom.reject_contact();
         match boundary {
@@ -349,6 +372,11 @@ pub(super) fn reset_canvas_scroll(ctx: &Context) {
             Some(TouchPhase::Move) | None => {}
         }
     });
+    // The global smooth delta can still carry motion from the previous panel.
+    // Use the same per-panel wheel state as the board, including on idle frames.
+    if let Some(panel) = conversation {
+        route_canvas_scroll(ctx, ScrollTarget::Panel(panel), true, |_, _| false).consume_input(ctx);
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -524,6 +552,11 @@ impl ScrollRouting {
     }
 
     pub(super) fn consume(&self, ctx: &Context, terminal_events: &mut Vec<TerminalInputEvent>) {
+        self.consume_input(ctx);
+        discard_claimed_wheels(terminal_events, &self.claimed_wheels, |input| &input.event);
+    }
+
+    fn consume_input(&self, ctx: &Context) {
         let smooth_scroll = self.panel_scroll_delta(ctx);
         ctx.input_mut(|input| {
             discard_claimed_wheels(&mut input.events, &self.claimed_wheels, |event| event);
@@ -531,7 +564,6 @@ impl ScrollRouting {
                 input.smooth_scroll_delta = delta;
             }
         });
-        discard_claimed_wheels(terminal_events, &self.claimed_wheels, |input| &input.event);
     }
 }
 
