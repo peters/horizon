@@ -144,8 +144,12 @@ fn readiness_reports_missing_locked_and_unavailable_without_values() {
     assert_eq!(report[1].store, CredentialStoreKind::Session);
     let error = resolve_authorization(&profile, &stores).expect_err("password missing");
     assert_eq!(
-        (error.reference.as_str(), error.error),
+        (error.reference.as_str(), error.error.clone()),
         ("key", RemoteCredentialError::Missing)
+    );
+    assert_eq!(
+        error.to_string(),
+        "credential `key` (Horizon host session store): credential is missing"
     );
 
     keychain.lock();
@@ -157,7 +161,10 @@ fn readiness_reports_missing_locked_and_unavailable_without_values() {
     assert_eq!(readiness(&profile, &stores)[0].state, CredentialState::Locked);
     let error = resolve_authorization(&profile, &stores).expect_err("locked store");
     assert_eq!(error.error, RemoteCredentialError::Locked);
-    assert_eq!(error.to_string(), "credential `user`: credential store is locked");
+    assert_eq!(
+        error.to_string(),
+        "credential `user` (OS credential store, slot `remote-browser/grid/user`): credential store is locked"
+    );
 
     let stores = CredentialStores {
         session: &session,
@@ -182,6 +189,23 @@ fn unbound_reference_is_reported_as_missing_not_a_panic() {
     let report = readiness(&profile, &stores);
     assert_eq!(report.len(), 2);
     assert_eq!(report[1].state, CredentialState::Missing);
+    let mut populated = SessionCredentialStore::new();
+    let user = CredentialReference::from("user");
+    let locator = CredentialLocator::new(&profile.endpoint, &user, &profile.credential_bindings[&user]);
+    populated.put(&locator, b"alice").expect("seed user");
+    let error = resolve_authorization(
+        &profile,
+        &CredentialStores {
+            session: &populated,
+            os_keychain: None,
+            environment: None,
+        },
+    )
+    .expect_err("unbound key");
+    assert_eq!(
+        error.to_string(),
+        "credential `key` (not bound to a credential store): credential is missing"
+    );
 }
 
 #[test]

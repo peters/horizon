@@ -206,16 +206,7 @@ fn credential_refusal(
     reference: &CredentialReference,
     error: RemoteCredentialError,
 ) -> CreateRefusal {
-    let variable = profile
-        .credential_bindings
-        .get(reference)
-        .and_then(horizon_core::browser::remote::CredentialBinding::environment_variable)
-        .map(str::to_string);
-    CreateRefusal::for_credential(&ResolveError {
-        reference: reference.clone(),
-        variable,
-        error,
-    })
+    CreateRefusal::for_credential(&ResolveError::for_profile(profile, reference, error))
 }
 
 #[cfg(test)]

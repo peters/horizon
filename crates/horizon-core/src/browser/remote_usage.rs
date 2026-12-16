@@ -1,16 +1,19 @@
 //! Provider-wide capacity snapshots. Informational only: allocation is authoritative.
 pub mod testing;
 
+use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
-use browserctl_core::remote::{CredentialStoreKind, RemoteProviderProfile};
+use browserctl_core::remote::{
+    CredentialReference, CredentialStoreKind, RemoteAdapterKind, RemoteBrowserConfig, RemoteProviderProfile,
+};
 
 use crate::remote_browser_credential::{
     CredentialLocator, CredentialStores, CredentialWorkbench, KeyringCredentialStore, ProviderAuthorization,
-    RemoteCredentialError, RemoteCredentialStore, Sealed, SecretSink, SessionCredentialStore, StoreOpener,
-    resolve_authorization,
+    RemoteCredentialError, RemoteCredentialStore, ResolveError, Sealed, SecretSink, SessionCredentialStore,
+    StoreOpener, os_store_references, resolve_authorization, test_access::TEST_PROFILE,
 };
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
@@ -53,14 +56,18 @@ fn spawn_usage_worker(task: impl FnOnce() + Send + 'static) -> Result<(), UsageE
         .map_err(|_| UsageError::Unavailable)
 }
 
+type UsageReply = Result<(ProviderUsage, Instant), UsageFetchError>;
+
 /// One configured provider's last successful snapshot and bounded refresh worker.
 #[derive(Default)]
 pub struct ProviderUsageMonitor {
     profile: Option<RemoteProviderProfile>,
-    pending: Option<Receiver<Result<(ProviderUsage, Instant), UsageError>>>,
+    credential_generation: Option<u64>,
+    pending: Option<Receiver<UsageReply>>,
     last_attempt: Option<Instant>,
     pub sample: Option<(ProviderUsage, Instant)>,
     pub error: Option<UsageError>,
+    credential_error: Option<ResolveError>,
 }
 
 impl ProviderUsageMonitor {
@@ -80,41 +87,86 @@ impl ProviderUsageMonitor {
             .map_or(Duration::ZERO, |at| REFRESH_INTERVAL.saturating_sub(at.elapsed()))
     }
 
+    /// Detailed error text for this monitor, naming where credentials were
+    /// looked up when a credential failure occurred.
+    #[must_use]
+    pub fn error_message(&self) -> Option<String> {
+        match (self.error, &self.credential_error) {
+            (Some(UsageError::Credentials), Some(detail)) => Some(format!(
+                "Shared usage requires available provider credentials ({detail})."
+            )),
+            (Some(error), _) => Some(error.to_string()),
+            (None, _) => None,
+        }
+    }
+
+    /// Detailed error text for `name`, noting when `BrowserStack` Automate is
+    /// already connected on the managed `horizon-web-tests` profile.
+    #[must_use]
+    pub fn error_message_for(
+        &self,
+        name: &str,
+        profile: &RemoteProviderProfile,
+        remote: &RemoteBrowserConfig,
+        credentials: &CredentialWorkbench,
+    ) -> Option<String> {
+        let mut message = self.error_message()?;
+        if self.error == Some(UsageError::Credentials)
+            && profile.adapter == RemoteAdapterKind::Browserstack
+            && name != TEST_PROFILE
+            && credentials.web_test_ready(remote)
+        {
+            let _ = write!(
+                message,
+                " BrowserStack Automate is connected on provider `{TEST_PROFILE}`."
+            );
+        }
+        Some(message)
+    }
+
     /// Called by active usage consumers. Network and OS-store reads run
-    /// off the render thread. A changed profile drops results from the old binding.
+    /// off the render thread. A changed profile or credential generation drops
+    /// results from the old binding.
     pub fn update(&mut self, profile: &RemoteProviderProfile, credentials: &CredentialWorkbench, force: bool) {
-        self.poll(profile);
+        self.poll(profile, credentials);
         if self.refreshing() || (!force && self.last_attempt.is_some_and(|at| at.elapsed() < REFRESH_INTERVAL)) {
             return;
         }
         self.last_attempt = Some(Instant::now());
         let Some(adapter) = UsageAdapter::for_profile(profile) else {
             self.error = Some(UsageError::Unsupported);
+            self.credential_error = None;
             return;
         };
-        let prepared = match PreparedUsage::new(profile, credentials) {
+        let prepared = match PreparedUsage::prepare_detailed(profile, credentials) {
             Ok(prepared) => prepared,
-            Err(error) => {
-                self.error = Some(error);
+            Err(detail) => {
+                self.error = Some(UsageError::Credentials);
+                self.credential_error = Some(detail);
                 return;
             }
         };
         let (sender, receiver) = channel();
         match spawn_usage_worker(move || {
-            let _ = sender.send(prepared.fetch(adapter).map(|usage| (usage, Instant::now())));
+            let _ = sender.send(prepared.fetch_detailed(adapter).map(|usage| (usage, Instant::now())));
         }) {
             Ok(()) => self.pending = Some(receiver),
-            Err(error) => self.error = Some(error),
+            Err(error) => {
+                self.error = Some(error);
+                self.credential_error = None;
+            }
         }
     }
 
-    /// Consume a completed response without starting a refresh. A changed
-    /// profile discards results from the old credential binding.
-    pub fn poll(&mut self, profile: &RemoteProviderProfile) {
-        if self.profile.as_ref() != Some(profile) {
+    /// The deadline path must also discard answers for an old account, without
+    /// starting another request.
+    pub fn poll(&mut self, profile: &RemoteProviderProfile, credentials: &CredentialWorkbench) {
+        let generation = credentials.generation();
+        if self.profile.as_ref() != Some(profile) || self.credential_generation.is_some_and(|seen| seen != generation) {
             *self = Self::default();
             self.profile = Some(profile.clone());
         }
+        self.credential_generation = Some(generation);
         self.poll_pending();
     }
 
@@ -123,17 +175,33 @@ impl ProviderUsageMonitor {
         let result = match pending.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) if self.last_attempt.is_none_or(|at| at.elapsed() < REQUEST_TIMEOUT) => return,
-            Err(TryRecvError::Empty | TryRecvError::Disconnected) => Err(UsageError::Unavailable),
+            Err(TryRecvError::Empty | TryRecvError::Disconnected) => {
+                Err(UsageFetchError::Usage(UsageError::Unavailable))
+            }
         };
         self.pending = None;
         match result {
             Ok(sample) => {
                 self.sample = Some(sample);
                 self.error = None;
+                self.credential_error = None;
             }
-            Err(error) => self.error = Some(error),
+            Err(UsageFetchError::Credential(detail)) => {
+                self.error = Some(UsageError::Credentials);
+                self.credential_error = Some(detail);
+            }
+            Err(UsageFetchError::Usage(error)) => {
+                self.error = Some(error);
+                self.credential_error = None;
+            }
         }
     }
+}
+
+#[derive(Debug)]
+enum UsageFetchError {
+    Credential(ResolveError),
+    Usage(UsageError),
 }
 
 pub(super) struct PreparedUsage {
@@ -144,6 +212,13 @@ pub(super) struct PreparedUsage {
 
 impl PreparedUsage {
     pub(super) fn new(profile: &RemoteProviderProfile, credentials: &CredentialWorkbench) -> Result<Self, UsageError> {
+        Self::prepare_detailed(profile, credentials).map_err(|_| UsageError::Credentials)
+    }
+
+    pub(super) fn prepare_detailed(
+        profile: &RemoteProviderProfile,
+        credentials: &CredentialWorkbench,
+    ) -> Result<Self, ResolveError> {
         let mut snapshot = Self {
             profile: profile.clone(),
             memory: SessionCredentialStore::new(),
@@ -152,10 +227,13 @@ impl PreparedUsage {
         // Copy only this provider's in-memory credentials. OS-store access uses
         // an independent connection on the worker, never the allocation store.
         for reference in profile.authentication.references() {
-            let binding = profile
-                .credential_bindings
-                .get(reference)
-                .ok_or(UsageError::Credentials)?;
+            let Some(binding) = profile.credential_bindings.get(reference) else {
+                return Err(ResolveError::for_profile(
+                    profile,
+                    reference,
+                    RemoteCredentialError::Missing,
+                ));
+            };
             let store: &dyn RemoteCredentialStore = match binding.store {
                 CredentialStoreKind::Session => credentials.session_store(),
                 CredentialStoreKind::Environment => credentials.environment_store(),
@@ -176,10 +254,7 @@ impl PreparedUsage {
                         locator: &locator,
                     },
                 )
-                .map_err(|_| UsageError::Credentials)?;
-            if let Some(binding) = snapshot.profile.credential_bindings.get_mut(reference) {
-                binding.store = CredentialStoreKind::Session;
-            }
+                .map_err(|error| ResolveError::for_profile(profile, reference, error))?;
         }
         Ok(snapshot)
     }
@@ -190,35 +265,72 @@ impl PreparedUsage {
         self
     }
 
-    pub(super) fn authorization(mut self) -> Result<ProviderAuthorization, UsageError> {
-        self.resolve().map_err(|_| UsageError::Credentials)
+    pub(super) fn authorization(self) -> Result<ProviderAuthorization, UsageError> {
+        self.authorization_detailed().map_err(|_| UsageError::Credentials)
+    }
+
+    pub(super) fn authorization_detailed(mut self) -> Result<ProviderAuthorization, ResolveError> {
+        self.resolve_detailed()
     }
 
     fn resolve(&mut self) -> Result<ProviderAuthorization, RemoteCredentialError> {
-        let keychain = self.keychain.take().map(|open| open()).transpose()?;
+        self.resolve_detailed().map_err(|failure| failure.error)
+    }
+
+    fn resolve_detailed(&mut self) -> Result<ProviderAuthorization, ResolveError> {
+        let keychain = match self.keychain.take().map(|open| open()).transpose() {
+            Ok(keychain) => keychain,
+            Err(error) => {
+                let reference = os_store_references(&self.profile)
+                    .into_iter()
+                    .next()
+                    .or_else(|| self.profile.authentication.references().into_iter().next().cloned())
+                    .unwrap_or_else(|| CredentialReference::from("credentials"));
+                return Err(ResolveError::for_profile(&self.profile, &reference, error));
+            }
+        };
         resolve_authorization(
             &self.profile,
             &CredentialStores {
                 session: &self.memory,
-                environment: None,
+                // Both sources were captured by reference. Preserve the binding
+                // so validation errors still identify the original store.
+                environment: Some(&self.memory),
                 os_keychain: keychain.as_deref().map(|store| -> &dyn RemoteCredentialStore { store }),
             },
-        )
-        .map_err(|failure| failure.error)?
-        .ok_or(RemoteCredentialError::Missing)
+        )?
+        .ok_or_else(|| {
+            let reference = self
+                .profile
+                .authentication
+                .references()
+                .into_iter()
+                .next()
+                .cloned()
+                .unwrap_or_else(|| CredentialReference::from("credentials"));
+            ResolveError::for_profile(&self.profile, &reference, RemoteCredentialError::Missing)
+        })
     }
 
+    #[cfg(test)]
     fn fetch(self, adapter: UsageAdapter) -> Result<ProviderUsage, UsageError> {
+        self.fetch_detailed(adapter).map_err(|failure| match failure {
+            UsageFetchError::Credential(_) => UsageError::Credentials,
+            UsageFetchError::Usage(error) => error,
+        })
+    }
+
+    fn fetch_detailed(self, adapter: UsageAdapter) -> Result<ProviderUsage, UsageFetchError> {
         if !adapter.authorizes_origin(&self.profile.endpoint.origin()) {
-            return Err(UsageError::Unsupported);
+            return Err(UsageFetchError::Usage(UsageError::Unsupported));
         }
-        let authorization = self.authorization()?;
+        let authorization = self.authorization_detailed().map_err(UsageFetchError::Credential)?;
         if !adapter.authorizes_origin(authorization.origin()) {
-            return Err(UsageError::Credentials);
+            return Err(UsageFetchError::Usage(UsageError::Credentials));
         }
         // Only explicitly trusted provider hubs may delegate their credentials
         // to this fixed provider API. Redirects never extend that authorization.
-        fetch_usage(adapter, &adapter.endpoint(), authorization.header_value())
+        fetch_usage(adapter, &adapter.endpoint(), authorization.header_value()).map_err(UsageFetchError::Usage)
     }
 }
 

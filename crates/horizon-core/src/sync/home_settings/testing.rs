@@ -109,7 +109,7 @@ pub(super) struct HostTests {
 
 impl HostTests {
     pub(super) fn new(credentials: &CredentialWorkbench, config: &Config) -> Self {
-        let grants = credentials.test_connections();
+        let grants = credentials.test_connections_for(&config.browser.remote);
         let status = HomeTestConnections {
             version: HOME_TEST_CONNECTIONS_VERSION,
             can_check: true,
@@ -368,5 +368,25 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn host_tests_status_matches_managed_profile_readability() {
+        use crate::remote_browser_credential::FakeCredentialStore;
+        let mut config = Config::default();
+        let mut credentials = CredentialWorkbench::with_opener(Box::new(|| Ok(Box::new(FakeCredentialStore::new()))));
+        let pair = TestAccount::new(
+            Zeroizing::new(b"synthetic-user".to_vec()),
+            Zeroizing::new(b"synthetic-key".to_vec()),
+        )
+        .expect("pair");
+        credentials
+            .connect_tests(&mut config.browser.remote, TestScope::Websites, pair)
+            .expect("connect");
+        assert!(HostTests::new(&credentials, &config).status.websites);
+
+        let mut without_profile = config.clone();
+        without_profile.browser.remote.providers.remove(TEST_PROFILE);
+        assert!(!HostTests::new(&credentials, &without_profile).status.websites);
     }
 }

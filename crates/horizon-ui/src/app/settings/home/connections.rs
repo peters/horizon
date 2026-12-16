@@ -4,7 +4,7 @@ use egui::Ui;
 use horizon_core::named_secrets::{NamedSecretState, NamedSecretWorkbench};
 use horizon_core::remote_browser_credential::{
     CredentialWorkbench, RemoteCredentialError,
-    test_access::{SavedTestAccount, TestAccount, TestScope, is_test_keychain_profile},
+    test_access::{SavedTestAccount, TEST_PROFILE, TestAccount, TestScope, is_test_keychain_profile},
 };
 use horizon_core::sync::home_settings::{
     HOME_TEST_CONNECTIONS_VERSION, HomeTestConnections, HomeTestNames, TestSource,
@@ -320,15 +320,17 @@ fn managed(status: HomeTestConnections) -> bool {
 }
 
 fn test_products(ui: &mut Ui, card: &mut widgets::CardScope, status: HomeTestConnections, saved: bool) {
-    for (product, granted, remembered, existing) in [
+    for (product, profile, granted, remembered, existing) in [
         (
             "Automate · Websites",
+            Some(TEST_PROFILE),
             status.websites,
             status.web_remembered,
             status.web_configured,
         ),
         (
             "App Automate · iPhone and Android",
+            None,
             status.apps,
             status.apps_remembered,
             status.app_environment,
@@ -348,6 +350,12 @@ fn test_products(ui: &mut Ui, card: &mut widgets::CardScope, status: HomeTestCon
             (false, false, true) => ("Setup found", "Check access to see whether this home can run tests."),
             (false, false, false) => ("No account", "Connect when you are ready to test."),
         };
+        let profile_note = match profile {
+            Some(name) if granted => Some(format!("Profile {name} · {note}")),
+            Some(name) if remembered => Some(format!("Profile {name} cannot read credentials. {note}")),
+            _ => None,
+        };
+        let note = profile_note.as_deref().unwrap_or(note);
         card.setting_row(ui, product, note, None, 115., |ui| {
             widgets::status_tag(
                 ui,
@@ -685,6 +693,7 @@ mod tests {
                     assert_eq!(labels.matches("Connected").count(), 2, "{width} {labels}");
                     assert_eq!(labels.matches("Until restart").count(), if remembered { 1 } else { 2 });
                     assert_eq!(labels.contains("Until disconnected"), remembered);
+                    assert!(labels.contains(TEST_PROFILE), "{width} {labels}");
                     assert!(!labels.contains("Setup found"));
                 } else if saved {
                     assert_eq!(labels.matches("Saved on home").count(), 2);
@@ -694,6 +703,7 @@ mod tests {
                     assert_eq!(labels.contains("Setup found"), !remembered);
                     assert_eq!(labels.contains("Needs access"), remembered);
                     assert_eq!(labels.contains("Home → Secrets"), remembered);
+                    assert_eq!(labels.contains(TEST_PROFILE), remembered);
                     assert!(labels.contains("No account"));
                 }
             }

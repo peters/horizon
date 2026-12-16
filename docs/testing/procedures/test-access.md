@@ -41,11 +41,15 @@ Use the tools in the [build instructions](../../../AGENTS.md). Install
 
 ### 6.1 TA1 — Check access and capacity
 
-1. Run `cargo nextest run --locked -p horizon-core -- browser::remote_usage::`.
+1. Run `cargo nextest run --locked -p horizon-core -- browser::remote_usage:: browser::remote_catalog:: remote_browser_credential::`.
 
    Result: The tests pass. A new host has no account. A generic web service
    does not give access to a device cloud. Two web profiles keep their own
-   bindings. Neither profile supplies the app account.
+   bindings. Neither profile supplies the app account. When credentials cannot
+   be read, `browser_provider_usage` and `browser_provider_devices` name where
+   credentials were looked up (session store, OS credential store and slot,
+   environment variable, or unbound) and note `horizon-web-tests` when a
+   separate BrowserStack profile fails while the managed web grant is active.
 
 2. Check the results for the tests in `remote_usage::testing`.
 
@@ -71,6 +75,13 @@ Use the tools in the [build instructions](../../../AGENTS.md). Install
    variables. Run `horizon test-capabilities`.
 
    Result: The host is `offline`. The product list is empty.
+
+3. Run `cargo nextest run --locked -p horizon-core -p horizon-ui -- startup_usage_waits startup_catalog_waits startup_test_access usage_discards_old_account_results`.
+
+   Result: Requests on the private home wait until the host applies the
+   startup reply. A saved grant gives access. An empty store gives a
+   lookup error. An expired request gives a timeout. No old usage count
+   remains after an account change.
 
 ### 6.4 TA4 — Compare the three clients
 

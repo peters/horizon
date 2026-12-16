@@ -517,7 +517,8 @@ service access. Do not select **Check access** with these values.
    **Connected**. Approve apps temporarily. Use **Change access**,
    select the Office pair and websites only, then tick the box. Check
    the name, product and duration before confirming. Websites must show
-   **Until disconnected**. Apps must still show **Until restart**.
+   **Profile horizon-web-tests** and **Until disconnected**. Apps must still
+   show **Until restart**.
 
 > **CAUTION** A pairing gives the client access to Office. Use only
 > the private client. Keep its pairing code out of the recording.

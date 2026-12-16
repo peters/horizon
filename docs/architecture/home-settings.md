@@ -109,8 +109,14 @@ The extension uses the same direct connection and role. A grant names web,
 apps or both. The owner selects two matching test names on the home or
 supplies one account sealed for that process, revision and product selection.
 The host can also withdraw selected grants. The reply returns presence.
-**Connected** means the home has an active grant. Closing the window
-keeps it. The product shows **Until restart** by default. A home that
+**Connected** means the home has an active grant whose managed credentials
+currently resolve through the same store path that agent browser tools use.
+For websites, the row names the managed `horizon-web-tests` profile so a person
+or agent can distinguish it from any separate custom BrowserStack profile on
+the same home. If `horizon-web-tests` cannot resolve its credentials, the home
+reports `websites: false` and Connections shows **Needs access** (or the
+corresponding non-connected state) instead of **Connected**. Closing the window
+keeps an active grant. The product shows **Until restart** by default. A home that
 advertises `can_remember` also accepts **Keep access after restart**
 for a configured pair on that home. This gives **Until disconnected**.
 **Saved on home** means the home has matching names and both values
@@ -210,11 +216,17 @@ approval with the same ticket must fail. A malformed record or a view
 over 4096 bytes must not expose an approval. A home that lacks the
 capability never receives the decision.
 
-Run `sync_test_connections_distinguish_a_live_grant_from_settings_left_after_restart`
+Run `sync_test_connections_distinguish_a_live_grant_from_settings_left_after_restart`,
+`host_tests_status_matches_managed_profile_readability`,
+`test_connections_for_requires_a_readable_managed_web_profile`,
 and [TA8](../testing/procedures/test-access.md#68-ta8--check-the-destination-after-setup-a-move-or-a-restore)
-when the account labels or stacked setting rows change. With access to
-both products, both show **Connected**. After a restart with a saved
-pair and no grants, both rows show **Saved on home**. With only the
+when the account labels, stacked setting rows, or web-grant readability checks
+change. With a live grant and a readable managed profile (`horizon-web-tests`),
+`HostTests::new` and `test_connections_for` report `websites: true` and the web
+row shows **Connected** with `Profile horizon-web-tests`. With the managed
+profile removed, rebound to `os_keychain`, or disconnected, both report
+`websites: false` and the row is not **Connected**. After a restart with a
+saved pair and no grants, both rows show **Saved on home**. With only the
 public web profile, the web row shows **Setup found** and the app row
 shows **No account**. Neither can claim **Connected**. At 340 points
 the first control takes only its own row height. Both product labels

@@ -84,7 +84,8 @@ impl HorizonApp {
     }
 
     pub(super) fn poll_provider_usage(&mut self, ctx: &egui::Context) -> bool {
-        self.poll_provider_usage_queue(&UsageQueue::default(), ctx)
+        let queue = UsageQueue::new(self.host_manifest_root().to_path_buf());
+        self.poll_provider_usage_queue(&queue, ctx)
     }
 
     fn poll_provider_usage_queue(&mut self, queue: &UsageQueue, ctx: &egui::Context) -> bool {
@@ -182,16 +183,27 @@ impl HorizonApp {
             };
             let mut summaries = Vec::new();
             let mut refreshing = false;
+            if error.is_none() && !timed_out && self.named_secrets.test_access_pending(&self.remote_browser_credentials)
+            {
+                self.browser_create_host.provider_usage.pending.push(pending);
+                continue;
+            }
             if error.is_none() {
                 for (name, monitor) in &mut pending.providers {
                     if let Some(profile) = self.template_config.browser.remote.providers.get(name) {
                         if timed_out {
-                            monitor.poll(profile);
+                            monitor.poll(profile, &self.remote_browser_credentials);
                         } else {
                             monitor.update(profile, &self.remote_browser_credentials, false);
                         }
                         refreshing |= monitor.refreshing();
-                        let mut summary = usage_summary(name, profile, monitor);
+                        let mut summary = usage_summary(
+                            name,
+                            profile,
+                            monitor,
+                            &self.template_config.browser.remote,
+                            &self.remote_browser_credentials,
+                        );
                         if timed_out && (monitor.refreshing() || (monitor.sample.is_none() && monitor.error.is_none()))
                         {
                             summary.error = Some("provider_usage_timed_out".into());
@@ -214,7 +226,13 @@ impl HorizonApp {
     }
 }
 
-fn usage_summary(name: &str, profile: &RemoteProviderProfile, monitor: &ProviderUsageMonitor) -> ProviderUsageSummary {
+fn usage_summary(
+    name: &str,
+    profile: &RemoteProviderProfile,
+    monitor: &ProviderUsageMonitor,
+    remote: &horizon_core::browser::remote::RemoteBrowserConfig,
+    credentials: &horizon_core::remote_browser_credential::CredentialWorkbench,
+) -> ProviderUsageSummary {
     ProviderUsageSummary {
         provider: name.to_string(),
         supported: ProviderUsageMonitor::supported(profile),
@@ -225,7 +243,7 @@ fn usage_summary(name: &str, profile: &RemoteProviderProfile, monitor: &Provider
         sampled_at_millis: monitor.sample.map(|(_, at)| {
             manifest::now_millis().saturating_sub(i64::try_from(at.elapsed().as_millis()).unwrap_or(i64::MAX))
         }),
-        error: monitor.error.map(|error| error.to_string()),
+        error: monitor.error_message_for(name, profile, remote, credentials),
     }
 }
 
@@ -607,5 +625,157 @@ mod tests {
         app.poll_provider_usage_queue(&queue, &ctx);
         app.settle_browser_host_io();
         assert!(wakes.load(Ordering::Relaxed) >= 1);
+    }
+
+    fn usage_agent(app: &mut HorizonApp) -> String {
+        let workspace = app.board.create_workspace("usage");
+        let agent = app
+            .board
+            .create_panel(
+                PanelOptions {
+                    command: Some("/bin/sh".into()),
+                    args: vec!["-c".into(), "exit 0".into()],
+                    kind: PanelKind::Codex,
+                    ..PanelOptions::default()
+                },
+                workspace,
+            )
+            .expect("agent");
+        browser_actor(&app.board.panel(agent).expect("panel").local_id)
+    }
+
+    #[test]
+    fn provider_usage_reports_lookup_location_and_connected_web_profile_for_running_agent() {
+        use horizon_core::browser::remote::{CredentialBinding, CredentialStoreKind};
+        use horizon_core::remote_browser_credential::test_access::{TEST_PROFILE, TestAccount, TestScope};
+        use zeroize::Zeroizing;
+
+        let (temp, mut app) = test_app();
+        let actor = usage_agent(&mut app);
+        let user_ref = CredentialReference::from("user");
+        let key_ref = CredentialReference::from("key");
+        app.template_config.browser.remote.providers.insert(
+            "browserstack".into(),
+            RemoteProviderProfile {
+                adapter: RemoteAdapterKind::Browserstack,
+                endpoint: ControlEndpoint::parse("https://hub-cloud.browserstack.com/wd/hub").expect("endpoint"),
+                authentication: RemoteAuthentication::Basic {
+                    username_ref: user_ref.clone(),
+                    password_ref: key_ref.clone(),
+                },
+                credential_bindings: [
+                    (
+                        user_ref,
+                        CredentialBinding {
+                            store: CredentialStoreKind::Session,
+                            slot: None,
+                        },
+                    ),
+                    (
+                        key_ref,
+                        CredentialBinding {
+                            store: CredentialStoreKind::Session,
+                            slot: None,
+                        },
+                    ),
+                ]
+                .into(),
+                limits: RemoteSessionLimits::default(),
+            },
+        );
+
+        let queue = UsageQueue::new(temp.path().to_path_buf());
+        let identity = AgentIdentity::new(&actor, Some(manifest::host_instance()));
+        let first_id = queue.enqueue(identity, Some("browserstack".into())).expect("first");
+        poll_usage(&mut app, &queue);
+        let first = queue.take(identity, &first_id).expect("result").expect("completed");
+        let first_err = first.providers[0].error.as_deref().expect("missing session error");
+        assert!(first_err.contains("Horizon host session store"), "{first_err}");
+        assert!(first_err.contains("credential is missing"), "{first_err}");
+        assert!(!first_err.contains(TEST_PROFILE), "{first_err}");
+
+        let pair = TestAccount::new(
+            Zeroizing::new(b"synthetic-user".to_vec()),
+            Zeroizing::new(b"synthetic-key".to_vec()),
+        )
+        .expect("pair");
+        app.remote_browser_credentials
+            .connect_tests(&mut app.template_config.browser.remote, TestScope::Websites, pair)
+            .expect("live grant");
+        assert!(
+            app.remote_browser_credentials
+                .test_connections_for(&app.template_config.browser.remote)
+                .websites
+        );
+
+        let second_id = queue.enqueue(identity, Some("browserstack".into())).expect("second");
+        poll_usage(&mut app, &queue);
+        let second = queue.take(identity, &second_id).expect("result").expect("completed");
+        let second_err = second.providers[0].error.as_deref().expect("hinted error");
+        assert!(second_err.contains("Horizon host session store"), "{second_err}");
+        assert!(
+            second_err.contains(&format!(
+                "BrowserStack Automate is connected on provider `{TEST_PROFILE}`"
+            )),
+            "{second_err}"
+        );
+        assert!(!second_err.contains("synthetic-"), "{second_err}");
+    }
+
+    #[test]
+    fn startup_usage_waits_on_the_host_queue_until_restore_or_timeout() {
+        use horizon_core::remote_browser_credential::test_access::{TEST_PROFILE, prepare_test_profile};
+
+        let (temp, mut app) = test_app();
+        let actor = usage_agent(&mut app);
+        let identity = AgentIdentity::new(&actor, Some(manifest::host_instance()));
+        prepare_test_profile(&mut app.template_config.browser.remote).expect("managed profile");
+        app.named_secrets
+            .restore_test_access(app.template_config.sync.effective_node_id());
+        assert!(app.named_secrets.is_busy());
+        assert_eq!(app.remote_browser_credentials.generation(), 0);
+
+        let queue = UsageQueue::new(temp.path().join(".horizon"));
+        let enqueue = || queue.enqueue(identity, Some(TEST_PROFILE.into())).expect("usage");
+        let held = enqueue();
+        let expiring = enqueue();
+        let ctx = egui::Context::default();
+        app.poll_provider_usage(&ctx);
+        app.settle_browser_host_io();
+        let pending = &mut app.browser_create_host.provider_usage.pending;
+        assert_eq!(pending.len(), 2, "both requests must be claimed from this home");
+        assert!(queue.take(identity, &held).expect("read").is_none());
+
+        pending
+            .iter_mut()
+            .find(|p| p.request.request_id == expiring)
+            .expect("held")
+            .request
+            .deadline_at_millis = manifest::now_millis();
+        app.poll_provider_usage(&ctx);
+        app.settle_browser_host_io();
+        let expired = queue.take(identity, &expiring).expect("read").expect("timeout");
+        assert_eq!(expired.providers[0].error.as_deref(), Some("provider_usage_timed_out"));
+
+        // The frame can apply a browser claim after polling the vault but before applying its reply.
+        assert!(app.named_secrets.wait_until_idle(std::time::Duration::from_secs(5)));
+        app.poll_provider_usage(&ctx);
+        app.settle_browser_host_io();
+        assert!(
+            queue.take(identity, &held).expect("read").is_none(),
+            "restore still needs application"
+        );
+
+        app.apply_settings_io();
+        app.poll_provider_usage(&ctx);
+        app.settle_browser_host_io();
+        let result = queue
+            .take(identity, &held)
+            .expect("read")
+            .expect("empty restore settled");
+        assert!(result.error.is_none());
+        let error = result.providers[0].error.as_deref().expect("no grant in an empty home");
+        assert!(error.contains("Horizon host session store"), "{error}");
+        assert!(error.contains("credential is missing"), "{error}");
     }
 }

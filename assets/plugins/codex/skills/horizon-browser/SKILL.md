@@ -402,8 +402,13 @@ restart. For **Until disconnected**, the owner must select a saved pair
 on the home and choose **Keep access after restart** in **Home → Connections**.
 After a rotation, the owner must approve the pair again. Check access
 before using it. When there are no configured web targets, query
-`browser_provider_devices` for that profile on the same host and use
+`browser_provider_devices` for `horizon-web-tests` on the same host and use
 the catalog entry with the person's approval. An app grant is separate.
+If `browser_provider_usage` or `browser_provider_devices` cannot read a
+credential, check the store, slot or variable in the error. A separate
+BrowserStack profile can fail while **Connections** shows an active web
+grant. In that case the error names `horizon-web-tests`. Query that profile
+for the managed account. The two profiles keep their own bindings.
 
 Call `browser_provider_devices` with a configured provider and optional search
 words. Read at most 50 returned combinations per page, then use `next_offset`
