@@ -3070,9 +3070,34 @@ board for the run before and the run after.
 
      Result: The view shows the same message at the top.
   9. Restart the home with a short transcript that omits the recorded message.
+     Use enough messages to fill more than one screen.
+     Print three more turns.
 
-     Result: The view stays at the new live tail. The view requests no page
+     Result: The last reply stays in view. The view requests no page
      when the home reports no more history. After 90 seconds the restore stops.
+
+     Repeat step 1 with the original transcript.
+     Repeat the restart with the short transcript.
+     Before the 90 seconds end, print the recorded message and its
+     predecessor in their original order.
+     Print a second copy of the message after a different reply.
+     Add enough text to fill one more screen.
+
+     Result: The same part of the first copy returns to the top.
+
+     Repeat this check. Before the copies appear, scroll up one screen.
+
+     Result: The view stays where you put it.
+
+     Run the four tests with a local test home.
+     The fourth test moves the wheel on the first frame after the search
+     starts.
+
+     Result: The wheel moves the view up. The search stops.
+
+     ```bash
+     cargo nextest run -p horizon-ui -- conversation_paging_matrix_tests::restart::late::
+     ```
 
   10. Repeat step 1. Minimize the away window. Have the test program
       show a permission prompt, then remove it without input. Open the

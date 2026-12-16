@@ -168,6 +168,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   the reply all at once, an older home can leave **Loading earlier
   messages…** on screen. An updated home can load the earlier lines
   without waiting for another message.
+- **Read after a restart.** Keep the mirror panel open. While the away
+  desktop looks for the message at the top, you can see new replies.
+  If the message and its predecessor return within 90 seconds,
+  the same part comes back into view. To choose a different position
+  and stop the search, scroll in the panel.
 - **Find on a mirror panel.** Find searches the loaded conversation.
   Scroll up to load older messages. The bar can show **Older messages
   are not searched** or **Older not searched**. The notice stays if

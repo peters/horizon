@@ -527,6 +527,11 @@ impl ConversationView {
         self.virtual_list.jump_to_latest();
     }
 
+    /// Follow the replacement document without suppressing a wheel event on the next frame.
+    pub(crate) fn follow_new_tail(&mut self) {
+        self.virtual_list.apply_jump_to_latest(false);
+    }
+
     /// Smoothly animate to the live bottom (or jump immediately under reduced motion).
     /// Follow-the-tail turns on when the animation lands.
     pub fn animate_to_latest(&mut self) {
