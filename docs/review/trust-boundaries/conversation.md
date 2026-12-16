@@ -541,6 +541,13 @@ output control every byte on that screen.
   `AgentInputField::Unavailable` when the input is empty or when a question or
   permission prompt is open. It also returns `AgentInputField::Unavailable`
   when the agent kind has no parser or when no recognized input box is proved.
+- **Queue hint in a Claude Code input box.** An inverse first letter
+  alone cannot prove the field empty. The single row must have the known
+  muted prompt, the exact `Press up to edit queued messages` hint in
+  the default foreground, the cursor on the first letter and dim text
+  after it. Spaces can be plain. A link, a background color, a wrapped
+  message or added text invalidates this match. The application can
+  still draw an exact copy of the hint.
 - **Pure read with no side effects.** The parser does no I/O, executes no
   command and sends no bytes to any terminal.
 

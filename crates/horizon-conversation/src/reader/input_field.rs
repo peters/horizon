@@ -9,7 +9,7 @@
 use crate::model::{AgentKind, PermissionPromptKind};
 use crate::reader::agent_common::codex::locate_codex_composer_span;
 use crate::reader::agent_common::{drop_agent_tail, is_agent_empty_prompt, is_agent_footer_hint, is_dim_placeholder};
-use crate::reader::claude::input_box_span;
+use crate::reader::claude::{input_box_span, is_queue_edit_hint};
 use crate::reader::common::{is_border, strip_left, trim_right, trim_spaces};
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
 use crate::reader::permission::extract_trailing_permission;
@@ -93,7 +93,10 @@ fn extract_claude_input_field(terminal_slice: &[TerminalLine], plain_slice: &[St
         return AgentInputField::Unavailable;
     };
     let first_body = strip_prompt_lead(first_plain, '❯');
-    if draft.len() == 1 && (trim_spaces(first_body).is_empty() || is_dim_placeholder(&terminal_slice[first_idx])) {
+    let first_term = &terminal_slice[first_idx];
+    if draft.len() == 1
+        && (trim_spaces(first_body).is_empty() || is_dim_placeholder(first_term) || is_queue_edit_hint(first_term))
+    {
         return AgentInputField::Empty;
     }
     collect_field_lines(first_body, &draft[1..], 2)

@@ -843,3 +843,36 @@ fn the_draft_mode_label_keeps_one_color_even_when_both_yellows_match_the_band() 
         }
     }
 }
+
+#[test]
+fn the_queue_edit_hint_is_empty_but_the_same_words_typed_in_terminal_are_a_draft() {
+    use horizon_conversation::{AgentInputField, extract_agent_input_field};
+
+    let queued = frame(120, &band(120, PROMPT, true), &ITEMS[..2]);
+    let input = |text: &str| TerminalLines::from_raw_lines_cols(0, 120, text.lines());
+    let observe = |text: &str| extract_agent_input_field(AgentKind::Claude, &input(text));
+    let words = "Press up to edit queued messages";
+    for screen in palettes(queued) {
+        for edit in [EDIT.to_owned(), redraw_edit()] {
+            let text = screen.replace(EDIT, &edit);
+            assert_eq!(read(&text).queued_previews, ITEMS[..2]);
+            assert_eq!(observe(&text), AgentInputField::Empty);
+        }
+        for draft in [
+            words.to_owned(),
+            format!("{words}\x1b[7m \x1b[0m"),
+            "\x1b[7mP\x1b[0mress up to edit queued messages".to_owned(),
+            EDIT.replace("edit", "\x1b[0medit\x1b[2m"),
+            EDIT.replace("ress", "\x1b[2;7mress"),
+            EDIT.replace("queued", "\x1b[33mqueued"),
+            EDIT.replace("queued", "\x1b[44mqueued"),
+            EDIT.replace("queued", "\x1b]8;;https://example.org\x07queued\x1b]8;;\x07"),
+            EDIT.replace("to edit", "to view"),
+            format!("{EDIT} extra"),
+            format!("{EDIT}\n  extra"),
+        ] {
+            let text = screen.replace(EDIT, &draft);
+            assert!(observe(&text).is_non_empty(), "{draft:?}");
+        }
+    }
+}

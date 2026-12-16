@@ -2363,6 +2363,13 @@ by the reader's live `AgentInputField` observation
     (`0x15`) rounds (`2` presses per visual row, capped at
     `MAX_CLEAR_PRESSES_PER_ROUND = 16` and `MAX_CLEAR_ROUNDS = 8`), stopping as
     soon as the reader confirms `AgentInputField::Empty`.
+- In a one-line Claude Code input box, the cursor can invert the first
+  letter of `Press up to edit queued messages`. Testing that letter for
+  dim text alone would leave **Send** blocked after a Stop. The shared
+  input reader and the queue reader recognize the same styled hint.
+  The input reader can see the hint while the queue itself redraws.
+  It reports an empty field even then. The same words typed in Terminal
+  stay a draft. The working state still prevents a send.
 - If the field holds foreign text (text that does not match what the composer
   last sent, such as text typed in Terminal view), Horizon never clears it.
   Desktop composer submits are refused with
@@ -2912,6 +2919,12 @@ Run [CV-36](../testing/procedures/conversation-view.md) with an agent
 at work and a draft in the field. Try Enter and the disabled arrow.
 Both explain why the draft stays local. Release the arrow after the agent
 finishes. Only a fresh send may reach the receiver.
+
+Run `the_queue_edit_hint_is_empty_but_the_same_words_typed_in_terminal_are_a_draft`
+and `send_after_stop_distinguishes_the_queue_edit_hint_from_a_typed_draft`.
+After a Stop and two quiet seconds, **Send** pastes the new message once
+and sends one Enter over the hint. With the same words typed in Terminal,
+it sends nothing and keeps the new draft.
 
 Run [CV-31](../testing/procedures/conversation-view.md) with a test
 receiver. The first paste gets one Enter. Until that key, a second
