@@ -22,6 +22,7 @@ mod network_share;
 mod panel_file;
 mod probe;
 mod queue;
+pub mod recovery;
 mod repo_clone;
 mod self_revoke;
 mod server;

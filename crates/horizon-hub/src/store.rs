@@ -15,6 +15,13 @@ use crate::{HubError, Result};
 const SCHEMA_SQL: &str = "
 CREATE TABLE IF NOT EXISTS hub_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS devices (device_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, role INTEGER NOT NULL, token_sha256 BLOB NOT NULL, node_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, revoked_at_ms INTEGER, last_seen_ms INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS recovery_pins (
+    device_id TEXT PRIMARY KEY REFERENCES devices(device_id) ON DELETE CASCADE,
+    handle TEXT UNIQUE NOT NULL, public_key BLOB NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS retire_recovery_pin AFTER UPDATE OF token_sha256, revoked_at_ms, node_id ON devices
+WHEN NEW.token_sha256 != OLD.token_sha256 OR NEW.revoked_at_ms IS NOT NULL OR NEW.node_id != ''
+BEGIN DELETE FROM recovery_pins WHERE device_id = OLD.device_id; END;
 CREATE TABLE IF NOT EXISTS pairing_codes (code_id TEXT PRIMARY KEY, code_sha256 BLOB NOT NULL, role INTEGER NOT NULL, node_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL, redeemed_at_ms INTEGER, redeemed_device_id TEXT, failed_attempts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS nodes (node_id TEXT PRIMARY KEY, owner_device_id TEXT NOT NULL, display_name TEXT NOT NULL, color_idx INTEGER NOT NULL, online INTEGER NOT NULL, last_seen_ms INTEGER NOT NULL, catalog_rev INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS workspaces (node_id TEXT NOT NULL, workspace_id TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, proto BLOB NOT NULL, PRIMARY KEY (node_id, workspace_id));
@@ -468,7 +475,7 @@ pub(crate) fn decode_blobs<M: Message + Default>(conn: &Connection, sql: &str, p
         .collect())
 }
 
-fn bump_board_rev(conn: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn bump_board_rev(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE hub_meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) WHERE key = 'board_rev'",
         [],

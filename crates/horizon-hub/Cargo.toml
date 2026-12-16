@@ -20,6 +20,9 @@ name = "horizon-hub"
 path = "src/main.rs"
 
 [dependencies]
+curve25519-dalek = { version = "4.1.3", default-features = false }
+hex = "0.4.3"
+ring = "0.17.14"
 horizon-sync-protocol.workspace = true
 mio.workspace = true
 prost.workspace = true

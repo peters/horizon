@@ -632,12 +632,27 @@ pub(crate) fn revoke_device_locked(
 ) -> Result<bool> {
     let revoked = st.store.revoke_device(device_id, now_ms)?;
     if revoked {
-        disconnect_device_slots(st, |id| id == device_id);
-        on_repo_clone_device_revoked(st, device_id);
-        shared.refresh_online_devices(st);
-        broadcast_board_summary(st);
+        finish_revocation(st, shared, device_id);
     }
     Ok(revoked)
+}
+
+fn finish_revocation(st: &mut HubState, shared: &SharedHub, device_id: &str) {
+    disconnect_device_slots(st, |id| id == device_id);
+    on_repo_clone_device_revoked(st, device_id);
+    shared.refresh_online_devices(st);
+    broadcast_board_summary(st);
+}
+
+pub(crate) fn finish_replacement(st: &mut HubState, shared: &SharedHub, device_id: &str) {
+    // Drop work still in the hub. Frames that already left for a node cannot be recalled.
+    for slot in st.sessions.values_mut().filter(|slot| slot.node_id.is_some()) {
+        slot.control_queue.retain(
+            |env| !matches!(&env.payload, Some(EnvelopePayload::ClientInput(input)) if input.device_id == device_id),
+        );
+        slot.dispatched_inputs.retain(|(id, _)| id != device_id);
+    }
+    finish_revocation(st, shared, device_id);
 }
 
 /// Close the sessions that the earlier token of `device_id` opened, after a pairing code replaced it.
