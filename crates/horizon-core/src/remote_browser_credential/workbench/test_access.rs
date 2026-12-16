@@ -286,6 +286,45 @@ impl CredentialWorkbench {
         }
     }
 
+    /// Whether the managed web test profile (`horizon-web-tests`) is configured
+    /// and its credentials currently resolve through the same store path that
+    /// `browser_provider_usage`, `browser_provider_devices`, and `browser_create` use.
+    #[must_use]
+    pub fn web_test_ready(&self, remote: &RemoteBrowserConfig) -> bool {
+        if !self.web_test_grant {
+            return false;
+        }
+        let Ok(expected) = profile() else {
+            return false;
+        };
+        let Some(configured) = remote.providers.get(TEST_PROFILE) else {
+            return false;
+        };
+        if validate_bindings(remote, &expected).is_err() {
+            return false;
+        }
+        let stores = crate::remote_browser_credential::CredentialStores {
+            session: &self.session,
+            os_keychain: None,
+            environment: None,
+        };
+        crate::remote_browser_credential::resolve_authorization(configured, &stores)
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    /// Session grants verified against the live provider configuration and
+    /// credential store so Connections never reports `Connected` when tools
+    /// cannot read the managed web profile's credentials.
+    #[must_use]
+    pub fn test_connections_for(&self, remote: &RemoteBrowserConfig) -> TestConnections {
+        TestConnections {
+            websites: self.web_test_ready(remote),
+            apps: self.app_test_grant.is_some(),
+        }
+    }
+
     fn test_session_occupied(&self) -> Result<bool, TestConnectionError> {
         let profile = profile()?;
         Ok(profile.credential_bindings.iter().any(|(reference, binding)| {
@@ -404,5 +443,48 @@ mod tests {
         assert_eq!(&pair.user[..], USER.as_bytes());
         assert_eq!(&pair.key[..], KEY.as_bytes());
         assert!(matches!(read_account(true), Err(RemoteCredentialError::Locked)));
+    }
+
+    #[test]
+    fn test_connections_for_requires_a_readable_managed_web_profile() {
+        let mut remote = RemoteBrowserConfig::default();
+        let mut workbench = CredentialWorkbench::with_opener(Box::new(|| Ok(Box::new(FakeCredentialStore::new()))));
+        let pair = TestAccount::new(
+            Zeroizing::new(b"synthetic-user".to_vec()),
+            Zeroizing::new(b"synthetic-key".to_vec()),
+        )
+        .expect("pair");
+        workbench
+            .connect_tests(&mut remote, TestScope::Websites, pair)
+            .expect("connect");
+        assert!(workbench.web_test_ready(&remote));
+        assert_eq!(
+            workbench.test_connections_for(&remote),
+            TestConnections {
+                websites: true,
+                apps: false,
+            }
+        );
+
+        let mut missing_profile = remote.clone();
+        missing_profile.providers.remove(TEST_PROFILE);
+        assert!(!workbench.web_test_ready(&missing_profile));
+        assert!(!workbench.test_connections_for(&missing_profile).websites);
+
+        let mut rebound = remote.clone();
+        rebound
+            .providers
+            .get_mut(TEST_PROFILE)
+            .expect("managed")
+            .credential_bindings
+            .get_mut(&CredentialReference::from(USER))
+            .expect("binding")
+            .store = CredentialStoreKind::OsKeychain;
+        assert!(!workbench.web_test_ready(&rebound));
+        assert!(!workbench.test_connections_for(&rebound).websites);
+
+        workbench.disconnect_tests(TestScope::Websites);
+        assert!(!workbench.web_test_ready(&remote));
+        assert!(!workbench.test_connections_for(&remote).websites);
     }
 }

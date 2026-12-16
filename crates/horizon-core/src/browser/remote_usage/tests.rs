@@ -138,7 +138,9 @@ fn errors_keep_the_last_sample_and_disconnected_workers_recover() {
     assert_eq!(sample.1, fetched_at, "hidden views must retain the actual fetch time");
     let (sender, receiver) = channel();
     monitor.pending = Some(receiver);
-    sender.send(Err(UsageError::AccessDenied)).expect("failure");
+    sender
+        .send(Err(UsageFetchError::Usage(UsageError::AccessDenied)))
+        .expect("failure");
     monitor.poll_pending();
     assert_eq!(monitor.sample, Some(sample));
     assert_eq!(monitor.error, Some(UsageError::AccessDenied));
@@ -413,13 +415,14 @@ fn worker_capacity_is_bounded_and_recovers_after_a_worker_exits() {
 
 #[test]
 fn duplicate_environment_references_resolve_from_the_original_binding() {
-    if std::env::var_os("HORIZON_USAGE_DUPLICATE_TEST").is_none() {
+    const FIXTURE: &str = "synthetic example";
+    if std::env::var("HORIZON_USAGE_DUPLICATE_TEST").as_deref() != Ok(FIXTURE) {
         let status = std::process::Command::new(std::env::current_exe().expect("test executable"))
             .args([
                 "--exact",
                 "browser::remote_usage::tests::duplicate_environment_references_resolve_from_the_original_binding",
             ])
-            .env("HORIZON_USAGE_DUPLICATE_TEST", "synthetic")
+            .env("HORIZON_USAGE_DUPLICATE_TEST", FIXTURE)
             .status()
             .expect("isolated environment test");
         assert!(status.success());
@@ -444,6 +447,19 @@ fn duplicate_environment_references_resolve_from_the_original_binding() {
     let prepared =
         PreparedUsage::new(&profile, &credentials).expect("both references read the original environment binding");
     assert!(prepared.authorization().is_ok());
+
+    // The same bytes are invalid for bearer authentication. Validation runs
+    // on the snapshot, but the error must still name the original binding.
+    profile.authentication = RemoteAuthentication::Bearer {
+        token_ref: CredentialReference::from("key"),
+    };
+    let error = PreparedUsage::prepare_detailed(&profile, &credentials)
+        .expect("snapshot")
+        .authorization_detailed()
+        .expect_err("invalid bearer")
+        .to_string();
+    assert!(error.contains("environment variable `HORIZON_USAGE_DUPLICATE_TEST`"));
+    assert!(!error.contains(FIXTURE));
 }
 
 #[test]
@@ -471,10 +487,41 @@ fn polling_at_a_consumer_deadline_keeps_completed_results_without_starting_work(
         if changed {
             current.endpoint = ControlEndpoint::parse("https://grid.example.test").expect("changed endpoint");
         }
-        monitor.poll(&current);
+        monitor.poll(&current, &credentials());
         assert!(!monitor.refreshing(), "poll must not start another worker");
         assert_eq!(monitor.sample, (!changed).then_some(sample));
         assert_eq!(monitor.last_attempt, if changed { None } else { last_attempt });
         assert!(monitor.error.is_none());
+    }
+}
+
+#[test]
+fn usage_discards_old_account_results_even_at_the_deadline() {
+    let profile = profile();
+    for at_deadline in [false, true] {
+        let mut credentials = credentials();
+        let mut monitor = ProviderUsageMonitor::default();
+        monitor.update(&profile, &credentials, false);
+        assert!(monitor.credential_error.is_some());
+        // A completed reply is available, but its account has since changed.
+        let (sender, receiver) = channel();
+        let sample = (
+            UsageAdapter::Browserstack.decode(PLAN.as_bytes()).expect("sample"),
+            Instant::now(),
+        );
+        sender.send(Ok(sample)).expect("old response");
+        monitor.pending = Some(receiver);
+        monitor.sample = Some(sample);
+        credentials.clear_session();
+        if at_deadline {
+            monitor.poll(&profile, &credentials);
+            assert!(monitor.error_message().is_none());
+            assert!(monitor.last_attempt.is_none());
+        } else {
+            monitor.update(&profile, &credentials, false);
+            assert_eq!(monitor.error, Some(UsageError::Credentials));
+        }
+        assert!(monitor.sample.is_none());
+        assert!(!monitor.refreshing());
     }
 }

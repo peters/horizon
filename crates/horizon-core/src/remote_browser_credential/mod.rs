@@ -273,22 +273,90 @@ impl fmt::Debug for ProviderAuthorization {
     }
 }
 
-/// Which reference failed, without its value.
+/// Where credential resolution looked for one reference, without any value.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CredentialLookup {
+    /// No binding is configured for this reference on this computer.
+    Unbound,
+    /// In-memory session store of the running Horizon host.
+    Session,
+    /// OS credential store (macOS Keychain or Linux Secret Service).
+    OsKeychain { slot: Option<String> },
+    /// Process launch environment of the Horizon host.
+    Environment { variable: Option<String> },
+}
+
+impl CredentialLookup {
+    #[must_use]
+    pub fn for_profile(profile: &RemoteProviderProfile, reference: &CredentialReference) -> Self {
+        match profile.credential_bindings.get(reference) {
+            None => Self::Unbound,
+            Some(binding) => match binding.store {
+                CredentialStoreKind::Session => Self::Session,
+                CredentialStoreKind::OsKeychain => Self::OsKeychain {
+                    slot: binding.slot.clone(),
+                },
+                CredentialStoreKind::Environment => Self::Environment {
+                    variable: binding.environment_variable().map(str::to_string),
+                },
+            },
+        }
+    }
+}
+
+impl fmt::Display for CredentialLookup {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unbound => formatter.write_str("not bound to a credential store"),
+            Self::Session => formatter.write_str("Horizon host session store"),
+            Self::OsKeychain { slot: Some(slot) } => write!(formatter, "OS credential store, slot `{slot}`"),
+            Self::OsKeychain { slot: None } => formatter.write_str("OS credential store, no slot configured"),
+            Self::Environment {
+                variable: Some(variable),
+            } => write!(formatter, "environment variable `{variable}`"),
+            Self::Environment { variable: None } => formatter.write_str("environment variable, no name configured"),
+        }
+    }
+}
+
+/// Which reference failed and where it was looked up, without its value.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResolveError {
     pub reference: CredentialReference,
+    /// Where the resolver looked for this reference.
+    pub lookup: Box<CredentialLookup>,
     /// Environment variable name when the binding is environment-backed.
     pub variable: Option<String>,
     pub error: RemoteCredentialError,
 }
 
+impl ResolveError {
+    #[must_use]
+    pub fn for_profile(
+        profile: &RemoteProviderProfile,
+        reference: &CredentialReference,
+        error: RemoteCredentialError,
+    ) -> Self {
+        let lookup = Box::new(CredentialLookup::for_profile(profile, reference));
+        let variable = variable_name(profile, reference);
+        Self {
+            reference: reference.clone(),
+            lookup,
+            variable,
+            error,
+        }
+    }
+}
+
 impl fmt::Display for ResolveError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "credential `{}`", self.reference.as_str())?;
-        if let Some(variable) = &self.variable {
-            write!(formatter, " (environment variable `{variable}`)")?;
-        }
-        write!(formatter, ": {}", self.error)
+        write!(
+            formatter,
+            "credential `{}` ({}): {}",
+            self.reference.as_str(),
+            self.lookup,
+            self.error
+        )
     }
 }
 
@@ -316,11 +384,7 @@ pub fn resolve_authorization(
     let header = authorization_header(
         &profile.authentication,
         |reference| fetch(profile, stores, reference),
-        |reference, error| ResolveError {
-            reference: reference.clone(),
-            variable: variable_name(profile, reference),
-            error: error.into(),
-        },
+        |reference, error| ResolveError::for_profile(profile, reference, error.into()),
     )?;
     Ok(header.map(|header| ProviderAuthorization { origin, header }))
 }
@@ -330,15 +394,11 @@ fn fetch(
     stores: &CredentialStores<'_>,
     reference: &CredentialReference,
 ) -> Result<Zeroizing<String>, ResolveError> {
-    let binding = profile.credential_bindings.get(reference);
-    let fail = |error| ResolveError {
-        reference: reference.clone(),
-        variable: binding
-            .and_then(CredentialBinding::environment_variable)
-            .map(str::to_string),
-        error,
-    };
-    let binding = binding.ok_or_else(|| fail(RemoteCredentialError::Missing))?;
+    let fail = |error| ResolveError::for_profile(profile, reference, error);
+    let binding = profile
+        .credential_bindings
+        .get(reference)
+        .ok_or_else(|| fail(RemoteCredentialError::Missing))?;
     let locator = CredentialLocator::new(&profile.endpoint, reference, binding);
     let store = stores.store_for(binding.store).map_err(fail)?;
     let mut sink = HeaderSafeSink::default();

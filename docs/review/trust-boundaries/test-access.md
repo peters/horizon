@@ -25,6 +25,15 @@ A client must discard it on a change of host, account or credential generation.
   the other product into a success. The agent cannot name a secret or a URL.
 - A configured provider name is a display alias. It must not be used as an
   executable command, terminal input or part of a URL.
+- Credential resolution errors from `browser_provider_usage`,
+  `browser_provider_devices`, and `browser_create` carry only public lookup
+  metadata: the configured reference name, store kind (`Horizon host session
+  store`, `OS credential store` with slot name, `environment variable` name, or
+  unbound), and typed failure reason. When a separate BrowserStack profile fails
+  credential lookup while `horizon-web-tests` is active and readable, usage and
+  catalog errors may note `horizon-web-tests` as a diagnostic hint, but never
+  fall back to or transmit `horizon-web-tests` credentials on behalf of another
+  profile. No secret value ever enters an error message or UI label.
 
 ## App account handoff
 

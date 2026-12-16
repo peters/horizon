@@ -55,6 +55,7 @@ enum Event {
 
 /// Non-blocking handle used by the Settings UI and application frame loop.
 pub struct NamedSecretWorkbench {
+    restore_in_flight: bool,
     restored: Option<Box<Restored>>,
     changed: BTreeSet<SecretName>,
     commands: Option<Sender<Command>>,
@@ -82,7 +83,14 @@ impl NamedSecretWorkbench {
     /// Ask the existing worker once at startup, even when no Settings window opens.
     pub fn restore_test_access(&mut self, node: String) {
         self.in_flight += 1;
-        self.send(Command::RestoreTests(node));
+        self.restore_in_flight = self.send(Command::RestoreTests(node));
+    }
+
+    /// A browser claim can arrive between polling the vault and applying its reply.
+    /// A newer grant supersedes the startup read. Other vault work never delays a lookup.
+    #[must_use]
+    pub fn test_access_pending(&self, credentials: &CredentialWorkbench) -> bool {
+        credentials.generation() == 0 && (self.restore_in_flight || self.restored.is_some())
     }
 
     /// Adopt a local startup read before accepting a remote edit. A local
@@ -130,6 +138,7 @@ impl NamedSecretWorkbench {
             tracing::error!("cannot start named secrets worker thread: {error}");
             super::publish(BTreeMap::new());
             return Self {
+                restore_in_flight: false,
                 restored: None,
                 changed: BTreeSet::new(),
                 commands: None,
@@ -146,6 +155,7 @@ impl NamedSecretWorkbench {
             };
         }
         let mut bench = Self {
+            restore_in_flight: false,
             restored: None,
             changed: BTreeSet::new(),
             commands: Some(commands),
@@ -317,7 +327,10 @@ impl NamedSecretWorkbench {
             self.changed.insert(name.clone());
         }
         match event {
-            Event::TestAccess(result) => self.restored = result,
+            Event::TestAccess(result) => {
+                self.restore_in_flight = false;
+                self.restored = result;
+            }
             Event::Refreshed {
                 generation,
                 asked,
@@ -380,6 +393,7 @@ impl NamedSecretWorkbench {
 
     fn mark_worker_disconnected(&mut self) {
         self.in_flight = 0;
+        self.restore_in_flight = false;
         for state in self.states.values_mut() {
             if *state == NamedSecretState::Checking {
                 *state = NamedSecretState::Unavailable;
@@ -394,19 +408,15 @@ impl NamedSecretWorkbench {
         self.events = None;
     }
 
-    fn send(&mut self, command: Command) {
-        let ended = || NamedSecretError::Unavailable {
-            reason: "the named secrets worker thread ended unexpectedly".to_owned(),
-        };
-        let Some(tx) = &self.commands else {
-            self.in_flight = self.in_flight.saturating_sub(1);
-            self.failure = Some(ended());
-            return;
-        };
-        if tx.send(command).is_err() {
-            self.in_flight = self.in_flight.saturating_sub(1);
-            self.failure = Some(ended());
+    fn send(&mut self, command: Command) -> bool {
+        if self.commands.as_ref().is_some_and(|tx| tx.send(command).is_ok()) {
+            return true;
         }
+        self.in_flight = self.in_flight.saturating_sub(1);
+        self.failure = Some(NamedSecretError::Unavailable {
+            reason: "the named secrets worker thread ended unexpectedly".to_owned(),
+        });
+        false
     }
 
     #[cfg(test)]
@@ -511,6 +521,49 @@ fn worker_loop(
 #[cfg(test)]
 mod test_accounts {
     use super::*;
+
+    #[test]
+    fn startup_test_access_waits_for_the_saved_web_grant_to_apply() {
+        use crate::named_secrets::SecretStore;
+        use crate::remote_browser_credential::{
+            FakeCredentialStore,
+            test_access::{TestScope, prepare_test_profile},
+        };
+
+        let mut config = crate::Config::default();
+        prepare_test_profile(&mut config.browser.remote).expect("profile");
+        let node = config.sync.effective_node_id();
+        let names = HomeTestNames {
+            username: "QA_BROWSERSTACK_USERNAME".into(),
+            access_key: "QA_BROWSERSTACK_ACCESS_KEY".into(),
+        };
+        config.secrets.names = vec![names.username.clone(), names.access_key.clone()];
+        let vault = Arc::new(NamedSecretVault::from_memory(SecretStore::in_memory().expect("store")));
+        for name in config.secrets.secret_names() {
+            vault.put(&name, b"synthetic").expect("save");
+        }
+        let grant = vault
+            .prepare_test_grants(&node, TestScope::Websites, Some(&names))
+            .expect("grant");
+        vault.save_test_grants(&grant).expect("remember");
+        let mut credentials = CredentialWorkbench::with_opener(Box::new(|| Ok(Box::new(FakeCredentialStore::new()))));
+        let mut worker = NamedSecretWorkbench::spawn(vault, &config.secrets.secret_names(), None);
+        assert!(worker.is_busy());
+        assert!(
+            !worker.test_access_pending(&credentials),
+            "a refresh alone has no grant to restore"
+        );
+        worker.restore_test_access(node);
+        assert!(worker.test_access_pending(&credentials));
+        assert!(worker.wait_until_idle(Duration::from_secs(5)));
+        assert!(worker.test_access_pending(&credentials));
+        assert!(!credentials.web_test_ready(&config.browser.remote));
+
+        worker.apply_test_access(&mut credentials, &config);
+        assert!(!worker.test_access_pending(&credentials));
+        assert!(credentials.web_test_ready(&config.browser.remote));
+        assert_ne!(credentials.generation(), 0);
+    }
 
     #[test]
     fn sync_test_local_secrets_must_be_a_complete_configured_pair() {
