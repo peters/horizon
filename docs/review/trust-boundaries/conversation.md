@@ -106,8 +106,12 @@ workstation. The receiver examines the block again.
   words in a hint does not change its role. Without
   a spinner, require reply text and the interrupt hint. A typed draft
   with its cursor can use the exact colored mode control instead.
-  Only at 39 columns can that label omit the shortcut. Require the
-  spinning status or visible reply text in either case.
+  The pause symbol alone cannot identify a mode. Check every
+  visible label character against one color in the prompt palette.
+  Manual mode has a muted label and no mode shortcut. Plan mode
+  and automatic mode can omit the draft shortcut at 38 and 39
+  columns respectively. In all cases require a spinner or visible
+  reply text. A mode name cannot change access or choose a mode.
   The muted effort shortcut must pair the symbol with its observed
   level on either row. Only that shortcut can occupy the next row.
   Verify its right margin and the mode and navigation hints above it.

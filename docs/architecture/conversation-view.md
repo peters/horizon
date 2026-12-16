@@ -2749,10 +2749,11 @@ Require a blank row between messages.
 Match the background band, the prompt and message colors and both
 borders to one known palette. Check the mode label in the same
 palette when it confirms the queue. The two dark themes share a
-band and use different yellows. The whole label must use one of
-them. The muted text can include plain spaces. Only the dark
+band and use different colors for the automatic and plan labels.
+Use one color for the whole label. The manual label uses the muted
+color. The muted text can include plain spaces. Only the dark
 indexed palette dims the queue control, field marker, mode hints
-and effort shortcut. The label itself stays bright. The spinner can
+and effort shortcut. The label itself has no dim style. The spinner can
 change color as it moves. Its symbol and first word must have a color.
 
 The control has a hook and the key hint `ctrl+enter` or `ctrl+x ctrl+s`
@@ -2769,11 +2770,14 @@ usual reading. Check the colored mode label, the hints and the control's
 alignment two columns from the right edge. On one row, require
 at least one space between the hints and the control.
 No other row can follow.
-The checks for clipped hints and for a draft without an interrupt
-hint use the **auto mode on** layout. Other mode labels can leave
-the prompts in the conversation as ordinary text.
-Above a separate effort row, the first row can show the short or
-long automatic mode label. The program can cut its navigation hint to fit.
+The **⏸** symbol occurs in manual mode and plan mode. Check
+the full label and its color before using the same navigation and
+effort checks as in automatic mode. A spinner alone cannot identify
+the mode. The **manual mode on** label has no mode shortcut.
+With an interrupt hint, **plan mode on** adds **(shift+tab to cycle)**
+when there is room for the shortcut, the full interrupt hint and
+an ellipsis. That takes 59 columns with the right margin.
+Above a separate effort row, the program can cut the navigation hint to fit.
 Accept a prefix only if the full line would overflow, the entire
 `esc to interrupt` label remains and the ellipsis ends at the same
 two-column margin. The ellipsis can touch the end of the label.
@@ -2783,12 +2787,13 @@ A quoted example stays in the reply.
 
 A separate draft can replace the edit hint. In that case, require
 its cursor and the mode control. Without the spinner, require reply
-text as well. If the interrupt hint disappears while typing, verify
-the full colored **auto mode on** label and its muted mode shortcut.
-At 39 columns the full control falls one column short of its right
-margin. Only there, accept the complete colored label without the
-shortcut. Still require the draft, its cursor and either a spinning
-status or visible reply text.
+text as well. If the interrupt hint disappears while typing, check
+the full mode label. For manual mode, require the label alone.
+For automatic mode and plan mode, also check the muted mode shortcut.
+The label can appear alone when the control needs one more column
+for its right margin. This occurs at 39 columns in automatic mode
+and 38 in plan mode. Still require a draft with its cursor and
+either a spinner or visible reply text.
 Leave the independent working state unchanged.
 Keep the usual interpretation if the evidence is incomplete.
 
@@ -2934,6 +2939,12 @@ without the input field must stay visible. See `CONV-141`.
 Use `pending_previews_follow_edits_above_the_input_field` to compare
 both queue formats. Check for the same draft and the same reply after
 the queue changes.
+
+Run `cargo test -p horizon-conversation --test pending_messages modes::`.
+In manual mode with 40 columns, **interrupt…** can keep the list.
+At 39 columns, **interrup…** must keep the original message text.
+In plan mode, keep the same reply and list when the mode shortcut
+appears. Change the color of one label word. Expect no list.
 
 During a live redraw, the reader can separate an indented `└ Tip:` and
 up to three dim continuation rows from the reply. Each continuation must

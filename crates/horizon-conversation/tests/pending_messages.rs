@@ -1,5 +1,8 @@
 //! Pending messages on the prompt band are previews until a reply arrives (CONV-141).
 
+#[path = "pending_messages/modes.rs"]
+mod modes;
+
 use std::fmt::Write;
 
 use horizon_conversation::document::build;
@@ -731,13 +734,17 @@ fn the_mode_label_alone_needs_the_last_narrow_width_and_a_real_draft() {
     }
 }
 
-fn colored_frames(width: usize, spinner: bool) -> impl Iterator<Item = (String, &'static str, &'static str)> {
+fn colored_frames(
+    width: usize,
+    spinner: bool,
+    entries: &[&str],
+) -> impl Iterator<Item = (String, &'static str, &'static str)> {
     let prompt = band(width, PROMPT, true);
     let response = format!("{prompt}\n\n{WHITE}⏺\x1b[0m First answer.\n\n  Next paragraph.");
     let input = if spinner {
-        frame(width, &prompt, &ITEMS)
+        frame(width, &prompt, entries)
     } else {
-        frame(width, &response, &ITEMS).replace(&format!("{SPINNER}\n\n"), "")
+        frame(width, &response, entries).replace(&format!("{SPINNER}\n\n"), "")
     };
     palettes(input)
         .into_iter()
@@ -776,7 +783,7 @@ fn the_navigation_and_effort_text_match_the_active_palette() {
             format!("\n{}", " ".repeat(width - 20))
         };
         for spinner in [false, true] {
-            for (input, mode, hint) in colored_frames(width, spinner) {
+            for (input, mode, hint) in colored_frames(width, spinner, &ITEMS) {
                 let label = words(mode, "⏵⏵ auto mode on");
                 let tail = words(hint, navigation);
                 let effort = words(hint, "◐ medium · /effort");
@@ -806,7 +813,7 @@ fn the_navigation_and_effort_text_match_the_active_palette() {
 fn the_draft_mode_label_keeps_one_color_even_when_both_yellows_match_the_band() {
     for width in [39, 60, 120] {
         for spinner in [false, true] {
-            for (input, mode, hint) in colored_frames(width, spinner) {
+            for (input, mode, hint) in colored_frames(width, spinner, &ITEMS) {
                 let label = words(mode, "⏵⏵ auto mode on");
                 let tail = if width == 39 {
                     String::new()
