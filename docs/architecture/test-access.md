@@ -38,6 +38,21 @@ records references in that vault. Startup restores matching approvals
 into the same workbench that supports Settings, CLI and MCP checks.
 The owner must still approve an upload or paid test separately.
 
+The `horizon-sync` skill applies these rules during home setup, a home
+move and recovery tests. A home without an OS keyring holds BrowserStack
+credentials in **Settings → Home → Secrets** (`secrets/secrets.sqlite`,
+mode `0600`). The owner approves access in **Settings → Home →
+Connections** with **Keep access after restart** for `horizon-web-tests`
+(references in `test-access/v1/<node>`). Custom `browser.remote` profiles
+stay separate from `horizon-web-tests` with no implicit fallback between
+profiles.
+
+When a home lacks credentials, an agent reports `credentials_not_ready`
+with the missing setup step. The agent never uses a raw WebDriver
+session, a plaintext environment file or a direct edit to
+`settings.sqlite`. Each setup, move and restore report ends with explicit
+**Remote browser provider** and **App tests** status lines.
+
 ## Direct home settings
 
 The optional `can_check` flag in the test extension enables a read-only plan request.
@@ -67,3 +82,8 @@ Linux or macOS with synthetic accounts.
   caller on a client cannot mistake the client for the selected home.
 - TA7 verifies the plan request on a direct home. A plain inspection
   contacts no provider. An expired request cannot supply a result.
+- TA8 examines destination checks after setup, a move or a restore,
+  including **Needs access** when secret row versions change and
+  **Saved on home** or **Setup found** when `sync.node_id` changes.
+- Run `python3 scripts/check-horizon-mcp-skills.py` to check parity
+  between the Claude Code and Codex `horizon-sync` skill bundles.
