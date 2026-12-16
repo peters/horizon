@@ -1387,8 +1387,18 @@ the single S3 scroll-anchor path (`CONV-69`):
   from the new tail. This also applies if the tail skipped lines between
   two updates.
 
-  Until the message arrives, the view shows the new live tail. When the
-  message arrives, the view holds it at the top at the saved offset.
+  Until the message arrives, the view shows the new live tail.
+  The same line number can now refer to a different message.
+  If the new stream has no match, the view releases the old position.
+  This also applies if a match leaves the live tail.
+  The view checks for a match after it draws each new document.
+  The next frame shows the result.
+
+  If the first document has a match, the view keeps the message in view.
+  If Find has a query, this change does not move the view to the live tail.
+  The next wheel event takes precedence over the return to live output.
+
+  When the message arrives, the view holds it at the top at the saved offset.
   The first message on a page can already be at the top with the
   wrong part in view. Compare the offset in thousandths of the message
   height. If it differs, apply the saved offset once for that document.
@@ -3334,6 +3344,14 @@ recorded message must return to the top without input in these cases.
   message more than three pages above the new live tail. After each older
   page, the agent prints new turns until the live tail moves, so the live
   tail moves between pages.
+
+The tests in `conversation_paging_matrix_tests::restart::late` start
+with a new transcript that fills more than one screen. The latest
+reply must show while the view waits. Two later questions have the
+same text. The view must return to the one with the same predecessor
+at the same offset. A wheel movement or the 90-second limit must
+stop this return. The first frame after a search without a match must
+also accept a wheel movement.
 
 In `sync_away_view_stops_at_the_history_start_and_keeps_the_deadline`,
 the home has no earlier page. The view waits for new output without a

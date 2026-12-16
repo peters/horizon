@@ -1549,6 +1549,10 @@ for the request limits.
   requests. A mirror uses the history extent from the home. A restore
   requests one page at a time while the home reports more history. The view
   keeps the loaded pages if it searched the gap without a match.
+  A line number from a previous stream cannot identify a message.
+  If the new stream has no match, the mirror can follow live output
+  without an extra page request. Only the new document can supply
+  the message. A wheel movement takes precedence over the restore.
   A changed history generation refreshes the two bounded fingerprints of
   the visible message and its predecessor even when the tail revision
   stays the same. Recording that position requests no page.

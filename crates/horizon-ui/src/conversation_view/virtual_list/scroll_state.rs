@@ -247,7 +247,7 @@ impl VirtualListState {
         self.apply_jump_to_latest(true);
     }
 
-    pub(super) fn apply_jump_to_latest(&mut self, mark_explicit_jump: bool) {
+    pub(in crate::conversation_view) fn apply_jump_to_latest(&mut self, mark_explicit_jump: bool) {
         self.scroll_anim.cancel();
         self.ignoring_stale_wheel_coast = false;
         self.follow_tail = true;

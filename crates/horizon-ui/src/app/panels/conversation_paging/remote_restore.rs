@@ -98,6 +98,9 @@ pub(super) fn drive(
     ));
     let new_document = restore.searched != searched;
     if new_document {
+        // The old pin can refer to an unrelated row of a new stream. Reset it only on
+        // the first miss or when a previously matched message leaves the live tail.
+        let reset_on_miss = restore.new_epoch && (restore.searched.is_none() || restore.found.is_some());
         restore.searched = searched;
         restore.found = restore.position.resolve(render_doc).map(|target| target.block_id);
         // A match in the live tail can slide into a gap before a page keeps it.
@@ -105,6 +108,10 @@ pub(super) fn drive(
         restore.searched_lines = if restore.found.is_some() {
             None
         } else {
+            if reset_on_miss && !output.is_at_bottom && !hold_older_pages {
+                view.follow_new_tail();
+                ui.ctx().request_repaint();
+            }
             searched_lines(restore.searched_lines, snap, render_doc)
         };
     }
