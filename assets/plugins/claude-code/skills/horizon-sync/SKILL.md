@@ -297,6 +297,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   field in **Terminal**. Edit a message in Terminal. A question with
   **to answer** uses the separate question controls.
 
+  In Claude Code, the dim hint **Press up to edit queued messages**
+  means the terminal field is empty. When **Send** becomes available,
+  you can send your draft. Typing those words in **Terminal** creates
+  a draft there and keeps the other draft in **Conversation**.
+
   If a connection drops with messages in the
   list, the reader keeps the reply and waits for a new copy of the
   list from home. A conversation with no pending messages resumes

@@ -1920,6 +1920,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   the turn stops. During a turn that does not stop on the first **Stop**,
   click **Stop** again after 1 s. Result: the agent receives a second
   interrupt byte.
+  In an isolated test panel, use the screen from
+  `send_after_stop_distinguishes_the_queue_edit_hint_from_a_typed_draft`.
+  Keep the queue visible and type a new message in Conversation.
+  Enter during work sends nothing. Click **Stop** and keep the screen
+  unchanged for two seconds. With the cursor on the first letter of
+  `Press up to edit queued messages` and every later letter dim, click
+  **Send**. The receiver gets only the new message and one Enter after
+  the interrupt. Repeat with the same words in normal type in Terminal.
+  **Send** keeps the draft and writes nothing after the interrupt.
 - **CV-37** With an empty field, press `Shift+Tab`. Result: the agent changes
   its mode. Type a word and press `Esc` while idle. Result: the agent gets no
   key. Start a turn so the agent works, keep text in the composer, and press

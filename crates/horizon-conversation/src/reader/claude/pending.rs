@@ -136,6 +136,31 @@ pub(super) fn take(
     Some(previews)
 }
 
+// The cursor inverts the first letter, so a first-cell dim check misses
+// this placeholder. The first redraw can leave plain spaces between words.
+pub(crate) fn is_queue_edit_hint(field: &TerminalLine) -> bool {
+    let [prompt, cursor, rest @ ..] = field.runs.as_slice() else {
+        return false;
+    };
+    field.text == "❯\u{a0}Press up to edit queued messages"
+        && !field.has_links()
+        && field.wrapped_message().is_none()
+        && field.runs.iter().all(|run| run.bg == DefaultBackground)
+        && prompt.end == FIELD.len()
+        && PALETTES
+            .iter()
+            .any(|p| prompt.fg == p.muted && prompt.attributes == p.hint)
+        && cursor.fg == DefaultForeground
+        && cursor.attributes == CellAttributes::INVERSE
+        && cursor.end == FIELD.len() + 1
+        && rest.last().is_some_and(|r| r.end == field.text.len())
+        && rest.iter().all(|r| {
+            r.fg == DefaultForeground
+                && (r.attributes == CellAttributes::DIM
+                    || (r.attributes.is_empty() && field.text.get(r.start..r.end) == Some(" ")))
+        })
+}
+
 impl Queue<'_> {
     fn entries(&self, lines: &[String], hook: usize) -> Option<(usize, Vec<String>)> {
         let mut previews = Vec::new();
@@ -287,31 +312,20 @@ impl Queue<'_> {
         let [prompt, body, rest @ ..] = field.runs.as_slice() else {
             return false;
         };
-        if !field.text.starts_with(FIELD)
-            || prompt.end != FIELD.len()
-            || prompt.fg != self.colors.muted
-            || prompt.attributes != self.colors.hint
-            || body.fg != DefaultForeground
-            || rest.iter().any(|run| run.fg != DefaultForeground)
-        {
+        if prompt.fg != self.colors.muted || prompt.attributes != self.colors.hint {
             return false;
         }
         if body.attributes == CellAttributes::INVERSE {
-            // The first redraw can paint each word separately, leaving the
-            // spaces plain. Every letter after the cursor must still be dim.
-            return body.end == FIELD.len() + 1
-                && field.text == "❯\u{a0}Press up to edit queued messages"
-                && rest.last().is_some_and(|r| r.end == field.text.len())
-                && rest.iter().all(|r| {
-                    r.attributes == CellAttributes::DIM
-                        || (r.attributes.is_empty() && field.text.get(r.start..r.end) == Some(" "))
-                })
-                && self.footer_matches(lines, at + 2, interrupt, false);
+            return is_queue_edit_hint(field) && self.footer_matches(lines, at + 2, interrupt, false);
         }
         let [cursor] = rest else {
             return false;
         };
-        body.attributes.is_empty()
+        field.text.starts_with(FIELD)
+            && prompt.end == FIELD.len()
+            && body.fg == DefaultForeground
+            && body.attributes.is_empty()
+            && cursor.fg == DefaultForeground
             && cursor.attributes == CellAttributes::INVERSE
             && field.text.get(cursor.start..) == Some(" ")
             && field

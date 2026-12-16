@@ -258,3 +258,75 @@ fn review_view_switch_inside_the_stop_window_keeps_the_window_in_both_views() {
     );
     set_test_stop_guard_now(&ctx, None);
 }
+
+#[test]
+fn send_after_stop_distinguishes_the_queue_edit_hint_from_a_typed_draft() {
+    use super::click_at;
+    use super::stop_recovery::TestClock;
+    use horizon_conversation::{ComposerError, PROMPT_SUBMIT_ENTER_DELAY};
+    use horizon_core::STOP_FALLBACK_RELEASE_AFTER;
+
+    let rule = format!("\x1b[38;2;136;136;136m{}\x1b[0m", "─".repeat(80));
+    let queued = format!(
+        "\x1b[?2004h\x1b[2J\x1b[H\
+         \x1b[48;2;55;55;55m\x1b[38;2;153;153;153m❯ \x1b[38;2;255;255;255mMap the trail\x1b[39m{:65}\x1b[0m\r\n\r\n\
+         \x1b[48;2;55;55;55m\x1b[38;2;153;153;153m❯ Blue pier\x1b[39m{:69}\x1b[0m\r\n\
+         \x1b[38;2;153;153;153m  ⎿  Queued · ctrl+enter to send now\x1b[0m\r\n\r\n\
+         \x1b[38;2;215;119;87m✢ Mulling…\x1b[0m\r\n\r\n\
+         {rule}\r\n\x1b[38;2;153;153;153m❯\u{a0}\x1b[0m",
+        "", ""
+    );
+    for (field, is_draft) in [
+        ("Press up to edit queued messages\x1b[7m \x1b[0m", true),
+        ("\x1b[7mP\x1b[0;2mress up to edit queued messages\x1b[0m", false),
+    ] {
+        let screen = format!("{queued}{field}\r\n{rule}\r\n  ⏵⏵ auto mode on · esc to interrupt");
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        app.minimap_visible = false;
+        let mut clock = TestClock::new(&ctx);
+        let (id, writes) = add_capturing_panel(
+            &mut app,
+            PanelKind::Claude,
+            screen.as_bytes(),
+            [40.0, 40.0],
+            [820.0, 560.0],
+        );
+        wait_working(&ctx, &mut app, id, true);
+        let source = app.board.panel(id).expect("panel").conversation();
+        assert_eq!(source.current().expect("queue").queued_previews, ["Blue pier"]);
+        let _ = frame(&ctx, &mut app, vec![Event::Text("Next bay".into())]);
+        let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+        assert_eq!(written(&writes), b"");
+        let composer = &app.panel_render_caches.conversation_composers[&id];
+        assert_eq!(composer.draft.text, "Next bay");
+        assert!(composer.submit_error().is_some_and(|s| s.contains("Not queued")));
+        let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
+        assert_eq!(written(&writes), b"\x1b");
+        clock.advance(STOP_FALLBACK_RELEASE_AFTER);
+        let _ = frame(&ctx, &mut app, vec![]);
+        let _ = frame(&ctx, &mut app, vec![]);
+        assert_eq!(written(&writes), b"");
+        let target = app.panel_render_caches.conversation_composers[&id]
+            .last_send_button_screen_rect()
+            .expect("Send after Stop")
+            .center();
+        let _ = frame(&ctx, &mut app, vec![Event::PointerMoved(target)]);
+        let _ = click_at(&ctx, &mut app, target);
+        app.poll_delayed_composer_writes_at(
+            &ctx,
+            clock.advance(PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5)),
+        );
+        let composer = &app.panel_render_caches.conversation_composers[&id];
+        if is_draft {
+            assert_eq!(written(&writes), b"");
+            assert_eq!(composer.draft.text, "Next bay");
+            assert_eq!(
+                composer.submit_error(),
+                Some(ComposerError::TerminalInputNotEmpty.to_string().as_str())
+            );
+        } else {
+            assert_eq!(written(&writes), b"\x1b[200~Next bay\x1b[201~\r");
+            assert_eq!(composer.draft.text, "");
+        }
+    }
+}
