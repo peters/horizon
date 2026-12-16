@@ -764,8 +764,10 @@ that names the design.
       Check the three messages in the list. Start again with one message.
       Leave the spaces between the dim words of the edit hint plain.
       Check the first preview, then two identical entries. Turn one word
-      plain. Expect no list. Restore the original colors. At 48, 60 and
-      80 columns, put the muted **◐ medium · /effort** control on the
+      plain. Expect no list. Restore the original colors. Use the
+      **auto mode on** layout for the clipped hint and draft tests
+      below. Other layouts can keep the prompts as ordinary text.
+      At 48, 60 and 80 columns, put the muted **◐ medium · /effort** control on the
       next row. At 60 columns, keep the spinner and end the first row
       with **esc to interrupt…**. Leave two columns to the right of
       each row. Check one preview and then two. Start a reply with
@@ -775,6 +777,18 @@ that names the design.
       At 92 columns the effort control still needs a second row.
       At 93 and 94 columns the controls fit on one row with one
       and two spaces between them.
+      Repeat at 60 and 120 columns with **○ low**, **◐ medium**,
+      **● high**, **◉ xhigh** and **◈ max** before **· /effort**.
+      Keep the right margin at two columns. With two paragraphs and
+      no spinner, check one preview and then two. Check that the reply
+      stays intact. Swap only the symbol. Expect no list and keep the
+      message text visible.
+      With three messages at 39 columns, type into the terminal
+      field. Leave only the colored **⏵⏵ auto mode on** below the
+      box. Check the same three previews with the spinner and then
+      with two paragraphs in its place. Remove the cursor or the
+      color. Expect no list. At 38 and 40 columns the short label
+      alone cannot confirm the list either.
       Move the effort control one space to the left or quote the
       60-column example in a code block.
       The reader must keep the original messages in each case.

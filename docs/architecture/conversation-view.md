@@ -2757,14 +2757,19 @@ on the edit hint. All letters after the cursor must be dim. Spaces
 between words can be plain. Check the interrupt hint below the box.
 With a spinner, an ellipsis can follow the last letter of the interrupt
 hint on a verified mode row. An incomplete word does not qualify.
-The program can put its muted **◐ medium · /effort** control on
-the same row as the interrupt and navigation hints or on the next
-row. Check the colored mode label, the hints and the control's
+The muted effort control can share the row with the interrupt and
+navigation hints or appear on the next row. Require the exact pair
+**○ low**, **◐ medium**, **● high**, **◉ xhigh** or **◈ max**
+followed by **· /effort**. A mismatched symbol and name keep the
+usual reading. Check the colored mode label, the hints and the control's
 alignment two columns from the right edge. On one row, require
 at least one space between the hints and the control.
 No other row can follow.
+The checks for clipped hints and for a draft without an interrupt
+hint use the **auto mode on** layout. Other mode labels can leave
+the prompts in the conversation as ordinary text.
 Above a separate effort row, the first row can show the short or
-long mode label. The program can cut its navigation hint to fit.
+long automatic mode label. The program can cut its navigation hint to fit.
 Accept a prefix only if the full line would overflow, the entire
 `esc to interrupt` label remains and the ellipsis ends at the same
 two-column margin. The ellipsis can touch the end of the label.
@@ -2776,6 +2781,10 @@ A separate draft can replace the edit hint. In that case, require
 its cursor and the mode control. Without the spinner, require reply
 text as well. If the interrupt hint disappears while typing, verify
 the full colored **auto mode on** label and its muted mode shortcut.
+At 39 columns the full control falls one column short of its right
+margin. Only there, accept the complete colored label without the
+shortcut. Still require the draft, its cursor and either a spinning
+status or visible reply text.
 Leave the independent working state unchanged.
 Keep the usual interpretation if the evidence is incomplete.
 

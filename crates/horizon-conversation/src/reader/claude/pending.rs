@@ -11,9 +11,16 @@ use crate::reader::wrap::str_display_width;
 
 use TerminalColor::{Ansi, DefaultBackground, DefaultForeground, Rgb};
 
-const EFFORT: &str = "◐ medium · /effort";
+const EFFORT_CONTROLS: [&str; 5] = [
+    "○ low · /effort",
+    "◐ medium · /effort",
+    "● high · /effort",
+    "◉ xhigh · /effort",
+    "◈ max · /effort",
+];
 const SHORT_NAVIGATION: &str = "  ⏵⏵ auto mode on · esc to interrupt · ← for agents";
 const FULL_NAVIGATION: &str = "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents";
+const MODE_LABEL: &str = "  ⏵⏵ auto mode on";
 const MODE: &str = "  ⏵⏵ auto mode on (shift+tab to cycle)";
 const FIELD: &str = "❯\u{a0}";
 
@@ -317,8 +324,11 @@ impl Queue<'_> {
             return true;
         }
         if draft {
+            // At one column short of the full control and its two-column
+            // margin, the program drops the shortcut while typing.
+            let compact = footer == MODE_LABEL && self.width == str_display_width(MODE) + 1;
             return (self.has_spinner && footer.starts_with("  ⏵⏵ ") && footer.ends_with(" (shift+tab to cycle)"))
-                || (footer == MODE && self.mode_colors(at));
+                || ((footer == MODE || compact) && self.mode_colors(at));
         }
         self.has_spinner
             && (interrupt || (footer.strip_suffix(" · esc to interrupt…") == Some(MODE) && self.mode_colors(at)))
@@ -329,7 +339,7 @@ impl Queue<'_> {
             return false;
         };
         after.starts_with(' ')
-            && after.trim_start_matches(' ') == EFFORT
+            && EFFORT_CONTROLS.contains(&after.trim_start_matches(' '))
             && str_display_width(footer) + 2 == self.width
             && self.mode_colors(at)
     }
@@ -353,7 +363,7 @@ impl Queue<'_> {
     fn wrapped_footer(&self, at: usize, second: &str) -> bool {
         let extra = &self.rows[at + 1];
         self.mode_colors(at)
-            && second.trim_start_matches(' ') == EFFORT
+            && EFFORT_CONTROLS.contains(&second.trim_start_matches(' '))
             && str_display_width(second) + 2 == self.width
             && extra
                 .runs
@@ -364,12 +374,13 @@ impl Queue<'_> {
 
     fn mode_colors(&self, at: usize) -> bool {
         let row = &self.rows[at];
-        let end = "  ⏵⏵ auto mode on".len();
+        let end = MODE_LABEL.len();
         row.runs
             .iter()
             .all(|r| r.bg == DefaultBackground && r.attributes.is_empty())
             && all_visible_runs_match(row, 0, end, |r| r.fg == Rgb(255, 193, 7))
-            && all_visible_runs_match(row, end, row.text.len(), |r| r.fg == self.colors.muted)
+            && (row.text == MODE_LABEL
+                || all_visible_runs_match(row, end, row.text.len(), |r| r.fg == self.colors.muted))
     }
 
     fn spinner_matches(&self, at: usize) -> bool {

@@ -104,7 +104,10 @@ workstation. The receiver examines the block again.
   between dim words in the edit hint does not change its role. Without
   a spinner, require reply text and the interrupt hint. A typed draft
   with its cursor can use the exact colored mode control instead.
-  Only the known muted effort shortcut can occupy the next row.
+  Only at 39 columns can that label omit the shortcut. Require the
+  spinning status or visible reply text in either case.
+  The muted effort shortcut must pair the symbol with its observed
+  level on either row. Only that shortcut can occupy the next row.
   Verify its right margin and the mode and navigation hints above it.
   A cut above this row must match a known prefix through the full
   interrupt label. The ellipsis must end at that same margin and the

@@ -642,3 +642,87 @@ fn the_navigation_hint_can_end_only_at_the_right_margin() {
         }
     }
 }
+
+#[test]
+fn the_effort_shortcut_needs_a_matching_symbol_and_name() {
+    for (control, mismatched) in [
+        ("● high", "◐ high"),
+        ("○ low", "● low"),
+        ("◐ medium", "○ medium"),
+        ("◉ xhigh", "● xhigh"),
+        ("◈ max", "○ max"),
+    ] {
+        for width in [60, 120] {
+            let navigation = if width == 60 { "…\n" } else { " · ← for agents" };
+            let available = if width == 60 { width - 2 } else { width - 74 };
+            let shortcut = format!("{control} · /effort");
+            let gap = " ".repeat(available - shortcut.chars().count());
+            let mode = format!(
+                "{}{MUTED} · esc to interrupt{navigation}\x1b[0m{gap}{MUTED}{shortcut}\x1b[0m",
+                mode_control()
+            );
+            let prompt = band(width, PROMPT, true);
+            let before = format!("{prompt}\n\n{WHITE}⏺\x1b[0m First answer.\n\n  Next paragraph.");
+            let stream = |items: &[&str]| {
+                frame(width, &before, items)
+                    .replace(BUSY, &mode)
+                    .replace(&format!("{SPINNER}\n\n"), "")
+                    .replace(EDIT, &redraw_edit())
+            };
+            let reply = read(&stream(&[]));
+            for count in 1..=2 {
+                let active = stream(&ITEMS[..count]);
+                let doc = read(&active);
+                assert_eq!(doc.queued_previews, ITEMS[..count], "{control} at {width}");
+                assert_eq!(doc.blocks, reply.blocks);
+                assert_eq!(doc.status, reply.status);
+                for wrong in [
+                    active.replace(control, mismatched),
+                    active.replace(&shortcut, &format!(" {shortcut}")),
+                    active.replace("/effort", "/other!"),
+                ] {
+                    let retained = read(&wrong);
+                    assert_eq!(retained.queued_previews, NO_PREVIEWS);
+                    assert!(format!("{:?}", retained.blocks).contains(ITEMS[0]));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_mode_label_alone_needs_the_last_narrow_width_and_a_real_draft() {
+    let short = format!("  {MODE_COLOR}⏵⏵ auto mode on\x1b[0m");
+    for width in [38, 39, 40, 41, 120] {
+        let prompt = band(width, PROMPT, true);
+        let marker = format!("{prompt}\n\n{WHITE}⏺\x1b[0m");
+        let answer = format!("{marker} First answer.\n\n  Next paragraph.");
+        let draft = |before: &str| frame(width, before, &ITEMS).replace(EDIT, DRAFT).replace(BUSY, &short);
+        let stream = |before: &str| draft(before).replace(&format!("{SPINNER}\n\n"), "");
+        for text in [draft(&prompt), stream(&answer)] {
+            if width != 39 {
+                assert_eq!(read(&text).queued_previews, NO_PREVIEWS);
+                continue;
+            }
+            let doc = read(&text);
+            assert_eq!(doc.queued_previews, ITEMS);
+            assert_eq!(doc, read(&text.replace(&short, &mode_control())));
+            for wrong in [
+                text.replace(MODE_COLOR, ""),
+                text.replace(DRAFT, EDIT),
+                text.replace(DRAFT, "Local draft"),
+                text.replace("auto mode on", "auto mode on…"),
+                text.replace("auto mode on", "auto mode off"),
+                text.replace(&short, &format!("> {short}")),
+                format!("⏺ Example:\n\n  ```text\n{text}"),
+                format!("{text}\n  extra"),
+                stream(&prompt),
+                stream(&marker),
+            ] {
+                let retained = read(&wrong);
+                assert_eq!(retained.queued_previews, NO_PREVIEWS, "{wrong:?}");
+                assert!(format!("{:?}", retained.blocks).contains(ITEMS[0]));
+            }
+        }
+    }
+}
