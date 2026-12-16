@@ -8,7 +8,7 @@ use crate::theme;
 
 use super::HorizonApp;
 use super::canvas::CanvasGridCache;
-use super::canvas_scroll::reset_canvas_scroll;
+use super::canvas_scroll::{conversation_owns_scroll, reset_canvas_scroll, suspend_canvas_scroll};
 
 const CONFIG_RELOAD_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -465,14 +465,24 @@ impl HorizonApp {
             self.fullscreen_panel.map(super::panels::panel_layer_salt),
         );
 
-        if self.fullscreen_panel.is_some() {
-            reset_canvas_scroll(ui.ctx());
+        if let Some(id) = self.fullscreen_panel {
+            let conversation = self
+                .board
+                .panel(id)
+                .filter(|panel| conversation_owns_scroll(panel, self.template_config.features.conversation_view))
+                .map(|panel| panel.id);
+            suspend_canvas_scroll(ui.ctx(), conversation);
             self.render_fullscreen_panel(ui, view_changed);
             // Detached windows are immediate viewports: egui closes any child
             // viewport that is not shown during a pass, so they must keep
             // rendering while a panel is fullscreen in the root window.
             self.render_detached_viewports(ui);
             return;
+        }
+
+        // A wheel step on return belongs to the panel under the pointer.
+        if view_changed {
+            reset_canvas_scroll(ui.ctx());
         }
 
         // Settings side panel renders first so egui reserves the space

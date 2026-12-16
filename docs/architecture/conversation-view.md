@@ -1328,6 +1328,15 @@ the single S3 scroll-anchor path (`CONV-69`):
   Wheel input over the top reserve
   stays inside the conversation panel and never chains to the canvas, and
   scrollbar track clicks and thumb drags keep egui's standard behavior.
+- **Wheel input when a conversation fills the window.** Keep the wheel
+  motion with the panel that received it. A wheel step can still move the
+  view for several frames after a person presses **F11**. Use the same
+  panel ID and wheel calculation on the board and in full screen. Discard
+  the remaining motion when the panel changes. A finger still on a trackpad
+  belongs to the first panel until the gesture ends or a new one starts.
+  On return to the board, accept a new wheel step under the pointer
+  without waiting for a pause. This rule applies to Conversation and
+  its loading state. Other views keep their input rules.
 - **Single scroll-position trigger, page window, and width-reflow restore.**
   Every scroll input (scrollbar drag, mouse wheel, `Home`, `Ctrl+Home`, and
   `PageUp`) flows through one trigger path (`should_prefetch_older` ->
@@ -2900,6 +2909,11 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+For `CONV-19`, run
+`cargo test -p horizon-ui fullscreen_conversation_ignores_the_previous_panels_wheel_motion`
+and [CV-25b](../testing/procedures/conversation-view.md). The second
+panel must follow new output until it receives its own scroll input.
 
 Run `cargo test -p horizon-ui clipped_selection_tests` and
 [CV-26](../testing/procedures/conversation-view.md#63-drawing).
