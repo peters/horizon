@@ -132,6 +132,9 @@ thing. Write a UI label exactly as the UI shows it, in bold, for example
 | rig | The hub, the home candidate and the away candidate of the sync contract procedure, each with a private home. | sync lab |
 | tailnet name | The name of a home in its tailnet. It is the first label of the MagicDNS name. Each away device saves it in the address of the home. | machine name, node name |
 | MagicDNS name | The full DNS name that Tailscale gives a device, for example `cloud-node.example.ts.net`. | FQDN |
+| trusted computer | A private computer with a signing key. An away device registers its public key with each home before a loss. | recovery server |
+| recovery handle | A public identifier for one generation of a pairing. It changes with the credential. | device token |
+| recovery reference | A home count and digest of the proposed replacements. The trusted computer signs this value. | pairing code |
 | device ID | The identity that an away device sends when it pairs. A home keeps one row for each device ID. | device token |
 | unlock partner | A Tang server (a Tang partner) or the TPM of the VM. It lets the encrypted disk of a cloud home unlock with no person. | unlock peer |
 | restore drill | A test that makes disks and a VM from the snapshots of a cloud home and records the time. | DR test |

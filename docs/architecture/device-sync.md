@@ -176,6 +176,28 @@ field `70` decodes an empty envelope, sends a fatal `invalid_frame` error, and
 keeps the device active. After self-revoke, the old token fails and the device
 can pair again with a new code (`SYNC-68`).
 
+**Recover an away device with a trusted computer (`SYNC-168`).**
+
+A lost away device can still have an open terminal and its bearer. A
+replacement needs a fresh identity because input sequence numbers belong
+to a device. Before a loss, let an authenticated away device pin one public
+key for its own pairing. Use `horizon recovery setup` on a private computer.
+A second setup with a different key needs ordinary pairing first. A revoke
+or ordinary pairing ends that trust.
+
+The replacement makes a fresh bearer for each home and commits to all of
+them in one reference. On the trusted computer, `horizon recovery approve`
+signs the reference for up to ten minutes. The signer leaves 30 seconds
+for clock differences inside that limit. The command needs no connection to a
+home. Each home independently checks its part of the approval, replaces
+the active pairing with a fresh device ID and the same role, and closes
+the old sessions under the same lock as revocation. Never move a node
+grant or accept a retired pairing. A lost reply can be checked with the
+staged replacement credential. An unreachable home can still accept the
+old credential. This extension adds no listener and leaves the version 2
+frames unchanged. It requires a client that implements
+[the recovery exchange](../testing/procedures/trusted-recovery.md).
+
 ### 4. Terminal grid export
 
 The home exports text, SGR attributes and OSC 8 hyperlinks from the parsed
@@ -1676,6 +1698,14 @@ on Linux and macOS. In `fresh_panel_starts_on_the_main_screen`, the stand-in
 gets the screen option once and the terminal stays on the main screen.
 A command in the request gets no additional screen option. A preset with
 an empty list of arguments keeps that list.
+
+### Recover a group of homes
+
+Follow [trusted recovery](../testing/procedures/trusted-recovery.md).
+The `sync_recovery` tests check that each role survives replacement, the
+old session closes, a fresh identity can connect and the sibling stays
+active. A changed group, publisher, stale proof or revoked pairing must
+leave all other credentials unchanged.
 
 ### Pairing links and the selected board
 

@@ -7,7 +7,8 @@ use tungstenite::http::{HeaderMap, HeaderValue, StatusCode};
 use zeroize::Zeroizing;
 
 use super::sha256_digest;
-use crate::server::{HubState, SharedHub, disconnect_device_sessions};
+use crate::recovery;
+use crate::server::{HubState, SharedHub, disconnect_device_sessions, finish_replacement};
 use crate::store::HubStore;
 use crate::{
     AUTH_RATE_WINDOW_MS, DEVICE_ID_HEADER, DEVICE_NAME_HEADER, DEVICE_ROLE_HEADER, DEVICE_TOKEN_HEADER, DeviceInfo,
@@ -152,6 +153,65 @@ fn redeem_pairing_header(
         })
 }
 
+fn recover(
+    st: &mut HubState,
+    shared: &SharedHub,
+    req: &Request,
+    response: &mut Response,
+    now_ms: u64,
+) -> Result<AuthenticatedDevice> {
+    let h = req.headers();
+    if h.contains_key(PAIRING_CODE_HEADER) {
+        st.store.record_failed_pairing_attempt(now_ms)?;
+        return Err(HubError::Auth("ambiguous authentication headers"));
+    }
+    if req
+        .uri()
+        .path_and_query()
+        .map(tungstenite::http::uri::PathAndQuery::as_str)
+        != Some("/sync")
+        || h.get_all(recovery::HEADER).iter().count() != 1
+        || h.get_all("Authorization").iter().count() != 1
+        || [
+            DEVICE_ID_HEADER,
+            DEVICE_NAME_HEADER,
+            DEVICE_ROLE_HEADER,
+            DEVICE_TOKEN_HEADER,
+            NODE_ID_HEADER,
+        ]
+        .iter()
+        .any(|name| h.contains_key(*name))
+    {
+        return Err(HubError::Auth("ambiguous recovery request"));
+    }
+    let token = h
+        .get("Authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(extract_bearer_token)
+        .ok_or(HubError::Auth("missing recovery credential"))?;
+    horizon_sync_protocol::validate_token_format(token)?;
+    let value = h
+        .get(recovery::HEADER)
+        .and_then(|v| v.to_str().ok())
+        .ok_or(HubError::Auth("invalid recovery header"))?;
+    let receipt = recovery::authorize(&mut st.store, token, value, now_ms)?;
+    if let Some(retired) = receipt.retired_id {
+        finish_replacement(st, shared, &retired);
+    }
+    let headers = response.headers_mut();
+    let mut ack = HeaderValue::from_str(&receipt.header).map_err(|_| HubError::Auth("invalid receipt"))?;
+    ack.set_sensitive(true);
+    headers.insert(recovery::HEADER, ack);
+    headers.insert(
+        DEVICE_ID_HEADER,
+        HeaderValue::from_str(&receipt.info.device_id).map_err(|_| HubError::Auth("invalid device id"))?,
+    );
+    Ok(AuthenticatedDevice {
+        info: receipt.info,
+        token_sha256: sha256_digest(token),
+    })
+}
+
 pub(crate) struct UpgradeCallback<'a> {
     pub(crate) shared: &'a SharedHub,
     pub(crate) peer_ip: Option<IpAddr>,
@@ -162,8 +222,18 @@ impl Callback for UpgradeCallback<'_> {
     fn on_request(self, req: &Request, mut response: Response) -> std::result::Result<Response, ErrorResponse> {
         let verified = {
             let mut st = self.shared.lock();
-            let HubState { store, limiter, .. } = &mut *st;
-            let verified = verify_request(store, limiter, self.peer_ip, req, unix_now_ms());
+            let now_ms = unix_now_ms();
+            let verified = if req.headers().contains_key(recovery::HEADER) {
+                let result = recover(&mut st, self.shared, req, &mut response, now_ms);
+                if result.is_err() && st.limiter.record_failure_is_limited(self.peer_ip, now_ms) {
+                    Err(HubError::RateLimited)
+                } else {
+                    result.map(|device| (device, None))
+                }
+            } else {
+                let HubState { store, limiter, .. } = &mut *st;
+                verify_request(store, limiter, self.peer_ip, req, now_ms)
+            };
             if let Ok((dev, Some(_))) = &verified {
                 // The redeemed code replaced any earlier token of this device ID: close its sessions
                 // under the same lock, before one of them handles another frame.

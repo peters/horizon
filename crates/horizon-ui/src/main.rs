@@ -29,6 +29,7 @@ mod pasted_path_check;
 mod pdf_page;
 mod plugin_install;
 mod primary_selection;
+mod recovery_cli;
 mod remote_hosts_overlay;
 mod screenshot;
 mod search_overlay;
@@ -79,6 +80,9 @@ fn run_horizon() -> eframe::Result {
             std::process::exit(2);
         }
     };
+    if std::env::args_os().nth(1).is_some_and(|command| command == "recovery") {
+        std::process::exit(recovery_cli::run(&horizon_home));
+    }
     if run_host_tools_if_requested() {
         return Ok(());
     }
@@ -775,6 +779,7 @@ fn init_tracing() {
 const CLI_USAGE: &str =
     "usage: horizon [--config <path>] [--ephemeral] [--new-session] [--blank] [--profile-ui] [--profile-ui-file <path>]
        horizon [--config <path>] home [code [--view-and-approve] | devices | revoke <device> | stop | restart --drain <duration> | join <link>]
+       horizon recovery setup | approve
        horizon test-capabilities
        horizon app-build android|ios
        horizon app-test inspect|devices android|ios

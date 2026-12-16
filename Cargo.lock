@@ -2529,10 +2529,13 @@ dependencies = [
 name = "horizon-hub"
 version = "0.2.7"
 dependencies = [
+ "curve25519-dalek",
+ "hex",
  "horizon-sync-protocol",
  "mio",
  "proptest",
  "prost",
+ "ring",
  "rusqlite",
  "sha2 0.11.3",
  "socket2",

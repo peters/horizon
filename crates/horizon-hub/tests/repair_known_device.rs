@@ -431,3 +431,6 @@ fn sync_second_pairing_keeps_the_device_limit_and_refuses_an_expired_code() {
         MAX_REGISTERED_DEVICES
     );
 }
+
+#[path = "repair_known_device/recovery.rs"]
+mod recovery;

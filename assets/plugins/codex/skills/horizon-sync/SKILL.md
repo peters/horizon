@@ -58,6 +58,15 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   A desktop home must stay awake with Horizon open.
   A standalone `horizon-hub` server stays available under **Device Sync →
   Advanced setup** for setups without a tailnet.
+- **Lost away device.** For a client with trusted recovery, set up a
+  private computer in advance with `horizon recovery setup`. Compare its
+  fingerprint on the client and confirm the homes there. On a replacement,
+  use `horizon recovery approve` on the same computer. Have the person enter
+  the reference from their own device and scan the result privately. Never
+  ask them to send a key, reference or QR image. Each home must confirm.
+  An offline home can still accept the old key. Retry it. Without prior
+  setup, revoke the lost device on the home and pair again. The desktop
+  command signs approvals only. It cannot restore a desktop list itself.
 - **8-character single-use pairing codes.** Each code encodes the device role
   (**Full access** or **View & approve**), expires after 10 minutes, works once,
   and locks out all active codes after 20 failed attempts. A new code cancels

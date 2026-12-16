@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-hub/**,crates/horizon-core/src/sync/home.rs,crates/horizon-core/src/sync/home/**,crates/horizon-ui/src/home_cli/**,deploy/horizon-hub/**"
+applyTo: "crates/horizon-hub/**,crates/horizon-core/src/sync/home.rs,crates/horizon-core/src/sync/home/**,crates/horizon-ui/src/home_cli/**,crates/horizon-ui/src/recovery_cli.rs,deploy/horizon-hub/**"
 ---
 
 # Trust boundary of the sync hub
@@ -96,6 +96,25 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `HubStore::open` adds `last_seen_ms` to `devices` on older stores,
   `session.rs` updates it on connect, heartbeat, and disconnect, and
   `HubHandle::devices` reports active `HubDeviceStatus` rows.
+- **Recovery replaces one active away pairing under the hub lock.**
+  Treat all recovery headers, keys, references, times and device handles as
+  untrusted. A single bearer and one bounded `X-Horizon-Recovery` on
+  `/sync` are necessary. Refuse mixed credentials, publisher grants and
+  the internal home publisher. An active away bearer can pin one computer
+  key for itself. Verify a fresh Ed25519 setup signature and refuse a
+  different key. The same bearer can check its receipt without a change.
+  Revoke and ordinary pairing end the pin for that credential.
+  A replacement needs the pinned key's signature for the exact group
+  and a fresh bearer whose digest is in that group for this active
+  handle. Each handle is a public identifier of one credential generation.
+  Other group entries contain only digests. The hub checks the time,
+  count, unique entries and the local entry, and can authorize only its
+  own pairing. A successful transaction retires the old identity, creates
+  a fresh away identity with the original role, and moves the pin to the
+  new handle. Run the normal revoke hooks before releasing the lock.
+  A check or retry never authorizes a retired credential. The hub sends
+  no bearer in a recovery response. Apply the existing upgrade failure
+  limit. See [the wire format](../../testing/procedures/trusted-recovery.md).
 - **A valid pairing code pairs a held away device again and ends its earlier token.**
   When `HubStore::redeem_pairing_code_with_node` gets a `device_id` that
   `devices` holds, active or revoked, `replace_device_credential_tx` updates
@@ -452,6 +471,17 @@ Every network-share frame from an away device, every byte from the remote networ
 
 ## What the guarantees do not cover
 
+- **Trust the local account on the approving computer.** A process with
+  access to that account can use its signing key. Keep the computer
+  separate from devices and terminals that an untrusted user controls.
+  The command keeps a private key in a private local directory. It signs
+  only setup data or the group reference the person enters in a terminal.
+  The person must check the request on the replacement device. The
+  computer cannot identify the sender of a reference. A stolen bearer can
+  act as the current device until replacement or revocation, including
+  initial enrollment if no pin exists. An offline home still accepts its
+  old credential until its own transaction succeeds. A replacement cannot
+  cancel an action already delivered.
 - **TLS termination belongs to Caddy or an external tunnel on non-loopback links.**
   `start_hub` speaks plaintext HTTP/WebSocket on `HubConfig::bind` and logs a
   warning when `--bind` is not a loopback address. Behind a loopback reverse
@@ -468,8 +498,8 @@ Every network-share frame from an away device, every byte from the remote networ
 - **Peers in the same tailnet can reach the tailnet listener of a home.** On a
   tailnet address, the tailnet encrypts the `ws://` link. Any peer in the same
   tailnet can send discovery probes or pairing code attempts up to the
-  20-attempt limit. A peer without a valid pairing code or bearer token cannot
-  read the board or send actions.
+  20-attempt limit. A peer needs a valid pairing code, a bearer token or a valid
+  recovery for an active pairing to read the board or send actions.
 - **An authenticated `Full` node controls the content of its own `node_id`.**
   A node with a valid `DeviceRole::Full` token can publish arbitrary bounded
   panel metadata, SGR text, and browser or device video streams under its

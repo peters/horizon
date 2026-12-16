@@ -144,6 +144,7 @@ pub use crate::config::{
 };
 pub use crate::device::{SyncDeviceActionSink, SyncDeviceMirrorHandle};
 pub use crate::terminal::{MirrorInputKind, SyncMirrorHandle, SyncMirrorInputSink};
+pub use horizon_hub::recovery::RecoveryKey;
 pub use horizon_netsim::{
     CustomLinkParams, DirectionMeasurement, LinkMeasurements, LinkSpec, NetworkProfile, ProfileName,
 };
