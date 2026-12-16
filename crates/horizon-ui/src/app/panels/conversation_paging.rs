@@ -19,11 +19,11 @@ use std::sync::Arc;
 use egui::Ui;
 use horizon_conversation::{BlockId, ConversationDocument, LineRange, MAX_LOADED_HISTORY_PAGES};
 use horizon_core::sync::{RemoteConversationSnapshot, SyncSubscriber};
-use horizon_core::{ConversationWorker, HistoryGenerationChangeReason, PageRequestStatus, Panel};
+use horizon_core::{ConversationWorker, HistoryGenerationChangeReason, PageRequestStatus, Panel, ReadingTarget};
 
 use crate::conversation_view::{
-    BlockAlign, ConversationView, ConversationViewOutput, HistoryExtentInput, HistoryStart, PrefetchTarget,
-    ReflowRestoreState, ScrollToBlock,
+    ConversationView, ConversationViewOutput, HistoryExtentInput, HistoryStart, PrefetchTarget, ReflowRestoreState,
+    ScrollToBlock,
 };
 
 /// Maximum bounded `request_page_containing` worker steps during one PTY
@@ -158,7 +158,10 @@ pub(super) fn drive_conversation_paging_post_show(
         if output.is_at_bottom {
             view.paging_state_mut().last_reading_anchor = None;
         } else if let Some(first_block) = output.first_visible_block {
-            view.paging_state_mut().last_reading_anchor = Some(first_block);
+            view.paging_state_mut().last_reading_anchor = Some(ReadingTarget {
+                block_id: first_block,
+                fraction: output.first_visible_fraction,
+            });
         }
     }
 
@@ -319,10 +322,10 @@ fn observe_history_generation_change(panel: &Panel, view: &mut ConversationView)
         HistoryGenerationChangeReason::WidthReflow => {
             if change.coordinates_preserved {
                 if !view.is_following_tail()
-                    && let Some(anchor_block) = view.paging_state().last_reading_anchor
+                    && let Some(anchor) = view.paging_state().last_reading_anchor
                 {
                     view.paging_state_mut().reflow_restore = Some(ReflowRestoreState {
-                        target_line: anchor_block.line(),
+                        target_line: anchor.block_id.line(),
                         steps_taken: 0,
                         sync_retries: 0,
                     });
@@ -415,9 +418,19 @@ fn finish_reflow_restore_with_scroll(
         abort_reflow_restore_to_latest(ui, view);
         return;
     };
-    match view.scroll_to_block(block_id, BlockAlign::Top) {
+    // A reflow can merge the saved line into another block. Never transfer
+    // the old fraction to the neighbouring block in that case.
+    let target = view
+        .paging_state()
+        .last_reading_anchor
+        .filter(|anchor| anchor.block_id == block_id && block_id.line() == target_line)
+        .unwrap_or(ReadingTarget {
+            block_id,
+            fraction: 0.0,
+        });
+    match view.scroll_to_reading_target(target) {
         ScrollToBlock::Scheduled => {
-            view.paging_state_mut().last_reading_anchor = Some(block_id);
+            view.paging_state_mut().last_reading_anchor = Some(target);
             ui.ctx().request_repaint();
         }
         ScrollToBlock::NotLoaded => {

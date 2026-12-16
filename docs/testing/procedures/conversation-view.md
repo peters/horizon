@@ -1046,6 +1046,19 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   every automated test passes (including preserved-coordinate and
   broken-coordinate PTY width-reflow restore, user-scroll cancel of reflow
   restore, 20-page window enforcement and gap reload, and away-panel isolation).
+  Check the reading position after a width change on a local panel.
+  1. Use a test reply with 24 short paragraphs. Start each paragraph with a different number.
+  2. At 680 points, scroll until paragraph 12 is at the top of the panel.
+  3. Increase the panel width to 1,680 points. Wait for the text to stop moving.
+  4. Add a new reply. Return to 680 points.
+     The same part of the first reply stays in view. With unchanged line breaks, paragraph 12 stays at the top.
+  5. Repeat with a table, code and a picture below the paragraphs.
+     Line breaks can change. The view keeps the relative position in the same reply within the scroll limits.
+  6. Repeat in an earlier page. Scroll during the load.
+     The view keeps the position that you selected.
+  7. Select **Jump to live**. The newest reply appears.
+  8. Run `cargo test --locked -p horizon-ui conversation_paging_tests::reflow`.
+     Both tests keep the same reply and its relative position, including after a page loads again.
 - **CV-143** Check a short page on an away device with a paired test home.
   1. On the home, use a test panel with 120 columns and 40 rows.
   2. Use test output with one request, one tool call, 908 blank rows and one short reply.

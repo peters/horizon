@@ -4,7 +4,7 @@
 //! - live-tail isolation (`ConversationSource::current()` stays tail-only while
 //!   `history_view()` is rendered);
 //! - PTY width reflow with `coordinates_preserved == true` restoring the saved
-//!   anchor via bounded `request_page_containing` + `scroll_to_block`;
+//!   anchor via bounded `request_page_containing` steps;
 //! - PTY width reflow with `coordinates_preserved == false` returning cleanly
 //!   to newest messages;
 //! - user scroll cancellation during an active width-reflow restore;
@@ -28,6 +28,8 @@ use super::super::test_support::{
 };
 use super::conversation_paging::{drive_conversation_paging_post_show, history_extent_input};
 use crate::conversation_view::{ConversationViewOutput, HistoryExtentInput};
+
+mod reflow;
 
 pub(super) const VIEWPORT: [f32; 2] = [1280.0, 820.0];
 
@@ -366,7 +368,8 @@ fn pin_mid_history_older_block(
             .get(&panel_id)
             .expect("view")
             .paging_state()
-            .last_reading_anchor,
+            .last_reading_anchor
+            .map(|anchor| anchor.block_id),
         Some(target_older_block)
     );
     target_older_block
@@ -419,7 +422,8 @@ fn width_reflow_preserved_coordinates_restores_anchor_and_broken_coordinates_ret
         let restored = view
             .paging_state()
             .last_reading_anchor
-            .expect("restored reading anchor");
+            .expect("restored reading anchor")
+            .block_id;
         assert!(
             restored.line().abs_diff(target_older_block.line()) <= 12,
             "restored block {restored:?} drifted far from saved anchor {target_older_block:?}"
