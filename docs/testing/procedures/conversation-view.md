@@ -767,6 +767,15 @@ that names the design.
       plain. Expect no list. Restore the original colors. Use the
       **auto mode on** layout for the clipped hint and draft tests
       below. Other layouts can keep the prompts as ordinary text.
+      Try each of the six palettes in `pending_messages` at 39, 60 and
+      120 columns. Use the spinner at 39. At 60 and 120, use two
+      reply paragraphs without a spinner. Check one, two and three
+      previews. Type a separate draft into the terminal and clear it.
+      Check both copies, the third message, the reply and the draft
+      in **Conversation**. In the dark indexed palette, dim the hints
+      and effort shortcut. Keep the label bright. Without the spinner,
+      change the color of one label word or the dim style of one hint
+      word. Expect ordinary text and no list.
       At 48, 60 and 80 columns, put the muted **◐ medium · /effort** control on the
       next row. At 60 columns, keep the spinner and end the first row
       with **esc to interrupt…**. Leave two columns to the right of

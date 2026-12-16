@@ -100,8 +100,10 @@ workstation. The receiver examines the block again.
   In the separate prompt format, require a background band on each
   message. Keep the submitted prompt and any reply before the muted
   group. Require the exact queue control, both input borders, the cursor
-  and the footer. Match the fixed colors to one palette. A plain space
-  between dim words in the edit hint does not change its role. Without
+  and the footer. Match the fixed colors to one palette. When the
+  mode control confirms the queue, reject mixed label colors and
+  check the muted style on both rows. A plain space between dim
+  words in a hint does not change its role. Without
   a spinner, require reply text and the interrupt hint. A typed draft
   with its cursor can use the exact colored mode control instead.
   Only at 39 columns can that label omit the shortcut. Require the

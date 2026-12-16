@@ -2747,9 +2747,13 @@ text must have the same muted color as the next **Queued** control.
 Require a blank row between messages.
 
 Match the background band, the prompt and message colors and both
-borders to one known palette. Only the dark indexed palette dims
-the control and the field marker. The spinner can change color as
-it moves. Its symbol and first word must have a color.
+borders to one known palette. Check the mode label in the same
+palette when it confirms the queue. The two dark themes share a
+band and use different yellows. The whole label must use one of
+them. The muted text can include plain spaces. Only the dark
+indexed palette dims the queue control, field marker, mode hints
+and effort shortcut. The label itself stays bright. The spinner can
+change color as it moves. Its symbol and first word must have a color.
 
 The control has a hook and the key hint `ctrl+enter` or `ctrl+x ctrl+s`
 with `to send now`. Require a complete input box. Check the cursor

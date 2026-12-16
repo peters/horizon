@@ -272,6 +272,9 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   row below the field. Check that the symbol matches the effort level,
   for example **◐ medium** or **● high**.
   A separate draft can stay in the input field during a reply.
+  When checking a draft in automatic mode, use one color for
+  the whole mode label. In the dark indexed palette the hints
+  and effort shortcut are dim.
   At 39 columns the mode label can appear without its shortcut
   while typing. For these prompts, a preview with an ellipsis can show only
   the first row. Check **Terminal** for the rest of the message.

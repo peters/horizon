@@ -269,10 +269,7 @@ fn a_cut_queue_or_a_soft_wrap_does_not_publish_a_suffix() {
     assert!(format!("{:?}", doc.blocks).contains("more"));
 }
 
-#[test]
-fn the_colors_of_the_whole_group_must_match() {
-    let before = format!("{}\n\n{WHITE}⏺\x1b[0m The pier is open.", band(120, PROMPT, true));
-    let dark = frame(120, &before, &ITEMS);
+fn palettes(dark: String) -> [String; 6] {
     let light = dark
         .replace("55;55;55m", "240;240;240m")
         .replace("153;153;153m", "102;102;102m")
@@ -300,6 +297,13 @@ fn the_colors_of_the_whole_group_must_match() {
     };
     let dark_orange = orange(&dark);
     let light_orange = orange(&light).replace("240;240;240m", "220;220;220m");
+    [dark, light, indexed, reverse, dark_orange, light_orange]
+}
+
+#[test]
+fn the_colors_of_the_whole_group_must_match() {
+    let before = format!("{}\n\n{WHITE}⏺\x1b[0m The pier is open.", band(120, PROMPT, true));
+    let [dark, light, indexed, reverse, dark_orange, light_orange] = palettes(frame(120, &before, &ITEMS));
     for frame in [&dark, &light, &indexed, &reverse, &dark_orange, &light_orange] {
         let doc = read(frame);
         assert_eq!(doc.queued_previews, ITEMS, "{frame}");
@@ -722,6 +726,112 @@ fn the_mode_label_alone_needs_the_last_narrow_width_and_a_real_draft() {
                 let retained = read(&wrong);
                 assert_eq!(retained.queued_previews, NO_PREVIEWS, "{wrong:?}");
                 assert!(format!("{:?}", retained.blocks).contains(ITEMS[0]));
+            }
+        }
+    }
+}
+
+fn colored_frames(width: usize, spinner: bool) -> impl Iterator<Item = (String, &'static str, &'static str)> {
+    let prompt = band(width, PROMPT, true);
+    let response = format!("{prompt}\n\n{WHITE}⏺\x1b[0m First answer.\n\n  Next paragraph.");
+    let input = if spinner {
+        frame(width, &prompt, &ITEMS)
+    } else {
+        frame(width, &response, &ITEMS).replace(&format!("{SPINNER}\n\n"), "")
+    };
+    palettes(input)
+        .into_iter()
+        .zip([
+            (MODE_COLOR, MUTED),
+            ("\x1b[38;2;150;108;30m", "\x1b[38;2;102;102;102m"),
+            ("\x1b[33m", "\x1b[90m"),
+            ("\x1b[93m", "\x1b[2;37m"),
+            ("\x1b[38;2;255;204;0m", MUTED),
+            ("\x1b[38;2;255;153;0m", "\x1b[38;2;102;102;102m"),
+        ])
+        .map(|(input, (mode, hint))| (input, mode, hint))
+}
+
+fn words(color: &str, text: &str) -> String {
+    format!("{color}{}\x1b[0m", text.replace(' ', &format!("\x1b[0m {color}")))
+}
+
+fn retains_history(text: &str) {
+    let actual = read(text);
+    assert_eq!(actual.queued_previews, NO_PREVIEWS, "{text:?}");
+    assert!(format!("{:?}", actual.blocks).contains(ITEMS[0]));
+}
+
+#[test]
+fn the_navigation_and_effort_text_match_the_active_palette() {
+    for width in [39, 60, 120] {
+        let navigation = match width {
+            39 => " · esc to interrupt…",
+            60 => " (shift+tab to cycle) · esc to interrupt…",
+            _ => " (shift+tab to cycle) · esc to interrupt · ← for agents",
+        };
+        let gap = if width == 120 {
+            " ".repeat(width - 92)
+        } else {
+            format!("\n{}", " ".repeat(width - 20))
+        };
+        for spinner in [false, true] {
+            for (input, mode, hint) in colored_frames(width, spinner) {
+                let label = words(mode, "⏵⏵ auto mode on");
+                let tail = words(hint, navigation);
+                let effort = words(hint, "◐ medium · /effort");
+                let footer = format!("  {label}{tail}{gap}{effort}");
+                let active = input.replace(BUSY, &footer).replace(EDIT, &redraw_edit());
+                let doc = read(&active);
+                assert_eq!(doc.queued_previews, ITEMS, "{width} {spinner} {mode:?}");
+                assert_eq!(doc.blocks, read(&input).blocks);
+                if !spinner || width != 120 {
+                    let wrong = if hint == "\x1b[2;37m" { "\x1b[22m" } else { "\x1b[2m" };
+                    for changed in [
+                        active.replace("interrupt", &format!("{wrong}interrupt")),
+                        active.replace("medium", &format!("{wrong}medium")),
+                        active.replace("/effort", "\x1b[39m/effort"),
+                        active.replace("interrupt", "\x1b[48;5;1minterrupt"),
+                        active.replace("medium", "\x1b[1mmedium"),
+                    ] {
+                        retains_history(&changed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_draft_mode_label_keeps_one_color_even_when_both_yellows_match_the_band() {
+    for width in [39, 60, 120] {
+        for spinner in [false, true] {
+            for (input, mode, hint) in colored_frames(width, spinner) {
+                let label = words(mode, "⏵⏵ auto mode on");
+                let tail = if width == 39 {
+                    String::new()
+                } else {
+                    words(hint, " (shift+tab to cycle)")
+                };
+                let draft = input.replace(BUSY, &format!("  {label}{tail}")).replace(EDIT, DRAFT);
+                let doc = read(&draft);
+                assert_eq!(doc.queued_previews, ITEMS, "{width} {spinner} {mode:?}");
+                assert_eq!(doc.blocks, read(&input).blocks);
+                if !spinner || width == 39 {
+                    let other = if mode == MODE_COLOR {
+                        "\x1b[38;2;255;204;0m"
+                    } else {
+                        MODE_COLOR
+                    };
+                    for changed in [
+                        draft.replace("auto", &format!("{other}auto")),
+                        draft.replace("auto", "\x1b[2mauto"),
+                        draft.replace("auto", "\x1b[39mauto"),
+                        draft.replace("⏵⏵", "\x1b[7m⏵⏵"),
+                    ] {
+                        retains_history(&changed);
+                    }
+                }
             }
         }
     }

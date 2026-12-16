@@ -5,7 +5,7 @@ use super::input_box::input_box_span;
 use crate::DocumentLimits;
 use crate::reader::agent_common::full_row_band_bg;
 use crate::reader::common::pending_preview;
-use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine, is_chromatic_color};
+use crate::reader::input::{CellAttributes, StyleRun, TerminalColor, TerminalLine, is_chromatic_color};
 use crate::reader::live_status::parse_claude_live_status;
 use crate::reader::wrap::str_display_width;
 
@@ -25,10 +25,11 @@ const MODE: &str = "  ⏵⏵ auto mode on (shift+tab to cycle)";
 const FIELD: &str = "❯\u{a0}";
 
 // Color roles change together. In particular only the dark indexed palette
-// dims the hook and field marker, never the prompts on the band.
+// dims the hook, field marker and hints, never the prompts on the band.
 struct Palette {
     band: TerminalColor,
     muted: TerminalColor,
+    mode: &'static [TerminalColor],
     sent: TerminalColor,
     rule: TerminalColor,
     hint: CellAttributes,
@@ -37,6 +38,7 @@ struct Palette {
 const DARK: Palette = Palette {
     band: Rgb(55, 55, 55),
     muted: Rgb(153, 153, 153),
+    mode: &[Rgb(255, 193, 7), Rgb(255, 204, 0)],
     sent: Rgb(255, 255, 255),
     rule: Rgb(136, 136, 136),
     hint: CellAttributes::NONE,
@@ -44,6 +46,7 @@ const DARK: Palette = Palette {
 const LIGHT: Palette = Palette {
     band: Rgb(240, 240, 240),
     muted: Rgb(102, 102, 102),
+    mode: &[Rgb(150, 108, 30)],
     sent: Rgb(0, 0, 0),
     rule: Rgb(138, 138, 138),
     hint: CellAttributes::NONE,
@@ -53,11 +56,13 @@ const PALETTES: [Palette; 5] = [
     LIGHT,
     Palette {
         band: Rgb(220, 220, 220),
+        mode: &[Rgb(255, 153, 0)],
         ..LIGHT
     },
     Palette {
         band: Ansi(8),
         muted: Ansi(7),
+        mode: &[Ansi(11)],
         sent: Ansi(15),
         rule: Ansi(7),
         hint: CellAttributes::DIM,
@@ -65,6 +70,7 @@ const PALETTES: [Palette; 5] = [
     Palette {
         band: Ansi(7),
         muted: Ansi(8),
+        mode: &[Ansi(3)],
         sent: Ansi(0),
         rule: Ansi(7),
         hint: CellAttributes::NONE,
@@ -365,22 +371,30 @@ impl Queue<'_> {
         self.mode_colors(at)
             && EFFORT_CONTROLS.contains(&second.trim_start_matches(' '))
             && str_display_width(second) + 2 == self.width
-            && extra
-                .runs
-                .iter()
-                .all(|r| r.bg == DefaultBackground && r.attributes.is_empty())
-            && all_visible_runs_match(extra, 0, second.len(), |r| r.fg == self.colors.muted)
+            && self.hint_colors(extra, 0)
     }
 
     fn mode_colors(&self, at: usize) -> bool {
         let row = &self.rows[at];
-        let end = MODE_LABEL.len();
-        row.runs
-            .iter()
-            .all(|r| r.bg == DefaultBackground && r.attributes.is_empty())
-            && all_visible_runs_match(row, 0, end, |r| r.fg == Rgb(255, 193, 7))
-            && (row.text == MODE_LABEL
-                || all_visible_runs_match(row, end, row.text.len(), |r| r.fg == self.colors.muted))
+        let Some(label) = run_at_byte(row, 2) else {
+            return false;
+        };
+        // Two themes share a band. The entire label still has one color.
+        self.colors.mode.contains(&label.fg)
+            && all_visible_runs_match(row, 0, MODE_LABEL.len(), |r| {
+                r.fg == label.fg && r.attributes.is_empty()
+            })
+            && self.hint_colors(row, MODE_LABEL.len())
+    }
+
+    fn hint_colors(&self, row: &TerminalLine, start: usize) -> bool {
+        let hint = |r: &StyleRun| r.fg == self.colors.muted && r.attributes == self.colors.hint;
+        row.runs.last().is_some_and(|r| r.end == row.text.len())
+            && row
+                .runs
+                .iter()
+                .all(|r| r.bg == DefaultBackground && (r.attributes.is_empty() || (r.start >= start && hint(r))))
+            && (start == row.text.len() || all_visible_runs_match(row, start, row.text.len(), hint))
     }
 
     fn spinner_matches(&self, at: usize) -> bool {
