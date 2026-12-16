@@ -70,6 +70,7 @@ The older-page file and picture checks for `SYNC-136`, `SYNC-153` and
 checks for `SYNC-136` use the candidate based on `c1769c74c`.
 The open question checks for `SYNC-165` use the candidate based on `43bbd79dd`.
 The pending preview checks for `SYNC-166` use the candidate based on `deb04b9ef`.
+The Terminal-view input checks for `SYNC-167` use the candidate based on `b84004fae`.
 
 ## Check values
 
@@ -140,6 +141,7 @@ The initial size check for SYNC-25 uses this change on `e35ab3b72`.
 | SYNC-22 | Control keys and arrow keys go to the source terminal. | `RIG-08` | Pass |
 | SYNC-23 | A full-screen program on the source follows key presses from the mirror. | `RIG-08` | Pass |
 | SYNC-24 | Characters outside ASCII that the person types go to the source terminal unchanged. | `RIG-08` | Pass |
+| SYNC-167 | Text that the person types or pastes in the Terminal view of a mirror carries `ClientInput.direct_terminal_input` (field `12`). The home writes it as direct terminal input, also while an agent screen refuses the composer. Composer input has no mark and keeps the paste guard. The protocol clears the mark on payloads other than `raw_bytes`. An older peer ignores the field, and input without it keeps the byte classification. | [CV-147](../testing/procedures/conversation-view.md#67-away-devices), `direct_terminal_input_v2`, `sync_terminal_view_paste_*`, `terminal_view_input_marks_every_raw_chunk_direct_and_classified_input_stays_unmarked` | Pass |
 | SYNC-73 | The home sends the keyboard and paste modes of each terminal (application cursor keys, application keypad, bracketed paste and the Kitty keyboard flags) in `ScreenSnapshot.input_modes`. The mirror uses them, so a key such as Ctrl+Enter, Shift+Enter, Shift+Tab, or Escape goes to a program on the home as it does in a home window without losing terminal focus. When the program turns a mode off, the mirror turns it off too. | [`KEYS-01`](../testing/procedures/sync-mirror-input-modes.md), `home_keyboard_modes_reach_the_mirror_and_leave_it_again`, `home_modes_survive_the_trip_to_a_mirror`, `reset_clears_modes_that_the_home_turned_off`, `kitty_flags_round_trip_without_touching_other_bits`, `shift_tab_and_escape_stay_locked_to_active_mirror_terminal_and_forward_all_keys` | Pass |
 | SYNC-25 | The home workstation makes the terminal that the person requests from the away device. The home sets the size of the terminal from its panel before it starts the process. With `features.conversation_pty_width` set to `fixed` (default) and `features.conversation_view` on, an agent panel that opens in Conversation view starts at 120x30 or larger. `bounded_terminal_grid` still caps the grid. With `follow_panel`, the terminal follows the panel size. | `RIG-09` | Pass |
 | SYNC-26 | With **Full access**, the person can create a workspace in a folder on the home. If the home cannot use the path, it uses its default folder and sends the reason. The person can close, rename and move a home panel or workspace. Tidy Workspaces spaces the attached home workspaces in one row and the home publishes their origins. | `RIG-17`, [`TIDY-05`](../testing/procedures/workspace-tidy.md) | Pass |

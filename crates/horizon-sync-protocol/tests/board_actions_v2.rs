@@ -22,6 +22,7 @@ fn roundtrip(payload: EnvelopePayload) -> Result<EnvelopePayload, WireCodecError
 
 fn board_action_input(action: BoardActionKind) -> ClientInput {
     ClientInput {
+        direct_terminal_input: false,
         device_id: "away-1".into(),
         input_seq: 1,
         target_node_id: "home-node".into(),
@@ -345,6 +346,7 @@ fn all_board_actions_roundtrip_with_empty_target_panel_id_and_require_full_role(
 
     // RawBytes still strictly requires non-empty target_panel_id.
     let raw_empty_panel = ClientInput {
+        direct_terminal_input: false,
         device_id: "away-1".into(),
         input_seq: 2,
         target_node_id: "home-node".into(),
@@ -360,6 +362,7 @@ fn all_board_actions_roundtrip_with_empty_target_panel_id_and_require_full_role(
 fn board_action_validation_rejects_malformed_bounds_and_geometry() {
     // Empty BoardAction oneof rejected.
     let empty = ClientInput {
+        direct_terminal_input: false,
         device_id: "away-1".into(),
         input_seq: 1,
         target_node_id: "home-node".into(),
@@ -616,6 +619,7 @@ fn arrange_workspace_action_golden_wire_validation_and_unknown_oneof_rejection()
     // and is cleanly rejected by `decode_and_sanitize_envelope`.
     // Encode a ClientInput whose BoardAction (field 10) carries an unknown oneof field 15 (0x7A, len 2, "ok").
     let mut raw_client_input = ClientInput {
+        direct_terminal_input: false,
         device_id: "away-1".into(),
         input_seq: 9,
         target_node_id: "home-node".into(),

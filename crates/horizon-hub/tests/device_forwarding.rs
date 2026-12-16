@@ -474,6 +474,7 @@ fn device_action_role_enforcement_ttl_and_expiry() {
 
     let mk_act = |dev: &str, seq: u64, created_at_ms: u64, ttl: u32, act: DeviceActionKind| {
         EnvelopePayload::ClientInput(ClientInput {
+            direct_terminal_input: false,
             device_id: dev.into(),
             input_seq: seq,
             target_node_id: "node-a".into(),

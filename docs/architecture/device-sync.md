@@ -1370,6 +1370,39 @@ a refused or in-flight paste, Escape, arrow keys, and typed characters in the
 terminal mirror) and explicit hook-based `PromptAction::Approve` and
 `PromptAction::Reject` retain their existing keys.
 
+**Terminal-view input (`SYNC-167`).** The home cannot tell from the bytes
+alone whether a bracketed paste comes from the composer or from the
+Terminal view of a mirror. Without a mark, it applied the composer
+guard to both. A person who pasted the sign-in code of `/login` into the
+Terminal view on an away desktop got a refusal, because the agent screen
+was `OverlayOpen`. A paste on the home itself was not affected.
+
+Decision: `ClientInput.direct_terminal_input` (field `12`) marks
+`raw_bytes` that the person typed or pasted in the Terminal view. The away
+desktop sets it on each chunk of such input through
+`Terminal::write_terminal_input`. Composer writes and all other callers of
+`Terminal::write_input` leave it clear. The home skips the composer guard
+for marked raw bytes and writes them as direct terminal input, as it does
+for typed characters. A marked paste does not pair a later Enter with a
+composer paste. The protocol clears the mark on other payloads. The mark
+gives no authority: role checks, the outbox lifetime and the other input
+checks stay the same. An older client, an older hub or the phone app sends
+no mark, so the home keeps the byte classification for their input. An
+older home ignores the field. The protocol version and capabilities stay
+the same.
+
+Verification: `sync_terminal_view_paste_and_enter_reach_an_agent_overlay_that_refuses_a_composer_paste`
+shows that the home refuses an unmarked paste and its Enter on a Claude
+`/status` screen and writes a marked paste and its Enter.
+`sync_terminal_view_paste_chunks_stay_direct_after_the_first_chunk` covers
+a paste in more than one chunk.
+`terminal_view_input_marks_every_raw_chunk_direct_and_classified_input_stays_unmarked`
+and `sync_terminal_view_paste_and_enter_forward_as_direct_terminal_input`
+cover the away desktop. `direct_terminal_input_v2` covers the wire, the
+cleared mark on other payloads and older peers.
+[CV-147](../testing/procedures/conversation-view.md#67-away-devices) is the
+procedure on two desktops.
+
 #### Decisions on a live screen (`SYNC-28`, `CONV-130`)
 
 A waiting terminal title sets **Needs you**. Without hooks, the home
@@ -1730,6 +1763,17 @@ with a headless home and an away desktop. The automated checks for
 | Change the flag | Each subscriber gets one update after the rate limit, even when the reason stays `Unavailable`. | `approval_flag_changes_reach_each_subscriber_even_when_the_reason_stays_unavailable` |
 | Relay the notice | The flag reaches the away device through the hub, also when the prompt opens before the first catalog. The home still refuses composer input. | `sync_conversation_permission_prompt_falls_back_and_refuses_only_composer_submit`, `sync_conversation_deferred_subscribe_while_permission_prompt_open_emits_unavailable` |
 | Check the flag | A different reason with the flag fails validation. An older client reads `Unavailable`. An older home gives no approval notice. | `approval_flag_is_refused_with_another_reason`, `older_client_reads_the_fallback_of_a_new_home_as_unavailable`, `new_client_reads_the_fallback_of_an_older_home_without_the_flag` |
+
+### Paste in the Terminal view of a mirror
+
+Run `cargo nextest run -p horizon-sync-protocol -p horizon-core -p horizon-ui -- terminal_view direct_terminal_input`
+and [CV-147](../testing/procedures/conversation-view.md#67-away-devices).
+
+| Rule | Expected result | Regression test |
+|---|---|---|
+| Mark Terminal-view input | Each chunk of a paste from the Terminal view has the mark. Composer input has no mark. | `terminal_view_input_marks_every_raw_chunk_direct_and_classified_input_stays_unmarked`, `sync_terminal_view_paste_and_enter_forward_as_direct_terminal_input` |
+| Write marked input | On a Claude agent screen, the home writes a marked paste and its Enter. It refuses an unmarked paste and its paired Enter with zero bytes. | `sync_terminal_view_paste_and_enter_reach_an_agent_overlay_that_refuses_a_composer_paste`, `sync_terminal_view_paste_chunks_stay_direct_after_the_first_chunk` |
+| Keep older peers | The mark survives the wire on raw bytes only. An older peer skips it, and input without it keeps the byte classification. | `direct_terminal_input_v2` |
 
 ### Older messages after a restart
 

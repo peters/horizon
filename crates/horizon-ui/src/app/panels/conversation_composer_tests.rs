@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Color32, ColorImage, Event, FullOutput, Key, Modifiers, PointerButton, Pos2, Rect, os::OperatingSystem};
 use horizon_conversation::PROMPT_SUBMIT_ENTER_DELAY;
+use horizon_core::sync::MirrorInputKind;
 use horizon_core::{Panel, PanelContent, PanelId, PanelKind, PanelView, RuntimeState, StartupDecision, Terminal};
 
 use super::super::HorizonApp;
@@ -97,7 +98,7 @@ fn add_capturing_panel(
     let (terminal, handle) = Terminal::spawn_synced_mirror(40, 120, 2000);
     let writes: CapturedWrites = Arc::new(Mutex::new(Vec::new()));
     let sink_writes = Arc::clone(&writes);
-    handle.set_input_sink(Some(Arc::new(move |bytes: &[u8]| {
+    handle.set_input_sink(Some(Arc::new(move |bytes: &[u8], _: MirrorInputKind| {
         sink_writes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

@@ -2542,6 +2542,27 @@ board for the run before and the run after.
      request gets the approval notice. Check both tooltips at both widths.
      With **Full access**, keep an unsent draft through the switches.
      Verify zero input on view changes and the same draft on return.
+- **CV-147** Paste into an agent screen from the Terminal view of a mirror
+  (`SYNC-167`). Use a home and an away desktop with **Full access** and
+  the same candidate on both sides.
+
+  1. On the home, start a Claude Code panel. For an offline check, run
+     `replay_fixture.py` with the fixture `claude-status-overlay.txt`.
+     With a real agent, type `/login` and select the account sign-in.
+     Result: the panel shows an open agent screen. The composer of the
+     mirror cannot send to this screen.
+  2. On the away desktop, open the mirror of the panel and click
+     **Terminal**.
+  3. Copy the synthetic text `code-0000#state-0000` to the clipboard of the
+     away desktop. Paste it into the terminal of the mirror and push
+     `Enter`.
+     Result: the away desktop shows no refusal notice. The terminal of the
+     home panel receives the text and the `Enter`. With a real agent, the
+     sign-in continues.
+  4. Click **Conversation** and send a reply from the composer while the
+     agent screen stays open.
+     Result: the terminal of the home panel receives zero bytes of the
+     reply.
 - **CV-96** Open a long synthetic conversation (600 turns, well above the first
   page) in four setups: a local panel and a synced away mirror panel, each with
   an idle agent and with an agent that keeps producing output. In each setup,

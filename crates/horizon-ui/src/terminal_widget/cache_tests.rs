@@ -368,9 +368,11 @@ fn shift_tab_and_escape_stay_locked_to_active_mirror_terminal_and_forward_all_ke
     let sent = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
     let sent_sink = Arc::clone(&sent);
     let (term, handle) = Terminal::spawn_synced_mirror(10, 40, 100);
-    handle.set_input_sink(Some(Arc::new(move |bytes: &[u8]| {
-        sent_sink.lock().expect("sent lock").push(bytes.to_vec());
-    })));
+    handle.set_input_sink(Some(Arc::new(
+        move |bytes: &[u8], _: horizon_core::sync::MirrorInputKind| {
+            sent_sink.lock().expect("sent lock").push(bytes.to_vec());
+        },
+    )));
     let mut panel = Panel::from_content(
         PanelId(42),
         WorkspaceId(1),

@@ -28,11 +28,13 @@ fn capturing_mirror(app: &mut HorizonApp, node: &str) -> (PanelId, Writes) {
     let (terminal, handle) = Terminal::spawn_synced_mirror(40, 120, 2000);
     let writes = Writes::default();
     let sink = Arc::clone(&writes);
-    handle.set_input_sink(Some(Arc::new(move |bytes: &[u8]| {
-        sink.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .extend_from_slice(bytes);
-    })));
+    handle.set_input_sink(Some(Arc::new(
+        move |bytes: &[u8], _: horizon_core::sync::MirrorInputKind| {
+            sink.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend_from_slice(bytes);
+        },
+    )));
     let panel_id = PanelId(app.board.panels.iter().map(|panel| panel.id.0).max().unwrap_or(0) + 1);
     let panel = Panel::from_content(panel_id, workspace, PanelKind::Claude, PanelContent::Terminal(terminal));
     app.board.panels.push(panel);

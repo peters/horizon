@@ -585,6 +585,7 @@ fn sanitize_client_input(mut input: ClientInput) -> VResult<ClientInput> {
         Some(ClientInputPayload::DeviceAction(a)) => ClientInputPayload::DeviceAction(sanitize_device_action(a)?),
         None => return Err(VErr::InvalidPayload("client_input.payload")),
     });
+    input.direct_terminal_input &= matches!(input.payload, Some(ClientInputPayload::RawBytes(_)));
     Ok(input)
 }
 

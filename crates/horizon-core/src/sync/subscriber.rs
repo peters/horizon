@@ -68,7 +68,7 @@ use super::{
 };
 use crate::current_unix_millis;
 use crate::device::{SyncDeviceMirrorHandle, WeakDeviceMirrorHandle};
-use crate::terminal::WeakMirrorHandle;
+use crate::terminal::{MirrorInputKind as InputKind, WeakMirrorHandle};
 
 #[derive(Clone)]
 pub(crate) struct SubConnectOpts<'a> {
@@ -401,8 +401,8 @@ impl SyncSubscriber {
 
     pub fn attach_mirror(&self, node_id: &str, panel_id: &str, handle: &SyncMirrorHandle) {
         let (sh, nid, pid) = (Arc::clone(&self.0), node_id.to_string(), panel_id.to_string());
-        handle.set_input_sink(Some(Arc::new(move |bytes| {
-            let _ = enqueue_mem_raw_chunks(&sh, (&nid, &pid), bytes, DEFAULT_INPUT_TTL_MS);
+        handle.set_input_sink(Some(Arc::new(move |bytes, kind| {
+            let _ = enqueue_mem_raw_chunks(&sh, (&nid, &pid), bytes, DEFAULT_INPUT_TTL_MS, kind);
         })));
         let mut st = self.0.lock();
         let key = (node_id.to_string(), panel_id.to_string());
@@ -586,7 +586,7 @@ fn enqueue_locked(
     Ok(seq)
 }
 
-fn enqueue_mem_raw_chunks(sh: &SharedSub, dst: (&str, &str), bytes: &[u8], ttl_ms: u32) -> PubResult<()> {
+fn enqueue_mem_raw_chunks(sh: &SharedSub, dst: (&str, &str), bytes: &[u8], ttl: u32, kind: InputKind) -> PubResult<()> {
     if bytes.is_empty() {
         return Ok(());
     }
@@ -605,8 +605,9 @@ fn enqueue_mem_raw_chunks(sh: &SharedSub, dst: (&str, &str), bytes: &[u8], ttl_m
     for (idx, chunk) in chunks.into_iter().enumerate() {
         let seq = base_seq.saturating_add(idx as u64);
         let payload = ClientInputPayload::RawBytes(chunk.to_vec());
-        let clean = prepare_input((&sh.0.0, eff_role, seq, ttl_ms, now), dst, payload)
+        let mut clean = prepare_input((&sh.0.0, eff_role, seq, ttl, now), dst, payload)
             .inspect_err(|e| m.outbox.3 = Some(e.to_string()))?;
+        clean.direct_terminal_input = kind == InputKind::DirectTerminal;
         prepared.push(clean);
     }
     let next_seq = base_seq.saturating_add(prepared.len() as u64);
@@ -1182,16 +1183,52 @@ mod tests {
         let sh = SharedSub::new(pol, SubscriberMem::default());
         // 3 chunks (40 KiB) fit in an empty outbox and enqueue in order.
         let ok_paste = vec![b'a'; horizon_sync_protocol::MAX_RAW_INPUT_BYTES * 2 + 128];
-        assert!(enqueue_mem_raw_chunks(&sh, ("node-a", "panel-1"), &ok_paste, DEFAULT_INPUT_TTL_MS).is_ok());
+        assert!(
+            enqueue_mem_raw_chunks(
+                &sh,
+                ("node-a", "panel-1"),
+                &ok_paste,
+                DEFAULT_INPUT_TTL_MS,
+                InputKind::Classified
+            )
+            .is_ok()
+        );
         assert_eq!(sh.lock().outbox.1.len(), 3);
         assert_eq!(sh.lock().outbox.2.len(), 3);
 
         // An oversized paste needing more chunks than free outbox slots fails atomically with 0 partial chunks added.
         let too_big = vec![b'b'; horizon_sync_protocol::MAX_RAW_INPUT_BYTES * MAX_PENDING_INPUTS_PER_DEVICE + 1];
-        let res = enqueue_mem_raw_chunks(&sh, ("node-a", "panel-1"), &too_big, DEFAULT_INPUT_TTL_MS);
+        let res = enqueue_mem_raw_chunks(
+            &sh,
+            ("node-a", "panel-1"),
+            &too_big,
+            DEFAULT_INPUT_TTL_MS,
+            InputKind::Classified,
+        );
         assert!(matches!(res, Err(SyncError::OutboxFull)));
         assert_eq!(sh.lock().outbox.1.len(), 3);
         assert_eq!(sh.lock().outbox.2.len(), 3);
+    }
+
+    #[test]
+    fn terminal_view_input_marks_every_raw_chunk_direct_and_classified_input_stays_unmarked() {
+        let pol = ("dev-away".to_string(), DeviceRole::Full, RetentionPolicy::default());
+        let sh = SharedSub::new(pol, SubscriberMem::default());
+        let mut paste = b"\x1b[200~".to_vec();
+        paste.extend(vec![b'c'; horizon_sync_protocol::MAX_RAW_INPUT_BYTES + 16]);
+        paste.extend_from_slice(b"\x1b[201~");
+        let dst = ("node-a", "panel-1");
+        enqueue_mem_raw_chunks(&sh, dst, &paste, DEFAULT_INPUT_TTL_MS, InputKind::DirectTerminal)
+            .expect("terminal paste");
+        enqueue_mem_raw_chunks(&sh, dst, b"\r", DEFAULT_INPUT_TTL_MS, InputKind::Classified).expect("composer enter");
+        let marks: Vec<bool> = sh
+            .lock()
+            .outbox
+            .1
+            .iter()
+            .map(|staged| staged.input.direct_terminal_input)
+            .collect();
+        assert_eq!(marks, vec![true, true, false]);
     }
 
     #[test]

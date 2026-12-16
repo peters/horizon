@@ -353,6 +353,7 @@ fn mouse_move_preserves_held_buttons_across_wire_roundtrip() {
         let action = browser_command_to_action(&cmd, (640, 360)).expect("action");
         let wire = encode_envelope(&SyncEnvelope {
             payload: Some(EnvelopePayload::ClientInput(ClientInput {
+                direct_terminal_input: false,
                 device_id: "dev-1".into(),
                 input_seq: 1,
                 target_node_id: "node-a".into(),
@@ -407,6 +408,7 @@ fn key_down_preserves_shifted_text_across_wire_roundtrip() {
         let action = browser_command_to_action(&cmd, (640, 360)).expect("action");
         let wire = encode_envelope(&SyncEnvelope {
             payload: Some(EnvelopePayload::ClientInput(ClientInput {
+                direct_terminal_input: false,
                 device_id: "dev-1".into(),
                 input_seq: 1,
                 target_node_id: "node-a".into(),

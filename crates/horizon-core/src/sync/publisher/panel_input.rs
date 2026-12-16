@@ -71,6 +71,8 @@ struct ActivePaste {
     device_id: String,
     phase: PastePhase,
     expires_at: Instant,
+    /// The away device marked the paste as Terminal-view input, so its chunks and Enter skip the composer guard.
+    direct: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -164,7 +166,13 @@ impl HeldPanelInputs {
     pub(super) fn note_delivered(&mut self, inp: &ClientInput, now: Instant) -> Vec<(SyncInboundBoardAction, u64)> {
         self.purge_expired_pastes(now);
         if let Some(ClientInputPayload::RawBytes(bytes)) = &inp.payload {
-            self.update_paste_state(&inp.target_panel_id, &inp.device_id, bytes, now);
+            self.update_paste_state(
+                &inp.target_panel_id,
+                &inp.device_id,
+                bytes,
+                inp.direct_terminal_input,
+                now,
+            );
             if bytes.ends_with(BRACKETED_PASTE_END)
                 && let Some(pending) = self.release_ready.get_mut(&inp.target_panel_id)
                 && pending
@@ -402,7 +410,7 @@ impl HeldPanelInputs {
         }
     }
 
-    fn update_paste_state(&mut self, panel: &str, device_id: &str, bytes: &[u8], now: Instant) {
+    fn update_paste_state(&mut self, panel: &str, device_id: &str, bytes: &[u8], direct: bool, now: Instant) {
         let expires_at = now + PASTE_ENTER_GRACE;
         let same_device = self
             .active_pastes
@@ -424,6 +432,7 @@ impl HeldPanelInputs {
                         device_id: device_id.to_string(),
                         phase,
                         expires_at,
+                        direct,
                     },
                 );
             }
@@ -442,6 +451,7 @@ impl HeldPanelInputs {
                             device_id: device_id.to_string(),
                             phase,
                             expires_at,
+                            direct,
                         },
                     );
                 } else {
@@ -461,6 +471,7 @@ impl HeldPanelInputs {
                             device_id: device_id.to_string(),
                             phase,
                             expires_at,
+                            direct,
                         },
                     );
                 } else if bytes.ends_with(BRACKETED_PASTE_END) {
@@ -470,6 +481,7 @@ impl HeldPanelInputs {
                             device_id: device_id.to_string(),
                             phase: PastePhase::AwaitingEnter { ended_at: now },
                             expires_at,
+                            direct,
                         },
                     );
                 }
@@ -529,7 +541,7 @@ impl HeldPanelInputs {
         let Some(active) = self.active_pastes.get(panel) else {
             return false;
         };
-        if active.device_id != device_id || now >= active.expires_at {
+        if active.direct || active.device_id != device_id || now >= active.expires_at {
             return false;
         }
         match active.phase {
@@ -837,6 +849,9 @@ fn check_remote_permission_guard(
     held_inputs: &mut HeldPanelInputs,
     now: Instant,
 ) -> Option<String> {
+    if inp.direct_terminal_input && matches!(inp.payload, Some(ClientInputPayload::RawBytes(_))) {
+        return None;
+    }
     if let Some(ClientInputPayload::RawBytes(bytes)) = &inp.payload
         && let Some(detail) =
             held_inputs.check_refused_paste_continuation(&inp.target_panel_id, &inp.device_id, bytes, now)

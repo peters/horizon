@@ -113,6 +113,7 @@ fn http_rejection_code(addr: SocketAddr, req: tungstenite::http::Request<()>) ->
 
 fn make_input(dev: &str, seq: u64, ttl_ms: u32, payload: ClientInputPayload) -> ClientInput {
     ClientInput {
+        direct_terminal_input: false,
         device_id: dev.into(),
         input_seq: seq,
         target_node_id: "node-a".into(),

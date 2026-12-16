@@ -186,6 +186,10 @@ input.
   coordinates, `button_mask <= 0xFF`, non-zero scroll deltas in `[-32, 32]`,
   non-zero `keysym`, and non-empty `text` up to `4_096` bytes with no NUL byte.
   See `docs/review/trust-boundaries/sync-device.md`.
+  `ClientInput.direct_terminal_input` (field `12`) is a plain flag. Sanitizing
+  keeps it only on `RawBytes` and clears it on every other payload. It gives
+  no authority; the home uses it only to skip the composer paste guard for
+  Terminal-view input (`SYNC-167`). An older peer ignores or drops it.
 - **Machine summaries carry non-secret display metadata only, and board actions stay bounded.**
   `MachineSummary` includes only non-secret display fields (`node_id`, `name`,
   `provider`, `size`, `place`, `price_per_hour`, `folder`, `status`,

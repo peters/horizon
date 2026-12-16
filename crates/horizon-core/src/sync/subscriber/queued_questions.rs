@@ -143,6 +143,7 @@ mod tests {
 
     use super::super::{SyncSubscriberCache, enqueue_mem_raw_chunks};
     use super::*;
+    use crate::terminal::MirrorInputKind;
 
     const NODE: &str = "home";
     const PANEL: &str = "badge";
@@ -248,7 +249,14 @@ mod tests {
         assert_eq!(sub.input_records(), []);
         let doc = publish(&sub, 8, 12);
         let group = sub.queued_question_generation(NODE, PANEL, &doc).expect("fresh group");
-        enqueue_mem_raw_chunks(&sub.0, (NODE, PANEL), b"prior", DEFAULT_INPUT_TTL_MS).expect("ordinary input");
+        enqueue_mem_raw_chunks(
+            &sub.0,
+            (NODE, PANEL),
+            b"prior",
+            DEFAULT_INPUT_TTL_MS,
+            MirrorInputKind::Classified,
+        )
+        .expect("ordinary input");
         assert!(!sub.open_queued_questions(NODE, PANEL, &doc, group));
         let mem = sub.0.lock();
         assert_eq!(mem.outbox.1.len(), 1);
@@ -298,11 +306,32 @@ mod tests {
     fn sync_queued_question_expires_on_reconnect_without_losing_other_input() {
         let (sub, doc, group) = waiting();
         let other = (NODE, "other");
-        enqueue_mem_raw_chunks(&sub.0, other, b"before", DEFAULT_INPUT_TTL_MS).expect("ordinary input");
+        enqueue_mem_raw_chunks(
+            &sub.0,
+            other,
+            b"before",
+            DEFAULT_INPUT_TTL_MS,
+            MirrorInputKind::Classified,
+        )
+        .expect("ordinary input");
         assert!(sub.open_queued_questions(NODE, PANEL, &doc, group));
         assert!(!sub.open_queued_questions(NODE, PANEL, &doc, group));
-        enqueue_mem_raw_chunks(&sub.0, other, b"after", DEFAULT_INPUT_TTL_MS).expect("ordinary input");
-        enqueue_mem_raw_chunks(&sub.0, other, OPEN_QUEUED_QUESTIONS, OPEN_TTL_MS).expect("direct key");
+        enqueue_mem_raw_chunks(
+            &sub.0,
+            other,
+            b"after",
+            DEFAULT_INPUT_TTL_MS,
+            MirrorInputKind::Classified,
+        )
+        .expect("ordinary input");
+        enqueue_mem_raw_chunks(
+            &sub.0,
+            other,
+            OPEN_QUEUED_QUESTIONS,
+            OPEN_TTL_MS,
+            MirrorInputKind::Classified,
+        )
+        .expect("direct key");
         let mut batch: Vec<_> = sub.0.lock().outbox.1.drain(..).collect();
         let inputs: Vec<_> = batch.iter().map(|item| item.input.clone()).collect();
         assert_eq!(inputs.len(), 4);
@@ -447,9 +476,25 @@ mod tests {
         assert_eq!(replay.len(), 0);
         sub.0.lock().outbox.2.clear();
         assert!(sub.send_screen_decision(NODE, PANEL, approve(), conn).is_err());
-        assert!(enqueue_mem_raw_chunks(&sub.0, (NODE, PANEL), b"prior", DEFAULT_INPUT_TTL_MS).is_err());
+        assert!(
+            enqueue_mem_raw_chunks(
+                &sub.0,
+                (NODE, PANEL),
+                b"prior",
+                DEFAULT_INPUT_TTL_MS,
+                MirrorInputKind::Classified
+            )
+            .is_err()
+        );
         sub.0.lock().granted_role = Some(DeviceRole::Full);
-        enqueue_mem_raw_chunks(&sub.0, (NODE, PANEL), b"prior", DEFAULT_INPUT_TTL_MS).expect("earlier input");
+        enqueue_mem_raw_chunks(
+            &sub.0,
+            (NODE, PANEL),
+            b"prior",
+            DEFAULT_INPUT_TTL_MS,
+            MirrorInputKind::Classified,
+        )
+        .expect("earlier input");
         assert!(
             sub.send_screen_decision(NODE, PANEL, approve(), key().expect("online"))
                 .is_err()

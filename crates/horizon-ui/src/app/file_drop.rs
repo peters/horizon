@@ -299,11 +299,11 @@ impl HorizonApp {
                 if panel.cloud_wait().is_some() {
                     return false;
                 }
-                let Some(mode) = panel.terminal().map(horizon_core::Terminal::mode) else {
+                let Some(terminal) = panel.terminal_mut() else {
                     return false;
                 };
-                let bytes = input::paste_bytes(text, mode, true);
-                panel.write_input(&bytes);
+                let bytes = input::paste_bytes(text, terminal.mode(), true);
+                terminal.write_terminal_input(&bytes);
                 true
             }
             PastedTextKind::TerminalEventPaste => {
@@ -320,7 +320,7 @@ impl HorizonApp {
                 terminal.clear_selection();
                 terminal.reset_mirror_predictor();
                 let bytes = input::paste_bytes(text, terminal.mode(), true);
-                terminal.write_input(&bytes);
+                terminal.write_terminal_input(&bytes);
                 true
             }
         };
@@ -563,7 +563,7 @@ impl HorizonApp {
 
             terminal.clear_selection();
             let bytes = input::paste_bytes(payload, terminal.mode(), true);
-            terminal.write_input(&bytes);
+            terminal.write_terminal_input(&bytes);
             true
         };
 
