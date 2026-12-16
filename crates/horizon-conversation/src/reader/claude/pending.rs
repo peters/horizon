@@ -11,6 +11,8 @@ use crate::reader::wrap::str_display_width;
 
 use TerminalColor::{Ansi, DefaultBackground, DefaultForeground, Rgb};
 
+const EFFORT: &str = "◐ medium · /effort";
+const MODE: &str = "  ⏵⏵ auto mode on (shift+tab to cycle)";
 const FIELD: &str = "❯\u{a0}";
 
 // Color roles change together. In particular only the dark indexed palette
@@ -205,7 +207,7 @@ impl Queue<'_> {
             at = self.previous(at)?;
         } else if !self.has_spinner {
             // During a streamed reply the spinner can disappear. The full
-            // field and interrupt hint then need a reply with visible text.
+            // field and footer then need a reply with visible text.
             return None;
         }
         // Several echoes can arrive together before the next reply.
@@ -231,9 +233,6 @@ impl Queue<'_> {
     }
 
     fn live_controls(&self, lines: &[String], hook: usize, upper: usize, interrupt: bool) -> bool {
-        let Some(footer) = lines.get(upper + 3) else {
-            return false;
-        };
         let spinner = hook + 2;
         let colors = self.colors;
         let [label] = self.rows[hook].runs.as_slice() else {
@@ -254,41 +253,111 @@ impl Queue<'_> {
                 .iter()
                 .flat_map(|r| &r.runs)
                 .any(|run| run.bg != DefaultBackground)
-            || lines[upper + 4..].iter().any(|s| !s.is_empty())
         {
             return false;
         }
-        let active = interrupt && footer.starts_with("  ⏵⏵ ") && footer.ends_with(" · esc to interrupt");
-        if !self.has_spinner && !active {
-            return false;
-        }
-        let field = &self.rows[upper + 1];
-        let [prompt, body, tail] = field.runs.as_slice() else {
+        self.field_matches(lines, upper + 1, interrupt)
+    }
+
+    fn field_matches(&self, lines: &[String], at: usize, interrupt: bool) -> bool {
+        let field = &self.rows[at];
+        let [prompt, body, rest @ ..] = field.runs.as_slice() else {
             return false;
         };
         if !field.text.starts_with(FIELD)
             || prompt.end != FIELD.len()
-            || prompt.fg != colors.muted
-            || prompt.attributes != colors.hint
+            || prompt.fg != self.colors.muted
+            || prompt.attributes != self.colors.hint
             || body.fg != DefaultForeground
-            || tail.fg != DefaultForeground
+            || rest.iter().any(|run| run.fg != DefaultForeground)
         {
             return false;
         }
         if body.attributes == CellAttributes::INVERSE {
-            return interrupt
-                && body.end == FIELD.len() + 1
-                && tail.attributes == CellAttributes::DIM
-                && field.text == "❯\u{a0}Press up to edit queued messages";
+            // The first redraw can paint each word separately, leaving the
+            // spaces plain. Every letter after the cursor must still be dim.
+            return body.end == FIELD.len() + 1
+                && field.text == "❯\u{a0}Press up to edit queued messages"
+                && rest.last().is_some_and(|r| r.end == field.text.len())
+                && rest.iter().all(|r| {
+                    r.attributes == CellAttributes::DIM
+                        || (r.attributes.is_empty() && field.text.get(r.start..r.end) == Some(" "))
+                })
+                && self.footer_matches(lines, at + 2, interrupt, false);
         }
+        let [cursor] = rest else {
+            return false;
+        };
         body.attributes.is_empty()
-            && tail.attributes == CellAttributes::INVERSE
-            && field.text.get(tail.start..) == Some(" ")
+            && cursor.attributes == CellAttributes::INVERSE
+            && field.text.get(cursor.start..) == Some(" ")
             && field
                 .text
                 .get(body.start..body.end)
                 .is_some_and(|text| !text.trim().is_empty())
-            && (active || (footer.starts_with("  ⏵⏵ ") && footer.ends_with(" (shift+tab to cycle)")))
+            && self.footer_matches(lines, at + 2, interrupt, true)
+    }
+
+    fn footer_matches(&self, lines: &[String], at: usize, interrupt: bool, draft: bool) -> bool {
+        let Some(footer) = lines.get(at) else {
+            return false;
+        };
+        let remaining = &lines[at + 1..];
+        if remaining.iter().any(|s| !s.is_empty()) {
+            return interrupt
+                && remaining[1..].iter().all(String::is_empty)
+                && self.wrapped_footer(at, footer, &remaining[0]);
+        }
+        if interrupt && footer.starts_with("  ⏵⏵ ") && footer.ends_with(" · esc to interrupt") {
+            return true;
+        }
+        if interrupt && self.inline_effort(at, footer) {
+            return true;
+        }
+        if draft {
+            return (self.has_spinner && footer.starts_with("  ⏵⏵ ") && footer.ends_with(" (shift+tab to cycle)"))
+                || (footer == MODE && self.mode_colors(at));
+        }
+        self.has_spinner
+            && (interrupt || (footer.strip_suffix(" · esc to interrupt…") == Some(MODE) && self.mode_colors(at)))
+    }
+
+    fn inline_effort(&self, at: usize, footer: &str) -> bool {
+        let Some(after) =
+            footer.strip_prefix("  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents")
+        else {
+            return false;
+        };
+        after.starts_with("  ")
+            && after.trim_start_matches(' ') == EFFORT
+            && str_display_width(footer) + 2 == self.width
+            && self.mode_colors(at)
+    }
+
+    fn wrapped_footer(&self, at: usize, footer: &str, second: &str) -> bool {
+        let extra = &self.rows[at + 1];
+        matches!(
+            footer,
+            "  ⏵⏵ auto mode on · esc to interrupt · ← for …"
+                | "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents"
+        ) && self.mode_colors(at)
+            && second.trim_start_matches(' ') == EFFORT
+            && str_display_width(second) + 2 == self.width
+            && extra
+                .runs
+                .iter()
+                .all(|r| r.bg == DefaultBackground && r.attributes.is_empty())
+            && all_visible_runs_match(extra, 0, second.len(), |r| r.fg == self.colors.muted)
+    }
+
+    fn mode_colors(&self, at: usize) -> bool {
+        let row = &self.rows[at];
+        let end = "  ⏵⏵ auto mode on".len();
+        row.runs
+            .iter()
+            .all(|r| r.bg == DefaultBackground && r.attributes.is_empty())
+            && all_visible_runs_match(row, 0, end, |r| r.fg == Rgb(255, 193, 7))
+            && all_visible_runs_match(row, end, row.text.len(), |r| r.fg == self.colors.muted)
     }
 
     fn spinner_matches(&self, at: usize) -> bool {

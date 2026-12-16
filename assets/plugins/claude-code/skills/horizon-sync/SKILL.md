@@ -268,7 +268,8 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   the numbered list or close it. The list scrolls separately and
   disappears when empty. Opening it leaves the draft alone.
   In **Terminal**, muted prompts above **Queued** can also supply the
-  list. For these prompts, a preview with an ellipsis can show only
+  list. A separate draft can stay in the input field while a reply
+  arrives. For these prompts, a preview with an ellipsis can show only
   the first row. Check **Terminal** for the rest of the message.
   For **Queued follow-up inputs**, look for the timer and the bold
   `shift+←` or `⇧←` before **edit last queued message** above the input

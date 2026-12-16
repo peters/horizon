@@ -2753,10 +2753,20 @@ it moves. Its symbol and first word must have a color.
 
 The control has a hook and the key hint `ctrl+enter` or `ctrl+x ctrl+s`
 with `to send now`. Require a complete input box. Check the cursor
-on the edit hint and the interrupt hint below the box.
+on the edit hint. All letters after the cursor must be dim. Spaces
+between words can be plain. Check the interrupt hint below the box.
+With a spinner, an ellipsis can follow the last letter of the interrupt
+hint on a verified mode row. An incomplete word does not qualify.
+The program can put its muted **◐ medium · /effort** control on
+the same row as the interrupt and navigation hints or on the next
+row. Check the colored mode label, the hints and the control's
+alignment two columns from the right edge. No other row can follow.
+
 A separate draft can replace the edit hint. In that case, require
-its cursor and the mode control. Without the spinner, also require
-reply text and an active interrupt hint for either field.
+its cursor and the mode control. Without the spinner, require reply
+text as well. If the interrupt hint disappears while typing, verify
+the full colored **auto mode on** label and its muted mode shortcut.
+Leave the independent working state unchanged.
 Keep the usual interpretation if the evidence is incomplete.
 
 The reader takes the pending rows in screen order, including repeated

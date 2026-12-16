@@ -303,6 +303,7 @@ fn the_colors_of_the_whole_group_must_match() {
     for frame in [&dark, &light, &indexed, &reverse, &dark_orange, &light_orange] {
         let doc = read(frame);
         assert_eq!(doc.queued_previews, ITEMS, "{frame}");
+        assert_eq!(read(&frame.replace(EDIT, &redraw_edit())), doc);
         assert_eq!(doc.blocks.len(), 2);
         assert!(format!("{:?}", doc.blocks).contains("The pier is open."));
         let draft = frame
@@ -371,5 +372,148 @@ fn the_queue_can_change_below_a_reused_history_prefix() {
         assert_eq!(full.queued_previews, ITEMS[..count]);
         assert_eq!(full.blocks.len(), 121);
         previous = Some(full);
+    }
+}
+
+fn redraw_edit() -> String {
+    EDIT.replace(' ', "\x1b[0m \x1b[2m")
+}
+
+const MODE: &str = "  ⏵⏵ auto mode on (shift+tab to cycle)";
+const MODE_COLOR: &str = "\x1b[38;2;255;193;7m";
+
+fn mode_control() -> String {
+    format!("  {MODE_COLOR}⏵⏵ auto mode on{MUTED} (shift+tab to cycle)\x1b[0m")
+}
+
+#[test]
+fn edit_hint_keeps_its_role_with_neutral_spaces_only() {
+    let repeated = ITEMS.map(|item| band(120, item, true)).join("\n\n");
+    let prompt = band(120, PROMPT, true);
+    for before in [prompt.clone(), format!("{prompt}\n\n⏺ First answer.\n\n{repeated}")] {
+        let queued = frame(120, &before, &["North bay"]);
+        let edited = queued.replace(EDIT, &redraw_edit());
+        assert_eq!(read(&edited), read(&queued));
+        assert_eq!(read(&edited).queued_previews, ["North bay"]);
+        for damaged in [
+            edited.replace("ress", "\x1b[0mress"),
+            edited.replace("up", &format!("{MUTED}up")),
+            edited.replace("queued", "edited"),
+            edited.replace("edit", "\x1b[2;7medit"),
+            edited.replace("\x1b[0m \x1b[2m", "\x1b[7m \x1b[2m"),
+            edited.replace("interrupt", "start"),
+        ] {
+            assert_eq!(read(&damaged).queued_previews, NO_PREVIEWS);
+        }
+    }
+}
+
+#[test]
+fn a_complete_interrupt_label_can_end_immediately_before_the_ellipsis() {
+    let text = frame(60, &band(60, PROMPT, true), &ITEMS[..2]);
+    let busy = format!("{}{MUTED} · esc to interrupt…\x1b[0m", mode_control());
+    let short = text.replace(BUSY, &busy);
+    let doc = read(&short);
+    assert_eq!(doc.queued_previews, ITEMS[..2]);
+    assert_eq!(doc.blocks.len(), 1);
+    assert_eq!(doc.status, read(&text).status);
+    for wrong in [
+        short.replace("interrupt…", "interrup…"),
+        short.replace("interrupt…", "interrupt… cancelled"),
+        short.replace("interrupt…", "interrupt… · ? for shortcuts"),
+        short.replace("auto mode on", "other status"),
+        short.replace(MODE_COLOR, ""),
+        short.replace(SPINNER, ""),
+    ] {
+        assert_eq!(read(&wrong).queued_previews, NO_PREVIEWS);
+    }
+}
+
+#[test]
+fn a_live_hint_may_be_followed_by_the_shortcut() {
+    let text = frame(80, &band(80, PROMPT, true), &ITEMS[..2]);
+    let busy = format!("{MODE} · esc to interrupt · ← for agents");
+    let text = text.replace(BUSY, &busy).replace("Mulling", "Flambéing");
+    assert_eq!(read(&text).queued_previews, ITEMS[..2]);
+    assert_eq!(read(&text.replace(EDIT, &redraw_edit())).queued_previews, ITEMS[..2]);
+}
+
+#[test]
+fn a_typed_draft_inside_the_box_can_replace_the_interrupt_hint_during_a_reply() {
+    let prompt = band(120, PROMPT, true);
+    let reply = format!("{prompt}\n\n{WHITE}⏺\x1b[0m There is a pier.\n\n  The pier is open.");
+    let with_draft = |head: &str, items: &[&str]| {
+        frame(120, head, items)
+            .replace(&format!("{SPINNER}\n\n"), "")
+            .replace(EDIT, DRAFT)
+            .replace(BUSY, &mode_control())
+    };
+    let text = with_draft(&reply, &ITEMS);
+    let doc = read(&text);
+    let baseline = read(&with_draft(&reply, &[]));
+    assert_eq!(doc.queued_previews, ITEMS);
+    assert_eq!(doc.blocks, baseline.blocks);
+    assert_eq!(doc.status, baseline.status);
+    for unclear in [
+        with_draft(&prompt, &ITEMS),
+        with_draft(&format!("{prompt}\n\n{WHITE}⏺\x1b[0m"), &ITEMS),
+        text.replace(DRAFT, EDIT),
+        text.replace(DRAFT, "New draft"),
+        text.replace("auto mode on", "other status"),
+        text.replace(MODE_COLOR, ""),
+        text.replace(&format!("{MUTED} (shift"), " (shift"),
+        text.replace("cycle)", "cycle) · ? for shortcuts"),
+    ] {
+        assert_eq!(read(&unclear).queued_previews, NO_PREVIEWS);
+    }
+}
+
+#[test]
+fn a_wrapped_mode_shortcut_must_be_complete_and_aligned() {
+    for (width, hint) in [
+        (48, " · esc to interrupt · ← for …"),
+        (80, " (shift+tab to cycle) · esc to interrupt · ← for agents"),
+    ] {
+        let row = format!("  {MODE_COLOR}⏵⏵ auto mode on{MUTED}{hint}\x1b[0m");
+        let text = frame(width, &band(width, PROMPT, true), &ITEMS[..2]);
+        let extra = format!("{}{MUTED}◐ medium · /effort\x1b[0m", " ".repeat(width - 20));
+        let queued = text.replace(BUSY, &format!("{row}\n{extra}"));
+        let doc = read(&queued);
+        assert_eq!(doc.queued_previews, ITEMS[..2]);
+        assert_eq!(doc.blocks.len(), 1);
+        assert_eq!(read(&queued.replace(EDIT, &redraw_edit())), doc);
+        for wrong in [
+            queued.replace("medium", "change"),
+            queued.replace("/effort", "/other"),
+            queued.replace("◐", "*"),
+            queued.replace("for ", "see "),
+            queued.replace("interrupt", "cancel"),
+            queued.replace(&extra, &format!(" {extra}")),
+            queued.replace(&extra, &extra.replace(MUTED, WHITE)),
+            queued.replace(&extra, &format!("\n{extra}")),
+            format!("{queued}\n  extra"),
+        ] {
+            assert_eq!(read(&wrong).queued_previews, NO_PREVIEWS);
+        }
+    }
+}
+
+#[test]
+fn the_mode_control_can_share_one_row_with_the_interrupt_hint_during_a_reply() {
+    for width in [120, 160] {
+        let before = format!("{}\n\n{WHITE}⏺\x1b[0m First answer.", band(width, PROMPT, true));
+        let queued = frame(width, &before, &ITEMS[..1]).replace(&format!("{SPINNER}\n\n"), "");
+        let hint = format!(
+            "{}{MUTED} · esc to interrupt · ← for agents{}◐ medium · /effort\x1b[0m",
+            mode_control(),
+            " ".repeat(width - 92)
+        );
+        let text = queued.replace(BUSY, &hint).replace(EDIT, &redraw_edit());
+        let doc = read(&text);
+        assert_eq!(doc.queued_previews, ITEMS[..1]);
+        assert_eq!(doc.blocks.len(), 2);
+        for bad in ["change", "medium extra"] {
+            assert_eq!(read(&text.replace("medium", bad)).queued_previews, NO_PREVIEWS);
+        }
     }
 }

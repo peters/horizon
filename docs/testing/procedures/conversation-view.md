@@ -761,7 +761,18 @@ that names the design.
       The conversation must have one person message and no tool call.
       Add the two paragraphs from `live_previews_do_not_take_reply_text_or_the_current_draft`.
       Check both paragraphs. Remove the spinner. Keep the interrupt hint.
-      Check the three messages in the list. Switch to **Terminal**. Check the original
+      Check the three messages in the list. Start again with one message.
+      Leave the spaces between the dim words of the edit hint plain.
+      Check the first preview, then two identical entries. Turn one word
+      plain. Expect no list. Restore the original colors. At 48 and
+      80 columns, put the muted **◐ medium · /effort** control on the
+      next row. Check the list. Move the control one space to the
+      left. The reader must keep the original messages.
+      During a reply, replace the hint with a draft and cursor. Leave
+      only the colored mode and its shortcut below the field. Check
+      that the reply, list and draft stay separate. Remove the color
+      from the mode label. The list must disappear.
+      Switch to **Terminal**. Check the original
       prompts and the **Queued** control. Return to **Conversation**.
       Check the draft. Replace the queue with the submitted messages
       and final answer. Check all three messages. The list must disappear.
