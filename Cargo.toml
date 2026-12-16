@@ -52,10 +52,10 @@ prost-build = "0.14.6"
 protox = "0.10.0"
 socket2 = "0.6.5"
 tungstenite = "0.30.0"
-browserctl-protocol = { git = "https://github.com/peters/browserctl.git", rev = "2b4bb86cbb14dc659210242e308cdc76f56bc73e" }
-browserctl-core = { git = "https://github.com/peters/browserctl.git", rev = "2b4bb86cbb14dc659210242e308cdc76f56bc73e" }
-browserctl-control = { git = "https://github.com/peters/browserctl.git", rev = "2b4bb86cbb14dc659210242e308cdc76f56bc73e" }
-browserctl-mcp = { git = "https://github.com/peters/browserctl.git", rev = "2b4bb86cbb14dc659210242e308cdc76f56bc73e" }
+browserctl-protocol = { git = "https://github.com/peters/browserctl.git", rev = "06ab10c4c7d0e6ed8b5bb35dff3a668f6ba796a0" }
+browserctl-core = { git = "https://github.com/peters/browserctl.git", rev = "06ab10c4c7d0e6ed8b5bb35dff3a668f6ba796a0" }
+browserctl-control = { git = "https://github.com/peters/browserctl.git", rev = "06ab10c4c7d0e6ed8b5bb35dff3a668f6ba796a0" }
+browserctl-mcp = { git = "https://github.com/peters/browserctl.git", rev = "06ab10c4c7d0e6ed8b5bb35dff3a668f6ba796a0" }
 appctl-vnc = { git = "https://github.com/peters/appctl.git", rev = "23c7e60" }
 castctl-airplay = { git = "https://github.com/peters/castctl.git", rev = "cbda004" }
 bytemuck = { version = "1.25.2", features = ["extern_crate_alloc", "must_cast"] }

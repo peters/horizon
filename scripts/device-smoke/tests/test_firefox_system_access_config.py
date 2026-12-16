@@ -13,7 +13,7 @@ import serve  # noqa: E402
 class FirefoxSystemAccessConfigTests(unittest.TestCase):
     def test_default_document_keeps_downloads_in_the_state_directory(self):
         document = serve.application_document('/tmp/fixture-data')
-        self.assertEqual(document['browser'], {'downloads_root': '/tmp/fixture-data/browser-downloads'})
+        self.assertEqual(document['browser'], {'downloads_root': '/tmp/fixture-data/browser-downloads', 'firefox_system_access': False})
 
     def test_flag_sets_firefox_and_the_sign_in_pages(self):
         document = serve.application_document('/tmp/fixture-data', firefox_system_access=True)
@@ -21,8 +21,8 @@ class FirefoxSystemAccessConfigTests(unittest.TestCase):
             document['browser'],
             {
                 'downloads_root': '/tmp/fixture-data/browser-downloads',
-                'backend': 'firefox',
                 'firefox_system_access': True,
+                'backend': 'firefox',
             })
         commands = [item.get('command') for item in document['workspaces'][0]['terminals']]
         self.assertIn('https://accounts.google.com/ServiceLogin?hl=en', commands)
@@ -39,8 +39,8 @@ class FirefoxSystemAccessConfigTests(unittest.TestCase):
             document['browser'],
             {
                 'downloads_root': '/tmp/fixture-data/browser-downloads',
-                'backend': 'firefox',
                 'firefox_system_access': True,
+                'backend': 'firefox',
             })
 
     def test_a_download_never_reaches_the_home_of_the_run(self):

@@ -168,7 +168,7 @@ def application_document(cwd, device_address=None, firefox_system_access=False, 
                          browser_host=None, browser_host_profile=None):
     """Disposable Horizon config. System access and a browser host stay off unless requested."""
     fixture = {
-        'version': 11, 'window': {'width': 1480, 'height': 900},
+        'version': 19, 'window': {'width': 1480, 'height': 900},
         'appearance': {'theme': 'dark'},
         'workspaces': [{'name': 'Disposable VNC debug', 'cwd': cwd,
             'terminals': [
@@ -181,7 +181,7 @@ def application_document(cwd, device_address=None, firefox_system_access=False, 
     # A panel saves its page's downloads into the Downloads folder of its home.
     # The fixture keeps them in its own state directory instead, so a run leaves
     # nothing behind in the Downloads folder of the person or of a worker.
-    browser = {'downloads_root': os.path.join(cwd, 'browser-downloads')}
+    browser = {'downloads_root': os.path.join(cwd, 'browser-downloads'), 'firefox_system_access': False}
     if device_address:
         fixture['workspaces'][0]['terminals'] = [
             {'name': 'Native device view', 'kind': 'device', 'command': device_address,

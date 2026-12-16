@@ -13,43 +13,71 @@ stay blank or expose a software renderer. The existing `browser.headless`
 setting applies to both engines at once. A Linux home can have a private
 X11 server for local browser panels without a desktop for Horizon.
 
+Sign-in pages such as Cloudflare Turnstile also reject a script-defined
+`navigator.webdriver` getter. Firefox uses that getter in its preload
+fallback when `firefox_system_access` is false or when the installed
+geckodriver cannot clear the native automation flags. Geckodriver 0.37
+or newer accepts `--allow-system-access` and clears the flags from the
+chrome context.
+
 ## Decision
 
-The host operator can set `HORIZON_FIREFOX_X11_DISPLAY` (for local Firefox)
+Two launch settings remain for an operator-supplied display. The host
+operator can set `HORIZON_FIREFOX_X11_DISPLAY` (for local Firefox)
 and/or `HORIZON_CHROMIUM_X11_DISPLAY` (for local Chromium) in the
 environment of the Linux process that owns the panels. Each value is a
 local X11 display such as `:97`. The operator supplies a private X server,
 an absolute `XAUTHORITY` path and a graphics driver. Software rendering is
-sufficient when the driver supports the page. Horizon does not start a
-display server. The display must stay available until the last panel using
-it closes.
+sufficient when the driver supports the page. Apply each setting to a copy
+of the launch configuration for its matching local engine. Pass
+`--display=:<number>` to Firefox, and pass `DISPLAY=:<number>` plus
+`--ozone-platform=x11` to the Chromium child process through
+`browserctl-core`. Leave Horizon's own `DISPLAY`, saved settings, profile
+selection, other engines and remote targets alone. This also applies to a
+duplicate, a restart and an engine switch. The UI and the browser tools use
+the same launch path. An explicit display must stay available until the
+last panel using it closes.
 
-Apply each setting to a copy of the launch configuration for its matching
-local engine. Pass `--display=:<number>` to Firefox, and pass
-`DISPLAY=:<number>` plus `--ozone-platform=x11` to the Chromium child
-process via `browserctl-core`. Also pass `--enable-unsafe-swiftshader`
-once to a Chromium launch in this mode when `browser.extra_args` does not
-already contain it. Chromium then uses hardware or Mesa GL when it is
-available, and SwiftShader software WebGL when the display has no usable
-GL driver. Leave Horizon's own `DISPLAY`, saved settings, profile
-selection, headless launches, other engines and remote targets alone.
-This also applies to a duplicate, a restart and an engine switch. The UI
-and the browser tools use the same launch path.
+Without `HORIZON_FIREFOX_X11_DISPLAY`, a local Linux Firefox launch sets
+`private_x11_display` on its `browserctl-core` launch configuration. The
+driver starts one private Xvfb server for the owning process when the first
+such panel starts. Xvfb selects a free display with `-displayfd`, listens
+only on the local socket with `-nolisten tcp`, and reads a wildcard
+`MIT-MAGIC-COOKIE-1` authority file with mode `0600` in the private runtime
+directory. `browserctl-core` passes `DISPLAY`, `XAUTHORITY`,
+`GDK_BACKEND=x11` and `MOZ_ENABLE_WAYLAND=0` only to the spawned WebDriver
+and browser process, and removes inherited Wayland and headless variables
+from that process. The parent-death watchdog stops Xvfb if the owning
+process dies. If Xvfb is unavailable, the launch keeps its configured mode
+and reports a warning. If `browser.extra_args` already contains a display,
+headless or screenshot option, Horizon does not add the automatic display.
+This makes local Firefox panels work on a Linux host without a manual
+service when `xvfb` and a Mesa driver are installed.
 
-Keep the configured automation disclosure policy and `firefox_system_access`
-setting unchanged in this mode so both Firefox and Chromium keep the same
-disclosure behavior as headless launches (minimizing common automation
-signals by default). Do not force a graphics driver or supply graphics
-information to a page. The Chromium fallback lets the engine choose
-SwiftShader only when its normal GL path is unavailable. An available
-display alone does not establish WebGL support, hardware acceleration or
-permission to use a site.
+Every local Chromium launch receives `--enable-unsafe-swiftshader` once
+when `browser.extra_args` does not already contain it, with or without an
+explicit X11 display. Headless Chromium then has software WebGL on a host
+without a GPU or display. On an X11 display it uses hardware or Mesa GL
+when available and SwiftShader when the display has no usable GL driver.
 
-Without the setting for an engine, keep the current launch behavior.
-Refuse an invalid name, a missing authority path or a conflicting launch
-option before a browser starts. Let the browser report a display
-connection failure. Do not start a second browser on another display. The
-existing rollback rule still applies if a change of engine fails.
+`BrowserConfig::default().firefox_system_access` is `true`. A settings
+store created below version 19 migrates once to `true`, because the old
+default wrote `false` in every saved browser section. An explicit `false`
+saved at version 19 or later is kept and selects the preload fallback. With
+the default, geckodriver 0.37 or newer clears the native automation flags
+and reports `common_signals_minimized`; an older geckodriver rejects the
+flag and browserctl retries without it. Mozilla documents
+`--allow-system-access` as full system access for any local client that can
+reach the driver port. Keep the configured `automation_disclosure` policy
+unchanged. Do not force a graphics driver or supply graphics information to
+a page. An available display alone does not establish WebGL support,
+hardware acceleration or permission to use a site.
+
+For an explicit display setting, refuse an invalid name, a missing authority
+path or a conflicting launch option before a browser starts. Let the browser
+report a display connection failure. Do not start a second browser on another
+display. The existing rollback rule still applies if a change of engine
+fails.
 
 See the [display trust boundary](../review/trust-boundaries/browser-display.md),
 the [Linux setup guide](../guides/linux-browser-webgl.md)
@@ -57,16 +85,24 @@ and the [Linux setup and test procedure](../testing/procedures/browser-firefox-d
 
 ## Verification
 
-- Run `cargo test -p horizon-core browser::x11_display` on Linux.
-  Only the matching local engine gets a display configuration. A local
-  Chromium launch has `--enable-unsafe-swiftshader` exactly once. Invalid
-  settings produce errors without the input value.
+- Run `cargo test -p horizon-core browser::x11_display` on Linux. Only the
+  matching local engine gets an explicit display configuration. A local
+  Firefox launch without its setting requests the automatic private display,
+  unless a conflicting launch argument is present. A local Chromium launch
+  has `--enable-unsafe-swiftshader` exactly once, with or without an X11
+  display. Invalid explicit settings produce errors without the input value.
+- Run `cargo test -p horizon-core config_migration` and
+  `cargo test -p horizon-core config::tests::firefox_system_access`. Version
+  18 stores migrate to `firefox_system_access: true`, and version 19 stores
+  keep an explicit `false`.
+- Run `cargo test -p browserctl-core --lib process::private_x11` on Linux.
+  The private Xvfb server reuses one display in the process, keeps the
+  authority file at mode `0600`, and its wildcard cookie matches the
+  Xauthority format.
 - Use [GL-01 to GL-04](../testing/procedures/browser-firefox-display.md#6-tasks).
   With a compatible driver both graphics contexts draw a triangle and
-  return the correct center and corner pixels. On a GPU-less X server,
-  Chromium draws them with the SwiftShader renderer. The panel keeps the
-  configured automation disclosure (`preload_fallback` by default, or
-  `common_signals_minimized` when `firefox_system_access` is enabled) and
-  does not expose `navigator.webdriver`. A bad display does not open a
-  Firefox panel. Chromium can still start. A restart without the setting
-  restores the previous launch behavior.
+  return the correct center and corner pixels. A local Linux Firefox panel
+  without explicit display settings starts the private display and reports
+  `common_signals_minimized` with geckodriver 0.37 or newer. On a GPU-less
+  host, headless Chromium draws them with the SwiftShader renderer. A bad
+  explicit display does not open a Firefox panel. Chromium can still start.

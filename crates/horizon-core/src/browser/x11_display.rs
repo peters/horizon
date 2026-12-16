@@ -31,8 +31,12 @@ pub(super) fn launch_config(
     match browser.backend {
         BackendKind::FirefoxBidi => {
             let Some(display) = environment(FIREFOX_DISPLAY_SETTING) else {
+                if !browser.extra_args.iter().any(|arg| conflicts_with_firefox_display(arg)) {
+                    browser.private_x11_display = true;
+                }
                 return Ok(browser);
             };
+            browser.private_x11_display = false;
             let number = parse_local_display(&display, FIREFOX_DISPLAY_SETTING)?;
             require_xauthority(&environment)?;
             if ["MOZ_HEADLESS", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
@@ -51,6 +55,8 @@ pub(super) fn launch_config(
         }
         BackendKind::ChromiumCdp => {
             let Some(display) = environment(CHROMIUM_DISPLAY_SETTING) else {
+                let index = browser.extra_args.len();
+                ensure_swiftshader(&mut browser, index);
                 return Ok(browser);
             };
             let number = parse_local_display(&display, CHROMIUM_DISPLAY_SETTING)?;
@@ -71,16 +77,23 @@ pub(super) fn launch_config(
             browser.headless = false;
             browser.x11_display = Some(format!(":{number}"));
             browser.extra_args.insert(0, "--ozone-platform=x11".to_string());
-            if !browser
-                .extra_args
-                .iter()
-                .any(|argument| argument == "--enable-unsafe-swiftshader")
-            {
-                browser.extra_args.insert(1, "--enable-unsafe-swiftshader".to_string());
-            }
+            ensure_swiftshader(&mut browser, 1);
             Ok(browser)
         }
         BackendKind::SafariWebDriver => Ok(browser),
+    }
+}
+
+fn ensure_swiftshader(browser: &mut BrowserConfig, index: usize) {
+    if !browser
+        .extra_args
+        .iter()
+        .any(|argument| argument == "--enable-unsafe-swiftshader")
+    {
+        let index = index.min(browser.extra_args.len());
+        browser
+            .extra_args
+            .insert(index, "--enable-unsafe-swiftshader".to_string());
     }
 }
 
@@ -174,14 +187,24 @@ mod tests {
         assert_eq!(launch.firefox_system_access, saved.firefox_system_access);
         assert_eq!(launch.x11_display, None);
         assert_eq!(launch_config(saved.clone(), false, firefox_host)?, launch);
-        assert_eq!(launch_config(saved.clone(), false, |_| None)?, saved);
+        let automatic = BrowserConfig {
+            private_x11_display: true,
+            ..saved.clone()
+        };
+        assert_eq!(launch_config(saved.clone(), false, |_| None)?, automatic);
         assert_eq!(launch_config(saved.clone(), true, |_| panic!())?, saved);
         for backend in [BackendKind::ChromiumCdp, BackendKind::SafariWebDriver] {
-            let other = BrowserConfig {
+            let mut other = BrowserConfig {
                 backend,
                 ..saved.clone()
             };
-            assert_eq!(launch_config(other.clone(), false, firefox_host)?, other);
+            let expected = if backend == BackendKind::ChromiumCdp {
+                other.extra_args.push("--enable-unsafe-swiftshader".to_string());
+                other.clone()
+            } else {
+                other.clone()
+            };
+            assert_eq!(launch_config(other.clone(), false, firefox_host)?, expected);
         }
         Ok(())
     }
@@ -198,14 +221,24 @@ mod tests {
         );
         assert_eq!(launch.automation_disclosure, saved.automation_disclosure);
         assert_eq!(launch_config(saved.clone(), false, chromium_host)?, launch);
-        assert_eq!(launch_config(saved.clone(), false, |_| None)?, saved);
+        let headless = BrowserConfig {
+            extra_args: vec!["--lang=en-US".into(), "--enable-unsafe-swiftshader".into()],
+            ..saved.clone()
+        };
+        assert_eq!(launch_config(saved.clone(), false, |_| None)?, headless);
         assert_eq!(launch_config(saved.clone(), true, |_| panic!())?, saved);
         for backend in [BackendKind::FirefoxBidi, BackendKind::SafariWebDriver] {
-            let other = BrowserConfig {
+            let mut other = BrowserConfig {
                 backend,
                 ..saved.clone()
             };
-            assert_eq!(launch_config(other.clone(), false, chromium_host)?, other);
+            let expected = if backend == BackendKind::FirefoxBidi {
+                other.private_x11_display = true;
+                other.clone()
+            } else {
+                other.clone()
+            };
+            assert_eq!(launch_config(other.clone(), false, chromium_host)?, expected);
         }
         Ok(())
     }
@@ -227,6 +260,34 @@ mod tests {
                 .count(),
             1
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_local_chromium_launch_gets_the_swiftshader_fallback_without_an_x11_display() -> Result<(), DisplayError> {
+        let mut config = chromium();
+        config.extra_args.push("--enable-unsafe-swiftshader".to_string());
+        let launch = launch_config(config, false, |_| None)?;
+        assert_eq!(
+            launch
+                .extra_args
+                .iter()
+                .filter(|argument| *argument == "--enable-unsafe-swiftshader")
+                .count(),
+            1
+        );
+        assert!(launch.headless);
+        assert_eq!(launch.x11_display, None);
+        Ok(())
+    }
+
+    #[test]
+    fn an_extra_argument_stops_the_automatic_firefox_private_display() -> Result<(), DisplayError> {
+        let mut config = firefox();
+        config.extra_args.push("--display=:1".to_string());
+        let launch = launch_config(config.clone(), false, |_| None)?;
+        assert!(!launch.private_x11_display);
+        assert_eq!(launch, config);
         Ok(())
     }
 
