@@ -949,6 +949,14 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-25e** Scroll up so **Jump to live** appears, then click **Jump to
   live**. Result: **Jump to live** sits in its own strip below the transcript
   with no text behind it, and clicking it returns to the bottom.
+- **CV-25f** Open a conversation with several replies of more than 50
+  numbered lines each. Start at the last reply in a panel about 480 points
+  wide. Scroll up in steps of about one third of the visible height. Read
+  the numbers where each reply starts and ends. Scroll down to the last
+  reply. Repeat at 150 % text size with a newly opened conversation.
+  Each step must leave some of the previous text in view. No number can
+  be missing on the first pass. **Jump to live** must return to the last
+  reply after a scroll up.
 - **CV-64** Start a real agent in Conversation view with
   `features.conversation_pty_width: fixed` and ask for a 400-line reply with
   code blocks and Markdown tables. While the agent streams, scroll up into the

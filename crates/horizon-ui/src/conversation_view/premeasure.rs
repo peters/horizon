@@ -134,7 +134,7 @@ impl ConversationView {
         let local_anchor = (!self.virtual_list.is_following_tail() && !self.virtual_list.has_active_pin())
             .then(|| {
                 self.virtual_list
-                    .capture_anchor_at_viewport(paint_y, viewport_height, scroll_pad_top)
+                    .premeasure_anchor(paint_y, viewport_height, scroll_pad_top)
             })
             .flatten();
 

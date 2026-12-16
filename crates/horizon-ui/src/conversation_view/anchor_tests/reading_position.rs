@@ -9,7 +9,7 @@ use crate::theme::ResolvedTheme;
 
 use super::super::tests::test_ctx;
 use super::super::{ConversationView, ConversationViewOptions};
-use super::{SteppedClock, capture_default, make_doc, make_uniform_blocks};
+use super::{SteppedClock, assert_exact_y, capture_default, find_text_y, make_doc, make_uniform_blocks, marker};
 
 const SIZE: Vec2 = Vec2::new(760.0, 420.0);
 
@@ -66,4 +66,39 @@ fn view_without_a_restored_position_opens_at_the_live_tail() {
         last = capture_default(&ctx, &mut clock, SIZE, &mut view, &doc, options);
     }
     assert!(last.output.is_at_bottom);
+}
+
+#[test]
+fn scrolling_up_keeps_the_measured_message_when_the_previous_one_grows() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    let ctx = test_ctx();
+    let mut clock = SteppedClock::new();
+    let size = Vec2::new(480.0, 260.0);
+    let options = ConversationViewOptions::default();
+    let mut view = ConversationView::new(4102);
+    let doc = make_doc(make_uniform_blocks(1, 2, 60), 1);
+    let tail = capture_default(&ctx, &mut clock, size, &mut view, &doc, options);
+    let recent = BlockId::new(2);
+    let start = view.virtual_list.slot_y_start(recent).expect("recent message");
+    view.set_scroll_offset_y(start + tail.output.scroll_pad_top + 140.0);
+    let before = capture_default(&ctx, &mut clock, size, &mut view, &doc, options);
+    let slots = view.virtual_list.slots();
+    assert!(!slots[0].measured && slots[1].measured);
+
+    // One step crosses the estimate, but keeps part of the same text in view.
+    let step = 190.0;
+    assert!(step < before.output.scroll_viewport_height);
+    view.set_scroll_offset_y(view.scroll_offset_y() - step);
+    let crossed = capture_default(&ctx, &mut clock, size, &mut view, &doc, options);
+    let measured = view.virtual_list.slot_y_start(recent).expect("recent message");
+    assert!(measured - start > before.output.scroll_viewport_height);
+    let top = view.last_layout().scroll_rect.top();
+    let y = find_text_y(&crossed.shapes, &marker(2)).expect("the next message must still be visible");
+    assert!((top..top + crossed.output.scroll_viewport_height).contains(&y));
+    assert!(!crossed.output.is_at_bottom);
+
+    view.set_scroll_offset_y(measured + tail.output.scroll_pad_top + 140.0 - step);
+    let settled = capture_default(&ctx, &mut clock, size, &mut view, &doc, options);
+    let expected = find_text_y(&settled.shapes, &marker(2)).expect("same step with known heights");
+    assert_exact_y(y, expected, "first measurement while scrolling up");
 }

@@ -1,7 +1,7 @@
 use egui::Ui;
 use horizon_conversation::BlockId;
 
-use super::{AnchorRestoreMode, ScrollAnchor, StalledScrollClamp, VirtualListState};
+use super::{AnchorRestoreMode, BlockSlot, ScrollAnchor, StalledScrollClamp, VirtualListState};
 
 /// Post-viewport scroll state reported to [`VirtualListState::finish_scroll_frame`].
 #[derive(Clone, Copy, Debug)]
@@ -103,10 +103,35 @@ impl VirtualListState {
         scroll_pad_top: f32,
     ) -> Option<ScrollAnchor> {
         let visible = self.visible_loaded_slot_range(scroll_offset_y, viewport_height, scroll_pad_top);
-        if visible.is_empty() {
-            return None;
-        }
-        let slot = self.slots.get(visible.start).copied()?;
+        let slot = self.slots[visible].first()?;
+        Some(self.anchor_for_slot(slot, scroll_offset_y, scroll_pad_top))
+    }
+
+    /// The first visible block can still have an estimated height after a large
+    /// upward step. Keep the next measured block at its screen position so the
+    /// new lines appear above it. This anchor lasts only for the measurement.
+    pub(in crate::conversation_view) fn premeasure_anchor(
+        &self,
+        scroll_offset_y: f32,
+        viewport_height: f32,
+        scroll_pad_top: f32,
+    ) -> Option<ScrollAnchor> {
+        let visible = self.visible_loaded_slot_range(scroll_offset_y, viewport_height, scroll_pad_top);
+        let slots = &self.slots[visible];
+        let first = slots.first()?;
+        // In the top padding or the unloaded history, keep the first loaded line in place.
+        let slot = if f64::from(scroll_offset_y) <= self.loaded_origin_y(scroll_pad_top) {
+            first
+        } else {
+            slots
+                .iter()
+                .find(|slot| slot.measured && slot.height > 0.0)
+                .unwrap_or(first)
+        };
+        Some(self.anchor_for_slot(slot, scroll_offset_y, scroll_pad_top))
+    }
+
+    fn anchor_for_slot(&self, slot: &BlockSlot, scroll_offset_y: f32, scroll_pad_top: f32) -> ScrollAnchor {
         let loaded_origin = self.loaded_origin_y(scroll_pad_top);
         #[allow(clippy::cast_possible_truncation)]
         let within_px = ((f64::from(scroll_offset_y) - loaded_origin) - f64::from(slot.y_start)) as f32;
@@ -115,11 +140,11 @@ impl VirtualListState {
         } else {
             0.0
         };
-        Some(ScrollAnchor {
+        ScrollAnchor {
             block_id: slot.id,
             within_px,
             within_fraction,
-        })
+        }
     }
 
     /// Block that crosses the reading line, one `scroll_pad_top` below the top
