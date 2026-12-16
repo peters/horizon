@@ -765,8 +765,7 @@ that names the design.
       Leave the spaces between the dim words of the edit hint plain.
       Check the first preview, then two identical entries. Turn one word
       plain. Expect no list. Restore the original colors. Use the
-      **auto mode on** layout for the clipped hint and draft tests
-      below. Other layouts can keep the prompts as ordinary text.
+      **auto mode on** layout for this step.
       Try each of the six palettes in `pending_messages` at 39, 60 and
       120 columns. Use the spinner at 39. At 60 and 120, use two
       reply paragraphs without a spinner. Check one, two and three
@@ -810,6 +809,28 @@ that names the design.
       Check the draft. Replace the queue with the submitted messages
       and final answer. Check all three messages. The list must disappear.
       Check that the test program received no input.
+  15. Repeat step 14 with the manual and plan rows from
+      `pending_messages::modes`. Use all six palettes.
+      Keep the manual label in the muted color without the dim style.
+      Omit its mode shortcut. At 39 columns, keep the first two
+      prompts as text if the hint ends in **interrup…**.
+      At 40 columns, check the list with **interrupt…**.
+      At 54 columns, check the full navigation hint.
+      Use the plan label color for the active palette.
+      At 58 columns, omit the mode shortcut from the interrupt row.
+      At 59 columns, include the shortcut. Check the same list.
+      Type a separate draft into the terminal. Check the cursor.
+      Check the plan label alone at 38 columns and with its shortcut
+      at 39 columns. Clear the draft.
+      Use **◐ medium · /effort**. At 72 columns in manual mode
+      and 91 in plan mode, put it on the next row.
+      Add one column. Check the control on the same row with one space
+      after **← for agents**. Keep the two columns at the right.
+      Change one label color or put the example in a code block.
+      Check that the messages stay visible as text.
+      In a reply, change the mode row between updates.
+      Check both reply paragraphs, both equal entries and the draft.
+      Check that the receiver gets no input.
 
 ### 6.3 Drawing
 

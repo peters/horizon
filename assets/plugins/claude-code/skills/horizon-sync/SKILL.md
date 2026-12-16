@@ -279,11 +279,13 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   row below the field. Check that the symbol matches the effort level,
   for example **◐ medium** or **● high**.
   A separate draft can stay in the input field during a reply.
-  When checking a draft in automatic mode, use one color for
-  the whole mode label. In the dark indexed palette the hints
-  and effort shortcut are dim.
-  At 39 columns the mode label can appear without its shortcut
-  while typing. For these prompts, a preview with an ellipsis can show only
+  Check the full mode label in one color. In the dark indexed
+  palette the hints and effort shortcut are dim. The manual
+  label has the muted color and no shortcut. During typing, the
+  plan label can appear alone at 38 columns and the automatic
+  label at 39. If the program cuts a letter from **interrupt**,
+  the pending text can stay in the conversation.
+  For these prompts, a preview with an ellipsis can show only
   the first row. Check **Terminal** for the rest of the message.
   For **Queued follow-up inputs**, look for the timer and the bold
   `shift+←` or `⇧←` before **edit last queued message** above the input

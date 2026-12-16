@@ -18,10 +18,12 @@ const EFFORT_CONTROLS: [&str; 5] = [
     "◉ xhigh · /effort",
     "◈ max · /effort",
 ];
-const SHORT_NAVIGATION: &str = "  ⏵⏵ auto mode on · esc to interrupt · ← for agents";
-const FULL_NAVIGATION: &str = "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents";
-const MODE_LABEL: &str = "  ⏵⏵ auto mode on";
-const MODE: &str = "  ⏵⏵ auto mode on (shift+tab to cycle)";
+const AUTO: &str = "  ⏵⏵ auto mode on";
+const MANUAL: &str = "  ⏸ manual mode on";
+const PLAN: &str = "  ⏸ plan mode on";
+const CYCLE: &str = " (shift+tab to cycle)";
+const INTERRUPT: &str = " · esc to interrupt";
+const NAVIGATION: &str = " · esc to interrupt · ← for agents";
 const FIELD: &str = "❯\u{a0}";
 
 // Color roles change together. In particular only the dark indexed palette
@@ -29,7 +31,8 @@ const FIELD: &str = "❯\u{a0}";
 struct Palette {
     band: TerminalColor,
     muted: TerminalColor,
-    mode: &'static [TerminalColor],
+    automatic: &'static [TerminalColor],
+    plan: &'static [TerminalColor],
     sent: TerminalColor,
     rule: TerminalColor,
     hint: CellAttributes,
@@ -38,7 +41,8 @@ struct Palette {
 const DARK: Palette = Palette {
     band: Rgb(55, 55, 55),
     muted: Rgb(153, 153, 153),
-    mode: &[Rgb(255, 193, 7), Rgb(255, 204, 0)],
+    automatic: &[Rgb(255, 193, 7), Rgb(255, 204, 0)],
+    plan: &[Rgb(72, 150, 140), Rgb(102, 153, 153)],
     sent: Rgb(255, 255, 255),
     rule: Rgb(136, 136, 136),
     hint: CellAttributes::NONE,
@@ -46,7 +50,8 @@ const DARK: Palette = Palette {
 const LIGHT: Palette = Palette {
     band: Rgb(240, 240, 240),
     muted: Rgb(102, 102, 102),
-    mode: &[Rgb(150, 108, 30)],
+    automatic: &[Rgb(150, 108, 30)],
+    plan: &[Rgb(0, 102, 102)],
     sent: Rgb(0, 0, 0),
     rule: Rgb(138, 138, 138),
     hint: CellAttributes::NONE,
@@ -56,13 +61,15 @@ const PALETTES: [Palette; 5] = [
     LIGHT,
     Palette {
         band: Rgb(220, 220, 220),
-        mode: &[Rgb(255, 153, 0)],
+        automatic: &[Rgb(255, 153, 0)],
+        plan: &[Rgb(51, 102, 102)],
         ..LIGHT
     },
     Palette {
         band: Ansi(8),
         muted: Ansi(7),
-        mode: &[Ansi(11)],
+        automatic: &[Ansi(11)],
+        plan: &[Ansi(14)],
         sent: Ansi(15),
         rule: Ansi(7),
         hint: CellAttributes::DIM,
@@ -70,7 +77,8 @@ const PALETTES: [Palette; 5] = [
     Palette {
         band: Ansi(7),
         muted: Ansi(8),
-        mode: &[Ansi(3)],
+        automatic: &[Ansi(3)],
+        plan: &[Ansi(6)],
         sent: Ansi(0),
         rule: Ansi(7),
         hint: CellAttributes::NONE,
@@ -318,73 +326,93 @@ impl Queue<'_> {
             return false;
         };
         let remaining = &lines[at + 1..];
-        if remaining.iter().any(|s| !s.is_empty()) {
-            return remaining[1..].iter().all(String::is_empty)
-                && self.navigation_matches(footer, interrupt)
-                && self.wrapped_footer(at, &remaining[0]);
+        let wrapped = remaining.iter().any(|s| !s.is_empty());
+        // The pause symbol is shared by two controls. Check the whole
+        // control even when a spinner also supplies an activity signal.
+        if !wrapped && !footer.contains('⏸') {
+            let arrows = footer.starts_with("  ⏵⏵ ");
+            if arrows && interrupt && footer.ends_with(INTERRUPT)
+                || self.has_spinner && ((!draft && interrupt) || (draft && arrows && footer.ends_with(CYCLE)))
+            {
+                return true;
+            }
         }
-        if interrupt && footer.starts_with("  ⏵⏵ ") && footer.ends_with(" · esc to interrupt") {
-            return true;
-        }
-        if interrupt && self.inline_effort(at, footer) {
-            return true;
-        }
-        if draft {
-            // At one column short of the full control and its two-column
-            // margin, the program drops the shortcut while typing.
-            let compact = footer == MODE_LABEL && self.width == str_display_width(MODE) + 1;
-            return (self.has_spinner && footer.starts_with("  ⏵⏵ ") && footer.ends_with(" (shift+tab to cycle)"))
-                || ((footer == MODE || compact) && self.mode_colors(at));
-        }
-        self.has_spinner
-            && (interrupt || (footer.strip_suffix(" · esc to interrupt…") == Some(MODE) && self.mode_colors(at)))
-    }
-
-    fn inline_effort(&self, at: usize, footer: &str) -> bool {
-        let Some(after) = footer.strip_prefix(FULL_NAVIGATION) else {
+        let Some((label, hints)) = self.mode_hints(at, footer) else {
             return false;
         };
-        after.starts_with(' ')
-            && EFFORT_CONTROLS.contains(&after.trim_start_matches(' '))
-            && str_display_width(footer) + 2 == self.width
-            && self.mode_colors(at)
-    }
-
-    fn navigation_matches(&self, footer: &str, interrupt: bool) -> bool {
-        let hints = [SHORT_NAVIGATION, FULL_NAVIGATION];
+        let shortcut = hints.strip_prefix(CYCLE);
+        let tail = shortcut.unwrap_or(hints);
+        let full = str_display_width(label) + CYCLE.len() + 2;
+        if label == MANUAL && shortcut.is_some() {
+            return false;
+        }
+        if draft && !wrapped && tail.is_empty() {
+            return match label {
+                MANUAL => true,
+                _ if shortcut.is_none() => self.width == full - 1,
+                _ => label == AUTO || self.width >= full,
+            };
+        }
+        // While the interrupt hint is present the program reserves room
+        // for its last letter and an ellipsis before it adds the shortcut.
+        if label == PLAN && shortcut.is_some() != (self.width > full + str_display_width(INTERRUPT)) {
+            return false;
+        }
         let width = str_display_width(footer) + 2;
-        let Some(prefix) = footer.strip_suffix('…') else {
-            return interrupt && width <= self.width && hints.contains(&footer);
+        if wrapped {
+            return remaining[1..].iter().all(String::is_empty)
+                && self.navigation_matches(tail, width, interrupt)
+                && str_display_width(&remaining[0]) + 2 == self.width
+                && EFFORT_CONTROLS.contains(&remaining[0].trim_start_matches(' '))
+                && self.hint_colors(&self.rows[at + 1], 0);
+        }
+        if !interrupt {
+            return self.has_spinner
+                && !draft
+                && label == AUTO
+                && shortcut.is_some()
+                && tail.strip_suffix('…') == Some(INTERRUPT);
+        }
+        if tail == INTERRUPT {
+            return width <= self.width;
+        }
+        (label == MANUAL || shortcut.is_some())
+            && width == self.width
+            && tail
+                .strip_prefix(NAVIGATION)
+                .is_some_and(|extra| extra.starts_with(' ') && EFFORT_CONTROLS.contains(&extra.trim_start_matches(' ')))
+    }
+
+    fn navigation_matches(&self, tail: &str, width: usize, interrupt: bool) -> bool {
+        let Some(prefix) = tail.strip_suffix('…') else {
+            return interrupt && width <= self.width && tail == NAVIGATION;
         };
-        // The ellipsis can touch the final letter of the interrupt label.
-        // Match only the queue here. Without a spinner, sent_before requires
-        // reply text. This hint does not set the working state.
+        // An ellipsis after the complete interrupt hint can confirm a queue
+        // during a reply. This does not set the working state.
         width == self.width
-            && prefix.contains(" · esc to interrupt")
-            && hints
-                .iter()
-                .any(|hint| hint.starts_with(prefix) && str_display_width(hint) + 2 > self.width)
+            && prefix.starts_with(INTERRUPT)
+            && NAVIGATION.starts_with(prefix)
+            && str_display_width(NAVIGATION) > str_display_width(tail)
     }
 
-    fn wrapped_footer(&self, at: usize, second: &str) -> bool {
-        let extra = &self.rows[at + 1];
-        self.mode_colors(at)
-            && EFFORT_CONTROLS.contains(&second.trim_start_matches(' '))
-            && str_display_width(second) + 2 == self.width
-            && self.hint_colors(extra, 0)
-    }
-
-    fn mode_colors(&self, at: usize) -> bool {
+    fn mode_hints<'a>(&self, at: usize, footer: &'a str) -> Option<(&'static str, &'a str)> {
         let row = &self.rows[at];
-        let Some(label) = run_at_byte(row, 2) else {
-            return false;
-        };
+        let (label, colors) = [
+            (AUTO, self.colors.automatic),
+            (PLAN, self.colors.plan),
+            (MANUAL, std::slice::from_ref(&self.colors.muted)),
+        ]
+        .into_iter()
+        .find(|(name, _)| footer.starts_with(*name))?;
+        let fg = run_at_byte(row, 2)?.fg;
         // Two themes share a band. The entire label still has one color.
-        self.colors.mode.contains(&label.fg)
-            && all_visible_runs_match(row, 0, MODE_LABEL.len(), |r| {
-                r.fg == label.fg && r.attributes.is_empty()
-            })
-            && self.hint_colors(row, MODE_LABEL.len())
+        if !colors.contains(&fg)
+            || !all_visible_runs_match(row, 0, label.len(), |r| r.fg == fg && r.attributes.is_empty())
+            || !self.hint_colors(row, label.len())
+        {
+            return None;
+        }
+        Some((label, footer.strip_prefix(label)?))
     }
 
     fn hint_colors(&self, row: &TerminalLine, start: usize) -> bool {
