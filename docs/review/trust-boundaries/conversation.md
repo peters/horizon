@@ -106,6 +106,11 @@ workstation. The receiver examines the block again.
   with its cursor can use the exact colored mode control instead.
   Only the known muted effort shortcut can occupy the next row.
   Verify its right margin and the mode and navigation hints above it.
+  A cut above this row must match a known prefix through the full
+  interrupt label. The ellipsis must end at that same margin and the
+  full hint must exceed the space. A clipped hint can confirm a queue
+  during a visible reply. It cannot change the working state.
+  Keep the fence and style checks.
   Reject a link, a partial group or a change of style inside the message.
   The same row break can occur inside a word or between words. Show the
   first row with an ellipsis.

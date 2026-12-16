@@ -12,6 +12,8 @@ use crate::reader::wrap::str_display_width;
 use TerminalColor::{Ansi, DefaultBackground, DefaultForeground, Rgb};
 
 const EFFORT: &str = "◐ medium · /effort";
+const SHORT_NAVIGATION: &str = "  ⏵⏵ auto mode on · esc to interrupt · ← for agents";
+const FULL_NAVIGATION: &str = "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents";
 const MODE: &str = "  ⏵⏵ auto mode on (shift+tab to cycle)";
 const FIELD: &str = "❯\u{a0}";
 
@@ -304,9 +306,9 @@ impl Queue<'_> {
         };
         let remaining = &lines[at + 1..];
         if remaining.iter().any(|s| !s.is_empty()) {
-            return interrupt
-                && remaining[1..].iter().all(String::is_empty)
-                && self.wrapped_footer(at, footer, &remaining[0]);
+            return remaining[1..].iter().all(String::is_empty)
+                && self.navigation_matches(footer, interrupt)
+                && self.wrapped_footer(at, &remaining[0]);
         }
         if interrupt && footer.starts_with("  ⏵⏵ ") && footer.ends_with(" · esc to interrupt") {
             return true;
@@ -323,24 +325,34 @@ impl Queue<'_> {
     }
 
     fn inline_effort(&self, at: usize, footer: &str) -> bool {
-        let Some(after) =
-            footer.strip_prefix("  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents")
-        else {
+        let Some(after) = footer.strip_prefix(FULL_NAVIGATION) else {
             return false;
         };
-        after.starts_with("  ")
+        after.starts_with(' ')
             && after.trim_start_matches(' ') == EFFORT
             && str_display_width(footer) + 2 == self.width
             && self.mode_colors(at)
     }
 
-    fn wrapped_footer(&self, at: usize, footer: &str, second: &str) -> bool {
+    fn navigation_matches(&self, footer: &str, interrupt: bool) -> bool {
+        let hints = [SHORT_NAVIGATION, FULL_NAVIGATION];
+        let width = str_display_width(footer) + 2;
+        let Some(prefix) = footer.strip_suffix('…') else {
+            return interrupt && width <= self.width && hints.contains(&footer);
+        };
+        // The ellipsis can touch the final letter of the interrupt label.
+        // Match only the queue here. Without a spinner, sent_before requires
+        // reply text. This hint does not set the working state.
+        width == self.width
+            && prefix.contains(" · esc to interrupt")
+            && hints
+                .iter()
+                .any(|hint| hint.starts_with(prefix) && str_display_width(hint) + 2 > self.width)
+    }
+
+    fn wrapped_footer(&self, at: usize, second: &str) -> bool {
         let extra = &self.rows[at + 1];
-        matches!(
-            footer,
-            "  ⏵⏵ auto mode on · esc to interrupt · ← for …"
-                | "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents"
-        ) && self.mode_colors(at)
+        self.mode_colors(at)
             && second.trim_start_matches(' ') == EFFORT
             && str_display_width(second) + 2 == self.width
             && extra

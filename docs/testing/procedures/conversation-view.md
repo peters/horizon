@@ -764,10 +764,20 @@ that names the design.
       Check the three messages in the list. Start again with one message.
       Leave the spaces between the dim words of the edit hint plain.
       Check the first preview, then two identical entries. Turn one word
-      plain. Expect no list. Restore the original colors. At 48 and
+      plain. Expect no list. Restore the original colors. At 48, 60 and
       80 columns, put the muted **◐ medium · /effort** control on the
-      next row. Check the list. Move the control one space to the
-      left. The reader must keep the original messages.
+      next row. At 60 columns, keep the spinner and end the first row
+      with **esc to interrupt…**. Leave two columns to the right of
+      each row. Check one preview and then two. Start a reply with
+      two paragraphs. Remove the spinner. Expect the same list and
+      both paragraphs. Remove the reply text and keep its marker.
+      Expect no list. At 72 columns, repeat with **← for age…**.
+      At 92 columns the effort control still needs a second row.
+      At 93 and 94 columns the controls fit on one row with one
+      and two spaces between them.
+      Move the effort control one space to the left or quote the
+      60-column example in a code block.
+      The reader must keep the original messages in each case.
       During a reply, replace the hint with a draft and cursor. Leave
       only the colored mode and its shortcut below the field. Check
       that the reply, list and draft stay separate. Remove the color

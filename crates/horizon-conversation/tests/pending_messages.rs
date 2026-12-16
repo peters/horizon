@@ -500,7 +500,7 @@ fn a_wrapped_mode_shortcut_must_be_complete_and_aligned() {
 
 #[test]
 fn the_mode_control_can_share_one_row_with_the_interrupt_hint_during_a_reply() {
-    for width in [120, 160] {
+    for width in [92, 93, 94, 96, 100, 120, 160] {
         let before = format!("{}\n\n{WHITE}⏺\x1b[0m First answer.", band(width, PROMPT, true));
         let queued = frame(width, &before, &ITEMS[..1]).replace(&format!("{SPINNER}\n\n"), "");
         let hint = format!(
@@ -510,10 +510,135 @@ fn the_mode_control_can_share_one_row_with_the_interrupt_hint_during_a_reply() {
         );
         let text = queued.replace(BUSY, &hint).replace(EDIT, &redraw_edit());
         let doc = read(&text);
+        if width == 92 {
+            assert_eq!(doc.queued_previews, NO_PREVIEWS);
+            continue;
+        }
         assert_eq!(doc.queued_previews, ITEMS[..1]);
         assert_eq!(doc.blocks.len(), 2);
+        assert_eq!(read(&text.replace("agents ", "agents")).queued_previews, NO_PREVIEWS);
         for bad in ["change", "medium extra"] {
             assert_eq!(read(&text.replace("medium", bad)).queued_previews, NO_PREVIEWS);
+        }
+    }
+}
+
+#[test]
+fn the_interrupt_ellipsis_can_share_the_footer_with_a_second_row() {
+    let extra = format!("{}{MUTED}◐ medium · /effort\x1b[0m", " ".repeat(40));
+    let mode = format!("{}{MUTED} · esc to interrupt…\x1b[0m", mode_control());
+    let mut builder = IncrementalDocumentBuilder::new(AgentKind::Claude);
+    for (count, edit) in [(1, redraw_edit()), (2, EDIT.to_owned())] {
+        let prompt = band(60, PROMPT, true);
+        let text = frame(60, &prompt, &ITEMS[..count])
+            .replace(BUSY, &mode)
+            .replace(EDIT, &edit);
+        let queued = format!("{text}\n{extra}");
+        let rows = queued.lines().chain(std::iter::repeat("")).take(42);
+        let input = TerminalLines::from_raw_lines_cols(0, 60, rows);
+        let doc = read(&queued);
+        assert_eq!(doc.queued_previews, ITEMS[..count]);
+        assert_eq!(doc, read(&text));
+        assert_eq!(builder.build(&input).queued_previews, ITEMS[..count]);
+        let stream = |above: &str, items: &[&str]| {
+            frame(60, above, items)
+                .replace(BUSY, &format!("{mode}\n{extra}"))
+                .replace(&format!("{SPINNER}\n\n"), "")
+        };
+        let marker = format!("{prompt}\n\n{WHITE}⏺\x1b[0m");
+        let answer = format!("{marker} First answer.\n\n  Next paragraph.");
+        let baseline = read(&stream(&answer, &[]));
+        let active = stream(&answer, &ITEMS[..count]);
+        for live in [active.replace(EDIT, &edit), active.replace(EDIT, DRAFT)] {
+            let doc = read(&live);
+            assert_eq!(doc.queued_previews, ITEMS[..count]);
+            assert_eq!(doc.blocks, baseline.blocks);
+            assert_eq!(doc.status, baseline.status);
+        }
+        for weak in [
+            stream(&prompt, &ITEMS[..count]),
+            stream(&marker, &ITEMS[..count]),
+            active.replace("interrupt…", "interrup…"),
+            active.replace(EDIT, "Draft"),
+            active.replace(MODE_COLOR, ""),
+            active.replace(&extra, ""),
+            active.replace(&extra, &format!(" {extra}")),
+            active.replace("Next paragraph.", "\x60\x60\x60text"),
+        ] {
+            let doc = read(&weak);
+            assert_eq!(doc.queued_previews, NO_PREVIEWS);
+            assert!(format!("{:?}", doc.blocks).contains(ITEMS[0]));
+        }
+        for wrong in [
+            format!("⏺ Example:\n\n  \x60\x60\x60text\n{queued}"),
+            format!("⏺ Example:\n\n  \x60\x60\x60text\n{queued}\n  \x60\x60\x60"),
+            queued.replace(&prompt, &format!("{prompt}\n\n{WHITE}⏺\x1b[0m \x60\x60\x60text")),
+            queued.replace(&format!("  {MODE_COLOR}"), &format!("> {MODE_COLOR}")),
+            queued.replace("interrupt…", "interrup…"),
+            queued.replace("interrupt…", "interrupt… note"),
+            queued.replace("◐", "*"),
+            queued.replace("medium", "change"),
+            queued.replace(&extra, &format!(" {extra}")),
+            queued.replace(MODE_COLOR, ""),
+            queued.replace(SPINNER, ""),
+            format!("{queued}\n  extra"),
+        ] {
+            assert_ne!(queued, wrong);
+            let doc = read(&wrong);
+            assert_eq!(doc.queued_previews, NO_PREVIEWS);
+            assert!(format!("{:?}", doc.blocks).contains(ITEMS[0]), "{wrong}");
+        }
+    }
+}
+
+#[test]
+fn the_navigation_hint_can_end_only_at_the_right_margin() {
+    for width in 38..=92 {
+        let hint = if width < 60 {
+            " · esc to interrupt · ← for agents"
+        } else {
+            " (shift+tab to cycle) · esc to interrupt · ← for agents"
+        };
+        let room = width - "  ⏵⏵ auto mode on".chars().count() - 2;
+        let clipped;
+        let control = if hint.chars().count() > room {
+            clipped = format!("{}…", hint.chars().take(room - 1).collect::<String>());
+            &clipped
+        } else {
+            hint
+        };
+        let header = format!("  {MODE_COLOR}⏵⏵ auto mode on{MUTED}{control}\x1b[0m");
+        let extra = format!("{}{MUTED}◐ medium · /effort\x1b[0m", " ".repeat(width - 20));
+        let base = frame(width, &band(width, PROMPT, true), &ITEMS[..1]);
+        let queued = base.replace(BUSY, &format!("{header}\n{extra}"));
+        let doc = read(&queued);
+        if width == 38 {
+            assert_eq!(doc.queued_previews, NO_PREVIEWS);
+            continue;
+        }
+        assert_eq!(doc.queued_previews, ITEMS[..1], "width {width}");
+        assert_eq!(doc.blocks.len(), 1);
+        assert_eq!(doc.status, read(&base).status);
+        let stream = queued.replace(&format!("{SPINNER}\n\n"), "").replace(
+            &band(width, PROMPT, true),
+            &format!("{}\n\n{WHITE}⏺\x1b[0m First answer.", band(width, PROMPT, true)),
+        );
+        let answer = read(&stream);
+        assert_eq!(answer.queued_previews, ITEMS[..1], "stream at {width}");
+        assert_eq!(answer.blocks.len(), 2);
+        for wrong in [
+            queued.replace("interrupt", "interrupX"),
+            queued.replace("auto mode", "auto task"),
+            queued.replace("⏵⏵", ">>"),
+            queued.replace(&extra, &extra.replacen(' ', "", 1)),
+        ] {
+            assert_eq!(read(&wrong).queued_previews, NO_PREVIEWS);
+        }
+        if control.ends_with('…') {
+            for bad in ["s…", "…?", ""] {
+                let wrong = queued.replace(control, &control.replace('…', bad));
+                assert_eq!(read(&wrong).queued_previews, NO_PREVIEWS);
+            }
         }
     }
 }

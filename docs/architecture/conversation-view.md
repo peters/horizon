@@ -2760,7 +2760,17 @@ hint on a verified mode row. An incomplete word does not qualify.
 The program can put its muted **◐ medium · /effort** control on
 the same row as the interrupt and navigation hints or on the next
 row. Check the colored mode label, the hints and the control's
-alignment two columns from the right edge. No other row can follow.
+alignment two columns from the right edge. On one row, require
+at least one space between the hints and the control.
+No other row can follow.
+Above a separate effort row, the first row can show the short or
+long mode label. The program can cut its navigation hint to fit.
+Accept a prefix only if the full line would overflow, the entire
+`esc to interrupt` label remains and the ellipsis ends at the same
+two-column margin. The ellipsis can touch the end of the label.
+Without a spinner, require visible reply text. The clipped label
+can confirm the queue without changing the working state.
+A quoted example stays in the reply.
 
 A separate draft can replace the edit hint. In that case, require
 its cursor and the mode control. Without the spinner, require reply
