@@ -43,7 +43,7 @@ pub struct ScrollAnchor {
     /// Absolute log-line identifier of the anchored block.
     pub block_id: BlockId,
     /// Offset from the top of `block_id` to the top of the scroll viewport,
-    /// in logical points (negative when top scroll padding is visible).
+    /// in logical points. Negative when the block starts below the top edge.
     pub within_px: f32,
     /// Clamped fraction `[0.0, 1.0]` of `block_id`'s height above the top edge
     /// of the scroll viewport, used when a layout-context change re-wraps text.

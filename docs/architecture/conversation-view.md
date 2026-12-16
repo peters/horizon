@@ -1036,6 +1036,14 @@ conversation renderer:
   change (width, zoom, font, or theme change identified solely by
   `LayoutInputs`, restored by `within_fraction`), and a viewport height change
   (composer focus growth per `CONV-51` and panel resize).
+- **First measurement during a scroll.** A step up can put the top of
+  the view inside a paragraph whose height is still an estimate. If a
+  measured block is still visible, keep its position while measuring the
+  earlier text. Otherwise the change in height can move text past the view.
+  Use the first visible block if no measured block is visible or the view
+  starts in the top padding or in the space for unloaded history. This rule
+  applies only to the local measurement. It does not change a saved position,
+  an explicit jump or the rule for following new output.
 - **Same-frame convergence.** Before the `ScrollArea` paints,
   `premeasure::converge_visible_heights_before_paint` measures any unmeasured
   or embed-changed visible and overscan blocks off-screen in bounded passes
@@ -3028,6 +3036,13 @@ appear as an answer and then as one centered divider before the new turn.
 A label at the byte limit wraps without truncation. The receiver tests
 in [Device Sync](device-sync.md#divider-on-a-mirrored-panel) check that the
 old request stays out of **Why** even if it is in the document.
+
+For `CONV-61`, run
+`cargo test -p horizon-ui scrolling_up_keeps_the_measured_message` and
+[CV-25f](../testing/procedures/conversation-view.md). The same line must
+stay in view after an upward step that crosses a message boundary.
+Run `cargo test -p horizon-ui scroll_animation_from_deep_reserve` to check
+that the first loaded line keeps its position while an older page loads.
 
 For `CONV-61` and `CONV-138`, run
 `cargo nextest run -p horizon-ui -- conversation_paging_matrix_tests::compact fitted_history_tests scroll_anchor_idle`
