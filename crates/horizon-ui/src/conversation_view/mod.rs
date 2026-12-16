@@ -98,6 +98,7 @@ use std::sync::Arc;
 
 use egui::{Rect, Ui};
 use horizon_conversation::{AssetRef, BlockId, ConversationDocument, Embed, LineRange};
+use horizon_core::ReadingTarget;
 
 use crate::theme;
 
@@ -553,7 +554,20 @@ impl ConversationView {
     /// viewport and stop following the tail (a restored reading position).
     pub fn restore_reading_position(&mut self, block_id: BlockId, fraction: f32) {
         self.virtual_list.pin_block_fraction(block_id, fraction);
-        self.paging_state.last_reading_anchor = Some(block_id);
+        self.paging_state.last_reading_anchor = Some(ReadingTarget { block_id, fraction });
+    }
+
+    /// Restore a loaded target after a local width change. Keep the top padding
+    /// when the target is the first message and the whole message was visible.
+    pub(crate) fn scroll_to_reading_target(&mut self, target: ReadingTarget) -> ScrollToBlock {
+        if target.fraction <= 0.0 {
+            return self.scroll_to_block(target.block_id, BlockAlign::Top);
+        }
+        if self.virtual_list.find_slot(target.block_id).is_none() {
+            return ScrollToBlock::NotLoaded;
+        }
+        self.virtual_list.pin_block_fraction(target.block_id, target.fraction);
+        ScrollToBlock::Scheduled
     }
 
     /// Smoothly animate to `block_id` aligned at `align` inside the viewport

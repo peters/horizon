@@ -204,6 +204,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   waits there for you.
   With focus on the messages, press **Ctrl+End** to go back to live.
   If **Jump to live** appears, you can also select it or scroll down.
+- **Reading in a local panel.** Change the panel width while you read
+  an earlier reply. If the terminal keeps the same message at that
+  position, the view keeps your relative place in it. Line breaks
+  can change. Scroll to select another place while an earlier page loads.
 - **Retained local rows.** On a local panel, **Earlier messages are no
   longer kept** can appear below the scrollback limit. Clearing scrollback
   can leave the last screen intact. Scroll up past **Screen cleared** to

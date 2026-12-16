@@ -8,7 +8,7 @@
 //! independent width or zoom fields.
 
 use horizon_conversation::BlockId;
-use horizon_core::{HistoryViewKey, ReadingPosition};
+use horizon_core::{HistoryViewKey, ReadingPosition, ReadingTarget};
 
 use super::cache::LayoutInputs;
 
@@ -140,12 +140,12 @@ pub(crate) struct RemoteRestoreState {
 
 /// Per-panel UI paging controller state owned by [`super::ConversationView`].
 #[allow(dead_code)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct ConversationPagingState {
     /// Latest `history_generation` observed from the local conversation source.
     pub(crate) last_seen_generation: u64,
-    /// Top-visible block recorded while scrolled up off the live tail.
-    pub(crate) last_reading_anchor: Option<BlockId>,
+    /// Block and fraction at the top of the local view, retained while older pages reload.
+    pub(crate) last_reading_anchor: Option<ReadingTarget>,
     /// Active bounded restore state after a coordinate-preserving width reflow.
     pub(crate) reflow_restore: Option<ReflowRestoreState>,
     /// Last `(tail_revision, history_generation, target)` where prefetch ran.

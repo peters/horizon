@@ -1331,13 +1331,17 @@ the single S3 scroll-anchor path (`CONV-69`):
   A scroll back to the live bottom releases older pages (`CONV-138`).
   If a scroll loads more than `MAX_LOADED_HISTORY_PAGES` (`16`), the view
   keeps the pages near the visible range. The view reloads the other
-  pages when the person scrolls back. After a PTY column
-  width change drops loaded pages on a local panel, `conversation_paging`
-  restores the saved reading anchor line through bounded
-  `request_page_containing` steps (at most `MAX_REFLOW_RESTORE_STEPS = 64`) and
-  `scroll_to_block` when `coordinates_preserved` is true (cancelled at once by
-  any user scroll or return to bottom), and calls `jump_to_latest()` when
-  `coordinates_preserved` is false.
+  pages when the person scrolls back.
+- **Reading after a local width change.** The top block and the fraction
+  of its height above the view form one `ReadingTarget`. When the PTY
+  changes width, the same block can have a different height. The view
+  uses the saved fraction only if the coordinates and the block ID still
+  match. Line breaks can change.
+  If the page is absent, `conversation_paging` keeps the target for at
+  most `MAX_REFLOW_RESTORE_STEPS = 64` steps of `request_page_containing`.
+  A different block at that line starts at the top. A scroll by the
+  person or a return to the bottom cancels the restore. If the coordinates
+  change, `jump_to_latest()` shows the newest messages.
 - **Away retry rule.** On an away panel, a history request that the home
   answers with `Unavailable` or `StaleEpoch`, or does not answer in 15 seconds,
   stays alive in `SyncSubscriber`. The subscriber sends it again by itself
@@ -3416,6 +3420,11 @@ In `sync_away_page_up_after_an_update_during_paint_loads_older_history`,
 a new revision arrives before the view finishes a frame. The next `PageUp`
 must continue toward older history without a restore. Use `CV-96` and
 `CV-116` for the checks in a real window.
+
+For `CONV-69`, run `conversation_paging_tests::reflow` and `CV-73`.
+Compare the first visible part of a reply before and after the
+panel changes width. Repeat with a page that must load again.
+Use the wheel during a restore and check that the new position stays.
 
 In `history_start_fits_the_top_padding_without_moving_the_reply`,
 compare the first reply with and without a history label. All three

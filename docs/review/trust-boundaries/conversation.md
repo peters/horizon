@@ -1553,7 +1553,10 @@ for the request limits.
   `(tail_revision, history_generation, target)` so top-of-history states never
   spin, and PTY width-reflow restoration is bounded by
   `MAX_REFLOW_RESTORE_STEPS` (`64`) worker steps and cancels immediately on user
-  scroll or return to live bottom.
+  scroll or return to live bottom. On a local panel, the view calculates
+  the fraction of the block above the viewport. Only the same block ID
+  in preserved coordinates can receive this fraction after a width change.
+  A nearby block cannot supply the position inside the saved message.
 - **Short page on an away panel.** An untrusted transcript can have
   many physical rows and few visible messages. When the history row
   fits, an upward scroll can request one page. Idle frames cannot start
