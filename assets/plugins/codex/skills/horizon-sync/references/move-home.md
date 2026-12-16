@@ -31,6 +31,10 @@ Get an answer to each item before you rent a machine:
   region and their cost (step 9).
 - [ ] **Exclusions.** The person agreed to the list of items that stay on the
   desktop (step 6).
+- [ ] **Remote browser providers (for example BrowserStack Automate) and app
+  tests.** Does this home need them? If yes, plan to set up the profile and
+  the credential on the new home through **Settings → Home → Secrets** and
+  **Home → Connections** right after pairing (steps 6 and 7).
 - [ ] **Away devices.** Each away device has an encrypted disk (step 12).
 - [ ] **Recovery of access.** The person named a rescue computer and chose
   where each recovery item is kept (step 13).
@@ -467,7 +471,7 @@ Do not copy these items. Each one belongs to one computer:
 | Credential stores and tool profiles: cloud CLI folders (for example `.aws`, `.azure`, `.config/gcloud`), `.ssh` private keys, `.gnupg`, key stores of the desktop session | A copied profile replaces the profile that works on the home. A scheduled job then fails with `unauthorized`. | Sign in again, or make a new credential for the home. |
 | User units and timers in `.config/systemd/user` | The jobs of the desktop start a second time on the home, or fail there. | Install only the units that must move (step 7). |
 | Container contexts and sockets: `.docker/contexts`, `currentContext` in `.docker/config.json`, a `DOCKER_HOST` line in a shell file | Docker on the home looks for the rootless socket of the desktop. | Examine `docker context ls` and `echo "$DOCKER_HOST"`. |
-| Remote browser providers and app tests | A saved `browser.remote` profile and its targets can outlive a credential or a temporary grant. | Check the profile and targets on the new home. Ask the owner to supply each missing account there. |
+| Remote browser providers and app tests | A desktop `browser.remote` profile bound to `os_keychain` cannot read a keyring on a headless home, and custom profiles do not fall back to `horizon-web-tests`. Saved targets can also outlive a temporary grant. | Never copy keyrings, write a plaintext environment file, or edit `settings.sqlite` by hand. Save `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY` (or a matching `<PREFIX>_*` pair) in **Settings → Home → Secrets** and approve them in **Home → Connections** with **Keep access after restart** (`horizon-web-tests`). |
 | Commit signing keys | The key names the desktop. | Make a new signing key and register it with the Git host. |
 
 If the person chooses to move a credential, copy that one item by name, one
@@ -513,10 +517,16 @@ Before the switch, list the web profiles and targets the person needs
 and whether app tests use the same account. Keep the inventory private
 and record only presence and scope. Check settings separately from
 keyring bindings, Horizon Secrets, launch variables and each grant's
-duration. **Until disconnected** applies to the selected home only.
-Never put those values into a recurring copy or a log. The owner can
-select the source again in **Home → Connections**. Check any other
-profile against its own binding.
+duration. **Until disconnected** applies to the selected home only. A
+custom `browser.remote` profile (for example a desktop `os_keychain`
+profile named `browserstack`) is separate from `horizon-web-tests`, with
+no implicit fallback between profiles. On a cloud home without an OS
+keyring, migrate by saving the pair in **Settings → Home → Secrets** and
+approving it in **Home → Connections** with **Keep access after restart**
+(`horizon-web-tests`), instead of copying a keyring or editing
+`settings.sqlite` by hand. Never put credential values into a recurring
+copy, chat, issue, or log. Check any other profile against its own
+binding.
 
 ## 7. Switch over
 
@@ -585,15 +595,24 @@ Prepare the switch so that the downtime is short and every agent line moves:
    grant or an SSH tunnel; never edit ACLs unasked. The home can often reach a
    tagged device when the device cannot reach the home, so a reverse tunnel
    from the home works.
-9. Update outbound allow lists with the home's static IP, and remove the
+9. **Remote browser providers (for example BrowserStack Automate) and app
+   tests.** Ask whether this home needs them. If yes, set up the profile and
+   the credential now through **Settings → Home → Secrets** and **Home →
+   Connections** (`horizon-web-tests`, **Keep access after restart**), and
+   follow [Check test accounts on the home](../SKILL.md#check-test-accounts-on-the-home)
+   (`browser_provider_usage` and, with permission, one remote `browser_create`
+   to `ready` and `browser_close`). Include the explicit **Remote browser
+   provider** and **App tests** result lines in the switch report even if the
+   person deliberately skips both products.
+10. Update outbound allow lists with the home's static IP, and remove the
    desktop's address only after the person confirms. Find the credential that
    actually has access before you change a list: a CLI can read its secret
    from the OS key store while its settings file names an older account. Some
    services keep a separate API access list for each service account. Create
    a new secret for the home instead of copying the desktop's secret.
-10. Move the desktop's scheduled jobs (database downloads, watchers) to the
+11. Move the desktop's scheduled jobs (database downloads, watchers) to the
    home, and stop them on the desktop when the person agrees.
-11. Keep the desktop as a reserve until the person says the move is done.
+12. Keep the desktop as a reserve until the person says the move is done.
 
 ## 8. Move the home to another region
 
@@ -742,9 +761,18 @@ partners, an update, the away devices and the access of the person (`REC-01`
 to `REC-32`). Do its tests after the move, after each change to the unlock or
 to the backups, and before a planned absence of the person.
 
-After a full restore, [check the test accounts](../SKILL.md#check-test-accounts-on-the-home)
-on the recovered computer. Record each missing product and the step
-to restore access before handing it back to the person.
+After a full restore, run
+[Check test accounts on the home](../SKILL.md#check-test-accounts-on-the-home)
+on the recovered computer (`browser_provider_usage` for `horizon-web-tests`,
+`test_capabilities` `{}` if App Automate is enabled, and — with permission —
+one remote `browser_create` to `ready` and `browser_close`). If the secret
+row versions or `horizon-web-tests` profile changed on restore, **Settings →
+Home → Connections** shows **Needs access**; if the home's `sync.node_id`
+changed or the grant was **Until restart**, it shows **Saved on home**,
+**Setup found**, or **No account**. In each case, the owner must approve the
+pair again in **Home → Connections** before agents can use it. Record the
+explicit **Remote browser provider** and **App tests** result lines (and each
+missing setup step) before handing the home back to the person.
 
 ## 11. Restart the home
 
@@ -932,8 +960,10 @@ The move is complete only when each item has a proof:
 - [ ] **Credentials.** Each tool on the home uses a credential of the home,
   and the signing key of the home is registered (step 6).
 - [ ] **Web and app tests.** [Check both products on the destination](../SKILL.md#check-test-accounts-on-the-home).
-  Write separate results for remote browser and app tests, even when
-  setup was deliberately skipped. Preserve unresolved session status.
+  Write separate **Remote browser provider** and **App tests** result lines
+  (*set up and verified* or *deliberately not set up*, or *access checked,
+  session untested* / *blocked* with the missing setup step). Preserve
+  unresolved session status.
 - [ ] **Jobs.** Each scheduled job runs in one place only (step 7).
 - [ ] **Sessions.** Each agent session got the message that the restart
   occurred and that it must continue (step 11).

@@ -196,8 +196,10 @@ If the latest published GitHub Release predates `horizon home` (for example
    `target/release/horizon` atomically to `~/.local/bin/horizon`.
 
 Never copy local `~/.ssh` keys, cloud credentials, `.env` files, or keyrings
-onto the VM. Install extra tools on the VM (`git`, coding agent CLIs) only when
-the person asks.
+onto the VM. For remote browser providers on the VM, set them up after pairing
+through **Settings → Home → Secrets** and **Home → Connections** (step 6).
+Install extra tools on the VM (`git`, coding agent CLIs) only when the person
+asks.
 
 ## 6. Start `horizon home`, enable linger, and prove reachability
 
@@ -259,10 +261,17 @@ Finally, give the person:
 - the one-step UI action: **Sync → Connect to a home → select `$NAME` → type the
   pairing code → Pair & Connect**.
 
-Once the person pairs, ask whether the cloud home needs a remote
-browser provider or app tests. [Check both products on that home](../SKILL.md#check-test-accounts-on-the-home).
-Include the two result lines in the handover even if the person
-deliberately skipped setup. Do not copy the desktop keyring to the VM.
+Once the person pairs, ask this checklist question: **Remote browser providers
+(for example BrowserStack Automate): does this cloud home need them? If yes,
+set up the profile and the credential now.** Ask the same for app tests.
+Follow [Check test accounts on the home](../SKILL.md#check-test-accounts-on-the-home)
+to save the pair in **Settings → Home → Secrets**, approve it in **Home →
+Connections** with **Keep access after restart** (`horizon-web-tests`), check
+`browser_provider_usage` (and, with permission, one remote `browser_create` to
+`ready` and `browser_close`), and include the explicit **Remote browser
+provider** and **App tests** result lines in the handover report even if the
+person deliberately skipped setup. Never copy the desktop keyring to the VM,
+write a plaintext environment file, or edit `settings.sqlite` by hand.
 
 ## 7. Tear down cleanly with proof
 

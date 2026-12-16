@@ -148,6 +148,16 @@ Use the tools in the [build instructions](../../../AGENTS.md). Install
 4. If the owner has separately authorized a real session, verify only the
    approved product and device on that home. Record the test and release
    independently. For a read-only check, state that the session is untested.
+5. On a restored home whose secret row versions or `sync.node_id` changed,
+   open **Settings → Home → Connections**.
+
+   Result: Changed secret row versions show **Needs access**. A changed
+   `sync.node_id` shows **Saved on home**, **Setup found** or **No account**.
+   Neither shows **Connected** until the owner approves the pair again.
+6. Run `python3 scripts/check-horizon-mcp-skills.py`.
+
+   Result: The script exits with status `0` and reports parity across the
+   Claude Code and Codex `horizon-sync` bundles.
 
 ## 7. Pass criteria
 

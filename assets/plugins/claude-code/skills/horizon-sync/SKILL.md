@@ -456,9 +456,12 @@ SSH and wants it to act as a headless Horizon Home (`horizon home`).
    the operating system. You can also
    [pair from a shell](#pair-an-away-device-from-a-shell).
 
-7. Ask whether the person needs remote web or app tests on this home.
-   [Check test accounts on the home](#check-test-accounts-on-the-home)
-   and include the result even if the person wants neither product.
+7. **Remote browser providers (for example BrowserStack Automate) and app
+   tests.** Ask whether this home needs them. If yes, set up the profile and
+   the credential now through
+   [Check test accounts on the home](#check-test-accounts-on-the-home).
+   Include the explicit result lines in the setup report even if the person
+   deliberately skips both products.
 
 ## Pair an away device from a shell
 
@@ -555,54 +558,115 @@ home. There is no agent operation to read a credential or grant access.
 
 ## Check test accounts on the home
 
-Ask whether this home needs web tests, app tests or both. A new
-project can open without either. If the person skips both products,
-record both as deliberately not set up and skip the checks below.
-The read-only check covers both products. Set up only the requested
-ones. Repeat the check on the destination after a move, restart,
-restore or change of account. Keep the original home intact.
+Ask this checklist question when a home is created, moved, or restored:
+**Remote browser providers (for example BrowserStack Automate): does this home
+need them? If yes, set up the profile and the credential now.** Ask the same
+question for app tests (App Automate). A new project can open without either.
+If the person skips both products, record both as *deliberately not set up*
+and skip the checks below. The read-only check covers both products. Set up
+only the requested ones. Repeat the check on the destination after a move,
+restart, restore, or change of account. Keep the original home intact.
 
-1. In the project on that home, call `test_capabilities` or run
+### Supported credential setup on a home without an OS keyring
+
+A headless or cloud home usually has no OS credential store (no keyring
+session). Never copy desktop keyrings onto a rented home, never write a
+plaintext environment file, and never edit `settings.sqlite` by hand. Use
+**Home → Secrets** and **Home → Connections** from a **Full access** away
+desktop on a direct connection:
+
+1. In **Settings → Home → Secrets**, save `BROWSERSTACK_USERNAME` and
+   `BROWSERSTACK_ACCESS_KEY` (or a matching `<PREFIX>_BROWSERSTACK_USERNAME`
+   and `<PREFIX>_BROWSERSTACK_ACCESS_KEY` pair). Horizon stores the values in
+   `<horizon_home>/secrets/secrets.sqlite` (mode `0600`, inside the private
+   `0700` `secrets` folder), separate from `settings.sqlite`, with no OS
+   keyring required.
+2. In **Settings → Home → Connections**, select **Connect account** (or
+   **Change access**), choose that saved home pair, pick **Websites ·
+   Automate** (and **iPhone and Android apps · App Automate** if needed), tick
+   **Keep access after restart** (**Until disconnected**), and select
+   **Allow on `<home>`**.
+3. Understand how Horizon reads and restores the grant:
+   - For **Websites · Automate**, Horizon manages the `horizon-web-tests`
+     provider profile (`adapter: browserstack`,
+     `endpoint: https://hub-cloud.browserstack.com/wd/hub`, session-store
+     bindings `horizon.web-tests.user` and `horizon.web-tests.key`). Horizon
+     loads the pair into the live home process's in-memory session store and
+     persists only non-secret reference metadata (`test-access/v1/<node>`,
+     holding the secret names and row versions) in `secrets.sqlite`, so
+     unattended startup restores the grant automatically without copying any
+     credential value into `settings.sqlite`.
+   - For **App Automate · iPhone and Android**, Horizon holds an independent
+     grant used by `test_capabilities` and `app_test`.
+   - A custom `browser.remote` profile (for example a desktop
+     `os_keychain`-bound profile named `browserstack`) is separate from
+     `horizon-web-tests`, and there is no implicit fallback between profiles.
+     When moving from a desktop that used an `os_keychain` profile, use
+     **Home → Secrets** and **Home → Connections** (`horizon-web-tests`) on
+     the headless home instead of copying a keyring.
+
+### Check provider access and test a session
+
+1. In the project on that home, call `test_capabilities` `{}` or run
    `horizon test-capabilities`. A client can also use **Test websites
-   and apps → Check access**. Verify the destination first. With
+   and apps → Check access**. Check the destination first. With
    `use_home`, move the check to the home. With an offline home, restore
    the connection first. Never substitute an account from the client.
 2. Check BrowserStack Automate for websites and App Automate for
-   installed apps separately. If a binding is missing, report
-   `credentials_not_ready` in the setup report with the actual check
-   status, such as `credentials_missing`, and the next step. A locked
-   store needs its owner to unlock it on the computer that reads it.
-   For a home without a working keyring, ask the owner to follow
-   [Choose the computer in Settings](#choose-the-computer-in-settings).
-   A Full client can approve a saved account on the destination.
-   For **Connected**, read **Until restart** or **Until disconnected**
-   on each row. **Saved on home** means a pair is available to select.
-   Neither that label nor **Setup found** confirms plan access.
-   Recheck after the grant. Never copy a keyring, export a password,
-   edit the settings database or ask for a secret in chat.
-3. For websites, call `browser_provider_usage` on the same home. Check
-   the profile, sample time, free slots and queue. A managed grant
-   uses `horizon-web-tests`. It does not repair other profiles. If a
-   target is missing, use `browser_provider_devices`. A catalog entry
-   cannot confirm capacity. A busy account needs a free slot. For an
-   unknown result, check the service and repeat only the read.
-4. **Only with separate permission for a web session**, follow
-   `horizon-browser`. Call `browser_create` with the approved remote
-   `target` and omit `backend`. Verify readiness and the actual device
-   on that panel. Close it with `browser_close` even on failure. If
-   release is uncertain, use `browser_remote_allocations` with
-   `operation: list`, then `operation: reconcile` on the matching
-   retired reference only. Never switch to a direct driver.
+   installed apps separately.
+   - **When the provider is not set up on the home:** report
+     `credentials_not_ready` with the actual check status (such as
+     `credentials_missing`) and the missing setup step (**Settings → Home →
+     Secrets** and **Settings → Home → Connections**). Do not work around it
+     with a raw WebDriver session, a plaintext environment file, or a direct
+     edit to `settings.sqlite`. Never copy a keyring, export a password, or
+     ask for a secret in chat, logs, issues, or agent-readable files.
+   - A locked OS store needs its owner to unlock it on the computer that
+     reads it. On a home without a working keyring, ask the owner to follow
+     the **Home → Secrets** and **Home → Connections** steps above and
+     [Choose the computer in Settings](#choose-the-computer-in-settings).
+   - For **Connected**, read **Until restart** or **Until disconnected**
+     on each row. **Needs access** means the saved pair changed, is missing,
+     no longer matches the remembered row versions, or the `horizon-web-tests`
+     profile was removed; check **Home → Secrets**, reload, and approve again
+     with **Change access**. If `sync.node_id` changed or the grant was
+     **Until restart**, **Home → Connections** shows **Saved on home** (when
+     a matching pair is saved), **Setup found**, or **No account**; neither
+     **Saved on home** nor **Setup found** confirms plan access. Recheck
+     after the grant.
+3. For websites, call `browser_provider_usage` with
+   `{provider: "horizon-web-tests"}` (or the configured provider profile name)
+   on the same home. Check that it answers with provider counts (profile,
+   sample time, running/allowed slots, and queue). If App Automate is also
+   enabled, check `test_capabilities` `{}` for app counts as well. A managed
+   grant uses `horizon-web-tests` and does not repair other profiles. If a
+   target is missing, use `browser_provider_devices`. A catalog entry cannot
+   confirm capacity. A busy account needs a free slot. For an unknown result,
+   check the service and repeat only the read.
+4. **Only with separate permission for a paid remote web session**, follow
+   `horizon-browser`. Call `browser_create` with the approved remote `target`
+   on `horizon-web-tests` and omit `backend`. Wait until the panel reaches
+   `ready` and inspect the actual device on that panel, then close it with
+   `browser_close` even on failure. If release is uncertain, use
+   `browser_remote_allocations` with `operation: list`, then
+   `operation: reconcile` on the matching retired reference only. Never switch
+   to a raw WebDriver session or direct driver.
 5. For apps, follow `horizon-mobile` to inspect the project build.
    An upload and a phone session need the owner's explicit approval.
    A website check never verifies a native app or gives that approval.
 
-End the report with a **Remote browser provider** line and an
-**App tests** line. Use *deliberately not set up*, *blocked* with the
-next step, *access checked, session untested*, or *set up and verified*
-with the test and confirmed release. Report a pending release separately.
-Use generic roles and product names in shared evidence. Omit addresses,
-account values, links to recordings and private project names.
+End the setup, move, or recovery report with two explicit lines:
+
+- **Remote browser provider:** *set up and verified* (naming the verified
+  remote target and confirmed `browser_close` release), *deliberately not set
+  up*, *access checked, session untested*, or *blocked* (with
+  `credentials_not_ready` / actual status and the missing setup step).
+- **App tests:** separate line with the same states.
+
+Report a pending release separately. Use generic roles and product names in
+shared evidence. Never put credentials, addresses, account values, links to
+recordings, or private project names in chat, logs, issues, or agent-readable
+files.
 
 ## Open a workspace on the home
 
@@ -1229,11 +1293,27 @@ property list. Then remove `~/.local/bin/horizon-update-agents`.
 
 ## Recovery testing
 
-After an authorized restart or restore, reconnect to the recovered home.
-[Check test accounts on the home](#check-test-accounts-on-the-home)
-before relying on any saved target. Include the two result lines with
-the other recovery evidence. A boot-only drill without a network path
-cannot verify provider access.
+After an authorized restart or full restore, reconnect to the recovered home
+and run [Check test accounts on the home](#check-test-accounts-on-the-home)
+before relying on any saved target:
+
+- Check `browser_provider_usage` with `{provider: "horizon-web-tests"}` (and
+  `test_capabilities` `{}` if App Automate is also enabled).
+- With separate permission for a paid remote session, run one `browser_create`
+  with a remote `target` on `horizon-web-tests` until it reaches `ready`, then
+  close it with `browser_close`.
+- A **Keep access after restart** (`Until disconnected`) grant restores
+  automatically at startup only when the home's `sync.node_id` and secret row
+  versions in `secrets.sqlite` match (and `horizon-web-tests` is intact for
+  websites). If the secret row versions or profile changed on restore,
+  **Settings → Home → Connections** shows **Needs access**; if `sync.node_id`
+  changed or the grant was **Until restart**, it shows **Saved on home**,
+  **Setup found**, or **No account**. In each case, the owner must approve
+  the pair again in **Home → Connections** before agents can use the
+  provider.
+- Include the **Remote browser provider** and **App tests** result lines with
+  the recovery evidence. A start drill without a network path cannot check
+  provider access.
 
 A cloud home holds the live agent sessions of the person. Test its recovery:
 do not assume it.
@@ -1365,10 +1445,15 @@ Switching homes or restarting Horizon starts a new history.
 - **Keep secrets strictly isolated.** Never print Tailscale OAuth secrets,
   one-time Tailscale auth keys, or Horizon bearer tokens. Never copy local
   `~/.ssh` private keys, `~/.aws`, `~/.config/gcloud`, `~/.azure`, `.env` files,
-  cookies, or keyrings onto a rented home. The only exception is
+  cookies, or keyrings onto a rented home. For remote browser providers on a
+  home without an OS keyring, save the pair in **Settings → Home → Secrets**
+  and approve it in **Settings → Home → Connections** instead
+  ([Check test accounts on the home](#check-test-accounts-on-the-home)); never
+  write a plaintext environment file or edit `settings.sqlite` by hand. The
+  only exception to copying credentials is
   [move-home](references/move-home.md), where the cloud home replaces the
-  desktop: copy credentials there only after the person chooses it, and agree
-  which ones to rotate.
+  desktop: copy non-keyring credentials there only after the person chooses it,
+  and agree which ones to rotate.
 - **Never touch local Tailscale state.** Only read local tailnet status with
   `tailscale status --json`; never run `tailscale up`, `down`, `login`,
   `logout`, `switch`, or `set` on the person's computer.
