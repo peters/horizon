@@ -27,13 +27,15 @@ impl VirtualListState {
     /// Pin the scroll position so that `offset_in_block` (points below the top
     /// of `block_id`) lands at the vertical center of the viewport.
     pub fn scroll_to_block_offset(&mut self, block_id: BlockId, offset_in_block: f32) -> ScrollToBlock {
+        let within_px = offset_in_block - 0.5 * self.last_viewport_height.unwrap_or(0.0);
+        self.pin_block_offset(block_id, within_px, AnchorRestoreMode::ExactPx)
+    }
+
+    fn pin_block_offset(&mut self, block_id: BlockId, within_px: f32, mode: AnchorRestoreMode) -> ScrollToBlock {
         let Some(slot) = self.find_slot(block_id) else {
             return ScrollToBlock::NotLoaded;
         };
-        let slot_h = slot.height.max(1.0);
-        let viewport_height = self.last_viewport_height.unwrap_or(0.0);
-        let within_px = offset_in_block - 0.5 * viewport_height;
-        let within_fraction = (within_px / slot_h).clamp(0.0, 1.0);
+        let within_fraction = (within_px / slot.height.max(1.0)).clamp(0.0, 1.0);
         self.scroll_anim.cancel();
         self.ignoring_stale_wheel_coast = false;
         self.follow_tail = false;
@@ -47,26 +49,39 @@ impl VirtualListState {
                 within_px,
                 within_fraction,
             },
-            mode: AnchorRestoreMode::ExactPx,
+            mode,
         });
         ScrollToBlock::Scheduled
     }
 
-    /// Opening a group at the live end is a reading action. Keep its header in place
-    /// unless it needs more room below it to show the first command.
+    /// The jump strip can reduce the viewport on the frame after the click.
     pub fn hold_opened_group(&mut self, block_id: BlockId, scroll_pad_top: f32) {
-        if !self.follow_tail {
-            return;
-        }
         let Some(y) = self.slot_y_start(block_id) else {
             return;
         };
-        let height = self.last_viewport_height.unwrap_or(0.0);
         let top = self.loaded_origin_y(scroll_pad_top) + f64::from(y);
-        if top > f64::from(self.scroll_offset_y) + 0.5 * f64::from(height) {
-            let _ = self.scroll_to_block_offset(block_id, 0.0);
-        } else {
-            self.pin_offset_via_anchor(self.scroll_offset_y, height, scroll_pad_top);
+        #[allow(clippy::cast_possible_truncation)]
+        let within_px = (f64::from(self.scroll_offset_y) - top) as f32;
+        let _ = self.pin_block_offset(block_id, within_px, AnchorRestoreMode::OpeningGroup);
+    }
+
+    pub fn opening_group_index(&self) -> Option<usize> {
+        match self.active_pin? {
+            ScrollPin::Anchor {
+                anchor,
+                mode: AnchorRestoreMode::OpeningGroup,
+            } => self.find_slot_index(anchor.block_id),
+            _ => None,
+        }
+    }
+
+    pub fn reveal_opened_group(&mut self, bottom: f32, height: f32) {
+        if let Some(ScrollPin::Anchor { anchor, mode }) = &mut self.active_pin
+            && *mode == AnchorRestoreMode::OpeningGroup
+        {
+            // Lift only as far as the first result needs, never past the header.
+            anchor.within_px = anchor.within_px.max((bottom - height).min(0.0));
+            *mode = AnchorRestoreMode::ExactPx;
         }
     }
 

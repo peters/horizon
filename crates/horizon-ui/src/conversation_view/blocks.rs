@@ -138,7 +138,7 @@ pub fn render_block(ui: &mut Ui, block: &Block, ctx: &mut BlockRenderCtx<'_, '_,
     match &block.body {
         BlockBody::Person(nodes) => render_person_block(ui, nodes, ctx),
         BlockBody::Agent(nodes) => render_agent_block(ui, nodes, ctx),
-        BlockBody::ToolRun(calls) => render_tool_run(ui, calls, ctx),
+        BlockBody::ToolRun(calls) => render_tool_run(ui, calls, ctx, None),
         BlockBody::Question(question) => render_question_card(ui, question, ctx),
         BlockBody::Divider(label) => render_divider(ui, label, ctx),
     }

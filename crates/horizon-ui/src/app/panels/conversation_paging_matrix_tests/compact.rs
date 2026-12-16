@@ -63,15 +63,24 @@ fn assert_loaded_prefix(fx: &mut AwayMirrorFixture, tail: &RemoteConversationSna
     assert!(view(fx).is_following_tail() && view(fx).last_jump_to_live_rect().is_none());
 }
 
+fn group_scroll_rect(fx: &AwayMirrorFixture) -> egui::Rect {
+    let canvas = fx.app.canvas_rect(&fx.ctx);
+    let local = view(fx).last_scroll_rect();
+    egui::Rect::from_min_max(
+        fx.app.canvas_to_screen(canvas, local.min),
+        fx.app.canvas_to_screen(canvas, local.max),
+    )
+}
+
 fn group_position(fx: &mut AwayMirrorFixture, label: &str) -> egui::Pos2 {
     let output = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
     let text = super::text_shapes(&output)
         .into_iter()
         .find(|row| row.galley.text().contains(label))
         .unwrap_or_else(|| panic!("missing {label}"));
-    let rect = egui::Rect::from_min_size(text.pos, text.galley.size());
+    let rect = text.visual_bounding_rect();
     assert!(
-        view(fx).last_scroll_rect().contains_rect(rect),
+        group_scroll_rect(fx).expand(0.5).contains_rect(rect),
         "{label} is fully visible"
     );
     rect.center()
@@ -113,16 +122,26 @@ fn load_aisles(replies: usize) -> AwayMirrorFixture {
 
 #[test]
 fn sync_away_opening_a_group_near_the_lower_edge_keeps_the_first_command_in_view() {
-    let mut fx = load_aisles(4);
-    let summary = group_position(&mut fx, "24 tool calls");
-    assert!(summary.y > view(&fx).last_scroll_rect().center().y);
-    click_group(&mut fx, summary);
-    let open = group_position(&mut fx, "24 tool calls");
-    assert!(open.y < summary.y);
-    group_position(&mut fx, "check-aisle-01");
-    group_position(&mut fx, "Aisle 01 is clear.");
-    ctrl_end(&mut fx);
-    assert_returns_to_tail(&mut fx);
+    for (height, needs_room) in [(620.0, false), (596.0, true)] {
+        let mut fx = load_aisles(4);
+        fx.app.board.panel_mut(fx.mirror_id).expect("panel").layout.size[1] = height;
+        assert_steady_zero_repaints(&fx.ctx, &mut fx.app, &mut fx.clock, "before opening");
+        let summary = group_position(&mut fx, "24 tool calls");
+        assert!(summary.y > group_scroll_rect(&fx).center().y);
+        assert!(view(&fx).is_following_tail() && view(&fx).last_jump_to_live_rect().is_none());
+        click_group(&mut fx, summary);
+        let open = group_position(&mut fx, "24 tool calls");
+        if needs_room {
+            assert!(open.y < summary.y);
+        } else {
+            assert!((open.y - summary.y).abs() <= 0.5);
+        }
+        assert!(view(&fx).last_jump_to_live_rect().is_some());
+        group_position(&mut fx, "check-aisle-01");
+        group_position(&mut fx, "Aisle 01 is clear.");
+        ctrl_end(&mut fx);
+        assert_returns_to_tail(&mut fx);
+    }
 }
 
 #[test]

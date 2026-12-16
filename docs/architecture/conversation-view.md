@@ -2541,8 +2541,15 @@ sizes a picture from its original pixel dimensions (`original_width` x
 ### 8. Tool calls stay closed
 
 The desktop shows one row per tool block, `N tool calls`. A click opens the
-list. At the live end, the view keeps the first command in sight.
-If the group is low in the panel, the view moves its header up to make room.
+list. The first command and the first line of its result must fit below
+the header when there is space. This rule also applies after you scroll.
+
+On the first layout pass after the click, measure these lines with the
+fonts and width of the open group. Use the list height after the input
+field and **Jump to live** take their space. If the text fits, keep the
+header in place. Otherwise, move it up only as far as necessary.
+Stop at the top of the list. In a shorter panel, scroll to read more.
+Use the normal scroll anchor for new output.
 The view follows the latest reply again when the list fits or you return to live.
 The status line tells what the agent does now. A setting shows each tool call as a row.
 
@@ -2984,11 +2991,14 @@ A label at the byte limit wraps without truncation. The receiver tests
 in [Device Sync](device-sync.md#divider-on-a-mirrored-panel) check that the
 old request stays out of **Why** even if it is in the document.
 
-For `CONV-138`, run
-`cargo nextest run -p horizon-ui -- conversation_paging_matrix_tests::compact fitted_history_tests`
+For `CONV-61` and `CONV-138`, run
+`cargo nextest run -p horizon-ui -- conversation_paging_matrix_tests::compact fitted_history_tests scroll_anchor_idle`
 and [CV-143](../testing/procedures/conversation-view.md). The first message
 must stay visible after the page arrives. Check the return to live with
-**Ctrl+End**, a scroll and new output.
+**Ctrl+End**, a scroll and new output. Open a group near the bottom with
+four lines in the input field. Check the first command and the first
+line of its result. Repeat after a small scroll. The header must stay
+in place when these lines fit.
 
 For `CONV-123`, run
 `cargo test -p horizon-conversation --test list_depth` and

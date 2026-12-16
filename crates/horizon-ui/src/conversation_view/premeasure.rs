@@ -385,6 +385,7 @@ impl ConversationView {
             options,
             metrics,
             embed_painter,
+            None,
         ) {
             Some((measured_h, embed_h_sum)) => (
                 self.virtual_list
@@ -395,10 +396,38 @@ impl ConversationView {
         }
     }
 
+    pub(super) fn measure_opening_group(
+        &mut self,
+        ui: &Ui,
+        width: f32,
+        doc: &ConversationDocument,
+        options: ConversationViewOptions,
+        metrics: &ConversationMetrics,
+        embed_painter: &dyn EmbedPainter,
+    ) -> Option<f32> {
+        let idx = self.virtual_list.opening_group_index()?;
+        let mut bottom = 0.0;
+        let (height, embeds) = self.measure_block_offscreen(
+            ui,
+            width.max(metrics.column_width),
+            metrics.column_width,
+            self.frame_counter,
+            idx,
+            doc,
+            options,
+            metrics,
+            embed_painter,
+            Some(&mut bottom),
+        )?;
+        self.virtual_list.record_premeasured_height(idx, height, embeds);
+        self.virtual_list.flush_offsets(metrics.block_gap);
+        Some(bottom)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn measure_block_offscreen(
         &mut self,
-        ui: &mut Ui,
+        ui: &Ui,
         full_w: f32,
         column_width: f32,
         frame: u64,
@@ -407,6 +436,7 @@ impl ConversationView {
         options: ConversationViewOptions,
         metrics: &ConversationMetrics,
         embed_painter: &dyn EmbedPainter,
+        opening: Option<&mut f32>,
     ) -> Option<(f32, f32)> {
         let block = doc.blocks.get(idx)?;
         let slot = self.virtual_list.slots().get(idx).copied()?;
@@ -448,16 +478,22 @@ impl ConversationView {
         // so pre-measuring a variable number of blocks never shifts the parent
         // `Ui`'s `next_auto_id_salt` between frames (which would break widget
         // identity and hover/click/selection hit-testing inside `ScrollArea`).
+        let builder = egui::UiBuilder::new()
+            .layer_id(ui.layer_id())
+            .style(std::sync::Arc::clone(ui.style()))
+            .max_rect(measure_rect)
+            .layout(Layout::top_down(Align::Min))
+            .invisible();
+        // Sizing mode removes vertical centering from horizontal rows. Keep
+        // their real baselines when the expanded list sets a reading position.
         let mut child_ui = Ui::new(
             ui.ctx().clone(),
             egui::Id::unique(("horizon_conv_premeasure", self.id_salt, block.id)),
-            egui::UiBuilder::new()
-                .layer_id(ui.layer_id())
-                .style(std::sync::Arc::clone(ui.style()))
-                .max_rect(measure_rect)
-                .layout(Layout::top_down(Align::Min))
-                .sizing_pass()
-                .invisible(),
+            if opening.is_some() {
+                builder
+            } else {
+                builder.sizing_pass()
+            },
         );
         // Empty clip rect ensures sizing widgets have `interact_rect = Rect::NOTHING`
         // and can never shadow real pointer hits, hover, or text selection.
@@ -480,7 +516,15 @@ impl ConversationView {
                     actions: &mut dummy_actions,
                     find: None,
                 };
-                render_block(ui, block, &mut render_ctx);
+                if let Some(bottom) = opening
+                    && let BlockBody::ToolRun(calls) = &block.body
+                {
+                    let top = ui.cursor().top();
+                    super::tool_run::render_tool_run(ui, calls, &mut render_ctx, Some(bottom));
+                    *bottom -= top;
+                } else {
+                    render_block(ui, block, &mut render_ctx);
+                }
             });
         });
 

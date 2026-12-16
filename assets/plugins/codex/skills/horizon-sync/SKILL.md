@@ -198,7 +198,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   A narrow panel can show **Scroll up** or **Loading…**.
   If the full conversation fits, the first message stays visible.
   On the desktop, select a tool count to read the first command.
-  If the list needs more space, the view waits there for you.
+  The group moves up only if it needs room for the first command
+  and the first line of its result. In a short panel, scroll to
+  read the remaining lines. If the list needs more space, the view
+  waits there for you.
   With focus on the messages, press **Ctrl+End** to go back to live.
   If **Jump to live** appears, you can also select it or scroll down.
 - **Retained local rows.** On a local panel, **Earlier messages are no
