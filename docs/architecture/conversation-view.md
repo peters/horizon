@@ -1252,17 +1252,21 @@ rule, each start opened the panel at the live tail.
   at the top of the view and the part of its height above the top of the view,
   in thousandths. It does not hold pixels: the width of the panel, the text
   size and the block ids can all be different after the restart.
-- **How the message is named.** The position holds a fingerprint of the
-  content of the message and a fingerprint of the message before it. A block
-  id is the line number of the message in the terminal log of one process, so
-  it is not the same in the next process. `ReadingPosition::resolve` reads the
-  shown messages from the newest to the oldest and takes the first message
-  with the two fingerprints. If no message has the two, it takes the newest
-  message with the content fingerprint. The same call works on each
-  `ConversationDocument`, also on one from a new stream epoch.
+- **How the message is named.** The line numbers of a terminal log can
+  change when the program starts again. The position fingerprints the
+  message and its predecessor. Two complete exchanges can also repeat.
+  Save the fingerprints immediately before and after the pair when
+  available. Skip the following block if it is the last one. A reply
+  there can grow while the mirror is disconnected, so requiring that
+  fingerprint could keep the reader waiting for unrelated older pages.
+  Zero marks an omitted neighbour, also in older saved positions. Among
+  messages with the same content, prefer a matching predecessor, then
+  the most matching outer neighbours.
+  If they still tie, use the newest copy. Identical surrounding text
+  cannot establish which occurrence the reader saw.
 - **What is saved.** The runtime state saves `reading_position` for a panel
-  only while the view is off the live tail. The saved value holds the two
-  fingerprints and the offset. It holds no message text, and Horizon saves no
+  only while the view is off the live tail. The saved value holds up to
+  four fingerprints and the offset. It holds no message text, and Horizon saves no
   draft text for this function. A scroll does not start a save: the position
   goes into the next save of the runtime state and into the save when Horizon
   closes. After a stop without that last save, the panel can open at an older
@@ -1436,9 +1440,9 @@ the single S3 scroll-anchor path (`CONV-69`):
 
   Above the live bottom, a connected mirror keeps the reading position
   (`ReadingPosition`) of the message at the top. It keeps fingerprints of
-  that message and its predecessor, and the fraction of the message above
-  the top. A page can bring the predecessor of the first loaded message
-  without changing the live tail. The mirror records the pair again when
+  that message, its predecessor and their outer neighbours, and the
+  fraction of the message above the top. An older page can supply missing
+  neighbours without changing the live tail. The mirror records them when
   the history generation changes, even if the same message stays at the
   top. While the block, live revision and history generation stay the
   same, only the offset changes. At the live bottom there is no position
@@ -1448,8 +1452,15 @@ the single S3 scroll-anchor path (`CONV-69`):
   message. Output during a disconnect can add many pages after that
   message. Thus the old distance from the end cannot bound the search.
   The view requests one older page at a time while the home reports
-  `has_more_above`. When there is no more history, requests stop. The
-  agent can still print the message later.
+  `has_more_above`. A partial match in the loaded pages can belong to
+  a newer copy. Wait for the saved neighbours while there are more pages.
+  If a disconnect stopped prefetch at the first loaded message, the
+  missing predecessor gives no evidence against a match. Keep checking
+  its known neighbours even when the last page arrives. At the start
+  of history a zero predecessor lets the first block break a tie.
+  When the home reports the start of history, try the best available
+  match again, even if the last page added no blocks. The agent can
+  still print a missing message later.
 
   The end of history applies to the line that the view asked about.
   If the live tail has moved forward since then, the empty answer
@@ -3602,6 +3613,22 @@ recorded message must return to the top without input in these cases.
   an older page at the saved message. The next page brings its predecessor.
   On the second restart a later message has the same text. The view picks
   the original by its predecessor.
+- `sync_away_view_keeps_the_older_of_two_equal_exchanges_through_two_restarts`
+  places identical questions and replies on different pages. The view
+  must stay halfway through the older reply after new output and both
+  restarts. `sync_away_view_records_neighbours_loaded_without_a_new_tail_revision`
+  checks that the next page supplies both missing neighbours without
+  resetting the offset.
+- `the_streaming_reply_after_a_saved_question_does_not_delay_restoration`
+  restores a question immediately at the same offset when its reply has
+  grown and older pages are available. Once the reply has a successor,
+  its fingerprint can distinguish repeated exchanges.
+- `the_first_loaded_block_restores_before_the_predecessor_page_arrives`
+  restores a reply while history is still available, ignoring a missing
+  predecessor but checking the known next block. At the start of history
+  a saved first message still prefers the first block.
+- `older_saved_positions_and_truncated_neighbours_still_resolve` exercises
+  old saved data and the fallback once the home has no more pages.
 - `sync_away_view_restores_the_fraction_when_the_message_is_already_at_the_top`
   puts the start of the saved message at the top during an interruption.
   The next two frames must return to the middle of that message.

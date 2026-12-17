@@ -479,13 +479,17 @@ fn interrupt_frames(fx: &mut AwayMirrorFixture) {
 fn sync_away_view_uses_a_prefetched_predecessor_after_two_restarts() {
     let mut fx = setup_away_mirrored_app();
     read_older_message(&mut fx, 1);
-    let block = snapshot(&fx).history_document.as_ref().expect("older page").blocks[0].id;
+    let first_page = snapshot(&fx).history_document.expect("first page");
+    let block = first_page.blocks[0].id;
     read_older_message(&mut fx, 1);
     let before = read_middle_of_message(&mut fx, block);
     assert_ne!(before.position.before, 0);
+    assert_eq!(before.position.offset, 500);
 
     // In the first replay the target starts a page. Its predecessor arrives one page later
-    // without changing the live tail revision.
+    // without changing the live tail revision. A match with missing context must now wait
+    // for that extra page, even when the first visible message already has the right text.
+    assert!(before.position.resolve_loaded(&first_page, true).is_none());
     let epoch = snapshot(&fx).stream_epoch;
     restart_home_on_the_same_address(&mut fx, TURNS);
     assert!(step_until(&mut fx, Duration::from_secs(10), |fx| {
@@ -496,18 +500,10 @@ fn sync_away_view_uses_a_prefetched_predecessor_after_two_restarts() {
             && reading(fx).is_some_and(|r| r.key.1 == block)
     }));
     let page = snapshot(&fx);
-    let first_page = page.history_document.as_ref().expect("first page");
-    assert_eq!(first_page.blocks[0].id, block);
-    assert!(step_until(&mut fx, Duration::from_secs(5), |fx| {
-        let snap = snapshot(fx);
-        snap.history_generation > page.history_generation
-            && snap
-                .history_document
-                .as_ref()
-                .is_some_and(|doc| doc.blocks[0].id < block && doc.revision == first_page.revision)
-    }));
-    let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+    let loaded = page.history_document.as_ref().expect("target and its predecessor");
+    assert!(loaded.blocks[0].id < block);
     let saved = reading(&fx).expect("reading after prefetch");
+    assert_eq!(saved.position, before.position);
 
     // The second replay puts the original and a later copy on the same page. Only the
     // original has the predecessor that the previous page supplied.
@@ -528,8 +524,7 @@ fn sync_away_view_uses_a_prefetched_predecessor_after_two_restarts() {
     }));
     let restored = reading(&fx).expect("restored");
     assert_eq!(restored.key.1, block);
-    assert_eq!(saved.position, before.position);
-    assert_eq!(restored.position, before.position);
+    assert_eq!(restored.position, saved.position);
 }
 
 /// The document shown during an interruption can leave the right message at the top
@@ -702,4 +697,43 @@ fn sync_away_page_up_after_an_update_during_paint_loads_older_history() {
         )),
         "PageUp must load older history after a live update"
     );
+}
+
+#[test]
+fn sync_away_view_keeps_the_older_of_two_equal_exchanges_through_two_restarts() {
+    const ORIGINAL: usize = 234;
+    const COPY: usize = 407;
+    const COUNT: usize = 570;
+    let transcript = |turns| {
+        let mut bytes = build_synthetic_claude_history("harbour", 1, COPY - 1);
+        bytes.extend(build_synthetic_claude_history("harbour", ORIGINAL, 1));
+        bytes.extend(build_synthetic_claude_history("harbour", COPY + 1, turns - COPY));
+        bytes
+    };
+
+    let mut fx = super::setup_away_with_replay(transcript(COUNT));
+    read_older_message(&mut fx, 4);
+    let block = BlockId::new(((ORIGINAL - 1) * 7 + 2) as u64);
+    let before = read_middle_of_message(&mut fx, block);
+    fx.src_term
+        .write_input(&build_synthetic_claude_history("harbour", COUNT + 1, 1));
+    wait_for_reply(&fx, COUNT + 1, Instant::now() + Duration::from_secs(8));
+    for _ in 0..5 {
+        let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+    }
+    assert_eq!(reading(&fx).map(|p| (p.key.1, p.position.offset)), Some((block, 500)));
+    for extra in [1, 2] {
+        let previous = snapshot(&fx).stream_epoch;
+        restart_with_transcript(&mut fx, transcript(COUNT + extra));
+        assert!(step_until(&mut fx, Duration::from_secs(10), |fx| {
+            let snap = snapshot(fx);
+            snap.stream_epoch != 0
+                && snap.stream_epoch != previous
+                && older_history_is_loaded(&snap)
+                && reading(fx).is_some()
+        }));
+        let restored = reading(&fx).expect("position after reconnect");
+        assert_eq!(restored.key.1, block, "restart {extra} must restore the original reply");
+        assert_eq!(restored.position, before.position);
+    }
 }

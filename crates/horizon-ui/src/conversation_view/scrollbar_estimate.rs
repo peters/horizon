@@ -124,8 +124,8 @@ pub(crate) struct RemoteReading {
 pub(crate) struct RemoteRestoreState {
     /// Message that was at the top of the view in the old epoch.
     pub(crate) position: ReadingPosition,
-    /// Document that the restore searched last: address, revision and block count.
-    pub(crate) searched: Option<(usize, u64, usize)>,
+    /// Last search inputs. Paging can end without changing the displayed blocks.
+    pub(crate) searched: Option<(usize, u64, usize, bool)>,
     /// Block of the message in the document that the restore searched last.
     pub(crate) found: Option<BlockId>,
     /// Contiguous lines that the restore searched without a match up to the live end.

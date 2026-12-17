@@ -21,16 +21,21 @@ const OFFSET_SCALE: f32 = 1000.0;
 /// Message and offset at the top of a Conversation view that does not follow
 /// the live tail.
 ///
-/// The value holds no text of the conversation: `message` and `before` are
-/// fingerprints.
+/// Only fingerprints of the message and nearby blocks are saved, never their text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ReadingPosition {
     /// Fingerprint of the message at the top of the view.
     pub message: u64,
-    /// Fingerprint of the message before it, or zero for the first message. It
-    /// selects between messages that have the same content.
+    /// Fingerprint of the predecessor, or zero at the first loaded block.
+    /// The loaded page can start after the true beginning of history.
     #[serde(default)]
     pub before: u64,
+    /// Fingerprint of the block before the pair, or zero when unavailable.
+    #[serde(default)]
+    pub earlier: u64,
+    /// Fingerprint of the next block, or zero if it is absent or still at the live end.
+    #[serde(default)]
+    pub after: u64,
     /// Part of the height of the message above the top of the view, in
     /// thousandths.
     #[serde(default)]
@@ -54,7 +59,13 @@ impl ReadingPosition {
         let index = doc.blocks.iter().position(|block| block.id == block_id)?;
         Some(Self {
             message: fingerprint(&doc.blocks[index]),
-            before: fingerprint_before(&doc.blocks, index),
+            before: fingerprint_before(&doc.blocks, index, 1),
+            earlier: fingerprint_before(&doc.blocks, index, 2),
+            // The final reply can grow while the mirror is disconnected.
+            after: match &doc.blocks[index + 1..] {
+                [next, _, ..] => fingerprint(next),
+                _ => 0,
+            },
             offset: offset_thousandths(fraction),
         })
     }
@@ -74,26 +85,50 @@ impl ReadingPosition {
 
     /// Find the message of this position in `doc`.
     ///
-    /// When more than one message has the content, the newest message whose
-    /// earlier message also agrees wins, then the newest message. Returns
-    /// `None` when no message of `doc` has the content.
+    /// Prefer the same predecessor and then the same neighbours of that
+    /// pair. If several copies still tie, use the newest one.
     #[must_use]
     pub fn resolve(&self, doc: &ConversationDocument) -> Option<ReadingTarget> {
-        let mut newest = None;
+        self.resolve_loaded(doc, false)
+    }
+
+    /// When older pages can still arrive, a partial match might be a newer
+    /// copy of the same exchange. Wait for the saved context before pinning
+    /// it. At the history start a missing neighbour no longer bars a match.
+    #[must_use]
+    pub fn resolve_loaded(&self, doc: &ConversationDocument, has_more_above: bool) -> Option<ReadingTarget> {
+        let mut best = None;
         for (index, block) in doc.blocks.iter().enumerate().rev() {
             if fingerprint(block) != self.message {
                 continue;
             }
-            if fingerprint_before(&doc.blocks, index) == self.before {
-                newest = Some(block.id);
-                break;
+            let target = ReadingTarget {
+                block_id: block.id,
+                fraction: self.fraction(),
+            };
+            // Zero can mean that the predecessor page was still in flight.
+            if self.before != 0 && fingerprint_before(&doc.blocks, index, 1) != self.before {
+                best.get_or_insert((0, target));
+                continue;
             }
-            newest.get_or_insert(block.id);
+            let earlier = self.earlier == 0 || fingerprint_before(&doc.blocks, index, 2) == self.earlier;
+            let after = self.after == 0
+                || doc
+                    .blocks
+                    .get(index + 1)
+                    .is_some_and(|next| fingerprint(next) == self.after);
+            // At the history start a real first block breaks a tie, but
+            // keep the best known neighbours if that block is different.
+            let check_first = self.before == 0 && !has_more_above && index != 0;
+            if earlier && after && !check_first {
+                return Some(target);
+            }
+            let score = 1 + u8::from(earlier) + u8::from(after);
+            if best.is_none_or(|(prior, _)| score > prior) {
+                best = Some((score, target));
+            }
         }
-        newest.map(|block_id| ReadingTarget {
-            block_id,
-            fraction: self.fraction(),
-        })
+        best.filter(|_| !has_more_above).map(|(_, target)| target)
     }
 }
 
@@ -109,9 +144,9 @@ fn offset_thousandths(fraction: f32) -> u16 {
     }
 }
 
-fn fingerprint_before(blocks: &[Block], index: usize) -> u64 {
+fn fingerprint_before(blocks: &[Block], index: usize, distance: usize) -> u64 {
     index
-        .checked_sub(1)
+        .checked_sub(distance)
         .and_then(|before| blocks.get(before))
         .map_or(0, fingerprint)
 }
