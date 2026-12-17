@@ -2799,6 +2799,13 @@ of the counter color. Ignore the four spaces before each continuation.
 Keep the same limit of three continuations. A link, a background band
 or a change of color leaves the example visible.
 
+A space with a background color can keep empty rows at the bottom of
+a tall terminal. Keep the 32-row limit for the search near the end of
+the reply. Accept extra rows below the counters and optional shortcut
+only if the original rows contain spaces or no text and have no links.
+This keeps the timer out of the reply without looking for controls in
+earlier messages.
+
 The `Queued follow-up inputs` widget already stays out of the reply.
 Read the message previews only after the reader accepts a live timer.
 Require a blank row, the full heading, one or more `  ↳ ` entries and
@@ -3089,6 +3096,12 @@ Run `cargo test -p horizon-conversation --test terminal_activity wrapped_tip`.
 Check that a line break in the colored tip keeps both answers and one
 timer in the full and incremental readers. Change only the color of
 the continuation or the counter sum. Check that the tip stays visible.
+
+Run `cargo test -p horizon-conversation --test terminal_activity counter`.
+Repeat [CV-146](../testing/procedures/conversation-view.md#62-reader-with-real-agents),
+step 7. A space with a background color on row 42 must leave the reply
+and timer unchanged. A link on a later blank row must keep the example
+visible.
 
 Run [toolbar menu section 6.4](../testing/procedures/toolbar-menu.md)
 on an isolated desktop. A held Escape closes the menu and the panel

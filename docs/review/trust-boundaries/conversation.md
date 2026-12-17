@@ -43,7 +43,10 @@ workstation. The receiver examines the block again.
   A pair of single digits must total ten. For a colored continuation,
   also require the same color across all tip text and both counters,
   a blank row before the complete timer and a blank row before the
-  prompt. The reader keeps explicit links and tool results. An exact
+  prompt. The reader checks at most 32 rows for controls. It checks
+  the original rows below the controls for any text other than spaces
+  and for links. Either keeps the example visible.
+  The reader keeps explicit links and tool results. An exact
   copy of the layout and style can still match. The counters alone
   cannot prove activity or give access to a file.
   No label authorizes a call. A count does not supply missing tool

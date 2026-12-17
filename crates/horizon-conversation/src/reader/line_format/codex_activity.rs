@@ -165,6 +165,10 @@ fn accent_color(row: &TerminalLine, start: usize, end: usize) -> Option<Terminal
         .map(|r| r.fg)
 }
 
+fn blank(row: &TerminalLine) -> bool {
+    row.text.trim_end_matches(' ').is_empty() && !row.has_links()
+}
+
 /// A redraw can stop after a dim tip or compaction detail, before the
 /// input field appears. A trimmed prompt, menu or question below the
 /// activity rules this out. Leave the timer for the normal status reader.
@@ -173,7 +177,6 @@ fn activity_before_prompt(terminal: &[TerminalLine], lines: &[String], end: usiz
     if !lines[last].starts_with("  └ ") || !is_all_dim(&terminal[last]) {
         return None;
     }
-    let blank = |row: &TerminalLine| row.text.trim_end_matches(' ').is_empty() && !row.has_links();
     let mut activity_end = end;
     if tip_start(terminal, lines, end, None) == Some(last) {
         activity_end = last;
@@ -204,14 +207,12 @@ fn activity_before_prompt(terminal: &[TerminalLine], lines: &[String], end: usiz
 /// During a redraw the prompt and the two colored counters can be all
 /// that remains of the input box. This is display evidence only.
 fn partial_status_bar(terminal: &[TerminalLine], lines: &[String], end: usize) -> Option<usize> {
-    // A redraw can leave a few blank rows below the tail. Never search
-    // through earlier answers for percentages or a placeholder.
+    // A painted space can keep many empty screen rows in the snapshot.
+    // Only search the same window for controls. Later rows can veto the match.
     let first = end.saturating_sub(3);
     let tail = lines.get(first..)?;
-    if tail.len() > MAX_ROWS {
-        return None;
-    }
-    let mut last = first + tail.iter().rposition(|line| !line.is_empty())?;
+    let mut last = first + tail.iter().take(MAX_ROWS).rposition(|line| !line.is_empty())?;
+    let padding = &terminal[last + 1..];
     if lines[last] == "  ← for agents · ? for shortcuts" {
         if terminal[last].has_links() {
             return None;
@@ -269,7 +270,7 @@ fn partial_status_bar(terminal: &[TerminalLine], lines: &[String], end: usize) -
         return None;
     }
     let tip = tip_start(terminal, lines, above, Some(counter));
-    if labeled.is_none() && tip.is_none() {
+    if (labeled.is_none() && tip.is_none()) || !padding.iter().all(blank) {
         return None;
     }
     let status_end = tip.unwrap_or(above);
