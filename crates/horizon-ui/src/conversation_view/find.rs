@@ -198,6 +198,15 @@ pub enum HorizontalReveal {
     Nearest,
 }
 
+/// A resize only needs to recover a clipped match. Explicit navigation
+/// also leaves room for context above and below the highlighted text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MatchVisibility {
+    Clipped,
+    InView,
+    WithMargin,
+}
+
 /// Per-frame find highlight state threaded through [`super::blocks::BlockRenderCtx`].
 pub struct FindPaint<'a> {
     pub query: &'a FindQuery,
@@ -220,9 +229,7 @@ pub struct FindPaint<'a> {
     /// Clip rect that the current match was painted in (for tests).
     #[cfg(test)]
     pub current_match_clip_rect: Option<Rect>,
-    /// Whether the current match rect is inside its clip rect and >= 3 em from
-    /// the top and bottom of the list viewport.
-    pub current_match_visible: bool,
+    pub current_match_visibility: MatchVisibility,
     /// Vertical offset of the current match center below the top of its block.
     pub current_match_offset_in_block: Option<f32>,
     /// Resolved occurrence index when `current` had `Occurrence::Last`.
@@ -274,7 +281,7 @@ impl<'a> FindPaint<'a> {
             current_match_rect: None,
             #[cfg(test)]
             current_match_clip_rect: None,
-            current_match_visible: false,
+            current_match_visibility: MatchVisibility::Clipped,
             current_match_offset_in_block: None,
             resolved_last_index: None,
             current_block_painted: false,
@@ -538,9 +545,14 @@ fn paint_current_match_overlay(
         pos2(find.list_viewport_rect.max.x, find.list_viewport_rect.max.y - margin_y),
     );
     let visible_y = union.min.y >= inner_vp.min.y && union.max.y <= inner_vp.max.y;
-    let visible_clip = clip.contains_rect(union);
     find.current_match_rect = Some(union);
-    find.current_match_visible = visible_y && visible_clip;
+    find.current_match_visibility = if !clip.contains_rect(union) {
+        MatchVisibility::Clipped
+    } else if visible_y {
+        MatchVisibility::WithMargin
+    } else {
+        MatchVisibility::InView
+    };
     find.current_match_offset_in_block = Some((union.center().y - find.active_block_top_y).max(0.0));
 
     #[cfg(test)]

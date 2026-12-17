@@ -12,7 +12,7 @@ use horizon_core::{ConversationFindWorker, FindCounts, FindOutcome, FindQuery, P
 use super::layout::{panel_head_band_content_x, panel_head_band_rect, panel_head_band_top};
 use crate::conversation_composer::ComposerWidgetState;
 use crate::conversation_view::find::{
-    FindGalleyCache, FindMatchTarget, FindPaint, FindScope, Occurrence, ScrollbarFindMarks,
+    FindGalleyCache, FindMatchTarget, FindPaint, FindScope, MatchVisibility, Occurrence, ScrollbarFindMarks,
 };
 #[cfg(test)]
 use crate::conversation_view::find_bar::OlderHistoryNotice;
@@ -58,6 +58,24 @@ impl SubmittedDocKey {
     }
 }
 
+/// Give the list time to locate the block, measure it and reveal the occurrence.
+struct Reveal {
+    remaining: u8,
+    after_resize: bool,
+}
+
+impl Reveal {
+    const NAVIGATION: Self = Self {
+        remaining: 3,
+        after_resize: false,
+    };
+
+    const RESIZE: Self = Self {
+        after_resize: true,
+        ..Self::NAVIGATION
+    };
+}
+
 /// Per-panel transient state for the Conversation find bar.
 ///
 /// Not saved, not synced, and dropped with the panel.
@@ -74,7 +92,8 @@ pub(crate) struct ConversationFindState {
     counts: Option<Arc<FindCounts>>,
     current: Option<FindMatchTarget>,
     painted: HashMap<BlockId, u16>,
-    reveal: Option<u8>,
+    reveal: Option<Reveal>,
+    visible_match: Option<(FindMatchTarget, egui::Vec2)>,
     galley_cache: FindGalleyCache,
     tool_badges: ToolBadgeCache,
     tool_open: FindToolOpenState,
@@ -119,6 +138,7 @@ impl Default for ConversationFindState {
             current: None,
             painted: HashMap::new(),
             reveal: None,
+            visible_match: None,
             galley_cache: FindGalleyCache::default(),
             tool_badges: ToolBadgeCache::default(),
             tool_open: FindToolOpenState::default(),
@@ -183,6 +203,7 @@ impl ConversationFindState {
     /// transient highlight state.
     pub fn close(&mut self, panel_id: PanelId, find_worker: &ConversationFindWorker) {
         self.open = false;
+        self.visible_match = None;
         self.reveal = None;
         self.focus_field_next_frame = false;
         self.select_all_on_focus = false;
@@ -776,8 +797,9 @@ pub(super) fn active_find_query(state: &ConversationFindState) -> Option<FindQue
 /// [`ConversationFindState`].
 #[derive(Clone, Debug)]
 pub(super) struct FindPaintSummary {
+    panel_size: egui::Vec2,
     current_block_painted: bool,
-    current_match_visible: bool,
+    current_match_visibility: MatchVisibility,
     current_match_offset_in_block: Option<f32>,
     resolved_last_index: Option<u16>,
     #[cfg(test)]
@@ -788,10 +810,11 @@ pub(super) struct FindPaintSummary {
 
 impl FindPaintSummary {
     #[must_use]
-    pub(super) fn from_paint(paint: &FindPaint<'_>) -> Self {
+    pub(super) fn from_paint(paint: &FindPaint<'_>, panel_size: [f32; 2]) -> Self {
         Self {
+            panel_size: panel_size.into(),
             current_block_painted: paint.current_block_painted,
-            current_match_visible: paint.current_match_visible,
+            current_match_visibility: paint.current_match_visibility,
             current_match_offset_in_block: paint.current_match_offset_in_block,
             resolved_last_index: paint.resolved_last_index,
             #[cfg(test)]
@@ -811,11 +834,12 @@ pub(super) fn finish_find_post_show(
     paint_summary: Option<FindPaintSummary>,
 ) {
     state.last_first_visible_block = conv_output.first_visible_block;
+    let previous = state.visible_match.take();
     let Some(paint) = paint_summary else {
         return;
     };
     let current_block_painted = paint.current_block_painted;
-    let current_match_visible = paint.current_match_visible;
+    let visibility = paint.current_match_visibility;
     let current_match_offset_in_block = paint.current_match_offset_in_block;
     let resolved_last_index = paint.resolved_last_index;
     #[cfg(test)]
@@ -837,17 +861,33 @@ pub(super) fn finish_find_post_show(
         return;
     }
 
-    let Some(remaining) = state.reveal else {
-        return;
-    };
     let Some(target) = state.current else {
         state.reveal = None;
         return;
     };
+    if visibility != MatchVisibility::Clipped {
+        state.visible_match = Some((target, paint.panel_size));
+    } else if previous.is_some_and(|(old, size)| old == target && size != paint.panel_size) {
+        state.reveal.get_or_insert(Reveal::RESIZE);
+    }
+
+    let Some(mut reveal) = state.reveal.take() else {
+        return;
+    };
+    // Check on every step. The reader can start a jump between locating
+    // the block and measuring it. Only explicit Find navigation overrides it.
+    if reveal.after_resize
+        && (visibility != MatchVisibility::Clipped
+            || conv_output.user_scrolled_this_frame
+            || conversation_view.is_scroll_animating())
+    {
+        return;
+    }
 
     if !current_block_painted {
         match conversation_view.scroll_to_block(target.block_id, BlockAlign::Center) {
             ScrollToBlock::Scheduled => {}
+            ScrollToBlock::NotLoaded if reveal.after_resize => return,
             ScrollToBlock::NotLoaded => {
                 // Block left the loaded window after the count; force a fresh count
                 // and pick the nearest loaded match if any.
@@ -855,11 +895,12 @@ pub(super) fn finish_find_post_show(
                 move_current_to_nearest_loaded(state, target.block_id);
             }
         }
-    } else if current_match_visible {
-        state.reveal = None;
+    } else if visibility == MatchVisibility::WithMargin {
         return;
     } else if let Some(offset_in_block) = current_match_offset_in_block {
         let _ = conversation_view.scroll_to_block_offset(target.block_id, offset_in_block);
+    } else if reveal.after_resize {
+        return;
     } else {
         // Painted count for this block is smaller than the target occurrence.
         reconcile_current_after_document_update(state);
@@ -875,10 +916,9 @@ pub(super) fn finish_find_post_show(
         ui.ctx().request_repaint();
     }
 
-    if remaining <= 1 {
-        state.reveal = None;
-    } else {
-        state.reveal = Some(remaining - 1);
+    if reveal.remaining > 1 {
+        reveal.remaining -= 1;
+        state.reveal = Some(reveal);
         ui.ctx().request_repaint();
     }
 }

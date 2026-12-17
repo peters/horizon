@@ -743,7 +743,9 @@ pub(super) fn show_conversation_body(
             },
         )
         .inner;
-    let find_summary = find_paint.as_ref().map(FindPaintSummary::from_paint);
+    let find_summary = find_paint
+        .as_ref()
+        .map(|paint| FindPaintSummary::from_paint(paint, panel.layout.size));
     conversation_find::finish_find_post_show(ui, find_state, conversation_view, &conv_output, find_summary);
 
     super::conversation_paging::drive_conversation_paging_post_show(
