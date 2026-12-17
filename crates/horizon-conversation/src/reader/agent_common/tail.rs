@@ -135,6 +135,11 @@ fn paired_composer_start(
     if footer_non_empty > 4 {
         return None;
     }
+    let lower = if kind == AgentKind::Agy {
+        agy_task_strip_top(plain_slice, lower).unwrap_or(lower)
+    } else {
+        lower
+    };
     let upper_min = lower.saturating_sub(14);
     for upper in (upper_min..lower).rev() {
         if !is_composer_rule(&plain_slice[upper], kind) {
@@ -158,6 +163,48 @@ fn paired_composer_start(
         return (ok_lead && wrapped_ok).then_some(upper);
     }
     None
+}
+
+/// Agy lists its running tasks between the composer and the footer rule:
+/// `● [18:07:26] <command> running`. Return the composer rule above the
+/// strip, so the strip is cut with the composer (CONV-143).
+fn agy_task_strip_top(plain_slice: &[String], lower: usize) -> Option<usize> {
+    for (rows, idx) in (0..lower).rev().enumerate() {
+        let plain = &plain_slice[idx];
+        if is_composer_rule(plain, AgentKind::Agy) {
+            return (rows > 0).then_some(idx);
+        }
+        if rows >= AGY_TASK_STRIP_MAX_ROWS || !is_agy_task_row(plain) {
+            return None;
+        }
+    }
+    None
+}
+
+const AGY_TASK_STRIP_MAX_ROWS: usize = 4;
+
+/// `● [HH:MM:SS] <command> <state>`. The dot blinks to `○` or is not drawn.
+fn is_agy_task_row(plain: &str) -> bool {
+    if plain.bytes().take_while(|&b| b == b' ').count() > 2 {
+        return false;
+    }
+    let row = trim_spaces(plain);
+    let rest = ["● ", "○ "]
+        .iter()
+        .find_map(|glyph| row.strip_prefix(glyph))
+        .unwrap_or(row);
+    let Some((clock, command)) = rest.strip_prefix('[').and_then(|r| r.split_once("] ")) else {
+        return false;
+    };
+    let is_clock = clock.len() == 8
+        && clock.bytes().enumerate().all(|(i, b)| {
+            if i == 2 || i == 5 {
+                b == b':'
+            } else {
+                b.is_ascii_digit()
+            }
+        });
+    is_clock && !trim_spaces(command).is_empty()
 }
 
 fn grok_boxed_composer_start(plain_slice: &[String], tail: usize) -> Option<usize> {
