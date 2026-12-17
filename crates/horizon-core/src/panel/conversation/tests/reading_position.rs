@@ -4,14 +4,18 @@ use super::super::{ReadingPosition, ReadingTarget};
 use crate::board::Board;
 use crate::panel::{PanelId, PanelKind, PanelOptions};
 
+fn paragraph(text: &str) -> Vec<Node> {
+    vec![Node::Paragraph(vec![Inline {
+        text: text.to_owned(),
+        style: InlineStyle::NONE,
+        link: None,
+    }])]
+}
+
 fn agent(id: u64, text: &str) -> Block {
     Block {
         id: BlockId::new(id),
-        body: BlockBody::Agent(vec![Node::Paragraph(vec![Inline {
-            text: text.to_owned(),
-            style: InlineStyle::NONE,
-            link: None,
-        }])]),
+        body: BlockBody::Agent(paragraph(text)),
     }
 }
 
@@ -256,4 +260,80 @@ fn view_position_replaces_itself_and_clears_at_the_live_tail() {
     panel.record_conversation_reading_position(&shown, None);
     assert_eq!(panel.conversation_reading_position(), None);
     board.shutdown_terminal_panels();
+}
+
+#[test]
+fn the_same_exchange_in_two_places_keeps_its_neighbours_when_line_numbers_change() {
+    fn question(id: u64) -> Block {
+        Block {
+            id: BlockId::new(id),
+            body: BlockBody::Person(paragraph("Read the tide.")),
+        }
+    }
+    fn exchange(first: u64) -> ConversationDocument {
+        doc(
+            vec![
+                agent(first, "Morning"),
+                question(first + 1),
+                agent(first + 2, "High water."),
+                agent(first + 3, "Evening"),
+                question(first + 4),
+                agent(first + 5, "High water."),
+                agent(first + 6, "Tomorrow"),
+            ],
+            1,
+        )
+    }
+
+    let original = exchange(120);
+    let replay = exchange(1);
+    for line in [1, 2, 4, 5] {
+        let saved = ReadingPosition::capture(&original, BlockId::new(120 + line), 0.5).expect("reply");
+        assert_eq!(
+            saved.resolve(&replay),
+            Some(ReadingTarget {
+                block_id: BlockId::new(1 + line),
+                fraction: 0.5,
+            })
+        );
+    }
+}
+
+#[test]
+fn older_saved_positions_and_truncated_neighbours_still_resolve() {
+    let repeated = vec![agent(1, "Ask"), agent(2, "Done")];
+    let mut both = vec![agent(0, "Start")];
+    both.extend(repeated.clone());
+    both.extend([agent(3, "Next"), agent(4, "Ask"), agent(5, "Done")]);
+    let history = doc(both, 1);
+    let saved = ReadingPosition::capture(&history, BlockId::new(2), 0.5).expect("first pair");
+    let old = format!("message: {}\nbefore: {}\noffset: 500", saved.message, saved.before);
+    let legacy: ReadingPosition = serde_yaml::from_str(&old).expect("position from an older build");
+    assert_eq!(legacy.resolve(&history).expect("newest pair").block_id, BlockId::new(5));
+    let cut = doc(repeated, 2);
+    assert_eq!(saved.resolve_loaded(&cut, true), None);
+    assert_eq!(saved.resolve_loaded(&cut, false), legacy.resolve(&cut));
+}
+
+#[test]
+fn either_neighbour_can_distinguish_an_otherwise_repeated_exchange() {
+    for (before, after) in [("Second", "Tide"), ("First", "Clouds")] {
+        let history = doc(
+            vec![
+                agent(0, "First"),
+                agent(1, "Ask"),
+                agent(2, "Done"),
+                agent(3, "Tide"),
+                agent(4, before),
+                agent(5, "Ask"),
+                agent(6, "Done"),
+                agent(7, after),
+            ],
+            1,
+        );
+        let position = ReadingPosition::capture(&history, BlockId::new(2), 0.5).expect("earlier reply");
+        let tail = doc(history.blocks[4..].to_vec(), 2);
+        assert!(position.resolve_loaded(&tail, true).is_none());
+        assert_eq!(position.resolve(&history).expect("match").block_id, BlockId::new(2));
+    }
 }

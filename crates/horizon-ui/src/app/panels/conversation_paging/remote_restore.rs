@@ -95,6 +95,7 @@ pub(super) fn drive(
         std::ptr::from_ref(render_doc).addr(),
         render_doc.revision,
         render_doc.blocks.len(),
+        snap.has_more_above,
     ));
     let new_document = restore.searched != searched;
     if new_document {
@@ -102,7 +103,10 @@ pub(super) fn drive(
         // the first miss or when a previously matched message leaves the live tail.
         let reset_on_miss = restore.new_epoch && (restore.searched.is_none() || restore.found.is_some());
         restore.searched = searched;
-        restore.found = restore.position.resolve(render_doc).map(|target| target.block_id);
+        restore.found = restore
+            .position
+            .resolve_loaded(render_doc, snap.has_more_above)
+            .map(|target| target.block_id);
         // A match in the live tail can slide into a gap before a page keeps it.
         // Only a search without a match rules out those lines for a later frame.
         restore.searched_lines = if restore.found.is_some() {
@@ -289,6 +293,31 @@ mod tests {
     use horizon_core::sync::RemoteConversationState;
 
     use super::*;
+
+    #[test]
+    fn sync_away_view_records_neighbours_loaded_without_a_new_tail_revision() {
+        let block = |line| Block {
+            id: BlockId::new(line),
+            body: BlockBody::Divider(format!("Section {line}")),
+        };
+        let mut doc = ConversationDocument::from_parts(true, vec![block(3), block(4)], None, 7, vec![]);
+        let mut snap = RemoteConversationState::new().snapshot();
+        let output = ConversationViewOutput {
+            first_visible_block: Some(BlockId::new(3)),
+            first_visible_fraction: 0.5,
+            ..Default::default()
+        };
+        let first = record(None, &doc, &snap, &output).expect("at the page boundary");
+        assert_eq!((first.position.before, first.position.earlier), (0, 0));
+        doc.blocks.splice(0..0, [block(1), block(2)]);
+        snap.history_generation += 1;
+        let next = record(Some(first), &doc, &snap, &output).expect("after prefetch");
+        assert_ne!(next.position.before, 0);
+        assert_ne!(next.position.earlier, 0);
+        assert_eq!(next.position.after, first.position.after);
+        assert_eq!(next.position.offset, 500);
+        assert_eq!(next.position.message, first.position.message);
+    }
 
     #[test]
     fn sync_away_view_only_restores_a_missing_older_page_after_a_fresh_full() {

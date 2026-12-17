@@ -3094,6 +3094,11 @@ board for the run before and the run after.
   `sync_away_view_uses_a_prefetched_predecessor_after_two_restarts`
   repeats a message after a different predecessor and checks that the
   original returns to the top on the second restart.
+  Also run `cargo nextest run -p horizon-ui -- sync_away_view_keeps_the_older_of_two_equal_exchanges_through_two_restarts`.
+  In 570 turns, turn 407 repeats both the question and reply of turn 234.
+  Leave the older reply halfway above the viewport. After new output
+  and each of two restarts, expect the same half of turn 234 and the
+  following turn 235. The newer copy followed by turn 408 is a failure.
   Run `cargo nextest run -p horizon-ui -- sync_away_view_restores_the_fraction_when_the_message_is_already_at_the_top`.
   This test saves a position halfway through a message.
   An interruption puts the start of that message at the top.
