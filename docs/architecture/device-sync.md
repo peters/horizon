@@ -1677,6 +1677,51 @@ The save and the window both keep the fields that the earlier write changed.
 An explicit later change to the same field takes precedence. The local editor
 opens after the window applies the reply, so it uses the new name list.
 
+### 22. Why and plan of an agent panel (`SYNC-169`)
+
+The why strip of the home desktop shows why an agent session runs and its
+plan. An away device that lists agent panels needs the same facts, but it
+does not open the conversation stream of each panel. So the home sends a short
+form of the same value in the catalog.
+
+**Decision.** `PanelSummary` carries an optional `AgentWhy` in field `39`:
+
+- `newest_ask` is the newest ask of the person that is not a short answer to a
+  question of the agent. `first_ask` is the oldest ask that the document holds.
+  It is empty when it is the same as `newest_ask`. `ask_count` is the number of
+  asks, at most `9`.
+- `lane` is the newest lane plan that the agent wrote (`[lane <slug>] <state>`).
+  It has the slug, the state, the title, the plan steps with their marks and
+  notes, and the `next` and `waits` text. `stale` is true when the person wrote
+  after the newest lane line. An away device then shows only the step marks,
+  the same as the why strip.
+
+The home makes the value from the `WhySummary` of the conversation document.
+It uses the same derivation as the why strip, so the two cannot disagree. A
+conversation document exists only when a view or the attention reader asked
+for it. So at most once each second, before a catalog plan, the home asks the
+conversation worker for the documents of the visible agent panels. It starts
+at most `2` parses in one pass and at most `1` parse for each panel in `10`
+seconds. It starts a parse
+only when the terminal changed after the last document. The parse runs on the
+conversation worker, never on the UI thread. The home keeps the converted
+value of each panel and converts again only when the worker gives a new
+summary. The catalog fingerprint includes a hash of the value, so an
+unchanged why causes no republish.
+
+The publisher and protocol validation sanitize the value with
+`sanitize_agent_why`. See
+[the protocol boundary](../review/trust-boundaries/sync-protocol.md#agent-why-and-plan)
+for the limits. The text is not new to the away device: the conversation
+stream already sends the full asks, and `brief_goal` sends the first ask.
+
+**Limits.** An older home sends no field `39`. An older away device ignores it.
+The desktop away view does not show the value. A home that publishes a
+catalog keeps the conversation document of each visible agent panel in memory.
+A lane line is agent text, so its state and plan can be wrong. A panel whose
+document needs more than `10` seconds to change again shows an older why until
+the next parse.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -1828,6 +1873,23 @@ Run `cargo nextest run -p horizon-core -- sync_history_` and
 message above the new tail even if the answer for the previous tail arrived
 late. A reply that names a different line from the request changes neither
 the document nor the pending request.
+
+### Why and plan of an agent panel (`SYNC-169`)
+
+Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- agent_why`
+and [WHY-01 and WHY-02](../testing/procedures/sync-agent-why.md).
+
+- Normal case:
+  `the_catalog_of_a_home_carries_the_why_and_plan_of_an_agent_panel` starts a
+  synthetic agent with one ask and one lane line. The catalog carries the ask,
+  the lane state and the step marks, and a second plan with no change makes no
+  catalog. `hub_relays_panel_summary_agent_why` shows that the hub relays the
+  value unchanged.
+- Failure and boundary cases: the `sanitize_agent_why` tests drop a lane with
+  an invalid slug or an unknown state, map an unknown mark to no mark, cut long
+  text, and remove notes and then the last steps above `4096` bytes.
+  `panel_summary_agent_why_roundtrips_sanitized_and_old_peer_ignores_field_39`
+  shows that an older peer decodes the summary without the field.
 
 ### Mandatory verification for changes
 

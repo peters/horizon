@@ -26,8 +26,9 @@ use horizon_sync_protocol::{
     WorkspaceSummary, clamp_machine_timestamp_ms, conversation_files_usable_on_connection,
     conversation_history_usable_on_connection, conversation_pictures_usable_on_connection,
     conversation_usable_on_connection, decode_and_sanitize_envelope, effective_client_input_ttl_ms,
-    evaluate_node_input, sanitize_agent_context, sanitize_brief_field, sanitize_label, sanitize_path_display,
-    sanitize_prompt_detail, sanitize_prompt_tool, validate_machine_name, validate_machine_session, validate_sync_id,
+    evaluate_node_input, sanitize_agent_context, sanitize_agent_why, sanitize_brief_field, sanitize_label,
+    sanitize_path_display, sanitize_prompt_detail, sanitize_prompt_tool, validate_machine_name,
+    validate_machine_session, validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
@@ -937,6 +938,7 @@ fn build_panel_summaries(
         item.brief_goal = sanitize_brief_field(&item.brief_goal);
         item.brief_now = sanitize_brief_field(&item.brief_now);
         item.brief_result = sanitize_brief_field(&item.brief_result);
+        item.agent_why = sanitize_agent_why(item.agent_why.take());
         // Keep brief_goal, brief_now, and brief_result in the republish signature
         // so brief updates trigger catalog publication; rapid brief-only updates
         // are throttled in the home producer to at most once every 2 s per panel.

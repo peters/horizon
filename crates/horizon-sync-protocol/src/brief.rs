@@ -17,13 +17,19 @@ const ELLIPSIS_BYTES: usize = ELLIPSIS.len_utf8();
 /// (cutting at a word boundary and appending `…` when truncated).
 #[must_use]
 pub fn sanitize_brief_field(raw: &str) -> String {
+    sanitize_display_line(raw, MAX_BRIEF_CHARS, MAX_BRIEF_BYTES)
+}
+
+/// Sanitizes `raw` to one plain-text line as [`sanitize_brief_field`] does,
+/// with the caps `max_chars` and `max_bytes`.
+pub(crate) fn sanitize_display_line(raw: &str, max_chars: usize, max_bytes: usize) -> String {
     let collapsed = collapse_plain_text(raw);
-    truncate_brief(&collapsed, MAX_BRIEF_CHARS, MAX_BRIEF_BYTES)
+    truncate_brief(&collapsed, max_chars, max_bytes)
 }
 
 fn collapse_plain_text(raw: &str) -> String {
     let bytes = raw.as_bytes();
-    let mut out = String::with_capacity(bytes.len().min(MAX_BRIEF_BYTES + 16));
+    let mut out = String::with_capacity(bytes.len().min(1024));
     let mut pending_space = false;
     let mut idx = 0usize;
 

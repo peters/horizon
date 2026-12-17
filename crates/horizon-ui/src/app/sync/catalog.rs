@@ -62,7 +62,7 @@ impl HorizonApp {
             prompt_active,
             self.attention.prompt_detail(&panel.local_id),
             info.cause,
-            self.sync.published_prompt_details.get(&panel.local_id),
+            self.sync.published.prompt_details.get(&panel.local_id),
             now,
         )
     }
@@ -86,6 +86,15 @@ impl HorizonApp {
 }
 
 type SyncAttentionMap = HashMap<PanelId, PanelAttentionInfo>;
+
+/// The values that the last catalog published for each panel, by panel local id, with the time each value changed.
+#[derive(Default)]
+pub(super) struct PublishedPanelValues {
+    briefs: HashMap<String, (AgentBrief, Instant)>,
+    prompt_details: HashMap<String, (PromptDetail, Instant)>,
+    contexts: HashMap<String, (AgentContextUse, Instant)>,
+    pub(super) agent_why: super::agent_why::AgentWhyCache,
+}
 
 struct PlannedWorkspace {
     id: WorkspaceId,
@@ -271,7 +280,7 @@ impl HorizonApp {
         effective_context_for_publish(
             self.attention.git_facts(local_id).and_then(|facts| facts.context_use),
             attention == horizon_core::Attention::Working,
-            self.sync.published_contexts.get(local_id),
+            self.sync.published.contexts.get(local_id),
             now,
         )
     }
@@ -400,10 +409,11 @@ impl HorizonApp {
                 owner.map(|(_, local_id)| local_id).hash(&mut h);
                 let brief = effective_brief_for_publish(
                     self.attention.brief(&p.local_id),
-                    self.sync.published_briefs.get(&p.local_id),
+                    self.sync.published.briefs.get(&p.local_id),
                     now,
                 );
                 brief.hash(&mut h);
+                self.sync.published.agent_why.fingerprint(&p.local_id).hash(&mut h);
                 self.catalog_prompt_detail(p, &info, now).hash(&mut h);
                 panel_slots.push((p.id, p_sort, owner.map(|(oid, _)| oid)));
             }
@@ -505,6 +515,7 @@ impl HorizonApp {
     }
 
     pub(in crate::app) fn next_sync_catalog_at(&mut self, now: Instant) -> Option<SyncNodeCatalog> {
+        self.refresh_agent_why_for_sync(now);
         let available_browser_engines = self.sync.available_browser_engines();
         let machines = self.collect_sync_machines();
         let (fp, planned) = self.plan_sync_catalog(&machines, &available_browser_engines, now);
@@ -573,13 +584,13 @@ impl HorizonApp {
                 let device_ui = self.panel_render_caches.device_ui_state.get(&pid);
                 let local_id = self.board.panels[idx].local_id.clone();
                 let model_in_use = self.effective_panel_model_for_publish(&self.board.panels[idx]);
-                let prev_context = self.sync.published_contexts.get(&local_id);
+                let prev_context = self.sync.published.contexts.get(&local_id);
                 let context = self.context_for_publish(&local_id, att_info.att, now);
                 record_throttled_publish(&local_id, context.as_ref(), prev_context, now, &mut next_contexts);
-                let prev_brief = self.sync.published_briefs.get(&local_id);
+                let prev_brief = self.sync.published.briefs.get(&local_id);
                 let brief = effective_brief_for_publish(self.attention.brief(&local_id), prev_brief, now);
                 record_throttled_publish(&local_id, brief.as_ref(), prev_brief, now, &mut next_published_briefs);
-                let prev_prompt_detail = self.sync.published_prompt_details.get(&local_id);
+                let prev_prompt_detail = self.sync.published.prompt_details.get(&local_id);
                 let prompt_detail = self.catalog_prompt_detail(&self.board.panels[idx], &att_info, now);
                 let p = &mut self.board.panels[idx];
                 record_throttled_publish(
@@ -610,13 +621,14 @@ impl HorizonApp {
                     reg.summary.agent_effort = in_use.effort;
                 }
                 set_summary_context(&mut reg.summary, context);
+                reg.summary.agent_why = self.sync.published.agent_why.get(&local_id).cloned();
                 panels.push(reg);
             }
         }
         self.sync.published_owners = next_published_owners;
-        self.sync.published_briefs = next_published_briefs;
-        self.sync.published_contexts = next_contexts;
-        self.sync.published_prompt_details = next_published_prompt_details;
+        self.sync.published.briefs = next_published_briefs;
+        self.sync.published.contexts = next_contexts;
+        self.sync.published.prompt_details = next_published_prompt_details;
         panels
     }
 

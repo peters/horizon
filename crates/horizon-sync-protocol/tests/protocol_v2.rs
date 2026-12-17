@@ -733,6 +733,78 @@ fn panel_summary_brief_fields_roundtrip_and_old_peer_ignores_fields_29_to_31() {
 }
 
 #[test]
+fn panel_summary_agent_why_roundtrips_sanitized_and_old_peer_ignores_field_39() {
+    use horizon_sync_protocol::{AgentLane, AgentLaneMark, AgentLaneState, AgentLaneStep, AgentWhy};
+
+    #[derive(prost::Message)]
+    struct LegacyPanelSummary {
+        #[prost(string, tag = "2")]
+        panel_id: String,
+        #[prost(string, tag = "29")]
+        brief_goal: String,
+    }
+
+    let why = AgentWhy {
+        first_ask: "Add the reason to the board".into(),
+        newest_ask: "\x1b[1mAlso\x1b[0m show\tthe plan\n".into(),
+        ask_count: 2,
+        lane: Some(AgentLane {
+            slug: "why-sync".into(),
+            state: AgentLaneState::Waits as i32,
+            title: "Show the reason on each device".into(),
+            steps: vec![
+                AgentLaneStep {
+                    text: "Wire field".into(),
+                    mark: AgentLaneMark::Done as i32,
+                    note: String::new(),
+                },
+                AgentLaneStep {
+                    text: "Run the checks".into(),
+                    mark: 42,
+                    note: "on a build machine".into(),
+                },
+            ],
+            next: String::new(),
+            waits: "the review".into(),
+            stale: true,
+        }),
+    };
+    let panel = PanelSummary {
+        node_id: "n1".into(),
+        panel_id: "p-agent".into(),
+        workspace_id: "w1".into(),
+        name: "Agent".into(),
+        kind: PanelKind::Codex as i32,
+        brief_goal: "Add the reason to the board".into(),
+        agent_why: Some(why),
+        ..Default::default()
+    };
+    let EnvelopePayload::NodePublish(clean_pub) = roundtrip_wire(EnvelopePayload::NodePublish(NodePublish {
+        node_id: "n1".into(),
+        catalog_rev: 1,
+        panels: vec![panel],
+        ..Default::default()
+    })) else {
+        panic!("expected NodePublish");
+    };
+    let clean = &clean_pub.panels[0];
+    let why = clean.agent_why.as_ref().expect("agent why stays");
+    assert_eq!(why.newest_ask, "Also show the plan");
+    assert_eq!(why.first_ask, "Add the reason to the board");
+    let lane = why.lane.as_ref().expect("lane stays");
+    assert_eq!(lane.state, AgentLaneState::Waits as i32);
+    assert_eq!(lane.steps[1].mark, AgentLaneMark::None as i32);
+    assert_eq!(lane.waits, "the review");
+    assert!(lane.stale);
+
+    let old_peer = LegacyPanelSummary::decode(clean.encode_to_vec().as_slice()).expect("old peer decodes");
+    assert_eq!(old_peer.panel_id, "p-agent");
+    assert_eq!(old_peer.brief_goal, "Add the reason to the board");
+    let new_peer = PanelSummary::decode(old_peer.encode_to_vec().as_slice()).expect("new peer decodes legacy");
+    assert_eq!(new_peer.agent_why, None);
+}
+
+#[test]
 fn pending_restart_is_bounded_and_dropped_without_a_deadline() {
     let publish = |deadline_ms: u64, reason: &str| NodePublish {
         node_id: "n1".into(),
