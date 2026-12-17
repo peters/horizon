@@ -209,6 +209,8 @@ const PROMPT_LINK_AND_TOOL_HINT: &str =
 const PROMPT_LINK_AND_CODE: &str =
     "Keeps the prompt link (CONV-133) and the first comment in the four-line Python code block (CONV-91)";
 
+const MUTED_WORDS_NOT_CODE: &str = "Keeps muted gray words in a prose row as plain text, not inline code (CONV-142)";
+
 /// Every manifest entry whose `ConversationDocument` intentionally differs from
 /// `main`, paired with the specific reviewed reason.
 const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
@@ -327,6 +329,11 @@ const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
     ("codex-tool-rows.json", PROMPT_LINK_AND_TOOL_HINT),
     ("codex-stop-a-before-reply.json", PROMPT_LINK_AND_CODE),
     ("codex-stop-a-next.json", PROMPT_LINK_AND_CODE),
+    ("c26-claude-plain-answer.json", MUTED_WORDS_NOT_CODE),
+    ("c27-claude-perm-bash-open.json", MUTED_WORDS_NOT_CODE),
+    ("c29-claude-scrollback-redraw.json", MUTED_WORDS_NOT_CODE),
+    ("claude-model-picker-expanded.json", MUTED_WORDS_NOT_CODE),
+    ("claude-status-overlay.json", MUTED_WORDS_NOT_CODE),
 ];
 
 /// Standard FIPS 180-4 SHA-256 digest formatted as lowercase hex, used to compare

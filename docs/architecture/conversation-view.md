@@ -824,11 +824,13 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   between words of the prose color, for example
   `Task "<title>" still running in background` after `/compact`, with the
   title in bold. The gray words became inline code, and the phone showed them
-  as monospace code spans with wide gaps. Thus a run with a muted color
-  (`is_muted_fg`: the dim attribute, ANSI color 8, ANSI 240 to 250, or an
-  equal-channel gray from 80 to 195) is never inline code. The run stays
-  plain text, and bold and italic stay. The rule lives in
-  `reader/raw.rs`. Stated limit: an agent that shows real inline code in a
+  as monospace code spans with wide gaps. Thus a run with a gray foreground
+  color (`is_muted_fg` without the dim attribute: ANSI color 8, ANSI 240 to
+  250, or an equal-channel gray from 80 to 195) is never inline code. The run
+  stays plain text, and bold and italic stay. The dim attribute alone does not
+  stop inline code, because a Codex question title in dim accent color must
+  keep its code span. The rule lives in `reader/raw.rs`. Stated limit: an
+  agent that shows real inline code in a
   muted gray loses the code style for that span; the text stays the same.
 - **A paragraph with a colored word is not code (`CONV-122`).** The agent
   programs give inline code, links and file names a color. Thus the rows of a
@@ -3084,9 +3086,13 @@ For `CONV-142`, run
 `cargo nextest run -p horizon-conversation --test program_notices`.
 `muted_task_notice_after_compact_has_no_inline_code` reads a Claude Code
 screen after `/compact` with the gray task notice. The notice text stays
-complete, no span has the code style and the title stays bold. The other
-fixtures of the crate keep their inline code spans in accent colors, which
-`all_fixtures_match_expected_json` and `code_evidence` check.
+complete, no span has the code style and the title stays bold. Gray words
+in other Claude Code fixtures (the plan mode hint, rule dashes in overlays,
+the `⎿` result mark and footnote marks) are plain text in the reviewed
+goldens, which `all_fixtures_match_expected_json` and
+`differential_all_manifest_fixtures_match_main_except_reviewed_list` check.
+Failure case: `a_submitted_title_cannot_change_style_within_the_words` keeps
+a Codex title in dim accent color as inline code.
 
 For `CONV-139`, run `cargo nextest run -p horizon-ui -- first_document`
 and CV-144. Check the quiet interval, the loading notice, the long wait and

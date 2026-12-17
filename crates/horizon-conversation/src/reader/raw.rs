@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use crate::{CodeToken, DocumentLimits, InlineStyle, PermissionPrompt, TokenClass};
 
+use super::claude::history::is_muted_fg;
 use super::input::{
     CellAttributes, ReaderLimits, StyleRun, TerminalColor, TerminalLine, clamp_utf8, find_line_runs, opt_arc_eq,
 };
-use super::claude::history::is_muted_fg;
 use super::layout::{CODE_MARK, QUOTE_BAR, preferred_prose_color, prose_word_starts_runs};
 use super::wrap::{is_pipe_table_row, list_marker_display_width, reply_marker_body};
 
@@ -296,7 +296,7 @@ impl RawParagraph {
                 && run.link_uri.is_none()
                 && run.fg != base_color
                 && run.fg != TerminalColor::DefaultForeground
-                && !is_muted_fg(run.fg, run.attributes)
+                && !is_muted_fg(run.fg, CellAttributes::NONE)
             {
                 style |= InlineStyle::CODE;
             }
