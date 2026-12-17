@@ -23,6 +23,9 @@ pub(super) const JUMP_TO_LIVE_LABEL: &str = "Jump to live";
 pub(super) const JUMP_TO_LIVE_STRIP_HEIGHT: f32 = 36.0;
 pub(super) const JUMP_DIVIDER_WIDTH: f32 = 1.0;
 
+const STATUS_FONT_SIZE: f32 = 12.5;
+const MIN_COMPACT_FONT_SIZE: f32 = 11.0;
+
 /// Classification of egui's frame scroll delta (`InputState::smooth_scroll_delta`)
 /// over the conversation transcript viewport.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,6 +192,42 @@ pub(super) fn paint_jump_to_live_strip(ui: &mut Ui, strip_rect: Rect, metrics: &
     (exact_clicked(&response, rect), rect)
 }
 
+/// After reserving the draft and controls, a short panel may have less
+/// than one line left for the status. Keep the rest of the panel at full size.
+fn status_scale(ui: &Ui, height: f32, metrics: &ConversationMetrics) -> Option<f32> {
+    if height >= metrics.status_height {
+        return Some(metrics.zoom);
+    }
+
+    // One pixel on either side leaves room to snap the text origin. Use
+    // font metrics so a changing activity label never changes the scale.
+    let ppp = ui.ctx().pixels_per_point();
+    let room = (height * ppp).floor() - 2.0;
+    ui.fonts_mut(|fonts| {
+        let mut fits = |size| (fonts.row_height(&FontId::proportional(size)) * ppp).round() <= room;
+        let normal = STATUS_FONT_SIZE * metrics.zoom;
+        if fits(normal) {
+            return Some(metrics.zoom);
+        }
+        // Keep the largest half-point step that fits. Below the hint size
+        // there is no legible line, and the composer owns the remaining space.
+        let mut low = MIN_COMPACT_FONT_SIZE;
+        if !fits(low) {
+            return None;
+        }
+        let mut high = (normal * 2.0).ceil() * 0.5;
+        while high - low > 0.5 {
+            let mid = (low + high).floor() * 0.5;
+            if fits(mid) {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        Some(low / STATUS_FONT_SIZE)
+    })
+}
+
 pub(super) fn paint_status_line(
     ui: &mut Ui,
     status_rect: Rect,
@@ -197,6 +236,9 @@ pub(super) fn paint_status_line(
     metrics: &ConversationMetrics,
     cached_status: &mut Option<CachedStatusGalley>,
 ) -> (usize, bool, Option<Rect>) {
+    let Some(zoom) = status_scale(ui, status_rect.height(), metrics) else {
+        return (0, false, None);
+    };
     let inner = if let Some(wide) = metrics.wide {
         Rect::from_min_size(
             pos2(status_rect.min.x + wide.column_left, status_rect.min.y),
@@ -204,36 +246,37 @@ pub(super) fn paint_status_line(
         )
         .intersect(status_rect)
     } else {
-        let max_w = (metrics.max_column_width + metrics.status_pad_x * 2.0).min(status_rect.width());
+        let pad_x = metrics.status_pad_x * (zoom / metrics.zoom);
+        let max_w = (metrics.max_column_width + pad_x * 2.0).min(status_rect.width());
         let centered = Rect::from_min_size(
             pos2(status_rect.center().x - max_w * 0.5, status_rect.min.y),
             Vec2::new(max_w, status_rect.height()),
         );
-        centered.shrink2(Vec2::new(metrics.status_pad_x, 0.0))
+        centered.shrink2(Vec2::new(pad_x, 0.0))
     };
     if inner.width() <= 8.0 {
         return (0, false, None);
     }
 
-    let mark_r = 4.5 * metrics.zoom;
+    let mark_r = 4.5 * zoom;
     let mark_center = pos2(inner.min.x + mark_r + 1.0, inner.center().y);
     if status.is_active_work() {
         ui.painter().circle_stroke(
             mark_center,
             mark_r,
-            Stroke::new((1.5 * metrics.zoom).max(1.0), theme::PALETTE_GREEN()),
+            Stroke::new((1.5 * zoom).max(1.0), theme::PALETTE_GREEN()),
         );
         ui.painter()
-            .circle_filled(mark_center, (1.7 * metrics.zoom).max(1.0), theme::PALETTE_GREEN());
+            .circle_filled(mark_center, (1.7 * zoom).max(1.0), theme::PALETTE_GREEN());
     } else {
         ui.painter()
-            .circle_filled(mark_center, (3.5 * metrics.zoom).max(1.0), theme::FG_DIM());
+            .circle_filled(mark_center, (3.5 * zoom).max(1.0), theme::FG_DIM());
     }
 
-    let text_x = inner.min.x + mark_r * 2.0 + 10.0 * metrics.zoom;
+    let text_x = inner.min.x + mark_r * 2.0 + 10.0 * zoom;
     let text_clip = Rect::from_min_max(pos2(text_x, inner.min.y), inner.max);
     if text_clip.width() > 4.0 {
-        let status_font = FontId::proportional(12.5 * metrics.zoom);
+        let status_font = FontId::proportional(STATUS_FONT_SIZE * zoom);
         let status_color = theme::FG_SOFT();
         let status_context = LayoutInputs::from_params(LayoutKeyParams {
             tag: TAG_STATUS_LINE,
@@ -244,7 +287,7 @@ pub(super) fn paint_status_line(
             text_color: status_color,
             bg_color: egui::Color32::TRANSPARENT,
             theme: metrics.theme,
-            zoom: metrics.zoom,
+            zoom,
             pixels_per_point: ui.ctx().pixels_per_point(),
             indent: 0.0,
             marker_width: 0.0,

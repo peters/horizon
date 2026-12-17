@@ -211,7 +211,7 @@ impl ConversationView {
             }
         }
 
-        let status_rect = rects.status_rect;
+        let mut status_rect = rects.status_rect;
         let mut painted_status_rect = None;
         #[cfg(test)]
         let mut painted_status_inner_rect = None;
@@ -221,6 +221,10 @@ impl ConversationView {
             && options.show_status_line
             && status_rect.height() >= 1.0
         {
+            if rects.scroll_rect.height() <= 0.0 && options.status_top_padding > 0.0 {
+                let missing = (metrics.status_height - status_rect.height()).max(0.0);
+                status_rect.min.y -= missing.min(options.status_top_padding);
+            }
             let (rows, elided, inner_rect) =
                 paint_status_line(ui, status_rect, status, atlas_epoch, metrics, &mut self.cached_status);
             painted_status_rect = Some(status_rect);
