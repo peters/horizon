@@ -1141,7 +1141,16 @@ conversation renderer:
   layout change. While the view follows the tail, the bottom stays at the
   bottom in the same frame.
 - **Return to the last reply.** The **Jump to live** strip takes space
-  below the text. When the person scrolls down, use the bottom position
+  below the text. Reserve at most 35 % of the message area, up to 36 points
+  at normal text size. The button needs at least 16 points with a point of
+  space on each side. Below 18 points, give the whole area to the messages
+  so the control cannot cover a search result. Use the same height when
+  measuring a page step. The button returns when there is room.
+  Keep the requested text size when it fits. Otherwise use the largest
+  half-point size of at least 11 points that leaves a pixel at the top
+  and bottom. Scale the arrow and its spacing with the label. Only a
+  visible button can receive a click.
+  When the person scrolls down, use the bottom position
   of the view without the strip as the limit. Otherwise the text can
   move past its final position and move back when the strip goes away.
   Keep the smaller area for the text until the strip goes away. An
@@ -1371,7 +1380,7 @@ rule, each start opened the panel at the live tail.
 - **When Horizon restores it.** One time, on the first frame that shows the
   conversation of the kept agent program. The view puts the message at the top
   with the saved part above it, does not follow the tail, and shows
-  **Jump to live** as usual. The restore goes through the one anchor rule
+  **Jump to live** when its strip fits. The restore goes through the one anchor rule
   (`ScrollPin::Anchor`), so later height changes do not move the message.
 - **When Horizon drops it.** The panel opens at the live tail, as before, in
   each of these cases: the agent program is new (the keep function is off, the
@@ -3210,6 +3219,12 @@ and CV-144. Check the quiet interval, the loading notice, the long wait and
 the first frame with the document. Check a tab change and a lost connection.
 With reduced motion the text must change at the same times without a moving
 marker. A narrow tab row must fit a complete label or leave the space empty.
+
+For `CONV-19`, run `cargo nextest run -p horizon-ui -- short_viewport_tests::jump`
+and [CV-25e](../testing/procedures/conversation-view.md#63-drawing).
+At 52 points of message height, the entire label fits inside its clickable
+button even at 200 % text size. At 51 points the message gets all the space.
+The wheel can still return to the last reply.
 
 For `CONV-21`, run `cargo test -p horizon-conversation --test wrapped_reply_links`
 and [CV-27b](../testing/procedures/conversation-view.md#63-drawing).

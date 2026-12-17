@@ -2,6 +2,8 @@
 //! viewports (heights 0, 1, 32, 63, 64, 65 pt), structural unreachable-target
 //! bounds, and normal-height scroll behaviors.
 
+mod jump;
+
 use std::time::Duration;
 
 use egui::{Context, Pos2, RawInput, Rect, Vec2, ViewportId};

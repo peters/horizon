@@ -624,7 +624,7 @@ impl ConversationView {
         let can_scroll_base =
             self.virtual_list.total_height() + content_pad_y > base_viewport_height + metrics.tail_threshold;
         let jump_strip_height = if can_scroll_base {
-            (chrome::JUMP_TO_LIVE_STRIP_HEIGHT * metrics.zoom).min((base_viewport_height * 0.35).max(0.0))
+            chrome::jump_strip_height(base_viewport_height, metrics.zoom)
         } else {
             0.0
         };

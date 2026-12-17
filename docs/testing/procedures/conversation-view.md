@@ -1030,6 +1030,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-25e** Scroll up so **Jump to live** appears, then click **Jump to
   live**. Result: **Jump to live** sits in its own strip below the transcript
   with no text behind it, and clicking it returns to the bottom.
+  Repeat with 200 % text in a 320 point wide panel, a one-word unsent draft
+  and the summary turned off. Use `Ctrl+Home` to read the first message.
+  Reduce the height until the message area has about 52 points left.
+  Check that the entire label and arrow fit inside the button and click it.
+  The view returns to the last reply and the draft stays. Scroll up again.
+  With 51 points or less left for the messages, the button and its strip
+  disappear. Scrolling down to the end still resumes live output. With
+  focus on the messages, `End` also returns to live. Increase the height
+  while reading an earlier message and check that the button returns.
 - **CV-25f** Open a conversation with several replies of more than 50
   numbered lines each. Start at the last reply in a panel about 480 points
   wide. Scroll up in steps of about one third of the visible height. Read
@@ -3212,7 +3221,7 @@ board for the run before and the run after.
   the top of the view, with a part of it above the top. Record the message and
   the part that shows. Close Horizon with the window close button and start it
   again with the same private state. Result: the panel shows the same message
-  at the top with the same part above the top, **Jump to live** shows, and the
+  at the top with the same part above the top, **Jump to live** shows when it fits, and the
   view does not move when the agent writes a new message. Click
   **Jump to live**, close Horizon and start it again. Result: the panel opens
   at the live tail. Scroll up again, set
