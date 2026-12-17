@@ -7,6 +7,7 @@ use horizon_conversation::ConversationDocument;
 use horizon_core::sync::{RemoteConversationSnapshot, RemoteConversationStatus};
 
 use super::{ViewColumns, composer_inner_horizontal_bounds};
+use crate::conversation_composer::delivery::SendingNotice;
 use crate::theme;
 
 pub(super) fn live_previews<'a>(
@@ -42,17 +43,22 @@ pub(super) fn sending_fits(area: Rect, spare_height: f32, columns: &ViewColumns)
     area.height() >= 3.0 * height && area.width() >= 30.0 && spare_height >= 2.0 * height
 }
 
-fn sending_status(file_count: usize) -> String {
-    match file_count {
-        0 => "Sending".to_owned(),
-        1 => "Sending · 1 file".to_owned(),
-        count => format!("Sending · {count} files"),
+pub(super) fn sending_status(notice: &SendingNotice) -> String {
+    let status = if notice.count > 1 {
+        format!("{} ({})", notice.label, notice.count)
+    } else {
+        notice.label.to_owned()
+    };
+    match notice.files {
+        0 => status,
+        1 => format!("{status} · 1 file"),
+        count => format!("{status} · {count} files"),
     }
 }
 
-pub(super) fn sending_hint(draft: &horizon_conversation::ComposerDraft) -> String {
-    let mut hint = sending_status(draft.attachments.len());
-    let text = draft.sending_preview();
+pub(super) fn sending_hint(notice: &SendingNotice) -> String {
+    let mut hint = sending_status(notice);
+    let text = &notice.text;
     if !text.trim().is_empty() {
         hint.push_str(" · ");
         hint.push_str(text.trim());
@@ -61,17 +67,9 @@ pub(super) fn sending_hint(draft: &horizon_conversation::ComposerDraft) -> Strin
 }
 
 /// Keep in-flight text distinct from the queue the program itself reports.
-pub(super) fn show_sending(
-    ui: &mut Ui,
-    area: Rect,
-    columns: &ViewColumns,
-    draft: &horizon_conversation::ComposerDraft,
-) -> Rect {
+pub(super) fn show_sending(ui: &mut Ui, area: Rect, columns: &ViewColumns, notice: &SendingNotice) {
     let zoom = columns.layout.zoom;
     let height = row_height(columns);
-    if area.height() < 3.0 * height || area.width() < 30.0 {
-        return area;
-    }
     let (left, right) = composer_inner_horizontal_bounds(area, columns);
     let top = (area.bottom() - height).round_ui();
     let rect = Rect::from_min_max(pos2(left, top), pos2(right, area.bottom())).intersect(area);
@@ -87,16 +85,15 @@ pub(super) fn show_sending(
         .rect_filled(rect.shrink(zoom), 7.0 * zoom, theme::PANEL_BG_ALT());
     let mut summary = egui::text::LayoutJob::default();
     let font = FontId::proportional(13.0 * zoom);
-    let status = sending_status(draft.attachments.len());
+    let status = sending_status(notice);
     summary.append(&status, 0.0, egui::TextFormat::simple(font.clone(), theme::ACCENT()));
-    let text = draft.sending_preview();
+    let text = &notice.text;
     if !text.trim().is_empty() {
         summary.append(" · ", 0.0, egui::TextFormat::simple(font.clone(), theme::FG_SOFT()));
         summary.append(text.trim(), 0.0, egui::TextFormat::simple(font, theme::FG()));
     }
     row.add_space(8.0 * zoom);
     row.add(Label::new(summary).truncate().selectable(false));
-    Rect::from_min_max(area.min, pos2(area.right(), top))
 }
 
 pub(super) fn show(

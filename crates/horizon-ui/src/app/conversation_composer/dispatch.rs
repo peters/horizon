@@ -1,0 +1,155 @@
+//! Observe an ordinary mirrored paste and its delayed Enter. All initial
+//! writes still pass through the same composer and interrupt guards.
+
+use crate::conversation_composer::ComposerWidgetState;
+use egui::Context;
+use horizon_conversation::{ComposerAction, ComposerDraft, ComposerError, SUBMIT_ENTER_BYTES};
+use horizon_core::PanelId;
+use horizon_core::sync::SyncInputDispatch;
+use horizon_core::{InterruptDecision, OutgoingPanelAction, classify_interrupt_like_action};
+use std::path::PathBuf;
+use std::time::Instant;
+
+use super::{ComposerPtyWrite, HorizonApp, live_panel_agent_state_from_board};
+
+impl HorizonApp {
+    pub(in crate::app) fn write_composer_pty_bytes(
+        &mut self,
+        ctx: Option<&Context>,
+        write: &ComposerPtyWrite<'_>,
+    ) -> bool {
+        self.dispatch_composer_bytes(ctx, write, None)
+    }
+
+    /// Single guarded PTY write path for every conversation composer action
+    /// and model-switch step.
+    ///
+    /// Classifies every outgoing action through [`classify_interrupt_like_action`]
+    /// and applies the panel's Stop guard before writing bytes to the PTY.
+    /// Returns `true` when bytes were written, or `false` when swallowed or
+    /// when the target panel no longer exists.
+    pub(super) fn dispatch_composer_bytes(
+        &mut self,
+        ctx: Option<&Context>,
+        write: &ComposerPtyWrite<'_>,
+        draft: Option<&ComposerDraft>,
+    ) -> bool {
+        let interrupt_path = classify_interrupt_like_action(OutgoingPanelAction::Composer {
+            action: write.action,
+            effective_state: write.agent_state,
+        });
+        if let Some(path) = interrupt_path
+            && self.apply_stop_guard(ctx, write.panel_id, path, write.current_doc, write.now)
+                == InterruptDecision::Swallow
+        {
+            return false;
+        }
+        if matches!(write.action, ComposerAction::OpenQueuedQuestions)
+            && let Some((node, remote)) = self.sync.remote_panel_key(write.panel_id)
+        {
+            let generation = self
+                .panel_render_caches
+                .conversation_composers
+                .get(&write.panel_id)
+                .and_then(ComposerWidgetState::question_generation);
+            return match (self.sync.subscriber(), write.current_doc, generation) {
+                (Some(sub), Some(doc), Some(group)) => sub.open_queued_questions(&node, &remote, doc, group),
+                _ => false,
+            };
+        }
+        // The files of a Send on a mirrored panel are paths on the home. They name no file of this device, so
+        // they must not join the files that this device can read for the panel.
+        let files_are_local = !self.sync.is_mirror_panel(write.panel_id);
+        let Some(panel) = self.board.panel_mut(write.panel_id) else {
+            return false;
+        };
+        if files_are_local && let ComposerAction::Submit { attachments, .. } = write.action {
+            for asset in attachments {
+                panel.record_attached_file(PathBuf::from(asset.as_str()));
+            }
+        }
+        if !files_are_local && let Some(draft) = draft {
+            return self.send_mirrored_paste(write, draft);
+        }
+        panel.write_input(write.bytes);
+        true
+    }
+
+    fn send_mirrored_paste(&mut self, write: &ComposerPtyWrite<'_>, draft: &ComposerDraft) -> bool {
+        let Some(terminal) = self.board.panel(write.panel_id).and_then(|panel| panel.terminal()) else {
+            return false;
+        };
+        let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&write.panel_id) else {
+            return false;
+        };
+        match terminal.write_input_with_receipt(write.bytes) {
+            SyncInputDispatch::Refused => false,
+            SyncInputDispatch::Untracked => true,
+            SyncInputDispatch::Tracked(paste) => {
+                composer.deliveries.begin(terminal.instance_id(), paste, draft);
+                true
+            }
+        }
+    }
+
+    pub(super) fn cancel_delivery(&mut self, panel_id: PanelId) {
+        if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+            composer.deliveries.cancel();
+        }
+    }
+
+    pub(super) fn keep_unwritten_draft(&mut self, ctx: &Context, panel_id: PanelId, draft: Option<ComposerDraft>) {
+        if let Some(draft) = draft
+            && let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id)
+        {
+            #[cfg(target_os = "linux")]
+            let pasting = crate::input::ObservedKeyboardInputs::pending_native_paste(ctx, panel_id);
+            #[cfg(not(target_os = "linux"))]
+            let pasting = false;
+            composer.keep_after_canceled_enter(ctx, pasting, draft);
+        }
+    }
+
+    /// False means the final key was refused. A pending or lost receipt is
+    /// not a refusal and must never restore a draft after it was sent.
+    pub(super) fn write_delayed_composer_step(&mut self, panel_id: PanelId, bytes: &[u8], now: Instant) -> bool {
+        if self.has_pending_model_switch(panel_id) {
+            let live_state = live_panel_agent_state_from_board(&self.board, &self.sync, panel_id, now);
+            if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+                composer.deliveries.cancel();
+                composer.set_canceled_enter(&ComposerError::ModelSwitchInFlight, live_state);
+            }
+            return false;
+        }
+        let Some(panel) = self.board.panel_mut(panel_id) else {
+            self.cancel_delivery(panel_id);
+            return false;
+        };
+        let Some(composer) = self
+            .panel_render_caches
+            .conversation_composers
+            .get_mut(&panel_id)
+            .filter(|composer| composer.deliveries.waiting())
+        else {
+            panel.write_input(bytes);
+            return true;
+        };
+        let key = self.sync.remote_panel_key(panel_id);
+        let target = key
+            .as_ref()
+            .and_then(|(node, remote)| self.sync.subscriber().map(|sub| (sub, node.as_str(), remote.as_str())));
+        let result = panel
+            .terminal()
+            .filter(|terminal| {
+                bytes == SUBMIT_ENTER_BYTES && composer.deliveries.can_finish(terminal.instance_id(), target)
+            })
+            .map_or(SyncInputDispatch::Refused, |terminal| {
+                terminal.write_input_with_receipt(bytes)
+            });
+        let refused = matches!(result, SyncInputDispatch::Refused);
+        if !composer.deliveries.finish(result, now) {
+            composer.set_submit_error("Delivery unknown. Check the terminal before sending again.");
+        }
+        !refused
+    }
+}

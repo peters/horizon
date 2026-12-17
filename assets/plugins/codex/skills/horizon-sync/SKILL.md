@@ -265,9 +265,13 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
 - **Watch a message leave the desktop field.** Where space permits,
   **Sending** shows the text and file count while the desktop waits
   to press Enter. In a long conversation the empty field shows this
-  hint. You can type the next draft. The line disappears
-  when this wait ends, even if the send was cancelled. Check the
-  conversation for the agent's response. Its queue has a separate count.
+  hint. You can type the next draft. On a local panel the hint
+  clears after Enter or cancellation. On a mirrored panel,
+  **Sent to terminal** means the home confirmed both the paste
+  and Enter. The program can still be working on a reply.
+  **Waiting for network** means a result can arrive later. For
+  **Delivery unknown**, check **Terminal** before sending again.
+  The program's own queue has a separate count.
 - **Draft while the agent works.** The grey send arrow keeps the text
   and files in the field. **Draft · Not queued** appears where it fits.
   Point to the arrow, press it or press Enter for the same explanation.

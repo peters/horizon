@@ -136,6 +136,16 @@ workstation. The receiver examines the block again.
   first row with an ellipsis.
   A preview cannot change the active draft or the permission to send.
 
+- **Mirrored prompt status.** The desktop checks the original terminal,
+  subscriber, writable role and target before the delayed Enter. Only
+  the two matching [write receipts](sync-subscriber.md) can establish
+  terminal delivery. Ignore identical text, aggregate acknowledgements
+  and results from another session. Retain at most 64 pending summaries
+  per composer. Use the same bounded preview as a local send. Never
+  replay, clear the editor or persist text because of a receipt. A
+  refused key can return its original draft for a deliberate decision.
+  The terminal may already contain the paste.
+
 - **Fixed limits.** The crate has one place for its limits: the lines of one
   reader pass, the blocks of one document, the bytes of one text node, the
   rows and columns of one table, the items of one list and the nesting depth.

@@ -354,6 +354,7 @@ pub(super) fn show_composer_frame(
         ui.memory(|mem| mem.has_focus(text_edit_id)) || (state.model_picker.is_open() && frame_layout.focus_cue);
     let mut frame = composer_container_frame(focused_now, enabled, props.file_drop_hovered);
     let plain_editor = props.plain_editor(state);
+    let had_draft = !state.draft.is_empty();
     let gap = fit_action_row(ui, &mut frame, &mut frame_layout, state, plain_editor, show_refusal);
 
     let frame_resp = frame.show(ui, |ui| {
@@ -426,12 +427,8 @@ pub(super) fn show_composer_frame(
             && enabled
             && ui.input(|input| input.events.iter().any(|e| matches!(e, egui::Event::PasteImage(_))));
         let mut row_props = build_action_row_props(state, props, panel_state, enabled, frame_messages.action_row_hint);
-        // A held Send belongs to the field before Up or Down changed drafts.
-        let draft_changed = output.user_edited_text && state.has_unsent_drafts();
-        row_props.can_submit &= !receiving_image && !draft_changed;
-        if receiving_image || !output.actions.is_empty() || output.user_edited_text {
-            row_props.draft_button = state.draft_button(false);
-        }
+        let row_delivery = had_draft && !frame_messages.show_inline_refusal;
+        apply_draft_edits(&mut row_props, state, output, receiving_image, row_delivery);
         let row_result = show_action_row(ui, &row_props, &mut output.actions, &mut insert_slash);
         record_action_row_geometry(ui, state, &row_result, output);
 
@@ -458,6 +455,25 @@ pub(super) fn show_composer_frame(
         }
     });
     frame_resp.response.rect
+}
+
+fn apply_draft_edits(
+    row: &mut ActionRowProps<'_>,
+    state: &ComposerWidgetState,
+    output: &ComposerOutput,
+    receiving_image: bool,
+    row_delivery: bool,
+) {
+    // The empty field already painted its own preview on the first keystroke.
+    if !row_delivery {
+        row.delivery = None;
+    }
+    // A held Send belongs to the field before Up or Down changed drafts.
+    let draft_changed = output.user_edited_text && state.has_unsent_drafts();
+    row.can_submit &= !receiving_image && !draft_changed;
+    if receiving_image || !output.actions.is_empty() || output.user_edited_text {
+        row.draft_button = state.draft_button(false);
+    }
 }
 
 impl ActionRowResult {
@@ -706,6 +722,9 @@ fn build_action_row_props<'a>(
         model_enabled,
         model_muted: !model_enabled,
         model_disabled_reason: click_state.disabled_reason(),
+        delivery: props.placeholder.filter(|_| {
+            panel_state == PanelAgentState::WaitingForInput && !state.draft.is_empty() && hold.is_none() && send_allowed
+        }),
         hint,
         attachment_count: if state.tray_mode == TrayMode::Count {
             state.draft.attachments.len()

@@ -216,10 +216,16 @@ impl CheckedWriteSequence {
         match validate_step(step.expected_states, current_state, step.bytes) {
             DelayedWriteDecision::Write(bytes) => {
                 let next_delay = self.steps.front().map(|next| next.delay);
-                if next_delay.is_none() {
-                    self.restore_draft = None;
-                }
-                Some(StepAdvanceOutcome::Write { bytes, next_delay })
+                let restore_draft = if next_delay.is_none() {
+                    self.restore_draft.take()
+                } else {
+                    None
+                };
+                Some(StepAdvanceOutcome::Write {
+                    bytes,
+                    next_delay,
+                    restore_draft,
+                })
             }
             DelayedWriteDecision::Dropped { reason } => {
                 self.steps.clear();
@@ -248,6 +254,9 @@ pub enum StepAdvanceOutcome {
     Write {
         bytes: Vec<u8>,
         next_delay: Option<Duration>,
+        /// The last step releases its draft to the caller. Restore it only if
+        /// dispatch refuses the step before writing it. Never replay a key.
+        restore_draft: Option<ComposerDraft>,
     },
     /// The live terminal state did not match the step's expected states.
     /// Remaining steps were dropped; display `reason` and restore

@@ -1,6 +1,8 @@
 //! Panel-level execution of conversation composer actions, delayed Enter writes,
 //! off-UI-thread attachment validation, and the in-app composer file picker.
 
+mod dispatch;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
@@ -251,56 +253,6 @@ impl HorizonApp {
         }
     }
 
-    /// Single guarded PTY write path for every conversation composer action
-    /// and model-switch step.
-    ///
-    /// Classifies every outgoing action through [`classify_interrupt_like_action`]
-    /// and applies the panel's Stop guard before writing bytes to the PTY.
-    /// Returns `true` when bytes were written, or `false` when swallowed or
-    /// when the target panel no longer exists.
-    pub(in crate::app) fn write_composer_pty_bytes(
-        &mut self,
-        ctx: Option<&Context>,
-        write: &ComposerPtyWrite<'_>,
-    ) -> bool {
-        let interrupt_path = classify_interrupt_like_action(OutgoingPanelAction::Composer {
-            action: write.action,
-            effective_state: write.agent_state,
-        });
-        if let Some(path) = interrupt_path
-            && self.apply_stop_guard(ctx, write.panel_id, path, write.current_doc, write.now)
-                == InterruptDecision::Swallow
-        {
-            return false;
-        }
-        if matches!(write.action, ComposerAction::OpenQueuedQuestions)
-            && let Some((node, remote)) = self.sync.remote_panel_key(write.panel_id)
-        {
-            let generation = self
-                .panel_render_caches
-                .conversation_composers
-                .get(&write.panel_id)
-                .and_then(ComposerWidgetState::question_generation);
-            return match (self.sync.subscriber(), write.current_doc, generation) {
-                (Some(sub), Some(doc), Some(group)) => sub.open_queued_questions(&node, &remote, doc, group),
-                _ => false,
-            };
-        }
-        // The files of a Send on a mirrored panel are paths on the home. They name no file of this device, so
-        // they must not join the files that this device can read for the panel.
-        let files_are_local = !self.sync.is_mirror_panel(write.panel_id);
-        let Some(panel) = self.board.panel_mut(write.panel_id) else {
-            return false;
-        };
-        if files_are_local && let ComposerAction::Submit { attachments, .. } = write.action {
-            for asset in attachments {
-                panel.record_attached_file(PathBuf::from(asset.as_str()));
-            }
-        }
-        panel.write_input(write.bytes);
-        true
-    }
-
     /// Derive the live effective [`PanelAgentState`] for `panel_id` at `now`,
     /// combining document state, process liveness, alternate screen, cached
     /// working status, and the panel's Stop guard.
@@ -459,7 +411,17 @@ impl HorizonApp {
         let is_interrupt = matches!(action, ComposerAction::Interrupt)
             || interrupt_path == Some(InterruptPath::ComposerWhileWorking)
             || (interrupt_path.is_some() && agent_state == QUEUED);
-        let sent = self.write_composer_pty_bytes(
+        let draft = submitted_draft.as_ref().filter(|_| {
+            matches!(agent_state, PanelAgentState::WaitingForInput | QUEUED)
+                && plan
+                    .follow_up
+                    .as_ref()
+                    .is_some_and(|step| step.bytes == horizon_conversation::SUBMIT_ENTER_BYTES)
+        });
+        if matches!(action, ComposerAction::Submit { .. }) {
+            self.cancel_delivery(panel_id);
+        }
+        let sent = self.dispatch_composer_bytes(
             Some(ctx),
             &ComposerPtyWrite {
                 panel_id,
@@ -469,6 +431,7 @@ impl HorizonApp {
                 current_doc,
                 now,
             },
+            draft,
         );
         if matches!(action, ComposerAction::OpenQueuedQuestions)
             && let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id)
@@ -477,6 +440,15 @@ impl HorizonApp {
             ctx.request_repaint();
         }
         if !sent {
+            if draft.is_some() {
+                self.handle_refused_composer_action(
+                    panel_id,
+                    action,
+                    agent_state,
+                    submitted_draft,
+                    "Draft not queued. Check the connection and try again.",
+                );
+            }
             return;
         }
         if matches!(action, ComposerAction::Submit { .. }) && agent_state == PanelAgentState::WaitingForInput {
@@ -488,6 +460,7 @@ impl HorizonApp {
         }
         if is_interrupt {
             self.delayed_composer_writes.cancel_panel(panel_id);
+            self.cancel_delivery(panel_id);
             self.cancel_model_switch_for_panel(panel_id, now);
             let recovery = self.stop_prompt_recoveries.entry(panel_id).or_default();
             recovery.note_interrupt_in_state(agent_state, now);
@@ -719,28 +692,19 @@ impl HorizonApp {
         );
         for (panel_id, outcome) in outcomes {
             match outcome {
-                StepAdvanceOutcome::Write { bytes, .. } => {
-                    if self.has_pending_model_switch(panel_id) {
-                        let live_state = live_panel_agent_state_from_board(&self.board, &self.sync, panel_id, now);
-                        if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
-                            composer.set_canceled_enter(&ComposerError::ModelSwitchInFlight, live_state);
-                        }
-                        ctx.request_repaint();
-                    } else if let Some(panel) = self.board.panel_mut(panel_id) {
-                        panel.write_input(&bytes);
-                        ctx.request_repaint();
+                StepAdvanceOutcome::Write {
+                    bytes, restore_draft, ..
+                } => {
+                    if !self.write_delayed_composer_step(panel_id, &bytes, now) {
+                        self.keep_unwritten_draft(ctx, panel_id, restore_draft);
                     }
+                    ctx.request_repaint();
                 }
                 StepAdvanceOutcome::Aborted { reason, restore_draft } => {
+                    self.cancel_delivery(panel_id);
+                    self.keep_unwritten_draft(ctx, panel_id, restore_draft);
                     let live_state = live_panel_agent_state_from_board(&self.board, &self.sync, panel_id, now);
                     if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
-                        if let Some(draft) = restore_draft {
-                            #[cfg(target_os = "linux")]
-                            let pasting = crate::input::ObservedKeyboardInputs::pending_native_paste(ctx, panel_id);
-                            #[cfg(not(target_os = "linux"))]
-                            let pasting = false;
-                            composer.keep_after_canceled_enter(ctx, pasting, draft);
-                        }
                         composer.set_canceled_enter(&reason, live_state);
                     }
                     ctx.request_repaint();

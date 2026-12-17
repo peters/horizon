@@ -257,6 +257,7 @@ fn assert_multi_select_checked_sequence() {
         Some(StepAdvanceOutcome::Write {
             bytes: b" ".to_vec(),
             next_delay: Some(Duration::from_millis(50)),
+            restore_draft: None,
         })
     );
     assert_eq!(
@@ -264,6 +265,7 @@ fn assert_multi_select_checked_sequence() {
         Some(StepAdvanceOutcome::Write {
             bytes: b"\r".to_vec(),
             next_delay: None,
+            restore_draft: None,
         })
     );
     assert_eq!(
