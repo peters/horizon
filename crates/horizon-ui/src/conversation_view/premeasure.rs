@@ -463,10 +463,16 @@ impl ConversationView {
         } else {
             None
         };
-        let mut pool = match (&cached_hit, &streaming_prev) {
-            (Some(cached), _) => GalleyPool::hit(&cached.galleys),
-            (None, Some(prev)) => GalleyPool::miss_with_reuse(&prev.galleys),
-            (None, None) => GalleyPool::miss(),
+        let redrawn_prev = if idx + 1 == doc.blocks.len() && matches!(block.body, BlockBody::Agent(_)) {
+            self.cache.note_reply_tail(&cache_key)
+        } else {
+            None
+        };
+        let mut pool = match (&cached_hit, &streaming_prev, &redrawn_prev) {
+            (Some(cached), _, _) => GalleyPool::hit(&cached.galleys),
+            (None, Some(prev), _) => GalleyPool::miss_with_reuse(&prev.galleys),
+            (None, None, Some(prev)) => GalleyPool::miss_with_redraw(&prev.galleys),
+            (None, None, None) => GalleyPool::miss(),
         };
 
         let mut sizing_embed = SizingEmbedPainter::new(embed_painter);

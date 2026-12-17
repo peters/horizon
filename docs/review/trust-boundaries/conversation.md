@@ -660,6 +660,11 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
   frame used, so the cache can exceed a bound while more than that amount is
   in view. That excess is limited to the blocks in view and the overscan band,
   and the cache goes back below both bounds when the view shrinks.
+  A repaint can move a reply to another line ID. A single remembered
+  ID can point into that cache without keeping any layout alive.
+  A matching hash across IDs cannot establish text identity. Check
+  the complete current text layout job before sharing glyphs and build
+  links and chunk boundaries from the new block.
 - **Open a document link only on a click.** The renderer checks
   each link target again with `horizon_conversation::links::is_allowed_link_target`
   before styling it as a link and before it emits `ConversationAction::LinkClicked`.

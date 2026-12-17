@@ -329,6 +329,7 @@ pub struct BlockLayoutCache {
     approx_bytes_used: usize,
     atlas_epoch: u64,
     entries: HashMap<BlockId, CacheEntry>,
+    measured_reply_tail: Option<BlockId>,
     stats: LayoutCacheStats,
 }
 
@@ -356,6 +357,7 @@ impl BlockLayoutCache {
             approx_bytes_used: 0,
             atlas_epoch: 0,
             entries: HashMap::with_capacity(cap.min(256)),
+            measured_reply_tail: None,
             stats: LayoutCacheStats::default(),
         }
     }
@@ -416,6 +418,7 @@ impl BlockLayoutCache {
     /// Drop all cached block layouts and reclaim their memory.
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.measured_reply_tail = None;
         self.approx_bytes_used = 0;
     }
 
@@ -448,6 +451,16 @@ impl BlockLayoutCache {
         } else {
             None
         }
+    }
+
+    /// A terminal repaint can move a growing reply to a different absolute line.
+    /// Keep one ID, without pinning its layout or treating it as a block hit.
+    pub(super) fn note_reply_tail(&mut self, key: &LayoutCacheKey) -> Option<Arc<CachedBlockLayout>> {
+        let block_id = self.measured_reply_tail.replace(key.block_id)?;
+        if block_id == key.block_id {
+            return None;
+        }
+        self.get_for_streaming_reuse(&LayoutCacheKey { block_id, ..*key })
     }
 
     /// Inspect the cached layout for `block_id` without touching LRU counters.
