@@ -9,12 +9,12 @@ use crate::model::DocumentLimits;
 const MAX_PREFIX: usize = DocumentLimits::MAX_EMBEDS_PER_BLOCK * (DocumentLimits::MAX_ASSET_REF_BYTES + 3) * 2;
 
 #[derive(Default)]
-pub(super) struct UploadRows {
+pub(crate) struct UploadRows {
     joins: Vec<usize>,
 }
 
 impl UploadRows {
-    pub(super) fn record(&mut self, active: &ActiveBlock) {
+    pub(crate) fn record(&mut self, active: &ActiveBlock) {
         if let ActiveBlock::Prose {
             is_person: true,
             new_para: false,
@@ -30,7 +30,7 @@ impl UploadRows {
         }
     }
 
-    pub(super) fn finish(self, content: &mut RawBlockContent) {
+    pub(crate) fn finish(self, content: &mut RawBlockContent) {
         if !self.joins.is_empty()
             && let RawBlockContent::Person { paragraphs } = content
             && let Some(first) = paragraphs.first_mut()
@@ -164,4 +164,82 @@ fn hex(s: &str, size: usize) -> bool {
 
 fn lower_hex(s: &str) -> bool {
     s.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+
+/// Remove the row breaks inside the upload paths of a tool call or result.
+///
+/// An agent or the terminal can break a long path over rows, and the reader
+/// then keeps a separator in the path. A separator is removed only when its
+/// removal makes one complete upload path, because an upload path never
+/// contains white space. A break in the user-controlled part of the root is
+/// never removed: there a real space is possible.
+pub(crate) fn rejoin_split_upload_paths(text: &str) -> Option<String> {
+    const MAX_PARTS: usize = 16;
+    let mut parts = Vec::new();
+    let mut part_start = None;
+    for (pos, ch) in text.char_indices() {
+        if !ch.is_whitespace() {
+            part_start.get_or_insert(pos);
+        } else if let Some(start) = part_start.take() {
+            parts.push((start, pos));
+        }
+    }
+    if let Some(start) = part_start {
+        parts.push((start, text.len()));
+    }
+    let mut fixed = String::new();
+    let mut copied = 0;
+    let mut idx = 0;
+    while idx < parts.len() {
+        let (start, end) = parts[idx];
+        let first = path_part(&text[start..end]);
+        if first.starts_with(['/', '~']) && !is_upload_reference(first, usize::MAX) {
+            let mut joined = text[start..end].to_owned();
+            for (next, &(next_start, next_end)) in parts.iter().enumerate().skip(idx + 1).take(MAX_PARTS) {
+                joined.push_str(&text[next_start..next_end]);
+                if joined.len() > DocumentLimits::MAX_ASSET_REF_BYTES + 4 {
+                    break;
+                }
+                if is_upload_reference(path_part(&joined), first.len()) {
+                    fixed.push_str(&text[copied..start]);
+                    fixed.push_str(&joined);
+                    copied = next_end;
+                    idx = next;
+                    break;
+                }
+            }
+        }
+        idx += 1;
+    }
+    if copied == 0 {
+        return None;
+    }
+    fixed.push_str(&text[copied..]);
+    Some(fixed)
+}
+
+/// The path in a shell or prose token, without quotes and punctuation.
+fn path_part(token: &str) -> &str {
+    token
+        .trim_start_matches(['\'', '"', '`', '(', '[', '{', '<'])
+        .trim_end_matches(['\'', '"', '`', ',', ';', ':', ')', ']', '}', '>', '.'])
+}
+
+/// A complete upload path, also with a `~/` home. `unbroken` is the length
+/// of the first part of `path` before a removed separator.
+fn is_upload_reference(path: &str, unbroken: usize) -> bool {
+    let Some(rest) = path.strip_prefix('~') else {
+        return upload_path(path, unbroken, None);
+    };
+    // `~/.cache` and `~/Library/Caches` have no user-controlled part.
+    let fixed_root = ["/.cache", "/Library/Caches"].iter().any(|root| {
+        rest.strip_prefix(root)
+            .is_some_and(|suffix| suffix.starts_with(UPLOADS))
+    });
+    let unbroken = if fixed_root {
+        usize::MAX
+    } else {
+        unbroken.saturating_sub(1)
+    };
+    rest.starts_with('/') && upload_path(rest, unbroken, None)
 }

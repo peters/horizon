@@ -1536,6 +1536,15 @@ most `4` concurrent opens, `15 s` open timeout). Later chunks (at most
 subscribers (`30 s` idle timeout, `30 min` total limit), and cancel,
 unsubscribe, panel close, epoch rotation, or session reset closes open handles.
 
+The refuse list names the state folders of Horizon, and the own upload
+folder of a panel is below `.cache/horizon`. The resolver marks a file
+that it opened through the own upload folder of the requesting panel,
+matched by the identity of the opened folder (`OpenedAsset::own_upload`).
+The transfer does not apply the refuse list to that file only. This gives
+no new access: a **Full access** away device can already read the same
+file through the panel file path (`PanelFileRequest`). The upload of
+another panel and each other file below `.cache/horizon` stay `Refused`.
+
 In `horizon-hub` (`crates/horizon-hub/src/conversation/files.rs`), the hub
 names `conversation-files-v1` in `Welcome` only when the peer declares it with
 `conversation-v1` and `conversation-epoch-v1`. The hub relays the bytes in RAM
@@ -1751,6 +1760,13 @@ An active Full subscriber can answer the current test request. The
 home rejects a stale ticket. A client cannot submit a decision to an
 older home that has not advertised support. SYNC-161 and SYNC-162 cover
 the access and response boundaries.
+
+### The own upload as a sent file
+
+Run `cargo nextest run -p horizon-core -- sync_conversation_file_serves_the_own_upload`.
+An agent marks the own upload of the panel, the upload of another panel and
+a file in `.cache/horizon/other` as sent files. The home serves the own
+upload with `Ok` and its bytes. The other two are `Refused` with no data.
 
 ### A new agent panel from an away device
 

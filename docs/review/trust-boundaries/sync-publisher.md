@@ -1017,7 +1017,12 @@ stop-and-wait chunking. `horizon-hub` relays these messages between capable
   1. The canonical path does not lie below any entry of the shared home refuse
      list (`crate::sync::panel_file_refuse::refused_below_home`). The list
      holds the state folders of Horizon, so the home also refuses a sent file
-     in the default upload folder of a panel.
+     in the upload folder of another panel. The one exception is a file that
+     the resolver opened through the own upload folder of the requesting
+     panel, matched by the identity of the opened folder
+     (`OpenedAsset::own_upload`). The panel file path (`PanelFileRequest`)
+     already serves that file to the same **Full access** device, so the
+     exception gives no new access. A path spelling alone never sets it.
   2. `fstat` on the opened handle proves a regular file owned by the home
      process user (`uid_matches`). An empty file is served as one `Ok` chunk
      with no data and `total_size == 0`.
