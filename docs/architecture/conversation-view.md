@@ -1010,6 +1010,11 @@ the full document in each frame and has no block model.
   only the **Copy** control in its header. Every horizontally scrollable code
   block or permission command box shows a visible horizontal scrollbar and a
   right-edge fade cue whenever a line exceeds the box width.
+  For code, compare the width of the longest unwrapped line with the
+  available width inside the padding, rounded up as in the scroll area.
+  Reserve the full height of the bar in the first frame if the line
+  overflows. Otherwise draw the code directly. A bar that grows over
+  several frames moves the reply below it while the reader is still.
 - There is no continuous animation loop. The status line changes only when the
   terminal changes, the picture loading placeholder shimmers on a bounded
   32 ms cadence only while a visible picture is queued, probing, decoding, or
@@ -2919,6 +2924,13 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+For `CONV-19`, run
+`cargo test -p horizon-ui code_reserves_scrollbar_height_only_for_wide_lines_from_the_first_frame`
+and [CV-25h](../testing/procedures/conversation-view.md#63-drawing).
+At a fixed width the gap between the lines above and below a code block
+must stay steady from the first frame. Only a wide line adds room for
+a scrollbar. The reader can still scroll it sideways.
 
 For `CONV-19`, run
 `cargo test -p horizon-ui scroll_down_to_live_keeps_the_last_lines_moving_in_one_direction`
